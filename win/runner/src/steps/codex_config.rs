@@ -14,6 +14,7 @@
 //! 既存の他キー・テーブル・コメントを保持し、変更があるときだけ `%LOCALAPPDATA%\dotfiles\state\codex-config\backup\`
 //! へ退避してから原子的に書き換える。TOML として壊れているときは上書きせず Failed を返す。
 
+use super::cua_driver;
 use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::Ctx;
 use crate::fsutil;
@@ -35,6 +36,8 @@ pub fn path(ctx: &Ctx) -> PathBuf {
 enum HeaderKind {
     None,
     TargetComposer,
+    TargetCuaMcp,
+    TargetCuaMcpEnv,
     Other,
 }
 
@@ -150,6 +153,19 @@ fn parse_table_header(line: &str) -> HeaderKind {
         if segs.len() == 3 && segs[0] == "tui" && segs[1] == "keymap" && segs[2] == "composer" {
             return HeaderKind::TargetComposer;
         }
+        if segs.len() == 2
+            && segs[0] == "mcp_servers"
+            && segs[1] == cua_driver::CODEX_MCP_SERVER_NAME
+        {
+            return HeaderKind::TargetCuaMcp;
+        }
+        if segs.len() == 3
+            && segs[0] == "mcp_servers"
+            && segs[1] == cua_driver::CODEX_MCP_SERVER_NAME
+            && segs[2] == "env"
+        {
+            return HeaderKind::TargetCuaMcpEnv;
+        }
         return HeaderKind::Other;
     }
     HeaderKind::None
@@ -201,6 +217,119 @@ fn is_composer_ok(parsed: &toml::Value) -> bool {
     WANT_COMPOSER_ITEMS
         .iter()
         .all(|(k, v)| composer_value_matches(composer.get(*k), v))
+}
+
+fn toml_basic_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn is_cua_mcp_ok(parsed: &toml::Value, want: Option<&cua_driver::McpConfig>) -> bool {
+    let entry = parsed
+        .get("mcp_servers")
+        .and_then(toml::Value::as_table)
+        .and_then(|t| t.get(cua_driver::CODEX_MCP_SERVER_NAME));
+    let Some(cfg) = want else {
+        return entry.is_none();
+    };
+    let Some(tbl) = entry.and_then(toml::Value::as_table) else {
+        return false;
+    };
+    if tbl.get("command").and_then(toml::Value::as_str) != Some(cfg.command.as_str()) {
+        return false;
+    }
+    if tbl.get("enabled").and_then(toml::Value::as_bool) != Some(false) {
+        return false;
+    }
+    let Some(args) = tbl.get("args").and_then(toml::Value::as_array) else {
+        return false;
+    };
+    if args.len() != cfg.args.len()
+        || !args
+            .iter()
+            .zip(&cfg.args)
+            .all(|(v, w)| v.as_str() == Some(w.as_str()))
+    {
+        return false;
+    }
+    let Some(env) = tbl.get("env").and_then(toml::Value::as_table) else {
+        return false;
+    };
+    env.len() == cfg.env.len()
+        && cfg
+            .env
+            .iter()
+            .all(|(k, v)| env.get(*k).and_then(toml::Value::as_str) == Some(v.as_str()))
+}
+
+fn render_cua_mcp_sections(cfg: &cua_driver::McpConfig, newline: &str) -> String {
+    let args: Vec<String> = cfg.args.iter().map(|a| toml_basic_string(a)).collect();
+    let mut out = String::new();
+    out.push_str(&format!(
+        "[mcp_servers.{}]{newline}",
+        cua_driver::CODEX_MCP_SERVER_NAME
+    ));
+    out.push_str(&format!(
+        "command = {}{newline}",
+        toml_basic_string(&cfg.command)
+    ));
+    out.push_str(&format!("args = [{}]{newline}", args.join(", ")));
+    out.push_str(&format!("enabled = false{newline}"));
+    out.push_str(newline);
+    out.push_str(&format!(
+        "[mcp_servers.{}.env]{newline}",
+        cua_driver::CODEX_MCP_SERVER_NAME
+    ));
+    for (k, v) in &cfg.env {
+        out.push_str(&format!("{k} = {}{newline}", toml_basic_string(v)));
+    }
+    out
+}
+
+/// `lines` から `[mcp_servers.cua_driver_dotfiles]` および `[mcp_servers.cua_driver_dotfiles.env]` のセクションを除去する。
+fn remove_cua_mcp_sections(lines: &mut Vec<String>) {
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    let mut skipping = false;
+    for line in lines.drain(..) {
+        match parse_table_header(&line) {
+            HeaderKind::TargetCuaMcp | HeaderKind::TargetCuaMcpEnv => {
+                // セクション直前の余分な空行を 1 つ落とす (連続空行を作らない)
+                if out.last().is_some_and(|l| l.trim().is_empty()) {
+                    out.pop();
+                }
+                skipping = true;
+            }
+            HeaderKind::TargetComposer | HeaderKind::Other => {
+                skipping = false;
+                out.push(line);
+            }
+            HeaderKind::None => {
+                if !skipping {
+                    out.push(line);
+                }
+            }
+        }
+    }
+    // 末尾の余分な空行を整理 (ファイル末尾は 1 改行で終える)
+    while out.len() >= 2
+        && out[out.len() - 1].trim().is_empty()
+        && out[out.len() - 2].trim().is_empty()
+    {
+        out.pop();
+    }
+    *lines = out;
 }
 
 fn matches_key_assignment<'a>(line: &'a str, key: &str) -> Option<&'a str> {
@@ -266,10 +395,23 @@ fn find_key_range(lines: &[String], start: usize, end: usize, key: &str) -> Opti
 /// 既存の `config.toml` 本文を受け取り、変更が必要なら更新後の本文 (`Some(new_text)`)、
 /// 既に期待どおりなら `None`、TOML 構文エラーや型衝突なら `Err` を返す。
 pub fn merge_config_toml(raw: Option<&str>) -> Result<Option<String>, String> {
+    merge_config_toml_with_cua(raw, None)
+}
+
+/// `merge_config_toml` に加えて、`cua_mcp` が `Some` のときは `[mcp_servers.cua_driver_dotfiles]` (`enabled = false`) を配置・更新し、
+/// `None` のときは以前配置した同セクションを安全に削除する。
+pub fn merge_config_toml_with_cua(
+    raw: Option<&str>,
+    cua_mcp: Option<&cua_driver::McpConfig>,
+) -> Result<Option<String>, String> {
     let Some(raw) = raw else {
         let mut body = format!("{WANT_FALLBACK_LINE}\n\n{WANT_COMPOSER_HEADER}\n");
         for (k, v) in WANT_COMPOSER_ITEMS {
             body.push_str(&format!("{k} = {}\n", composer_value_literal(v)));
+        }
+        if let Some(cfg) = cua_mcp {
+            body.push('\n');
+            body.push_str(&render_cua_mcp_sections(cfg, "\n"));
         }
         return Ok(Some(body));
     };
@@ -277,7 +419,8 @@ pub fn merge_config_toml(raw: Option<&str>) -> Result<Option<String>, String> {
         toml::from_str(raw).map_err(|e| format!("TOML として壊れている ({e})"))?;
     let fallback_ok = is_fallback_ok(&parsed);
     let composer_ok = is_composer_ok(&parsed);
-    if fallback_ok && composer_ok {
+    let cua_ok = is_cua_mcp_ok(&parsed, cua_mcp);
+    if fallback_ok && composer_ok && cua_ok {
         return Ok(None);
     }
 
@@ -391,12 +534,46 @@ pub fn merge_config_toml(raw: Option<&str>) -> Result<Option<String>, String> {
         }
     }
 
+    // 3. [mcp_servers.cua_driver_dotfiles] (windowsCuaDriver = true のとき enabled = false で配置、false なら削除)
+    if !cua_ok {
+        if parsed.get("mcp_servers").is_some_and(|v| !v.is_table()) {
+            return Err("mcp_servers がテーブルではないため更新できない".to_string());
+        }
+        remove_cua_mcp_sections(&mut lines);
+        let after_remove = lines.concat();
+        let after_parsed: toml::Value =
+            toml::from_str(&after_remove).map_err(|e| format!("TOML の中間検証に失敗 ({e})"))?;
+        if after_parsed
+            .get("mcp_servers")
+            .and_then(toml::Value::as_table)
+            .and_then(|t| t.get(cua_driver::CODEX_MCP_SERVER_NAME))
+            .is_some()
+        {
+            return Err(format!(
+                "mcp_servers.{} が [mcp_servers.{}] 以外の形式 (インラインテーブルまたはドットキー) で定義されているため自動更新できない → 手で直す",
+                cua_driver::CODEX_MCP_SERVER_NAME,
+                cua_driver::CODEX_MCP_SERVER_NAME
+            ));
+        }
+        if let Some(cfg) = cua_mcp {
+            if let Some(last) = lines.last_mut()
+                && !last.ends_with('\n')
+            {
+                last.push_str(newline);
+            }
+            if lines.last().is_some_and(|l| !l.trim().is_empty()) {
+                lines.push(newline.to_string());
+            }
+            lines.push(render_cua_mcp_sections(cfg, newline));
+        }
+    }
+
     let new_text = lines.concat();
     let check: toml::Value =
         toml::from_str(&new_text).map_err(|e| format!("生成した TOML の検証に失敗 ({e})"))?;
-    if !(is_fallback_ok(&check) && is_composer_ok(&check)) {
+    if !(is_fallback_ok(&check) && is_composer_ok(&check) && is_cua_mcp_ok(&check, cua_mcp)) {
         return Err(
-            "生成した TOML の project_doc_fallback_filenames または [tui.keymap.composer] が一致しない"
+            "生成した TOML の project_doc_fallback_filenames・[tui.keymap.composer]・[mcp_servers.cua_driver_dotfiles] が一致しない"
                 .to_string(),
         );
     }
@@ -430,7 +607,11 @@ impl Step for CodexConfig {
                 )];
             }
         };
-        let next = match merge_config_toml(existing.as_deref()) {
+        let cua_cfg = ctx
+            .host
+            .tool("windowsCuaDriver")
+            .then(|| cua_driver::mcp_config(&ctx.roots));
+        let next = match merge_config_toml_with_cua(existing.as_deref(), cua_cfg.as_ref()) {
             Ok(v) => v,
             Err(e) => {
                 ctx.say(format!("!! {shown}: {e}"));
@@ -677,6 +858,74 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(t.path().join("home/.codex/config.toml")).unwrap(),
             "model = [\n"
+        );
+    }
+
+    #[test]
+    fn cua_mcp_section_adds_updates_and_removes_without_touching_others() {
+        let roots = Roots::from_home(Path::new(r"C:\Users\alice"));
+        let cfg = cua_driver::mcp_config(&roots);
+
+        // 既存設定 + 他の mcp_servers がある状態へ追加 (enabled = false)
+        let base = "project_doc_fallback_filenames = [\"CLAUDE.md\"]\n\n[tui.keymap.composer]\nqueue = \"tab\"\nsubmit = \"enter\"\n\n[mcp_servers.other]\ncommand = \"other-mcp\"\n";
+        let added = merge_config_toml_with_cua(Some(base), Some(&cfg))
+            .unwrap()
+            .expect("追加される");
+        let parsed: toml::Value = toml::from_str(&added).unwrap();
+        assert_eq!(
+            parsed["mcp_servers"]["other"]["command"].as_str(),
+            Some("other-mcp")
+        );
+        let cua = &parsed["mcp_servers"]["cua_driver_dotfiles"];
+        assert_eq!(cua["enabled"].as_bool(), Some(false));
+        assert_eq!(cua["command"].as_str(), Some(cfg.command.as_str()));
+        assert_eq!(
+            cua["env"]["CUA_DRIVER_PERMISSION_MODE"].as_str(),
+            Some("bounded")
+        );
+        assert_eq!(
+            cua["env"]["CUA_DRIVER_RS_TELEMETRY_ENABLED"].as_str(),
+            Some("false")
+        );
+
+        // 2 回目は冪等 (None)
+        assert!(
+            merge_config_toml_with_cua(Some(&added), Some(&cfg))
+                .unwrap()
+                .is_none()
+        );
+
+        // enabled = true に変えてあっても false へ戻す
+        let drifted = added.replace("enabled = false", "enabled = true");
+        let fixed = merge_config_toml_with_cua(Some(&drifted), Some(&cfg))
+            .unwrap()
+            .expect("enabled = false に戻る");
+        let parsed_fixed: toml::Value = toml::from_str(&fixed).unwrap();
+        assert_eq!(
+            parsed_fixed["mcp_servers"]["cua_driver_dotfiles"]["enabled"].as_bool(),
+            Some(false)
+        );
+
+        // windowsCuaDriver = false (None) で cua_driver_dotfiles だけ消え、他は残る
+        let removed = merge_config_toml_with_cua(Some(&fixed), None)
+            .unwrap()
+            .expect("削除される");
+        let parsed_removed: toml::Value = toml::from_str(&removed).unwrap();
+        assert!(
+            parsed_removed["mcp_servers"]
+                .as_table()
+                .unwrap()
+                .get("cua_driver_dotfiles")
+                .is_none()
+        );
+        assert_eq!(
+            parsed_removed["mcp_servers"]["other"]["command"].as_str(),
+            Some("other-mcp")
+        );
+        assert!(
+            merge_config_toml_with_cua(Some(&removed), None)
+                .unwrap()
+                .is_none()
         );
     }
 }

@@ -7,7 +7,7 @@ description: >-
   ハブから repo を変える子を Orca の子 worktree で立てる・見る・問いに答える・片付けるとき、子の報告 (Orca の mail) が届いたとき、
   Write / Edit が hook (`pjp hub guard`) に「… はハブ (pjp-orca-hub) の中」「… は repo (…) の中」で止められたとき、Orca のハブを
   作る・直す (`pjp hub init --flavor orca`) とき、Orca のハブの panel (cc-pages の会話のトップを Orca の内部ブラウザで開き、
-  `pjp mark panel` で毎ターン書く) を開く・書く・出せないときも読む。herdr-app と hc の中の会話 (`HC_TERMINAL_ID` がある) は pjp-hc-hub、
+  `pjp hub panel push` で毎ターン出す) を開く・書く・出せないときも読む。herdr-app と hc の中の会話 (`HC_TERMINAL_ID` がある) は pjp-hc-hub、
   T3 Code の会話は pjp-t3-hub を使う。
 ---
 
@@ -61,14 +61,14 @@ Orca 同梱の skill は `orca skills get orca-cli`・`orca skills get orchestra
 
 - `pjp mark show` は Orca の worktree の名前・状態・コメントを出す。`pjp mark finished|unfinished` は 4. と pjp ticket が打つ
   (`--checkout <worktree の top>` でその path の Orca の worktree に効く)
-- **`cc-pages` が PATH にあれば、最初の返答の前に panel を開く**: panel.json を scratchpad に書き、`pjp mark panel '<panel.json の
-  絶対パス>'` で cc-pages の会話のトップ (`/s/$CLAUDE_CODE_SESSION_ID/`) に出し、出た URL を `orca tab create --url '<URL>' --split right
-  --json` で Orca の内部ブラウザのタブに開く。手順は `references/panel.md` の「開く」
-- **毎ターン** (問い・状況・子の進み具合・比べる案・ユーザーにしてほしいことが変わったとき)、panel.json を書き直して `pjp mark panel` を
-  打ち、返答の文にも要点を書く (panel の問いを押しても答えはハブへ届かないので、問いは返答で聞く)。子の一覧と状態・子の PR
-  (進み具合の木) は道具と Stop の hook が書くので、panel.json には書かない。書き方と、pjp-hc-hub の panel の手のうち使う所・使わない所は
-  `references/panel.md`
-- `pjp mark panel` が `note:` で cc-pages が無い・`panel` のサブコマンドが無いと言ったら、panel を使わず、問い・状況・比べる案・
+- **最初の返答の前に panel を開く**: `pjp hub panel open --scratchpad '<この会話の scratchpad の絶対パス>'` (herdr-app のハブと同じ字面)。
+  道具が初めの正本 (`<scratchpad>\hub-panel\panel.json`) を書き、cc-pages の会話のトップ (`/s/$CLAUDE_CODE_SESSION_ID/`) に出し、Orca の
+  内部ブラウザのタブで端末の右に開いて控える。出た「panel: <URL>」を返答の 1 行目に書く。手順は `references/panel.md` の「開く」
+- **毎ターン** (問い・状況・子の進み具合・比べる案・ユーザーにしてほしいことが変わったとき)、正本を書き直して
+  `pjp hub panel push --scratchpad '<…>'` で出し、返答の文にも要点を書く (panel の問いを押しても答えはハブへ届かないので、問いは返答で聞く)。
+  子の一覧と状態・子の PR (進み具合の木) は、正本に書いてよい (書かなければ、道具と Stop の hook が Orca の worktree から引いて足す)。書き方と、
+  pjp-hc-hub の panel の手のうち使う所・使わない所は `references/panel.md`
+- 道具が「panel は使わない」(cc-pages が無い・`panel` のサブコマンドが無い・session id が無い) と言ったら、panel を使わず、問い・状況・比べる案・
   ユーザーにしてほしいことを返答の文に書く。チケットに残す図は `pjp ticket figure`、動く説明は `pjp ticket html`
 - 図やカバーのファイルは scratchpad に絶対パスで書く (ハブの中に書くと hook が止める)
 

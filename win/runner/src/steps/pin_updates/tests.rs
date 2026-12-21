@@ -94,6 +94,7 @@ fn pinned_of(name: &str) -> &'static str {
         "agy" => "1.5.14",
         "thorium" => "3.5.1",
         "orca" => "1.4.286",
+        "cua-driver" => "0.73.7",
         "git" => "2.56.0.4",
         "gh" => "2.103.3",
         "pwsh" => "7.6.10.0",
@@ -211,6 +212,10 @@ fn write_repo(base: &Path) {
     write(
         codex::RELEASES_REL,
         &codex_releases_json(pinned_of("codex")),
+    );
+    write(
+        cua_driver::PS1_REL,
+        &ps1_text(&[("Version", pinned_of("cua-driver"))], &[]),
     );
 }
 
@@ -346,6 +351,7 @@ fn rel_of(name: &str, v: &str, published: i64) -> Rel {
             (format!("v{}.windows.{n}", parts[..3].join(".")), Vec::new())
         }
         "codex" => (format!("{}{v}", codex::TAG_PREFIX), Vec::new()),
+        "cua-driver" => (format!("{}{v}", cua_driver::TAG_PREFIX), Vec::new()),
         _ => (format!("v{v}"), Vec::new()),
     };
     Rel {
@@ -1408,6 +1414,7 @@ fn name_switches_match_the_install_steps() {
         }
     }
     assert_eq!(name_gate("google-japanese-input"), NameGate::Always);
+    assert_eq!(name_gate("cua-driver"), NameGate::Tool("windowsCuaDriver"));
     for name in ["git", "gh", "pwsh", "vs-buildtools", "rustup"] {
         assert_eq!(name_gate(name), NameGate::Bootstrapped);
     }
@@ -2912,6 +2919,13 @@ fn reads_the_real_repo_files() {
             rel_of(CODEX, "0.0.1", ago(400)),
         ],
     );
+    net.releases.insert(
+        cua_driver::REPO.into(),
+        vec![
+            rel_of(CUA_DRIVER, "99.0.0", ago(30)),
+            rel_of(CUA_DRIVER, "0.0.1", ago(400)),
+        ],
+    );
     let sys = net.sys().with_program("gh", GH).with_program("curl", CURL);
     std::fs::create_dir_all(t.path().join("ghq/github.com/pollenjp/dotfiles/.git")).unwrap();
     let mut out = Vec::new();
@@ -2921,7 +2935,7 @@ fn reads_the_real_repo_files() {
             roots: Roots::from_home(t.path()),
             state_dir: t.path().join("state"),
             host: parse(
-                "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\nwindowsThorium = true\nwindowsOrca = true\n",
+                "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\nwindowsThorium = true\nwindowsOrca = true\nwindowsCuaDriver = true\n",
                 Path::new("h.toml"),
                 groups,
             )
@@ -2946,6 +2960,12 @@ fn reads_the_real_repo_files() {
     assert!(
         out.lines()
             .any(|l| l.starts_with("   Codex CLI: ") && l.ends_with(" → 99.0.0")),
+        "{out}"
+    );
+    // cua-driver は win/cua-driver/Install-CuaDriver.ps1 の版と、隣の見送りの一覧
+    assert!(
+        out.lines()
+            .any(|l| l.starts_with("   Cua Driver: ") && l.ends_with(" → 99.0.0")),
         "{out}"
     );
 }

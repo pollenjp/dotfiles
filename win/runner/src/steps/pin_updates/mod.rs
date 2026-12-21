@@ -37,6 +37,7 @@
 //!   docs/adr/111_win_runner_without_gh_*)。gh にログインできない PC (客先の PC など) では流さない (↷)
 
 mod codex;
+mod cua_driver;
 mod github;
 mod herdr;
 mod winget;
@@ -68,6 +69,7 @@ pub const NAMES: &[&str] = &[
     "agy",
     "thorium",
     "orca",
+    "cua-driver",
     "git",
     "gh",
     "pwsh",
@@ -79,6 +81,8 @@ pub const NAMES: &[&str] = &[
 
 /// Codex CLI の名前 (`NAMES` の 1 つ。版は winget でなく、GitHub の release と nix/pkgs/codex/releases.json から読む)
 const CODEX: &str = "codex";
+/// Cua Driver の名前 (`NAMES` の 1 つ。版は winget でなく、trycua/cua の GitHub の release (`cua-driver-rs-v<X.Y.Z>`) と Install-CuaDriver.ps1 から読む)
+const CUA_DRIVER: &str = "cua-driver";
 
 /// 待つ上限 (WSL の名前ごとの `timeout 60`)。GitHub への 1 回の問い合わせと、herdr-app・herdr-core の tag の続きと HEAD (2 つで 1 回) に使う
 pub const LIMIT_SECS: u64 = 60;
@@ -131,6 +135,7 @@ pub fn name_gate(name: &str) -> NameGate {
         "agy" => NameGate::Tool("windowsAgy"),
         "thorium" => NameGate::Tool("windowsThorium"),
         "orca" => NameGate::Tool("windowsOrca"),
+        "cua-driver" => NameGate::Tool("windowsCuaDriver"),
         "git" | "gh" | "pwsh" | "vs-buildtools" | "rustup" | "ghq" | "fzf" | "starship"
         | "mise" => NameGate::Bootstrapped,
         _ => NameGate::Always,
@@ -408,6 +413,9 @@ pub fn check_all(
         .any(|n| herdr::COMPONENTS.iter().any(|(c, _, _)| c == n))
         .then(|| herdr::read_local(ctx));
     let codex_local = names.contains(&CODEX).then(|| codex::read_local(ctx));
+    let cua_driver_local = names
+        .contains(&CUA_DRIVER)
+        .then(|| cua_driver::read_local(ctx));
     // GitHub の読み物を 1 回にまとめる
     let mut ask = github::Ask::default();
     for (spec, local) in &wingets {
@@ -436,6 +444,14 @@ pub fn check_all(
             name: CODEX,
             repo: codex::REPO,
             first: codex::FIRST,
+            assets: false,
+        });
+    }
+    if let Some(Ok(_)) = &cua_driver_local {
+        ask.releases.push(github::ReleaseAsk {
+            name: CUA_DRIVER,
+            repo: cua_driver::REPO,
+            first: cua_driver::FIRST,
             assets: false,
         });
     }
@@ -477,6 +493,14 @@ pub fn check_all(
                     Ok(codex::found(
                         &local,
                         &reply.releases(CODEX, codex::REPO)?,
+                        cutoff,
+                    ))
+                })
+            } else if let (true, Some(local)) = (*name == CUA_DRIVER, &cua_driver_local) {
+                local.clone().and_then(|local| {
+                    Ok(cua_driver::found(
+                        &local,
+                        &reply.releases(CUA_DRIVER, cua_driver::REPO)?,
                         cutoff,
                     ))
                 })

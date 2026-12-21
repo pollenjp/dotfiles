@@ -74,7 +74,7 @@
       "type": "image",
       "id": "act",
       "title": "R1 手順の名前 (① ②)",
-      "src": "TKT-n/act.svg",
+      "src": "fig/act.svg",
       "width": 460,
       "height": 300,
       "caption": "誰が何をして、何がどこへ行くか (1 行)",
@@ -89,7 +89,7 @@
       "type": "image",
       "id": "route",
       "title": "届くまで (いまは ①)",
-      "src": "TKT-n/route.svg",
+      "src": "fig/route.svg",
       "width": 460,
       "height": 352,
       "caption": "何がどこからどこへ届くか、いまどの段か (1 行)",
@@ -103,7 +103,7 @@
       "type": "image",
       "id": "compare",
       "title": "案 A と案 B",
-      "src": "TKT-n/compare.svg",
+      "src": "fig/compare.svg",
       "width": 460,
       "height": 240,
       "caption": "どこが違い、どちらを推すか (1 行)",
@@ -113,7 +113,7 @@
       "type": "markdown",
       "id": "notes",
       "title": "図に描けないこと",
-      "text": "- **見出しの項目 (流れ)**\n  - 詳細 (1 文)\n  ![流れの説明 (小窓に出る 1 行)](TKT-n/mini-flow.svg)\n- **見出しの項目 (前と後)**\n  - 詳細 (1 文)\n  ![前と後の説明](TKT-n/mini-before-after.svg)\n- **見出しの項目 (分かれる)**\n  - 詳細 (1 文)\n  ![分かれる所の説明](TKT-n/mini-branch.svg)\n- **見出しの項目 (文で足りる)**\n  - 詳細 (1 文。ミニ絵を付けない)"
+      "text": "- **見出しの項目 (流れ)**\n  - 詳細 (1 文)\n  ![流れの説明 (小窓に出る 1 行)](fig/mini-flow.svg)\n- **見出しの項目 (前と後)**\n  - 詳細 (1 文)\n  ![前と後の説明](fig/mini-before-after.svg)\n- **見出しの項目 (分かれる)**\n  - 詳細 (1 文)\n  ![分かれる所の説明](fig/mini-branch.svg)\n- **見出しの項目 (文で足りる)**\n  - 詳細 (1 文。ミニ絵を付けない)"
     },
     {
       "type": "markdown",
