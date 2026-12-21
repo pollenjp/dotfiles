@@ -3139,7 +3139,7 @@ nix shell --inputs-from ./nix nixpkgs#powershell nixpkgs#openssh nixpkgs#ghq nix
 
 ## Orca の keybindings.json
 
-Orca が自分で書く形 (`JSON.stringify(…, null, 2)` + 改行) に揃えてある。Orca が同じ内容を
+Orca が自分で書く形 (`JSON.stringify(…, null, 2)` + 改行。欄の並びも `version`・`keybindings`・`platforms`・`migrations`) に揃えてある。Orca が同じ内容を
 書き直してもバイト列が変わらず、衝突にならない。
 
 ```sh
@@ -3167,6 +3167,12 @@ jq --indent 2 . win/orca/keybindings.json | cmp - win/orca/keybindings.json   # 
   (メニューの Exit は win32 で accelerator が無く、既定のキーに `Mod+Q` は無い)。terminal に focus があっても「Shortcuts in terminal」が
   既定の「Orca first」なら Orca が取り、端末に XON は届かない。内部ブラウザに focus があっても開く。開くのは focus のある pane の tab bar の
   メニューで、Quick Commands が 1 つ以上あり、pane が repo の worktree のときだけ (2026-12-18 に Orca 1.4.288 のコードで確かめた)
+- `platforms.win32` の `tab.openQuickCommandsMenu` (`["Mod+Q"]`。Windows では `Ctrl+Q`) と末尾の `migrations.legacySettings: "done"` は、
+  Orca が設定画面でキーを割り当てたときに書いたものを取り込んだ。Orca は画面での割り当てを今の platform の欄 (`platforms.win32`) に
+  書き、同じ書き込みで `migrations.legacySettings` を `done` にする。`platforms.win32` は共通の `keybindings` より先に効くので、
+  Windows では `Ctrl+Q` が 2 か所にあっても同じ割り当てになる。起動のたびに走る古い設定の取り込みは `legacySettings` が `pending` の
+  ときだけ書くので、この 2 つは apply のたびに書き直されない (2026-12-21 に Orca 1.4.288 のコードで確かめた)。画面でキーを変えると、
+  同じように `platforms.win32` に書き足され、次の apply が衝突を出す (「[衝突したら](#衝突したら)」)
 - `workspace.delete` (Delete Selected Workspace。既定 `Mod+Shift+Backspace`) は変えない。これが効くのはサイドバーの worktree の一覧の枠に
   focus があるときと、worktree の右クリックのメニューを開いている間だけで、消すのは一覧で選んだ worktree。terminal・内部ブラウザに
   focus があると効かない (2026-12-18 に Orca 1.4.288 のコードで確かめた)
