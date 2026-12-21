@@ -222,7 +222,7 @@ mod tests {
         let ctx = ctx_with(&t, &ok, test_support::HOST, &mut out);
         assert_eq!(wanted(&ctx), Wanted::On(exe.clone()));
         assert_eq!(wanted(&ctx).exe(), Some(exe.as_path()));
-        assert_eq!(ok.calls.borrow()[0].timeout, Some(PROBE_TIMEOUT));
+        assert_eq!(ok.calls()[0].timeout, Some(PROBE_TIMEOUT));
         // all のグループの既定でも on (Windows の道具は all で on)
         let mut out = Vec::new();
         let ctx = ctx_with(&t, &ok, "group = \"all\"\n", &mut out);

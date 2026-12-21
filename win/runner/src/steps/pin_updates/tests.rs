@@ -776,7 +776,7 @@ impl World {
             !self.t.path().join("state").exists(),
             "記録の置き場に何も書かない"
         );
-        let specs = sys.calls.borrow().clone();
+        let specs = sys.calls();
         let calls = specs
             .iter()
             .map(|c| {
@@ -953,7 +953,7 @@ fn every_call_waits_at_most_the_limit() {
         herdr::head(&ctx, Some(Path::new(CURL)), "https://x/y", past),
         herdr::Head::Unknown(vec!["60 秒で返らなかった".into()])
     );
-    assert!(sys.calls.borrow().is_empty());
+    assert!(sys.calls().is_empty());
 }
 
 // ------------------------------------------------------------------ 知らせる版
@@ -2594,7 +2594,7 @@ fn run_split_separates_stderr() {
     let s = run_split(&ctx, CommandSpec::new("gh"));
     assert_eq!(s.out, vec!["body", "body2"]);
     assert_eq!(s.err, vec!["gh: x"]);
-    assert!(sys.calls.borrow()[0].stdout_only);
+    assert!(sys.calls()[0].stdout_only);
 }
 
 // ------------------------------------------------------------------ check-*.sh の字

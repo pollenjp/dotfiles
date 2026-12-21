@@ -556,7 +556,7 @@ mod tests {
         let o = w.run(&sys, APPLY);
         assert_eq!(o.kind, Kind::Ok, "{o:?}");
         assert_eq!(inits(&sys), 0);
-        let calls = sys.calls.borrow();
+        let calls = sys.calls();
         assert_eq!(calls[0].program, w.hub_exe());
         assert_eq!(calls[0].args_lossy(), ["check"]);
         assert!(
@@ -578,7 +578,7 @@ mod tests {
         let o = w.run_on(&sys, APPLY, host());
         assert_eq!(o.kind, Kind::Ok, "{o:?}");
         assert_eq!(sys.call_args(), ["check", "init"]);
-        for c in sys.calls.borrow().iter() {
+        for c in sys.calls().iter() {
             assert!(c.envs.iter().all(|(k, _)| k != "PJP_SKILLS_DIR"), "{c:?}");
         }
     }
@@ -703,7 +703,7 @@ mod tests {
                 .contains("手順 pjp-tools が置いていない (dotfiles apply --steps pjp-tools)"),
             "{o:?}"
         );
-        assert!(sys.calls.borrow().is_empty());
+        assert!(sys.calls().is_empty());
     }
 
     /// claudePrivateSkills のホストで雛形の重ねのファイルが無く、作り済みのハブの settings.json に skillOverrides があれば、pjp-hub.exe init を
@@ -754,7 +754,7 @@ mod tests {
                     "{mode:?} {o:?}"
                 );
             }
-            assert!(sys.calls.borrow().is_empty(), "{:?}", sys.call_args());
+            assert!(sys.calls().is_empty(), "{:?}", sys.call_args());
             std::fs::write(w.hub_exe(), exe).unwrap();
 
             // 重ねのファイルが張られたら (claude-skills を進めた後)、差を見て init する

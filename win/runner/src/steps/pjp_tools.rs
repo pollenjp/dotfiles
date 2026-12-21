@@ -213,9 +213,9 @@ mod tests {
     use crate::manifest::Roots;
     use crate::process::Exit;
     use crate::steps::claude_accounts::BIN_DIR_REL;
+    use crate::testutil::TrackedMutex;
     use crate::testutil::{FakeSys, TempDir};
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use std::sync::Arc;
     use std::time::{Duration, SystemTime};
 
     /// clone の key (40 字の 16 進)
@@ -255,7 +255,7 @@ mod tests {
     struct World {
         t: TempDir,
         /// registry のユーザーの PATH の生の値 (偽物が読み書きする)
-        reg: Rc<RefCell<String>>,
+        reg: Arc<TrackedMutex<String>>,
     }
 
     impl World {
@@ -275,7 +275,7 @@ mod tests {
             );
             World {
                 t,
-                reg: Rc::new(RefCell::new("C:\\Windows".to_string())),
+                reg: Arc::new(TrackedMutex::new("C:\\Windows".to_string())),
             }
         }
 
@@ -455,7 +455,7 @@ mod tests {
                     ]);
                 }
                 if let Some(new) = c.env_value("DOTFILES_USER_PATH_NEW") {
-                    *reg.borrow_mut() = new;
+                    *reg.lock() = new;
                     return done(Vec::new());
                 }
                 if args
@@ -464,7 +464,7 @@ mod tests {
                 {
                     return done(vec![
                         "kind=ExpandString".to_string(),
-                        format!("raw={}", reg.borrow()),
+                        format!("raw={}", reg.lock()),
                     ]);
                 }
                 panic!("知らないコマンド: {:?} {args:?}", c.program);
@@ -503,12 +503,7 @@ mod tests {
     }
 
     fn calls(sys: &FakeSys, f: impl Fn(&CommandSpec) -> bool) -> Vec<CommandSpec> {
-        sys.calls
-            .borrow()
-            .iter()
-            .filter(|c| f(c))
-            .cloned()
-            .collect()
+        sys.calls().iter().filter(|c| f(c)).cloned().collect()
     }
 
     fn downloads(sys: &FakeSys) -> Vec<CommandSpec> {
@@ -662,7 +657,7 @@ mod tests {
         assert!(downloads(&sys).is_empty() && expands(&sys).is_empty());
         assert!(builds(&sys).is_empty() && versions(&sys).is_empty());
         assert!(!w.root().exists() && !w.bin().exists());
-        assert_eq!(*w.reg.borrow(), "C:\\Windows");
+        assert_eq!(*w.reg.lock(), "C:\\Windows");
 
         let (o, out) = w.run(APPLY, &sys);
         assert_eq!(o.kind, Kind::Ok, "{o:?}\n{out}");
@@ -710,10 +705,7 @@ mod tests {
             mark.sums.get(&exe_name("pjp-hub")).unwrap(),
             &fsutil::sha256_bytes(format!("pjp-hub key={KEY}").as_bytes())
         );
-        assert_eq!(
-            *w.reg.borrow(),
-            format!("C:\\Windows;{}", w.bin().display())
-        );
+        assert_eq!(*w.reg.lock(), format!("C:\\Windows;{}", w.bin().display()));
         assert!(
             o.notes.iter().any(|n| n.contains("新しい端末から効く")),
             "{o:?}"
@@ -806,7 +798,7 @@ mod tests {
             assert!(!w.cache().exists(), "{release:?}");
             assert_eq!(w.read(&w.bin(), "pjp"), "old", "{release:?}");
             assert!(!w.bin().join(exe_name("pjp-hub")).exists(), "{release:?}");
-            assert_eq!(*w.reg.borrow(), "C:\\Windows", "{release:?}");
+            assert_eq!(*w.reg.lock(), "C:\\Windows", "{release:?}");
             if release == Release::BadSha {
                 assert!(expands(&sys).is_empty(), "sha256 の合わない zip は解かない");
             }
@@ -839,7 +831,7 @@ mod tests {
             assert!(builds(&sys).is_empty(), "cargo に戻らない: {release:?}");
             assert!(!w.cache().exists(), "写しの dir は消える: {release:?}");
             assert!(!w.bin().exists(), "{release:?}");
-            assert_eq!(*w.reg.borrow(), "C:\\Windows", "{release:?}");
+            assert_eq!(*w.reg.lock(), "C:\\Windows", "{release:?}");
             assert!(out.contains("!! "), "{out}");
         }
     }
@@ -947,10 +939,7 @@ mod tests {
             }
             assert_eq!(w.mark().source, Source::Cargo);
             assert!(!w.cache().join(ZIP_NAME).exists());
-            assert_eq!(
-                *w.reg.borrow(),
-                format!("C:\\Windows;{}", w.bin().display())
-            );
+            assert_eq!(*w.reg.lock(), format!("C:\\Windows;{}", w.bin().display()));
         }
     }
 
@@ -976,7 +965,7 @@ mod tests {
             }
             assert!(out.contains("!! "), "{out}");
             assert!(!w.cache().exists() && !w.bin().exists());
-            assert_eq!(*w.reg.borrow(), "C:\\Windows");
+            assert_eq!(*w.reg.lock(), "C:\\Windows");
         }
 
         // check と dry-run は落とさないので、cargo が無いことだけを添える

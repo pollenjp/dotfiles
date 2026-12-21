@@ -201,9 +201,9 @@ mod tests {
     use crate::host::{Groups, HostValues};
     use crate::manifest::Roots;
     use crate::process::{Exit, RunResult};
+    use crate::testutil::TrackedMutex;
     use crate::testutil::{FakeSys, TempDir};
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     const APPLY: Mode = Mode::Apply { force: false };
     const DRY_RUN: Mode = Mode::DryRun { force: false };
@@ -240,8 +240,8 @@ mod tests {
             readable: bool,
             keeps: bool,
             env: &[(&str, &str)],
-        ) -> (FakeSys, Rc<RefCell<String>>) {
-            let reg = Rc::new(RefCell::new(raw.to_string()));
+        ) -> (FakeSys, Arc<TrackedMutex<String>>) {
+            let reg = Arc::new(TrackedMutex::new(raw.to_string()));
             let r = reg.clone();
             let mut sys = FakeSys::new(move |c| {
                 let done = |output: Vec<String>| RunResult {
@@ -251,11 +251,11 @@ mod tests {
                 if let Some(new) = c.env_value("DOTFILES_USER_PATH_NEW") {
                     assert_eq!(
                         c.env_value("DOTFILES_USER_PATH_OLD").unwrap(),
-                        *r.borrow(),
+                        *r.lock(),
                         "読んだ値を渡す"
                     );
                     if keeps {
-                        *r.borrow_mut() = new;
+                        *r.lock() = new;
                     }
                     return done(Vec::new());
                 }
@@ -269,7 +269,7 @@ mod tests {
                     }
                     return done(vec![
                         "kind=ExpandString".to_string(),
-                        format!("raw={}", r.borrow()),
+                        format!("raw={}", r.lock()),
                     ]);
                 }
                 panic!("知らないコマンド: {:?} {script}", c.program);
@@ -282,7 +282,7 @@ mod tests {
             (sys, reg)
         }
 
-        fn sys(&self, raw: &str) -> (FakeSys, Rc<RefCell<String>>) {
+        fn sys(&self, raw: &str) -> (FakeSys, Arc<TrackedMutex<String>>) {
             self.sys_with(raw, true, true, &[])
         }
 
@@ -307,8 +307,7 @@ mod tests {
 
     /// ユーザーの PATH を書いた回数
     fn writes(sys: &FakeSys) -> usize {
-        sys.calls
-            .borrow()
+        sys.calls()
             .iter()
             .filter(|c| c.env_value("DOTFILES_USER_PATH_NEW").is_some())
             .count()
@@ -347,7 +346,7 @@ mod tests {
         assert_eq!(o.notes, vec![NEW_TERMINAL_NOTE.to_string()]);
         assert!(NEW_TERMINAL_NOTE.contains("新しく開く端末から効く"));
         assert_eq!(
-            *reg.borrow(),
+            *reg.lock(),
             format!("{dir};%LOCALAPPDATA%\\Microsoft\\WindowsApps;%USERPROFILE%\\bin"),
             "値の型とほかの要素の書き方を変えずに頭へ足す"
         );
@@ -387,7 +386,7 @@ mod tests {
             "{out}"
         );
         assert_eq!(
-            *reg.borrow(),
+            *reg.lock(),
             format!("{dir};%LOCALAPPDATA%\\Microsoft\\WindowsApps;C:\\y"),
             "同じものを指す要素は全部抜き、ほかの要素の並びと書き方は変えない"
         );
@@ -440,7 +439,7 @@ mod tests {
             let (o, _) = w.run(&sys, APPLY);
             assert_eq!(o.kind, Kind::Ok, "{env:?} {o:?}");
             assert_eq!(
-                *reg.borrow(),
+                *reg.lock(),
                 format!("{};C:\\x", want.to_string_lossy()),
                 "{env:?}"
             );

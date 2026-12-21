@@ -22,10 +22,10 @@ use crate::host::Groups;
 use crate::manifest::Roots;
 use crate::process::{CommandSpec, Exit, RunResult, Sys};
 use crate::report::Kind;
+use crate::testutil::TrackedMutex;
 use crate::testutil::{FakeSys, TempDir};
-use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 
 const APPLY: Mode = Mode::Apply { force: false };
 const DRY: Mode = Mode::DryRun { force: false };
@@ -379,12 +379,12 @@ impl FakeDb {
     }
 }
 
-fn sys(w: &World, db: &Rc<RefCell<FakeDb>>) -> FakeSys {
-    let db = Rc::clone(db);
+fn sys(w: &World, db: &Arc<TrackedMutex<FakeDb>>) -> FakeSys {
+    let db = Arc::clone(db);
     let access = w.access();
     let orca_exe = w.orca_exe();
     FakeSys::new(move |c| {
-        let mut d = db.borrow_mut();
+        let mut d = db.lock();
         if c.program == orca_exe {
             d.cli(c)
         } else if c.env_value("DOTFILES_ORCA_PAYLOAD").is_some() {
@@ -403,8 +403,8 @@ fn runner_owner(token: &str, pid: u32, start: i64) -> String {
     )
 }
 
-fn fake(settings: &str) -> Rc<RefCell<FakeDb>> {
-    Rc::new(RefCell::new(FakeDb::with_settings(settings)))
+fn fake(settings: &str) -> Arc<TrackedMutex<FakeDb>> {
+    Arc::new(TrackedMutex::new(FakeDb::with_settings(settings)))
 }
 
 #[test]
@@ -439,7 +439,7 @@ fn already_seven_writes_nothing_in_any_mode() {
         assert_eq!(o.kind, Kind::Ok, "{mode:?}: {o:?}");
         assert!(o.text.contains("7 日"), "{}", o.text);
         assert!(o.notes.is_empty());
-        assert!(db.borrow().writes.is_empty());
+        assert!(db.lock().writes.is_empty());
         assert!(!w.access().join("maintenance").exists());
         assert!(w.backups().is_empty());
     }
@@ -460,8 +460,8 @@ fn check_and_dry_run_only_report() {
             assert!(o.text.contains("7 日にする"), "{}", o.text);
             assert_eq!(o.text.starts_with("[dry-run]"), mode == DRY, "{}", o.text);
             assert!(o.notes.is_empty(), "{o:?}");
-            assert_eq!(db.borrow().reads, 1);
-            assert!(db.borrow().writes.is_empty());
+            assert_eq!(db.lock().reads, 1);
+            assert!(db.lock().writes.is_empty());
             assert!(
                 !w.access().exists(),
                 "check は Orca の排他のディレクトリも作らない"
@@ -488,12 +488,12 @@ fn apply_takes_orca_maintenance_backs_up_and_writes_only_the_value() {
         // pid が Orca でないプロセスに使い回された印も数えない
         w.participant("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", 6000, HOST, "win32");
         let db = fake(settings);
-        db.borrow_mut().alive = vec![(6000, Some(1), "svchost", 1)];
+        db.lock().alive = vec![(6000, Some(1), "svchost", 1)];
         let (o, out) = w.run(&sys(&w, &db), APPLY);
         assert_eq!(o.kind, Kind::Ok, "{o:?}\n{out}");
         assert!(o.text.contains("7 日にした"), "{}", o.text);
         assert!(o.text.contains(before_shown), "{}", o.text);
-        let d = db.borrow();
+        let d = db.lock();
         // 印を取った後に読み直す
         assert_eq!(d.reads, 2);
         assert_eq!(
@@ -533,7 +533,7 @@ fn apply_takes_orca_maintenance_backs_up_and_writes_only_the_value() {
         std::fs::remove_file(&wal).unwrap();
         let (o, _) = w.run(&sys(&w, &db), APPLY);
         assert_eq!(o.kind, Kind::Ok, "{o:?}");
-        assert_eq!(db.borrow().writes.len(), 1);
+        assert_eq!(db.lock().writes.len(), 1);
         assert_eq!(w.backups().len(), 1);
     }
 }
@@ -601,9 +601,9 @@ fn running_orca_is_never_written() {
             let w = World::new("orca-delay-running");
             setup(&w);
             let db = fake(SETTINGS_3);
-            db.borrow_mut().alive = alive.clone();
-            db.borrow_mut().cli_running_from = (name == "cli running").then_some(1);
-            db.borrow_mut().cli_fails = name == "cli fails";
+            db.lock().alive = alive.clone();
+            db.lock().cli_running_from = (name == "cli running").then_some(1);
+            db.lock().cli_fails = name == "cli fails";
             let (o, out) = w.run(&sys(&w, &db), mode);
             let want = if mode == APPLY {
                 Kind::Manual
@@ -616,7 +616,7 @@ fn running_orca_is_never_written() {
                 "{name}: {o:?}\n{out}"
             );
             assert_eq!(o.notes, vec![QUIT_NOTE.to_string()], "{name}");
-            assert!(db.borrow().writes.is_empty(), "{name}");
+            assert!(db.lock().writes.is_empty(), "{name}");
             assert!(w.backups().is_empty(), "{name}");
             assert!(!w.payload_file().exists(), "{name}");
             // ほかの maintenance は消さない。この手順の印は残さない
@@ -642,24 +642,24 @@ fn orca_started_after_the_first_read_is_not_written() {
     w.participant(OTHER_TOKEN, 4321, HOST, "win32");
     let db = fake(SETTINGS_3);
     // 1 回目に読んだときは動いておらず、印を取った後に読み直すと動いている
-    db.borrow_mut().alive = vec![(4321, Some(1), "Orca", 2)];
+    db.lock().alive = vec![(4321, Some(1), "Orca", 2)];
     let (o, out) = w.run(&sys(&w, &db), APPLY);
     assert_eq!(o.kind, Kind::Manual, "{o:?}\n{out}");
     assert_eq!(o.notes, vec![QUIT_NOTE.to_string()]);
-    assert_eq!(db.borrow().reads, 2);
-    assert!(db.borrow().writes.is_empty());
+    assert_eq!(db.lock().reads, 2);
+    assert!(db.lock().writes.is_empty());
     assert!(!w.access().join("maintenance").exists());
     assert!(w.backups().is_empty());
 
     // orca status が、印を取った後にだけ「動いている」と答える
     let w = World::new("orca-delay-race-cli");
     let db = fake(SETTINGS_3);
-    db.borrow_mut().cli_running_from = Some(2);
+    db.lock().cli_running_from = Some(2);
     let (o, out) = w.run(&sys(&w, &db), APPLY);
     assert_eq!(o.kind, Kind::Manual, "{o:?}\n{out}");
     assert_eq!(o.notes, vec![QUIT_NOTE.to_string()]);
-    assert_eq!(db.borrow().cli_calls, 2);
-    assert!(db.borrow().writes.is_empty());
+    assert_eq!(db.lock().cli_calls, 2);
+    assert!(db.lock().writes.is_empty());
     assert!(!w.access().join("maintenance").exists());
     assert!(w.backups().is_empty());
 }
@@ -683,7 +683,7 @@ fn stale_runner_lock_is_cleaned_by_apply_and_only_reported_by_check() {
             let w = World::new("orca-delay-stale");
             let file = w.maintenance_owner(OTHER_TOKEN, &runner_owner(OTHER_TOKEN, pid, start));
             let db = fake(settings);
-            db.borrow_mut().alive = alive.clone();
+            db.lock().alive = alive.clone();
             // check は知らせるだけで消さない
             let (o, out) = w.run(&sys(&w, &db), Mode::Check);
             assert_eq!(o.kind, Kind::Fix, "{name}: {o:?}\n{out}");
@@ -702,7 +702,7 @@ fn stale_runner_lock_is_cleaned_by_apply_and_only_reported_by_check() {
             );
             assert!(!w.access().join("maintenance").exists(), "{name}");
             let written = usize::from(settings == SETTINGS_3);
-            assert_eq!(db.borrow().writes.len(), written, "{name}");
+            assert_eq!(db.lock().writes.len(), written, "{name}");
         }
     }
     // 空の maintenance (手放す途中で落ちた残り) も、apply が片付ける
@@ -711,24 +711,24 @@ fn stale_runner_lock_is_cleaned_by_apply_and_only_reported_by_check() {
     let db = fake(SETTINGS_3);
     let (o, out) = w.run(&sys(&w, &db), APPLY);
     assert_eq!(o.kind, Kind::Ok, "{o:?}\n{out}");
-    assert_eq!(db.borrow().writes.len(), 1);
+    assert_eq!(db.lock().writes.len(), 1);
     assert!(!w.access().join("maintenance").exists());
 
     // 生きている runner の印 (pid も作られた時刻も同じ) は片付けず、書かない
     let w = World::new("orca-delay-live-runner");
     let file = w.maintenance_owner(OTHER_TOKEN, &runner_owner(OTHER_TOKEN, 7000, 5));
     let db = fake(SETTINGS_3);
-    db.borrow_mut().alive = vec![(7000, Some(5), "dotfiles-win", 1)];
+    db.lock().alive = vec![(7000, Some(5), "dotfiles-win", 1)];
     let (o, out) = w.run(&sys(&w, &db), APPLY);
     assert_eq!(o.kind, Kind::Manual, "{o:?}\n{out}");
     assert!(o.text.contains("runner"), "{}", o.text);
     assert!(file.exists());
-    assert!(db.borrow().writes.is_empty());
+    assert!(db.lock().writes.is_empty());
     // 作られた時刻を読めない生きた pid も、片付けない
     let w = World::new("orca-delay-unknown-runner");
     let file = w.maintenance_owner(OTHER_TOKEN, &runner_owner(OTHER_TOKEN, 7000, 5));
     let db = fake(SETTINGS_3);
-    db.borrow_mut().alive = vec![(7000, None, "dotfiles-win", 1)];
+    db.lock().alive = vec![(7000, None, "dotfiles-win", 1)];
     let (o, _) = w.run(&sys(&w, &db), APPLY);
     assert_eq!(o.kind, Kind::Manual, "{o:?}");
     assert!(file.exists());
@@ -742,8 +742,8 @@ fn missing_orca_cli_is_not_asked() {
     let (o, out) = w.run(&sys(&w, &db), APPLY);
     assert_eq!(o.kind, Kind::Ok, "{o:?}\n{out}");
     assert!(out.contains("orca status では確かめない"), "{out}");
-    assert_eq!(db.borrow().cli_calls, 0);
-    assert_eq!(db.borrow().writes.len(), 1);
+    assert_eq!(db.lock().cli_calls, 0);
+    assert_eq!(db.lock().writes.len(), 1);
 }
 
 #[test]
@@ -762,7 +762,7 @@ fn profile_not_made_yet_asks_to_start_orca_once() {
     assert_eq!(o.kind, Kind::Manual, "{o:?}");
     assert_eq!(o.notes, vec![FIRST_RUN_NOTE.to_string()]);
     // 一覧か db が無ければ PowerShell も打たない
-    assert_eq!(db.borrow().reads, 0);
+    assert_eq!(db.lock().reads, 0);
 
     let tweaks: Vec<(&str, Tweak)> = vec![
         (
@@ -787,11 +787,11 @@ fn profile_not_made_yet_asks_to_start_orca_once() {
     for (name, tweak) in tweaks {
         let w = World::new("orca-delay-not-yet");
         let db = fake(SETTINGS_3);
-        tweak(&mut db.borrow_mut());
+        tweak(&mut db.lock());
         let (o, _) = w.run(&sys(&w, &db), APPLY);
         assert_eq!(o.kind, Kind::Manual, "{name}: {o:?}");
         assert_eq!(o.notes, vec![FIRST_RUN_NOTE.to_string()], "{name}");
-        assert!(db.borrow().writes.is_empty(), "{name}");
+        assert!(db.lock().writes.is_empty(), "{name}");
         assert!(!w.access().join("maintenance").exists(), "{name}");
     }
 }
@@ -850,11 +850,11 @@ fn unexpected_shapes_are_left_for_the_settings_screen() {
         for mode in [Mode::Check, APPLY] {
             let w = World::new("orca-delay-unexpected");
             let db = fake(SETTINGS_3);
-            tweak(&mut db.borrow_mut());
+            tweak(&mut db.lock());
             let (o, out) = w.run(&sys(&w, &db), mode);
             assert_eq!(o.kind, Kind::Manual, "{name} {mode:?}: {o:?}\n{out}");
             assert_eq!(o.notes, vec![hand.clone()], "{name}");
-            assert!(db.borrow().writes.is_empty(), "{name}");
+            assert!(db.lock().writes.is_empty(), "{name}");
             assert!(!w.access().join("maintenance").exists(), "{name}");
             assert!(w.backups().is_empty(), "{name}");
         }
@@ -868,7 +868,7 @@ fn hash_mismatch_and_missing_authority_are_left_alone() {
     let db = fake(SETTINGS_3);
     let s = sys(&w, &db);
     let bad = FakeSys::new({
-        let inner = Rc::new(s);
+        let inner = Arc::new(s);
         move |c| {
             let mut r = inner.run(c, &mut |_| {});
             for l in r.output.iter_mut() {
@@ -886,7 +886,7 @@ fn hash_mismatch_and_missing_authority_are_left_alone() {
     let (o, _) = w.run(&bad, APPLY);
     assert_eq!(o.kind, Kind::Manual, "{o:?}");
     assert!(o.text.contains("hash"), "{}", o.text);
-    assert!(db.borrow().writes.is_empty());
+    assert!(db.lock().writes.is_empty());
 
     // db を正にした印 (Orca が書き込みで開くたびに置く) が無い
     let w = World::new("orca-delay-authority");
@@ -901,7 +901,7 @@ fn hash_mismatch_and_missing_authority_are_left_alone() {
     let (o, _) = w.run(&sys(&w, &db), APPLY);
     assert_eq!(o.kind, Kind::Manual, "{o:?}");
     assert_eq!(o.notes, vec![hand_note()]);
-    assert!(db.borrow().writes.is_empty());
+    assert!(db.lock().writes.is_empty());
 
     // 一覧が読めない (Orca と同じく .bak も見る)
     let w = World::new("orca-delay-index");
@@ -916,7 +916,7 @@ fn hash_mismatch_and_missing_authority_are_left_alone() {
     );
     let (o, _) = w.run(&sys(&w, &db), APPLY);
     assert_eq!(o.kind, Kind::Ok, "{o:?}");
-    assert_eq!(db.borrow().writes.len(), 1);
+    assert_eq!(db.lock().writes.len(), 1);
 }
 
 #[test]
@@ -927,18 +927,18 @@ fn write_failures_release_the_lock_and_report() {
     ] {
         let w = World::new("orca-delay-write-fail");
         let db = fake(SETTINGS_3);
-        db.borrow_mut().write = answer;
+        db.lock().write = answer;
         let (o, out) = w.run(&sys(&w, &db), APPLY);
         assert_eq!(o.kind, Kind::Failed, "{o:?}\n{out}");
         assert!(o.text.contains(shown), "{}", o.text);
-        assert_eq!(db.borrow().writes.len(), 1);
+        assert_eq!(db.lock().writes.len(), 1);
         assert!(!w.access().join("maintenance").exists());
         assert!(!w.payload_file().exists());
     }
     // 読む本文が落ちた・PowerShell が無い
     let w = World::new("orca-delay-read-fail");
     let db = fake(SETTINGS_3);
-    db.borrow_mut().read_fails = true;
+    db.lock().read_fails = true;
     let (o, _) = w.run(&sys(&w, &db), Mode::Check);
     assert_eq!(o.kind, Kind::Failed, "{o:?}");
     assert!(

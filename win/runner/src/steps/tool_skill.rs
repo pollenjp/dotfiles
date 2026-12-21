@@ -407,7 +407,7 @@ mod tests {
         let o = w.run(&sys, Mode::Apply { force: false });
         assert_eq!(o.kind, Kind::Ok, "{o:?}");
         assert_eq!(std::fs::read_to_string(w.skill()).unwrap(), WANT);
-        assert_eq!(sys.calls.borrow()[0].program, Path::new("hc-on-path"));
+        assert_eq!(sys.calls()[0].program, Path::new("hc-on-path"));
         assert_eq!(w.run(&sys, Mode::Check).kind, Kind::Ok);
     }
 
@@ -431,13 +431,13 @@ mod tests {
         std::fs::write(w.official(), "").unwrap();
         let sys = w.sys(false, "hc 0.1.21", vec!["# hc manual", "", "body"]);
         assert_eq!(w.run(&sys, Mode::Apply { force: false }).kind, Kind::Ok);
-        assert_eq!(sys.calls.borrow()[0].program, w.official());
+        assert_eq!(sys.calls()[0].program, w.official());
 
         let w = World::new();
         let sys = w.sys(false, "hc 0.1.21", vec![]);
         let o = w.run(&sys, Mode::Check);
         assert_eq!(o.kind, Kind::Manual, "{o:?}");
-        assert!(sys.calls.borrow().is_empty());
+        assert!(sys.calls().is_empty());
     }
 
     #[test]

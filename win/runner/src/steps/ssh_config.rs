@@ -1204,8 +1204,7 @@ mod tests {
 
     /// op-reason.exe を呼んだ引数 (1 回 1 行)
     fn relay_calls(sys: &FakeSys, exe: &Path) -> Vec<String> {
-        sys.calls
-            .borrow()
+        sys.calls()
             .iter()
             .filter(|c| c.program == exe)
             .map(|c| c.args_lossy().join(" "))
@@ -1814,8 +1813,7 @@ mod tests {
             assert!(!e.record().exists(), "{mode:?}");
             // dry-run は ssh で確かめない (WSL と同じ)。check も、apply で書く・消すものが残っている間は確かめない (apply の後に確かめる)
             let ssh_called = sys
-                .calls
-                .borrow()
+                .calls()
                 .iter()
                 .any(|c| c.program == Path::new("/fake/ssh"));
             assert!(!ssh_called, "{mode:?}: {out}");
@@ -1838,8 +1836,7 @@ mod tests {
         assert_eq!(o.kind, Kind::Fix, "{out}");
         assert!(o.notes.is_empty(), "{o:?}");
         assert!(
-            !sys.calls
-                .borrow()
+            !sys.calls()
                 .iter()
                 .any(|c| c.program == Path::new("/fake/ssh")),
             "ssh を呼ばない"
@@ -2064,7 +2061,7 @@ mod tests {
         // ssh には WSL と同じ引数と秒数で聞き、stderr だけを読む
         let sys = e.sys(Ssh::Ok);
         e.run(&sys, RUNNER_HOST, Mode::Check);
-        let calls = sys.calls.borrow();
+        let calls = sys.calls();
         let c = calls
             .iter()
             .find(|c| c.program == Path::new("/fake/ssh"))

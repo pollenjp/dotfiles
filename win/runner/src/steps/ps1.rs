@@ -2439,8 +2439,7 @@ mod tests {
             Ps1Step(spec(id)).run(&mut ctx, mode)
         };
         let calls: Vec<String> = sys
-            .calls
-            .borrow()
+            .calls()
             .iter()
             .map(|c| c.args_lossy().last().cloned().unwrap_or_default())
             .collect();
@@ -2994,7 +2993,7 @@ mod tests {
                     Ps1Step(s).run(&mut ctx, mode)
                 };
                 let out = String::from_utf8(out).unwrap();
-                let specs = sys.calls.borrow();
+                let specs = sys.calls();
                 let asked = calls(&specs);
                 let ps1: Vec<String> = specs
                     .iter()
@@ -5118,7 +5117,7 @@ mod tests {
         };
         let o = Ps1Step(spec("ntn")).run(&mut ctx, Mode::Check);
         assert_eq!(o[0].kind, Kind::Failed);
-        assert!(sys1.calls.borrow().is_empty());
+        assert!(sys1.calls().is_empty());
     }
 
     #[test]
@@ -5155,7 +5154,7 @@ mod tests {
         let (o, _, _) = run("ntn", &fake, Mode::Check);
         assert_eq!(o[0].kind, Kind::Ok);
         assert_eq!(
-            fake.calls.borrow()[0].program,
+            fake.calls()[0].program,
             PathBuf::from("C:/Windows/powershell.exe")
         );
     }
@@ -5206,7 +5205,7 @@ mod tests {
         );
         let sys1 = sys(drift, (0, vec![]));
         let _ = run("claude-code", &sys1, APPLY);
-        let calls = sys1.calls.borrow();
+        let calls = sys1.calls();
         assert_eq!(calls[0].timeout, Some(Duration::from_secs(120)));
         assert_eq!(calls[1].timeout, Some(Duration::from_secs(1800)));
     }

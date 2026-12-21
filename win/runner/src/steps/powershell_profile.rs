@@ -527,7 +527,7 @@ mod tests {
             assert_eq!(o.kind, Kind::Info, "{mode:?}: {out}");
             assert!(out.contains("dotfiles.ps1 がまだ配られていません"), "{out}");
         }
-        assert!(sys.calls.borrow().is_empty());
+        assert!(sys.calls().is_empty());
         assert!(!e.profile().exists());
     }
 
@@ -650,7 +650,7 @@ mod tests {
         );
         // pwsh には WSL と同じ式を、-NoProfile (これから書き換える $PROFILE を読ませない) で、WSL と同じ秒数で聞く
         {
-            let calls = sys.calls.borrow();
+            let calls = sys.calls();
             assert_eq!(calls[0].program, PathBuf::from("/fake/pwsh"));
             assert_eq!(
                 calls[0].args_lossy(),
@@ -805,7 +805,7 @@ mod tests {
         );
         assert!(!e.profile().exists());
         // WSL と同じく、記録を確かめてから pwsh に聞く
-        assert!(sys.calls.borrow().is_empty());
+        assert!(sys.calls().is_empty());
 
         let e = Env::new(true);
         std::fs::create_dir_all(e.profile()).unwrap();

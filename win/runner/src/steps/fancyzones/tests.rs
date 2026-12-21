@@ -351,7 +351,7 @@ fn settings_keep_other_keys_and_order() {
     e.put(&e.fz("settings.json"), "");
     let (rows, out, sys) = e.run(APPLY, None);
     assert_eq!(rows[0].kind, Kind::Failed, "{out}");
-    assert_eq!(sys.sleeps.borrow().len(), 5);
+    assert_eq!(sys.sleeps().len(), 5);
     assert_eq!(e.read(&e.fz("settings.json")).unwrap(), "");
 }
 
@@ -603,12 +603,7 @@ fn assigns_layouts_by_resolution_and_creates_groups() {
     );
     assert!(!e.state().join(ASSIGNED_FILE).exists());
     // ディスプレイは -EncodedCommand で聞く (本文は WSL と同じ)
-    let body = sys
-        .calls
-        .borrow()
-        .iter()
-        .find_map(ps1::decode_command)
-        .unwrap();
+    let body = sys.calls().iter().find_map(ps1::decode_command).unwrap();
     assert_eq!(body, assign::PS_BODY);
 
     let (rows, out, _) = e.run(APPLY, Some(&shows));
