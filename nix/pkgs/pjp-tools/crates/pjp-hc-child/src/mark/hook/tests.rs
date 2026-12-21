@@ -1437,13 +1437,22 @@ fn panel_nudge_is_skipped_where_it_does_not_apply() {
     let (_, out, _) = hook(&f, &["prompt"]);
     assert!(out.is_empty(), "{out}");
     assert!(f.calls().is_empty(), "{:?}", f.calls());
-    // pwsh (PowerShell 7) か herdr-app が PATH に無い
-    for missing in ["pwsh", "herdr-app"] {
+    // Windows のハブで pwsh (PowerShell 7) が PATH に無い・herdr-app が PATH に無い
+    for (missing, windows) in [("pwsh", true), ("herdr-app", true), ("herdr-app", false)] {
         let (f, _) = open_fake(&prompt_input("x"), json!({}), Open::default());
-        let f = f.without(missing);
+        let f = f.without(missing).windows(windows);
         let (_, out, _) = hook(&f, &["prompt"]);
-        assert!(out.is_empty(), "{missing}: {out}");
+        assert!(out.is_empty(), "{missing} windows={windows}: {out}");
     }
+    // Linux・macOS のハブは panel の手を Bash で打つので、pwsh が無くても知らせる
+    let (f, _) = open_fake(&prompt_input("x"), json!({}), Open::default());
+    let f = f.without("pwsh").windows(false);
+    let (_, out, _) = hook(&f, &["prompt"]);
+    // 出力は JSON (日本語は \u の escape) なので、開くコマンドの ASCII の頭で見る
+    assert!(
+        out.contains("pjp hub panel open --scratchpad"),
+        "pwsh の無い Linux のハブ: {out}"
+    );
     // 子の会話
     let (f, _) = open_fake(
         &prompt_input("x"),

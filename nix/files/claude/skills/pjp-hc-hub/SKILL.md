@@ -45,7 +45,7 @@ home-manager の package、Windows は dotfiles の runner の手順 pjp-tools �
 道具で、このホストには入っていません」と出して終了コード 127)。
 
 **panel (ユーザーの指示 2026-11-17・2026-11-18・2026-11-19):** herdr-app の mod `pjp-hub-panel` のあるハブ (herdr-app の home の
-`mods\pjp-hub-panel\main.js` がある所。今は Windows の runner が配った所だけ) では、ユーザーへの問い (merge してよいか・
+`mods\pjp-hub-panel\main.js` がある所。Windows の runner が配った所と、Linux の setup が配った所 (`dotfiles.herdrApp.mods.enable` のホスト)) では、ユーザーへの問い (merge してよいか・
 選択肢)・子の進み具合・状況・流れ・手順・比べる案・ユーザーにしてほしいこと (どこを見て何を押すか) を、端末の横のペインの
 panel にも出す。panel は 2 つのペインに分ける: まとめ (進み具合の木・状況・図) は端末の左に開いて残し ([まとめ | 端末] の 1:1)、問いは
 出すときだけ端末を割ってその右に問いのペインを開き ([まとめ | 端末 | 問い])、答えが届いたら閉じる (閉じた幅は左隣の端末へ
@@ -137,7 +137,7 @@ answer は slash command として流れ、流れ終えたら段を done にす�
   ```
 
   道具が、初めの正本 (title は space の名前、進み具合の木の根にこの会話の行)・出す (写しと cc-pages)・端末の左のまとめ (写しを読む)・控え・
-  label `pjp.panel` まで 1 手でする。もう開いていれば開かない (正本を直に読む前の形のまとめなら、閉じて写しで開き直す)。「panel は使わない: …」と出たハブ・会話 (mod の無いハブ・pwsh 5.1 しか無いハブ・T3 Code の
+  label `pjp.panel` まで 1 手でする。もう開いていれば開かない (正本を直に読む前の形のまとめなら、閉じて写しで開き直す)。「panel は使わない: …」と出たハブ・会話 (mod の無いハブ・pwsh 5.1 しか無い Windows のハブ・T3 Code の
   会話) では開かず、返答の文だけで進める。出た行の扱い (返答に写す 1 行・見ていない tab・別の panel.json で開いている・開けない) は
   `references/panel.md` の「開く (まとめのペイン)」。主題が分かったら、正本を今の状況に書き直して出す (「書き方」)
 - 同じ worktree で前の会話を続けているとき (`claude -c` など) に、前の会話で panel を開いていたら、`references/panel.md` の「開き直す・

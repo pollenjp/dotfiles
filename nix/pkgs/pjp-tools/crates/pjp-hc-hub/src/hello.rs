@@ -630,9 +630,11 @@ fn panel_line(r: &dyn Runner, hub: Option<&Hub>, term: Option<&Value>) -> Line {
         return Line::new(Mark::Skip, LABEL, why);
     }
     let home = r.herdr_app_home();
-    if let Some(why) =
-        pjp_core::herdr::panel_blocker(home.as_deref(), &|name| r.which(name).is_some())
-    {
+    if let Some(why) = pjp_core::herdr::panel_blocker(
+        home.as_deref(),
+        &|name| r.which(name).is_some(),
+        r.windows(),
+    ) {
         return Line::new(
             Mark::Skip,
             LABEL,
@@ -2013,15 +2015,24 @@ mod tests {
             panel.detail.contains("mod pjp-hub-panel の無いハブ"),
             "{panel}"
         );
-        // pwsh (PowerShell 7) が無い
+        // Windows のハブで pwsh (PowerShell 7) が無い
         let home = AppHome::new("panel-no-pwsh", true);
         let f = Fake {
             tools: vec!["herdr-app"],
+            windows: true,
             ..panel_hub(&home, "{}")
         };
         let panel = by_label(&hc_lines(&f, Some(&hub(true))), "panel").clone();
         assert_eq!(panel.mark, Mark::Skip, "{panel}");
         assert!(panel.detail.contains("pwsh"), "{panel}");
+        // Linux・macOS のハブは panel の手を Bash で打つので、pwsh が無くても見る (まとめを開いていない)
+        let f = Fake {
+            tools: vec!["herdr-app"],
+            windows: false,
+            ..panel_hub(&home, "{}")
+        };
+        let panel = by_label(&hc_lines(&f, Some(&hub(true))), "panel").clone();
+        assert_eq!(panel.mark, Mark::Warn, "{panel}");
         // ハブの外・旧 herdr のハブ
         let lines = hc_lines(&panel_hub(&home, "{}"), None);
         assert_eq!(by_label(&lines, "panel").mark, Mark::Skip);

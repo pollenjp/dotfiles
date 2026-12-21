@@ -92,6 +92,8 @@ struct Fake {
     close: HashMap<String, Output>,
     label_fails: bool,
     pwsh: String,
+    /// このマシンが Windows か (Windows のハブだけが pwsh 7.3 以降を要る)。
+    windows: bool,
     /// orca tab list の答えの result (Orca の open の試験)。
     tabs: RefCell<Value>,
     /// 偽の pjp-mark が会話のトップの URL を出すか (cc-pages へ出せるか)。
@@ -139,6 +141,7 @@ impl Fake {
             close: HashMap::new(),
             label_fails: false,
             pwsh: "PowerShell 7.5.2\n".to_owned(),
+            windows: false,
             tabs: RefCell::new(json!({"tabs": []})),
             url: true,
             clock: Cell::new(0),
@@ -363,7 +366,7 @@ impl hello::Runner for Fake {
     }
 
     fn windows(&self) -> bool {
-        false
+        self.windows
     }
 
     fn extras(&self) -> bool {
@@ -542,6 +545,8 @@ fn prepare_skips_where_the_panel_is_not_used() {
     assert!(matches!(prepare(&f, Some(&hub(true))), Prep::Ready(c) if c.terminal == T));
     assert!(skip(&f, None).contains("ハブの外"));
     assert!(skip(&f, Some(&hub(false))).contains("旧 herdr"));
+    // Windows のハブは pwsh 7.3 以降が要る。Linux・macOS のハブは panel の手を Bash で打つので、pwsh を見ない
+    f.windows = true;
     f.pwsh = "PowerShell 7.2.24\n".to_owned();
     assert!(
         skip(&f, Some(&hub(true))).contains("pwsh が 7.2"),
@@ -551,7 +556,18 @@ fn prepare_skips_where_the_panel_is_not_used() {
     f.pwsh = "PowerShell 7.5.2\n".to_owned();
     f.present.remove("pwsh");
     assert!(skip(&f, Some(&hub(true))).contains("pwsh (PowerShell 7.3 以降) が PATH に無い"));
+    f.windows = false;
+    assert!(
+        matches!(prepare(&f, Some(&hub(true))), Prep::Ready(_)),
+        "pwsh の無い Linux のハブ"
+    );
+    f.pwsh = "PowerShell 7.2.24\n".to_owned();
     f.present.insert("pwsh");
+    assert!(
+        matches!(prepare(&f, Some(&hub(true))), Prep::Ready(_)),
+        "pwsh の古い Linux のハブ"
+    );
+    f.pwsh = "PowerShell 7.5.2\n".to_owned();
     f.present.remove("herdr-app");
     assert!(skip(&f, Some(&hub(true))).contains("herdr-app が PATH に無い"));
     f.present.insert("herdr-app");

@@ -3,9 +3,9 @@
 //!
 //! open は次を 1 回で打つ:
 //!
-//! 1. 使えるハブかを見る: hc の端末の中・ハブ (`pjp hub init` が作ったもの) の中・mod の `main.js`・PATH の herdr-app と pwsh
-//!    (PowerShell 7.3 以降)。使えなければ、わけを出して何もしない (終了コード 0。T3 Code の会話・mod の無いハブ・pwsh 5.1 しか
-//!    無いハブ。[`pjp_core::herdr::panel_blocker`])
+//! 1. 使えるハブかを見る: hc の端末の中・ハブ (`pjp hub init` が作ったもの) の中・mod の `main.js`・PATH の herdr-app と、Windows では
+//!    pwsh (PowerShell 7.3 以降)。使えなければ、わけを出して何もしない (終了コード 0。T3 Code の会話・mod の無いハブ・pwsh 5.1 しか
+//!    無い Windows のハブ。[`pjp_core::herdr::panel_blocker`])
 //! 2. もう開いているかを見る: herdr-app はこのマシンの space の tab の木を hc の core の doc `herdr-app` に書き、mod のペインも
 //!    `{"type": "block", "id": "p…", "content": {"mod": …, "props": …}}` で入る (herdr-app 0.1.18 の `mirror.rs`)。この端末へ
 //!    向いたまとめ (mod pjp-hub-panel・props の terminal がこの端末・role summary) があれば開かない。この会話の写しを読むまとめなら
@@ -190,7 +190,7 @@ pub enum Prep {
     Ready(Ctx),
 }
 
-/// panel を使えるハブか (hc の端末・ハブ・mod・herdr-app・pwsh 7.3 以降)。
+/// panel を使えるハブか (hc の端末・ハブ・mod・herdr-app・Windows では pwsh 7.3 以降。Linux・macOS のハブは panel の手を Bash で打つ)。
 pub fn prepare(r: &dyn Runner, hub: Option<&Hub>) -> Prep {
     let Some(terminal) = r.env("HC_TERMINAL_ID") else {
         let why = if r.env("ORCA_WORKTREE_ID").is_some() {
@@ -222,13 +222,19 @@ pub fn prepare(r: &dyn Runner, hub: Option<&Hub>) -> Prep {
         None => return Prep::Skip("旧 herdr のハブ".to_owned()),
     }
     let home = r.herdr_app_home();
-    if let Some(why) = herdr::panel_blocker(home.as_deref(), &|name| r.which(name).is_some()) {
+    if let Some(why) = herdr::panel_blocker(
+        home.as_deref(),
+        &|name| r.which(name).is_some(),
+        r.windows(),
+    ) {
         return Prep::Skip(why);
     }
     if r.which("hc").is_none() {
         return Prep::Skip("hc が PATH に無い".to_owned());
     }
-    if let Some(why) = pwsh_too_old(r) {
+    if r.windows()
+        && let Some(why) = pwsh_too_old(r)
+    {
         return Prep::Skip(why);
     }
     match home {
