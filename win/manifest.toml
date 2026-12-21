@@ -109,6 +109,15 @@ src = "ask-reason/Install-AskReason.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-AskReason.ps1"
 hint = "PowerShell で Install-AskReason -Check を打つと、固定した版との差が分かる (dotfiles apply の手順 ask-reason が入れて揃えるのは、ホストの値の [tools] windowsAskReason が on のホストだけで、そのホストでだけ手順 claude-hook・codex-hooks・agy-hooks が hook を登録する。ほかのホストでも Install-AskReason で入れられる)"
 
+# ask-reason の追加の規則 (Playwright Extension 接続許可の 2 段階承認など)。ask-reason は読むだけで書かない。
+# Linux (WSL) の home-manager (nix/home/modules/ask-reason.nix) も同じファイルを ~/.config/ask-reason/rules.json に置くので、
+# nix/ に置いて base = "nix" で配る (README.md の「ask-reason」)。ask-reason を入れないホストでは読まれない
+[[files]]
+base = "nix"
+src = "files/ask-reason/rules.json"
+dst = "%LOCALAPPDATA%/ask-reason/rules.json"
+hint = "ask-reason は呼び出しのたびに読むので、読み直しは要らない (規則は ask-reason rules で確かめられる。ask-reason 本体は、ホストの値の [tools] windowsAskReason が on のホストに dotfiles apply の手順 ask-reason が入れる)"
+
 [[files]]
 src = "link-picker/Install-LinkPicker.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-LinkPicker.ps1"
