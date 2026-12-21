@@ -6,17 +6,94 @@
 //!
 //! スレッド安全かつ同一キーへの同時ミス (thundering herd) を抑えるため、単一値は `OnceLock`、キー付き値は
 //! `Mutex<HashMap<K, Arc<OnceLock<V>>>>` (マップのロックを即座に外してから `OnceLock::get_or_init`) を使う。追加 crate なし・`unsafe` なし。
+//!
+//! 同じ thread の取り直しで返らずに止まる 2 つの形は、release の build でも止まらずに panic にする (runner の不具合として落とす。`--jobs 1` なら
+//! 共有キャッシュも許しも使わない): 共有キャッシュの値を初期化している間に、その中から (遠回りでも) 同じ値を引く (std の `OnceLock` は止まる)。
+//! winget の同時実行の許しを持っている間に、また許しを取る (許しが尽きると止まる)。
 
 use crate::process::{CommandSpec, RunResult, Stream, Sys, strip_ansi};
 use crate::steps::WingetNeeds;
 use crate::steps::user_path::UserPath;
 use serde_json::{Map, Value};
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
+use std::fmt::Debug;
 use std::hash::Hash;
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
+
+/// 守りが panic するときの文の頭 (利用者に、runner の側の誤りだと分かるように)
+const RUNNER_BUG: &str = "runner の不具合 (直す PR が要る)";
+
+/// 守りが panic するときの文の尾 (守りは並列の経路だけにあるので、直るまでは直列で流せる)
+const SERIAL_HINT: &str = "--jobs 1 を付けて流し直すと、共有キャッシュと並列を使わずに流せる";
+
+thread_local! {
+    /// この thread が今持っているもの: 初期化している共有キャッシュの値 (`OnceLock`) と、winget の同時実行の許し (`Semaphore`)。どちらも番地。
+    /// 同じものを同じ thread が取り直すと返らずに止まるので、取る前にここを見て panic にする (`held_by_this_thread`)。覚えは thread ごとに
+    /// 置くので、覚えるために錠を取らず、覚えそのものは取り合いでも止まらない
+    static HELD: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+/// この thread が `key` を持っている間の印。作るときに `HELD` に足し、drop で外す (panic で抜けるときも)。別の thread へ渡せない (外すのは
+/// 足した thread の `HELD`)
+struct HeldMark {
+    key: usize,
+    _not_send: PhantomData<*const ()>,
+}
+
+impl HeldMark {
+    fn new(key: usize) -> Self {
+        HELD.with(|held| held.borrow_mut().push(key));
+        HeldMark {
+            key,
+            _not_send: PhantomData,
+        }
+    }
+}
+
+impl Drop for HeldMark {
+    fn drop(&mut self) {
+        // thread の終わりで覚えが先に消えていれば、何もしない
+        let _ = HELD.try_with(|held| {
+            let mut held = held.borrow_mut();
+            if let Some(i) = held.iter().rposition(|k| *k == self.key) {
+                held.remove(i);
+            }
+        });
+    }
+}
+
+fn held_by_this_thread(key: usize) -> bool {
+    HELD.with(|held| held.borrow().contains(&key))
+}
+
+/// `cell.get_or_init(init)` と同じ。ただし、この thread が `cell` を初期化している間に (初期化の中から、遠回りでも) また `cell` を引いたら、
+/// std の `OnceLock` のように返らずに止まるのでなく panic する (`what` は panic の文で値を指す名前)。初期化の済んだ値は `HELD` を見ずに返す。
+/// ほかの thread が初期化している値は、std と同じく済むまで待つ
+fn get_or_init_guarded<T>(
+    cell: &OnceLock<T>,
+    what: impl FnOnce() -> String,
+    init: impl FnOnce() -> T,
+) -> &T {
+    if let Some(v) = cell.get() {
+        return v;
+    }
+    let key = std::ptr::from_ref(cell).addr();
+    if held_by_this_thread(key) {
+        panic!(
+            "{RUNNER_BUG}: 共有キャッシュの {} を初期化している間に、同じ thread がまた同じ値を引いた (std の OnceLock では返らずに止まる)。{SERIAL_HINT}",
+            what()
+        );
+    }
+    cell.get_or_init(|| {
+        let _mark = HeldMark::new(key);
+        init()
+    })
+}
 
 /// `.ps1` の `-Check` へ `winget` 一括キャッシュ JSON のパスを渡す環境変数名。
 pub const WINGET_CACHE_ENV: &str = "DOTFILES_WINGET_CACHE_FILE";
@@ -32,39 +109,49 @@ const READ_ALL_USER_ENV_SCRIPT: &str = "[Console]::OutputEncoding = [Text.Encodi
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// キーごとに初回 1 回だけ計算して共有するスレッドセーフなキャッシュ。
+/// キーごとに初回 1 回だけ計算して共有するスレッドセーフなキャッシュ。初期化の中から同じキーを引くと panic する (`get_or_init_guarded`)。
 struct KeyedOnce<K, V> {
+    /// panic の文で値を指す名前 (`<name>(<キー>)`)
+    name: &'static str,
     map: Mutex<HashMap<K, Arc<OnceLock<V>>>>,
 }
 
-impl<K: Eq + Hash, V: Clone> KeyedOnce<K, V> {
-    fn new() -> Self {
+impl<K: Eq + Hash + Clone + Debug, V: Clone> KeyedOnce<K, V> {
+    fn new(name: &'static str) -> Self {
         KeyedOnce {
+            name,
             map: Mutex::new(HashMap::new()),
         }
     }
 
     fn get_or_init(&self, key: K, init: impl FnOnce() -> V) -> V {
+        // マップの錠は値の cell を写す間だけ持つ (初期化は錠の外)。キーを写すのは、そのキーを初めて足すときだけ (panic の文に使う)
         let cell = {
             let mut guard = self.map.lock().unwrap_or_else(|e| e.into_inner());
-            Arc::clone(
-                guard
-                    .entry(key)
-                    .or_insert_with(|| Arc::new(OnceLock::new())),
-            )
+            match guard.get(&key) {
+                Some(cell) => Arc::clone(cell),
+                None => {
+                    let cell = Arc::new(OnceLock::new());
+                    guard.insert(key.clone(), Arc::clone(&cell));
+                    cell
+                }
+            }
         };
-        cell.get_or_init(init).clone()
+        get_or_init_guarded(&cell, || format!("{}({key:?})", self.name), init).clone()
     }
 }
 
-/// `Condvar` + `Mutex` による計数セマフォ (`winget` 同時実行制御用)。
+/// `Condvar` + `Mutex` による計数セマフォ (`winget` 同時実行制御用)。許しを持っている thread が同じセマフォの許しをまた取ろうとしたら、
+/// panic する (許しが尽きていれば返らずに止まり、尽きていなくても 1 つの thread が許しを 2 つ使う)。
 pub struct Semaphore {
     permits: Mutex<usize>,
     cv: Condvar,
 }
 
+/// 許しの守り。drop で許しを返す (panic で抜けるときも)。別の thread へ渡せない (`HELD` から外すのは、許しを取った thread)
 pub struct SemaphoreGuard<'a> {
     sem: &'a Semaphore,
+    _mark: HeldMark,
 }
 
 impl Semaphore {
@@ -76,12 +163,22 @@ impl Semaphore {
     }
 
     pub fn acquire(&self) -> SemaphoreGuard<'_> {
+        let key = std::ptr::from_ref(self).addr();
+        if held_by_this_thread(key) {
+            panic!(
+                "{RUNNER_BUG}: winget の同時実行の許しを持っている間に、同じ thread がまた許しを取ろうとした (許しが尽きると返らずに止まる)。{SERIAL_HINT}"
+            );
+        }
         let mut count = self.permits.lock().unwrap_or_else(|e| e.into_inner());
         while *count == 0 {
             count = self.cv.wait(count).unwrap_or_else(|e| e.into_inner());
         }
         *count -= 1;
-        SemaphoreGuard { sem: self }
+        drop(count);
+        SemaphoreGuard {
+            sem: self,
+            _mark: HeldMark::new(key),
+        }
     }
 }
 
@@ -148,17 +245,17 @@ impl RunCache {
     pub fn new(winget_needs: WingetNeeds, winget_concurrency: usize) -> Self {
         RunCache {
             winget_needs,
-            which: KeyedOnce::new(),
+            which: KeyedOnce::new("which"),
             user_path: OnceLock::new(),
             user_env_all: OnceLock::new(),
             pwsh_profile: OnceLock::new(),
             ask_reason_ok: Mutex::new(std::collections::HashSet::new()),
-            tool_version: KeyedOnce::new(),
-            tool_skill: KeyedOnce::new(),
-            gh_auth_ok: KeyedOnce::new(),
-            git_rev_parse: KeyedOnce::new(),
-            git_status_paths: KeyedOnce::new(),
-            git_autocrlf: KeyedOnce::new(),
+            tool_version: KeyedOnce::new("tool_version"),
+            tool_skill: KeyedOnce::new("tool_skill"),
+            gh_auth_ok: KeyedOnce::new("gh_auth_ok"),
+            git_rev_parse: KeyedOnce::new("git_rev_parse"),
+            git_status_paths: KeyedOnce::new("git_status_paths"),
+            git_autocrlf: KeyedOnce::new("git_autocrlf"),
             winget_cache: OnceLock::new(),
             winget_sem: Semaphore::new(winget_concurrency),
         }
@@ -173,7 +270,7 @@ impl RunCache {
         &self,
         init: impl FnOnce() -> Result<UserPath, String>,
     ) -> Result<UserPath, String> {
-        self.user_path.get_or_init(init).clone()
+        get_or_init_guarded(&self.user_path, || "user_path".to_string(), init).clone()
     }
 
     /// ユーザー環境変数を全件一括取得キャッシュから引く (大文字小文字を区別しない)。
@@ -183,9 +280,11 @@ impl RunCache {
         shell: &Path,
         name: &str,
     ) -> Result<Option<String>, String> {
-        let map = self
-            .user_env_all
-            .get_or_init(|| read_all_user_env(sys, shell));
+        let map = get_or_init_guarded(
+            &self.user_env_all,
+            || "user_env_all".to_string(),
+            || read_all_user_env(sys, shell),
+        );
         match map {
             Ok(m) => Ok(m.get(&name.to_ascii_lowercase()).cloned()),
             Err(e) => Err(format!("ユーザー環境変数 {name} を読めない ({e})")),
@@ -193,7 +292,7 @@ impl RunCache {
     }
 
     pub fn pwsh_profile(&self, init: impl FnOnce() -> Option<RunResult>) -> Option<RunResult> {
-        self.pwsh_profile.get_or_init(init).clone()
+        get_or_init_guarded(&self.pwsh_profile, || "pwsh_profile".to_string(), init).clone()
     }
 
     /// `ask-reason.exe --version` 確認。成功 (`Ok(())`) だけを共有キャッシュに保持し、一時失敗 (`Err`) は保持しない。
@@ -279,19 +378,23 @@ impl RunCache {
         self.git_autocrlf.get_or_init(repo.to_path_buf(), init)
     }
 
+    /// `winget` 一括キャッシュの状態 (まだなら、この thread が作る。ほかの thread が作っていれば済むまで待つ)
+    fn winget_state(&self, sys: &dyn Sys) -> &WingetCacheState {
+        get_or_init_guarded(
+            &self.winget_cache,
+            || "winget_cache".to_string(),
+            || build_winget_cache(sys, self.winget_needs),
+        )
+    }
+
     /// `winget` 一括キャッシュを準備 (既に準備済みなら即座に返却) する。
     pub fn ensure_winget_cache(&self, sys: &dyn Sys) {
-        let _ = self
-            .winget_cache
-            .get_or_init(|| build_winget_cache(sys, self.winget_needs));
+        let _ = self.winget_state(sys);
     }
 
     /// 作成済みの `winget` 一括キャッシュ JSON ファイルのパス (キャッシュ不要・取得失敗時は `None`)。
     pub fn winget_cache_path(&self, sys: &dyn Sys) -> Option<&Path> {
-        let state = self
-            .winget_cache
-            .get_or_init(|| build_winget_cache(sys, self.winget_needs));
-        state.path.as_deref()
+        self.winget_state(sys).path.as_deref()
     }
 
     /// 指定の `WingetNeeds` を持つステップが `winget` 専用セマフォを取る必要があるか。
@@ -305,9 +408,7 @@ impl RunCache {
         if !step_needs.any_cache() {
             return false;
         }
-        let state = self
-            .winget_cache
-            .get_or_init(|| build_winget_cache(sys, self.winget_needs));
+        let state = self.winget_state(sys);
         if state.path.is_none() {
             return true;
         }
@@ -714,6 +815,10 @@ mod tests {
     //!
     //! - `KeyedOnce` は同時呼び出しでも同一キーを 1 回だけ計算する
     //! - `Semaphore` は上限を超える同時実行を防ぐ
+    //! - 共有キャッシュの値を初期化している間に、その中から (遠回りでも) 同じ値を引くと、返らずに止まるのでなく panic する (文は runner の
+    //!   不具合と値の名前・キーと `--jobs 1` の知らせ)。初期化の中から別のキーは引け、ほかの thread が初期化している値は済むまで待つ
+    //! - winget の同時実行の許しを持つ thread がまた許しを取ると、許しが残っていても panic する。返した許しはまた取れる
+    //! - 止まる作りでも試験ごと止まらないよう、取り直しの試験は別の thread で流して時間を切って待つ
     //! - `parse_winget_list` は通常・0 件 (`0x8A150014`)・`…` 切り詰め・エラー終了を正しく分類する
     //! - `WingetCacheFile` は `RunCache` の Drop で確実に一時 JSON ファイルを削除する。ある間は、止められたとき (Ctrl+C) に消すファイルとして
     //!   `console_ctrl` に登録し、Drop で外す
@@ -726,12 +831,12 @@ mod tests {
 
     use super::*;
     use crate::process::Exit;
-    use crate::testutil::{FakeSys, TrackedMutex};
+    use crate::testutil::{FakeSys, TrackedMutex, panic_text};
     use std::sync::atomic::AtomicUsize;
 
     #[test]
     fn keyed_once_computes_each_key_once_under_concurrency() {
-        let cache: KeyedOnce<String, usize> = KeyedOnce::new();
+        let cache: KeyedOnce<String, usize> = KeyedOnce::new("試験");
         let count = AtomicUsize::new(0);
         std::thread::scope(|s| {
             for _ in 0..8 {
@@ -765,6 +870,128 @@ mod tests {
         });
         assert!(max_seen.load(Ordering::SeqCst) <= 2);
         assert_eq!(active.load(Ordering::SeqCst), 0);
+    }
+
+    /// 素の口の `which` が、また共有キャッシュの `which` を引く (初期化の中からの遠回りの取り直し)
+    struct ReentersWhich<'a>(&'a RunCache);
+
+    impl Sys for ReentersWhich<'_> {
+        fn run(&self, _spec: &CommandSpec, _on_line: &mut dyn FnMut(&str)) -> RunResult {
+            unreachable!("打たない")
+        }
+        fn which(&self, name: &str) -> Option<PathBuf> {
+            self.0.which(self, name)
+        }
+        fn env(&self, _name: &str) -> Option<String> {
+            None
+        }
+    }
+
+    fn exit_0() -> RunResult {
+        RunResult {
+            exit: Exit::Code(0),
+            output: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn reentering_a_value_from_its_own_init_panics_instead_of_hanging() {
+        // 単一の値 (OnceLock)。std の作りでは、初期化の中の取り直しが返らない
+        let text = panic_text(|| {
+            let cache = RunCache::new(WingetNeeds::default(), 2);
+            let _ = cache.user_path(|| cache.user_path(|| Err("内側".to_string())));
+        })
+        .expect("初期化の中の取り直しで panic しない");
+        assert!(text.starts_with(RUNNER_BUG), "{text}");
+        assert!(
+            text.contains("共有キャッシュの user_path を初期化している間に"),
+            "{text}"
+        );
+        assert!(text.ends_with(SERIAL_HINT), "{text}");
+
+        // キー付きの値 (KeyedOnce)。文にキーが入る
+        let text = panic_text(|| {
+            let cache = RunCache::new(WingetNeeds::default(), 2);
+            let exe = Path::new("C:/t/tool.exe");
+            let _ = cache.tool_version(exe, || cache.tool_version(exe, exit_0));
+        })
+        .expect("キー付きの値の取り直しで panic しない");
+        assert!(text.contains(r#"tool_version("C:/t/tool.exe")"#), "{text}");
+
+        // 遠回り: 初期化の中で呼んだ素の口が、また同じ値を引く
+        let text = panic_text(|| {
+            let cache = RunCache::new(WingetNeeds::default(), 2);
+            let _ = cache.which(&ReentersWhich(&cache), "pwsh");
+        })
+        .expect("遠回りの取り直しで panic しない");
+        assert!(text.contains(r#"which("pwsh")"#), "{text}");
+    }
+
+    #[test]
+    fn other_keys_and_other_threads_values_are_not_reentry() {
+        let text = panic_text(|| {
+            let cache = RunCache::new(WingetNeeds::default(), 2);
+            // 初期化の中から、別のキーの値は引ける
+            let r = cache.tool_version(Path::new("C:/t/a.exe"), || {
+                cache.tool_version(Path::new("C:/t/b.exe"), exit_0);
+                exit_0()
+            });
+            assert_eq!(r.code(), Some(0));
+            // ほかの thread が初期化している値は、済むまで待って同じ値を受ける (初期化は 1 回)
+            let inits = AtomicUsize::new(0);
+            std::thread::scope(|s| {
+                for _ in 0..4 {
+                    s.spawn(|| {
+                        let p = cache.user_path(|| {
+                            inits.fetch_add(1, Ordering::SeqCst);
+                            std::thread::sleep(Duration::from_millis(30));
+                            Err("読めない".to_string())
+                        });
+                        assert_eq!(p, Err("読めない".to_string()));
+                    });
+                }
+            });
+            assert_eq!(inits.load(Ordering::SeqCst), 1);
+        });
+        assert_eq!(text, None);
+    }
+
+    #[test]
+    fn reacquiring_a_winget_permit_on_the_same_thread_panics_instead_of_hanging() {
+        // 許しが 1 つなら、std の作りでは 2 つ目の取得が返らない
+        let text = panic_text(|| {
+            let cache = RunCache::new(WingetNeeds::default(), 1);
+            let _first = cache.acquire_winget_permit();
+            let _second = cache.acquire_winget_permit();
+        })
+        .expect("許しの取り直しで panic しない");
+        assert!(text.starts_with(RUNNER_BUG), "{text}");
+        assert!(
+            text.contains("winget の同時実行の許しを持っている間に"),
+            "{text}"
+        );
+        assert!(text.ends_with(SERIAL_HINT), "{text}");
+
+        // 許しが残っていても、取り直しは panic にする (1 つの thread が許しを 2 つ使わない)
+        let text = panic_text(|| {
+            let cache = RunCache::new(WingetNeeds::default(), 3);
+            let _first = cache.acquire_winget_permit();
+            let _second = cache.acquire_winget_permit();
+        });
+        assert!(
+            text.is_some(),
+            "許しが残っているときの取り直しで panic しない"
+        );
+
+        // 返した許しは、同じ thread がまた取れる
+        let text = panic_text(|| {
+            let cache = RunCache::new(WingetNeeds::default(), 1);
+            {
+                let _first = cache.acquire_winget_permit();
+            }
+            let _again = cache.acquire_winget_permit();
+        });
+        assert_eq!(text, None);
     }
 
     #[test]

@@ -546,6 +546,10 @@ dotfiles manifest                      # manifest.toml を検証する (--json �
   - `apply` 本番 (`jobs > 1`) は **2 フェーズ方式** で動く: Phase 1 で全手順を並列 `check` (共有キャッシュ付き) し、Phase 1 の終了時点で共有キャッシュと `winget` 一時 JSON を破棄してから、Phase 2 で差分あり・常時実行が必要 (`pjp` の `pjp-skills --build` など)・`--force` 対象の手順だけを従来の規定順・直列・リアルタイム出力 (`rerun_after` 維持) で `apply` する。UAC・winget・MSI・レジストリ PATH・`settings.json` 等の書き込みは Phase 2 の直列実行に閉じて競合を防ぐ
   - Phase 2 で手順が `apply` して何かを変えたら、その下流の手順 (`apply_after_steps`。`winget` の後の winget のアプリ、`openssh` の後の `sshd` など) は、Phase 1 の `check` が古いので、その場で確かめ直し (`check`)、直すことがあるときだけ `apply` する。確かめ直して直すことが無い手順は、確かめ直した出力のまま飛ばし、その下流には伝えない。何も変えなかった `apply` (ps1・ensure・bootstrap が `-Check` と同じ行を返した・記録の更新だけ) は、下流に確かめ直させない。変えたかが分からないときは、変えたとみる (下流を確かめ直す)
   - `pin-updates` は `apply` も `check` と同じこと (GitHub を読んで知らせるだけ) なので、Phase 1 の答えをそのまま使い、確かめられなかったとき (オフラインなど) も Phase 2 で問い合わせ直さない (待ちが倍にならない。確かめ直すのは、`bootstrap` が `-Upgrade` を流して gh が変わったかもしれないときだけ。`-Upgrade` は道具の 1 つでも上げられないと 1 で終わり、ほかの道具を上げたかは締めの表に出ないので、上げられなかったときも確かめ直す)
+  - 並列の check の中で、同じ thread が同じものを取り直して返らずに止まる形 (共有キャッシュの値を初期化している間に、その中から同じ値を引く・
+    winget の同時実行の許しを持っている間に、また許しを取る) は、止まらずに runner の不具合として落ちる。stderr に
+    `runner の不具合 (直す PR が要る): …` で始まる panic の文が出て、終了コード 101 で終わる (並列で流した手順の出力と締めの表は出ない。
+    `apply` は書き込む Phase 2 に進まない)。直るまでは `--jobs 1` で流せる (共有キャッシュと並列を使わない)
 
 ### clone を進める (`dotfiles --self-update`)
 

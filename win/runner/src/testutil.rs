@@ -423,6 +423,25 @@ fn ps1_code_drops_comments() {
     );
 }
 
+/// `f` を別の thread で流し、panic したらその文を返す (panic しなければ None)。10 秒のうちに返らなければ (錠や待ちで止まったら) 落とす。
+/// 作りを誤ると止まる試験 (錠・共有キャッシュの値・許しの取り直し) を、試験ごと止めずに落とすために使う (止まった thread は残る)
+pub fn panic_text(f: impl FnOnce() + Send + 'static) -> Option<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+        let text = r.err().map(|e| match e.downcast::<String>() {
+            Ok(s) => *s,
+            Err(e) => e
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .unwrap_or_default(),
+        });
+        let _ = tx.send(text);
+    });
+    rx.recv_timeout(Duration::from_secs(10))
+        .expect("10 秒で返らなかった (錠や待ちで止まった)")
+}
+
 mod tracked_mutex_tests {
     //! ## 確かめること
     //!
@@ -431,28 +450,10 @@ mod tracked_mutex_tests {
     //! - 外した錠は、同じ thread がまた取れる。ほかの thread が持っている錠は、外れるまで待ってから取れる (取り直しとは見ない)
     //! - 持った thread が panic して毒になった錠も、中身を読める
 
-    use super::TrackedMutex;
+    use super::{TrackedMutex, panic_text};
     use std::sync::Arc;
     use std::sync::mpsc;
     use std::time::Duration;
-
-    /// `f` を別の thread で流し、panic したらその文を返す (panic しなければ None)。10 秒のうちに返らなければ (錠で止まったら) 落とす
-    fn panic_text(f: impl FnOnce() + Send + 'static) -> Option<String> {
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
-            let text = r.err().map(|e| match e.downcast::<String>() {
-                Ok(s) => *s,
-                Err(e) => e
-                    .downcast_ref::<&str>()
-                    .map(|s| s.to_string())
-                    .unwrap_or_default(),
-            });
-            let _ = tx.send(text);
-        });
-        rx.recv_timeout(Duration::from_secs(10))
-            .expect("10 秒で返らなかった (錠で止まった)")
-    }
 
     #[test]
     fn relocking_on_the_same_thread_panics_instead_of_hanging() {
