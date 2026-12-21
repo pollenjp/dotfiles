@@ -1894,6 +1894,7 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | `ask-reason` (PATH) | `nix/pkgs/ask-reason/` (`dotfiles.askReason.enable` の WSL だけ。既定は all の WSL。自作の OSS の ask-reason の Release を版と SHA-256 で固定したものを、`nix/home/modules/ask-reason.nix` が包む。[後述](#ask-reason)) |
 | `~/.local/share/dotfiles/hooks/ask-reason` | `nix/home/modules/ask-reason.nix` (上の `ask-reason` があるマシンだけ。activation が置くふつうのファイルで、home-manager の世代に属さず、off にしても消さない。ask-reason の hook の入口。[後述](#hook)) |
 | `~/.local/state/dotfiles/ask-reason.json` | `nix/home/modules/ask-reason.nix` (生成。ask-reason の hook を登録するかと、dotfiles が置く hook の command。setup がこれに従って hook を足す・外す。[後述](#hook)) |
+| `~/.config/ask-reason/rules.json` | `nix/files/ask-reason/rules.json` (上の `ask-reason` があるマシンだけ。Playwright Extension 接続許可の 2 段階承認などの追加の規則。Windows へも `win/manifest.toml` の `base = "nix"` で `%LOCALAPPDATA%\ask-reason\rules.json` に配る。[後述](#表示の言語と規則)) |
 | `pjp-pr-diff` (PATH) | `nix/pkgs/pjp-pr-diff/` (全ホスト。[後述](#pr-の差分からファイルを選んで見る-pjp-pr-diff)) |
 | `pjp-ghq-pull` (PATH) | `nix/pkgs/pjp-ghq-pull/` (全ホスト。Rust。[後述](#ghq-の-repo-をまとめて最新にする-pjp-ghq-pull)) |
 | `agent-selector` (PATH) | `nix/pkgs/agent-selector/` (`claude.enable`・`agy.enable`・`codex.enable` のいずれかが on のマシン。Rust。略語は `c`・`cs`・`a`・`x` と `*-selector`。[後述](#コマンドと-option-を矢印キーで選んで起こす-agent-selector)) |
@@ -2857,6 +2858,7 @@ switch は `dotfiles.askReason.enable`（設定グループ all では WSL の�
 | `ask-reason`（PATH） | `nix/pkgs/ask-reason/`（GitHub の Release の静的な実行ファイルを版と SHA-256 で固定したもの）を `nix/home/modules/ask-reason.nix` が包んだもの。WSL で Windows のユーザー名（`wsl.windowsUserName`。無ければ `wsl.onePassword.windowsUserName`）があれば、包みは `ASK_REASON_EXE` を既定にする（`--set-default`。環境に値があればそちらが勝つ）: Windows の runner の既定の置き場所の `/mnt/c/Users/<名前>/AppData/Local/Programs/ask-reason/ask-reason.exe`。Windows の `PATH` を WSL が読み直す（`wsl --shutdown`）のを待たない。ask-reason は `ASK_REASON_EXE` の所にファイルが無いと `PATH` を探さないので、別の所に入れたら環境の `ASK_REASON_EXE` で向ける。Windows のユーザー名が無ければ足さない（Windows の `PATH` から探す） |
 | `~/.local/share/dotfiles/hooks/ask-reason` | hook の入口（hook の command）。profile の bin の `ask-reason` があればそれに替わり、無ければ hook の入力を読み捨てて何も答えずに 0 で終わる（hook が無いのと同じ）。home-manager の activation が置くふつうのファイル（世代に属さない。中身が違うときだけ、一時の名前に書いてから入れ替える）で、off にしても消さない |
 | `~/.local/state/dotfiles/ask-reason.json` | hook を登録するか（`{"enable": <bool>, "hook": {"enable": <bool>, "command": "<hook の入口>"}}`。入れないマシンにも書く。`hook.command` は on/off によらず入口）。setup の `bootstrap-claude-hook.sh`・`bootstrap-codex-hooks.sh`・`bootstrap-agy-hooks.sh` が読んで、hook を足す・外す |
+| `~/.config/ask-reason/rules.json` | `nix/files/ask-reason/rules.json`（ask-reason を入れるマシンに置く。ask-reason は読むだけで書かない）。Playwright Extension 接続許可の 2 段階承認（`playwright-cli-attach`、`wait: true`）などの追加の規則。Windows にも同じファイルを `win/manifest.toml`（`base = "nix"`）が `%LOCALAPPDATA%\ask-reason\rules.json` へ配る |
 | hook | [下の表](#hook) |
 
 flake の input（`pollenjp/ask-reason` の flake）にしないのは、op-reason と同じく、github の input は commit から 7 日の猶予（[新しすぎる revision を
@@ -2905,8 +2907,9 @@ UAC の規則だけ）に当たるコマンドは、答える人がいないの�
 
 - 表示の言語（`ASK_REASON_LANG`）は dotfiles では決めない（包みに置かない。op-reason の[表示の言語](#表示の言語)と同じ）。ask-reason の既定は
   英語で、日本語にするなら環境に `ASK_REASON_LANG=ja`（Windows の窓は Windows の側の環境で決まる）
-- 規則のファイル（`~/.config/ask-reason/rules.json`。Windows は `%LOCALAPPDATA%\ask-reason\rules.json`）は人が書き、dotfiles も ask-reason も
-  書かない。既定の規則と書き方は ask-reason の README の「Rules」（`ask-reason rules` で今効いている規則を並べる）
+- 規則のファイル（`~/.config/ask-reason/rules.json`。Windows は `%LOCALAPPDATA%\ask-reason\rules.json`）は `nix/files/ask-reason/rules.json` を
+  dotfiles が配る（ask-reason を入れるマシンに置き、ask-reason は読むだけで書かない）。既定の規則に加えて、Playwright Extension 接続許可の
+  2 段階承認（`playwright-cli-attach`、`wait: true`）を入れている。既定の規則と書き方は ask-reason の README の「Rules」（`ask-reason rules` で今効いている規則を並べる）
 - 記録は `~/.local/state/ask-reason/log.jsonl`（`ask-reason log`・`ask-reason log --since 2h`）
 
 ### 反映
@@ -2920,9 +2923,9 @@ Claude Code・agy は起こし直すと効く。Codex は `/hooks` で信頼す�
 
 ```sh
 command -v ask-reason                                   # ~/.nix-profile/bin/ask-reason
-~/.local/share/dotfiles/hooks/ask-reason --version     # ask-reason 0.3.0 (hook の入口が ask-reason に替わる)
-ask-reason --version                                    # ask-reason 0.3.0 (Windows を起こさない)
-ask-reason rules                                        # 今効いている規則 (gsudo・windows-sudo・gh-auth-login など)
+~/.local/share/dotfiles/hooks/ask-reason --version     # ask-reason 0.4.0 (hook の入口が ask-reason に替わる)
+ask-reason --version                                    # ask-reason 0.4.0 (Windows を起こさない)
+ask-reason rules                                        # 今効いている規則 (gsudo・windows-sudo・gh-auth-login・playwright-cli-attach など)
 jq '.hooks.PreToolUse[] | select(.hooks[].args? == ["hook", "claude"])' ~/.claude/settings.json
 ask-reason show --reason '窓が出るかを確かめる' --rule gh-auth-login --command 'gh auth login'   # WSL: 右上に窓が出て id を出す
 ask-reason close --id <上の id>                         # 窓を閉じる
@@ -2939,7 +2942,7 @@ Claude Code に「理由を付けずに `gh auth login --help` を打って」�
 - 窓の無い確認の画面は断る（ask-reason の README の「What it does not stop」）。script の中で動くものや、走っている会話に人が打ったものは
   hook に見えない
 - 窓は WSL の ask-reason が `ask-reason.exe` を起こして出す。Windows の `ask-reason.exe` の版は、WSL の実行ファイルと同じにする（依頼の形の版が
-  変わった版どうしでは窓が出ない。0.1.0 から 0.3.0 まで同じ 1）
+  変わった版どうしでは窓が出ない。0.1.0 から 0.4.0 まで同じ 1）
 
 ### ask-reason の新しい版を出したとき
 
