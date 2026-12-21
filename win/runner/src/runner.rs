@@ -8,8 +8,20 @@ use crate::steps::{ApplyDecision, Mode, Outcome, Step, StepInfo, WingetNeeds};
 use std::collections::{HashSet, VecDeque};
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
+
+/// drop されたときに thread が panic で抜けているなら、`aborted` を立てる (並列の check の worker が、ほかの worker に止まれと知らせる)
+struct AbortOnPanic<'a>(&'a AtomicBool);
+
+impl Drop for AbortOnPanic<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+}
 
 /// `--jobs` を省いたときの既定の並列数 (CPU 論理コア数を 4〜6 にクランプ。取得不能時は 6)。
 pub fn default_jobs() -> usize {
@@ -206,6 +218,8 @@ enum Event {
 /// - `winget` 一括キャッシュ取得はワーカースレッド群と並行して即時開始し、非 `winget` 手順を先に消化して待ち時間を隠蔽する
 /// - 直接 `winget` を叩く手順は `RunCache` 内の専用セマフォで同時実行数を制限する
 /// - `progress` があれば、呼んだスレッドが手順の始めと終わりを受けて進み具合を出し ([`show_progress`])、全部が終わったら消す
+/// - スレッドが panic したら (runner の不具合。共有キャッシュと許しの取り直しの守りなど)、ほかのワーカーは今の手順を終えたところで止まる
+///   (`AbortOnPanic`)。scope は全部のスレッドを待ってから panic を返すので、残りの手順を流さずに落ちる
 /// - この関数が return した時点で `CachedSys`・`RunCache`・`winget` 一時 JSON キャッシュはすべてローカルスコープの Drop で確実に破棄される
 fn run_parallel_slots(
     ctx: &Ctx,
@@ -270,20 +284,30 @@ fn run_parallel_slots(
         let cached_sys = CachedSys::new(ctx.sys, &cache);
         let worker_count = jobs.min(active_count);
         let (events, received) = mpsc::channel::<Event>();
+        // thread が panic したら (runner の不具合)、ほかの worker は今の手順を終えたところで止まる。scope は全部の thread を待ってから panic を
+        // 返し、流した手順の出力は捨てられる (終了コード 101) ので、残りの手順を流しても利用者を待たせるだけになる (進み具合の輪も、手順の
+        // thread が全部抜けて送り口が閉じるまで抜けない)
+        let aborted = AtomicBool::new(false);
         // スレッドに渡す借り (move の closure が、参照を写して持つ。`ctx` は出力 (`&mut dyn Write`) を持ち、スレッドをまたいで渡せない)
-        let (queue, cache, cached_sys, results) = (&queue, &cache, &cached_sys, &results);
+        let (queue, cache, cached_sys, results, aborted) =
+            (&queue, &cache, &cached_sys, &results, &aborted);
         let (repo, roots, state_dir, host) = (&ctx.repo, &ctx.roots, &ctx.state_dir, &ctx.host);
 
         std::thread::scope(|scope| {
             if total_winget_needs.any_cache() {
                 scope.spawn(move || {
+                    let _abort = AbortOnPanic(aborted);
                     cache.ensure_winget_cache(cached_sys);
                 });
             }
             for _ in 0..worker_count {
                 let events = events.clone();
                 scope.spawn(move || {
+                    let _abort = AbortOnPanic(aborted);
                     loop {
+                        if aborted.load(Ordering::Relaxed) {
+                            break;
+                        }
                         let next = { queue.lock().unwrap_or_else(|e| e.into_inner()).pop_front() };
                         let Some(idx) = next else { break };
                         let _ = events.send(Event::Started(idx));
@@ -705,6 +729,8 @@ mod tests {
     //! - 2 フェーズの apply で上流が Apply して変えたら、下流は確かめ直して要るときだけ Apply する (推移的)。確かめ直して飛ばした手順・何も
     //!   変えなかった上流 (行が check と同じ ps1 の形・記録の更新だけ) は、下流に伝えない。変えたかが分からない上流は変えたとみる
     //! - 並列に確かめる間は、進み具合の 1 行を書き直し、終えたら消す (出力は出さないときと同じ。直列は出さない)
+    //! - 並列の worker が panic したら (runner の不具合)、止まらずに落ち、ほかの worker は今の手順を終えたところで止まる。apply は書き込む
+    //!   Phase 2 に進まない。手順の中で winget の同時実行の許しをまた取ると落ちる
 
     use super::*;
     use crate::host::{Groups, parse};
@@ -1357,6 +1383,133 @@ mod tests {
             let t = progress_text(105, 112, 16, 125, Some(id));
             assert!(display_width(&t) <= PROGRESS_MAX_WIDTH, "{t}");
         }
+    }
+
+    /// 待つ手順 (`DelayedStep`) の名前 (`info` は `&'static str` を取る)
+    const SLOW_IDS: [&str; 20] = [
+        "slow-01", "slow-02", "slow-03", "slow-04", "slow-05", "slow-06", "slow-07", "slow-08",
+        "slow-09", "slow-10", "slow-11", "slow-12", "slow-13", "slow-14", "slow-15", "slow-16",
+        "slow-17", "slow-18", "slow-19", "slow-20",
+    ];
+
+    /// 共有キャッシュの値 (`user_path`) を初期化している間に、その中から同じ値を引く手順 (runner の不具合の見本。守りが panic にする)
+    struct ReentersUserPath;
+
+    impl Step for ReentersUserPath {
+        fn info(&self) -> StepInfo {
+            info("reenters", Gate::Always, true)
+        }
+        fn run(&self, ctx: &mut Ctx, _mode: Mode) -> Vec<Outcome> {
+            let cache = ctx.sys.cache().expect("並列の経路は共有キャッシュを繋ぐ");
+            let _ = cache.user_path(|| cache.user_path(|| Err("内側".to_string())));
+            unreachable!("初期化の中の取り直しで panic する")
+        }
+    }
+
+    /// 流された mode を控える手順
+    struct RecordsMode(std::sync::Arc<TrackedMutex<Vec<Mode>>>);
+
+    impl Step for RecordsMode {
+        fn info(&self) -> StepInfo {
+            info("records", Gate::Always, true)
+        }
+        fn run(&self, _ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
+            self.0.lock().push(mode);
+            vec![Outcome::new(Kind::Fix, "差分あり")]
+        }
+    }
+
+    /// `steps` を偽の口で並列の経路に渡す。`with_progress` なら、端末の stderr と同じく進み具合も出す (呼んだスレッドが、手順のスレッドの
+    /// 送り口が全部閉じるまで待つ)。`crate::testutil::panic_text` の中で流す (止まる作りでも試験ごと止まらない)
+    fn run_with_fake(steps: &[Box<dyn Step>], mode: Mode, jobs: usize, with_progress: bool) {
+        let sys = FakeSys::new(|_| unreachable!());
+        let mut out = Vec::new();
+        let mut ctx = Ctx {
+            repo: "/r".into(),
+            roots: Roots::from_home(Path::new("/h")),
+            state_dir: "/s".into(),
+            host: host_of(Some("")),
+            sys: &sys,
+            out: &mut out,
+        };
+        let mut progress = Vec::new();
+        let progress: Option<&mut dyn Write> = if with_progress {
+            Some(&mut progress)
+        } else {
+            None
+        };
+        let _ = execute_with_progress(&mut ctx, mode, steps, jobs, progress);
+    }
+
+    /// 並列の worker が panic したら (runner の不具合)、止まらずに落ち、ほかの worker は今の手順を終えたところで止まる (残りの手順を流さない)。
+    /// 進み具合を出していても同じ。apply なら、書き込む Phase 2 に進まない
+    #[test]
+    fn a_panicking_worker_fails_fast_before_any_apply() {
+        for with_progress in [false, true] {
+            let started = std::sync::Arc::new(TrackedMutex::new(Vec::new()));
+            let started_in = std::sync::Arc::clone(&started);
+            let text = crate::testutil::panic_text(move || {
+                let mut steps: Vec<Box<dyn Step>> = vec![Box::new(ReentersUserPath)];
+                for id in SLOW_IDS {
+                    steps.push(Box::new(DelayedStep {
+                        info: info(id, Gate::Always, true),
+                        delay_ms: 50,
+                        kind: Kind::Ok,
+                        started: std::sync::Arc::clone(&started_in),
+                    }));
+                }
+                run_with_fake(&steps, Mode::Check, 2, with_progress);
+            });
+            assert!(
+                text.is_some(),
+                "worker の panic で落ちない (進み具合 {with_progress})"
+            );
+            let n = started.lock().len();
+            assert!(
+                n < SLOW_IDS.len() / 2,
+                "panic の後も残りの手順を流した ({n} 本。進み具合 {with_progress})"
+            );
+        }
+
+        let modes = std::sync::Arc::new(TrackedMutex::new(Vec::new()));
+        let modes_in = std::sync::Arc::clone(&modes);
+        let text = crate::testutil::panic_text(move || {
+            let steps: Vec<Box<dyn Step>> =
+                vec![Box::new(ReentersUserPath), Box::new(RecordsMode(modes_in))];
+            run_with_fake(&steps, Mode::Apply { force: false }, 2, true);
+        });
+        assert!(text.is_some(), "Phase 1 の panic で落ちない");
+        assert!(
+            modes.lock().iter().all(|m| *m == Mode::Check),
+            "Phase 1 の panic の後に apply した: {:?}",
+            modes.lock()
+        );
+    }
+
+    /// winget を直に打つ手順の中で winget の同時実行の許しをまた取ると (runner の不具合)、許しが残っていても止まらずに落ちる
+    #[test]
+    fn reacquiring_the_winget_permit_inside_a_step_panics() {
+        struct Reacquires;
+        impl Step for Reacquires {
+            fn info(&self) -> StepInfo {
+                info("reacquires", Gate::Always, true)
+            }
+            fn winget_needs(&self) -> WingetNeeds {
+                WingetNeeds {
+                    direct_winget: true,
+                    ..WingetNeeds::default()
+                }
+            }
+            fn run(&self, ctx: &mut Ctx, _mode: Mode) -> Vec<Outcome> {
+                let _again = ctx.sys.cache().unwrap().acquire_winget_permit();
+                unreachable!("許しの取り直しで panic する")
+            }
+        }
+        let text = crate::testutil::panic_text(|| {
+            let steps: Vec<Box<dyn Step>> = vec![Box::new(Reacquires)];
+            run_with_fake(&steps, Mode::Check, 4, true);
+        });
+        assert!(text.is_some(), "許しの取り直しで落ちない");
     }
 
     /// 並列実行の共有キャッシュにより、複数ステップからの `user_path::read` / `user_env::read_user_env` の外部プロセス起動が各 1 回に集約される
