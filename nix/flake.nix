@@ -817,12 +817,13 @@
           });
         }
         // {
-          # pjp-ghq-pull の package そのもの。build の中で cargo test を流す (何を確かめるかは
-          # pkgs/pjp-ghq-pull/tests/*.rs の先頭)。macOS (aarch64-darwin) でも build と test を通すので全 system
-          pjp-ghq-pull-test = ghqPull;
-          # agent-selector (c・cs・a・x) の package そのもの。build の中で cargo test を流す (何を確かめるかは
-          # pkgs/agent-selector/tests/*.rs の先頭)。macOS (aarch64-darwin) でも build と test を通すので全 system
-          agent-selector-test = agentSelector;
+          # pjp-ghq-pull の package を doCheck = true に戻したもの。build の中で cargo test を流す (package は PC の build を軽くする
+          # ため試験を外しているので、試験はここだけで流れる。何を確かめるかは pkgs/pjp-ghq-pull/tests/*.rs の先頭)。macOS
+          # (aarch64-darwin) でも build と test を通すので全 system
+          pjp-ghq-pull-test = ghqPull.overrideAttrs { doCheck = true; };
+          # agent-selector (c・cs・a・x) の package を doCheck = true に戻したもの。build の中で cargo test を流す (試験はここだけで
+          # 流れる。何を確かめるかは pkgs/agent-selector/tests/*.rs の先頭)。macOS (aarch64-darwin) でも build と test を通すので全 system
+          agent-selector-test = agentSelector.overrideAttrs { doCheck = true; };
           # ハブと子の道具の workspace の cargo fmt --check と cargo clippy --workspace --all-targets -- -D warnings (agent-selector-lint と
           # 同じ形)
           pjp-tools-lint = pjpTools.overrideAttrs (old: {
@@ -841,8 +842,9 @@
               touch $out
             '';
           });
-          # ハブと子の道具の package そのもの。build の中で cargo test を流す (何を確かめるかは各 crate の試験の先頭)。全 system
-          pjp-tools-test = pjpTools;
+          # ハブと子の道具の package を doCheck = true に戻したもの。build の中で cargo test を流す (試験はここだけで流れる。
+          # 何を確かめるかは各 crate の試験の先頭)。全 system
+          pjp-tools-test = pjpTools.overrideAttrs { doCheck = true; };
           # ntn (pkgs/ntn) の package そのもの。build の installCheck が `ntn --version` を版と照らす。配布物は system
           # ごとに違うので、macOS (aarch64-darwin) でも build する (全 system)
           ntn-test = pkgs.callPackage ./pkgs/ntn { };
