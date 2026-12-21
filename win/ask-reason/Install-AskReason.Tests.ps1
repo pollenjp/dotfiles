@@ -75,6 +75,9 @@ Test-Case '0.2.0 の Tree は Release の zip を展開した中身の値' '0d86
 Test-Case '0.3.0 の Msi は Release の ask-reason-windows.msi.sha256 と同じ値' 'fdbb33e727069d3fe5198345e067e42ae88655b4c1d5381c89e7406897883a26' { (Get-AskReasonReleases)['0.3.0'].Msi }
 Test-Case '0.3.0 の Zip は Release の ask-reason-windows.zip.sha256 と同じ値' 'f5c4ce8f8e534af0d6c16a8cc6a714b93ff07a632bc920fb92c1b6abd8c2c5dc' { (Get-AskReasonReleases)['0.3.0'].Zip }
 Test-Case '0.3.0 の Tree は Release の zip を展開した中身の値' '186081520b23b42846eb5f241d6de4fe1370d298c7bef5c7e6f240ba55f08b78' { (Get-AskReasonReleases)['0.3.0'].Tree }
+Test-Case '0.4.0 の Msi は Release の ask-reason-windows.msi.sha256 と同じ値' 'dd9e8952d6e6e2a68828ef4b27a4c118eb03faa237b55065d7b5454c5ea98c1a' { (Get-AskReasonReleases)['0.4.0'].Msi }
+Test-Case '0.4.0 の Zip は Release の ask-reason-windows.zip.sha256 と同じ値' '97c0fc7e1138b89780d17c96a107e4271e684d85f82c3c64657478fae84ff448' { (Get-AskReasonReleases)['0.4.0'].Zip }
+Test-Case '0.4.0 の Tree は Release の zip を展開した中身の値' '961798c8aec7f6f8e1725c6312ca5a816609781c7ce650f5aa17ac1ffd25fb84' { (Get-AskReasonReleases)['0.4.0'].Tree }
 Test-Case '表のどの版にも Zip と Tree がある' 0 { @((Get-AskReasonReleases).Values | Where-Object { -not ($_.Zip -and $_.Tree) }).Count }
 Test-Case '表の値はどれも 64 桁の小文字の 16 進' 0 { @((Get-AskReasonReleases).Values | ForEach-Object { $_.Zip; $_.Tree; if ($_.ContainsKey('Msi')) { $_.Msi } } | Where-Object { "$_" -cnotmatch '^[0-9a-f]{64}$' }).Count }
 Test-Case '表の版はどれも X.Y.Z' 0 { @((Get-AskReasonReleases).Keys | Where-Object { "$_" -notmatch '^\d+\.\d+\.\d+$' }).Count }

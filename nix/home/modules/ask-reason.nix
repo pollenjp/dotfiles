@@ -30,8 +30,9 @@
 # switch で外す・前の世代に戻す・setup が hook を外す手順の前で落ちる、のどれでも ask-reason が消えて hook が残り、全部の shell の
 # コマンドが止まる。入口の置き場所と中身は世代を切り替えても変わらず、Codex が hook の中身で覚える信頼も版上げで外れない。
 #
-# 表示の言語 (ASK_REASON_LANG) と規則のファイル (~/.config/ask-reason/rules.json。人が書き、ask-reason は書かない) は、dotfiles では
-# 決めない (nix/README.md の「ask-reason」)。
+# 表示の言語 (ASK_REASON_LANG) は、dotfiles では決めない (nix/README.md の「ask-reason」)。
+# 規則のファイル ~/.config/ask-reason/rules.json (files/ask-reason/rules.json。ask-reason は読むだけで書かない) は、ask-reason を入れる
+# マシンに置く。Windows には同じファイルを win/manifest.toml (base = "nix") が %LOCALAPPDATA%\ask-reason\rules.json へ配る。
 {
   config,
   lib,
@@ -104,6 +105,11 @@ let
 in
 {
   home.packages = lib.optional enable wrapped;
+
+  # 追加の規則 (Playwright Extension 接続許可の 2 段階承認など)。ask-reason を入れるマシンに置く (ask-reason は読むだけで書かない)
+  xdg.configFile = lib.mkIf enable {
+    "ask-reason/rules.json".source = ../../files/ask-reason/rules.json;
+  };
 
   # hook の入口を置く (中身が同じなら何もしない)。動いている hook が読みかけの入口を起こさないよう、同じ dir の一時の名前に書いてから
   # mv する。off にしても消さない (登録が外れる前に入口が消えると、hook が残ったまま起きない)

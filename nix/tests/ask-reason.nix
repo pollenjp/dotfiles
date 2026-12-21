@@ -18,6 +18,7 @@
 #     - ask-reason.json は、入るマシンで enable と hook.enable が true、入らないマシンでどちらも false。hook.command はどちらも hook の
 #       入口 (~/.local/share/dotfiles/hooks/ask-reason。off のマシンで、dotfiles が置いた hook だけを外すのに使う)。改行で終わる
 #     - 入るマシンにだけ、入口を置く activation (writeBoundary の後。中身が違うときだけ、一時の名前に書いてから mv) がある
+#     - 規則のファイル ~/.config/ask-reason/rules.json は、入るマシンに files/ask-reason/rules.json を置き、入らないマシンには置かない
 #   ビルド時 (このランナーの system だけ。build するのは minimum のホストだけ。all の profile は道具が多く重い)
 #     - 入るマシンの profile の bin/ask-reason は、この包みのもの。入らないマシンの profile に bin/ask-reason は無い
 #     - profile の ask-reason --version は、呼ぶ側の PATH に何も無くても pkgs/ask-reason の版を出す
@@ -29,6 +30,9 @@
 #     - setup の bootstrap-{claude-hook,codex-hooks,agy-hooks}.sh が ask-reason.json を読む jq の式 (script の ask_on= と ask_mine= の行) は、
 #       この module が書いた ask-reason.json から、入るマシンでは true と入口を、入らないマシンでは false と入口を読む (書く側と読む側の
 #       欄の名前が揃っている)
+#     - 置いた rules.json をこの版の ask-reason が読む: ask-reason rules が終了コード 0 で playwright-cli-attach を出し、hook claude は
+#       理由の無い powershell -File '…\playwright-cli.ps1' attach --extension=chrome 等を ASK_REASON の書き方を添えて断り、当たらないコマンドには
+#       何も返さない
 {
   lib,
   pkgs,
@@ -100,6 +104,7 @@ let
     in
     if found == [ ] then null else lib.head found;
   state = cfg: cfg.home.file.".local/state/dotfiles/ask-reason.json".text;
+  rulesJson = cfg: cfg.xdg.configFile."ask-reason/rules.json" or null;
   exeFor = user: "/mnt/c/Users/${user}/AppData/Local/Programs/ask-reason/ask-reason.exe";
   entryOf = cfg: "${cfg.home.homeDirectory}/.local/share/dotfiles/hooks/ask-reason";
   stateWith = e: cfg: {
@@ -174,6 +179,22 @@ let
     {
       name = "ask-reason.json は改行で終わる";
       ok = lib.hasSuffix "\n" (state wslAll) && lib.hasSuffix "\n" (state linuxAll);
+    }
+    {
+      name = "規則のファイル ~/.config/ask-reason/rules.json は入るマシンに files/ask-reason/rules.json を置き、入らないマシンには置かない";
+      ok =
+        lib.all
+          (cfg: rulesJson cfg != null && "${(rulesJson cfg).source}" == "${../files/ask-reason/rules.json}")
+          [
+            wslAll
+            wslOn
+            wslNoName
+          ]
+        && lib.all (cfg: rulesJson cfg == null) [
+          wslMinimum
+          linuxAll
+          linuxOptIn
+        ];
     }
   ];
 
@@ -269,6 +290,37 @@ pkgs.runCommand "ask-reason-state" { nativeBuildInputs = [ pkgs.jq ]; } ''
       fi
     done
     echo "ok   setup の 3 つの bootstrap が ask-reason.json を読む jq の式は、この module が書いた ask-reason.json から on か と hook の入口を読む"
+
+    # 置いた rules.json を、この版の ask-reason rules と ask-reason hook claude が読む
+    rules_home=$TMPDIR/h-rules
+    mkdir -p "$rules_home/.config/ask-reason"
+    cp ${(rulesJson wslOn).source} "$rules_home/.config/ask-reason/rules.json"
+    rc=0
+    got=$(env -i PATH=/nonexistent HOME="$rules_home" "$profile/bin/ask-reason" rules) || rc=$?
+    if [[ $rc != 0 ]] || [[ $got != *playwright-cli-attach* ]]; then
+      echo "ask-reason-state: ask-reason rules が 0 で playwright-cli-attach を出さない (rc=$rc): 「$got」" >&2
+      exit 1
+    fi
+    for cmd in \
+      "powershell -NoProfile -ExecutionPolicy Bypass -File 'C:\\path\\playwright-cli.ps1' attach --extension=chrome" \
+      "playwright-cli attach --extension" \
+      "npx @playwright/cli attach --extension=chrome"; do
+      payload=$(jq -nc --arg cmd "$cmd" '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"t-pw","session_id":"s1","tool_input":{"command":$cmd}}')
+      rc=0
+      got=$(env -i PATH=/nonexistent HOME="$rules_home" "$profile/bin/ask-reason" hook claude <<<"$payload") || rc=$?
+      if [[ $rc != 0 ]] || [[ $got != *'"permissionDecision":"deny"'* ]] || [[ $got != *ASK_REASON* ]]; then
+        echo "ask-reason-state: rules.json で理由の無い「$cmd」を ASK_REASON の書き方を添えて断らない (rc=$rc): 「$got」" >&2
+        exit 1
+      fi
+    done
+    non_match=$(jq -nc --arg cmd "powershell -NoProfile -ExecutionPolicy Bypass -File 'C:\\path\\playwright-cli.ps1' snapshot" '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"t-pw-ok","session_id":"s1","tool_input":{"command":$cmd}}')
+    rc=0
+    got=$(env -i PATH=/nonexistent HOME="$rules_home" "$profile/bin/ask-reason" hook claude <<<"$non_match") || rc=$?
+    if [[ $rc != 0 ]] || [[ -n $got ]]; then
+      echo "ask-reason-state: 規則に当たらない playwright-cli snapshot に hook claude が答えを返した (rc=$rc): 「$got」" >&2
+      exit 1
+    fi
+    echo "ok   置いた rules.json を ask-reason rules が playwright-cli-attach として認識し、hook claude が理由の無い attach --extension を断る"
   ''}
   touch $out
 ''

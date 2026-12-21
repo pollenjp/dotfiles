@@ -3,7 +3,7 @@
 #
 # GitHub の Release に置いた静的な実行ファイル (musl。ask-reason-<arch>-linux) を、版と system ごとの SHA-256 で固定して入れる。
 # SHA-256 は Release の隣の .sha256 の値。WSL の実行ファイルは規則を読み、hook に答え、記録を書き、窓は Windows の ask-reason.exe
-# (win/ask-reason/Install-AskReason.ps1 が同じ版の MSI で入れる) に出させる。WSL の側が渡す依頼の形 (版。0.1.0 から 0.3.0 まで同じ 1) が
+# (win/ask-reason/Install-AskReason.ps1 が同じ版の MSI で入れる) に出させる。WSL の側が渡す依頼の形 (版。0.1.0 から 0.4.0 まで同じ 1) が
 # 変わった版どうしでは窓が出ないので、版を上げるときは version とこの表を、Install-AskReason.ps1 の表と同じ PR で上げる (手順は
 # nix/README.md の「ask-reason の新しい版を出したとき」)。
 #
@@ -20,17 +20,17 @@
 }:
 
 let
-  version = "0.3.0";
+  version = "0.4.0";
   # system → Release の asset の名前と、その .sha256 の値
   # (https://github.com/pollenjp/ask-reason/releases/download/v<version>/<name>.sha256)
   assets = {
     x86_64-linux = {
       name = "ask-reason-x86_64-linux";
-      sha256 = "1ef85615c5f6e9845b20a22c913b6c49c755e8af8be1e9bc6bfa15b64fff6234";
+      sha256 = "9730109fb48a0e420439f8db3a085b69c5705e059e138f419970cc060b1a27d6";
     };
     aarch64-linux = {
       name = "ask-reason-aarch64-linux";
-      sha256 = "fbeed6bb02147a71d03aa5a17a2ea85b8104badcbf08d8052bca942e21586ce0";
+      sha256 = "0172d3ee5e4bf1424f9f3da2f2b970e830cc9238a7c283bd4f37d7c3d26598cb";
     };
   };
   system = stdenvNoCC.hostPlatform.system;
