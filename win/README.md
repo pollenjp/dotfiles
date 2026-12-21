@@ -65,6 +65,7 @@ PowerShell の `Install-*`。
 | `cua-driver/Install-CuaDriver.ps1` | `%USERPROFILE%\.config\powershell\Install-CuaDriver.ps1` | Cua Driver (`trycua/cua` の `cua-driver-rs-v<版>`) を GitHub の Release の binary zip から固定した版 (SHA-256 も固定) で `%LOCALAPPDATA%\Programs\cua-driver` に展開し、ユーザー PATH に足す (UAC・常駐タスク・AGPL 拡張なし)。PowerShell の `Install-CuaDriver` から呼ぶ。入れて揃えるのは runner の `cua-driver` で、ホストの値の `[tools] windowsCuaDriver` が on (グループ `all` の既定。`almost`・`minimum` では off) のマシンだけ ([後述](#cua-driver)) |
 | `op-reason/Install-OpReason.ps1` | `%USERPROFILE%\.config\powershell\Install-OpReason.ps1` | Windows の op-reason (自作の OSS。1Password CLI の wrapper) を、GitHub の Release から固定した版 (SHA-256 も固定) で `%LOCALAPPDATA%\Programs\op-reason` に入れる (v0.11.0 から既定は Per-User MSI インストーラー `op-reason-windows.msi` で、ユーザーの `PATH` とスタートメニューも登録。既存 zip 環境からの自動移行と Smart App Control 向けの `-Method zip` フォールバックを持つ)。PowerShell の `Install-OpReason` から呼ぶ。入れて揃えるのは runner の `op-reason` で、ホストの値の `[tools] onePassword` が on のマシンだけ ([後述](#op-reason)) |
 | `ask-reason/Install-AskReason.ps1` | `%USERPROFILE%\.config\powershell\Install-AskReason.ps1` | Windows の ask-reason (自作の OSS。エージェントが人に何かを求めるコマンドの前に理由の窓を出す) を、GitHub の Release から固定した版 (SHA-256 も固定) の per-user の MSI で `%LOCALAPPDATA%\Programs\ask-reason` に入れる (ユーザーの `PATH` とスタートメニューにも登録。UAC は出ない)。PowerShell の `Install-AskReason` から呼ぶ。入れて揃えるのは runner の `ask-reason` で、ホストの値の `[tools] windowsAskReason` が on のマシンだけ ([後述](#ask-reason)) |
+| (`nix/files/ask-reason/rules.json`) | `%LOCALAPPDATA%\ask-reason\rules.json` | ask-reason の追加の規則 (Playwright Extension 接続許可の 2 段階承認 `playwright-cli-attach` など)。Linux (WSL) の home-manager も同じファイルを `~/.config/ask-reason/rules.json` に置くので `nix/` に置き、manifest の `base = "nix"` で配る ([後述](#ask-reason)) |
 | `link-picker/Install-LinkPicker.ps1` | `%USERPROFILE%\.config\powershell\Install-LinkPicker.ps1` | Windows の link-picker (自作の OSS。リンクを押すたびに、開くブラウザの profile と仮想デスクトップを選ぶ窓を出す) を、GitHub の Release から固定した版 (SHA-256 も固定) の per-user の MSI で `%LOCALAPPDATA%\Programs\link-picker` に入れる (UAC は出ない。Windows Installer を使えない PC は zip の `link-picker.exe install`)。既定のブラウザは替えず、既定でなければ知らせる。PowerShell の `Install-LinkPicker` から呼ぶ。入れて揃えるのは runner の `link-picker` で、ホストの値の `[tools] windowsLinkPicker` が on (既定は設定グループで決まる) のマシンだけ ([後述](#link-picker)) |
 | `ntn/Install-Ntn.ps1` | `%USERPROFILE%\.config\powershell\Install-Ntn.ps1` | Notion の CLI の ntn を winget の `Notion.ntn` で固定した版に揃える。PowerShell の `Install-Ntn` から呼ぶ。入れて揃えるのは runner の `ntn` で、ホストの値の `[tools] windowsNtn` が on (既定は設定グループで決まる) のマシン ([後述](#ntn)) |
 | `claude-code/Install-ClaudeCode.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeCode.ps1` | Claude Code を winget の `Anthropic.ClaudeCode` で固定した版に揃える。PowerShell の `Install-ClaudeCode` から呼ぶ。入れて揃えるのは runner の `claude-code` で、ホストの値の `[tools] windowsClaudeCode` が on (既定は設定グループで決まる) のマシン ([後述](#claude-code)) |
@@ -6005,7 +6006,7 @@ ask-reason ([`nix/README.md`「ask-reason」](../nix/README.md#ask-reason)) も�
 - 置き場所は `%LOCALAPPDATA%\Programs\ask-reason`。MSI は `ADDLOCAL=Core,PathExe,StartMenuShortcut` (0.2.0 以前は `Core,PathExe`) で入れ、このフォルダーをユーザーの `PATH` の末尾に足し、スタートメニューに `ask-reason` (設定の窓) のショートカットを置く (新しく
   開く端末から `ask-reason log`・`ask-reason rules` を打てる。WSL は `wsl --shutdown` の後に `PATH` でも見つける。WSL の ask-reason は既定で
   `ASK_REASON_EXE` でこの場所を指すので、`PATH` を待たない)。「インストールされているアプリ」にも出る
-- 版は `Install-AskReason.ps1` の `-Version` の既定値 (今は `0.3.0`) の 1 か所で、その版の MSI の SHA-256 (`Msi`)・zip の SHA-256 (`Zip`)・中身の値
+- 版は `Install-AskReason.ps1` の `-Version` の既定値 (今は `0.4.0`) の 1 か所で、その版の MSI の SHA-256 (`Msi`)・zip の SHA-256 (`Zip`)・中身の値
   (`Tree`) を同じファイルの表 (`Get-AskReasonReleases`) で固定する。`Msi` と `Zip` は Release に置いた `.sha256` の中身と同じ。WSL の実行ファイルの版
   (`nix/pkgs/ask-reason/default.nix` の `version`) と同じにする (試験が突き合わせる。WSL の側が渡す依頼の形の版が変わった版どうしでは窓が出ない)
 - 自作のアプリの Release なので、type-clipboard・op-reason と同じく公開からの猶予 (7 日) は置かない。中身は SHA-256 で固定する
@@ -6014,7 +6015,9 @@ ask-reason ([`nix/README.md`「ask-reason」](../nix/README.md#ask-reason)) も�
   そのときはホストの値の `windowsAskReason` を外す (hook の手順は、起きない exe を登録しない。[ask-reason の hook](#ask-reason-の-hook))
 - 表示の言語 (`ASK_REASON_LANG`) は dotfiles では決めない (既定は英語。日本語にするならユーザーの環境変数に `ASK_REASON_LANG=ja`。runner が UAC の前に
   出す窓だけは、決めていなければ日本語にする。[UAC の前の窓 (runner)](#uac-の前の窓-runner))。規則
-  (`%LOCALAPPDATA%\ask-reason\rules.json`) は人が書き、dotfiles も ask-reason も書かない。記録 (`%LOCALAPPDATA%\ask-reason\log.jsonl`) にも触らない
+  (`%LOCALAPPDATA%\ask-reason\rules.json`) は `nix/files/ask-reason/rules.json` (Linux の `~/.config/ask-reason/rules.json` と同じファイル) を
+  manifest (`base = "nix"`、手順 `files`) で配り、Playwright Extension 接続許可の 2 段階承認 (`playwright-cli-attach`、`wait: true`) などの追加の規則を
+  入れる (ask-reason は読むだけで書かず、ask-reason を入れないホストでは読まれない)。記録 (`%LOCALAPPDATA%\ask-reason\log.jsonl`) にも触らない
 
 | 打つもの | すること |
 | --- | --- |
@@ -6067,6 +6070,7 @@ ask-reason の hook を、ask-reason を入れたホスト (ホストの値の `
 | `claude-hook` | `%USERPROFILE%\.claude\settings.json` の `PreToolUse`・`PostToolUse`・`PostToolUseFailure` の matcher `Bash\|PowerShell` に、exec form で 1 件ずつ: `{"type": "command", "command": "<%LOCALAPPDATA%\Programs\ask-reason\ask-reason.exe>", "args": ["hook", "claude"], "timeout": 90, "onFailure": "block"}` (`PreToolUse`) と、`timeout` 30 で `onFailure` を書かないもの (後の 2 つ。0 以外で終わったコマンドの後は `PostToolUseFailure` にだけ来る) |
 | `codex-hooks` | `%USERPROFILE%\.codex\hooks.json` の `PreToolUse` (timeout 90) と `PostToolUse` (timeout 30) の matcher `Bash` の末尾に、`& '<ask-reason.exe>' 'hook' 'codex'` (guard と同じく winquote で組み、終了コードを返す行を足す)。Codex は hook ごとに中身の hash で信頼を覚えるので、足したとき (と中身を変えたとき) は Codex の `/hooks` で信頼し直す (締めの行が知らせる)。Codex は落ちた hook のコマンドを止めない |
 | `agy-hooks` | `%USERPROFILE%\.gemini\config\hooks.json` のキー `dotfiles-ask-reason` に、matcher `run_command` の `<ask-reason.exe> hook agy` (`PreToolUse` は timeout 90、`PostToolUse` は 30)。agy は `cmd /c` で流し二重引用符を含められないので (guard と同じ)、引用符を付けずに書く。パスに空白などがあれば 8.3 の短いパスにし、それも取れなければ置かずに締めの行に知らせる |
+| `files` | `%LOCALAPPDATA%\ask-reason\rules.json` (`nix/files/ask-reason/rules.json`。Linux の `~/.config/ask-reason/rules.json` と同じファイル。どのホストにも配るが、ask-reason を入れないホストでは読まれない)。Playwright Extension 接続許可の 2 段階承認 (`playwright-cli-attach`、`wait: true`) などの追加の規則 |
 
 - 登録するのは、置き場所の `ask-reason.exe` が `--version` に「ask-reason <版>」と答えるときだけ。答えなければ (まだ入っていない・Smart App
   Control に止められた) 登録せず、前に登録したものも外して、締めの行に知らせる。Claude Code の `PreToolUse` は `onFailure: "block"` (hook が

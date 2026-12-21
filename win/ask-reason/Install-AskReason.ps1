@@ -49,7 +49,7 @@ BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '0.3.0',
+    [string]$Version = '0.4.0',
     [switch]$Check,
     [string]$InstallDir = ''
 )
@@ -78,6 +78,11 @@ function Get-AskReasonReleases {
             Msi  = 'fdbb33e727069d3fe5198345e067e42ae88655b4c1d5381c89e7406897883a26'
             Zip  = 'f5c4ce8f8e534af0d6c16a8cc6a714b93ff07a632bc920fb92c1b6abd8c2c5dc'
             Tree = '186081520b23b42846eb5f241d6de4fe1370d298c7bef5c7e6f240ba55f08b78'
+        }
+        '0.4.0' = @{
+            Msi  = 'dd9e8952d6e6e2a68828ef4b27a4c118eb03faa237b55065d7b5454c5ea98c1a'
+            Zip  = '97c0fc7e1138b89780d17c96a107e4271e684d85f82c3c64657478fae84ff448'
+            Tree = '961798c8aec7f6f8e1725c6312ca5a816609781c7ce650f5aa17ac1ffd25fb84'
         }
     }
 }

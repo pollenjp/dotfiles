@@ -1,0 +1,28 @@
+{
+  "rules": [
+    {
+      "name": "playwright-cli-attach",
+      "match": {
+        "program": [
+          "playwright-cli",
+          "playwright-cli.cmd",
+          "playwright-cli.sh",
+          "playwright-cli.ps1",
+          "@playwright/cli"
+        ],
+        "args": ["attach"],
+        "contains": ["--extension"]
+      },
+      "ask": {
+        "en": "Browser tab access (Playwright Extension): Playwright opens a tab in your browser and asks you to choose and allow which tab or tab group it may control.",
+        "ja": "ブラウザのタブ操作の許可 (Playwright Extension) を求めます。ブラウザに接続許可のタブが開き、操作を許すタブやタブグループを選ぶよう求めます。"
+      },
+      "where": {
+        "en": "In your web browser (Playwright Extension connection tab).",
+        "ja": "ブラウザ (Playwright Extension の接続許可タブ)。"
+      },
+      "kind": "approval",
+      "wait": true
+    }
+  ]
+}
