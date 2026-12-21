@@ -1,4 +1,4 @@
-//! check: agent-selector-test (nix/flake.nix。package の build の中の cargo test が流す。fish は default.nix の nativeCheckInputs) と、
+//! check: agent-selector-test (nix/flake.nix。doCheck を戻した package の build の中の cargo test が流す。fish は default.nix の nativeCheckInputs) と、
 //! CI の win-runner (windows-latest の pwsh)
 //!
 //! ## 確かめること

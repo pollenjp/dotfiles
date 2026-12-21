@@ -1,4 +1,4 @@
-//! check: agent-selector-test (nix/flake.nix。package の build の中の cargo test が流す)
+//! check: agent-selector-test (nix/flake.nix。doCheck を戻した package の build の中の cargo test が流す)
 //!
 //! ## 確かめること
 //!

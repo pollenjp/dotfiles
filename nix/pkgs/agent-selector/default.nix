@@ -32,9 +32,10 @@
 # 確かめて %LOCALAPPDATA%\dotfiles\bin\ に置く (無ければ同じ Cargo.lock で cargo build)。
 #
 #   - rustPlatform.buildRustPackage と Cargo.lock (cargoLock.lockFile)。crate の版は公開から 7 日以上経ったものに限る
-#   - build の中で cargo test を流す (何を確かめるかは tests/*.rs の先頭)。flake の checks の agent-selector-test はこの package
-#     そのもの、agent-selector-lint は cargo fmt --check と cargo clippy -D warnings。Windows の側は CI の win-runner が
-#     windows-latest で clippy と test を流す
+#   - この package (home と packages.agent-selector) の build では cargo test を流さない (doCheck = false。各 PC の switch の build を
+#     軽くするため)。試験は flake の checks の agent-selector-test (この package を doCheck = true に戻したもの。CI と nix flake check)
+#     だけで流す (何を確かめるかは tests/*.rs の先頭)。agent-selector-lint は cargo fmt --check と cargo clippy -D warnings。
+#     Windows の側は CI の win-runner が windows-latest で clippy と test を流す
 #   - 直すときの道具は flake の devShells.agent-selector (cargo・rustc・clippy・rustfmt)
 #   - 1 行を本物の bash・fish に読ませる試験 (tests/shell_line.rs) のために、fish を nativeCheckInputs に置き、shell が無ければ落ちるように
 #     AGENT_SELECTOR_SHELL_TESTS=require を付ける (bash は stdenv にある)
@@ -60,6 +61,8 @@ rustPlatform.buildRustPackage {
 
   cargoLock.lockFile = ./Cargo.lock;
 
+  # 試験は flake の checks の agent-selector-test だけで流す (上の頭のコメント)
+  doCheck = false;
   nativeCheckInputs = [ fish ];
   env.AGENT_SELECTOR_SHELL_TESTS = "require";
 

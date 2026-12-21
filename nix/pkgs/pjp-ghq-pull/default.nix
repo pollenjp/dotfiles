@@ -10,9 +10,10 @@
 #   - rustPlatform.buildRustPackage と Cargo.lock (cargoLock.lockFile)。crate の版は公開から 7 日以上経ったものに限る
 #     (cargo には猶予の設定が無いので、Cargo.lock を作り直したら crates.io の公開日時を見て、新しすぎる版は
 #     cargo update -p <名前> --precise <前の版> で下げる)
-#   - build の中で cargo test を流す (一時ディレクトリに bare の remote と clone を作り、本物の git と ghq で判定を確かめる)。
-#     flake の checks の pjp-ghq-pull-test はこの package そのもの、pjp-ghq-pull-lint は cargo fmt --check と
-#     cargo clippy -D warnings
+#   - この package (home と packages.pjp-ghq-pull) の build では cargo test を流さない (doCheck = false。各 PC の switch の build を
+#     軽くするため)。試験 (一時ディレクトリに bare の remote と clone を作り、本物の git と ghq で判定を確かめる) は flake の checks の
+#     pjp-ghq-pull-test (この package を doCheck = true に戻したもの。CI と nix flake check) だけで流す。pjp-ghq-pull-lint は
+#     cargo fmt --check と cargo clippy -D warnings
 #   - 直すときの道具は flake の devShells.pjp-ghq-pull (cargo・rustc・clippy・rustfmt・git・ghq)
 #
 # Linux はこの package (全ホストの PATH。modules/packages.nix)、Windows は CI (.github/workflows/pjp-ghq-pull-release.yml) が
@@ -51,6 +52,8 @@ rustPlatform.buildRustPackage {
 
   cargoLock.lockFile = ./Cargo.lock;
 
+  # 試験は flake の checks の pjp-ghq-pull-test だけで流す (上の頭のコメント)
+  doCheck = false;
   # cargo test が一時の repo を作る git と、repo の一覧を読む ghq
   nativeCheckInputs = [
     git

@@ -2255,7 +2255,7 @@ WSL・macOS・Windows のネイティブ（PowerShell。上の win/README.md の
 
 **試すときは `~/ghq` に向けない**（fetch と merge で checkout が変わる）。一時ディレクトリに bare の remote と clone を
 作り、`--root` でその ghq root を指す。テストは `nix/pkgs/pjp-ghq-pull/tests/`（何を確かめるかは各ファイルの先頭）に
-あり、flake の checks の `pjp-ghq-pull-test`（package の build の中の `cargo test`。全 system）と `pjp-ghq-pull-lint`
+あり、flake の checks の `pjp-ghq-pull-test`（試験を外した package を `doCheck = true` に戻した build の中の `cargo test`。全 system）と `pjp-ghq-pull-lint`
 （`cargo fmt --check`・`cargo clippy --all-targets -- -D warnings`。Linux だけ）が流す。Windows の clippy と test は CI の
 `win-runner`（windows-latest。偽のコマンドは Git for Windows の sh で起こす。偽の `git` を置くテストと、PATH に ghq が無いときのテストは Unix だけ）が流す。直すときの道具は
 `nix/pkgs/pjp-ghq-pull` の中で `nix develop ../..#pjp-ghq-pull`（cargo・rustc・clippy・rustfmt・git・ghq）。
@@ -6133,7 +6133,7 @@ ADR 124。中身は [`nix/pkgs/pjp-tools/README.md`](pkgs/pjp-tools/README.md))�
 - 公開の道具は private な足し分を前提にしない。足し分 (`pjp-skills`・`~/.claude/skills/pjp-hc-hub-private/`) があるときだけ、その案内
   (`pjp hub hello` の label の行のチケットの ID の案内・`pjp mark hook` の `pjp ticket wait` の添え書きなど) を出す
 - 確かめる: `pjp --version` (版・Release の key (Linux の Nix の build は空)・`pjp-skills` の場所の 3 行)。試験は flake の checks の
-  `pjp-tools-test` (build の中で cargo test)・`pjp-tools-lint` (fmt と clippy)。直すときは `nix develop ./nix#pjp-tools`
+  `pjp-tools-test` (試験を外した package を `doCheck = true` に戻した build の中で cargo test)・`pjp-tools-lint` (fmt と clippy)。直すときは `nix develop ./nix#pjp-tools`
 
 ```sh
 nix run ./nix#pjp-tools -- --version      # switch せずに試す
