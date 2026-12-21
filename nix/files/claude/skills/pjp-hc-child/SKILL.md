@@ -199,7 +199,7 @@ space を残して進む)。
 | `pjp.finished` | 会話の端末 | 済んだ日時 | `pjp mark finished` (Dev Tracker のあるホストでは、チケットを閉じたときにも付く) |
 | `pjp.asking` | ユーザーに問いを出しているハブの会話 | 問いの要旨 (1 行) | `pjp mark asking` (外すのは、答えが届いたときのハブの雛形の hook と `pjp mark answered`) |
 | `pjp.asked` | 答えが届いたハブの会話 | 外したときの問いの要旨 | ハブの雛形の hook `pjp mark hook prompt` (外すのは `pjp mark answered`・`asking` と、ターンの終わりの `pjp mark hook stop`) |
-| `pjp.panel` | panel のまとめを開いたハブの会話 | panel.json の絶対パス | `pjp hub panel open` (道具の無いときは、panel を開く script の `pjp mark panel`。外すのは `pjp mark panel --clear`)。ハブの雛形の hook が panel の木の漏れを比べる先で、panel を開いた会話の印 (pjp-hc-hub の `references/panel.md` の「木の漏れの hook」)。pjp-spaces は読まない |
+| `pjp.panel` | panel のまとめを開いた・正本を出したハブの会話 | panel の正本 (ハブの会話が書く panel.json) の絶対パス | `pjp hub panel open`・正本を出す `pjp mark panel '<正本>'` (`pjp hub panel push` も打つ。外すのは `pjp mark panel --clear`)。ハブの雛形の hook が panel の木の漏れと欄を比べ、出し忘れた正本を出し直す先で、panel を開いた会話の印 (pjp-hc-hub の `references/panel.md` の「木の漏れの hook」)。mod のペインが読む写しではない。pjp-spaces は読まない |
 | `pjp.panel.nudged` | panel を開くよう hook が知らせたハブの会話 | 知らせた hook (`prompt`・`stop` をカンマでつなぐ) | ハブの雛形の hook `pjp mark hook prompt`・`stop` (同じ hook からは二度と知らせない。pjp-hc-hub の `references/panel.md` の「開いていない会話の hook」)。pjp-spaces は読まない |
 | `pjp.video.<作り始めた日時>` | 解説動画を作る会話 (subagent が打つと会話の端末)。動画 1 本に 1 つ | JSON (名前・状態 `making`/`done`・作り始めた日時・済んだ日時) | `pjp mark video start`・`done` (外すのは `stop` と `watched`。`pjp child cleanup` は親へ移し、`restart` は引き継ぐ) |
 

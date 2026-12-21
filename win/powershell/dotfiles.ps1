@@ -614,6 +614,11 @@ Register-ArgumentCompleter -Native -CommandName ssh, scp, sftp -ScriptBlock {
 # GitHub の Release から落とし、SHA-256 が合うときだけ置く。入れ替えが要るときは、先に type-clipboard の窓を閉じる (動いていると止まる)。
 function Install-TypeClipboard { & "$HOME\.config\powershell\Install-TypeClipboard.ps1" @args }
 
+# Windows の Cua Driver (trycua/cua の cua-driver-rs。dotfiles 段 2 の画面設定を 3 AI から MCP 経由で自動操作する) を、dotfiles で固定した版に揃える。
+# 中身は同じ場所へ配る Install-CuaDriver.ps1 (win/README.md の「Cua Driver」)。-Check なら確かめるだけ。
+# GitHub の Release の zip を SHA-256 で確かめて %LOCALAPPDATA%\Programs\cua-driver に展開し、ユーザーの PATH に足す (UAC・常駐タスク・AGPL 拡張なし)。
+function Install-CuaDriver { & "$HOME\.config\powershell\Install-CuaDriver.ps1" @args }
+
 # Windows の op-reason (WSL の op の Windows の部品。1Password CLI の wrapper の自作の OSS) を、dotfiles で固定した版に揃える。
 # 中身は同じ場所へ配る Install-OpReason.ps1 (win/README.md の「op-reason」)。-Check なら確かめるだけ。
 # GitHub の Release の zip を、SHA-256 が合うときだけ %LOCALAPPDATA%\Programs\op-reason に展開する。op の呼び出しの途中

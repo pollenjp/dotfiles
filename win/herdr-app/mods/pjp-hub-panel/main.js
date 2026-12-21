@@ -4,6 +4,8 @@
 // 今の状況の説明 (markdown)・進み具合 (flow)・チケットと PR の一覧 (tickets・prs)・図 (SVG などの画像に、点滅や動く点を重ねる) を、端末の横の
 // ペインに出す。図はペインの幅に合わせて縮め・大きくし、クリックすると大きく見る小窓で開く (下の「図の大きさと、大きく見る小窓」)。
 // props: { file: "<panel.json の絶対パス>", terminal: "<答えを送る端末。例 t1m>", role: "summary" | "questions" (省いてよい) }
+//   file はふつう、ハブの道具 (pjp hub panel open・push。dotfiles の nix/pkgs/pjp-tools の pjp-hc-child の push) がハブの会話の正本から書く写し
+//   (<scratchpad>/hub-panel/herdr-app/panel.json)。mod は file を読むだけで、正本も写しも書かない (書くのは下の印のファイルだけ)
 //   role で、1 つの panel.json を「まとめ」と「問い」の 2 つのペインに分けて出せる (ハブはまとめのペインをハブの端末の左に開いて
 //   おき、問いを出すときだけ、ハブの端末を右に分けて問いのペインを開く。並べ方は win/README.md の「herdr-app の mod」)。
 //   - 無い: 問いと状況の節を 1 つのペインに出す (role を足す前の形)
@@ -481,7 +483,7 @@
 //       { type: "flow", id, title, rows: [{ id (省いてよい), label, sub, steps: [{ label, state: "done"|"active"|"todo"|"blocked" }] }] },
 //       { type: "tickets", id, title, rows: [{ id, title, url, status, note }] },   (チケットの一覧。上の「チケットと PR の一覧」)
 //       { type: "prs", id, title, rows: [{ id, title, url, state, ci, note }] },    (PR の一覧)
-//       { type: "image", id, title, src (下の「図の置き場所」の下のパス。例 "TKT-n/x.svg"), width, height, caption,
+//       { type: "image", id, title, src (下の「図の置き場所」の下のパス。写しでは例 "push/<鍵>/<指紋>-x.svg"。ハブが正本に書くのは "fig/x.svg"), width, height, caption,
 //         marks: [{ kind: "flow", x1, y1, x2, y2, speed, color }      (x1,y1 から x2,y2 へ一方向に流れる点。speed は px/s で、既定 40)
 //                 | { kind: "pulse", x, y, w, h, radius, period, color } (点滅する枠。period は 1 往復のミリ秒で、既定 1600)
 //                 | { kind: "dot", x1, y1, x2, y2, period, size, color }  (行って戻る点。period は 1 往復のミリ秒で、既定 2200)
@@ -491,9 +493,10 @@
 //   marks の座標は画像の px (width・height と同じ空間) で、図と同じ倍率で置く。color は "#rrggbb" か
 //   theme の名前 (accent・ok・warn・blocked・muted など)。width・height が数でない・0 以下なら 520×300 とみる。
 //   図の置き場所: herdr-app の home の pjp-hub-panel-media/ (Windows は %USERPROFILE%\.config\herdr-app\pjp-hub-panel-media)。ミニ絵の図も同じ。
-//   会話ごとにフォルダを切る (例 TKT-n/)。image() は home の外 (scratchpad など) を読めない。mod のフォルダには置かない
-//   (dotfiles が配るフォルダで、書き換えると mod も読み直す)。src が "mods/" で始まれば home からのパスとして読む。
-//   同じ名前で書き換えた図は描き直らない (herdr-app がパスで覚えている)。図を変えるときは名前を変える (例 x-2.svg)。
+//   ハブの会話は図を正本の隣の fig/ に置いて src を "fig/x.svg" と書き、写しを書く道具が push/<正本の鍵>/<中身の指紋>-<名前>.<拡張子> へ写して
+//   写しの src を書き換える (前の形の会話は、会話ごとのフォルダ (例 TKT-n/) にハブが直に置いた)。image() は home の外 (scratchpad など) を
+//   読めない。mod のフォルダには置かない (dotfiles が配るフォルダで、書き換えると mod も読み直す)。src が "mods/" で始まれば home からのパスとして読む。
+//   同じ名前で書き換えた図は描き直らない (herdr-app がパスで覚えている)。道具は中身から名前を作るので、描き直した図は別の名前になる。
 //   SVG の font-family は名前を引用符で囲む ('Yu Gothic UI', 'Meiryo UI', Meiryo, sans-serif)。囲まないと日本語を
 //   混ぜた行が BIZ UDGothic などに落ち、~ が ‾ に、\ が ¥ に化ける。色は暗い theme 向きに描く (SVG は theme に従わない)。
 //

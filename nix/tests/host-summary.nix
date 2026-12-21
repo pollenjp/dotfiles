@@ -238,9 +238,11 @@ let
             "a1"
             "a2"
             "win"
+            "winAll"
           ]
         && builtins.elem "windowsNtn" (builtins.elemAt daveFig.columns 3).tools
         && builtins.elem "windowsChrome" (builtins.elemAt daveFig.columns 3).tools
+        && builtins.elem "windowsCuaDriver" (builtins.elemAt daveFig.columns 4).tools
         &&
           builtins.all
             (
@@ -325,13 +327,14 @@ let
         &&
           map (r: r.id) carolFig.regions == [
             "minimum"
+            "almost"
             "all"
           ]
         &&
           builtins.length (builtins.attrNames carolFig.tools)
           == builtins.length groups.tools + builtins.length groups.base
         && carolFig.tools.ntn.option == "dotfiles.ntn.enable"
-        && carolFig.tools.ntn.region == "all"
+        && carolFig.tools.ntn.region == "almost"
         && carolFig.tools.git.base
         && carolFig.tools.git.region == "minimum"
         &&
@@ -346,6 +349,7 @@ let
           }
         && (builtins.elemAt carolFig.views 0).tools.git.s == "fixed"
         && (builtins.elemAt carolFig.views 0).regions.minimum.value
+        && !(builtins.elemAt carolFig.views 0).regions.almost.value
         && !(builtins.elemAt carolFig.views 0).regions.all.value
         && (builtins.elemAt carolFig.views 1).tools.ntn.e == false;
     }
@@ -439,18 +443,29 @@ let
         && !(builtins.any (x: hasInfix "[runner]" x.k) erin.extras);
     }
     {
-      name = "Windows のホストの図の領域は、minimum がいつも on で、all はグループが all のときだけ on";
+      name = "Windows のホストの図の領域は、minimum がいつも on、almost は almost・all で on、all はグループが all のときだけ on";
       ok =
         let
           host = builtins.head (builtins.head (dataOfHtml files.win.html."dave@three.html").figures).views;
+          almostHost =
+            (hostSummary.winPages "x@y" (hostSummary.winData windowsGroups "x@y" { group = "almost"; }))
+            .win.html."x@y.html";
+          almostView = builtins.head (builtins.head (dataOfHtml almostHost).figures).views;
           allHost =
             (hostSummary.winPages "x@y" (hostSummary.winData windowsGroups "x@y" { group = "all"; }))
             .win.html."x@y.html";
+          allView = builtins.head (builtins.head (dataOfHtml allHost).figures).views;
         in
         host.regions.minimum.value
+        && !host.regions.almost.value
         && !host.regions.all.value
         && host.tools.winAlways.s == "fixed"
-        && (builtins.head (builtins.head (dataOfHtml allHost).figures).views).regions.all.value;
+        && almostView.regions.minimum.value
+        && almostView.regions.almost.value
+        && !almostView.regions.all.value
+        && allView.regions.minimum.value
+        && allView.regions.almost.value
+        && allView.regions.all.value;
     }
     {
       name = "winData: やめたグループ・知らないグループ・知らない道具・bool でない道具の値と、止める条件の要る道具が off なのにそれが要る道具が on のホストは評価で止める";
@@ -611,7 +626,7 @@ let
         && hasInfix "| [`dave@three`](./win/dave@three.md) |" files."README.md"
         && hasInfix "[`dave@three`](./win/dave@three.md) |\n" files."README.md"
         &&
-          hasInfix "| [`erin@four`](./win/erin@four.md) | `minimum` (選んでいない。既定) | 1 / 48 |"
+          hasInfix "| [`erin@four`](./win/erin@four.md) | `minimum` (選んでいない。既定) | 1 / 49 |"
             files."README.md"
         && hasInfix "(書き方は dotfiles の `win/README.md` の「ホストの値」)" files.win."dave@three.md"
         &&

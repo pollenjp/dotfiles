@@ -14,7 +14,7 @@
 ここに置くのは、dotfiles の道具（`setup`・hc とハブの道具 `nix/pkgs/pjp-tools`・ハブの雛形・herdr-app の mod・1Password の
 wrapper）と一緒に直す skill だけ。**どの環境でも使える skill は public な
 [`pollenjp/agent-skills`](https://github.com/pollenjp/agent-skills) に置く**（Claude Code の plugin `pjp` としても配る。図の
-`pjp-drawio`・`pjp-plantuml`・`pjp-d3js`、`pjp-nix-flake`・`pjp-dep-release-age`・`pjp-gh-pr-create`・`pjp-gh-repo-create`・
+`pjp-drawio`・`pjp-plantuml`・`pjp-d3js`、`pjp-dep-tools`・`pjp-dep-release-age`・`pjp-gh-pr-create`・`pjp-gh-repo-create`・
 `pjp-repo-multi-agent` はそちらに移した）。dotfiles のマシンには、setup の手順 `bootstrap-agent-skills`
 （`nix/scripts/bootstrap-agent-skills.sh`。Windows は runner の手順 `claude-agent-skills`・`agy-agent-skills`・`codex-agent-skills`）が
 agent-skills の clone から、ここと同じ render（名前・`@SKILL_DIR@`・条件ブロック・`pjp-targets`）で配る。ここと agent-skills・
@@ -229,7 +229,7 @@ metadata:
 | 依存の性質 | 置き場 |
 | --- | --- |
 | 常用する / 他からも使う | `nix/home/modules/packages.nix` の `home.packages` |
-| その skill でしか使わない | `nix/files/claude/skills/pjp-<名前>/flake.nix` + **`flake.lock`** |
+| その skill でしか使わず、mise で用意できない | `nix/files/claude/skills/pjp-<名前>/flake.nix` + **`flake.lock`** |
 
 今ここに flake を持つ skill は無い（図の skill の flake は、skill と一緒に agent-skills へ移した。lock の更新と `lock-age` の
 検査も agent-skills の側）。
@@ -281,7 +281,7 @@ fi
 `path:` で読むのは、symlink のためだけではない。この repo のチェックアウト（skill のテストを
 流すとき）は git の repo なので、素のパス（`nix develop "${skill_dir}"`）で読むと repo 全体を
 `/nix/store` へ写す（作業ツリーが変わるたびに別の写し）。`path:` なら写るのは skill のディレクトリ
-だけ（`pjp-nix-flake` の「flake を置く場所」）。
+だけ（`pjp-dep-tools` の「flake を置く場所」）。
 
 `claude-skills` 側は実ディレクトリなので `readlink` は要らないが、git の作業クローンなので、
 素のパスで読むと同じく repo 全体が写る。そちらの `skills/README.md` を参照。

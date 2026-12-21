@@ -5,12 +5,12 @@
 #
 #   評価時 (assert。CI の `nix flake check --all-systems --no-build` でも落ちる)
 #     - 表の skill は全部 nix/files/claude/skills/<名前>/SKILL.md にある
-#     - claude-skills を使わないホスト (claude.privateSkills.enable = false) で hc が入る (herdrCore) なら、表の skill を全部
-#       ~/.claude/skills/<名前> に張り、claude-base-skills.tsv は書かない
+#     - claude-skills を使わないホスト (claude.privateSkills.enable = false) で hc が入る (herdrCore) なら、表の Linux 向け skill を全部
+#       ~/.claude/skills/<名前> に張り (Windows 専用 skill は張らない)、claude-base-skills.tsv は書かない
 #     - herdrCore が off なら (macOS の既定も)、表の skill は張らない。表に無い skill (pjp-secrets) は、どの組でも張る
 #     - claude-skills を使うホストでは、表の skill を ~/.claude/skills/ に張らず、~/.local/state/dotfiles/claude-base-skills.tsv に
-#       「名前<TAB>store のパス」の行を名前の順で書く (パスは名前で終わる store のパス。bootstrap-claude-skills.sh が、claude-skills に
-#       同じ名前が無ければ張る)。herdrCore が off なら表は空 (前に張った土台のリンクを、bootstrap-claude-skills.sh が外す)
+#       Linux 向け skill の「名前<TAB>store のパス」の行を名前の順で書く (パスは名前で終わる store のパス。bootstrap-claude-skills.sh が、claude-skills に
+#       同じ名前が無ければ張る。Windows 専用 skill は載せない)。herdrCore が off なら表は空 (前に張った土台のリンクを、bootstrap-claude-skills.sh が外す)
 {
   lib,
   pkgs,
@@ -21,7 +21,9 @@
 let
   groups = import ../lib/groups.nix;
   isLinux = pkgs.stdenv.hostPlatform.isLinux;
-  names = builtins.attrNames groups.skills;
+  allNames = builtins.attrNames groups.skills;
+  names = builtins.filter (n: groups.skills.${n}.linux != [ ]) allNames;
+  windowsOnlyNames = builtins.filter (n: groups.skills.${n}.linux == [ ]) allNames;
 
   configWith =
     {
@@ -46,7 +48,7 @@ let
 
   missing = builtins.filter (
     n: !(builtins.pathExists (../files/claude/skills + "/${n}/SKILL.md"))
-  ) names;
+  ) allNames;
 
   publicCore = configWith {
     privateSkills = false;
@@ -84,13 +86,19 @@ let
       ok = missing == [ ];
     }
     {
-      name = "claude-skills を使わず hc が入るホストは、表の skill を全部張り、claude-base-skills.tsv を書かない";
-      ok = !isLinux || (builtins.all (linked publicCore) names && tsv publicCore == null);
+      name = "claude-skills を使わず hc が入るホストは、表の Linux 向け skill を全部張り (Windows 専用は張らない)、claude-base-skills.tsv を書かない";
+      ok =
+        !isLinux
+        || (
+          builtins.all (linked publicCore) names
+          && !(builtins.any (linked publicCore) windowsOnlyNames)
+          && tsv publicCore == null
+        );
     }
     {
       name = "herdrCore が off なら表の skill は張らず、表に無い skill はどの組でも張る";
       ok =
-        !(builtins.any (linked publicNoCore) names)
+        !(builtins.any (linked publicNoCore) allNames)
         && builtins.all (cfg: linked cfg "pjp-secrets") [
           publicCore
           publicNoCore
@@ -99,9 +107,9 @@ let
         ];
     }
     {
-      name = "claude-skills を使うホストは、表の skill を張らずに claude-base-skills.tsv に名前と store のパスを名前の順で書く";
+      name = "claude-skills を使うホストは、表の skill を張らずに claude-base-skills.tsv に Linux 向け skill の名前と store のパスを名前の順で書く";
       ok =
-        !(builtins.any (linked privateCore) names)
+        !(builtins.any (linked privateCore) allNames)
         && (
           !isLinux
           || (
@@ -112,7 +120,7 @@ let
     }
     {
       name = "claude-skills を使い herdrCore が off のホストは、claude-base-skills.tsv が空";
-      ok = tsv privateNoCore == "" && !(builtins.any (linked privateNoCore) names);
+      ok = tsv privateNoCore == "" && !(builtins.any (linked privateNoCore) allNames);
     }
   ];
 

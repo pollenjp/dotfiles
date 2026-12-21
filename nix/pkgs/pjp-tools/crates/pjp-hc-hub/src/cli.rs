@@ -9,7 +9,7 @@ use pjp_core::exit;
 use crate::compact_guard::{self, dispatch};
 use crate::flavor::Flavor;
 use crate::guard::{self, Decision};
-use crate::{bake, hello, init, panel, panel_check};
+use crate::{bake, hello, init, panel, panel_check, panel_marks, panel_push};
 
 const USAGE: &str = "\
 pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-hub)・T3 Code のハブ (pjp-t3-hub) の道具
@@ -28,12 +28,22 @@ pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-h
   pjp hub bake PANEL ID... --out DIR [--home HOME]
                                        panel.json (PANEL) の image の節 ID の図に marks の動きを焼いた写しを DIR に書き、
                                        図のキャプションを出す (panel の外にも図を上げる・見せるため)。ID にミニ絵の
-                                       図のパス (TKT-n/mini-x.svg) を渡すと、焼かずに写す
+                                       図のパス (fig/mini-x.svg) を渡すと、焼かずに写す
   pjp hub panel open --scratchpad DIR [--dry-run]
-                                       panel (herdr-app の mod pjp-hub-panel) のまとめのペインを開く: DIR (この会話の
-                                       scratchpad の絶対パス) の hub-panel/panel.json に初めの中身を書き (無いときだけ)、
-                                       この端末のペインを割って左に開き、控え (DIR/hub-panel-panes.json) と label pjp.panel
-                                       を書く。もう開いていれば開かない (欠けた控えと label だけを埋める)
+                                       panel を開く: DIR (この会話の scratchpad の絶対パス) の hub-panel/panel.json (正本) に
+                                       初めの中身を書き (無いときだけ)、正本を出す (下の push)。herdr-app のハブでは、写し
+                                       (hub-panel/herdr-app/panel.json) を読むまとめのペインを、この端末のペインを割って左に
+                                       開き、控え (DIR/hub-panel-panes.json) と label pjp.panel (正本) を書く。もう開いていれば
+                                       開かない (欠けた控えと label だけを埋める)。正本を直に読む前の形のまとめは、閉じて写しで
+                                       開き直す。Orca の会話では、cc-pages の会話のトップを Orca のタブで右に開いて控える
+                                       (DIR/hub-panel-tab.json。控えがあれば開かない)
+  pjp hub panel push --scratchpad DIR  正本 (DIR/hub-panel/panel.json) を確かめ (誤りがあれば、どこにも出さずに終了コード 1)、
+                                       進み具合の木に足りない子と PR の行を足し、herdr-app の panel の写しと cc-pages の会話の
+                                       トップに出す (同じディレクトリの pjp-mark で pjp mark panel '<正本>' を打つ)。最後の行が
+                                       会話のトップの URL
+  pjp hub panel marks --scratchpad DIR mod のペインが書いた印 (消す印 panel.dismiss.json・段を押した印 panel.steps.json) を、
+                                       ペインが読むファイル (写し。前の形のペインなら正本) の隣から読み、1 行の JSON
+                                       (欄は files・dismissed・pressed) で出す
   pjp hub panel questions --scratchpad DIR [--open | --close] [--dry-run]
                                        この端末の問いのペイン (role questions) を hc の doc herdr-app から引いて出し、控えの
                                        questions を合わせる。--open は無ければ端末のペインを割って右に開き (panel.json の
@@ -63,10 +73,10 @@ pjp.hub.skill (pjp-hc-hub・pjp-orca-hub・pjp-t3-hub)・署名しない commit 
 ハブの worktree・ほかの skill のハブ (ほかの種類のハブなら、その --flavor を添える)・まだハブでないのに雛形の外のものがある
 場所では、何も書かずに止まる (終了コード 1)。
 
-bake は節の src の図を HOME (既定は HERDR_APP_HOME → XDG_CONFIG_HOME/herdr-app → ~/.config/herdr-app) の
-pjp-hub-panel-media から読み、flow・pulse・dot を CSS の動きに、label を字にして、図と同じ名前で DIR に書く (panel の図は
-書き換えない)。写しの根の width・height は表に出る大きさ (節の width・height・ミニ絵の 200x80) に戻す。DIR は scratchpad の、
-panel.json のフォルダと HOME の外にする (中なら終了コード 2)。写せないものがあれば終了コード 1。!! の行は panel の図のずれと
+bake は節の src の図を、PANEL のフォルダ (正本の形 fig/x.svg) から読み、無ければ前の形として HOME (既定は HERDR_APP_HOME →
+XDG_CONFIG_HOME/herdr-app → ~/.config/herdr-app) の pjp-hub-panel-media から読み、flow・pulse・dot を CSS の動きに、label を字にして、
+図と同じ名前で DIR に書く (panel の図は書き換えない)。写しの根の width・height は表に出る大きさ (節の width・height・ミニ絵の 200x80) に
+戻す。DIR は scratchpad の、panel.json のフォルダ (とその中) と HOME の外にする (中なら終了コード 2)。写せないものがあれば終了コード 1。!! の行は panel の図のずれと
 読みにくさ (粗い図 (根が表に出る大きさの 4 倍より小さい)・10 px より小さい字・形の多いミニ絵・100 ms より短いか 24 時間より長い period
 (秒で書いた 1.6 など。mod と同じく 100・86400000 で焼く) も。直す)、note: の行は知らせ。
 
@@ -286,6 +296,8 @@ fn bake_command(args: &[OsString]) -> ExitCode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PanelArgs {
     Open(panel::OpenOptions),
+    Push(panel_push::PushOptions),
+    Marks(panel_marks::MarksOptions),
     Questions(panel::QuestionsOptions),
     Refocus(panel::RefocusOptions),
     Check(std::path::PathBuf),
@@ -313,6 +325,8 @@ fn parse_panel_check(rest: &[OsString]) -> Result<Option<PanelArgs>, String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PanelSub {
     Open,
+    Push,
+    Marks,
     Questions,
     Refocus,
 }
@@ -320,17 +334,21 @@ enum PanelSub {
 /// `panel …` の引数を読む。
 fn parse_panel(args: &[OsString]) -> Result<Option<PanelArgs>, String> {
     let Some((sub, rest)) = args.split_first() else {
-        return Err("panel の後に open・questions・refocus・check のどれかを渡す".to_owned());
+        return Err(
+            "panel の後に open・push・marks・questions・refocus・check のどれかを渡す".to_owned(),
+        );
     };
     let which = match sub.to_str() {
         Some("open") => PanelSub::Open,
+        Some("push") => PanelSub::Push,
+        Some("marks") => PanelSub::Marks,
         Some("questions") => PanelSub::Questions,
         Some("refocus") => PanelSub::Refocus,
         Some("check") => return parse_panel_check(rest),
         Some("-h" | "--help") => return Ok(None),
         _ => {
             return Err(format!(
-                "知らない panel の command: {} (open・questions・refocus・check)",
+                "知らない panel の command: {} (open・push・marks・questions・refocus・check)",
                 sub.to_string_lossy()
             ));
         }
@@ -371,7 +389,11 @@ fn parse_panel(args: &[OsString]) -> Result<Option<PanelArgs>, String> {
                         format!("--minutes は 1 から 600 の整数: {}", v.to_string_lossy())
                     })?;
             }
-            "--dry-run" if which != PanelSub::Refocus && inline.is_none() => dry_run = true,
+            "--dry-run"
+                if matches!(which, PanelSub::Open | PanelSub::Questions) && inline.is_none() =>
+            {
+                dry_run = true;
+            }
             "--open" | "--close" if which == PanelSub::Questions && inline.is_none() => {
                 if action != panel::QuestionsAction::Show {
                     return Err("--open と --close はどちらか 1 つ".to_owned());
@@ -395,6 +417,12 @@ fn parse_panel(args: &[OsString]) -> Result<Option<PanelArgs>, String> {
             scratchpad: scratchpad.into(),
             dry_run,
         }),
+        PanelSub::Push => PanelArgs::Push(panel_push::PushOptions {
+            scratchpad: scratchpad.into(),
+        }),
+        PanelSub::Marks => PanelArgs::Marks(panel_marks::MarksOptions {
+            scratchpad: scratchpad.into(),
+        }),
         PanelSub::Questions => PanelArgs::Questions(panel::QuestionsOptions {
             scratchpad: scratchpad.into(),
             action,
@@ -410,6 +438,8 @@ fn parse_panel(args: &[OsString]) -> Result<Option<PanelArgs>, String> {
 fn panel_command(args: &[OsString]) -> ExitCode {
     match parse_panel(args) {
         Ok(Some(PanelArgs::Open(opts))) => ExitCode::from(panel::run_open(&opts)),
+        Ok(Some(PanelArgs::Push(opts))) => ExitCode::from(panel_push::run_push(&opts)),
+        Ok(Some(PanelArgs::Marks(opts))) => ExitCode::from(panel_marks::run_marks(&opts)),
         Ok(Some(PanelArgs::Questions(opts))) => ExitCode::from(panel::run_questions(&opts)),
         Ok(Some(PanelArgs::Refocus(opts))) => ExitCode::from(panel::run_refocus(&opts)),
         Ok(Some(PanelArgs::Check(path))) => ExitCode::from(panel_check::run_check(&path)),
