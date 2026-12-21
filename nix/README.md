@@ -1017,6 +1017,7 @@ clone がまだ無かったので stub を指している。setup はこれを�
 | 6.6.1 | `./nix/scripts/bootstrap-notion-tokens.sh` | `bootstrap-notion-tokens` | Notion の API キーを宣言したプロファイル（`dotfiles.notion.tokens`）ごとに、`~/.config/pjp/env` に変数の行があるかと権限を、値を出さずに確かめて知らせる（書き換えない。`claude.enable`・`agy.enable`・`codex.enable`・`privateSkills.enable` のいずれかのマシンだけ。[後述](#notion-の-api-キーの種類を宣言する)） |
 | 6.7 | `./nix/scripts/bootstrap-claude-accounts.sh` | `bootstrap-claude-accounts` | `claude-personal` / `claude-work` が使う `~/.claude-<名前>/` を用意（[後述](#claude-code-のアカウントを分ける-claude-personal--claude-work)） |
 | 6.7.1 | `./nix/scripts/bootstrap-t3-code.sh` | `bootstrap-t3-code` | T3 Code の settings.json の決めたキーを合わせ、状態を出す（`dotfiles.t3Code.enable = true` のマシンだけ。[後述](#t3-code)） |
+| 6.7.2 | `./nix/scripts/bootstrap-herdr-app.sh` | `bootstrap-herdr-app` | dotfiles のキーと自作の mod・ハブの印を herdr-app に配る（`dotfiles.herdrApp.mods.enable`・`hub.enable` を明示したマシンだけ。[後述](#herdr-app-linux-のキーと-mod)） |
 | 6.12 | `./nix/scripts/bootstrap-cc-pages.sh` | `bootstrap-cc-pages` | 公開 OSS の cc-pages を HTTPS で取得してビルドし、daemon を起こす（[後述](#長い応答を読む-web-ビューア-cc-pages)） |
 | 6.13 | `./nix/scripts/bootstrap-path-shadow.sh` | `bootstrap-path-shadow` | PATH で Nix の ntn より先に来る、Nix のものでない ntn（前に install script で入れたもの）を警告する。消さない（[後述](#前に手で入れた-ntn-と-setup-の警告)） |
 | 7 | `chsh` でログインシェルを変更 | `chsh` | 必要なら |
@@ -1347,10 +1348,11 @@ pwsh.exe -NoProfile -Command '$env:USERNAME'
 | `claude.enable` | `~/.claude`（CLAUDE.md・hook・skill・agent・command・status line）・Claude Code 向けの state・`claude-<名前>`・`agent-selector`・abbr / alias の `c`・`cs`・`claude-selector`・setup の bootstrap-claude-*（6 本。clone 取得は `privateSkills.enable` 側）と mise の claude。agent-skills の skill の claude への配置（setup の bootstrap-agent-skills。`agy.enable`・`codex.enable` も同じく、そのエージェントの分） |
 | `dotfiles.herdrCore.enable` | herdr-core（hc。Linux だけ） |
 | `dotfiles.herdrApp.enable` | herdr-app（desktop app。Linux で `herdrCore.enable` も on のときだけ。[後述](#herdr-app-linux-を-nix-で入れる)） |
+| `dotfiles.herdrApp.mods.enable`・`hub.enable` | dotfiles のキーと自作の mod（`hub` はハブの mod pjp-spaces と layout pjp-main も）を herdr-app に配る setup の手順 bootstrap-herdr-app の中身（`~/.local/state/dotfiles/herdr-app.json` の値。グループでは on にならず、明示したホストだけ。[後述](#herdr-app-linux-のキーと-mod)） |
 | `dotfiles.linger.enable` | setup の手順 linger（`sudo loginctl enable-linger`。既定は `herdrCore.enable` と同じ。有効にした linger は外さない） |
 | `privateSkills.enable` | setup の bootstrap-claude-skills（agent-skills-private の clone 取得と `~/.local/state/dotfiles/agent-skills-private-dir` の書き出し）・`bootstrap-pjp`・`bootstrap-local-env`（旧 `claude.privateSkills.enable` も後方互換エイリアスあり） |
 | `dotfiles.ccPages.enable` | cc-pages の unit と config.toml・setup の bootstrap-cc-pages |
-| `dotfiles.herdr.hub.enable` | Linux では何も止めない（読むのは Windows の runner だけ。ホストの値の `[tools] herdrHub` で、herdr-app のハブ `%USERPROFILE%\h`。[`win/README.md`](../win/README.md#claude-skills-と-windows-のハブ-w0-2)・[旧 herdr をやめた](#旧-herdr-をやめた)） |
+| `dotfiles.herdr.hub.enable` | Linux では何も止めない（読むのは Windows の runner だけ。ホストの値の `[tools] herdrHub` で、herdr-app のハブ `%USERPROFILE%\h`。[`win/README.md`](../win/README.md#claude-skills-と-windows-のハブ-w0-2)・[旧 herdr をやめた](#旧-herdr-をやめた)）。Linux の herdr-app をハブの画面にするのは `dotfiles.herdrApp.hub.enable` |
 | `dotfiles.ntn.enable` | ntn の package と `ntn.json`・setup の bootstrap-ntn・bootstrap-path-shadow |
 | `dotfiles.codex.enable` | Codex CLI (OpenAI のコーディング エージェントの CLI。GitHub の release の package を Windows と同じ版で入れる `nix/pkgs/codex`) の package |
 | `dotfiles.git.identity.enable` | git の名前とメール（`user.name`・`user.email`・pollenjp-sub の includes） |
@@ -1564,6 +1566,8 @@ WSL の PC で描いた雛形なら、例の `windowsUserName` にはその PC �
 | `dotfiles.ntn.keyring`（`modules`） | `null`（触らない） | ntn の token を keychain でなくファイル（`auth.json`）に置くマシンは `false`（[ntn (Notion CLI) の token をファイルに置く](#ntn-notion-cli-の-token-をファイルに置く-keyring)） |
 | `dotfiles.herdrCore.enable`（`modules`） | グループ all の Linux なら `true`（minimum では `false`） | herdr-core (hc) を入れる Linux のマシンは `true`（all で入れないなら `false`。releases.herdr.dev から落とせないときに switch を止めないためにも使える。[herdr-core (hc) を Nix で入れる](#herdr-core-hc-を-nix-で入れる)） |
 | `dotfiles.herdrApp.enable`（`modules`） | グループ all の Linux で `herdrCore.enable` も `true` なら `true`（minimum では `false`） | herdr-app の窓を開く Linux の desktop のマシンは `true`（`herdrCore.enable` も `true` にする。[herdr-app (Linux) を Nix で入れる](#herdr-app-linux-を-nix-で入れる)） |
+| `dotfiles.herdrApp.mods.enable`（`modules`） | `hub.enable` と同じ（グループでは on にならない） | herdr-app を手で使う desktop のマシンで、dotfiles のキーと自作の mod を使うなら `true`（ヘッドレスのサーバーには書かない。[herdr-app (Linux) のキーと mod](#herdr-app-linux-のキーと-mod)） |
+| `dotfiles.herdrApp.hub.enable`（`modules`） | `false` | herdr-app のハブ（`~/h`）を持つ desktop のマシンは `true`（`mods.enable` も付いてくる。[herdr-app (Linux) のキーと mod](#herdr-app-linux-のキーと-mod)） |
 | `dotfiles.cursorAgent.enable`（`modules`） | `false`（minimum では入れない） | Cursor の CLI（`cursor-agent`）を使うマシンだけ `true`（[`cursor-agent` も mise に置いている理由](#cursor-agent-も-mise-に置いている理由)） |
 | `dotfiles.agy.enable`（`modules`） | `false`（minimum では入れない） | Google の Antigravity CLI（`agy`）と `~/.gemini/` のグローバル設定・`agy-git`・略語 `a` を使うマシンだけ `true`（[Antigravity (`agy`) の設定と導入](#antigravity-agy-の設定と導入)） |
 
@@ -6378,9 +6382,51 @@ herdr-app (herdr の desktop app) の公式の Linux 版を、Windows の herdr-
   (Windows のフィードと同じ形。app は Linux の 2 つの target、core は 3 つの target)。app は今の版にしか上がらず、Settings の Updates は
   「Up to date」になる。store の binary は書き換えられないので、版は releases.json を上げて switch で上げる
 - アプリの一覧には `Herdr` (`herdr-app.desktop`) とアイコン (`hicolor/scalable/apps/herdr-app.svg`) が出る (home.packages の profile の `share`)
-- app の設定は `~/.config/herdr-app` (app が作る既定のまま)。Windows に配っている mod (pjp-spaces など) と `keys.json` は、Linux には配らない
+- app の設定は `~/.config/herdr-app`。dotfiles のキーと自作の mod は、ホストのファイルで明示したときだけ配る ([次節](#herdr-app-linux-のキーと-mod))
 - switch せずに試すなら `nix run ./nix#herdr-app` (NixOS の desktop で窓が開く)。build の試験 (`nix build ./nix#checks.x86_64-linux.herdr-app-test`)
   は `herdr-app --version`・RUNPATH・フィード・包みを見る (窓は開かない)。home の評価は `checks.<system>.herdr-app-state`
+
+### herdr-app (Linux) のキーと mod
+
+Windows の herdr-app と同じ dotfiles のキー (prefix の `Ctrl+K`・space とタブの移動など) と自作の mod (prefix の小窓・worktree を消す小窓・会話の木・
+サイドパネルのタブ・ハブの panel)、ハブの印 (pjp-spaces) を、Linux の herdr-app の home (`HERDR_APP_HOME` → `$XDG_CONFIG_HOME/herdr-app` →
+`~/.config/herdr-app`) に配る。配るのは、ホストのファイルで明示したホストだけ (どちらの switch もグループでは on にならない)。herdr-app を手で
+使う desktop のマシンで書き、ヘッドレスのサーバーには書かない。
+
+| switch (`modules`) | 配るもの | Windows の対 |
+| --- | --- | --- |
+| `dotfiles.herdrApp.mods.enable` | `win/herdr-app/mods/` の自作の mod (pjp-prefix・pjp-worktree-remove・pjp-convo-tree・pjp-sidebar-tabs・pjp-hub-panel) と、`win/herdr-app/keys.json` のキーの `keys.json` への書き足し | `windowsHerdr` の手順 `herdr-app-mods`・`herdr-app-keys` |
+| `dotfiles.herdrApp.hub.enable` | ハブの mod pjp-spaces と、同梱の layout main を写した layout pjp-main (sidebar の Spaces を pjp-spaces にし、会話の木・Spaces・Agents をタブで切り替える)。`mods.enable` も付いてくる | `herdrHub` の手順 `herdr-app-pjp-spaces` |
+
+```nix
+# ホストのファイル (dotfiles-private の nix/hosts/<ホスト>.nix) の modules
+dotfiles.herdrApp = {
+  enable = true; # herdr-app を入れる (herdrCore.enable も要る)
+  hub.enable = true; # ハブを持つ desktop。mods.enable も付いてくる
+};
+```
+
+- 配るのは setup の手順 `bootstrap-herdr-app` (`nix/scripts/bootstrap-herdr-app.sh`。`# tool: herdrApp`)。home-manager は switch の値を
+  `~/.local/state/dotfiles/herdr-app.json` に置くだけで、`~/.config/herdr-app` を Nix の store のファイルにしない (mod のフォルダには app が
+  `gpui-kit.d.ts`・`jsconfig.json` を書き、`keys.json` と `layouts/` は app も書き換える。mod の `image()` は home の外を読めないので、store を
+  指す link にもしない)。`mods.enable`・`hub.enable` を herdr-app を入れないホスト (`herdrApp.enable` か `herdrCore.enable` が false) で書くと、
+  評価で止める
+- 中身と決まりは Windows と同じ ([`win/README.md`](../win/README.md#herdr-app-の-mod) の「herdr-app の mod」「herdr-app のキー」「herdr-app の印
+  (pjp-spaces)」): mod は記録つきのコピー (このマシンで直したファイルは警告して残す。repo から消えたファイルは、中身が記録どおりなら消す)、
+  キーは `keys.json` への書き足し (ほかのキーと順は残す。書く前の中身を `~/.local/state/dotfiles/herdr-app-keys/backup/` に写す)、layout
+  pjp-main は初めて作るときに `herdr-app do layout.clone` で main を写す (開いている窓の表示が pjp-main に替わる)。記録は
+  `~/.local/state/dotfiles/` の `herdr-app-mods.deployed.json`・`herdr-app-pjp-spaces.deployed.json`・`herdr-app-keys.applied.json` (Windows の
+  runner と同じ名前と形)。win-runner の CI (Linux) が、Windows の runner の 3 手順とこの script を同じ中身で流して突き合わせる (`matches_bash`)
+- herdr-app を一度起こしてから流す (`keys.json` と同梱の `layouts/main.json` は app が初めて起きたときに書く。無ければ警告して、その分は
+  書かない)。layout pjp-main を初めて作るのは、herdr-app の窓が開いていて表示が main のときだけ (ほかの layout を表示していれば作らない)
+- 衝突 (このマシンで直した mod のファイル・キー・pjp-main) を dotfiles の中身で上書きするなら、手で
+  `~/dotfiles/nix/scripts/bootstrap-herdr-app.sh --force` を打つ (`--dry-run` は、書かずにすることを出す)。setup は `--force` を付けない
+- switch を false に戻しても、前に配ったものは消さない。外すなら Windows の「herdr-app の印 (pjp-spaces)」の切り戻しと同じく、表示を main に
+  戻してから `~/.config/herdr-app` の `layouts/pjp-main.json` と `mods/` の dotfiles の mod を消し、`keys.json` のキーは手で外す
+- **GNOME は `Ctrl+Alt+←→` を取る。** GNOME の既定 (`org.gnome.desktop.wm.keybindings` の `switch-to-workspace-left`・`-right`) は
+  `Ctrl+Alt+←→` でワークスペースを左右へ移るので、layout pjp-main の `Ctrl+Alt+←→` (サイドパネルのタブを左右へ送る) は herdr-app に届かない
+  (タブはマウスで押す)。`Ctrl+Alt+↑↓` (space の移動) は GNOME の既定が空なので届く。ほかの dotfiles のキー (`Ctrl+K`・`Ctrl+Q`・`Ctrl+↑↓`・
+  `Ctrl+PageUp/Down`・`Alt+↑↓`) も GNOME の既定とは重ならない (2026-12-21 に GNOME の `gsettings` で確かめた)
 
 ## CI
 

@@ -3,7 +3,9 @@
 //! space の行の 2 行目にハブと子の印 (🌱・🌳[N]・🔄・👀・🗑️・↑ TKT-n) を足したもの (claude-skills の spec
 //! `docs/superpowers/specs/2026-11-15-windows-herdr-app-hc-design.md` の §7.5・§9 の W2-4。dotfiles に移した経緯は dotfiles-private の ADR 124)。
 //! あわせて、sidebar の spaces と agents を縦に並べる `sidebar-lists` を stack にし、dotfiles の mod `pjp-sidebar-tabs` のアイコンのタブで
-//! Spaces と Agents を切り替える形にする。herdr-app は Windows だけなので、WSL の setup に同じ手順は無い (Windows にしか無い手順)。
+//! Spaces と Agents を切り替える形にする。Linux の herdr-app には、同じ決まりを setup の手順 bootstrap-herdr-app
+//! (`nix/scripts/bootstrap-herdr-app.sh`。`dotfiles.herdrApp.hub.enable` のホストだけ) が置く。ここを直したら、そちらも同じに直す (試験の
+//! `matches_bash` が突き合わせる)。
 //!
 //! - mod の元は dotfiles の `win/herdr-app/mods/pjp-spaces/` (main.js・mod.json)。写した元の herdr-app の同梱の spaces は
 //!   `win/herdr-app/upstream/spaces/` (herdr-app を上げたときに元との差を取り込む 3-way の元。runner は置かない)。claude-skills の clone は
@@ -1182,12 +1184,17 @@ mod tests {
     //!   記録が消えた前の column の形は「前に runner が書いた形」として引き取ってタブにする
     //! - herdr-app-mods (タブの mod を置く) が、手順の並びでこの手順より先に流れる
     //! - dotfiles の repo の pjp-sidebar-tabs: main.js・place が none の mod.json・main.js が使うアイコンがあり、既定の stack が LISTS
+    //! - Linux の bash の版 (nix/scripts/bootstrap-herdr-app.sh のハブの段) と同じに置く: 本物の repo の pjp-spaces と、0.1.18 までの main
+    //!   (タブだけ)・0.1.19 からの main (タブと会話の木) で、置いた mod・作った pjp-main (並びも)・記録の鍵と mod の sha256 が同じ。2 回目と、main が
+    //!   変わったときの書き直しも同じ (bash と jq がある Linux。偽の herdr-app の layout.clone で)
 
     use super::*;
     use crate::context::join_segments;
+    use crate::hooks::parity;
     use crate::host::{Groups, HostValues};
     use crate::manifest::Roots;
     use crate::process::{Exit, RunResult};
+    use crate::steps::herdr_app_mods::bash_version;
     use crate::testutil::{FakeSys, TempDir};
 
     const MAIN_JS: &str = "// pjp-spaces\n";
@@ -2800,6 +2807,91 @@ mod tests {
             std::fs::read(mods.join(MOD).join("marks.js")).expect("pjp-spaces の marks.js"),
             "pjp-convo-tree/marks.js が pjp-spaces/marks.js の写しでない"
         );
+    }
+
+    #[test]
+    fn matches_bash() {
+        if !parity::available() {
+            return;
+        }
+        for (base, tree) in [(BASE_JSON, false), (SIDE_JSON, true)] {
+            let e = Env::new();
+            if tree {
+                e.place_tree(TABS_MOD_JSON);
+            }
+            let dotfiles = e.t.path().join("dotfiles");
+            bash_version::copy_tree(
+                &parity::repo_file(&format!("{MODS}/{MOD}")),
+                &e.t.path().join(SRC),
+            );
+            let bash_home = e.t.path().join("bash-home");
+            let bash_app = e.t.path().join("bash-app");
+            // bash の版の herdr-app の home も同じ形 (同梱の main・表示は main・herdr-app-mods が置いたタブと会話の木の mod)
+            e.t.write("home/.config/herdr-app/layouts/main.json", base);
+            bash_version::copy_tree(&e.home("mods"), &bash_app.join("mods"));
+            std::fs::create_dir_all(bash_app.join("layouts")).unwrap();
+            std::fs::write(bash_app.join("layouts").join("main.json"), base).unwrap();
+            std::fs::write(bash_app.join("shared.json"), "{\"layout\":\"main\"}\n").unwrap();
+            // bash の版の偽の herdr-app: fake_clone と同じく main を写して cloned_from を足し、表示を pjp-main に替える
+            let bin = e.t.path().join("bin");
+            bash_version::write_executable(
+                &bin.join("herdr-app"),
+                &format!(
+                    "#!/bin/sh\n[ \"$1 $2\" = \"do layout.clone\" ] || exit 3\njq '. + {{cloned_from: {CLONED_FROM}}}' \"$HERDR_APP_HOME/layouts/main.json\" >\"$HERDR_APP_HOME/layouts/pjp-main.json\"\nprintf '{{\"layout\":\"pjp-main\"}}\\n' >\"$HERDR_APP_HOME/shared.json\"\necho '{{}}'\n"
+                ),
+            );
+            for round in 0..3 {
+                if round == 2 {
+                    // herdr-app を上げて main が変わった
+                    let changed = base.replace("\"px\": 268", "\"px\": 300");
+                    e.t.write("home/.config/herdr-app/layouts/main.json", &changed);
+                    std::fs::write(bash_app.join("layouts").join("main.json"), &changed).unwrap();
+                }
+                bash_version::run(
+                    &dotfiles,
+                    &bash_home,
+                    &bash_app,
+                    (false, true),
+                    Some(&bin),
+                    &[],
+                );
+                let (o, out, _) = e.run(APPLY);
+                assert!(o.iter().all(|x| x.kind == Kind::Ok), "{o:?}\n{out}");
+                let bash_layout = OValue::parse(
+                    &std::fs::read_to_string(bash_app.join("layouts").join("pjp-main.json"))
+                        .unwrap(),
+                )
+                .unwrap();
+                assert_eq!(
+                    e.layout(),
+                    bash_layout,
+                    "pjp-main (tree={tree} {round} 回目)"
+                );
+                assert_eq!(
+                    bash_version::tree(&e.home("mods").join(MOD)),
+                    bash_version::tree(&bash_app.join("mods").join(MOD)),
+                    "pjp-spaces (tree={tree} {round} 回目)"
+                );
+                let bash_record = match bash_version::record(&bash_home, RECORD_FILE) {
+                    serde_json::Value::Object(m) => m,
+                    other => panic!("{other:?}"),
+                };
+                // layout の sha256 は書き方 (2 字下げの形) で違うので、鍵と mod のファイルの sha256 を比べる
+                let mods_only = |r: BTreeMap<String, serde_json::Value>| -> BTreeMap<String, Option<serde_json::Value>> {
+                    r.into_iter()
+                        .map(|(k, v)| {
+                            let v = (!k.starts_with("layouts/")).then_some(v);
+                            (k, v)
+                        })
+                        .collect()
+                };
+                assert_eq!(
+                    mods_only(bash_version::relative(&e.record(), &e.home(""))),
+                    mods_only(bash_version::relative(&bash_record, &bash_app)),
+                    "記録 (tree={tree} {round} 回目)"
+                );
+            }
+        }
     }
 
     #[test]
