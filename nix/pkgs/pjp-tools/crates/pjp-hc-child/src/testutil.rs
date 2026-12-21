@@ -144,6 +144,8 @@ pub struct Fake {
     ids: Cell<u128>,
     /// private な足し分 (pjp-skills) があるか (既定は無い。[`Fake::with_extras`])。
     extras: bool,
+    /// `pjp-skills` の実行ファイルのパス (テストで差し替える。None なら `/fake/bin/pjp-skills`)。
+    extras_shim: Option<PathBuf>,
     /// このマシンが Windows であることにするか (既定は false。[`Fake::windows`])。
     windows: bool,
     /// `descendant_names` の答え (pid ごと。無い pid は Unsupported。[`Fake::descendants`])。
@@ -173,6 +175,7 @@ impl Fake {
             lines: RefCell::default(),
             ids: Cell::new(1),
             extras: false,
+            extras_shim: None,
             windows: false,
             descendants: HashMap::new(),
             dir,
@@ -182,6 +185,13 @@ impl Fake {
     /// private な足し分 (pjp-skills) があることにする。
     pub fn with_extras(mut self) -> Self {
         self.extras = true;
+        self
+    }
+
+    /// private な足し分 (`pjp-skills`) の実行ファイルのパスを指定して有効にする。
+    pub fn with_extras_shim(mut self, path: PathBuf) -> Self {
+        self.extras = true;
+        self.extras_shim = Some(path);
         self
     }
 
@@ -341,7 +351,18 @@ impl Runner for Fake {
     }
 
     fn extras(&self) -> bool {
-        self.extras
+        self.extras && !self.missing.contains(pjp_core::extras::SHIM)
+    }
+
+    fn extras_shim(&self) -> Option<PathBuf> {
+        if !self.extras || self.missing.contains(pjp_core::extras::SHIM) {
+            return None;
+        }
+        Some(
+            self.extras_shim
+                .clone()
+                .unwrap_or_else(|| PathBuf::from(format!("/fake/bin/{}", pjp_core::extras::SHIM))),
+        )
     }
 
     /// 砂場の中の herdr-app の home (テストが mod を置いたときだけ、panel を使えるハブになる)。

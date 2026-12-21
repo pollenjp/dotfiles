@@ -39,8 +39,8 @@ pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-h
                                        (DIR/hub-panel-tab.json。控えがあれば開かない)
   pjp hub panel push --scratchpad DIR  正本 (DIR/hub-panel/panel.json) を確かめ (誤りがあれば、どこにも出さずに終了コード 1)、
                                        進み具合の木に足りない子と PR の行を足し、herdr-app の panel の写しと cc-pages の会話の
-                                       トップに出す (同じディレクトリの pjp-mark で pjp mark panel '<正本>' を打つ)。最後の行が
-                                       会話のトップの URL
+                                       トップに出す (同じディレクトリの pjp-mark で pjp mark panel '<正本>' を打つ)。足し分と
+                                       pjp.ticket があれば Q&A の差分もチケットへ追記する。最後の行が会話のトップの URL
   pjp hub panel marks --scratchpad DIR mod のペインが書いた印 (消す印 panel.dismiss.json・段を押した印 panel.steps.json) を、
                                        ペインが読むファイル (写し。前の形のペインなら正本) の隣から読み、1 行の JSON
                                        (欄は files・dismissed・pressed) で出す

@@ -1,7 +1,7 @@
 //! 正本を出す道具 (`pjp mark panel`・`pjp mark hook stop` の hc の形) のテスト。hc・gh・cc-pages を偽物にし、herdr-app の home は砂場の
 //! 中 (mod の main.js を置くと panel を使えるハブになる)。Orca の形は `orca/panel/tests.rs`。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -46,6 +46,9 @@ fn respond(labels: &Rc<RefCell<Value>>, argv: &[String]) -> Output {
         })
         .to_string()),
         ("cc-pages", ["panel", ..]) => ok(&format!("{URL}\n")),
+        ("pjp-skills", ["ticket", "panel-qa", ticket, _source]) => {
+            ok(&format!("{ticket}: Q&A 1 件を追記した\n"))
+        }
         _ => fail(127, &format!("偽物が知らないコマンド: {}", a.join(" "))),
     }
 }
@@ -129,6 +132,24 @@ impl T {
             .filter(|c| c[0].ends_with("cc-pages") && c.contains(&"--stdin".to_owned()))
             .map(|c| serde_json::from_str(c.last().unwrap()).unwrap())
             .collect()
+    }
+
+    fn qa_calls(&self) -> Vec<Vec<String>> {
+        self.f
+            .calls()
+            .into_iter()
+            .filter(|c| c[0].ends_with("pjp-skills"))
+            .collect()
+    }
+
+    fn record_json(&self) -> Value {
+        let key = super::figures::source_key(&self.source, false);
+        let p = self
+            .f
+            .base()
+            .join("state/pjp/hub-panel")
+            .join(format!("{key}.json"));
+        serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
     }
 
     fn add_child(&self, letter_state: &str, terminal: &str, space_name: &str) {
@@ -638,4 +659,348 @@ fn ci_from_rollup() {
         ci_of(&json!([{"status": "COMPLETED", "conclusion": "SKIPPED"}])),
         ""
     );
+}
+
+// ---- Q&A 自動同期 (ticket_qa) ----
+
+fn qa_item(id: &str, q: &str, a: &str, open: bool) -> Value {
+    json!({"id": id, "q": q, "at": "12/21 10:00", "a": a, "open": open})
+}
+
+fn with_qa_responder(
+    mod_main: bool,
+    labels: Value,
+    qa_reply: impl Fn(&[String]) -> Output + 'static,
+) -> T {
+    let labels = Rc::new(RefCell::new(labels));
+    let l = labels.clone();
+    let f = Fake::new(move |a| {
+        let program = a[0].rsplit('/').next().unwrap_or_default();
+        if program == "pjp-skills" {
+            return qa_reply(a);
+        }
+        respond(&l, a)
+    })
+    .with_extras()
+    .env("HC_TERMINAL_ID", "t8")
+    .env("CLAUDE_CODE_SESSION_ID", "sess-1");
+    if mod_main {
+        let main = pjp_core::herdr::panel_mod_main(&f.base().join("herdr-app"));
+        std::fs::create_dir_all(main.parent().unwrap()).unwrap();
+        std::fs::write(&main, "// pjp-hub-panel\n").unwrap();
+    }
+    let source = f
+        .base()
+        .join("scratch")
+        .join("hub-panel")
+        .join("panel.json");
+    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+    T { f, labels, source }
+}
+
+#[test]
+fn ticket_qa_skips_when_no_qa_section_or_empty_items() {
+    let mut t = T::new(true);
+    t.f = t.f.with_extras();
+    t.write_panel(&panel_with(
+        json!([{"type": "markdown", "id": "now", "text": "- a"}]),
+    ));
+    assert_eq!(t.mark(&[]).0, OK);
+    assert!(t.qa_calls().is_empty());
+
+    t.write_panel(&panel_with(
+        json!([{"type": "qa", "id": "qa", "title": "Q&A", "items": []}]),
+    ));
+    assert_eq!(t.mark(&[]).0, OK);
+    assert!(t.qa_calls().is_empty());
+}
+
+#[test]
+fn ticket_qa_skips_without_ticket_or_without_extras_shim() {
+    // pjp.ticket が無い
+    let t = with_qa_responder(true, json!({"pjp.role": "hub"}), |_| ok("ok\n"));
+    t.write_panel(&panel_with(json!([
+        {"type": "qa", "id": "qa", "title": "Q&A", "items": [qa_item("qa-1", "問い", "- 答え", true)]}
+    ])));
+    assert_eq!(t.mark(&[]).0, OK);
+    assert!(t.qa_calls().is_empty());
+
+    // pjp-skills が無い (Fake の既定は extras=false)
+    let t = T::new(true);
+    t.write_panel(&panel_with(json!([
+        {"type": "qa", "id": "qa", "title": "Q&A", "items": [qa_item("qa-1", "問い", "- 答え", true)]}
+    ])));
+    assert_eq!(t.mark(&[]).0, OK);
+    assert!(t.qa_calls().is_empty());
+}
+
+#[test]
+fn ticket_qa_syncs_on_first_qa_and_skips_unchanged_or_open_only_changes() {
+    let mut t = T::new(true);
+    t.f = t.f.with_extras();
+    t.write("fig/other.svg", "<svg>1</svg>");
+    t.write_panel(&panel_with(json!([
+        {"type": "qa", "id": "qa", "title": "Q&A", "items": [qa_item("qa-1", "問い", "- 答え", true)]},
+        {"type": "markdown", "id": "now", "text": "- a"},
+        {"type": "image", "id": "img", "src": "fig/other.svg"}
+    ])));
+    let (code, out, err) = t.mark(&[]);
+    assert_eq!(code, OK, "{out}\n{err}");
+    assert_eq!(t.qa_calls().len(), 1);
+    assert_eq!(
+        &t.qa_calls()[0][1..],
+        ["ticket", "panel-qa", "ABC-1", t.source.to_str().unwrap()]
+    );
+    // 明示 push の timeout は 45 秒
+    let idx =
+        t.f.calls()
+            .iter()
+            .position(|c| c[0].ends_with("pjp-skills"))
+            .unwrap();
+    assert_eq!(t.f.timeouts()[idx], Some(super::ticket_qa::PUSH_TIMEOUT));
+    assert!(
+        out.contains("ticket-qa: ABC-1: Q&A 1 件を追記した"),
+        "{out}"
+    );
+    assert_eq!(out.lines().last(), Some(URL), "URL は最終行のまま: {out}");
+
+    // Record に指紋が保存される
+    let rec = t.record_json();
+    assert_eq!(rec["qaTicket"]["ticket"], "ABC-1");
+    assert_eq!(rec["qaTicket"]["at"], "2026-11-16T10:05+09:00");
+    assert_eq!(rec["qaTicket"]["fingerprint"].as_str().unwrap().len(), 16);
+
+    // 2 回目の push: open だけの変更・他セクションの変更・他図の描き直しでは呼ばれない
+    t.write("fig/other.svg", "<svg>2</svg>");
+    t.write_panel(&panel_with(json!([
+        {"type": "qa", "id": "qa", "title": "Q&A", "items": [qa_item("qa-1", "問い", "- 答え", false)]},
+        {"type": "markdown", "id": "now", "text": "- b"},
+        {"type": "image", "id": "img", "src": "fig/other.svg"}
+    ])));
+    let (code, out, err) = t.mark(&[]);
+    assert_eq!(code, OK, "{out}\n{err}");
+    assert_eq!(t.qa_calls().len(), 1, "QA 差分が無いので呼ばない");
+    assert!(!out.contains("ticket-qa:"), "{out}");
+}
+
+#[test]
+fn ticket_qa_resyncs_on_followup_or_qa_mini_figure_change() {
+    let mut t = T::new(true);
+    t.f = t.f.with_extras();
+    t.write("fig/mini-qa.svg", "<svg>v1</svg>");
+    t.write_panel(&panel_with(json!([
+        {"type": "qa", "id": "qa", "title": "Q&A", "items": [
+            qa_item("qa-1", "問い", "- 答え\n  ![ミニ絵](fig/mini-qa.svg)", true)
+        ]}
+    ])));
+    assert_eq!(t.mark(&[]).0, OK);
+    assert_eq!(t.qa_calls().len(), 1);
+
+    // 追いの問いを追記すると指紋が変わり再度呼ばれる
+    t.write_panel(&panel_with(json!([
+        {"type": "qa", "id": "qa", "title": "Q&A", "items": [
+            qa_item("qa-1", "問い", "- 答え\n  ![ミニ絵](fig/mini-qa.svg)\n- **追いの問い (12/21 10:10): 続き**\n  - 追記", true)
+        ]}
+    ])));
+    assert_eq!(t.mark(&[]).0, OK);
+    assert_eq!(t.qa_calls().len(), 2);
+
+    // ミニ絵を描き直すと指紋が変わり、hook からも再度呼ばれる (timeout は 20 秒)
+    t.write("fig/mini-qa.svg", "<svg>v2</svg>");
+    let (_, _, err) = t.hook_stop();
+    assert!(err.is_empty(), "{err}");
+    assert_eq!(t.qa_calls().len(), 3);
+    let idx =
+        t.f.calls()
+            .iter()
+            .rposition(|c| c[0].ends_with("pjp-skills"))
+            .unwrap();
+    assert_eq!(t.f.timeouts()[idx], Some(super::ticket_qa::HOOK_TIMEOUT));
+}
+
+#[test]
+fn ticket_qa_records_missing_subcommand_and_skips_in_hook() {
+    let ok_later = Rc::new(Cell::new(false));
+    let flag = ok_later.clone();
+    let t = with_qa_responder(
+        true,
+        json!({"pjp.role": "hub", "pjp.ticket": "ABC-1"}),
+        move |_| {
+            if flag.get() {
+                ok("ABC-1: Q&A 1 件を追記した\n")
+            } else {
+                fail(
+                    2,
+                    "pjp ticket: error: argument cmd: invalid choice: 'panel-qa' (choose from 'repo', 'note')",
+                )
+            }
+        },
+    );
+    t.write_panel(&panel_with(json!([
+        {"type": "qa", "id": "qa", "title": "Q&A", "items": [qa_item("qa-1", "問い", "- 答え", true)]}
+    ])));
+    // 未対応エラーでも終了コード 0・note を出す・qaSyncMissing を記録
+    let (code, out, err) = t.mark(&[]);
+    assert_eq!(code, OK, "{out}\n{err}");
+    assert!(
+        err.contains("note: pjp-skills が ticket panel-qa に未対応"),
+        "{err}"
+    );
+    assert!(t.copy().is_file());
+    let rec = t.record_json();
+    assert!(rec["qaSyncMissing"].as_str().is_some(), "{rec}");
+    assert!(rec.get("qaTicket").is_none(), "{rec}");
+    assert_eq!(t.qa_calls().len(), 1);
+
+    // 続く hook_stop では同じバイナリのままなので呼ばない
+    let (_, _, err) = t.hook_stop();
+    assert!(err.is_empty(), "{err}");
+    assert_eq!(t.qa_calls().len(), 1);
+
+    // 明示 push では再試行し、対応版になって成功すれば qaSyncMissing が消えて qaTicket が入る
+    ok_later.set(true);
+    let (code, out, err) = t.mark(&[]);
+    assert_eq!(code, OK, "{out}\n{err}");
+    assert_eq!(t.qa_calls().len(), 2);
+    let rec = t.record_json();
+    assert!(rec.get("qaSyncMissing").is_none(), "{rec}");
+    assert_eq!(rec["qaTicket"]["ticket"], "ABC-1");
+
+    // 別のバイナリパス (入れ替え後) に差し替わるとスタンプが変わり、hook からも再試行される
+    let ok_v2 = Rc::new(Cell::new(false));
+    let flag2 = ok_v2.clone();
+    let mut t2 = with_qa_responder(
+        true,
+        json!({"pjp.role": "hub", "pjp.ticket": "ABC-1"}),
+        move |_| {
+            if flag2.get() {
+                ok("ABC-1: Q&A 1 件を追記した\n")
+            } else {
+                fail(2, "pjp ticket: unknown subcommand 'panel-qa'")
+            }
+        },
+    );
+    let shim_v1 = t2.f.base().join("bin-v1").join("pjp-skills");
+    let shim_v2 = t2.f.base().join("bin-v2").join("pjp-skills");
+    std::fs::create_dir_all(shim_v1.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(shim_v2.parent().unwrap()).unwrap();
+    std::fs::write(&shim_v1, "v1").unwrap();
+    std::fs::write(&shim_v2, "v2").unwrap();
+    t2.f = t2.f.with_extras_shim(shim_v1);
+    t2.write_panel(&panel_with(json!([
+        {"type": "qa", "id": "qa", "title": "Q&A", "items": [qa_item("qa-1", "問い", "- 答え", true)]}
+    ])));
+    assert_eq!(t2.mark(&[]).0, OK);
+    assert_eq!(t2.qa_calls().len(), 1);
+    // 同じバイナリのままでは hook は打たない
+    t2.hook_stop();
+    assert_eq!(t2.qa_calls().len(), 1);
+    // バイナリが差し替わるとスタンプが変わり hook でも再試行して成功する
+    ok_v2.set(true);
+    t2.f = t2.f.with_extras_shim(shim_v2);
+    t2.hook_stop();
+    assert_eq!(t2.qa_calls().len(), 2);
+    assert!(t2.record_json().get("qaSyncMissing").is_none());
+    assert_eq!(t2.record_json()["qaTicket"]["ticket"], "ABC-1");
+}
+
+#[test]
+fn ticket_qa_general_error_and_timeout_keep_push_ok_and_retry_next_time() {
+    let mode = Rc::new(Cell::new(0u8));
+    let m = mode.clone();
+    let t = with_qa_responder(
+        true,
+        json!({"pjp.role": "hub", "pjp.ticket": "ABC-1"}),
+        move |_| match m.get() {
+            0 => fail(1, "Notion API 502 Bad Gateway"),
+            1 => Output {
+                code: None,
+                stdout: String::new(),
+                stderr: String::new(),
+                timed_out: true,
+            },
+            _ => ok("ABC-1: Q&A 1 件を追記した\n"),
+        },
+    );
+    t.write_panel(&panel_with(json!([
+        {"type": "qa", "id": "qa", "title": "Q&A", "items": [qa_item("qa-1", "問い", "- 答え", true)]}
+    ])));
+    let (code, out, err) = t.mark(&[]);
+    assert_eq!(
+        code, OK,
+        "ticket-qa の失敗で push を落とさない: {out}\n{err}"
+    );
+    assert!(t.copy().is_file(), "herdr-app の写しは成功している");
+    assert!(
+        err.contains("!! ticket-qa: Notion API 502 Bad Gateway (次回 push で再送)"),
+        "{err}"
+    );
+    // qaTicket を更新しないので次回 hook / push で自動リトライされる
+    let rec = t.record_json();
+    assert!(rec.get("qaTicket").is_none(), "{rec}");
+    assert!(rec.get("qaSyncMissing").is_none(), "{rec}");
+    assert_eq!(t.qa_calls().len(), 1);
+
+    // hook でのタイムアウトも 0 で終わり、stderr に再送メッセージが出る
+    mode.set(1);
+    let (_, _, err) = t.hook_stop();
+    assert!(
+        err.contains("!! ticket-qa: 20 秒で返りません (次回 push で再送)"),
+        "{err}"
+    );
+    assert_eq!(t.qa_calls().len(), 2);
+    assert!(t.record_json().get("qaTicket").is_none());
+
+    // 回復後の hook_stop で自動リトライ成功
+    mode.set(2);
+    let (_, _, err) = t.hook_stop();
+    assert!(err.is_empty(), "{err}");
+    assert_eq!(t.qa_calls().len(), 3);
+    assert_eq!(t.record_json()["qaTicket"]["ticket"], "ABC-1");
+}
+
+#[test]
+fn ticket_qa_never_deletes_when_items_are_dismissed_to_empty() {
+    let mut t = T::new(true);
+    t.f = t.f.with_extras();
+    t.write_panel(&panel_with(json!([
+        {"type": "qa", "id": "qa", "title": "Q&A", "items": [qa_item("qa-1", "問い", "- 答え", true)]}
+    ])));
+    assert_eq!(t.mark(&[]).0, OK);
+    assert_eq!(t.qa_calls().len(), 1);
+
+    // × で消えて items が空になっても pjp-skills は呼ばない
+    t.write_panel(&panel_with(json!([
+        {"type": "qa", "id": "qa", "title": "Q&A", "items": []}
+    ])));
+    assert_eq!(t.mark(&[]).0, OK);
+    assert_eq!(t.qa_calls().len(), 1);
+
+    // qa 節ごと消えても pjp-skills は呼ばない
+    t.write_panel(&panel_with(json!([
+        {"type": "markdown", "id": "now", "text": "- a"}
+    ])));
+    assert_eq!(t.mark(&[]).0, OK);
+    assert_eq!(t.qa_calls().len(), 1);
+}
+
+#[test]
+fn ticket_qa_still_runs_when_herdr_and_cc_pages_are_both_off() {
+    let mut t = with_qa_responder(
+        false,
+        json!({"pjp.role": "hub", "pjp.ticket": "ABC-1"}),
+        |_| ok("ABC-1: Q&A 1 件を追記した\n"),
+    );
+    t.f = t.f.without("cc-pages");
+    t.write_panel(&panel_with(json!([
+        {"type": "qa", "id": "qa", "title": "Q&A", "items": [qa_item("qa-1", "問い", "- 答え", true)]}
+    ])));
+    let (code, out, err) = t.mark(&[]);
+    assert_eq!(code, OK, "{out}\n{err}");
+    assert_eq!(t.qa_calls().len(), 1);
+    assert!(
+        out.contains("ticket-qa: ABC-1: Q&A 1 件を追記した"),
+        "{out}"
+    );
+    assert_eq!(t.record_json()["qaTicket"]["ticket"], "ABC-1");
 }

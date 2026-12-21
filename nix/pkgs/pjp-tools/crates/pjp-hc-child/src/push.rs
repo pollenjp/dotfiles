@@ -10,13 +10,17 @@
 //!    - herdr-app の panel (hc の端末で panel を使えるとき): 写し `<正本のフォルダ>/herdr-app/panel.json` を書く (mod は写しを読む)。
 //!      図は herdr-app の home の `pjp-hub-panel-media/push/<正本の鍵>/` へ写す
 //!    - cc-pages (session id があるとき): `cc-pages panel --session <id> --stdin --base-dir <正本のフォルダ>` ([`ccpages`])
-//! 4. 正本ごとの控え ([`record`]) に、出し先ごとの指紋・`panel` の無い cc-pages の印・正本の木に出た子と PR (`seen`) を残す
+//!    - チケット Q&A 同期 (`pjp.ticket` と `pjp-skills` があり `qa` 節に 1 件以上あり差分があるとき):
+//!      `pjp-skills ticket panel-qa <TICKET_ID> <正本>` ([`ticket_qa`]。追記専用で、失敗しても写し更新や終了コードを失敗にしない)
+//! 4. 正本ごとの控え ([`record`]) に、出し先ごとの指紋・Q&A 同期の指紋・`panel` の無い cc-pages や `panel-qa` の無い pjp-skills の印・
+//!    正本の木に出た子と PR (`seen`) を残す
 //!
 //! hook は指紋の同じ出し先に出し直さず、どう失敗しても 0 で終える (呼ぶ側の決まり)。道具は正本を書き換えない (書き手は 1 つ)。
 
 pub mod ccpages;
 pub mod figures;
 pub mod record;
+pub mod ticket_qa;
 pub mod tree;
 
 #[cfg(test)]
@@ -65,6 +69,8 @@ pub struct Plan {
     pub session: std::result::Result<String, String>,
     /// 進み具合の木の材料 (None は木を足さない)。
     pub tree: Option<tree::Material>,
+    /// hc 端末の `pjp.ticket` の値 (空なら None。Orca 等でチケット label が無いときは None)。
+    pub ticket: Option<String>,
 }
 
 /// 正本を読んで確かめる (`pjp hub panel check` と同じ検査)。誤りと警告の行を `out` に出し、誤りがあれば「出さない」の行も出して None。
@@ -114,7 +120,13 @@ pub fn publish(
     let cc_on = cc_bin.as_ref().is_some_and(|b| {
         force || rec.cc_pages_missing() != Some(ccpages::binary_stamp(b).as_str())
     });
-    if !app_on && !cc_on {
+    let qa_shim = plan.ticket.as_ref().and_then(|_| r.extras_shim());
+    let qa_has_items = ticket_qa::has_items(&panel);
+    let qa_on = qa_has_items
+        && qa_shim.as_ref().is_some_and(|s| {
+            force || rec.qa_sync_missing() != Some(ccpages::binary_stamp(s).as_str())
+        });
+    if !app_on && !cc_on && !qa_on {
         // 出し先が無い (木の PR の状態を gh で引かない)
         if let App::Skip(why) = &plan.app {
             let _ = writeln!(out, "herdr-app: 出さない ({why})");
@@ -135,7 +147,9 @@ pub fn publish(
         }
         return Ok(exit::OK);
     }
-    if let Some(mat) = &plan.tree {
+    if (app_on || cc_on)
+        && let Some(mat) = &plan.tree
+    {
         let mut mat = mat.clone();
         if mat.hub.get("title").is_none() {
             let topic = topic(
@@ -241,6 +255,38 @@ pub fn publish(
             }
         },
     }
+    if let (Some(ticket), Some(shim)) = (&plan.ticket, &qa_shim)
+        && qa_has_items
+    {
+        let stamp = ccpages::binary_stamp(shim);
+        let qa_fp = ticket_qa::fingerprint(&panel, &figs);
+        let same = rec
+            .qa_ticket()
+            .is_some_and(|(f, t)| f == qa_fp && t == ticket.as_str());
+        if !force && rec.qa_sync_missing() == Some(stamp.as_str()) {
+            // 前に panel-qa に未対応と分かった pjp-skills のまま (入れ替わるまで hook からは打たない)
+        } else if !same {
+            let timeout = if force {
+                ticket_qa::PUSH_TIMEOUT
+            } else {
+                ticket_qa::HOOK_TIMEOUT
+            };
+            match ticket_qa::sync(r, shim, ticket, source, timeout) {
+                Ok(ticket_qa::Synced::Ok(summary)) => {
+                    rec.set_qa_ticket(&qa_fp, &at, ticket);
+                    rec.set_qa_sync_missing(None);
+                    let _ = writeln!(out, "ticket-qa: {summary}");
+                }
+                Ok(ticket_qa::Synced::Missing(why)) => {
+                    rec.set_qa_sync_missing(Some(&stamp));
+                    let _ = writeln!(err, "note: {why}。Q&A はチケットへ同期しない");
+                }
+                Err(e) => {
+                    let _ = writeln!(err, "!! ticket-qa: {e} (次回 push で再送)");
+                }
+            }
+        }
+    }
     // 変わったときだけ書く (hook は毎ターン打つ)
     if rec != loaded
         && let Err(e) = rec.save(r, &key)
@@ -314,6 +360,11 @@ pub fn plan_hc(
     };
     // 出し先が無ければ、木の材料も引かない
     let any = matches!(app, App::Write(_)) || (session.is_ok() && ccpages::bin(r).is_some());
+    let ticket = term
+        .and_then(|t| label_of(t, LABEL_TICKET))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
     let tree = term.filter(|_| any).and_then(|term| {
         Kids::gather(r, id, term, note, ask_hc).map(|k| {
             k.save(note);
@@ -325,6 +376,7 @@ pub fn plan_hc(
         home,
         session,
         tree,
+        ticket,
     }
 }
 
@@ -510,6 +562,7 @@ fn plan_orca(r: &dyn Runner, session: std::result::Result<String, String>) -> Re
         home: r.herdr_app_home(),
         session,
         tree: Some(tree),
+        ticket: None,
     })
 }
 
@@ -566,6 +619,7 @@ pub fn mark_orca(
                 home: r.herdr_app_home(),
                 session: Ok(session),
                 tree: None,
+                ticket: None,
             }
         }
     };
@@ -657,7 +711,12 @@ pub fn hook_orca(r: &dyn Runner, input: &Value, err: &mut dyn Write) {
 fn rerun(r: &dyn Runner, source: &Path, panel: Value, plan: &Plan, note: &mut dyn FnMut(&str)) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     match publish(r, source, panel, plan, false, &mut out, &mut err) {
-        Ok(code) if code == exit::OK => {}
+        Ok(code) if code == exit::OK => {
+            let err_text = String::from_utf8_lossy(&err);
+            for line in err_text.lines().filter(|l| l.starts_with("!! ")) {
+                note(line);
+            }
+        }
         Ok(_) => {
             let text = format!(
                 "{}{}",

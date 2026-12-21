@@ -89,6 +89,10 @@ $qa.items = @($it) + @($qa.items | Where-Object { $_.id -cne $it.id })
   など) は、この答えを書き終えて本筋に戻ってから、本筋の一部として進める。merge の段から拾った `… -> merge して` は段を done にせず
   (panel.md の「merge の段」)、本筋に戻って merge するときに進める
 - 調べるのは読むだけ: repo・チケット・子の画面 (`hc read`)・`pjp child ls`・PR (`gh pr view`) を読んでよい
+<!-- @host: devTracker -->
+- チケット管理の足し分 (`pjp-hc-hub-private`) があるハブでは、Q&A の答えと追いの問いは `pjp hub panel push` (およびターンの終わりの
+  hook) により自動でチケットの Q&A 節へ追記される (本筋の Status・待ちは変えず、panel 上で × で消した項目もチケット側には残る)
+<!-- @end -->
 
 ### 本筋を崩さない
 
@@ -99,8 +103,11 @@ $qa.items = @($it) + @($qa.items | Where-Object { $_.id -cne $it.id })
 - panel のほかの節 (進み具合の木 `work`・いま・図・ミニ絵) を書き換える。Q&A の節だけを触る (上の印の処理で外れる節は別)
 - 問いのペイン (控え panes.json の `questions`) を閉じる・開く、panel.json の `questions` の問いを消す・書き換える
 - 答えを待つ印を済にする (`pjp mark answered` は打たない。下の 4.)
+<!-- @host: devTracker -->
 - 足し分 (`pjp-hc-hub-private`) のあるハブでは、チケットの Status・待ち・実行中の行 (👤 の行を `--done` で済にするなど) を変える。
-  hook の差し込んだ文脈が済にする手を勧めても、この往復では打たない
+  hook の差し込んだ文脈が済にする手を勧めても、この往復では打たない (Q&A の答えと追いの問いは `pjp hub panel push`・ターンの終わりの
+  hook がチケットの Q&A 節へ自動で追記するため、手動でチケット本文へ書き足す必要はない)
+<!-- @end -->
 
 ### 直す話・頼みごとになったら
 
