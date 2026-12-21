@@ -61,7 +61,8 @@
 // 題の貼り付け: 開いたトグル (節のカード・Q&A の項目・メモの detail を持つ項目・木の畳める行・flow と一覧の畳める行) の題は、中身が一覧に残る間、一覧の上端に貼り付く
 //   (入れ子は親の題の下に段で並び、中身が流れ切ると次の題に押し上げられる)。貼り付いた題も押して畳め (畳むと、その題が貼り付いていた所まで送り戻す)、
 //   × と ID を写すボタンと開け閉めのボタン (下の「開け閉めの覚え」) も効く。スクロールの位置は mod が持ち (on_scroll_wheel とつまみ)、題の位置は
-//   on_size_change で測った高さの和で決める。
+//   on_size_change で測った高さの和で決める (木の行は、測った高さに行の箱の上下の余白 (下の「チケット・進み具合・PR の木」の「箱」) を足す)。
+//   木の行の貼り付いた題は、その行と上の行の箱の地を、中身の箱と同じ左右の位置に帯で敷いた中に出す (箱の色と字下げが中身とそろう。帯の角は丸めない)。
 //
 // リンク: markdown の文 (markdown の節の text と、問いの body) の [字](URL)・<URL>・素の URL は、TextView がリンクにする (色・下線・
 //   ポインタの形は TextView が theme から決める)。押すと http と https の URL (host のあるもの。user@host の形は除く) だけを既定のブラウザで
@@ -143,8 +144,19 @@
 //     ダブルクリックの 2 回目は数えない)。ID の無い行 (item など) は題を太字にする。
 //   - 札: ticket は status (色は tickets の行と同じ)、pr は state と ci (prs の行と同じ)。item には状態の札を出さない。who は枠だけの muted
 //     の札。id・url・status・state・ci・who が無い・空なら、そのリンク・札を出さない (子がチケットを切る前の行など)。
-//   - 字下げ: 根の行から 1 段ずつ下げ、3 段まで (4 段目からは 3 段目と同じ字下げで、線も引かない)。字下げには、親の印の欄のまん中に
-//     縦の線を引き、子の行の印の欄へ短い横の線を出す (最後の子で縦の線を止める。色は theme の border)。
+//   - 字下げ: 根の行から 1 段ずつ下げ、3 段まで (4 段目からは字下げせず、線も引かない。下の「箱」の左の余白の分だけ右へ寄る)。字下げには、
+//     親の印の欄のまん中に縦の線を引き、子の行の印の欄へ短い横の線を出す (最後の子で縦の線を止める。色は theme の border)。子の印の欄は、親の
+//     ID の頭にそろう。
+//   - 箱: 畳める行 (下の「開け閉め」の印を出す行。閉じていても) は、上の段と、その下の段・一言・子を 1 つの角の丸い箱で包み、地に前景の色を
+//     薄く重ねる (前景の色に不透明度 0x0c (BOX.tint) を付けた色。前景が #rrggbb でなければ theme の hover、それも色でなければ塗らない。colors() の
+//     treeBox)。子の箱は親の箱の中に重なるので、深いほど地が前景の色に寄り (暗い theme では明るく、明るい theme では濃く。状態の札の色とは
+//     紛れない)、同じ深さの箱は同じ色になって、どの深さでも組の切れ目が見える。箱の余白は上下 4 px (BOX.py。小さく出す行は 2 px の
+//     BOX.pyDone)・左右 4 px (BOX.px)、角の丸みは 6 px (BOX.r) で、行の間と同じく panel の文字の % に従わない。畳めない行は地も上下の余白も
+//     無く、左右の余白だけを取る (兄弟の印の欄をそろえる)。線を引く子の箱は、親の溝 (字下げから箱の左の余白を引いた幅。親の縦の線を通す) の
+//     後ろに置き、横の線は溝と箱の左の余白を横切って印の欄へ届く。最後の子の縦の線は、箱の上の余白の分も上へ延ばして上の間の線とつなぐ。
+//     関連の行も同じ (「関連」の字は 1 つ目の関連の行の 1 行目にそろえる)。押せる小さなボタンと札 (開け閉めのボタン・ID を写すボタン・押せる段) の
+//     hover は、raised でなく前景の色を薄く重ねる色 (colors() の onHover) にし、箱の地の上でも見えるようにする (raised は、深さによって箱の地と
+//     同じ明るさになる)。
 //   - 開け閉め: steps・children・note (空白だけを除く) のどれかを持つ行 (ticket・pr・item・知らない kind すべて) の印の欄に ▸ (畳んである)・
 //     ▾ (開いている) を出し、押すと開け閉めする (ダブルクリックの 2 回目は数えない)。下に中身が無い 1 行だけの行には印を出さない。初めて出る行は、
 //     済んだ行 (下 (自分の steps と、深さを問わず children) に動いているもの (state が active か blocked の段・state が open か draft の PR) が無く、
@@ -269,7 +281,8 @@
 //   { label, state, answer } で、answer はそれだけで読める 1 行の字 (問いの answer と同じ。例 "TKT-n 解説動画 (短尺 2:41) -> 見た")。空白だけで
 //   なく、改行と制御文字を含まない字のときだけ押せる札にし、ほかの値 (無い・空・字でない・改行を含む) の段は今までどおり押せない。flow の節の
 //   段の answer は見ない。問いのペインは木を出さないので、押せる札も、押した印のファイルの読み書きも無い。
-//   - 札: 押せる段に、ポインタの形・hover (地を raised に)・ヒントを付ける。色・印 (✓・●・■)・点滅は今までの札のまま。
+//   - 札: 押せる段に、ポインタの形・hover (地に前景の色を薄く重ねる。上の「チケット・進み具合・PR の木」の「箱」)・ヒントを付ける。色・印
+//     (✓・●・■)・点滅は今までの札のまま。
 //   - 押す (①): 押した印 (下) を書き、その行の段の並びのすぐ下に、枠のついた小さな確かめ「「<answer>」を送る?」と「送る」「やめる」を出す (②)。
 //     押した段が 2 つあれば、段の順に 1 つずつ出す。もう一度その段を押すと「やめる」と同じ。ダブルクリックの 2 回目は数えない。
 //   - 「送る」: 問いの「送信」と同じ手 (下の「答えの送り方」。hc send で props.terminal の端末へ送る。hc が貼って Enter を 1 回押す) で answer を
@@ -344,7 +357,8 @@
 //     - type "tickets"・"prs" の行: tickets は status が Done・Canceled・Cancelled、prs は state が merged か closed (大文字小文字を問わない)。
 //   - 済んだ行の出し方: 上の段の字を一回り小さくし (下の「小さく出す」)、ID・題・label を muted の色で出す (押すと url を開くのは今までどおり)。
 //     状態の札・who の札・ID を写すボタン・畳んだ行の PR の数も小さい。小さく出す行どうしが続く間は、行の間を 3 px (DONE.gap) に詰め
-//     (ほかの行との間は今までの 8 px。flow は 10 px)、段と note の上の空きも半分にする。畳める済んだ行 (work の steps・children・note のどれかを持つ
+//     (ほかの行との間は今までの 8 px。flow は 10 px)、段と note の上の空きも半分にし、work の行の箱 (上の「チケット・進み具合・PR の木」の「箱」) の
+//     上下の余白も 2 px (BOX.pyDone) に詰める (箱の地の色は深さで決まり、済んだ行も同じ)。畳める済んだ行 (work の steps・children・note のどれかを持つ
 //     ticket・pr・item、flow の steps を持つ行、tickets・prs の note を持つ行) は、初めから畳む (▸。押すと開き、開いた下も小さいまま)。
 //     畳んだ済んだ行は 1 行に収める: 題 (flow は label。空なら sub) と PR の数 (work だけ) を ID と札の後ろの残りの幅 (伸びる箱) に入れ、題は入るだけ
 //     出して後ろを … で省き、PR の数は省かずに右に寄せ、who の札・flow の sub を出さない (開くと、折り返して全部出し、who・sub も出す)。押すと url を
@@ -710,8 +724,15 @@ const PR_COLOR = { open: "ok", draft: "muted", merged: "ansi5", closed: "blocked
 const CI_CHIP = { pass: ["ok", "CI ✓"], fail: ["blocked", "CI ✗"], pending: ["working", "CI …"] };
 
 // ---- チケット・進み具合・PR の木 (頭のコメントの「チケット・進み具合・PR の木」) ----
-// indent: 線を引いて字下げする段の数 (それより深い行は、その段と同じ字下げ)。gap: 兄弟の行の間 (px。一覧の行の間と同じく % に従わない)
+// indent: 線を引いて字下げする段の数 (それより深い行は字下げしない)。gap: 兄弟の行の間 (px。一覧の行の間と同じく % に従わない)
 const TREE = { indent: 3, gap: 8 };
+// 木の行の箱 (頭のコメントの「チケット・進み具合・PR の木」の「箱」)。px は w()・h() と同じ (zoom を掛ける前) で、行の間と同じく panel の文字の % に
+// 従わない。px: 左右の余白 (畳めない行も取り、兄弟の印の欄をそろえる。親の溝はこの分だけ狭めて、子の印の欄を親の ID の頭にそろえる)、py・pyDone: 畳める
+// 行の箱の上下の余白 (小さく出す行は pyDone に詰める)、r: 角の丸み、tint: 箱の地に重ねる前景の色の不透明度 (16 進の 2 桁)。箱は入れ子で重なるので、
+// 深さ n (根が 0) の箱の地は、節のカードの地から前景の色へ 1 - (1 - tint)^(n+1) だけ寄る (0x0c で 4.7%・9.2%・13.5%・17.5%…)
+const BOX = { px: 4, py: 4, pyDone: 2, r: 6, tint: "0c" };
+// 行の箱の上下の余白: 畳める行 (foldableRow) は、小さく出す行なら BOX.pyDone、ほかは BOX.py。畳めない行は 0 (地も塗らない)
+const boxLead = (r, small) => (foldableRow(r) ? (small ? BOX.pyDone : BOX.py) : 0);
 const CLOSED_STATUS = new Set(["done", "canceled", "cancelled"]); // 初めに畳んでよい status (小文字にして比べる)
 const PR_ORDER = ["open", "draft", "merged", "closed"]; // 畳んだ行に足す PR の数の並び (知らない state はこの後ろ)
 const DONE_PR = new Set(["merged", "closed"]); // 済んだ PR の state (小文字にして比べる。頭のコメントの「済んだもの」)
@@ -1995,15 +2016,24 @@ export default class HubPanel extends View {
     const col = (k, d) => t[k] ?? d;
     // いまの段 (active) の色。herdr-app の Agents 欄が動いているエージェントの印に使う色。無い theme では ansi3 (黄)
     const working = col("working", col("ansi3", "#e5c07b"));
+    const fg = col("foreground", "#dddddd");
+    const raised = col("raised", "#2a2a2a");
     return {
       t,
-      fg: col("foreground", "#dddddd"),
+      fg,
       muted: col("muted", "#aaaaaa"),
       dim: col("dim", "#888888"),
       border: col("border", "#444444"),
       accent: col("accent", "#6aa0ff"),
       surface: col("surface", col("background", "#1e1e1e")),
-      raised: col("raised", "#2a2a2a"),
+      raised,
+      // 木の行の箱の地 (頭のコメントの「チケット・進み具合・PR の木」の「箱」): 前景の色を BOX.tint の不透明度で重ねる色。入れ子の箱は重なるので、
+      // 深いほど前景の色に寄る (暗い theme では明るく、明るい theme では濃く)。前景が #rrggbb でなければ theme の hover (herdr-app が重ねる薄い色)、
+      // それも色の字でなければ null (塗らない)
+      treeBox: withAlpha(fg, BOX.tint) ?? hexColor(col("hover", "")),
+      // 押せる小さなボタンと札 (開け閉めのボタン・ID を写すボタン・押せる段) の hover の地: 前景の色を薄く重ねる色。木の箱の地の上でも明るさが変わる
+      // (raised は、深さによって箱の地と同じ明るさになる)。前景が #rrggbb でなければ raised
+      onHover: withAlpha(fg, "1a") ?? raised,
       solid: col("solid", col("accent", "#6aa0ff")),
       solidFg: col("solid_foreground", "#ffffff"),
       blocked: col("blocked", col("ansi1", "#e06c75")),
@@ -2427,7 +2457,7 @@ export default class HubPanel extends View {
         .text_color(c.dim)
         .whitespace_nowrap()
         .cursor_pointer()
-        .hover((st) => st.bg(c.raised))
+        .hover((st) => st.bg(c.onHover))
         .tooltip(a.tip)
         .on_click((e, cx) => {
           cx.stop_propagation();
@@ -3386,7 +3416,7 @@ export default class HubPanel extends View {
       .when(!this.busy, (el) =>
         el
           .cursor_pointer()
-          .hover((st) => st.bg(c.raised))
+          .hover((st) => st.bg(c.onHover))
           .on_click((e, cx) => {
             cx.stop_propagation();
             // ダブルクリックの 2 回目は数えない (2 度写さない)
@@ -3483,8 +3513,8 @@ export default class HubPanel extends View {
     // 木の寸法に、行の開け閉めを覚える鍵を作る節の名前 (sn) と行の名前 (rn。行の位置 → 名前) を添えて、木の行へ渡す
     const g = { ...this.treeGeom(), sn, rn: this.treeOf(this.data).rowNames.get(sn) ?? rowToggleNames(s.rows) };
     const sec = markKey(s) ?? ""; // 押した印の section (頭のコメントの「段の answer」。id の無い節は空の字)
-    // 根の行を上から並べる。行の間は TREE.gap で、小さく出す行 (済んだ行・done の節の中) が続く間は DONE.gap に詰める。y0 と x は並びの
-    // 上の端と左の字下げ (題の貼り付けの控え。pin が無ければ使わない)。並びの高さ (h) も返す
+    // 根の行 (行の箱。workRow) を上から並べる。行の間は TREE.gap で、小さく出す行 (済んだ行・done の節の中) が続く間は DONE.gap に詰める。
+    // y0 と x は並びの上の端と、根の行の箱の左の端 (題の貼り付けの控え。pin が無ければ使わない)。並びの高さ (h) も返す
     const stack = (list, y0, x) => {
       const items = [];
       let prev = null; // 前の行を小さく出したか (1 つ目の前は null)
@@ -3497,9 +3527,10 @@ export default class HubPanel extends View {
           y += h;
         }
         prev = small;
-        const { top, rest, h } = this.workRow(r, path, 0, id, g, c, null, sec, false, pin ? { y, x, list: pin.list } : null);
-        items.push(v_flex().min_w(0).child(top).when(!!rest, (el) => el.child(rest)));
-        y += h;
+        // 根の行には上の箱が無い (boxes が空)
+        const row = this.workRow(r, path, 0, id, g, c, null, sec, false, pin ? { y, x, list: pin.list, boxes: [] } : null);
+        items.push(row.el);
+        y += row.h;
       }
       return { el: v_flex().min_w(0).children(items), h: y - y0 };
     };
@@ -3513,7 +3544,10 @@ export default class HubPanel extends View {
     const relY = mainStack ? y0 + mainStack.h + TREE.gap + 1 + TREE.gap : y0;
     const relStack = related.length > 0 ? stack(related, relY, x0 + this.wOf(lk) + 8) : null;
     // 「関連」の字は 1 つ目の関連の行と同じ大きさ (済んだ行なら小さい)
-    const relSize = related.length > 0 ? this.ts(13, this.tiny || isDoneRow(related[0].r)) : null;
+    const relSmall = related.length > 0 && (this.tiny || isDoneRow(related[0].r));
+    const relSize = related.length > 0 ? this.ts(13, relSmall) : null;
+    // 1 つ目の関連の行の上の段は、その行の箱の上の余白の分だけ下にある
+    const relLead = related.length > 0 ? boxLead(related[0].r, relSmall) : 0;
     return v_flex()
       .gap(TREE.gap)
       .when(!!mainStack, (el) => el.child(mainStack.el))
@@ -3525,16 +3559,17 @@ export default class HubPanel extends View {
             h_flex()
               .items_start()
               .gap(8)
-              .child(this.measureW(div().id(lk).flex_none().text_size(relSize).text_color(c.muted).child("関連"), lk))
+              .child(this.measureW(div().id(lk).flex_none().pt(relLead).text_size(relSize).text_color(c.muted).child("関連"), lk))
               .child(relStack.el.flex_1()),
           ),
       );
   }
 
-  // 木の行。上の段 (top) と、その下 (rest: 段・一言・子。無ければ null) と、行の高さ (h。測った高さの和で、題の貼り付けに使う) を分けて返す。
-  // 親は子の top と rest の左に、それぞれ溝 (親の縦の線) を付ける。tick は親から来る横の線: null (根・線を引かない深さ)・"tee" (下に兄弟が
-  // 続く)・"corner" (最後の子。親の縦の線をここで止める)。sec は押した印の section (節の id か空の字)。under は、上の行のどれかが済んだ行か。
-  // pin は題の貼り付けの控え ({ y: 行の上の端, x: 行の字下げ, list })。null なら控えない
+  // 木の行。行の箱 (el: 上の段と、その下の段・一言・子を包んだもの。頭のコメントの「チケット・進み具合・PR の木」の「箱」) と、行の高さ (h。箱の
+  // 上下の余白と測った高さの和で、題の貼り付けに使う) を返す。親は線を引く子の箱の左に溝 (親の縦の線) を付ける。tick は親から来る横の線:
+  // null (根・線を引かない深さ)・"tee" (下に兄弟が続く)・"corner" (最後の子。親の縦の線をここで止める)。sec は押した印の section (節の id か
+  // 空の字)。under は、上の行のどれかが済んだ行か。pin は題の貼り付けの控え ({ y: 行の箱の上の端, x: 行の箱の左の端, list, boxes: 上の行の箱の
+  // 左の端 (外から順)。x と boxes は節のカードの中身の左の端から測る })。null なら控えない
   workRow(r, path, depth, id, g, c, tick, sec, under = false, pin = null) {
     // 済んだ行 (isDoneRow) と、その下の行は、上の段もその下 (段・一言・子) も小さく出し、ID と題を薄く出す (頭のコメントの「済んだもの」)
     const faint = under || isDoneRow(r);
@@ -3557,8 +3592,11 @@ export default class HubPanel extends View {
     const note = str(r.note);
     const hasNote = note.trim() !== "";
     const tk = `hp-wtr-${id}-${path}`; // 上の段の高さを測る鍵
-    const o = { foldable, open, key, tick, tail: lined, summary: open ? "" : prSummary(r), faint, small };
-    // 題の貼り付け: 開いた畳める行は、上の段を貼り付ける控えを作り、子の控えをその kids に足す。畳めない行の子は親の並びに足す
+    // 行の箱の上下の余白 (畳める行だけ。閉じていても箱にする)。上の段はこの分だけ箱の上の端より下にある
+    const lead = boxLead(r, small);
+    const o = { foldable, open, key, tick, tail: lined, summary: open ? "" : prSummary(r), faint, small, lead };
+    // 題の貼り付け: 開いた畳める行は、上の段を貼り付ける控えを作り、子の控えをその kids に足す。畳めない行の子は親の並びに足す。控えの上の端と
+    // 下の端は箱の上の端と下の端 (箱の上下の余白を含む)
     const node =
       pin && foldable && open
         ? {
@@ -3570,7 +3608,7 @@ export default class HubPanel extends View {
           }
         : null;
     const kidList = node ? node.kids : pin?.list;
-    let h = this.hOf(tk);
+    let h = lead + this.hOf(tk);
     const rest = [];
     const piece = (el, k) => {
       rest.push(this.measure(el.id(k), k));
@@ -3591,23 +3629,26 @@ export default class HubPanel extends View {
         const gap = prev && ks ? DONE.gap : TREE.gap;
         prev = ks;
         h += gap;
-        const kpin = pin ? { y: pin.y + h, x: pin.x + (lined ? g.I : 0), list: kidList } : null;
+        // 子の箱の左の端: 線を引く子は親の溝 (字下げ I から BOX.px を引いた幅。treeWrap) の後ろで、子の印の欄が親の ID の頭にそろう。線を引かない
+        // 子は、この行の箱の左の余白の後ろ
+        const kpin = pin ? { y: pin.y + h, x: pin.x + (lined ? g.I : BOX.px), list: kidList, boxes: [...pin.boxes, pin.x] } : null;
         const part = this.workRow(k, kp, depth + 1, id, g, c, lined ? (last ? "corner" : "tee") : null, sec, faint, kpin);
         h += part.h;
         if (lined) {
           rest.push(this.treeSpacer(g, c, gap));
-          rest.push(this.treeWrap(g, !last, part.top, c));
-          if (part.rest) rest.push(this.treeWrap(g, !last, part.rest, c));
+          rest.push(this.treeWrap(g, !last, part.el, c));
         } else {
           rest.push(div().h(gap));
-          rest.push(part.top);
-          if (part.rest) rest.push(part.rest);
+          rest.push(part.el);
         }
       });
     }
+    h += lead;
     if (node && rest.length > 0) {
-      // 写しの上の段: 線 (tick・tail) を引かず、行の字下げの所に置く。押すと畳み、行の上の端を写しを貼った所まで送り戻す
+      // 写しの上の段: 線 (tick・tail) を引かず、中身と同じ左右の位置に、この行と上の行の箱の地の帯 (boxBands) を敷いて置く。押すと畳み、行の
+      // 箱の上の端を写しを貼った所まで送り戻す
       node.end = pin.y + h;
+      const xs = [...pin.boxes, pin.x];
       node.clone = (top, at) =>
         this.withTiny(small, () =>
           this.pinStrip(
@@ -3615,22 +3656,56 @@ export default class HubPanel extends View {
             node.h,
             c,
             h_flex()
+              .flex_1()
               .px(PIN.card)
-              .child(div().flex_none().w(pin.x))
+              .child(div().flex_none().w(xs[0]))
               .child(
-                this.workTop(r, kind, path, `${id}-pin`, g, c, { ...o, tick: null, tail: false, pin: { y: node.y, at } })
-                  .flex_1()
-                  .min_w(0),
+                this.boxBands(
+                  xs,
+                  this.workTop(r, kind, path, `${id}-pin`, g, c, { ...o, tick: null, tail: false, pin: { y: node.y, at } })
+                    .flex_1()
+                    .min_w(0),
+                  c,
+                ),
               ),
           ),
         );
       pin.list.push(node);
     }
-    return {
-      top: this.measure(this.workTop(r, kind, path, id, g, c, o).id(tk), tk),
-      rest: rest.length > 0 ? v_flex().min_w(0).children(rest) : null,
-      h,
-    };
+    const top = this.measure(this.workTop(r, kind, path, id, g, c, o).id(tk), tk);
+    return { el: this.rowBox(top, rest, foldable, lead, c), h };
+  }
+
+  // 行の箱 (頭のコメントの「チケット・進み具合・PR の木」の「箱」): top (上の段) と rest (段・一言・子) を縦に並べ、左右に BOX.px の余白を取る。
+  // boxed (畳める行) なら、上下に lead の余白と、角の丸い地 (c.treeBox。入れ子の箱は地が重なる) を付ける。畳めない行は左右の余白だけ (兄弟の
+  // 箱の中の印の欄と、印の欄の位置をそろえる)
+  rowBox(top, rest, boxed, lead, c) {
+    return v_flex()
+      .min_w(0)
+      .px(BOX.px)
+      .when(boxed, (el) => el.py(lead).rounded(BOX.r).when(!!c.treeBox, (e) => e.bg(c.treeBox)))
+      .child(top)
+      .children(rest);
+  }
+
+  // 貼り付けた木の行の写しの、箱の地の帯: xs は箱の左の端 (外の上の行の箱から順に、最後が貼る行の箱。節のカードの中身の左の端から測る)。中身の
+  // 箱と同じ左右の位置に、どの帯も c.treeBox を塗り (入れ子で重なり、中身の同じ深さの箱と同じ色になる)、右に BOX.px の余白を取る。帯どうしの
+  // 左の差は、子の箱の左の端と上の箱の左の端の差。inner (行の上の段) は貼る行の帯の左右の余白の内に、上下のまん中に置く。帯は写しの高さいっぱいに
+  // 塗り、角は丸めない (箱を横に切った所)
+  boxBands(xs, inner, c) {
+    let el = inner;
+    for (let k = xs.length - 1; k >= 0; k--) {
+      const pl = k === xs.length - 1 ? BOX.px : xs[k + 1] - xs[k];
+      el = h_flex()
+        .flex_1()
+        .min_w(0)
+        .self_stretch()
+        .pl(pl)
+        .pr(BOX.px)
+        .when(!!c.treeBox, (e) => e.bg(c.treeBox))
+        .child(el);
+    }
+    return el;
   }
 
   // 行の上の段: 印の欄 | 🔔・ID・札・題・who (・畳んだ行の PR の数)。入らなければ右の欄の中で折り返す (一覧の行と同じ)。o.small なら字・札・
@@ -3737,7 +3812,8 @@ export default class HubPanel extends View {
   }
 
   // 印の欄: 上に印 (▸・▾。畳めない行は空き) を 1 行の高さで置き、その下は上の段の高さまで伸ばす。tail なら印の下に縦の線 (この行から
-  // 子へ下りる線。上の段が折り返して高くなっても切れない)。親から来る横の線 (tick) は印の左に描く
+  // 子へ下りる線。上の段が折り返して高くなっても切れない)。親から来る横の線 (tick) は印の左に描き、親の溝と、この行の箱の左の余白を横切る。
+  // o.lead は、この行の箱の上の余白 (上の段は箱の上の端よりこの分だけ下にある)
   treeSlot(path, id, g, c, o) {
     const line = () => div().absolute().bg(c.border);
     const left = g.x0 - g.I; // 親の縦の線の所 (印の欄の左の端から見て)
@@ -3760,7 +3836,11 @@ export default class HubPanel extends View {
     if (o.tick) {
       // 親の縦の線から印の欄の左の端まで (畳めない行は、空いた欄も通って ID の手前まで)。最後の子は、縦の線を欄の上からここまで引く
       mark = mark.child(line().left(left).top("50%").w(-left + (o.foldable ? 0 : g.S - 1)).h(1));
-      if (o.tick === "corner") mark = mark.child(line().left(left).top(0).h("50%").w(1));
+      if (o.tick === "corner") {
+        mark = mark.child(line().left(left).top(0).h("50%").w(1));
+        // 箱の上の余白の分も縦の線を上へ延ばし、上の間 (treeSpacer) の線とつなぐ (最後の子の溝には線を通さない)
+        if (o.lead > 0) mark = mark.child(line().left(left).top(-o.lead).h(o.lead).w(1));
+      }
     }
     return v_flex()
       .flex_none()
@@ -3778,16 +3858,20 @@ export default class HubPanel extends View {
       .child(div().flex_1().min_w(0).pt(padTop).child(content));
   }
 
-  // 子の行の段 (top か rest) の左に、親の溝を付ける。pass なら親の縦の線を通す (下に兄弟が続くとき)
-  treeWrap(g, pass, piece, c) {
-    return h_flex().items_start().child(this.treeGutter(g, pass, c)).child(piece.flex_1().min_w(0));
+  // 線を引く子の行の箱 (workRow の el) の左に、親の溝を付ける。溝は字下げ (I) から子の箱の左の余白 (BOX.px) を引いた幅で、子の印の欄が親の ID の
+  // 頭にそろう。pass なら親の縦の線を通す (下に兄弟が続くとき)
+  treeWrap(g, pass, box, c) {
+    return h_flex()
+      .items_start()
+      .child(this.treeGutter(g, pass, c, g.I - BOX.px))
+      .child(box.flex_1().min_w(0));
   }
 
-  // 溝: 字下げの幅 (I) の空き。高さは並べた段に合わせ (self_stretch)、pass なら x0 に縦の線を上から下まで引く
-  treeGutter(g, pass, c) {
+  // 溝: 字下げの幅 (w。既定は I) の空き。高さは並べた段に合わせ (self_stretch)、pass なら x0 に縦の線を上から下まで引く
+  treeGutter(g, pass, c, w = g.I) {
     return div()
       .flex_none()
-      .w(g.I)
+      .w(w)
       .self_stretch()
       .relative()
       .when(pass, (el) => el.child(this.vline(g.x0, c)));
@@ -4013,7 +4097,7 @@ export default class HubPanel extends View {
         : `押すと「${info.answer}」をハブに送る (送る前に確かめる)`;
     return el
       .cursor_pointer()
-      .hover((s) => s.bg(c.raised))
+      .hover((s) => s.bg(c.onHover))
       .tooltip(tip)
       .on_click((e, cx) => {
         // ダブルクリックの 2 回目は数えない (開いてすぐ閉じない)
