@@ -20,6 +20,9 @@
 #     (~/.local/state/dotfiles/herdr-app.json。{"hub":…,"mods":…,"version":1}) を置き、入れないホストには置かない
 #   - hub.enable だけを書くと mods.enable も true (従う)。mods.enable だけを書くと hub は false のまま
 #   - module の assertion: mods・hub を herdr-app を入れないホストで書くと止め、hub = true で mods = false と書くと止める
+#   - mods.enable のホスト (hub.enable だけを書いたホストも) は、GNOME のワークスペースの左右の移動 (dconf の
+#     org/gnome/desktop/wm/keybindings) を GNOME 50.4 の既定の並びの Ctrl+Alt+←→ だけ Ctrl+Super+←→ に替えて書き、mods.enable でない
+#     ホストと macOS では書かない
 {
   lib,
   pkgs,
@@ -42,6 +45,14 @@ let
 
   # setup の手順 bootstrap-herdr-app に渡す状態のファイルの中身 (置かなければ null)
   stateOf = cfg: cfg.home.file.".local/state/dotfiles/herdr-app.json".text or null;
+
+  # GNOME のワークスペースを左右へ移るキーの dconf の値を、dconf に書く GVariant の字で (書かなければ null)
+  gnomeWorkspaceKeys =
+    cfg:
+    let
+      keys = cfg.dconf.settings."org/gnome/desktop/wm/keybindings" or null;
+    in
+    if keys == null then null else lib.mapAttrs (_: toString) keys;
 
   byDefault = configWith "all" [ ];
   minimum = configWith "minimum" [ ];
@@ -234,12 +245,37 @@ let
         name = "herdr-app を入れないホストには herdr-app.json を置かない";
         ok = stateOf minimum == null && stateOf noCore == null && stateOf disabled == null;
       }
+      {
+        name = "mods.enable のホストは GNOME のワークスペースの左右を Ctrl+Super+←→ に替え、Ctrl+Alt+←→ を空ける";
+        ok =
+          let
+            want = {
+              switch-to-workspace-left = "@as ['<Super>Page_Up','<Super>KP_Prior','<Super><Alt>Left','<Control><Super>Left']";
+              switch-to-workspace-right = "@as ['<Super>Page_Down','<Super>KP_Next','<Super><Alt>Right','<Control><Super>Right']";
+            };
+          in
+          gnomeWorkspaceKeys modsAdded == want && gnomeWorkspaceKeys hubAdded == want;
+      }
+      {
+        name = "mods.enable でないホストは GNOME のキーを書かない";
+        ok = builtins.all (cfg: gnomeWorkspaceKeys cfg == null) [
+          byDefault
+          minimum
+          minimumAdded
+          noCore
+          disabled
+        ];
+      }
     ];
 
   darwinCases = [
     {
       name = "macOS では all でも既定で入らない";
-      ok = !byDefault.dotfiles.herdrApp.enable && herdrApps byDefault == [ ] && stateOf byDefault == null;
+      ok =
+        !byDefault.dotfiles.herdrApp.enable
+        && herdrApps byDefault == [ ]
+        && stateOf byDefault == null
+        && gnomeWorkspaceKeys byDefault == null;
     }
   ];
 

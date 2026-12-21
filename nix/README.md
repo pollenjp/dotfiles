@@ -6395,7 +6395,7 @@ Windows の herdr-app と同じ dotfiles のキー (prefix の `Ctrl+K`・space 
 
 | switch (`modules`) | 配るもの | Windows の対 |
 | --- | --- | --- |
-| `dotfiles.herdrApp.mods.enable` | `win/herdr-app/mods/` の自作の mod (pjp-prefix・pjp-worktree-remove・pjp-convo-tree・pjp-sidebar-tabs・pjp-hub-panel) と、`win/herdr-app/keys.json` のキーの `keys.json` への書き足し | `windowsHerdr` の手順 `herdr-app-mods`・`herdr-app-keys` |
+| `dotfiles.herdrApp.mods.enable` | `win/herdr-app/mods/` の自作の mod (pjp-prefix・pjp-worktree-remove・pjp-convo-tree・pjp-sidebar-tabs・pjp-hub-panel) と、`win/herdr-app/keys.json` のキーの `keys.json` への書き足し。GNOME のワークスペースの左右の移動を `Ctrl+Super+←→` に替える (下の GNOME の件) | `windowsHerdr` の手順 `herdr-app-mods`・`herdr-app-keys` |
 | `dotfiles.herdrApp.hub.enable` | ハブの mod pjp-spaces と、同梱の layout main を写した layout pjp-main (sidebar の Spaces を pjp-spaces にし、会話の木・Spaces・Agents をタブで切り替える)。`mods.enable` も付いてくる | `herdrHub` の手順 `herdr-app-pjp-spaces` |
 
 ```nix
@@ -6424,9 +6424,14 @@ dotfiles.herdrApp = {
 - switch を false に戻しても、前に配ったものは消さない。外すなら Windows の「herdr-app の印 (pjp-spaces)」の切り戻しと同じく、表示を main に
   戻してから `~/.config/herdr-app` の `layouts/pjp-main.json` と `mods/` の dotfiles の mod を消し、`keys.json` のキーは手で外す
 - **GNOME は `Ctrl+Alt+←→` を取る。** GNOME の既定 (`org.gnome.desktop.wm.keybindings` の `switch-to-workspace-left`・`-right`) は
-  `Ctrl+Alt+←→` でワークスペースを左右へ移るので、layout pjp-main の `Ctrl+Alt+←→` (サイドパネルのタブを左右へ送る) は herdr-app に届かない
-  (タブはマウスで押す)。`Ctrl+Alt+↑↓` (space の移動) は GNOME の既定が空なので届く。ほかの dotfiles のキー (`Ctrl+K`・`Ctrl+Q`・`Ctrl+↑↓`・
-  `Ctrl+PageUp/Down`・`Alt+↑↓`) も GNOME の既定とは重ならない (2026-12-21 に GNOME の `gsettings` で確かめた)
+  `Ctrl+Alt+←→` でワークスペースを左右へ移り、そのままでは layout pjp-main の `Ctrl+Alt+←→` (サイドパネルのタブを左右へ送る) が herdr-app に
+  届かない。そこで `dotfiles.herdrApp.mods.enable` のホストでは、home-manager の `dconf.settings` でワークスペースの左右の移動を
+  `Ctrl+Super+←→` (Windows の仮想デスクトップの `Ctrl+Win+←→` と同じ手) に替え、`Ctrl+Alt+←→` を herdr-app に渡す。ほかの既定のキー
+  (`Super+PageUp/Down`・`Super+Alt+←→` など) は残す。dconf のキーは並び全体で書くので、GNOME 50.4 の既定の並びのうち `Ctrl+Alt+←→` だけを
+  替えて書いている (GNOME が後で既定の並びを変えても追わない。値は `nix/home/modules/herdr-app.nix`)。GNOME 50.4 の既定では `Ctrl+Super+←→` は
+  どこにも当たっていない (`Super+Ctrl` は 1〜9 だけ)。効くのは `~/dotfiles/setup --update` の後で、mods.enable を外すと home-manager が値を消して
+  GNOME の既定に戻す。`Ctrl+Alt+↑↓` (space の移動) は GNOME の既定が空なので元から届く。ほかの dotfiles のキー (`Ctrl+K`・`Ctrl+Q`・`Ctrl+↑↓`・
+  `Ctrl+PageUp/Down`・`Alt+↑↓`) も GNOME の既定とは重ならない (2026-12-21 に GNOME 50.4 の `gsettings` で確かめた)
 
 ## CI
 
