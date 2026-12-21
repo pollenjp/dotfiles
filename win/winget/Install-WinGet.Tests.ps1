@@ -14,6 +14,8 @@
 #   - 止めるわけ (CPU・表に無い版・curl.exe が無い) と、終了コード (0・1・3。入れられなければ入っていなくても 1)・状態の表・締めの行 (runner が
 #     読む文言)
 #   - Windows PowerShell に打たせる Add-AppxPackage・Get-AppxPackage の本文 (引用符・依存の有る無し・-ForceApplicationShutdown)
+#   - runner が並列に確かめる間の winget のキャッシュ (DOTFILES_WINGET_CACHE_FILE) の版は、キャッシュの winget (clientVersion.exe) が
+#     -Exe と同じ (大文字小文字は見ない) ときだけ使い、違う・書いていないなら -Exe を打つ
 #   - 流れ: -Check と -IfMissing は入れ替えない。揃える流れは 2 つを落として sha256 を確かめてから依存と一緒に入れる。sha256 が違う・落とせない・
 #     Add-AppxPackage が落ちたら止まる。固定した版より新しければ何もしない (-Force でも下げない)。-Force は同じ版なら入れ直す
 #
@@ -218,18 +220,40 @@ Test-Case '-Check は Linux でも例外にならず、入っていない (3) �
     $LASTEXITCODE -in @(1, 3)
 }
 
-Test-Case 'winget キャッシュ: DOTFILES_WINGET_CACHE_FILE から clientVersion を読む' '1.30.320' {
+# DOTFILES_WINGET_CACHE_FILE に $Json を書いて Get-WinGetInstalledVersion -Exe $Exe を打ち、版の字を返す (読めなければ '(null)')
+function Invoke-WithWinGetCache {
+    param([string]$Json, [string]$Exe)
     $cacheFile = Join-Path ([IO.Path]::GetTempPath()) ('dotfiles-winget-ver-test-' + [guid]::NewGuid() + '.json')
-    [IO.File]::WriteAllText($cacheFile, '{"version":1,"clientVersion":{"exitCode":0,"lines":["v1.30.320"]}}', (New-Object System.Text.UTF8Encoding $false))
+    [IO.File]::WriteAllText($cacheFile, $Json, (New-Object System.Text.UTF8Encoding $false))
     $saved = $env:DOTFILES_WINGET_CACHE_FILE
     $env:DOTFILES_WINGET_CACHE_FILE = $cacheFile
     try {
-        (Get-WinGetInstalledVersion -Exe 'no-such-winget-exe').ToString()
+        $v = Get-WinGetInstalledVersion -Exe $Exe
+        if ($null -eq $v) { '(null)' } else { $v.ToString() }
     } finally {
         $env:DOTFILES_WINGET_CACHE_FILE = $saved
         Remove-Item -LiteralPath $cacheFile -Force -ErrorAction SilentlyContinue
     }
 }
+
+# runner が版を読んだ winget (無いファイル。キャッシュを使わなければ、打とうとして読めずに $null になる)
+$cachedExe = Join-Path (Join-Path ([IO.Path]::GetTempPath()) 'dotfiles-no-such-winget') 'winget.exe'
+$otherExe = Join-Path (Join-Path ([IO.Path]::GetTempPath()) 'dotfiles-other-winget') 'winget.exe'
+$cacheJson = @{ version = 1; clientVersion = @{ exitCode = 0; lines = @('v1.30.320'); exe = $cachedExe } } | ConvertTo-Json -Depth 5 -Compress
+
+Test-Case 'winget キャッシュ: -Exe がキャッシュの winget (clientVersion.exe) と同じなら、その版を読む' '1.30.320' {
+    Invoke-WithWinGetCache -Json $cacheJson -Exe $cachedExe
+}
+Test-Case 'winget キャッシュ: 大文字小文字だけ違うパスも同じ winget' '1.30.320' {
+    Invoke-WithWinGetCache -Json $cacheJson -Exe $cachedExe.ToUpperInvariant()
+}
+Test-Case 'winget キャッシュ: 違う winget の版は使わず、-Exe を打つ' '(null)' {
+    Invoke-WithWinGetCache -Json $cacheJson -Exe $otherExe
+}
+Test-Case 'winget キャッシュ: 版を読んだ winget の無いキャッシュ (前の runner) は使わない' '(null)' {
+    Invoke-WithWinGetCache -Json '{"version":1,"clientVersion":{"exitCode":0,"lines":["v1.30.320"]}}' -Exe $cachedExe
+}
+Test-Case 'Test-WinGetSameExe: 片方が空なら違う' $false { Test-WinGetSameExe -A '' -B $cachedExe }
 
 # ---------------------------------------------------------------------------
 # Invoke-InstallWinGet の流れ。Windows に触る関数を偽物に差し替えて、落とす・確かめる・入れる順と、

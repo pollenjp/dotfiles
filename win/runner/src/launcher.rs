@@ -19,6 +19,8 @@
 //! `claude-account` なら管理のコマンド (`crate::account_cli`)。
 
 use crate::accounts::{self, Mode, Registry};
+#[cfg(windows)]
+use crate::console_ctrl;
 use crate::link::{link_target, same_path};
 use crate::onboarding;
 use crate::steps::claude_accounts::DEFAULT_ACCOUNTS;
@@ -413,38 +415,6 @@ pub fn main_if_launcher() -> Option<i32> {
             code
         }
     })
-}
-
-/// Ctrl+C・Ctrl+Break を launcher の中では受け流す (子の Claude Code が受けて扱う)。handler を登録する外のコマンドは無いので、kernel32 の
-/// `SetConsoleCtrlHandler` を FFI で呼ぶ。runner の crate で unsafe を書くのはこの module だけ (Cargo.toml の `unsafe_code = "deny"` の
-/// 例外。dotfiles-private の docs/adr/081_win_claude_accounts_*)。
-///
-/// `SetConsoleCtrlHandler(NULL, TRUE)` の形は「Ctrl+C を無視する」印を子 process に引き継がせ、Claude Code が Ctrl+C を受けなくなるので使わない。
-/// TRUE を返す handler の登録は子に引き継がれない (rustup の proxy の cargo.exe なども同じ形で、子に Ctrl+C を任せる)。閉じる・ログオフ・
-/// シャットダウンは FALSE を返して既定の扱い (終わる) に任せる。
-#[cfg(windows)]
-#[allow(unsafe_code)]
-mod console_ctrl {
-    const CTRL_C_EVENT: u32 = 0;
-    const CTRL_BREAK_EVENT: u32 = 1;
-
-    // BOOL WINAPI SetConsoleCtrlHandler(PHANDLER_ROUTINE HandlerRoutine, BOOL Add)
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn SetConsoleCtrlHandler(handler: Option<extern "system" fn(u32) -> i32>, add: i32) -> i32;
-    }
-
-    /// HandlerRoutine (BOOL WINAPI HandlerRoutine(DWORD dwCtrlType))。受け流すときは TRUE (1)
-    extern "system" fn handler(ctrl_type: u32) -> i32 {
-        i32::from(matches!(ctrl_type, CTRL_C_EVENT | CTRL_BREAK_EVENT))
-    }
-
-    /// handler を登録する。登録できたら true
-    pub fn pass_to_children() -> bool {
-        // SAFETY: handler は 'static な extern "system" の関数で、形は HandlerRoutine と同じ (DWORD を受けて BOOL を返し、panic しない)。
-        // 登録は process が終わるまで外さない
-        unsafe { SetConsoleCtrlHandler(Some(handler), 1) != 0 }
-    }
 }
 
 #[cfg(test)]

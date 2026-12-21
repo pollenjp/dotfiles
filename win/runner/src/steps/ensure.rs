@@ -23,7 +23,10 @@
 
 use super::prompt_notice::{self, Ask, Decision, Prompt};
 use super::ps1::{UAC_LEFT, find_powershell, powershell_command, ps_quote, run_streaming};
-use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, WingetNeeds, skip_if_no_action};
+use super::{
+    ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, WingetNeeds, changed_unless_same,
+    skip_if_no_action,
+};
 use crate::cache::WINGET_CACHE_ENV;
 use crate::context::Ctx;
 use crate::host::HostValues;
@@ -56,7 +59,7 @@ pub type HostParams = fn(&HostValues) -> Vec<(&'static str, String)>;
 ///
 /// 新しい `EnsureSpec` を追加するときは、`impl Step for EnsureStep` の:
 /// - `winget_needs()` (`WINGET_APP` 以外で winget を使うなら追加)
-/// - `apply_after_steps()` (他手順の Apply に依存するなら追加)
+/// - `apply_after_steps()` (他手順が入れる・揃えるもので `-Check` の答えが変わるなら追加。その手順が変えたら確かめ直す)
 /// - `apply_decision()` (`Check` で一時失敗が `Manual` に化け得る手順や `Ok` でも副作用がある手順でないか)
 ///
 /// を確認すること (`steps::tests::ps1_and_ensure_winget_needs_match_apply_after_steps` で整合を検証する)。
@@ -797,6 +800,11 @@ impl Step for EnsureStep {
         } else {
             skip_if_no_action(check_outcomes)
         }
+    }
+
+    /// 書くのは -Check が入れる・揃えると出したとき (`act`) だけで、そのときの行は -Check と変わる。行が同じなら何も書いていない
+    fn apply_changed(&self, checked: &[Outcome], applied: &[Outcome]) -> bool {
+        changed_unless_same(checked, applied)
     }
 
     fn apply_after_steps(&self) -> &'static [&'static str] {

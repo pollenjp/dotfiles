@@ -18,7 +18,7 @@
 //!     が猶予の中の版を返す。出た日つきで引き直すと cache も書き直されるので、`where`・`install` の後に打つ
 //! - check と dry-run は読むだけ (mise の版の一覧の問い合わせは mise の cache を書く)
 
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::{Ctx, join_segments};
 use crate::process::{CommandSpec, Exit, RunResult, strip_ansi};
 use crate::report::Kind;
@@ -108,6 +108,23 @@ impl Step for MiseTools {
                 }
             })
             .collect()
+    }
+
+    /// 2 フェーズ apply: apply が書くのは、入っていない道具の `mise install` だけ (check の missing)。ok の行の ※ (グローバルの設定の版・
+    /// 新しい版) は知らせるだけで、apply も何もしない。--force は読まない
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
+    }
+
+    /// `dotfiles-tools.toml` を mise の conf.d に置く files (グローバルの設定の ※ が変わる) と、mise を入れる・上げる mise (mise の置き場と
+    /// `mise where` の答えが変わりうる) の後
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["files", "mise"]
     }
 }
 

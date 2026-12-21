@@ -11,7 +11,7 @@
 //! dotfiles-private の docs/superpowers/specs/2026-12-16-t3-hub-split-design.md。
 
 use super::hc_hub::{HubSpec, run_hub};
-use super::{Gate, Mode, Outcome, Step, StepInfo};
+use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::Ctx;
 use crate::report::Kind;
 use std::path::Path;
@@ -64,6 +64,23 @@ impl Step for T3Hub {
             first.notes.push(add_project_note(&hub));
         }
         rows
+    }
+
+    /// 2 フェーズ apply: hc-hub と同じ決め方 (`run_hub`) なので、同じく check が ok・manual (雛形どおり・init が止まる・重ねの無い
+    /// agent-skills-private) なら apply も書かない。--force は読まない
+    fn apply_decision(
+        &self,
+        _ctx: &Ctx,
+        _force: bool,
+        check_outcomes: &[Outcome],
+    ) -> ApplyDecision {
+        skip_if_no_action(check_outcomes)
+    }
+
+    /// `pjp-hub.exe` を置く pjp-tools と、雛形の重ねのファイルのある足し分の skill を張る claude-skills が変えたら、ハブの差も変わりうる
+    /// (hc-hub と同じ。T3 Code を入れる t3-code はハブの差に関わらない)
+    fn apply_after_steps(&self) -> &'static [&'static str] {
+        &["claude-skills", "pjp-tools"]
     }
 }
 

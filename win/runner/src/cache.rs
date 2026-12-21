@@ -93,13 +93,17 @@ impl Drop for SemaphoreGuard<'_> {
     }
 }
 
-/// 実行終了時 (Drop) に一時 JSON ファイルを確実に削除する RAII ラッパー。
+/// 実行終了時 (Drop) に一時 JSON ファイルを確実に削除する RAII ラッパー。Ctrl+C などで止められたとき (Drop が流れない) も消すよう、
+/// 書く前から `console_ctrl` に登録しておき、Drop で消してから登録を外す
 #[derive(Debug)]
-struct WingetCacheFile(PathBuf);
+struct WingetCacheFile {
+    path: PathBuf,
+    _on_interrupt: crate::console_ctrl::RemoveOnInterrupt,
+}
 
 impl Drop for WingetCacheFile {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 
@@ -589,6 +593,11 @@ fn build_winget_cache(sys: &dyn Sys, needs: WingetNeeds) -> WingetCacheState {
                     "lines".to_string(),
                     Value::Array(cleaned.into_iter().map(Value::String).collect()),
                 );
+                // 版を読んだ winget (PATH で見つけたもの)。Install-WinGet.ps1 は自分の選んだ winget (-Exe) と同じときだけ、この版を使う
+                cv.insert(
+                    "exe".to_string(),
+                    Value::String(winget.to_string_lossy().into_owned()),
+                );
                 root.insert("clientVersion".to_string(), Value::Object(cv));
                 has_version = true;
                 populated = true;
@@ -661,12 +670,17 @@ fn build_winget_cache(sys: &dyn Sys, needs: WingetNeeds) -> WingetCacheState {
         "dotfiles-win-winget-cache-{}-{n}.json",
         std::process::id()
     ));
+    // 書く前に登録する (書いている間に Ctrl+C で止められても残らない。書けなければ、この file を落として消し、登録も外す)
+    let file = WingetCacheFile {
+        path: path.clone(),
+        _on_interrupt: crate::console_ctrl::remove_on_interrupt(&path),
+    };
     if std::fs::write(&path, json.as_bytes()).is_err() {
         return WingetCacheState::default();
     }
     WingetCacheState {
-        path: Some(path.clone()),
-        _file: Some(WingetCacheFile(path)),
+        path: Some(path),
+        _file: Some(file),
         has_version,
         has_pins,
         has_winget_list,
@@ -701,7 +715,8 @@ mod tests {
     //! - `KeyedOnce` は同時呼び出しでも同一キーを 1 回だけ計算する
     //! - `Semaphore` は上限を超える同時実行を防ぐ
     //! - `parse_winget_list` は通常・0 件 (`0x8A150014`)・`…` 切り詰め・エラー終了を正しく分類する
-    //! - `WingetCacheFile` は `RunCache` の Drop で確実に一時 JSON ファイルを削除する
+    //! - `WingetCacheFile` は `RunCache` の Drop で確実に一時 JSON ファイルを削除する。ある間は、止められたとき (Ctrl+C) に消すファイルとして
+    //!   `console_ctrl` に登録し、Drop で外す
     //! - `parse_porcelain_z` / `any_path_matches_prefix` は通常変更・リネーム・ディレクトリ境界を正しく判定する
     //! - `git status --porcelain -z` は `.stdout_only()` を使い、UTF-8 境界外・短すぎる・空白欠落の不正エントリを `Err` で弾く
     //! - `read_all_user_env` 失敗時のエラー文に環境変数の生 JSON やシークレット値を露出しない
@@ -839,14 +854,22 @@ mod tests {
             let body: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
             assert_eq!(body["version"], 1);
             assert_eq!(body["clientVersion"]["lines"][0], "v1.30.320");
+            // 版を読んだ winget (Install-WinGet.ps1 が -Exe と比べる)
+            assert_eq!(body["clientVersion"]["exe"], "winget.exe");
             assert_eq!(body["pins"]["exitCode"], 0);
             assert_eq!(body["list"]["winget"]["truncated"], false);
             assert!(body["list"].get("msstore").is_none());
+            // Ctrl+C などで止められたとき (Drop が流れない) にも消すよう登録してある
+            assert!(crate::console_ctrl::registered(&p));
             p
         };
         assert!(
             !path.exists(),
             "Drop 後に一時ファイルが残っている: {path:?}"
+        );
+        assert!(
+            !crate::console_ctrl::registered(&path),
+            "Drop 後は登録も外す"
         );
         assert_eq!(sys.calls().len(), 3);
     }
@@ -1118,7 +1141,7 @@ mod tests {
         }
         let winget = std::fs::read_to_string(repo.join("win/winget/Install-WinGet.ps1")).unwrap();
         let winget_code = crate::testutil::ps1_code(&winget);
-        for key in [WINGET_CACHE_ENV, "clientVersion"] {
+        for key in [WINGET_CACHE_ENV, "clientVersion", "clientVersion.exe"] {
             assert!(
                 winget_code.contains(key),
                 "Install-WinGet.ps1 に {key} が無い"
