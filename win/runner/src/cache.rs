@@ -7,9 +7,14 @@
 //! スレッド安全かつ同一キーへの同時ミス (thundering herd) を抑えるため、単一値は `OnceLock`、キー付き値は
 //! `Mutex<HashMap<K, Arc<OnceLock<V>>>>` (マップのロックを即座に外してから `OnceLock::get_or_init`) を使う。追加 crate なし・`unsafe` なし。
 //!
-//! 同じ thread の取り直しで返らずに止まる 2 つの形は、release の build でも止まらずに panic にする (runner の不具合として落とす。`--jobs 1` なら
-//! 共有キャッシュも許しも使わない): 共有キャッシュの値を初期化している間に、その中から (遠回りでも) 同じ値を引く (std の `OnceLock` は止まる)。
-//! winget の同時実行の許しを持っている間に、また許しを取る (許しが尽きると止まる)。
+//! 返らずに止まる次の 3 つの形は、release の build でも止まらずに panic にする (runner の不具合として落とす。`--jobs 1` なら共有キャッシュも
+//! 許しも使わない):
+//!
+//! - 共有キャッシュの値を初期化している間に、その中から (遠回りでも) 同じ値を引く (std の `OnceLock` は止まる)
+//! - winget の同時実行の許しを持っている間に、また許しを取る (許しが尽きると止まる)
+//! - 共有キャッシュの値を初期化している間に、winget の許しを取る。取る順は **許しが先、値の初期化が後** と決める (許しを持ったまま値を
+//!   引く・初期化するのはよい)。逆の順を許すと、許しを持って初期化を待つ thread と、初期化しながら許しを待つ thread が輪になり、許しが
+//!   尽きると止まる
 
 use crate::process::{CommandSpec, RunResult, Stream, Sys, strip_ansi};
 use crate::steps::WingetNeeds;
@@ -31,11 +36,19 @@ const RUNNER_BUG: &str = "runner の不具合 (直す PR が要る)";
 /// 守りが panic するときの文の尾 (守りは並列の経路だけにあるので、直るまでは直列で流せる)
 const SERIAL_HINT: &str = "--jobs 1 を付けて流し直すと、共有キャッシュと並列を使わずに流せる";
 
+/// この thread が持っているものの種類 (`HELD`)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Holding {
+    /// 共有キャッシュの値 (`OnceLock`) を初期化している
+    Init,
+    /// winget の同時実行の許し (`Semaphore`) を持っている
+    Permit,
+}
+
 thread_local! {
-    /// この thread が今持っているもの: 初期化している共有キャッシュの値 (`OnceLock`) と、winget の同時実行の許し (`Semaphore`)。どちらも番地。
-    /// 同じものを同じ thread が取り直すと返らずに止まるので、取る前にここを見て panic にする (`held_by_this_thread`)。覚えは thread ごとに
-    /// 置くので、覚えるために錠を取らず、覚えそのものは取り合いでも止まらない
-    static HELD: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+    /// この thread が今持っているもの (番地と種類)。同じものを同じ thread が取り直す・決めた順と逆に取ると返らずに止まるので、取る前に
+    /// ここを見て panic にする。覚えは thread ごとに置くので、覚えるために錠を取らず、覚えそのものは取り合いでも止まらない
+    static HELD: RefCell<Vec<(usize, Holding)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// この thread が `key` を持っている間の印。作るときに `HELD` に足し、drop で外す (panic で抜けるときも)。別の thread へ渡せない (外すのは
@@ -46,8 +59,8 @@ struct HeldMark {
 }
 
 impl HeldMark {
-    fn new(key: usize) -> Self {
-        HELD.with(|held| held.borrow_mut().push(key));
+    fn new(key: usize, what: Holding) -> Self {
+        HELD.with(|held| held.borrow_mut().push((key, what)));
         HeldMark {
             key,
             _not_send: PhantomData,
@@ -60,15 +73,21 @@ impl Drop for HeldMark {
         // thread の終わりで覚えが先に消えていれば、何もしない
         let _ = HELD.try_with(|held| {
             let mut held = held.borrow_mut();
-            if let Some(i) = held.iter().rposition(|k| *k == self.key) {
+            if let Some(i) = held.iter().rposition(|(k, _)| *k == self.key) {
                 held.remove(i);
             }
         });
     }
 }
 
+/// この thread が `key` を持っているか (初期化しているか、許しを持っているか)
 fn held_by_this_thread(key: usize) -> bool {
-    HELD.with(|held| held.borrow().contains(&key))
+    HELD.with(|held| held.borrow().iter().any(|(k, _)| *k == key))
+}
+
+/// この thread が、どれかの共有キャッシュの値を初期化しているか
+fn initializing_on_this_thread() -> bool {
+    HELD.with(|held| held.borrow().iter().any(|(_, w)| *w == Holding::Init))
 }
 
 /// `cell.get_or_init(init)` と同じ。ただし、この thread が `cell` を初期化している間に (初期化の中から、遠回りでも) また `cell` を引いたら、
@@ -90,7 +109,7 @@ fn get_or_init_guarded<T>(
         );
     }
     cell.get_or_init(|| {
-        let _mark = HeldMark::new(key);
+        let _mark = HeldMark::new(key, Holding::Init);
         init()
     })
 }
@@ -143,6 +162,9 @@ impl<K: Eq + Hash + Clone + Debug, V: Clone> KeyedOnce<K, V> {
 
 /// `Condvar` + `Mutex` による計数セマフォ (`winget` 同時実行制御用)。許しを持っている thread が同じセマフォの許しをまた取ろうとしたら、
 /// panic する (許しが尽きていれば返らずに止まり、尽きていなくても 1 つの thread が許しを 2 つ使う)。
+///
+/// 取る順は、許しが先、共有キャッシュの値の初期化が後 (許しを持ったまま値を引く・初期化するのはよい)。値を初期化している thread が許しを
+/// 取ろうとしたら panic する (許しを持って、その値の初期化を待つ thread と輪になり、許しが尽きると返らずに止まる)。
 pub struct Semaphore {
     permits: Mutex<usize>,
     cv: Condvar,
@@ -169,6 +191,11 @@ impl Semaphore {
                 "{RUNNER_BUG}: winget の同時実行の許しを持っている間に、同じ thread がまた許しを取ろうとした (許しが尽きると返らずに止まる)。{SERIAL_HINT}"
             );
         }
+        if initializing_on_this_thread() {
+            panic!(
+                "{RUNNER_BUG}: 共有キャッシュの値を初期化している間に、winget の同時実行の許しを取ろうとした (取る順は許しが先、値の初期化が後。逆にすると、許しを持って初期化を待つ thread と輪になり、許しが尽きると返らずに止まる)。{SERIAL_HINT}"
+            );
+        }
         let mut count = self.permits.lock().unwrap_or_else(|e| e.into_inner());
         while *count == 0 {
             count = self.cv.wait(count).unwrap_or_else(|e| e.into_inner());
@@ -177,7 +204,7 @@ impl Semaphore {
         drop(count);
         SemaphoreGuard {
             sem: self,
-            _mark: HeldMark::new(key),
+            _mark: HeldMark::new(key, Holding::Permit),
         }
     }
 }
@@ -818,6 +845,8 @@ mod tests {
     //! - 共有キャッシュの値を初期化している間に、その中から (遠回りでも) 同じ値を引くと、返らずに止まるのでなく panic する (文は runner の
     //!   不具合と値の名前・キーと `--jobs 1` の知らせ)。初期化の中から別のキーは引け、ほかの thread が初期化している値は済むまで待つ
     //! - winget の同時実行の許しを持つ thread がまた許しを取ると、許しが残っていても panic する。返した許しはまた取れる
+    //! - 共有キャッシュの値を初期化している間に許しを取ると (取る順の逆)、許しが残っていても panic する。許しを持ったまま値を初期化するのは
+    //!   よい
     //! - 止まる作りでも試験ごと止まらないよう、取り直しの試験は別の thread で流して時間を切って待つ
     //! - `parse_winget_list` は通常・0 件 (`0x8A150014`)・`…` 切り詰め・エラー終了を正しく分類する
     //! - `WingetCacheFile` は `RunCache` の Drop で確実に一時 JSON ファイルを削除する。ある間は、止められたとき (Ctrl+C) に消すファイルとして
@@ -952,6 +981,39 @@ mod tests {
                 }
             });
             assert_eq!(inits.load(Ordering::SeqCst), 1);
+        });
+        assert_eq!(text, None);
+    }
+
+    #[test]
+    fn taking_a_permit_while_initializing_a_value_panics() {
+        // 取る順の逆 (値の初期化が先、許しが後)。許しが残っていても panic する
+        let text = panic_text(|| {
+            let cache = RunCache::new(WingetNeeds::default(), 3);
+            let _ = cache.user_path(|| {
+                let _permit = cache.acquire_winget_permit();
+                Err("内側".to_string())
+            });
+        })
+        .expect("初期化の中で許しを取っても panic しない");
+        assert!(text.starts_with(RUNNER_BUG), "{text}");
+        assert!(
+            text.contains(
+                "共有キャッシュの値を初期化している間に、winget の同時実行の許しを取ろうとした"
+            ),
+            "{text}"
+        );
+        assert!(text.ends_with(SERIAL_HINT), "{text}");
+
+        // 決めた順 (許しが先、値の初期化が後) はよい。初期化を終えた後なら、同じ thread がまた許しを取れる
+        let text = panic_text(|| {
+            let cache = RunCache::new(WingetNeeds::default(), 1);
+            {
+                let _permit = cache.acquire_winget_permit();
+                let _ = cache.user_path(|| Err("読めない".to_string()));
+            }
+            let _ = cache.pwsh_profile(|| None);
+            let _again = cache.acquire_winget_permit();
         });
         assert_eq!(text, None);
     }
