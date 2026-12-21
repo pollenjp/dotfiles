@@ -60,12 +60,14 @@ Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・
   `0x8A150104` で落ちる。`win/README.md` の「道具を足す」の 3)
 - 上げる前に、その節のとおり release notes (CHANGELOG) を読み、設定・置き場所・更新の仕組みに触る変更が無いかを見る。気になる
   変更があれば、PR を出す前にユーザーに伝える (定期実行なら PR の本文に書く)
-- herdr-app (app) を上げるときは、既定のキーが増えた・変わったかも見る。dotfiles (Windows の runner の `herdr-app-keys`) がキーを書き足した
-  keys.json には、herdr-app を上げても新しい既定のキーが足されない (`win/README.md` の「herdr-app のキー」)。上げる版までの `herdrdev/herdr-app` の
+- herdr-app (app) を上げるときは、既定のキーが増えた・変わったかも見る。dotfiles (Windows の runner の `herdr-app-keys` と、Linux の
+  `dotfiles.herdrApp.mods.enable` のホストの setup の手順 `bootstrap-herdr-app`) がキーを書き足した keys.json には、herdr-app を上げても新しい既定の
+  キーが足されない (`win/README.md` の「herdr-app のキー」)。上げる版までの `herdrdev/herdr-app` の
   `CHANGELOG.md` (herdr-app の更新ノート What's new と同じ中身) で、keys.json に触れた項 (「if you edited keys.json, add …」など) を探し、
-  Windows で効くキー (macOS だけの `cmd-` のキー・Linux だけの項は除く) を同じ PR で `win/herdr-app/keys.json` の同じ section に足す。dotfiles の
+  Windows か Linux で効くキー (macOS だけの `cmd-` のキーは除く。`win/herdr-app/keys.json` はどちらにも書き足すので、片方の OS だけの項は
+  もう片方で困らないかも見る) を同じ PR で `win/herdr-app/keys.json` の同じ section に足す。dotfiles の
   キーと同じ section の同じキーなら keys.json には足さず、その既定の値を `win/herdr-app/keys.defaults.json` に書く。細かい section (`terminal`
-  など) に dotfiles のキーと同じキーが増えたとき・足さないと決めたキー・Windows で効くキーが無かったことは、PR の本文に書く (手順の細部は
+  など) に dotfiles のキーと同じキーが増えたとき・足さないと決めたキー・Windows か Linux で効くキーが無かったことは、PR の本文に書く (手順の細部は
   `win/README.md` の「固定した版を上げる」の 3)。runner の新しい版の知らせ (`pin-updates`) も、herdr-app の行があれば末尾に同じ注意を添える
 - 見送るなら、その名前の見送りの一覧に 1 行足す (候補の JSON の `skip_file`)。winget のものは「版 理由」、herdr-app・herdr-core は
   「app か core・版・理由」。今出ている新しい版を全部書く (1 つだけだと、残りの版でまた知らせる)
@@ -94,7 +96,7 @@ Windows に固定した版は、Windows の runner が揃える。ユーザー�
 | `thorium` | Windows の runner の手順 `thorium` が入れる (ホストの値の `[tools] windowsThorium` が on のマシンだけ)。入っている版の方が新しければ揃っている扱い (下げない)。古ければ差が ⚠ で出るので、Thorium Reader を閉じてから PowerShell で `Install-Thorium` を打つ (user スコープで UAC は出ない)。新しいマシンは `dotfiles apply` が固定した版で入れる |
 | `orca` | Windows の runner の手順 `orca` が入れる (ホストの値の `[tools] windowsOrca` が on のマシンだけ)。入れた後は Orca が自分で上げるので、入っている版の方が新しいのがふつう (揃っている扱いで下げない)。古ければ差が ⚠ で出るので、Orca を閉じてから PowerShell で `Install-Orca` を打つ (UAC は出ない)。新しいマシンは `dotfiles apply` が固定した版で入れる |
 | `cua-driver` | Windows の runner の手順 `cua-driver` が入れる (ホストの値の `[tools] windowsCuaDriver` が on のマシンだけ。グループ `all` のみ on、`almost`・`minimum` では off)。Windows で `dotfiles --self-update apply` (`--steps cua-driver` で絞れる) を流すと固定版へ揃える (UAC は出ない)。`cua-driver.exe` 等が動いていると ⚠ で止まるので、操作を終えてから `Install-CuaDriver` |
-| `herdr-app`・`herdr-core` | `dotfiles apply` の手順 `herdr-app` が揃える (Linux のホストは switch で新しい herdr-core が入る)。`win/herdr-app/keys.json` にキーを足したなら、続く手順 `herdr-app-keys` が書き足す (`--steps herdr-app-keys` で絞れる) |
+| `herdr-app`・`herdr-core` | `dotfiles apply` の手順 `herdr-app` が揃える (Linux のホストは switch で新しい herdr-core と herdr-app が入る)。`win/herdr-app/keys.json` にキーを足したなら、続く手順 `herdr-app-keys` が書き足す (`--steps herdr-app-keys` で絞れる。Linux の `dotfiles.herdrApp.mods.enable` のホストは `~/dotfiles/setup --update` の手順 `bootstrap-herdr-app`) |
 | `git`・`gh`・`pwsh`・`vs-buildtools`・`rustup` | 新しい Windows は、bootstrap が新しい版で入れる。入っている Windows の `git`・`gh` は、Windows で `dotfiles --self-update apply` を流すと、runner の手順 `bootstrap` が上げる (`Install-Bootstrap.ps1 -Upgrade`。入っている版が古いときだけで、下げない。道具ごとに UAC の確認が出るので「はい」を押す。Git Bash・Windows の Claude Code の会話の git など、使っているプロセスがあれば上げずに ⚠ で並べるので、閉じてから `dotfiles apply --steps bootstrap`。SSH の会話では上げない。`win/README.md` の「古い Git と gh を上げる (-Upgrade)」)。`vs-buildtools`・`rustup` は `dotfiles apply` が揃えない: bootstrap の `-Check` が版のずれを ⚠ で出すので、`win/README.md` の「版のずれを手で揃える」の手順 (名指しの `winget upgrade --id <ID> --exact --version <版> --include-pinned`。`--include-pinned` が無いと bootstrap が足した pin に止められる) で手で揃える。`pwsh` は版を揃えない (入れ方を問わず 7.6.0 より古くなければよい。普段のアカウントが管理者でない PC は MSIX でない PowerShell 7 も要る。上げた版は、PowerShell 7 の入っていない Windows に bootstrap が入れる版で、管理者の PC は MSIX、管理者でない PC は MSI で入る) |
 
 - winget の portable の道具 (`ntn`・`claude-code`・`ghq`・`fzf`・`starship`・`mise`。共通の枠 `win/winget/WingetPortable.ps1`) は、

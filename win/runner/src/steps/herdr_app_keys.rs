@@ -1,5 +1,6 @@
 //! herdr-app-keys (order 99): dotfiles の herdr-app のキー (`win/herdr-app/keys.json`) を、herdr-app の home の `keys.json` に書き足す。
-//! herdr-app は Windows だけなので、WSL の setup に同じ手順は無い (Windows にしか無い手順)。
+//! Linux の herdr-app には、同じ決まりを setup の手順 bootstrap-herdr-app (`nix/scripts/bootstrap-herdr-app.sh`。`dotfiles.herdrApp.mods.enable`
+//! のホストだけ) が書き足す。ここを直したら、そちらも同じに直す (試験の `matches_bash` が突き合わせる)。
 //!
 //! - herdr-app の home は herdr-app-mods と同じ決め方 (`HERDR_APP_HOME` → `%XDG_CONFIG_HOME%\herdr-app` → `%USERPROFILE%\.config\herdr-app`)
 //! - repo の keys.json は herdr-app の keys.json と同じ形 (section → { キー: action })。dotfiles が持つキーだけを書く
@@ -684,13 +685,18 @@ mod tests {
     //!   別タブ表示中は space.prev/next・agent.prev/next へフォールバックする
     //! - object の action を、無い `layout:<name>` の section に足し、記録し、記録どおりなら書き換える。section のキーを替えると、前のキーを外して
     //!   新しいキーを同じ section に足す
+    //! - Linux の bash の版 (nix/scripts/bootstrap-herdr-app.sh のキーの段) と同じに書く: 本物の repo のキーと既定の値で、keys.json (キーと
+    //!   section の並びも) と記録が同じ。2 回目・このマシンで書き換えたキーの衝突・repo から消したキーの片付けと既定の値への戻し・--force も同じ
+    //!   (bash と jq がある Linux)
 
     use super::*;
     use crate::context::join_segments;
+    use crate::hooks::parity;
     use crate::host::{Groups, HostValues};
     use crate::manifest::Roots;
     use crate::ojson::OValue;
     use crate::report::Kind;
+    use crate::steps::herdr_app_mods::bash_version;
     use crate::testutil::{FakeSys, TempDir};
     use std::path::{Path, PathBuf};
 
@@ -1847,6 +1853,81 @@ mod tests {
                 "pjp-convo-tree/main.js に {needle} が無い"
             );
         }
+    }
+
+    #[test]
+    fn matches_bash() {
+        if !parity::available() {
+            return;
+        }
+        let e = Env::new();
+        let dotfiles = e.t.path().join("dotfiles");
+        let repo_keys = join_segments(&dotfiles, KEYS);
+        std::fs::copy(parity::repo_file(KEYS), &repo_keys).unwrap();
+        std::fs::copy(
+            parity::repo_file(DEFAULTS),
+            join_segments(&dotfiles, DEFAULTS),
+        )
+        .unwrap();
+        let bash_home = e.t.path().join("bash-home");
+        let bash_app = e.t.path().join("bash-app");
+        // herdr-app が書いた既定の keys.json (keys.defaults.json の既定の値を含む)
+        let default = DEFAULT.replace(
+            "\"ctrl-shift-t\": \"tab.new\"",
+            "\"ctrl-pageup\": \"tab.prev\",\n    \"ctrl-pagedown\": \"tab.next\",\n    \"ctrl-shift-t\": \"tab.new\"",
+        );
+        let keys_of = |app: &Path| app.join("keys.json");
+        for app in [e.home(""), bash_app.clone()] {
+            std::fs::create_dir_all(&app).unwrap();
+            std::fs::write(keys_of(&app), &default).unwrap();
+        }
+        let edit = |path: &Path, f: &dyn Fn(&mut OValue)| {
+            let mut v = OValue::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+            f(&mut v);
+            std::fs::write(path, v.to_pretty()).unwrap();
+        };
+        for round in 0..4 {
+            let force = round == 3;
+            if round == 2 {
+                // このマシンで書き換えたキー (衝突) と、repo から消したキー (外す・既定の値に戻す)
+                for app in [e.home(""), bash_app.clone()] {
+                    edit(&keys_of(&app), &|v| {
+                        let mut global = v.get("global").unwrap().clone();
+                        global.set("ctrl-k", OValue::String("app.palette".to_string()));
+                        v.set("global", global);
+                    });
+                }
+                edit(&repo_keys, &|v| {
+                    v.remove("mod:pjp-prefix");
+                    let mut global = v.get("global").unwrap().clone();
+                    global.remove("ctrl-pageup");
+                    v.set("global", global);
+                });
+            }
+            let args: &[&str] = if force { &["--force"] } else { &[] };
+            bash_version::run(&dotfiles, &bash_home, &bash_app, (true, false), None, args);
+            e.run(Mode::Apply { force });
+            assert_eq!(
+                OValue::parse(&e.keys_text()).unwrap(),
+                OValue::parse(&std::fs::read_to_string(keys_of(&bash_app)).unwrap()).unwrap(),
+                "keys.json ({round} 回目)"
+            );
+            let bash_record = bash_version::record(&bash_home, RECORD_FILE);
+            assert_eq!(bash_record["version"], 1, "{bash_record}");
+            assert_eq!(
+                e.recorded(),
+                bash_record["files"][&*keys_of(&bash_app).to_string_lossy()],
+                "記録 ({round} 回目)"
+            );
+        }
+        assert_eq!(
+            e.keys()[0]
+                .1
+                .iter()
+                .find(|(k, _)| k == "ctrl-k")
+                .map(|(_, v)| v.as_str()),
+            Some("\"mod.open:pjp-prefix\"")
+        );
     }
 
     #[test]

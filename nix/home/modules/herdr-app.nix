@@ -7,7 +7,12 @@
 #   入らないホストでは、app が公式の install.sh を勧めて ~/.local/bin に入れようとするので、herdrCore.enable の無いホストには入れない
 # - app の自己更新の取得元は、package の包みが固定した版だけのフィードにする (pkgs/herdr-app の冒頭)。版は releases.json を上げる PR で、
 #   Windows と一緒に上げる
-# - Windows に配っている mod (pjp-spaces など) と keys.json は、Linux には配らない (~/.config/herdr-app は app が作る既定のまま)
+# - dotfiles のキー (keys.json) と自作の mod は、ホストのファイルで明示したときだけ配る (herdrApp.mods.enable・herdrApp.hub.enable。どちらも
+#   グループでは on にならない)。配るのは setup の手順 bootstrap-herdr-app (nix/scripts/bootstrap-herdr-app.sh) で、ここはその値を
+#   ~/.local/state/dotfiles/herdr-app.json に置くだけ。~/.config/herdr-app は app が書くので、Nix の store のファイルにしない
+#   (mod のフォルダには app が gpui-kit.d.ts・jsconfig.json を書き、keys.json と layouts/ は app も書き換える)
+#
+#   ~/.local/state/dotfiles/herdr-app.json   {"hub":<bool>,"mods":<bool>,"version":1}。herdr-app を入れるホスト (下の on) にだけ置く
 {
   config,
   lib,
@@ -20,14 +25,42 @@ let
   on = cfg.enable && config.dotfiles.herdrCore.enable;
 in
 {
-  config = lib.mkIf on {
+  config = {
     assertions = [
       {
-        assertion = pkgs.stdenv.hostPlatform.isLinux;
+        assertion = on -> pkgs.stdenv.hostPlatform.isLinux;
         message = "dotfiles.herdrApp.enable は Linux のホストだけ (herdr-app の公式の Linux 版を入れる。Windows は win/herdr-app/Install-HerdrApp.ps1)";
+      }
+      {
+        assertion = (cfg.mods.enable || cfg.hub.enable) -> on;
+        message = ''
+          dotfiles.herdrApp.mods.enable か dotfiles.herdrApp.hub.enable が true ですが、herdr-app を入れないホストです
+          (dotfiles.herdrApp.enable と dotfiles.herdrCore.enable の両方が true のホストで、dotfiles のキーと mod を配ります)。
+          dotfiles.herdrApp.enable = true; と dotfiles.herdrCore.enable = true; も書くか、mods.enable・hub.enable を外してください。
+        '';
+      }
+      {
+        assertion = cfg.hub.enable -> cfg.mods.enable;
+        message = ''
+          dotfiles.herdrApp.hub.enable が true ですが dotfiles.herdrApp.mods.enable が false です。
+          ハブの layout pjp-main は、mods.enable が配る mod (pjp-sidebar-tabs・pjp-convo-tree) とキーと組で使うので、mods.enable = false; を
+          外してください (書かなければ hub.enable に従って true になります)。
+        '';
       }
     ];
 
-    home.packages = [ (pkgs.callPackage ../../pkgs/herdr-app { }) ];
+    home.packages = lib.mkIf on [ (pkgs.callPackage ../../pkgs/herdr-app { }) ];
+
+    # dotfiles-ref.LINT.IfChange(herdr-app-state)
+    home.file.".local/state/dotfiles/herdr-app.json" = lib.mkIf on {
+      text =
+        builtins.toJSON {
+          version = 1;
+          mods = cfg.mods.enable;
+          hub = cfg.hub.enable;
+        }
+        + "\n";
+    };
+    # dotfiles-ref.LINT.ThenChange(nix/scripts/bootstrap-herdr-app.sh:herdr-app-state)
   };
 }
