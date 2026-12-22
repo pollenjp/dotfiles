@@ -53,7 +53,7 @@ pub fn run(_raw: &str, input: &Value, sys: &dyn Sys) -> Option<String> {
         return None;
     }
     let world = World::with_style(sys, &s(input.get("cwd")), true);
-    let hit = find(&world, 0, &cmd, lang)?;
+    let hit = find(&world, 0, &cmd, lang, false)?;
     Some(deny(&reason(&hit)))
 }
 
@@ -95,7 +95,7 @@ fn mentions_op(lower: &str) -> bool {
 }
 
 /// コマンドの文字 `src` を `lang` の書き方で読み、op を直に起こす単純コマンドがあれば、包むコマンドを外した語 (空白でつないだもの)
-fn find(world: &World, depth: usize, src: &str, lang: Lang) -> Option<String> {
+fn find(world: &World, depth: usize, src: &str, lang: Lang, wsl: bool) -> Option<String> {
     if depth > MAX_DEPTH || src.len() > LEX_LIMIT {
         return None;
     }
@@ -103,12 +103,12 @@ fn find(world: &World, depth: usize, src: &str, lang: Lang) -> Option<String> {
         if c.words.is_empty() {
             return None;
         }
-        simple(world, depth, c.words, c.ps)
+        simple(world, depth, c.words, c.ps, wsl)
     })
 }
 
 /// 単純コマンドを 1 つ見る (Linux の op-reason-guard.sh の op_simple に、PowerShell の包みを足したもの)
-fn simple(world: &World, depth: usize, mut w: Vec<String>, ps: bool) -> Option<String> {
+fn simple(world: &World, depth: usize, mut w: Vec<String>, ps: bool, wsl: bool) -> Option<String> {
     // 頭の予約語と VAR=値
     while let Some(first) = w.first() {
         match first.as_str() {
@@ -122,9 +122,9 @@ fn simple(world: &World, depth: usize, mut w: Vec<String>, ps: bool) -> Option<S
         w.remove(0);
     }
 
-    let rescan = |s: &str, lang: Lang| find(world, depth + 1, s, lang);
-    // WSL の中のコマンド (op は op-reason の包みなので、op.exe だけを止める)
-    let mut in_wsl = false;
+    let rescan = |s: &str, lang: Lang, wsl: bool| find(world, depth + 1, s, lang, wsl);
+    // WSL の中のコマンド (op は op-reason の包みなので、op.exe だけを止める)。読み直す文 (`wsl … bash -c '…'`) にも引き継ぐ
+    let mut in_wsl = wsl;
     let mut guard = 0;
     while !w.is_empty() && guard < 16 {
         guard += 1;
@@ -220,11 +220,11 @@ fn simple(world: &World, depth: usize, mut w: Vec<String>, ps: bool) -> Option<S
             "watch" => {
                 w.remove(0);
                 skip_opts(&mut w, &["-n", "--interval", "-q", "--equexit"]);
-                return rescan(&w.join(" "), Lang::Bash);
+                return rescan(&w.join(" "), Lang::Bash, in_wsl);
             }
             "flock" => {
                 if let Some(i) = w.iter().skip(1).position(|x| x == "-c" || x == "--command") {
-                    return rescan(w.get(i + 2).map_or("", String::as_str), Lang::Bash);
+                    return rescan(w.get(i + 2).map_or("", String::as_str), Lang::Bash, in_wsl);
                 }
                 w.remove(0);
                 skip_opts(&mut w, &["-w", "-E", "--timeout", "--conflict-exit-code"]);
@@ -240,7 +240,11 @@ fn simple(world: &World, depth: usize, mut w: Vec<String>, ps: bool) -> Option<S
                         "-o" | "+o" | "-O" | "+O" => i += 1,
                         _ if x.starts_with('-') => {
                             if super::xref::is_c_flag(x) {
-                                return rescan(w.get(i + 1).map_or("", String::as_str), Lang::Bash);
+                                return rescan(
+                                    w.get(i + 1).map_or("", String::as_str),
+                                    Lang::Bash,
+                                    in_wsl,
+                                );
                             }
                         }
                         _ => return None,
@@ -249,14 +253,14 @@ fn simple(world: &World, depth: usize, mut w: Vec<String>, ps: bool) -> Option<S
                 }
                 return None;
             }
-            "eval" => return rescan(&w[1..].join(" "), Lang::Bash),
+            "eval" => return rescan(&w[1..].join(" "), Lang::Bash, in_wsl),
             "su" | "runuser" | "script" => {
                 for i in 1..w.len() {
                     if w[i] == "-c" || w[i] == "--command" {
-                        return rescan(w.get(i + 1).map_or("", String::as_str), Lang::Bash);
+                        return rescan(w.get(i + 1).map_or("", String::as_str), Lang::Bash, in_wsl);
                     }
                     if let Some(v) = w[i].strip_prefix("--command=") {
-                        return rescan(v, Lang::Bash);
+                        return rescan(v, Lang::Bash, in_wsl);
                     }
                 }
                 return None;
@@ -267,7 +271,7 @@ fn simple(world: &World, depth: usize, mut w: Vec<String>, ps: bool) -> Option<S
                     .skip(1)
                     .position(|x| x == "--run" || x == "--command")
                 {
-                    return rescan(w.get(i + 2).map_or("", String::as_str), Lang::Bash);
+                    return rescan(w.get(i + 2).map_or("", String::as_str), Lang::Bash, in_wsl);
                 }
                 break;
             }
@@ -281,17 +285,18 @@ fn simple(world: &World, depth: usize, mut w: Vec<String>, ps: bool) -> Option<S
                 break;
             }
             "pwsh" | "powershell" => {
-                return pwsh_command(&w[1..]).and_then(|s| rescan(&s, Lang::PowerShell));
+                return pwsh_command(&w[1..]).and_then(|s| rescan(&s, Lang::PowerShell, in_wsl));
             }
             "cmd" => {
-                return cmd_command(&w[1..]).and_then(|s| rescan(&s, Lang::PowerShell));
+                // cmd は Windows の cmd.exe (WSL から起こしても、中の op は op.exe)
+                return cmd_command(&w[1..]).and_then(|s| rescan(&s, Lang::PowerShell, false));
             }
             "invoke-expression" => {
                 let (named, pos) = ps_params(&w[1..], &["command"]);
                 let s = super::ps_named(&named, &["command"])
                     .map(str::to_string)
                     .unwrap_or_else(|| pos.join(" "));
-                return rescan(&s, Lang::PowerShell);
+                return rescan(&s, Lang::PowerShell, in_wsl);
             }
             // PowerShell の Start-Process (別名 saps・start): -FilePath (か 1 つ目の位置の引数) と -ArgumentList (か残りの位置の引数)
             "start-process" | "saps" | "start" if ps => {
@@ -357,7 +362,8 @@ fn simple(world: &World, depth: usize, mut w: Vec<String>, ps: bool) -> Option<S
         return None;
     }
     let sub = w.get(1).map_or("", String::as_str);
-    if NO_APPROVAL.contains(&sub) {
+    // `op = 'add'` は PowerShell の hashtable のキー (pslex は @{ } の中も単純コマンドとして読む)。op のサブコマンドに `=` で始まるものは無い
+    if NO_APPROVAL.contains(&sub) || sub.starts_with('=') {
         return None;
     }
     Some(w.join(" "))
@@ -369,7 +375,8 @@ mod tests {
     //!
     //! - Bash と PowerShell の tool で、`op`・`op.exe`・パスつきの op.exe・大文字の `OP` を直に打つと止め、文に op-reason の打ち方と止めたものを書く
     //! - 包むコマンド (env・sudo・timeout・`bash -c`・eval・`pwsh -Command`・`cmd /c`・Invoke-Expression・Start-Process・`&`) の後ろも止める
-    //! - `wsl` の後ろは op.exe だけを止め、WSL の op (op-reason の包み) は通す
+    //! - `wsl` の後ろは op.exe だけを止め、WSL の op (op-reason の包み) は通す (`wsl … bash -c '…'` の中も同じ。WSL から起こした cmd.exe の中は Windows の op)
+    //! - PowerShell の hashtable のキーの op (`@{ op = 'add' }`) は通す
     //! - 承認の要らない whoami・signout・--version・-v・--help・-h・help と引数なしは通す
     //! - op-reason・引用符やコメントの中の op・op で始まる別の名前 (opam・openssl)・ほかの tool・壊れた入力は通す
 
@@ -422,6 +429,13 @@ mod tests {
             ("Bash", "eval op item list"),
             ("Bash", "wsl -d sample -- op.exe item list"),
             ("PowerShell", "wsl op.exe vault list"),
+            // WSL の中でも op.exe は bash -c の中まで止める。WSL から起こした cmd.exe の中の op は Windows の op.exe
+            ("PowerShell", "wsl -- bash -lc 'op.exe item list'"),
+            (
+                "Bash",
+                "wsl -d u -- bash -c \"cd /tmp && op.exe read op://a/b/c\"",
+            ),
+            ("PowerShell", "wsl -- cmd.exe /c op item list"),
         ] {
             assert!(denied(tool, cmd), "{tool}: {cmd}");
         }
@@ -462,6 +476,25 @@ mod tests {
             ("Bash", "cd op && ls"),
             ("Bash", "wsl -- op --reason x item list"),
             ("Bash", "command -v op"),
+            // PowerShell の hashtable のキーの op
+            ("PowerShell", "$h = @{ op = 'add' }"),
+            (
+                "PowerShell",
+                "$body = @{ op = 'replace'; path = '/x' } | ConvertTo-Json",
+            ),
+            ("PowerShell", "[pscustomobject]@{ name = 'x'; op = 'add' }"),
+            (
+                "PowerShell",
+                "New-Object psobject -Property @{ op = 'add' }",
+            ),
+            ("PowerShell", "data { op = 1 }"),
+            // WSL の中の op (op-reason の包み) は、bash -c で読み直しても通す
+            ("PowerShell", "wsl -- bash -lc 'op --reason x item list'"),
+            (
+                "PowerShell",
+                "wsl -d u -- bash -lc \"op --reason 'r' read op://a/b/c\"",
+            ),
+            ("Bash", "wsl -- sh -c 'op whoami; op --reason x item list'"),
             ("Bash", "git log --oneline"),
         ] {
             assert!(!denied(tool, cmd), "{tool}: {cmd}");
