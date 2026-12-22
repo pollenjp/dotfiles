@@ -1445,7 +1445,7 @@ Windows の Antigravity (agy)・Codex CLI にも、上で Rust に写した hook
 
 | guard | agy (`agy-hooks`) | Codex (`codex-hooks`) |
 | --- | --- | --- |
-| docs-guard | 入れる。PreToolUse (`write_file\|edit_file\|write_to_file\|replace_file_content\|multi_replace_file_content`) | 入れる。PreToolUse (編集の道具の名前と `apply_patch`)。`apply_patch` は patch が触るファイル (`*** Add File:`・`*** Update File:`・`*** Delete File:`・`*** Move to:`) ごとに Write か Edit に直して流し、1 つでも止めれば止める |
+| docs-guard | 入れる。PreToolUse (`write_file\|edit_file\|write_to_file\|replace_file_content\|multi_replace_file_content`) | 入れる。PreToolUse (編集の道具の名前と `apply_patch`)。`apply_patch` は patch (`tool_input.command`。版によって `input`・`patch` の名でも来るので、この順に読む) が触るファイル (`*** Add File:`・`*** Update File:`・`*** Delete File:`・`*** Move to:`) ごとに Write か Edit に直して流し、1 つでも止めれば止める。Codex の matcher は apply_patch を Edit・Write の名でも当てるので、その名で `file_path` が無く patch が来たときも同じに読む |
 | xref-guard・gist-guard・install-iac-guard・public-vocab-guard・op-guard・ref-review-gate | 入れる。PreToolUse (`run_command`。gist-guard は MCP の gist の道具も) | 入れる。PreToolUse (シェルの名前。gist-guard は MCP の gist の道具も) |
 
 ref-review-gate は、cwd から上の repo の `.claude/skills/*/scripts/pr_gate.py` を見る (agy・Codex の hook には `CLAUDE_PROJECT_DIR` が無い)。止める文の

@@ -418,13 +418,32 @@ fn first_str(ti: &Value, keys: &[&str]) -> String {
 }
 
 /// Codex CLI の PreToolUse 入力を、guard に渡す Claude Code の PreToolUse 入力の並びにする。apply_patch は patch が触るファイルごとに
-/// Write (作る) か Edit (直す・消す) を 1 つずつ (相対パスは cwd から)、ほかは `to_claude_input` の 1 つ (直せなければ空)
+/// Write (作る) か Edit (直す・消す) を 1 つずつ (相対パスは cwd から)、ほかは `to_claude_input` の 1 つ (直せなければ空)。Codex の文書では
+/// apply_patch の patch は `tool_input.command` に来て、PreToolUse の matcher は apply_patch を Edit・Write の名でも当てる。そのため
+/// Edit・Write の名でも、`file_path` などが無く patch の見出しのある文が来たら apply_patch として読む
 pub fn to_claude_inputs(input: &Value) -> Vec<Value> {
-    if field(input, &["tool_name"]) != "apply_patch" {
+    let name = field(input, &["tool_name"]);
+    if !matches!(name.as_str(), "apply_patch" | "Write" | "Edit") {
+        return to_claude_input(input).into_iter().collect();
+    }
+    let files = patch_files(&patch_text(input).unwrap_or_default());
+    let has_path = input
+        .get("tool_input")
+        .and_then(Value::as_object)
+        .is_some_and(|m| {
+            ["file_path", "path", "Path", "TargetFile", "notebook_path"]
+                .iter()
+                .any(|k| {
+                    m.get(*k)
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.is_empty())
+                })
+        });
+    if name != "apply_patch" && (has_path || files.is_empty()) {
         return to_claude_input(input).into_iter().collect();
     }
     let cwd = field(input, &["cwd"]);
-    patch_files(&patch_text(input).unwrap_or_default())
+    files
         .into_iter()
         .map(|(create, p)| {
             json!({
@@ -715,6 +734,21 @@ mod tests {
         assert!(
             to_claude_inputs(&json!({ "tool_name": "apply_patch", "tool_input": 3 })).is_empty()
         );
+        // matcher の Edit・Write の名で patch が tool_input.command に来ても、patch として読む (command → input → patch の順)
+        for name in ["Edit", "Write"] {
+            let v = to_claude_inputs(&json!({ "cwd": "/repo", "tool_name": name,
+                "tool_input": { "command": "*** Begin Patch\n*** Add File: docs/x.md\n+x\n*** End Patch", "input": "*** Update File: other.md" } }));
+            assert_eq!(v.len(), 1, "{name}: {v:?}");
+            assert_eq!(v[0]["tool_name"], "Write");
+            assert_eq!(v[0]["tool_input"]["file_path"], "/repo/docs/x.md");
+        }
+        // file_path のある Write・Edit は今までどおり 1 つ
+        let v = to_claude_inputs(
+            &json!({ "cwd": "/repo", "tool_name": "Edit", "tool_input": { "file_path": "a.md" } }),
+        );
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0]["tool_name"], "Edit");
+        assert_eq!(v[0]["tool_input"]["file_path"], "/repo/a.md");
     }
 
     /// apply_patch で public な repo の docs/ に書くと docs-guard が止める
