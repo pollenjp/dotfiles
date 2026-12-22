@@ -1696,9 +1696,11 @@ pub fn restart(
     let (_hub_path, _hub_table, hub_rules) = rules::load_hub_child(r)?;
     let no_effort_cap = p.flag("--no-effort-cap");
     // cli・effort・model・pack・chrome は、渡されなければ控えの前の起動の値を引き継ぐ
+    // (ただし --cli で別 CLI へ切り替えたときは前の CLI 向け model を引き継がず、新 CLI 向けの hub.toml を引く)
+    let prev_cli = Cli::from_ledger(&row.cli);
     let cli = match p.value("--cli")? {
         Some(v) => Cli::from_flag(v)?,
-        None => Cli::from_ledger(&row.cli),
+        None => prev_cli,
     };
     if matches!(cli, Cli::Agy | Cli::Codex) {
         if p.value("--account")?.is_some() {
@@ -1716,8 +1718,35 @@ pub fn restart(
     }
     let model = match explicit_model {
         Some(m) => Some(m),
-        None if !row.model.is_empty() => Some(row.model.clone()),
-        None => None,
+        None if cli == prev_cli => (!row.model.is_empty()).then(|| row.model.clone()),
+        None => {
+            let next_model = hub_rules.model_for(cli).map(|(m, _)| m.to_owned());
+            if !row.model.is_empty() {
+                match next_model.as_deref() {
+                    Some(m) => {
+                        let _ = writeln!(
+                            err,
+                            "note: CLI を {} から {} へ切り替えたため、前の model ({}) は引き継がず hub.toml の [child.{}].model ({m}) を使います",
+                            prev_cli.name(),
+                            cli.name(),
+                            row.model,
+                            cli.name()
+                        );
+                    }
+                    None => {
+                        let _ = writeln!(
+                            err,
+                            "note: CLI を {} から {} へ切り替えたため、前の model ({}) は引き継ぎません ({} の既定モデルで起動します)",
+                            prev_cli.name(),
+                            cli.name(),
+                            row.model,
+                            cli.name()
+                        );
+                    }
+                }
+            }
+            next_model
+        }
     };
     let desired_effort = effort_of(
         &p,

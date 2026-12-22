@@ -69,7 +69,8 @@ new      子のマシンで checkout を探し (無ければ ghq get)、fetch �
 restart  同じ worktree・英字で子を立て直す (claude・agy は --continue / --session なら --resume <ID>、codex は resume --last /
          --session なら resume <ID>)。effort を上げるときなど。
          --fresh は前の会話を続けずに新しい会話で立てる (前の作業の文脈を持ち越さない。--brief が要り、pjp.ticket は引き継がない)
-         cli・effort・model・pack・chrome・アカウントは、渡さなければ前の起動の値を引き継ぐ (--pack か --synced を渡すと pack は渡したものだけ。
+         cli・effort・model・pack・chrome・アカウントは、渡さなければ前の起動の値を引き継ぐ (--cli で別 CLI へ切り替えたときは前の CLI の
+         model を引き継がず、新 CLI 向けの hub.toml [child.<cli>].model があればそれを使う。--pack か --synced を渡すと pack は渡したものだけ。
          effort は控えに前の値が無ければ high、cli は空なら claude。--no-effort-cap が無ければ hub.toml の max_effort で上限キャップする)
 rules    ハブ PC 上のローカルルール (hub.toml の [child] と child-rules.md) を表示し、有効な child-rules.md の SHA-256 を確認済みとして
          記録する。--path で 2 ファイルの絶対パスを表示し、--init で存在しないファイルだけにコメント付き雛形を作成する (hc・Orca 共通)

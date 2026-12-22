@@ -88,7 +88,7 @@ pub struct Row {
     pub cli: String,
     /// Orca の子の、報告の宛先の dispatch の mail の id (子はこの id への reply で報告する。hc の子は空)。
     pub mail: String,
-    /// 最後に立てたときの model (`--model` か `hub.toml` の `[child.<cli>].model`。既存の 21 列以下は空 = 各 CLI 既定。`restart` が引き継ぐ)。
+    /// 最後に立てたときの model (`--model` か `hub.toml` の `[child.<cli>].model`。既存の 21 列以下は空 = 各 CLI 既定。同じ CLI の `restart` が引き継ぐ)。
     pub model: String,
 }
 

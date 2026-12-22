@@ -388,6 +388,113 @@ fn restart_inherits_overrides_model_and_caps_effort() {
     assert_eq!(ledger_rows(&w, "ABC-681")[0].model, "claude-opus-5-6");
 }
 
+#[test]
+fn restart_cli_switch_drops_previous_model_and_uses_new_cli_rule() {
+    let w = world(Sc {
+        child: vec![super::child_term("idle", true)],
+        ..Sc::default()
+    });
+    let r = run(&w, &new_args(&w, &["--model", "claude-sonnet-4-6"]));
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+
+    // 1. 同じ CLI のまま restart -> 控えの model を引き継ぐ
+    let r = run(&w, &["restart", "A"]);
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    let last_run = w
+        .fake
+        .calls()
+        .into_iter()
+        .rfind(|c| c.starts_with(&["hc".to_owned(), "run".to_owned()]))
+        .unwrap();
+    assert_eq!(value_after(&last_run, "--model"), Some("claude-sonnet-4-6"));
+    assert!(!r.err.contains("引き継"), "{}", r.err);
+    assert_eq!(ledger_rows(&w, "ABC-681")[0].cli, "claude");
+    assert_eq!(ledger_rows(&w, "ABC-681")[0].model, "claude-sonnet-4-6");
+
+    // 2. --cli codex で別 CLI へ切り替え (hub.toml に [child.codex].model あり) -> 前の claude model を引き継がず新 CLI の設定を使う
+    write_cfg(
+        &w,
+        "hub.toml",
+        "[child.claude]\nmodel = \"claude-opus-5-6\"\n[child.codex]\nmodel = \"gpt-5-codex\"\n",
+    );
+    let r = run(&w, &["restart", "A", "--cli", "codex"]);
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    let last_run = w
+        .fake
+        .calls()
+        .into_iter()
+        .rfind(|c| c.starts_with(&["hc".to_owned(), "run".to_owned()]))
+        .unwrap();
+    assert_eq!(value_after(&last_run, "--model"), Some("gpt-5-codex"));
+    assert!(
+        r.err.contains("note:")
+            && r.err.contains("claude-sonnet-4-6")
+            && r.err.contains("引き継がず"),
+        "{}",
+        r.err
+    );
+    assert_eq!(ledger_rows(&w, "ABC-681")[0].cli, "codex");
+    assert_eq!(ledger_rows(&w, "ABC-681")[0].model, "gpt-5-codex");
+
+    // 3. --cli agy で別 CLI へ切り替え ([child.agy].model 無し) -> 前の codex model を引き継がず未指定 (既定) にする
+    let r = run(&w, &["restart", "A", "--cli", "agy"]);
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    let last_run = w
+        .fake
+        .calls()
+        .into_iter()
+        .rfind(|c| c.starts_with(&["hc".to_owned(), "run".to_owned()]))
+        .unwrap();
+    assert_eq!(value_after(&last_run, "--model"), None);
+    assert!(
+        r.err.contains("note:")
+            && r.err.contains("gpt-5-codex")
+            && r.err.contains("引き継ぎません"),
+        "{}",
+        r.err
+    );
+    assert_eq!(ledger_rows(&w, "ABC-681")[0].cli, "agy");
+    assert_eq!(ledger_rows(&w, "ABC-681")[0].model, "");
+
+    // 4. 控えの model が空の状態で別 CLI へ切り替え -> note は出ず新 CLI の [child.codex].model を使う
+    let r = run(&w, &["restart", "A", "--cli", "codex"]);
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    let last_run = w
+        .fake
+        .calls()
+        .into_iter()
+        .rfind(|c| c.starts_with(&["hc".to_owned(), "run".to_owned()]))
+        .unwrap();
+    assert_eq!(value_after(&last_run, "--model"), Some("gpt-5-codex"));
+    assert!(!r.err.contains("引き継"), "{}", r.err);
+    assert_eq!(ledger_rows(&w, "ABC-681")[0].cli, "codex");
+    assert_eq!(ledger_rows(&w, "ABC-681")[0].model, "gpt-5-codex");
+
+    // 5. --cli と --model を両方明示 -> hub.toml ([child.claude].model) より明示 --model が優先される
+    let r = run(
+        &w,
+        &[
+            "restart",
+            "A",
+            "--cli",
+            "claude",
+            "--model",
+            "claude-haiku-4-5",
+        ],
+    );
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    let last_run = w
+        .fake
+        .calls()
+        .into_iter()
+        .rfind(|c| c.starts_with(&["hc".to_owned(), "run".to_owned()]))
+        .unwrap();
+    assert_eq!(value_after(&last_run, "--model"), Some("claude-haiku-4-5"));
+    assert!(!r.err.contains("引き継"), "{}", r.err);
+    assert_eq!(ledger_rows(&w, "ABC-681")[0].cli, "claude");
+    assert_eq!(ledger_rows(&w, "ABC-681")[0].model, "claude-haiku-4-5");
+}
+
 // ---- pjp child rules (--path / --init / 通常実行) & 鮮度ガード
 
 #[test]
