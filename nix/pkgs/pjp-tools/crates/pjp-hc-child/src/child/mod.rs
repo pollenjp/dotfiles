@@ -51,7 +51,8 @@ new      子のマシンで checkout を探し (無ければ ghq get)、fetch �
          --cli を省くと、親の端末が Antigravity で動いているときは agy、Codex で動いているときは codex、それ以外は claude になる。
          cli=agy のときは agy --dangerously-skip-permissions --effort <effort> -i <依頼>、cli=codex のときは
          codex --dangerously-bypass-approvals-and-sandbox -c model_reasoning_effort=\"<effort>\" <依頼> で立て、
-         どちらも git の無署名と GitHub HTTPS の GIT_CONFIG_* を env で渡す (--pack・--synced は無視して note を出し、
+         どちらも git の無署名と GitHub HTTPS の GIT_CONFIG_* と、子のマシンの PR の既定の Assignee (PJP_PR_ASSIGNEE か
+         ~/.local/state/dotfiles/pr-assignee.json) があれば PJP_PR_ASSIGNEE を env で渡す (--pack・--synced は無視して note を出し、
          --account・--chrome は断る)。
          依頼は起動の引数で渡す。英字は親のチケットごとに A・B… と振る (使い回さない)。
          herdr-app の無いマシン (Linux のハブ) では、新しい id の label herdr.space・herdr.tab で立てて herdr-app (Windows) に
@@ -451,7 +452,7 @@ fn remote_path(path: &str, home: &str, windows: bool) -> Result<String> {
     )))
 }
 
-/// 子のマシンで、HOME・claude・agy・codex・~/.gemini・認証・ghq・git-gh・claude-account・(repo の) checkout を 1 回で探る `sh` の script の頭。$1 は `owner/repo` (無ければ空)。
+/// 子のマシンで、HOME・claude・agy・codex・~/.gemini・認証・ghq・git-gh・PR の既定の Assignee・claude-account・(repo の) checkout を 1 回で探る `sh` の script の頭。$1 は `owner/repo` (無ければ空)。
 const PROBE_HEAD: &str = r#"printf 'home=%s\n' "$HOME"
 c=$(command -v claude 2>/dev/null) || c=
 if [ -z "$c" ]; then
@@ -503,6 +504,11 @@ fi
 g=$(command -v ghq 2>/dev/null) || g=
 printf 'ghq=%s\n' "$g"
 printf 'gitgh=%s\n' "$(command -v git-gh 2>/dev/null)"
+pa=${PJP_PR_ASSIGNEE:-}
+if [ -z "$pa" ] && [ -f "$HOME/.local/state/dotfiles/pr-assignee.json" ]; then
+  pa=$(sed -n 's/.*"assignee"[ \t]*:[ \t]*"\([^"]*\)".*/\1/p' "$HOME/.local/state/dotfiles/pr-assignee.json" | head -n 1)
+fi
+printf 'pr_assignee=%s\n' "$pa"
 "#;
 
 /// [`PROBE_HEAD`] と claude-account の断片の後ろ。
@@ -536,6 +542,9 @@ struct Probe {
     git_gh: String,
     /// 子のマシンの claude-account の場所。無ければ空 (素の claude の子の用意を確かめない)。
     claude_account: String,
+    /// 子のマシンで PR を作るときの既定の Assignee (`PJP_PR_ASSIGNEE` か、dotfiles が書く `~/.local/state/dotfiles/pr-assignee.json` の
+    /// `assignee`)。無ければ空。agy・Codex の子の起動の env に渡す ([`pr_assignee_env`])。
+    pr_assignee: String,
     checkout: String,
     /// 子のマシンが Windows か (`--on local` でハブが Windows のとき)。
     windows: bool,
@@ -684,6 +693,47 @@ fn local_agy_auth(r: &dyn Runner, home: &str) -> bool {
     std::fs::metadata(state).is_ok_and(|m| m.is_file() && m.len() > 0)
 }
 
+/// ハブ手元 (`local`) で PR を作るときの既定の Assignee (`PJP_PR_ASSIGNEE` → `%USERPROFILE%\.local\state\dotfiles\pr-assignee.json` の
+/// `assignee`)。無ければ空。
+fn local_pr_assignee(r: &dyn Runner, home: &str) -> String {
+    if let Some(v) = r.env("PJP_PR_ASSIGNEE").filter(|v| !v.is_empty()) {
+        return v;
+    }
+    if home.is_empty() {
+        return String::new();
+    }
+    let path = std::path::Path::new(home)
+        .join(".local")
+        .join("state")
+        .join("dotfiles")
+        .join("pr-assignee.json");
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v["assignee"].as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// agy・Codex の子の起動の env に足す `PJP_PR_ASSIGNEE=<値>` (0 か 1 つ)。Claude Code の子は settings.json の env で受けるので要らない。
+/// agy・Codex には設定の env 欄が無く、hc の端末の env にも無いマシン (Windows・login の取り込みをしないマシン) では、env だけを
+/// 見る skill `pjp-gh-pr-create` が既定の Assignee を引けない (hook pr-assignee-nudge は pr-assignee.json も自分で読む)。値は dotfiles と同じ形 (`@me` か GitHub のユーザー名) の
+/// ときだけ渡す (ほかは捨てる。env の 1 つの引数なので shell の字にはならない)。
+pub(super) fn pr_assignee_env(assignee: &str) -> Vec<String> {
+    let user_ok = |s: &str| {
+        let b = s.as_bytes();
+        !b.is_empty()
+            && b.len() <= 39
+            && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'-')
+            && b[0] != b'-'
+            && b[b.len() - 1] != b'-'
+    };
+    if assignee == "@me" || user_ok(assignee) {
+        vec![format!("PJP_PR_ASSIGNEE={assignee}")]
+    } else {
+        Vec::new()
+    }
+}
+
 /// ハブ手元 (`local`) に `codex` のログイン済みの印 (`~/.codex/auth.json`・`OPENAI_API_KEY`) があるか。
 fn local_codex_auth(r: &dyn Runner, home: &str) -> bool {
     if r.env("OPENAI_API_KEY").is_some() {
@@ -729,6 +779,7 @@ fn probe(r: &dyn Runner, hc: &Hc<'_>, machine: Option<&str>, repo: &str) -> Resu
                 "codex_auth" => p.codex_auth = v == "1",
                 "ghq" => p.ghq = v,
                 "gitgh" => p.git_gh = v,
+                "pr_assignee" => p.pr_assignee = v,
                 "claude-account" => p.claude_account = v,
                 "checkout" => p.checkout = v,
                 _ => {}
@@ -777,6 +828,7 @@ fn probe_local_windows(r: &dyn Runner, hc: &Hc<'_>, repo: &str) -> Result<Probe>
         codex_auth: local_codex_auth(r, &home),
         ghq,
         git_gh: path_str("git-gh"),
+        pr_assignee: local_pr_assignee(r, &home),
         // 素の claude の子も、名前のアカウントの子も、これで用意を確かめる (`hc exec -- <claude-account> check <名前>`。sh は要らない)
         claude_account: local_windows_dotfiles_exe(r, &home, "claude-account"),
         checkout,

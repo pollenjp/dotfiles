@@ -43,6 +43,8 @@ struct Sc {
     git_gh: bool,
     /// 子のマシンを 1 回で探る script が答える claude-account の場所 (空なら無い)。
     claude_account: String,
+    /// 子のマシンを 1 回で探る script が答える PR の既定の Assignee (空なら無い)。
+    pr_assignee: String,
     /// gh の資格情報で打った fetch・ghq get が落ちるときの stderr (空なら通る)。
     net_fail: String,
     origin: bool,
@@ -96,6 +98,7 @@ impl Default for Sc {
             ghq: true,
             git_gh: true,
             claude_account: String::new(),
+            pr_assignee: String::new(),
             net_fail: String::new(),
             origin: true,
             used: String::new(),
@@ -416,6 +419,9 @@ fn exec(sc: &Sc, env: &[&str], cmd: &[&str]) -> Output {
                 },
                 sc.claude_account
             );
+            if !sc.pr_assignee.is_empty() {
+                text.push_str(&format!("pr_assignee={}\n", sc.pr_assignee));
+            }
             if cmd.get(4).is_some_and(|r| !r.is_empty()) && sc.ghq {
                 text.push_str(&format!("checkout={}\n", sc.checkout));
             }
@@ -4024,4 +4030,46 @@ fn restart_moves_unwatched_marks_here_when_it_cannot_start_again() {
         "{moved:?}"
     );
     assert!(r.err.contains("立て直せなかったので"), "{}", r.err);
+}
+
+#[test]
+fn pr_assignee_env_passes_only_dotfiles_shapes() {
+    assert_eq!(pr_assignee_env("alice"), vec!["PJP_PR_ASSIGNEE=alice"]);
+    assert_eq!(pr_assignee_env("a-b9"), vec!["PJP_PR_ASSIGNEE=a-b9"]);
+    assert_eq!(pr_assignee_env("@me"), vec!["PJP_PR_ASSIGNEE=@me"]);
+    for bad in ["", "-a", "a-", "a b", "a;b", "@you", &"x".repeat(40)] {
+        assert!(pr_assignee_env(bad).is_empty(), "{bad}");
+    }
+}
+
+/// 子のマシンを探る script の PR の既定の Assignee: `PJP_PR_ASSIGNEE` が先、無ければ `~/.local/state/dotfiles/pr-assignee.json` の
+/// `assignee` (null なら空)。本物の sh で流す
+#[cfg(unix)]
+#[test]
+fn probe_script_reads_pr_assignee_in_real_sh() {
+    let t = TempDir::new("probe-pr-assignee");
+    let home = t.path().join("home");
+    let state = home.join(".local/state/dotfiles");
+    std::fs::create_dir_all(&state).unwrap();
+    let run_probe = |env: Option<&str>| -> String {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", &probe_script(), "sh", ""])
+            .env("HOME", &home)
+            .env_remove("PJP_PR_ASSIGNEE");
+        if let Some(v) = env {
+            c.env("PJP_PR_ASSIGNEE", v);
+        }
+        let out = c.output().unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .find_map(|l| l.strip_prefix("pr_assignee="))
+            .unwrap_or("<無い>")
+            .to_owned()
+    };
+    assert_eq!(run_probe(None), "");
+    std::fs::write(state.join("pr-assignee.json"), "{\"assignee\":\"alice\"}\n").unwrap();
+    assert_eq!(run_probe(None), "alice");
+    assert_eq!(run_probe(Some("bob")), "bob");
+    std::fs::write(state.join("pr-assignee.json"), "{\"assignee\":null}\n").unwrap();
+    assert_eq!(run_probe(None), "");
 }

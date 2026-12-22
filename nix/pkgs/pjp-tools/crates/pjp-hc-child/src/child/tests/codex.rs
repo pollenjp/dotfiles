@@ -111,6 +111,45 @@ fn new_explicit_codex_unix_argv_ledger_and_ls() {
 }
 
 #[test]
+fn new_codex_passes_pr_assignee_of_child_machine() {
+    // 子のマシンの PR の既定の Assignee を、GIT_CONFIG_* の後ろ・codex の前に PJP_PR_ASSIGNEE で渡す
+    let w = world(Sc {
+        child: vec![codex_child_term("working")],
+        pr_assignee: "alice".into(),
+        ..Sc::default()
+    });
+    let r = run(&w, &new_args(&w, &["--cli", "codex"]));
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    let call = run_call(&w);
+    let at = call
+        .iter()
+        .position(|a| a == "PJP_PR_ASSIGNEE=alice")
+        .unwrap();
+    let last_git = call
+        .iter()
+        .rposition(|a| a.starts_with("GIT_CONFIG_"))
+        .unwrap();
+    let codex = call.iter().position(|a| a == CODEX).unwrap();
+    assert!(last_git < at && at < codex, "{call:?}");
+
+    // 形の違う値 (dotfiles の prAssignee の形でないもの) は渡さない
+    let w = world(Sc {
+        child: vec![codex_child_term("working")],
+        pr_assignee: "not a user".into(),
+        ..Sc::default()
+    });
+    let r = run(&w, &new_args(&w, &["--cli", "codex"]));
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    assert!(
+        !run_call(&w)
+            .iter()
+            .any(|a| a.starts_with("PJP_PR_ASSIGNEE=")),
+        "{:?}",
+        run_call(&w)
+    );
+}
+
+#[test]
 fn new_defaults_to_codex_when_parent_is_codex() {
     // 1. status.app == "codex"
     let w = world(Sc {
