@@ -13,7 +13,11 @@
 
 ## Unreleased
 
+## 1.17.0 — 2026-12-22
+
 - **public 語彙の検査の skill `pjp-public-vocab-check` を、Claude Code のほか Antigravity (agy)・Codex CLI にも配るようにしました。** `SKILL.md` の `metadata.pjp-targets: claude` を外し、agy・Codex に配る文を条件ブロック (`@agent`) で書き分けました。検査の CLI は、Windows では hook の口の写し `dotfiles-agy.exe`・`dotfiles-codex.exe` の `public-vocab check|mark`、Linux・WSL・macOS では `~/.claude/hooks/public-vocab-guard.sh` (Claude Code も入れたホストだけ。無ければ dotfiles の clone の `nix/files/claude/hooks/public-vocab-guard.sh`) で打ちます。2 段目の subagent は各 agent のものを使い、立てられなければ自分で読みます。hook `public-vocab-guard` は今までどおり Claude Code にだけ入れるので、agy・Codex の文には、hook が止めないことと、検査をしないと決まったときも 1 段目 (`check`) は流してから出すことを書きました。Claude Code に配る文は、`metadata` の 2 行が消えたほかは変わりません。反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+
+- **Windows の runner の手順 `link-picker` が入れる link-picker の固定版を `0.1.0` から `0.1.2` へ更新しました。** `win/link-picker/Install-LinkPicker.ps1` の表 (`Get-LinkPickerReleases`) に `0.1.2` の行 (`Msi`・`Zip`・`Exe` の SHA-256 と MSI の `ProductCode`) を追加して `-Version` の既定値を `0.1.2` に上げ (`0.1.0` の行は維持)、あわせて `win/link-picker/Install-LinkPicker.Tests.ps1`・`win/link-picker/Test-InstallLinkPicker.ps1`・`win/README.md` の固定版表記を更新しました。反映は、Windows で `dotfiles --self-update apply` (または `dotfiles --self-update apply --steps link-picker`。`link-picker.exe` が起動中で入れ替えられない場合は、窓を閉じてから再実行) です。
 
 - **`nix/release-age.nix` の `exceptions.fromNixpkgs` (`date = "2026-12-15"`) を用いて `neovim` を `0.12.6` から `0.13.0` へ更新し、閉包の脆弱性スキャンで検知された `CVE-2026-152809` (TUI リモート UI クライアントのスタックバッファオーバーフロー) を解消しました。** `nixpkgs` 本体の pin は動かさず、`nixpkgs-exceptions` のみ `2026-12-15` 公開の `nixpkgs-unstable` (`72a34294124e`) へ向けているため binary cache のまま適用されます (普段の pin が `2026-12-15` を越えた時点で消し時の警告が出るため、次回以降の依存更新で例外を外せます)。あわせて、nixpkgs の全ブランチで未修正の `sqlite` `3.54.0` (`CVE-2026-152923`) と `vim` `9.2.1252` (`CVE-2026-151185`) は、到達性と外す条件を明記して `nix/vulnxscan-whitelist.csv` へ受け入れました。反映は Linux・WSL・macOS で `~/dotfiles/setup --self-update --update` です。
 
