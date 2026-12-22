@@ -26,12 +26,13 @@ use serde_json::Value;
 use std::path::PathBuf;
 
 /// Windows に写した hook の名前 (`claude-hook <名前>`)。Linux の `nix/files/claude/hooks/<名前>.sh` と同じ名前 (`WINDOWS_ONLY` のものを除く)
-pub const NAMES: [&str; 11] = [
+pub const NAMES: [&str; 12] = [
     "docs-guard",
     "gist-guard",
     "install-iac-guard",
     "lang-nudge",
     "ntn-auth-nudge",
+    guard::op::NAME,
     "pr-assignee-nudge",
     "public-vocab-guard",
     "ref-review-gate",
@@ -40,9 +41,15 @@ pub const NAMES: [&str; 11] = [
     "xref-guard",
 ];
 
-/// `NAMES` のうち、Linux の `nix/files/claude/hooks/` に bash の版が無いもの。ref-review-gate は repo の skill の `pr_gate.py` の写しで、
-/// Linux では repo の `.claude/settings.json` が python3 で同じものを起こす (Windows には本物の python3 が無い)
-pub const WINDOWS_ONLY: [&str; 1] = [ref_review::NAME];
+/// `NAMES` のうち、Linux の `nix/files/claude/hooks/` に同じ名前の bash の版が無いもの。ref-review-gate は repo の skill の `pr_gate.py` の写しで、
+/// Linux では repo の `.claude/settings.json` が python3 で同じものを起こす (Windows には本物の python3 が無い)。op-guard は Linux の
+/// op-reason-guard.sh の「打つ前」に当たる Windows の guard (Windows の op は op.exe そのもので、止める名前と打ち直し方が違う)
+pub const WINDOWS_ONLY: [&str; 2] = [ref_review::NAME, guard::op::NAME];
+
+/// Windows の agy・Codex のアダプタが、シェルのコマンドを guard と念押しに渡すときの `tool_name`。Windows の agy・Codex はシェルのコマンドを
+/// PowerShell で流すので、PowerShell の書き方で読ませる (guard は `PowerShell` のときだけ PowerShell の lexer で読む)。Windows でない所
+/// (Linux の CI) では、Linux の agy・Codex のアダプタ (bash) と突き合わせるため `Bash`
+pub const AGENT_SHELL_TOOL: &str = if cfg!(windows) { "PowerShell" } else { "Bash" };
 
 /// hook を流す。stdout に出す文 (JSON の 1 行と改行) を返す。黙るときは None。知らない名前も黙る (登録の誤りで tool を止めない)。
 pub fn run(name: &str, raw: &str, sys: &dyn Sys) -> Option<String> {
@@ -53,6 +60,7 @@ pub fn run(name: &str, raw: &str, sys: &dyn Sys) -> Option<String> {
         "install-iac-guard" => quiet(|| guard::iac::run(raw, &input, sys)),
         "lang-nudge" => quiet(|| lang_nudge::run(raw, &input, sys)),
         "ntn-auth-nudge" => quiet(|| ntn_auth_nudge::run(raw, &input, sys)),
+        guard::op::NAME => quiet(|| guard::op::run(raw, &input, sys)),
         "pr-assignee-nudge" => pr_assignee_nudge::run(&input, sys),
         "public-vocab-guard" => quiet(|| guard::vocab::run(raw, &input, sys)),
         // 落ちたら止めずに知らせる (panic も中で受ける)

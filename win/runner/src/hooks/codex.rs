@@ -4,11 +4,16 @@
 //! Codex CLI が stdin に渡す snake_case の PreToolUse JSON を正規化して既存の Rust guard (`crate::hooks::run`) へ渡し、
 //! `permissionDecision == "deny"` のときだけ `hookSpecificOutput` 1 行 JSON (改行付き) を返す。
 //! それ以外 (許可・沈黙・対象外ツール・不正 JSON・未知の guard 名) は `None` (無出力 exit 0) を返す。
+//! Windows の Codex はシェルのコマンドを PowerShell で流すので、シェルのコマンドは `tool_name` を `hooks::AGENT_SHELL_TOOL` (Windows では
+//! `PowerShell`) にして渡し、guard に PowerShell の書き方で読ませる (Linux のアダプタは Bash)。ファイル編集の道具 `apply_patch` は、patch が
+//! 触るファイルごとに Write (作る) か Edit (直す・消す) にして編集の guard に渡し、1 つでも止めれば止める。
 //!
 //! 念押しの hook (nudge。`codex-hook pr-assignee-nudge` を PostToolUse に登録する) は、Linux の `nix/files/codex/hooks/codex-nudge-adapter.sh`
 //! に当たる。Codex の PostToolUse は Claude Code と同じく `hookSpecificOutput.additionalContext` で文脈に文を足せるので、入力のシェルの
 //! コマンドと出力 (`tool_response`) を Claude Code の形へ直して nudge (`crate::hooks::pr_assignee_nudge`) を流し、答えをそのまま返す。
-//! skill の有る無しは Codex の skill の置き場 (`%CODEX_HOME%`、無ければ `%USERPROFILE%\.codex` の `skills`) で見る。
+//! skill の有る無しは Codex の skill の置き場 (`%CODEX_HOME%`、無ければ `%USERPROFILE%\.codex` の `skills`) で見る。video-offer-nudge も
+//! PostToolUse (シェルのコマンドと、apply_patch の `*** Add File:` で作ったファイル) に、lang-nudge は Claude Code と同じく PreToolUse (シェルの
+//! コマンド) に置く。
 //!
 //! run-through-nudge (`codex-hook run-through-nudge` を PostToolUse のシェルに登録する) は、Codex に Skill tool が無く、skill は一覧のパスの
 //! SKILL.md をシェルで開いて読むので、コマンドの中の `<Codex の skill の置き場>\skills\<名前>\SKILL.md` (置き場は `.codex`・`CODEX_HOME`・
@@ -20,20 +25,30 @@ use crate::process::Sys;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-/// Windows の Codex CLI に登録する guard 名 (4 件)
-pub const NAMES: [&str; 4] = [
+/// Windows の Codex CLI の PreToolUse に登録する guard 名 (7 件。ref-review-gate は repo の ref-review の skill の PR の関門の写しで、cwd から
+/// 上の repo の `.claude/skills/*/scripts/pr_gate.py` を見る)
+pub const NAMES: [&str; 7] = [
     "docs-guard",
     "gist-guard",
     "install-iac-guard",
+    crate::hooks::guard::op::NAME,
+    "public-vocab-guard",
+    "ref-review-gate",
     "xref-guard",
 ];
 
-/// Windows の Codex CLI の PostToolUse に登録する念押しの hook の名前 (Windows の Claude Code に写したもののうち、Codex に場面のあるもの。
-/// run-through-nudge は、runner の手順 codex-superpowers が配る superpowers の skill を読んだとき)
-pub const NUDGES: [&str; 2] = ["pr-assignee-nudge", "run-through-nudge"];
+/// Windows の Codex CLI に登録する念押しの hook の名前 (Windows の Claude Code に写したもののうち、Codex に場面のあるもの)。Claude Code と
+/// 同じ event に置く: lang-nudge は PreToolUse、ほかは PostToolUse。run-through-nudge は、runner の手順 codex-superpowers が配る superpowers の
+/// skill を読んだとき
+pub const NUDGES: [&str; 4] = [
+    "lang-nudge",
+    "pr-assignee-nudge",
+    "run-through-nudge",
+    "video-offer-nudge",
+];
 
 /// Codex CLI の hook を実行し、stdout へ出す JSON 1 行 (改行付き) を返す。guard の名前は PreToolUse で拒否時のみ、念押しの名前は
-/// PostToolUse で足す文があるときだけ返す。
+/// 足す文があるときだけ返す。apply_patch は、patch が触るファイルごとに guard を流し、1 つでも止めれば止める。
 pub fn run(name: &str, raw: &str, sys: &dyn Sys) -> Option<String> {
     if NUDGES.contains(&name) {
         return nudge(name, raw, sys);
@@ -42,36 +57,83 @@ pub fn run(name: &str, raw: &str, sys: &dyn Sys) -> Option<String> {
         return None;
     }
     let input = serde_json::from_str::<Value>(raw).ok()?;
-    let claude_input = to_claude_input(&input)?;
-    let claude_raw = serde_json::to_string(&claude_input).ok()?;
-    let answer = hooks::run(name, &claude_raw, sys)?;
-    let parsed = serde_json::from_str::<Value>(answer.trim()).ok()?;
-    if field(&parsed, &["hookSpecificOutput", "permissionDecision"]) == "deny" {
-        let reason = field(&parsed, &["hookSpecificOutput", "permissionDecisionReason"]);
-        return Some(format!(
-            "{}\n",
-            json!({
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": reason
-                }
-            })
-        ));
+    for claude_input in to_claude_inputs(&input) {
+        let Ok(claude_raw) = serde_json::to_string(&claude_input) else {
+            continue;
+        };
+        let Some(answer) = hooks::run(name, &claude_raw, sys) else {
+            continue;
+        };
+        let Ok(parsed) = serde_json::from_str::<Value>(answer.trim()) else {
+            continue;
+        };
+        if field(&parsed, &["hookSpecificOutput", "permissionDecision"]) == "deny" {
+            let reason = field(&parsed, &["hookSpecificOutput", "permissionDecisionReason"]);
+            return Some(format!(
+                "{}\n",
+                json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": reason
+                    }
+                })
+            ));
+        }
     }
     None
 }
 
-/// 念押しの hook を流す (PostToolUse のシェルのコマンドだけ)。
+/// 念押しの答えの文 (additionalContext) を集めて 1 つの答えにする (無ければ None。Linux の codex-nudge-adapter.sh と同じく改行でつなぐ)
+fn joined(event: &str, answers: impl IntoIterator<Item = Option<String>>) -> Option<String> {
+    let messages: Vec<String> = answers
+        .into_iter()
+        .flatten()
+        .filter_map(|a| {
+            let v = serde_json::from_str::<Value>(a.trim()).ok()?;
+            let m = field(&v, &["hookSpecificOutput", "additionalContext"]);
+            (!m.is_empty()).then_some(m)
+        })
+        .collect();
+    if messages.is_empty() {
+        return None;
+    }
+    Some(hooks::answer(
+        event,
+        &[("additionalContext", &messages.join("\n"))],
+    ))
+}
+
+/// 念押しの hook を流す (lang-nudge は PreToolUse のシェルのコマンド、video-offer-nudge は PostToolUse のシェルのコマンドと apply_patch で
+/// 作ったファイル、ほかは PostToolUse のシェルのコマンド)。
 fn nudge(name: &str, raw: &str, sys: &dyn Sys) -> Option<String> {
     let input = serde_json::from_str::<Value>(raw).ok()?;
-    let claude_input = to_claude_post_input(&input)?;
     let config = match sys.env("CODEX_HOME").filter(|s| !s.is_empty()) {
         Some(dir) => PathBuf::from(dir),
         None => hooks::home(sys)?.join(".codex"),
     };
     match name {
-        "pr-assignee-nudge" => hooks::pr_assignee_nudge::run_in(&claude_input, &config, sys),
+        "lang-nudge" => {
+            let claude_input = to_claude_shell_input(&input, "PreToolUse")?;
+            let raw = claude_input.to_string();
+            hooks::lang_nudge::run_in(&raw, &claude_input, &config, Some("codex"), sys)
+        }
+        "pr-assignee-nudge" => {
+            hooks::pr_assignee_nudge::run_in(&to_claude_post_input(&input)?, &config, sys)
+        }
+        "video-offer-nudge" => {
+            let env = hooks::video_offer_nudge::env_for(config, sys)?;
+            let inputs: Vec<Value> = match to_claude_post_input(&input) {
+                Some(v) => vec![v],
+                None => created_files(&input),
+            };
+            joined(
+                "PostToolUse",
+                inputs
+                    .iter()
+                    .map(|v| hooks::video_offer_nudge::run_in(v, &env)),
+            )
+        }
         "run-through-nudge" => {
             let home = config.to_string_lossy();
             let messages: Vec<String> = skill_inputs(&input, home.trim_end_matches(['/', '\\']))
@@ -192,7 +254,13 @@ fn response_text(r: Option<&Value>) -> String {
 
 /// Codex CLI の PostToolUse 入力を、念押しの hook が読む Claude Code の入力へ直す (シェルのコマンドだけ)。
 pub fn to_claude_post_input(input: &Value) -> Option<Value> {
-    if field(input, &["hook_event_name"]) != "PostToolUse" {
+    to_claude_shell_input(input, "PostToolUse")
+}
+
+/// Codex CLI の `event` (PreToolUse・PostToolUse) の入力のシェルのコマンドを、念押しの hook が読む Claude Code の入力へ直す (`tool_name` は
+/// `hooks::AGENT_SHELL_TOOL`。PostToolUse なら出力を `tool_response.stdout` へ)。入力の event が違う・シェルでなければ None
+pub fn to_claude_shell_input(input: &Value, event: &str) -> Option<Value> {
+    if field(input, &["hook_event_name"]) != event {
         return None;
     }
     let ti = input.get("tool_input")?;
@@ -200,16 +268,90 @@ pub fn to_claude_post_input(input: &Value) -> Option<Value> {
         return None;
     }
     match field(input, &["tool_name"]).as_str() {
-        "Bash" | "PowerShell" | "shell" | "exec_command" | "shell_command" => Some(json!({
-            "hook_event_name": "PostToolUse",
-            "cwd": field(input, &["cwd"]),
-            "session_id": field(input, &["session_id"]),
-            "tool_name": "Bash",
-            "tool_input": { "command": extract_cmd(ti) },
-            "tool_response": { "stdout": response_text(input.get("tool_response")) }
-        })),
+        "Bash" | "PowerShell" | "shell" | "exec_command" | "shell_command" => {
+            let mut v = json!({
+                "hook_event_name": event,
+                "cwd": field(input, &["cwd"]),
+                "session_id": field(input, &["session_id"]),
+                "tool_name": hooks::AGENT_SHELL_TOOL,
+                "tool_input": { "command": extract_cmd(ti) },
+            });
+            if event == "PostToolUse" {
+                v["tool_response"] = json!({ "stdout": response_text(input.get("tool_response")) });
+            }
+            Some(v)
+        }
         _ => None,
     }
+}
+
+/// apply_patch の patch の本文 (`tool_input` が文字列ならそれ、object なら command・input・patch・raw_input の文字列)
+fn patch_text(input: &Value) -> Option<String> {
+    match input.get("tool_input")? {
+        Value::String(s) => Some(s.clone()),
+        Value::Object(m) => ["command", "input", "patch", "raw_input"]
+            .iter()
+            .find_map(|k| m.get(*k).and_then(Value::as_str))
+            .map(str::to_string),
+        _ => None,
+    }
+}
+
+/// patch が触るファイル (`*** Add File:`・`*** Move to:` は作るもの (true)、`*** Update File:`・`*** Delete File:` は直すもの (false))。
+/// nix/pkgs/pjp-tools の pjp-hc-hub の guard (`extract_patch_paths`) と同じ見出しを読む
+pub fn patch_files(patch: &str) -> Vec<(bool, String)> {
+    const HEADS: [(&str, bool); 4] = [
+        ("*** Add File:", true),
+        ("*** Move to:", true),
+        ("*** Update File:", false),
+        ("*** Delete File:", false),
+    ];
+    let mut out = Vec::new();
+    for line in patch.lines() {
+        let line = line.trim_start();
+        if let Some((rest, create)) = HEADS
+            .iter()
+            .find_map(|(h, c)| line.strip_prefix(h).map(|r| (r, *c)))
+        {
+            let p = rest.trim();
+            if !p.is_empty() {
+                out.push((create, p.to_string()));
+            }
+        }
+    }
+    out
+}
+
+/// PostToolUse の apply_patch・Write・Edit の patch で新しく作ったファイル (`*** Add File: <パス>` の行) ごとの、Write の Claude Code の入力
+/// (`tool_response.type` は create。相対パスは cwd から)。Linux の codex-nudge-adapter.sh と同じ見方 (行の頭の `*** Add File: ` だけ)
+pub fn created_files(input: &Value) -> Vec<Value> {
+    if field(input, &["hook_event_name"]) != "PostToolUse"
+        || !matches!(
+            field(input, &["tool_name"]).as_str(),
+            "apply_patch" | "Write" | "Edit"
+        )
+        || !input.get("tool_input").is_some_and(Value::is_object)
+    {
+        return Vec::new();
+    }
+    let cwd = field(input, &["cwd"]);
+    let patch = patch_text(input).unwrap_or_default();
+    patch
+        .split('\n')
+        .filter_map(|l| l.strip_prefix("*** Add File: "))
+        .map(|p| p.trim_end())
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            json!({
+                "hook_event_name": "PostToolUse",
+                "cwd": cwd,
+                "session_id": field(input, &["session_id"]),
+                "tool_name": "Write",
+                "tool_input": { "file_path": resolve_path(p, &cwd) },
+                "tool_response": { "type": "create" }
+            })
+        })
+        .collect()
 }
 
 fn is_abs_str(p: &str) -> bool {
@@ -275,8 +417,34 @@ fn first_str(ti: &Value, keys: &[&str]) -> String {
     String::new()
 }
 
-/// Codex CLI の PreToolUse 入力 (snake_case) を Claude Code の PreToolUse 入力へ正規化する。
+/// Codex CLI の PreToolUse 入力を、guard に渡す Claude Code の PreToolUse 入力の並びにする。apply_patch は patch が触るファイルごとに
+/// Write (作る) か Edit (直す・消す) を 1 つずつ (相対パスは cwd から)、ほかは `to_claude_input` の 1 つ (直せなければ空)
+pub fn to_claude_inputs(input: &Value) -> Vec<Value> {
+    if field(input, &["tool_name"]) != "apply_patch" {
+        return to_claude_input(input).into_iter().collect();
+    }
+    let cwd = field(input, &["cwd"]);
+    patch_files(&patch_text(input).unwrap_or_default())
+        .into_iter()
+        .map(|(create, p)| {
+            json!({
+                "hook_event_name": "PreToolUse",
+                "tool_name": if create { "Write" } else { "Edit" },
+                "cwd": cwd,
+                "tool_input": { "file_path": resolve_path(&p, &cwd) }
+            })
+        })
+        .collect()
+}
+
+/// Codex CLI の PreToolUse 入力 (snake_case) を Claude Code の PreToolUse 入力へ正規化する。シェルのコマンドの `tool_name` は
+/// `hooks::AGENT_SHELL_TOOL`
 pub fn to_claude_input(input: &Value) -> Option<Value> {
+    to_claude_input_as(input, hooks::AGENT_SHELL_TOOL)
+}
+
+/// `to_claude_input` の、シェルのコマンドの `tool_name` を `shell` にしたもの (試験で PowerShell の読み方を Linux でも確かめるため)
+pub fn to_claude_input_as(input: &Value, shell: &str) -> Option<Value> {
     if !input.is_object() {
         return None;
     }
@@ -292,7 +460,7 @@ pub fn to_claude_input(input: &Value) -> Option<Value> {
     match name.as_str() {
         "Bash" | "PowerShell" | "shell" | "exec_command" | "shell_command" => Some(json!({
             "hook_event_name": "PreToolUse",
-            "tool_name": "Bash",
+            "tool_name": shell,
             "cwd": cwd,
             "tool_input": { "command": extract_cmd(&ti) }
         })),
@@ -355,6 +523,12 @@ mod tests {
     //!   展開した置き場。区切りは `/` も `\` も) を読めば Skill にして流し、superpowers の 4 つの skill なら `~/.codex/AGENTS.md` を指す文を返す。
     //!   ほかの置き場・失敗 (exit_code が 0 でない) では黙る。Linux の codex-nudge-adapter.sh + run-through-nudge.sh と同じ文
     //!   (DOTFILES_WIN_BASH_PARITY=1)
+    //! - シェルのコマンドは Windows では PowerShell として guard に渡り、PowerShell の lexer だけが読む形 (Start-Process の後ろの op.exe) も止める
+    //! - op-guard・public-vocab-guard・ref-review-gate を guard として流す
+    //! - apply_patch は patch の Add・Update・Delete・Move ごとに Write・Edit になり (tool_input は文字列でも object でも)、public な repo の
+    //!   docs/ に作る patch を docs-guard が止める
+    //! - lang-nudge は PreToolUse のシェルのコマンドで Codex の言い方の文を返し、PostToolUse では黙る
+    //! - video-offer-nudge は gh pr create の出力と、apply_patch で新しく作った設計の文書で文を返す (直しただけのファイルでは返さない)
 
     use super::*;
     use crate::testutil::FakeSys;
@@ -466,6 +640,190 @@ mod tests {
 
     fn home_env() -> &'static str {
         if cfg!(windows) { "USERPROFILE" } else { "HOME" }
+    }
+
+    /// Windows ではシェルのコマンドを PowerShell の書き方で guard に渡す (PowerShell の lexer だけが読む Start-Process の後ろの op.exe も止める)
+    #[test]
+    fn shell_commands_are_read_as_powershell_on_windows() {
+        let sys = FakeSys::new(|_| unreachable!());
+        let raw = json!({ "cwd": "/w", "tool_name": "Bash",
+            "tool_input": { "command": "Start-Process op.exe -ArgumentList 'item list' -Wait" } });
+        let ps = to_claude_input_as(&raw, "PowerShell").unwrap();
+        assert_eq!(ps["tool_name"], "PowerShell");
+        let answer = hooks::run(hooks::guard::op::NAME, &ps.to_string(), &sys).unwrap();
+        assert!(answer.contains("\"deny\""), "{answer}");
+        assert_eq!(hooks::AGENT_SHELL_TOOL == "PowerShell", cfg!(windows));
+        let out = run(hooks::guard::op::NAME, &raw.to_string(), &sys);
+        assert_eq!(out.is_some(), cfg!(windows), "{out:?}");
+    }
+
+    /// op-guard・public-vocab-guard・ref-review-gate も PreToolUse の guard として流す
+    #[test]
+    fn op_guard_denies_direct_op() {
+        let sys = FakeSys::new(|_| unreachable!());
+        for name in [
+            hooks::guard::op::NAME,
+            "public-vocab-guard",
+            "ref-review-gate",
+        ] {
+            assert!(NAMES.contains(&name), "{name}");
+        }
+        let input = |cmd: &str| {
+            json!({ "cwd": "/w", "tool_name": "Bash", "tool_input": { "command": cmd } })
+                .to_string()
+        };
+        let out = run("op-guard", &input("op item get example"), &sys).unwrap();
+        let v: Value = serde_json::from_str(out.trim()).unwrap();
+        assert_eq!(v["hookSpecificOutput"]["permissionDecision"], "deny");
+        assert_eq!(run("op-guard", &input("op --version"), &sys), None);
+        assert_eq!(run("ref-review-gate", &input("gh pr create"), &sys), None);
+    }
+
+    /// apply_patch は patch が触るファイルごとに Write (作る・移す先) か Edit (直す・消す) にする。tool_input は文字列でも object でも
+    #[test]
+    fn apply_patch_becomes_writes_and_edits() {
+        let patch = "*** Begin Patch\n*** Add File: docs/new.md\n+x\n*** Update File: src/a.rs\n*** Move to: src/b.rs\n@@\n-a\n+b\n*** Delete File: /abs/old.md\n*** End Patch\n";
+        for ti in [
+            json!(patch),
+            json!({ "command": patch }),
+            json!({ "input": patch }),
+        ] {
+            let v = to_claude_inputs(
+                &json!({ "cwd": "/repo", "tool_name": "apply_patch", "tool_input": ti }),
+            );
+            let got: Vec<(String, String)> = v
+                .iter()
+                .map(|x| {
+                    (
+                        x["tool_name"].as_str().unwrap().to_string(),
+                        x["tool_input"]["file_path"].as_str().unwrap().to_string(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                got,
+                [
+                    ("Write", "/repo/docs/new.md"),
+                    ("Edit", "/repo/src/a.rs"),
+                    ("Write", "/repo/src/b.rs"),
+                    ("Edit", "/abs/old.md"),
+                ]
+                .map(|(a, b)| (a.to_string(), b.to_string())),
+                "{ti}"
+            );
+        }
+        assert!(
+            to_claude_inputs(&json!({ "tool_name": "apply_patch", "tool_input": 3 })).is_empty()
+        );
+    }
+
+    /// apply_patch で public な repo の docs/ に書くと docs-guard が止める
+    #[test]
+    fn apply_patch_into_docs_is_denied() {
+        use std::process::Command;
+        if Command::new("git").arg("--version").output().is_err() {
+            return;
+        }
+        let t = crate::testutil::TempDir::new("codex-patch-docs");
+        let d = t.path().join("dotfiles");
+        std::fs::create_dir_all(&d).unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/pollenjp/dotfiles.git",
+            ][..],
+        ] {
+            let ok = Command::new("git")
+                .arg("-C")
+                .arg(&d)
+                .args(args)
+                .env(
+                    "GIT_CONFIG_GLOBAL",
+                    if cfg!(windows) { "NUL" } else { "/dev/null" },
+                )
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        }
+        let sys = crate::process::RealSys;
+        let input = |patch: &str| {
+            json!({ "cwd": d.to_string_lossy(), "tool_name": "apply_patch", "tool_input": { "command": patch } })
+                .to_string()
+        };
+        let out = run(
+            "docs-guard",
+            &input("*** Begin Patch\n*** Update File: src/a.rs\n*** Add File: docs/superpowers/specs/x.md\n+x\n*** End Patch"),
+            &sys,
+        )
+        .expect("止める");
+        let v: Value = serde_json::from_str(out.trim()).unwrap();
+        assert_eq!(v["hookSpecificOutput"]["permissionDecision"], "deny");
+        assert_eq!(
+            run(
+                "docs-guard",
+                &input("*** Begin Patch\n*** Update File: src/a.rs\n*** End Patch"),
+                &sys
+            ),
+            None
+        );
+    }
+
+    /// lang-nudge は PreToolUse のシェルのコマンドで Codex の言い方の文を返す
+    #[test]
+    fn lang_nudge_on_pre_tool_use() {
+        let t = codex_home();
+        t.write("home/.codex/skills/pjp-rust/SKILL.md", "x\n");
+        let sys = FakeSys::new(|_| unreachable!())
+            .with_env(home_env(), &t.path().join("home").to_string_lossy());
+        let pre = r#"{"hook_event_name":"PreToolUse","session_id":"s","cwd":"/w","tool_name":"Bash","tool_input":{"command":"cargo new demo"}}"#;
+        let out = run("lang-nudge", pre, &sys).expect("知らせる");
+        let v: Value = serde_json::from_str(out.trim()).unwrap();
+        assert_eq!(v["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+        let msg = v["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(msg.contains("`pjp-rust` skill を読んでから進める"), "{msg}");
+        let post = r#"{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"cargo new demo"},"tool_response":"ok"}"#;
+        assert_eq!(run("lang-nudge", post, &sys), None);
+    }
+
+    /// video-offer-nudge は PostToolUse の gh pr create の出力と、apply_patch で新しく作った設計の文書で文を返す
+    #[test]
+    fn video_offer_on_pr_and_new_design_docs() {
+        let t = codex_home();
+        t.write(
+            "home/.codex/skills/pjp-video-explainer-offer/SKILL.md",
+            "x\n",
+        );
+        let sys = FakeSys::new(|_| unreachable!())
+            .with_env(home_env(), &t.path().join("home").to_string_lossy());
+        let pr = r#"{"hook_event_name":"PostToolUse","session_id":"s","tool_name":"shell","tool_input":{"command":"gh pr create -t x"},"tool_response":{"stdout":"https://github.com/o/r/pull/9\n","exit_code":0}}"#;
+        let out = run("video-offer-nudge", pr, &sys).expect("知らせる");
+        assert!(
+            out.contains("[解説動画] PR を作った (https://github.com/o/r/pull/9)"),
+            "{out}"
+        );
+        let patch = json!({
+            "hook_event_name": "PostToolUse", "session_id": "s", "cwd": "/repo", "tool_name": "apply_patch",
+            "tool_input": { "command": "*** Begin Patch\n*** Add File: docs/superpowers/specs/2026-01-01-x-design.md\n+x\n*** Update File: docs/adr/a.md\n*** End Patch" }
+        })
+        .to_string();
+        let out = run("video-offer-nudge", &patch, &sys).expect("知らせる");
+        let v: Value = serde_json::from_str(out.trim()).unwrap();
+        assert_eq!(v["hookSpecificOutput"]["hookEventName"], "PostToolUse");
+        let msg = v["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(msg.starts_with("[解説動画] 設計の文書を作った (/repo/docs/superpowers/specs/2026-01-01-x-design.md)"), "{msg}");
+        assert!(
+            !msg.contains('\n'),
+            "直しただけのファイルでは知らせない: {msg}"
+        );
     }
 
     fn codex_home() -> crate::testutil::TempDir {

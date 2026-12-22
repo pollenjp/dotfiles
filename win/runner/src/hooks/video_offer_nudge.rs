@@ -35,18 +35,24 @@ pub struct Env {
 
 /// Claude Code の hook
 pub fn run(input: &Value, sys: &dyn Sys) -> Option<String> {
+    run_in(input, &env_for(config_dir(sys)?, sys)?)
+}
+
+/// 設定の dir を `config` にした流す場所 (ホームと state は環境変数から)。Antigravity・Codex のアダプタ (`super::agy`・`super::codex`) は、
+/// そのエージェントの skill の置き場の親 (`~/.gemini/config`・`~/.codex`) を渡す (Linux のアダプタが `CLAUDE_CONFIG_DIR` をそこにして
+/// bash の版を流すのと同じ)
+pub fn env_for(config: PathBuf, sys: &dyn Sys) -> Option<Env> {
     let home = home(sys)?;
     let state = match sys.env("XDG_STATE_HOME").filter(|s| !s.is_empty()) {
         Some(s) => PathBuf::from(s),
         None => home.join(".local").join("state"),
     };
-    let env = Env {
-        config: config_dir(sys)?,
+    Some(Env {
+        config,
         home,
         state,
         win: cfg!(windows),
-    };
-    run_in(input, &env)
+    })
 }
 
 /// `env` の場所で流す

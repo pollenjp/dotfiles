@@ -4,11 +4,15 @@
 //! PreToolUse JSON を Claude Code 形式 (snake_case) へ変換して既存の Rust guard (`crate::hooks::run`) へ渡し、
 //! `permissionDecision == "deny"` のときだけ `{"decision":"deny","reason":"..."}\n` を返す。
 //! それ以外 (許可・沈黙・対象外ツール・不正 JSON・未知の guard 名) は常に `{"decision":"allow"}\n` を返す。
+//! Windows の agy は run_command を PowerShell で流すので、シェルのコマンドは `tool_name` を `hooks::AGENT_SHELL_TOOL` (Windows では
+//! `PowerShell`) にして渡し、guard に PowerShell の書き方で読ませる (Linux のアダプタは Bash)。
 //!
 //! 念押しの hook (nudge。`agy-hook pr-assignee-nudge` を PostToolUse、`agy-hook nudge-inject` を PreInvocation に登録する) は、Linux の
 //! `nix/files/agy/hooks/agy-nudge-adapter.sh` に当たる。agy の PostToolUse には文脈に文を差し込む口が無い (出力は overwriteResult だけ) ので、
 //! PostToolUse では入力を Claude Code の形へ直して nudge (`crate::hooks::pr_assignee_nudge`) を流し、出た文を会話ごとの控え
-//! (`<artifactDirectoryPath>\scratch\dotfiles-nudge.jsonl`) に 1 行足すだけにする (stdout は `{}`)。PreInvocation (モデルを呼ぶ直前。
+//! (`<artifactDirectoryPath>\scratch\dotfiles-nudge.jsonl`) に 1 行足すだけにする (stdout は `{}`)。video-offer-nudge も PostToolUse
+//! (run_command と、新しく作る write_to_file) に、lang-nudge も PostToolUse (run_command) に置き、lang-nudge は PreToolUse の入力として流す
+//! (agy の PreToolUse にも差し込む口が無い。Linux の agy-nudge-adapter.sh の `--event PreToolUse`)。PreInvocation (モデルを呼ぶ直前。
 //! 道具の結果を返したあとにも毎回走る) が控えを取り出して消し、同じ文を 1 回にまとめて injectSteps の systemMessage で差し込む
 //! (控えが無ければ `{}`)。控えの形・取り出し方は bash の版と同じ。
 //!
@@ -21,17 +25,28 @@ use crate::process::Sys;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-/// Windows の Antigravity に登録する guard 名 (4 件)
-pub const NAMES: [&str; 4] = [
+/// Windows の Antigravity の PreToolUse に登録する guard 名 (7 件。ref-review-gate は repo の ref-review の skill の PR の関門の写しで、cwd から
+/// 上の repo の `.claude/skills/*/scripts/pr_gate.py` を見る)
+pub const NAMES: [&str; 7] = [
     "docs-guard",
     "gist-guard",
     "install-iac-guard",
+    crate::hooks::guard::op::NAME,
+    "public-vocab-guard",
+    "ref-review-gate",
     "xref-guard",
 ];
 
 /// Windows の Antigravity の PostToolUse に登録する念押しの hook の名前 (Windows の Claude Code に写したもののうち、agy に場面のあるもの。
-/// run-through-nudge は、runner の手順 agy-superpowers が配る superpowers の skill を読んだとき)
-pub const NUDGES: [&str; 2] = ["pr-assignee-nudge", "run-through-nudge"];
+/// run-through-nudge は、runner の手順 agy-superpowers が配る superpowers の skill を読んだとき。lang-nudge は Claude Code では PreToolUse だが、
+/// agy の PreToolUse には文を差し込む口が無いので PostToolUse に置き、PreToolUse の入力として流す (Linux の agy-nudge-adapter.sh の
+/// `--event PreToolUse`。コマンドを打った後の知らせになる))
+pub const NUDGES: [&str; 4] = [
+    "lang-nudge",
+    "pr-assignee-nudge",
+    "run-through-nudge",
+    "video-offer-nudge",
+];
 
 /// PreInvocation に登録する、控えを差し込む口の名前
 pub const INJECT: &str = "nudge-inject";
@@ -98,13 +113,23 @@ fn nudge(name: &str, raw: &str, sys: &dyn Sys) {
         return;
     };
     let config = home.join(".gemini").join("config");
-    let Some(claude_input) = to_claude_post_input(&input, "PostToolUse", &config.join("skills"))
-    else {
+    let event = if name == "lang-nudge" {
+        "PreToolUse"
+    } else {
+        "PostToolUse"
+    };
+    let Some(claude_input) = to_claude_post_input(&input, event, &config.join("skills")) else {
         return;
     };
     let answer = match name {
+        "lang-nudge" => {
+            let raw = claude_input.to_string();
+            hooks::lang_nudge::run_in(&raw, &claude_input, &config, Some("agy"), sys)
+        }
         "pr-assignee-nudge" => hooks::pr_assignee_nudge::run_in(&claude_input, &config, sys),
         "run-through-nudge" => hooks::run_through_nudge::run_for(&claude_input, Some("agy")),
+        "video-offer-nudge" => hooks::video_offer_nudge::env_for(config.clone(), sys)
+            .and_then(|env| hooks::video_offer_nudge::run_in(&claude_input, &env)),
         _ => None,
     };
     let Some(answer) = answer else {
@@ -179,10 +204,12 @@ fn inject(raw: &str) -> String {
 }
 
 /// Antigravity の PostToolUse 入力を、念押しの hook が読む Claude Code の入力へ変換する (Linux の agy-nudge-adapter.sh と同じ)。
-/// run_command と、skill の置き場 `skills` (`~/.gemini/config/skills`) の `<名前>/SKILL.md` を頭から読む read_file・view_file だけ
-/// (Windows に写した念押しは pr-assignee-nudge と run-through-nudge)。run_command は `result` (agy が渡す道具の出力の文) を
-/// `tool_response.stdout`、`error` を `error` へ。read_file・view_file は Skill (`tool_input.skill` は <名前>、`tool_response.success` は
-/// error が空か)。session_id に conversationId、subagent の中 (rootConversationId が違う) なら agent_id も渡す。
+/// run_command と、新しく作る write_to_file と、skill の置き場 `skills` (`~/.gemini/config/skills`) の `<名前>/SKILL.md` を頭から読む
+/// read_file・view_file だけ。run_command はシェルのコマンド (`tool_name` は `hooks::AGENT_SHELL_TOOL`) にし、`result` (agy が渡す道具の
+/// 出力の文) を `tool_response.stdout`、`error` を `error` へ。write_to_file は Overwrite も Append も true でなく error が空なら、新しく
+/// 作ったとみて Write (`tool_response.type` は create。agy の write_to_file は、Overwrite が無ければ既にあるファイルに書けない)。
+/// read_file・view_file は Skill (`tool_input.skill` は <名前>、`tool_response.success` は error が空か)。session_id に conversationId、
+/// subagent の中 (rootConversationId が違う) なら agent_id も渡す。`event` は hook_event_name (lang-nudge は PreToolUse)。
 pub fn to_claude_post_input(input: &Value, event: &str, skills: &Path) -> Option<Value> {
     let tc = input.get("toolCall")?.as_object()?;
     let name = tc.get("name").and_then(Value::as_str).unwrap_or("");
@@ -197,13 +224,24 @@ pub fn to_claude_post_input(input: &Value, event: &str, skills: &Path) -> Option
     });
     match name {
         "run_command" => {
-            v["tool_name"] = json!("Bash");
+            v["tool_name"] = json!(hooks::AGENT_SHELL_TOOL);
             v["tool_input"] = json!({ "command": field(&args, &["CommandLine"]) });
             v["tool_response"] =
                 json!({ "stdout": input.get("result").and_then(Value::as_str).unwrap_or("") });
             if !err.is_empty() {
                 v["error"] = Value::String(err);
             }
+        }
+        "write_to_file"
+            if err.is_empty()
+                && args.get("Overwrite") != Some(&Value::Bool(true))
+                && args.get("Append") != Some(&Value::Bool(true)) =>
+        {
+            v["tool_name"] = json!("Write");
+            v["tool_input"] = json!({
+                "file_path": resolve_path(&field(&args, &["TargetFile"]), &field(input, &["cwd"]))
+            });
+            v["tool_response"] = json!({ "type": "create" });
         }
         "read_file" | "view_file" if reads_from_top(&args) => {
             let path = ["Path", "AbsolutePath"]
@@ -276,8 +314,14 @@ fn norm_mcp(name: &str) -> String {
     }
 }
 
-/// Antigravity の PreToolUse 入力 (camelCase) を Claude Code の PreToolUse 入力 (snake_case) へ変換する。
+/// Antigravity の PreToolUse 入力 (camelCase) を Claude Code の PreToolUse 入力 (snake_case) へ変換する。run_command はシェルのコマンド
+/// (`tool_name` は `hooks::AGENT_SHELL_TOOL`)
 pub fn to_claude_input(input: &Value) -> Option<Value> {
+    to_claude_input_as(input, hooks::AGENT_SHELL_TOOL)
+}
+
+/// `to_claude_input` の、run_command の `tool_name` を `shell` にしたもの (試験で PowerShell の読み方を Linux でも確かめるため)
+pub fn to_claude_input_as(input: &Value, shell: &str) -> Option<Value> {
     let tc = input.get("toolCall")?.as_object()?;
     let cwd = field(input, &["cwd"]);
     let name = tc.get("name").and_then(Value::as_str).unwrap_or("");
@@ -324,7 +368,7 @@ pub fn to_claude_input(input: &Value) -> Option<Value> {
             let cmd = field(&args, &["CommandLine"]);
             Some(json!({
                 "hook_event_name": "PreToolUse",
-                "tool_name": "Bash",
+                "tool_name": shell,
                 "cwd": cwd,
                 "tool_input": { "command": cmd }
             }))
@@ -360,6 +404,10 @@ mod tests {
     //!   (Path・AbsolutePath) を Skill (success は error が空か) に直し、superpowers の 4 つの skill なら `~/.gemini/AGENTS.md` を指す文を控えに
     //!   足す。置き場の外・途中から読む・subagent の中では足さない。Linux の agy-nudge-adapter.sh + run-through-nudge.sh と同じ文が差し込まれる
     //!   (DOTFILES_WIN_BASH_PARITY=1)
+    //! - run_command は Windows では PowerShell として guard に渡り、PowerShell の lexer だけが読む形 (Start-Process の後ろの op.exe) も止める
+    //! - op-guard・public-vocab-guard・ref-review-gate を guard として流す (素の op.exe を止め、承認の要らない op と op-reason は通す)
+    //! - lang-nudge: PostToolUse の run_command を PreToolUse の入力として流し、agy の言い方 (Skill tool と書かない) の文を控えに書く
+    //! - video-offer-nudge: 新しく作る write_to_file (Overwrite・Append が無い) の設計の文書で文を控えに書き、上書きでは書かない
 
     use super::*;
     use crate::testutil::{FakeSys, TempDir};
@@ -411,13 +459,13 @@ mod tests {
             v,
             json!({
                 "hook_event_name": "PostToolUse", "cwd": "/w", "session_id": "child", "agent_id": "child",
-                "tool_name": "Bash", "tool_input": { "command": "gh pr create" },
+                "tool_name": hooks::AGENT_SHELL_TOOL, "tool_input": { "command": "gh pr create" },
                 "tool_response": { "stdout": "out\n" }, "error": "exit status 1"
             })
         );
         assert!(
             to_claude_post_input(
-                &json!({ "toolCall": { "name": "write_to_file", "args": { "TargetFile": "a" } } }),
+                &json!({ "toolCall": { "name": "write_to_file", "args": { "TargetFile": "a", "Overwrite": true } } }),
                 "PostToolUse",
                 Path::new("/h/.gemini/config/skills")
             )
@@ -805,7 +853,7 @@ mod tests {
             "toolCall": { "name": "run_command", "args": { "CommandLine": "git status" } }
         }))
         .unwrap();
-        assert_eq!(cmd["tool_name"], "Bash");
+        assert_eq!(cmd["tool_name"], hooks::AGENT_SHELL_TOOL);
         assert_eq!(cmd["tool_input"]["command"], "git status");
 
         assert!(
@@ -843,6 +891,133 @@ mod tests {
             &sys,
         );
         assert_eq!(out, ALLOW_JSON);
+    }
+
+    /// Windows では run_command を PowerShell の書き方で guard に渡す (PowerShell の lexer だけが読む Start-Process の後ろの op.exe も止める)
+    #[test]
+    fn shell_commands_are_read_as_powershell_on_windows() {
+        let sys = FakeSys::new(|_| unreachable!());
+        let raw = json!({ "cwd": "/w", "toolCall": { "name": "run_command",
+            "args": { "CommandLine": "Start-Process op.exe -ArgumentList 'item list' -Wait" } } });
+        let ps = to_claude_input_as(&raw, "PowerShell").unwrap();
+        assert_eq!(ps["tool_name"], "PowerShell");
+        let answer = hooks::run(hooks::guard::op::NAME, &ps.to_string(), &sys).unwrap();
+        assert!(answer.contains("\"deny\""), "{answer}");
+        assert_eq!(hooks::AGENT_SHELL_TOOL == "PowerShell", cfg!(windows));
+        let out = run(hooks::guard::op::NAME, &raw.to_string(), &sys);
+        if cfg!(windows) {
+            let v: Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(v["decision"], "deny", "{out}");
+            assert!(v["reason"].as_str().unwrap().contains("op-reason --reason"));
+        }
+    }
+
+    /// op-guard・public-vocab-guard・ref-review-gate も PreToolUse の guard として流す (素の op.exe を止め、承認の要らないものは通す)
+    #[test]
+    fn op_guard_denies_direct_op() {
+        let sys = FakeSys::new(|_| unreachable!());
+        let input = |cmd: &str| {
+            json!({ "cwd": "/w", "toolCall": { "name": "run_command", "args": { "CommandLine": cmd } } })
+                .to_string()
+        };
+        for name in [
+            hooks::guard::op::NAME,
+            "public-vocab-guard",
+            "ref-review-gate",
+        ] {
+            assert!(NAMES.contains(&name), "{name}");
+        }
+        let v: Value =
+            serde_json::from_str(&run("op-guard", &input("op.exe item get example"), &sys))
+                .unwrap();
+        assert_eq!(v["decision"], "deny");
+        assert_eq!(run("op-guard", &input("op whoami"), &sys), ALLOW_JSON);
+        assert_eq!(
+            run("op-guard", &input("op-reason --reason x item list"), &sys),
+            ALLOW_JSON
+        );
+        // ref-review-gate は repo の skill が無い所では黙る
+        assert_eq!(
+            run("ref-review-gate", &input("gh pr create -t x"), &sys),
+            ALLOW_JSON
+        );
+    }
+
+    /// lang-nudge は PostToolUse の run_command を PreToolUse の入力として流し、agy の言い方の文を控えに書く
+    #[test]
+    fn lang_nudge_records_for_agy() {
+        let (t, brain) = nudge_home();
+        t.write("home/.gemini/config/skills/pjp-rust/SKILL.md", "x\n");
+        let sys = FakeSys::new(|_| unreachable!())
+            .with_env(home_env(), &t.path().join("home").to_string_lossy());
+        assert_eq!(
+            run(
+                "lang-nudge",
+                &post_input(&brain, "cargo new demo", "Created"),
+                &sys
+            ),
+            EMPTY_JSON
+        );
+        let inject_input = json!({ "artifactDirectoryPath": brain.to_string_lossy() }).to_string();
+        let v: Value = serde_json::from_str(run(INJECT, &inject_input, &sys).trim()).unwrap();
+        let text = v["injectSteps"][0]["systemMessage"]["systemMessage"]
+            .as_str()
+            .unwrap();
+        assert!(
+            text.starts_with("[言語の skill] Rust の作業は、`pjp-rust` skill を読んでから進める"),
+            "{text}"
+        );
+        assert!(!text.contains("Skill tool"), "{text}");
+        // 当たらないコマンドは書かない
+        let _ = run("lang-nudge", &post_input(&brain, "git status", "ok"), &sys);
+        assert!(!brain.join("scratch").join(PENDING_NAME).exists());
+    }
+
+    /// video-offer-nudge は新しく作る write_to_file (Overwrite・Append が無い) を Write の create として流す
+    #[test]
+    fn video_offer_records_new_design_docs() {
+        let (t, brain) = nudge_home();
+        t.write(
+            "home/.gemini/config/skills/pjp-video-explainer-offer/SKILL.md",
+            "x\n",
+        );
+        let home = t.path().join("home");
+        let sys = FakeSys::new(|_| unreachable!()).with_env(home_env(), &home.to_string_lossy());
+        let write = |args: Value| {
+            json!({
+                "conversationId": "conv-1", "rootConversationId": "conv-1",
+                "artifactDirectoryPath": brain.to_string_lossy(), "cwd": "/repo",
+                "toolCall": { "id": "c", "name": "write_to_file", "args": args }, "error": ""
+            })
+            .to_string()
+        };
+        let pending = brain.join("scratch").join(PENDING_NAME);
+        let _ = run(
+            "video-offer-nudge",
+            &write(
+                json!({ "TargetFile": "docs/superpowers/specs/2026-01-01-x-design.md", "Overwrite": true }),
+            ),
+            &sys,
+        );
+        assert!(!pending.exists(), "上書きは新しく作ったのではない");
+        assert_eq!(
+            run(
+                "video-offer-nudge",
+                &write(json!({ "TargetFile": "docs/superpowers/specs/2026-01-01-x-design.md" })),
+                &sys
+            ),
+            EMPTY_JSON
+        );
+        let inject_input = json!({ "artifactDirectoryPath": brain.to_string_lossy() }).to_string();
+        let v: Value = serde_json::from_str(run(INJECT, &inject_input, &sys).trim()).unwrap();
+        let text = v["injectSteps"][0]["systemMessage"]["systemMessage"]
+            .as_str()
+            .unwrap();
+        assert!(text.starts_with("[解説動画] 設計の文書を作った"), "{text}");
+        assert!(
+            text.contains("/repo/docs/superpowers/specs/2026-01-01-x-design.md"),
+            "{text}"
+        );
     }
 
     #[test]

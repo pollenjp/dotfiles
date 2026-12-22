@@ -1,4 +1,4 @@
-//! コマンドを読む guard (xref-guard・gist-guard・install-iac-guard・public-vocab-guard) の共有の道具。Linux の `nix/files/claude/hooks/<名前>.sh` の bash の関数
+//! コマンドを読む guard (xref-guard・gist-guard・install-iac-guard・public-vocab-guard・op-guard) の共有の道具。Linux の `nix/files/claude/hooks/<名前>.sh` の bash の関数
 //! (expand_home・join_dir・abs_path・remember・expand_value・read_file・remember_write・skip_opts) を写した。読み手 (単純コマンドを見る `simple`) は
 //! guard ごとに bash の版と同じ形で持つ (`xref`・`gist`・`iac`・`vocab`)。
 //!
@@ -16,6 +16,7 @@
 pub mod gist;
 pub mod iac;
 pub mod lex;
+pub mod op;
 pub mod pslex;
 pub mod refs;
 pub mod vocab;

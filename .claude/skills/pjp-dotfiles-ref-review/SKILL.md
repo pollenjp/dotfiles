@@ -115,7 +115,8 @@ repo の root で流す。比べる起点は、毎回 `origin/main` と書く (s
   Codex CLI (`.codex/hooks.json`) に登録してある (Claude Code の matcher は `Bash|PowerShell`)。登録の command は POSIX の shell で
   python3 を起こすので、python3 の動かない Windows (WindowsApps の stub だけ) では効かない (`python3 -c ''` が 0 で終わらなければ、
   `pr_gate.py` を起こさずに黙って通す)。Windows の Claude Code では、dotfiles の runner が配る hook の exe
-  (`dotfiles-claude.exe` の `ref-review-gate`。`~/.claude/settings.json` に登録) が、同じ見分けと同じ印で止める (agy・Codex には無い)
+  (`dotfiles-claude.exe` の `ref-review-gate`。`~/.claude/settings.json` に登録) が、同じ見分けと同じ印で止める (Windows の agy・Codex も、
+  その写しの `dotfiles-agy.exe`・`dotfiles-codex.exe` の `ref-review-gate` が全体の hooks.json から止める)
 <!-- dotfiles-ref.LINT.IfChange(skip) -->
 - 確かめの要らない PR (名前も、印の塊の中も、ほかの program が読む文も変えないもの。誤字の直しだけなど) は、コマンドの頭に
   `REF_REVIEW_SKIP='<わけ>'` (PowerShell では `$env:REF_REVIEW_SKIP='<わけ>';`) を付けて打ち、わけを PR の本文にも書く。版を
