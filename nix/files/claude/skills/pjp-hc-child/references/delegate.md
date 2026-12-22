@@ -138,7 +138,7 @@ effort・子の使い回し・pack・答えてよい範囲・依頼の雛形は 
      <agy> --dangerously-skip-permissions --effort <effort> -i <依頼>
    ```
 
-   - `agy` の `settings.json` には `env` 欄が無いため、無署名 (`commit.gpgsign=false`・`tag.gpgsign=false`) と GitHub HTTPS (`url.https://github.com/.insteadOf`・`credential.https://github.com.helper=!gh auth git-credential`) の 5 組を `GIT_CONFIG_*` で渡す。Windows `--on local` では MSYS2 の `env.exe` を使わずネイティブの `pjp child env ... GCM_INTERACTIVE=never -- <agy.exe> ...` で起動する
+   - `agy` の `settings.json` には `env` 欄が無いため、無署名 (`commit.gpgsign=false`・`tag.gpgsign=false`) と GitHub HTTPS (`url.https://github.com/.insteadOf`・`credential.https://github.com.helper=!gh auth git-credential`) の 5 組を `GIT_CONFIG_*` で渡す。子のマシンに PR の既定の Assignee (`PJP_PR_ASSIGNEE` か `~/.local/state/dotfiles/pr-assignee.json`) があれば `PJP_PR_ASSIGNEE` も渡す (codex の子も同じ)。Windows `--on local` では MSYS2 の `env.exe` を使わずネイティブの `pjp child env ... GCM_INTERACTIVE=never -- <agy.exe> ...` で起動する
    - `agy` の `--effort`: 実機の `agy models` に `max` を持つモデルが存在しないため (`low|medium|high`、一部モデルのみ `xhigh` まで)、`--effort max` は `high` に丸めて `note:` を 1 行出す。`--model` は固定せずユーザーの `settings.json` の設定を活かす。再開時は `--continue` または `--resume <id>` (`pjp child restart --session <id>`) を使い、初期プロンプトは `-i <依頼>` (`--prompt-interactive`) で渡す
    - ワークスペース外の操作: `agy` の子は `--dangerously-skip-permissions` で起動するため、`dotfiles` の子が `dotfiles-private` の worktree のように別ディレクトリのファイルを触る場合は絶対パスで操作できる (必要に応じて `agy --add-dir` も使える)
 

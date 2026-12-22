@@ -12,7 +12,7 @@
 # ## なぜ部分管理するか
 #
 # ~/.gemini/config/hooks.json にはユーザー自身や拡張機能が追加した hook も置かれる。
-# dotfiles が管理する 6 つの guard と念押しの hook は、トップレベルキーを dotfiles-* の名前空間に閉じ込めて
+# dotfiles が管理する 7 つの guard と念押しの hook は、トップレベルキーを dotfiles-* の名前空間に閉じ込めて
 # 部分管理し、それ以外のキーと順序を一切変えない。以前 dotfiles が作った dotfiles-* キーで
 # 現在の定義から外れたものは掃除する。
 #
@@ -28,7 +28,10 @@
 # lang-nudge.sh は Claude Code では PreToolUse だが、agy の PreToolUse にも差し込む口が無いので PostToolUse に置き (--event PreToolUse)、
 # コマンドを打った後の知らせになる。run-through-nudge.sh (superpowers の skill を読んだ直後) は、agy に Skill tool が無いので、
 # skill の SKILL.md を読む read_file・view_file に置く (キー dotfiles-run-through-nudge。アダプタが ~/.gemini/config/skills/<名前>/SKILL.md を
-# 読んだものを Skill に直す。superpowers の skill は home-manager が nix/pkgs/superpowers から張る)。
+# 読んだものを Skill に直す。superpowers の skill は home-manager が nix/pkgs/superpowers から張る)。ntn-auth-nudge.sh (素の ntn を打つ前と、
+# 出力に ntn の認証の失敗が出た後) は、キー dotfiles-ntn-auth-nudge の PostToolUse (run_command) に 2 件置く: 打つ前の知らせは lang と同じく
+# --event PreToolUse を付けてコマンドを打った後の知らせにし、もう 1 件は出力を読む (agy は 0 以外で終わったコマンドも PostToolUse に渡し、
+# 出力の失敗は error に来るので、Claude Code の PostToolUseFailure に当たる event は要らない)。
 #
 # ## op-reason の SSH の理由の hook (op-reason --hook agy。0.10.0 から)
 #
@@ -66,6 +69,7 @@ guards=(
   install-iac-guard.sh
   nix-managed-guard.sh
   op-reason-guard.sh
+  public-vocab-guard.sh
 )
 
 nudges=(
@@ -73,6 +77,7 @@ nudges=(
   video-offer-nudge.sh
   lang-nudge.sh
   run-through-nudge.sh
+  ntn-auth-nudge.sh
 )
 
 if ! command -v jq &>/dev/null; then
@@ -121,10 +126,13 @@ cmd_gist=$(shell_cmd "${adapter}" "${hooks_dir}/gist-guard.sh")
 cmd_iac=$(shell_cmd "${adapter}" "${hooks_dir}/install-iac-guard.sh")
 cmd_nix=$(shell_cmd "${adapter}" "${hooks_dir}/nix-managed-guard.sh")
 cmd_op=$(shell_cmd "${adapter}" "${hooks_dir}/op-reason-guard.sh")
+cmd_vocab=$(shell_cmd "${adapter}" "${hooks_dir}/public-vocab-guard.sh")
 cmd_pr_assignee=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/pr-assignee-nudge.sh")
 cmd_video_offer=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/video-offer-nudge.sh")
 cmd_lang=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/lang-nudge.sh" --event PreToolUse)
 cmd_run_through=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/run-through-nudge.sh")
+cmd_ntn_pre=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/ntn-auth-nudge.sh" --event PreToolUse)
+cmd_ntn_post=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/ntn-auth-nudge.sh")
 cmd_inject=$(shell_cmd "${nudge_adapter}" --inject)
 
 # op-reason の hook (SSH の中継を使うマシンだけ。op-reason.json の hook)。空なら置かない
@@ -187,6 +195,7 @@ managed_json=$(jq -n \
   --arg cmd_iac "${cmd_iac}" \
   --arg cmd_nix "${cmd_nix}" \
   --arg cmd_op "${cmd_op}" \
+  --arg cmd_vocab "${cmd_vocab}" \
   --arg cmd_op_hook "${cmd_op_hook}" \
   --arg cmd_ask_hook "${cmd_ask_hook}" \
   --arg ask_key "${ask_key}" \
@@ -201,6 +210,8 @@ managed_json=$(jq -n \
   --arg cmd_video_offer "${cmd_video_offer}" \
   --arg cmd_lang "${cmd_lang}" \
   --arg cmd_run_through "${cmd_run_through}" \
+  --arg cmd_ntn_pre "${cmd_ntn_pre}" \
+  --arg cmd_ntn_post "${cmd_ntn_post}" \
   --arg cmd_inject "${cmd_inject}" \
   '{
     "dotfiles-docs-guard": {
@@ -251,6 +262,14 @@ managed_json=$(jq -n \
         }
       ]
     },
+    "dotfiles-public-vocab-guard": {
+      "PreToolUse": [
+        {
+          "matcher": "run_command",
+          "hooks": [{"type": "command", "command": $cmd_vocab}]
+        }
+      ]
+    },
     "dotfiles-pr-assignee-nudge": {
       "PostToolUse": [
         {
@@ -280,6 +299,18 @@ managed_json=$(jq -n \
         {
           "matcher": "read_file|view_file",
           "hooks": [{"type": "command", "command": $cmd_run_through}]
+        }
+      ]
+    },
+    "dotfiles-ntn-auth-nudge": {
+      "PostToolUse": [
+        {
+          "matcher": "run_command",
+          "hooks": [{"type": "command", "command": $cmd_ntn_pre}]
+        },
+        {
+          "matcher": "run_command",
+          "hooks": [{"type": "command", "command": $cmd_ntn_post}]
         }
       ]
     },

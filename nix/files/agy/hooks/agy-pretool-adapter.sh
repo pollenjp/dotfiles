@@ -29,13 +29,29 @@ guard=${1:-}
 [[ -n ${guard} && -f ${guard} && (-x ${guard} || ${guard} == *.sh) ]] || allow_and_exit
 command -v jq &>/dev/null || allow_and_exit
 
+# run_command の args.Cwd (コマンドが走る dir。相対なら stdin の cwd 基準)。文字列でない・在る dir でなければ空にし、stdin の cwd を使う
+# (無い dir を渡すと、guard は自分の PWD の repo を見て判定が緩む)
+shell_cwd=$(jq -r '
+  if type != "object" then empty
+  else
+    (.cwd | strings // "") as $cwd
+    | (.toolCall | objects | .args | objects | .Cwd | strings // "") as $wd
+    | if $wd == "" or ($wd | startswith("/")) then $wd
+      elif $cwd == "" then ""
+      else ($cwd | sub("/+$"; "")) + "/" + $wd
+      end
+  end
+' <<<"${input}" 2>/dev/null) || shell_cwd=""
+[[ -n ${shell_cwd} && -d ${shell_cwd} ]] || shell_cwd=""
+
 # Antigravity の PreToolUse 入力 (camelCase) を Claude Code の PreToolUse 入力 (snake_case) へ変換する。
 # - write_file / edit_file は args.Path を、write_to_file / replace_file_content / multi_replace_file_content は
 #   args.TargetFile を取り出し、相対パスなら stdin の cwd 基準で解決して Write / Edit の file_path に渡す。
-# - run_command は args.CommandLine を Bash の command に渡す。
+# - run_command は args.CommandLine を Bash の command に渡す。args.Cwd が在る dir なら、それを cwd にする
+#   (git push の押す先を読む guard が、その dir の repo を見る)。
 # - MCP ツール (mcp_* または名前に gist を含むツール) は gist-guard.sh が認識する mcp__<...> の形へ正規化して渡す。
 # - 対象外のツール名は空文字を返して guard を呼ばずに allow する。
-claude_input=$(jq -c '
+claude_input=$(jq -c --arg shell_cwd "${shell_cwd}" '
   def resolve_path($p; $cwd):
     if ($p | type) != "string" or $p == "" then ""
     elif ($p | startswith("/")) then $p
@@ -65,7 +81,8 @@ claude_input=$(jq -c '
         {hook_event_name: "PreToolUse", tool_name: "Edit", cwd: $cwd,
          tool_input: {file_path: resolve_path(($args.TargetFile // ""); $cwd)}}
       elif $name == "run_command" then
-        {hook_event_name: "PreToolUse", tool_name: "Bash", cwd: $cwd,
+        {hook_event_name: "PreToolUse", tool_name: "Bash",
+         cwd: (if $shell_cwd != "" then $shell_cwd else $cwd end),
          tool_input: {command: ($args.CommandLine // "")}}
       elif (($name | startswith("mcp_")) or ($name | test("gist"; "i"))) then
         {hook_event_name: "PreToolUse", tool_name: norm_mcp($name), cwd: $cwd,

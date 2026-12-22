@@ -147,7 +147,51 @@ let
       if final.result == null then validAgents else final.result;
 
   supportsTarget = target: skillMd: builtins.elem target (skillTargets skillMd);
+
+  # frontmatter の一番上の段の「disable-model-invocation: <値>」が真か (値は末尾のコメント・引用符を外し、大文字小文字を問わず true)。
+  # pjp-render の frontmatter::disables_model_invocation と同じ読み方 (条件ブロックを展開する前の正本を読む)。Codex 向けに置く
+  # agents/openai.yaml (lib/agent-render.nix) を評価で決めるのに使う
+  disablesModelInvocation =
+    skillMd:
+    let
+      lines = splitLines skillMd;
+      first = if lines == [ ] then "" else trimEndWs (builtins.head lines);
+      step =
+        acc: line:
+        if acc.done then
+          acc
+        else if trimEndWs line == "---" then
+          acc // { done = true; }
+        else
+          let
+            m = builtins.match "disable-model-invocation[ \t]*:[ \t]*(.*)" line;
+            v0 = if m == null then "" else builtins.head m;
+            mComment = builtins.match "(.*[^ \t])[ \t]+#.*" v0;
+            v1 = trimEndWs (if mComment != null then builtins.elemAt mComment 0 else v0);
+            v2 =
+              if
+                builtins.stringLength v1 >= 2
+                && (
+                  (lib.hasPrefix "\"" v1 && lib.hasSuffix "\"" v1) || (lib.hasPrefix "'" v1 && lib.hasSuffix "'" v1)
+                )
+              then
+                builtins.substring 1 (builtins.stringLength v1 - 2) v1
+              else
+                v1;
+          in
+          acc // { hit = acc.hit || (m != null && lib.toLower v2 == "true"); };
+      final = builtins.foldl' step {
+        done = false;
+        hit = false;
+      } (builtins.tail lines);
+    in
+    first == "---" && final.done && final.hit;
 in
 {
-  inherit validAgents skillTargets supportsTarget;
+  inherit
+    validAgents
+    skillTargets
+    supportsTarget
+    disablesModelInvocation
+    ;
 }

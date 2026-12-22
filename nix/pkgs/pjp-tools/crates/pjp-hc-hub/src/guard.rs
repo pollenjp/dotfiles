@@ -37,7 +37,7 @@
 //!   - stdin: `{"hookEventName": "PreToolUse", "toolCall": {"name": "...", "args": {"Path"|"TargetFile"|"file_path"|"path": ...}}, "workspacePaths": [...], "cwd": "..."}`
 //!   - stdout: 常に 1 行の ASCII JSON (止めるとき `{"decision":"deny","reason":"..."}`、通すとき `{"decision":"allow"}`)
 //! - Codex CLI:
-//!   - stdin: `{"hook_event_name": "PreToolUse", "turn_id": "...", "tool_name": "apply_patch"|"Write"|"Edit"|..., "tool_input": {"input": "*** Begin Patch\n*** Update File: ..."}, "cwd": "..."}`
+//!   - stdin: `{"hook_event_name": "PreToolUse", "turn_id": "...", "tool_name": "apply_patch"|"Write"|"Edit"|..., "tool_input": {"command": "*** Begin Patch\n*** Update File: ..."}, "cwd": "..."}` (パッチは `command` に来る。版によって `input`・`patch`・`raw_input`。Write・Edit の名でパッチが来ても読む)
 //!   - stdout: 常に 1 行の ASCII JSON (止めるとき Claude と同じ hookSpecificOutput `permissionDecision: deny`、通すとき `{}`)
 //! - 終了コードはいつも 0 (止めるのは JSON で言う)
 //!
@@ -174,14 +174,23 @@ pub fn evaluate(input: &[u8], ctx: &Context) -> (Format, Decision) {
     let input_paths: Vec<&str> = match fmt {
         Format::Claude | Format::Codex => {
             let tool = v["tool_name"].as_str().unwrap_or("");
-            if tool == "apply_patch" {
-                let ti = &v["tool_input"];
-                let patch = ti.as_str().or_else(|| {
-                    ["input", "patch", "raw_input"]
-                        .into_iter()
-                        .find_map(|k| ti.get(k).and_then(Value::as_str))
-                });
-                let mut paths = patch.map(extract_patch_paths).unwrap_or_default();
+            let ti = &v["tool_input"];
+            // apply_patch のパッチの文は tool_input.command に来る (Codex の hook の文書)。版によって input・patch・raw_input の名でも、
+            // tool_input そのものの文字列でも来るので、この順に、空でない初めのものを読む
+            let patch = ti.as_str().or_else(|| {
+                ["command", "input", "patch", "raw_input"]
+                    .into_iter()
+                    .filter_map(|k| ti.get(k).and_then(Value::as_str))
+                    .find(|s| !s.is_empty())
+            });
+            let patch_paths = patch.map(extract_patch_paths).unwrap_or_default();
+            // Codex の matcher は apply_patch を Write・Edit の名でも当てるので、その名でパッチが来ても同じに読む
+            if tool == "apply_patch"
+                || (matches!(fmt, Format::Codex)
+                    && matches!(tool, "Write" | "Edit")
+                    && !patch_paths.is_empty())
+            {
+                let mut paths = patch_paths;
                 if paths.is_empty()
                     && let Some(p) = ["file_path", "path"]
                         .into_iter()

@@ -15,8 +15,9 @@ use super::account::{self, Account};
 use super::agent;
 use super::machine::{self, Target};
 use super::{
-    Cli, agy_git_env, check_cmdline, git, grand, help, open_ledger, open_ledger_with, probe,
-    read_text_file, ready_agy, ready_codex, remote_path, short_remote, status_word,
+    Cli, agy_git_env, check_cmdline, git, grand, help, open_ledger, open_ledger_with,
+    pr_assignee_env, probe, read_text_file, ready_agy, ready_codex, remote_path, short_remote,
+    status_word,
 };
 use crate::appdoc::{self, Ensured, NewSpace, Rename};
 use crate::args::{self, Parsed, Spec};
@@ -136,12 +137,14 @@ fn codex_effort<'a>(effort: &'a str, err: &mut dyn Write) -> &'a str {
 /// 子の端末で動かす argv を組み立てる。shell を通さないので、依頼の改行・引用符・backquote はそのまま届く。
 ///
 /// - `Cli::Claude`: Unix は `env -u HERDR_* -u CLAUDE_CONFIG_DIR … <claude> <args> --effort <e> --no-chrome|--chrome [--settings <JSON>] [--continue|--resume <ID>] [<依頼>]`、Windows は `pjp child env … -- <claude> …`
+/// - `Cli::Agy`・`Cli::Codex` は、子のマシンの PR の既定の Assignee があれば `GIT_CONFIG_*` の後ろに `PJP_PR_ASSIGNEE=<値>` も足す
 /// - `Cli::Agy`: Unix は `env -u HERDR_* GIT_CONFIG_COUNT=5 … <agy> --dangerously-skip-permissions --effort <e> [--continue|--resume <ID>] [-i <依頼>]`、Windows は `pjp child env -u HERDR_* GIT_CONFIG_COUNT=5 … GCM_INTERACTIVE=never -- <agy> …`
 /// - `Cli::Codex`: Unix は `env -u HERDR_* GIT_CONFIG_COUNT=5 … <codex> --dangerously-bypass-approvals-and-sandbox -c model_reasoning_effort="<e>" [resume --last|resume <ID>] [<依頼>]`、Windows は `pjp child env … -- <codex> …`
 #[allow(clippy::too_many_arguments)]
 fn child_argv(
     cli: Cli,
     windows: bool,
+    pr_assignee: &str,
     program: &str,
     effort: &str,
     chrome: bool,
@@ -188,8 +191,9 @@ fn child_argv(
             for name in &HERDR_ENV_NAMES {
                 argv.extend(["-u".to_owned(), (*name).to_owned()]);
             }
-            // agy の settings.json には env 欄が無いため、無署名・GitHub HTTPS の GIT_CONFIG_* を起動時に渡す
+            // agy の settings.json には env 欄が無いため、無署名・GitHub HTTPS の GIT_CONFIG_* と PR の既定の Assignee を起動時に渡す
             argv.extend(agy_git_env(windows));
+            argv.extend(pr_assignee_env(pr_assignee));
             if windows {
                 argv.push("--".to_owned());
             }
@@ -210,8 +214,9 @@ fn child_argv(
             for name in &HERDR_ENV_NAMES {
                 argv.extend(["-u".to_owned(), (*name).to_owned()]);
             }
-            // codex にも env 欄が無いため、無署名・GitHub HTTPS の GIT_CONFIG_* を起動時に渡す
+            // codex にも env 欄が無いため、無署名・GitHub HTTPS の GIT_CONFIG_* と PR の既定の Assignee を起動時に渡す
             argv.extend(agy_git_env(windows));
+            argv.extend(pr_assignee_env(pr_assignee));
             if windows {
                 argv.push("--".to_owned());
             }
@@ -628,6 +633,7 @@ pub fn new(
     let argv = child_argv(
         cli,
         pr.windows,
+        &pr.pr_assignee,
         &ready.program,
         effort,
         chrome,
@@ -1693,6 +1699,7 @@ pub fn restart(
     let argv = child_argv(
         cli,
         pr.windows,
+        &pr.pr_assignee,
         &ready.program,
         effort,
         chrome,

@@ -17,10 +17,10 @@
 #       ハブと子の土台の skill (groups.skills) は privateSkills が on のときは
 #       ~/.local/state/dotfiles/codex-base-skills.tsv 経由で bootstrap-codex-skills.sh が配置する。
 #   - ~/.codex/hooks/{codex-pretool-adapter,docs-guard,xref-guard,gist-guard,
-#       install-iac-guard,nix-managed-guard,op-reason-guard}.sh
+#       install-iac-guard,nix-managed-guard,op-reason-guard,public-vocab-guard}.sh
 #   - ~/.codex/skills/<superpowers の skill>/
 #       superpowers (obra/superpowers) の skill (pkgs/superpowers。版は pkgs/superpowers/release.json)。無効 skill に挙げたものは除く
-#   - ~/.codex/hooks/{codex-nudge-adapter,pr-assignee-nudge,video-offer-nudge,lang-nudge,run-through-nudge}.sh
+#   - ~/.codex/hooks/{codex-nudge-adapter,pr-assignee-nudge,video-offer-nudge,lang-nudge,run-through-nudge,ntn-auth-nudge}.sh
 #       (念押しの hook。Claude Code の nudge をアダプタで使い回す)
 #   - ~/.local/state/dotfiles/codex-skills.json (無効 skill 一覧。bootstrap-codex-skills.sh が読む)
 #   - PATH の codex-git (git の環境変数だけを codex へ渡して起動するラッパー)
@@ -151,6 +151,7 @@ let
     "install-iac-guard.sh"
     "nix-managed-guard.sh"
     "op-reason-guard.sh"
+    "public-vocab-guard.sh"
   ];
 
   # 念押しの hook (nudge)。Claude Code の hook をそのまま置き、アダプタ (codex-nudge-adapter.sh) が入力を直して流す
@@ -159,6 +160,7 @@ let
     "video-offer-nudge.sh"
     "lang-nudge.sh"
     "run-through-nudge.sh"
+    "ntn-auth-nudge.sh"
   ];
 
   # superpowers の skill (Claude Code は公式の plugin が入れる。agy・Codex には plugin を入れず、skill の置き場に張る)
@@ -196,7 +198,7 @@ lib.mkIf cfg.enable {
       };
     }
 
-    # 6 つの既存 guard スクリプトと念押しの hook を ~/.codex/hooks/ へ配置する
+    # 7 つの既存 guard スクリプトと念押しの hook を ~/.codex/hooks/ へ配置する
     (builtins.listToAttrs (
       map (
         name:

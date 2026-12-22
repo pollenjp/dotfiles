@@ -127,6 +127,29 @@ fn new_explicit_agy_unix_argv_ledger_and_ls() {
 }
 
 #[test]
+fn new_agy_passes_pr_assignee_of_child_machine() {
+    // 子のマシンの PR の既定の Assignee を、GIT_CONFIG_* の後ろ・agy の前に PJP_PR_ASSIGNEE で渡す (@me も)
+    let w = world(Sc {
+        child: vec![agy_child_term("working")],
+        pr_assignee: "@me".into(),
+        ..Sc::default()
+    });
+    let r = run(&w, &new_args(&w, &["--cli", "agy"]));
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    let call = run_call(&w);
+    let at = call
+        .iter()
+        .position(|a| a == "PJP_PR_ASSIGNEE=@me")
+        .unwrap();
+    let last_git = call
+        .iter()
+        .rposition(|a| a.starts_with("GIT_CONFIG_"))
+        .unwrap();
+    let agy = call.iter().position(|a| a == AGY).unwrap();
+    assert!(last_git < at && at < agy, "{call:?}");
+}
+
+#[test]
 fn new_defaults_to_agy_when_parent_is_antigravity() {
     // 1. status.app == "antigravity"
     let w = world(Sc {

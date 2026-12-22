@@ -9,7 +9,7 @@
 #       codex-git・agent-selector パッケージ・fish/bash の略語/alias x・codex-selector が一切入らない
 #     - dotfiles.codex.enable = true かつ claude/agy が false の単独構成で評価でき、
 #       ~/.codex/AGENTS.md (32,768 bytes 以下・YAML frontmatter なし・共通節あり・条件ブロック展開済み)・
-#       ~/.codex/hooks/{codex-pretool-adapter.sh,docs-guard.sh 等 6 本}・
+#       ~/.codex/hooks/{codex-pretool-adapter.sh,docs-guard.sh 等 7 本の guard と念押しの hook}・
 #       ~/.local/state/dotfiles/{codex-skills.json,claude-iac-guard.json}・codex-git・agent-selector・略語/alias x・codex-selector が入る
 #     - codex の package は 1 つだけで、pkgs/codex (公式の release の build 済みの binary。版は pkgs/codex/releases.json) の
 #       ものになり (nixpkgs の codex ではない)、minimum には入らない
@@ -20,6 +20,8 @@
 #         - devTracker = true -> dev-tracker 節あり、disabledSkills に pjp-t3-hub・pjp-cc-pages-tracker
 #     - 公開 skill (pjp-secrets) は SKILL.md 実体配置され、hc が入り privateSkills が off なら土台 skill (pjp-hc-hub) も
 #       @SKILL_DIR@ を展開して配置される (Linux だけ)。pjp-pack-hc (claude 専用)・無効 skill (pjp-t3-hub) は入らない
+#     - frontmatter に disable-model-invocation: true がある公開 skill (pjp-dotfiles-apply-all) にだけ agents/openai.yaml が張られ、
+#       中身 (build) は暗黙に呼ばない policy (policy.allow_implicit_invocation: false)
 #     - superpowers の skill (pkgs/superpowers/release.json の skills) が ~/.codex/skills/<名前> に、pkgs/superpowers の skills/<名前> として張られる
 #     - herdrCore.enable に応じて ~/.codex/skills/hc が張られる (旧 herdr の skill ~/.codex/skills/herdr はどの組でも張らない)
 #     - privateSkills.enable = true のときは土台 skill を配置せず codex-base-skills.tsv に書く (pjp-pack-hc は除外)
@@ -127,12 +129,14 @@ let
     ".codex/hooks/install-iac-guard.sh"
     ".codex/hooks/nix-managed-guard.sh"
     ".codex/hooks/op-reason-guard.sh"
+    ".codex/hooks/public-vocab-guard.sh"
     # 念押しの hook (nudge) とアダプタ
     ".codex/hooks/codex-nudge-adapter.sh"
     ".codex/hooks/pr-assignee-nudge.sh"
     ".codex/hooks/video-offer-nudge.sh"
     ".codex/hooks/lang-nudge.sh"
     ".codex/hooks/run-through-nudge.sh"
+    ".codex/hooks/ntn-auth-nudge.sh"
   ];
 
   cases = [
@@ -209,6 +213,12 @@ let
         && !(hasFile codexOnly ".codex/skills/README.md");
     }
     {
+      name = "disable-model-invocation: true の公開 skill (pjp-dotfiles-apply-all) にだけ agents/openai.yaml を張る";
+      ok =
+        hasFile codexOnly ".codex/skills/pjp-dotfiles-apply-all/agents/openai.yaml"
+        && !(hasFile codexOnly ".codex/skills/pjp-secrets/agents/openai.yaml");
+    }
+    {
       name = "superpowers の skill (release.json の skills) が ~/.codex/skills/<名前> に pkgs/superpowers の skills/<名前> として張られる";
       ok =
         let
@@ -279,6 +289,16 @@ let
       script = ''
         f=${agentsMd codexDevTracker}
         [ "$(wc -c <"$f")" -le 32768 ] && grep -qF pjp-dev-tracker "$f" && ! grep -qF pjp-cc-pages-tracker "$f"
+      '';
+    }
+  ]
+  ++ [
+    {
+      name = "pjp-dotfiles-apply-all の agents/openai.yaml は暗黙に呼ばない policy (allow_implicit_invocation: false)";
+      script = ''
+        grep -qxF '  allow_implicit_invocation: false' ${
+          (files codexOnly).".codex/skills/pjp-dotfiles-apply-all/agents/openai.yaml".source
+        }
       '';
     }
   ]
