@@ -15,6 +15,7 @@
 //!   止める文の印の付け方は tool ごとの書き方。REF_REVIEW_IGNORE_MARKS なら印を見ない。git が無ければ止めずに知らせる。壊れた入力は黙る。
 //!   argv の並びのコマンドも読む。skill が 2 つなら、どちらの印も要る。Windows では入力の cwd・CLAUDE_PROJECT_DIR・cd の先が Git Bash の
 //!   形 (`/c/…`) でも読む
+//! - agy の `Cwd`・Codex の `workdir` が指す repo を見る (hook の入力の cwd が別の repo でも。無い dir なら入力の cwd の repo)
 //! - 元との突き合わせ (hook): python3 があれば (Linux の CI は DOTFILES_WIN_PY_PARITY=1 で必須。Windows は飛ばす)、上の hook の入力を全部、元の
 //!   `pr_gate.py hook --agent claude` にも流し、止める・通すと止める文の 1 文目が同じ。exe の mark が付けた印を元が読み、元の mark が付けた
 //!   印を exe が読む
@@ -685,6 +686,37 @@ fn project_dir_decides_the_skill() {
         w.exe_hook(payload.to_string().as_bytes(), &[]).kind(),
         "deny"
     );
+}
+
+/// agy の run_command の Cwd・Codex のシェルの workdir が指す repo を見る
+#[test]
+fn agent_command_dir_decides_the_repo() {
+    let w = World::new("rrg-agent-dir");
+    let other = w.make_other_repo();
+    let run = |hook: &str, input: Value| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_dotfiles-win"));
+        c.args([hook, ref_review::NAME]);
+        let out = w.run(&mut c, input.to_string().as_bytes(), &[]);
+        assert_eq!(out.status.code(), Some(0), "{hook}: {}", text(&out));
+        String::from_utf8_lossy(&out.stdout).contains("\"deny\"")
+    };
+    let missing = w.root.join("no-such-dir");
+    for (cwd, dir, want) in [
+        (&other, w.repo.as_path(), true),
+        (&w.repo, other.as_path(), false),
+        (&w.repo, missing.as_path(), true),
+        (&other, missing.as_path(), false),
+        (&other, Path::new("../repo"), true),
+        (&w.repo, Path::new("../other"), false),
+    ] {
+        let (cwd, dir) = (cwd.to_string_lossy(), dir.to_string_lossy());
+        let agy = json!({ "cwd": cwd, "toolCall": { "name": "run_command",
+            "args": { "CommandLine": "gh pr create", "Cwd": dir } } });
+        assert_eq!(run("agy-hook", agy), want, "agy: {cwd} {dir}");
+        let codex = json!({ "cwd": cwd, "tool_name": "Bash",
+            "tool_input": { "command": "gh pr create", "workdir": dir } });
+        assert_eq!(run("codex-hook", codex), want, "codex: {cwd} {dir}");
+    }
 }
 
 #[test]

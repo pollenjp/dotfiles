@@ -8,7 +8,9 @@
 //!
 //! 止めるもの: 単純コマンドの名前が `op` (Windows の形で読む: `op.exe`・`OP`・`C:\…\op.exe` も同じ) のもの。包むコマンド (env・sudo・timeout・
 //! xargs・nohup・`bash -c`・eval・`pwsh -Command`・`cmd /c`・Invoke-Expression・Start-Process など) の後ろも読む。`wsl` の後ろは WSL の中の
-//! コマンドとして読み、Linux の op-reason-guard.sh と同じく `op.exe` だけを止める (WSL の `op` は op-reason の包み)。
+//! コマンドとして読み、Linux の op-reason-guard.sh と同じく `op.exe` だけを止める (WSL の `op` は op-reason の包み)。WSL から起こした
+//! Windows の program (cmd・powershell・pwsh と、名前が `.exe` で終わるもの) の中は Windows に戻るので、`op` も止める。
+//! `pwsh` は `.exe` が無くても Windows のものとみなすので、WSL に入れた Linux の pwsh の中の `op` も止める。
 //!
 //! 止めないもの (Linux の op-reason-guard.sh と同じ): 承認の要らない `whoami`・`signout`・`--version`・`-v`・`--help`・`-h`・`help` と引数なし。
 //! 引用符・heredoc の本文・コメントの中の `op` (commit の message・grep の引数)。script の中・関数・変数に入れた op は見えない。
@@ -128,6 +130,10 @@ fn simple(world: &World, depth: usize, mut w: Vec<String>, ps: bool, wsl: bool) 
     let mut guard = 0;
     while !w.is_empty() && guard < 16 {
         guard += 1;
+        // WSL から起こした Windows の program (名前が .exe で終わる) の先は Windows (もう一度 wsl へ入れば、下で true に戻る)
+        if w[0].to_lowercase().ends_with(".exe") {
+            in_wsl = false;
+        }
         let mut name = base_name(&w[0], true);
         if ps {
             name = ps_alias(&name).to_string();
@@ -285,7 +291,8 @@ fn simple(world: &World, depth: usize, mut w: Vec<String>, ps: bool, wsl: bool) 
                 break;
             }
             "pwsh" | "powershell" => {
-                return pwsh_command(&w[1..]).and_then(|s| rescan(&s, Lang::PowerShell, in_wsl));
+                // cmd と同じく Windows の PowerShell とみなす (WSL から起こしても、中の op は op.exe)
+                return pwsh_command(&w[1..]).and_then(|s| rescan(&s, Lang::PowerShell, false));
             }
             "cmd" => {
                 // cmd は Windows の cmd.exe (WSL から起こしても、中の op は op.exe)
@@ -375,7 +382,8 @@ mod tests {
     //!
     //! - Bash と PowerShell の tool で、`op`・`op.exe`・パスつきの op.exe・大文字の `OP` を直に打つと止め、文に op-reason の打ち方と止めたものを書く
     //! - 包むコマンド (env・sudo・timeout・`bash -c`・eval・`pwsh -Command`・`cmd /c`・Invoke-Expression・Start-Process・`&`) の後ろも止める
-    //! - `wsl` の後ろは op.exe だけを止め、WSL の op (op-reason の包み) は通す (`wsl … bash -c '…'` の中も同じ。WSL から起こした cmd.exe の中は Windows の op)
+    //! - `wsl` の後ろは op.exe だけを止め、WSL の op (op-reason の包み) は通す (`wsl … bash -c '…'` の中も同じ。WSL から起こした cmd・powershell・pwsh と、
+    //!   名前が `.exe` で終わる program の中は Windows の op)
     //! - PowerShell の hashtable のキーの op (`@{ op = 'add' }`) は通す
     //! - 承認の要らない whoami・signout・--version・-v・--help・-h・help と引数なしは通す
     //! - op-reason・引用符やコメントの中の op・op で始まる別の名前 (opam・openssl)・ほかの tool・壊れた入力は通す
@@ -436,6 +444,41 @@ mod tests {
                 "wsl -d u -- bash -c \"cd /tmp && op.exe read op://a/b/c\"",
             ),
             ("PowerShell", "wsl -- cmd.exe /c op item list"),
+            // WSL から起こした powershell・pwsh と、ほかの .exe の中の op も Windows の op.exe
+            (
+                "PowerShell",
+                "wsl -- powershell.exe -Command \"op item list\"",
+            ),
+            ("Bash", "wsl -- powershell.exe -Command \"op item list\""),
+            ("Bash", "wsl -d u -- PowerShell.EXE op vault list"),
+            ("Bash", "wsl -- pwsh.exe -NoProfile -c 'op vault list'"),
+            ("Bash", "wsl -- pwsh -c 'op vault list'"),
+            (
+                "Bash",
+                "wsl -- /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -Command 'op item list'",
+            ),
+            (
+                "Bash",
+                "wsl -- bash -lc 'powershell.exe -Command \"op item list\"'",
+            ),
+            (
+                "Bash",
+                "wsl -- timeout 30 powershell.exe -Command \"Start-Process op -ArgumentList 'item list'\"",
+            ),
+            ("Bash", "wsl -- bash.exe -c 'op item list'"),
+            (
+                "PowerShell",
+                "wsl.exe -e powershell.exe -c \"op item list\"",
+            ),
+            ("Bash", "WSL.EXE --exec pwsh.exe -c 'op item list'"),
+            // コマンドの前の `~` と、値を取る --shell-type
+            ("PowerShell", "wsl ~ -- op.exe item list"),
+            ("Bash", "wsl ~ -d u op.exe item list"),
+            ("Bash", "wsl --shell-type login -- op.exe item list"),
+            (
+                "PowerShell",
+                "wsl ~ -- powershell.exe -Command \"op item list\"",
+            ),
         ] {
             assert!(denied(tool, cmd), "{tool}: {cmd}");
         }
@@ -495,6 +538,27 @@ mod tests {
                 "wsl -d u -- bash -lc \"op --reason 'r' read op://a/b/c\"",
             ),
             ("Bash", "wsl -- sh -c 'op whoami; op --reason x item list'"),
+            ("Bash", "wsl -- op item list"),
+            ("PowerShell", "wsl -d u op item list"),
+            ("Bash", "wsl -- timeout 30 op item list"),
+            ("Bash", "wsl.exe -- op item list"),
+            (
+                "PowerShell",
+                r"C:\Windows\System32\wsl.exe -d u -- op item list",
+            ),
+            ("PowerShell", "wsl ~ -- op item list"),
+            ("Bash", "wsl --shell-type login op item list"),
+            // WSL から起こした PowerShell の中でも、承認の要らない op・op-reason と、もう一度 WSL へ入った先の op は通す
+            ("Bash", "wsl -- powershell.exe -Command \"op whoami\""),
+            (
+                "Bash",
+                "wsl -- powershell.exe -Command \"op-reason --reason x item list\"",
+            ),
+            (
+                "Bash",
+                "wsl -- powershell.exe -Command \"wsl -- op item list\"",
+            ),
+            ("Bash", "wsl -- git.exe commit -m 'op item list'"),
             ("Bash", "git log --oneline"),
         ] {
             assert!(!denied(tool, cmd), "{tool}: {cmd}");
