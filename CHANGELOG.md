@@ -13,6 +13,8 @@
 
 ## Unreleased
 
+- **public 語彙の検査の skill `pjp-public-vocab-check` を、Claude Code のほか Antigravity (agy)・Codex CLI にも配るようにしました。** `SKILL.md` の `metadata.pjp-targets: claude` を外し、agy・Codex に配る文を条件ブロック (`@agent`) で書き分けました。検査の CLI は、Windows では hook の口の写し `dotfiles-agy.exe`・`dotfiles-codex.exe` の `public-vocab check|mark`、Linux・WSL・macOS では `~/.claude/hooks/public-vocab-guard.sh` (Claude Code も入れたホストだけ。無ければ dotfiles の clone の `nix/files/claude/hooks/public-vocab-guard.sh`) で打ちます。2 段目の subagent は各 agent のものを使い、立てられなければ自分で読みます。hook `public-vocab-guard` は今までどおり Claude Code にだけ入れるので、agy・Codex の文には、hook が止めないことと、検査をしないと決まったときも 1 段目 (`check`) は流してから出すことを書きました。Claude Code に配る文は、`metadata` の 2 行が消えたほかは変わりません。反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+
 ## 1.16.0 — 2026-12-22
 
 - **共通の指示 (`nix/files/agents/INSTRUCTIONS.md`) の「public な repo へ出す」節を改定し、各 push 前の語彙・秘密チェック必須と、重い自動テストの CI 委任ルールを明文化しました。** 業務語・private 情報・秘密・チケット ID や URL の混入防止の語彙・秘密チェックは各 push の前に必ずローカルで実施する一方、それ以外の自動テスト (特に重い E2E やフルスイート) は対象 repo の CI 上で同じテストが走るならローカルでの完走を待たず push・PR 作成して CI に任せてよい方針にしました (不要な細かい push は避け、PR 作成時や CI・レビューの直し時にまとめて push します)。あわせて Claude Code の hook `public-vocab-guard` (`nix/files/claude/hooks/public-vocab-guard.sh` と Windows の Rust 写し `win/runner/src/hooks/guard/vocab.rs`・共通試験 `nix/tests/public-vocab-guard.test.sh`)、skill `pjp-hc-child` (`references/common.md`)・`pjp-public-vocab-check` (`SKILL.md`)、`nix/README.md` の記述を揃えました。反映は、Linux で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です (Claude Code の hook の新しい文言は起動し直した会話から効きます)。
