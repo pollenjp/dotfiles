@@ -1,6 +1,7 @@
 {
   "describe": true,
   "require": true,
+  "deny-op": false,
   "ssh-commands": ["pf"],
   "forward": [
     { "command": ["hc", "exec"], "env": ["--env", "{name}={value}"] }

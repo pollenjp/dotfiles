@@ -5738,7 +5738,7 @@ dotfiles が入れる版は自動では上がらない。cc-pages の repo で W
 **Per-User x64 MSI インストーラー** (`op-reason-windows.msi`・管理者権限・UAC 不要) で、Smart App Control (SAC) 向けの
 `op-reason-windows.zip` フォールバック (`-Method zip`) も維持する。どちらの中身も完全 1:1 の
 `op-reason.exe`・`launcher.ps1`・`powershell-entry\`・`SKILL.md`・README・ライセンスで、WSL の実行ファイルと同じ版にそろえる
-(呼び出しの取り決め (payload の版) が変わった版どうしでは断られる。0.1.0 から 0.12.0 まで同じ取り決め)。
+(呼び出しの取り決め (payload の版) が変わった版どうしでは断られる。0.1.0 から 0.13.0 まで同じ取り決め)。
 
 - 入れて揃えるのは Windows 側の runner の手順 `op-reason` ([runner の手順](#runner-の手順)。clone の `Install-OpReason.ps1` を呼ぶ)。on/off は
   ホストの値の `[tools] onePassword` (WSL の記録 `op-reason.json` は読まない)。runner を使わない Windows では、op-reason の README の「Windows で」の
@@ -5748,7 +5748,7 @@ dotfiles が入れる版は自動では上がらない。cc-pages の repo で W
   登録する。新しく開く Windows 端末から `op-reason` をそのまま呼べる (WSL の `PATH` にも反映する場合は `wsl --shutdown`。ただし WSL の `op` は
   `home/modules/op-reason.nix` が設定する `OPREASON_EXE` (`/mnt/c/Users/<windowsUserName>/AppData/Local/Programs/op-reason/op-reason.exe`) で直接見つけ、
   `launcher.ps1` はその隣から探すため、再起動前でも動作する)
-- 版は `Install-OpReason.ps1` の `-Version` の既定値 (今は `0.12.0`) の 1 か所で、その版の MSI の SHA-256 (`Msi`)・zip の SHA-256 (`Zip`)・
+- 版は `Install-OpReason.ps1` の `-Version` の既定値 (今は `0.13.0`) の 1 か所で、その版の MSI の SHA-256 (`Msi`)・zip の SHA-256 (`Zip`)・
   中身の値 (`Tree`) を同じファイルの表 (`Get-OpReasonReleases`) で固定する。`Msi` と `Zip` はそれぞれ Release に置いた `.sha256`
   の中身と同じ。WSL の実行ファイルの版 (`nix/pkgs/op-reason/default.nix` の `version`) と同じにする (テストが突き合わせる)
 - 自作のアプリの Release なので、type-clipboard と同じく依存の公開からの猶予 (7 日) は置かない。中身は SHA-256 で固定する
@@ -6006,7 +6006,7 @@ Codex は説明の欄が無いので付けない)、ssh が見えるコマンド
 | `claude-hook` | `%USERPROFILE%\.claude\settings.json` の `PreToolUse` の matcher `Bash\|PowerShell` に exec form の `{"type": "command", "command": "<%LOCALAPPDATA%\Programs\op-reason\op-reason.exe>", "args": ["--hook", "claude"], "timeout": 10, "onFailure": "continue"}`。op-reason.exe が起きない (Smart App Control に止められた・まだ入っていない) ときも tool を止めない (Claude Code 2.1.295 から) |
 | `codex-hooks` | `%USERPROFILE%\.codex\hooks.json` の `PreToolUse` の matcher `Bash` に `& '<op-reason.exe>' '--hook' 'codex'` (guard と同じく winquote で組み、終了コードを返す行を足す。timeout 10)。Codex は hook ごとに中身の hash で信頼を覚えるので、足したとき (と中身を変えたとき) は Codex の `/hooks` で信頼し直す (締めの行が知らせる) |
 | `agy-hooks` | `%USERPROFILE%\.gemini\config\hooks.json` のキー `dotfiles-op-reason` に、matcher `run_command` の `<op-reason.exe> --hook agy` (timeout 10)。agy は `cmd /c` で流し二重引用符を含められないので (guard と同じ)、引用符を付けずに書く。パスに空白などがあれば 8.3 の短いパスにし、それも取れなければ置かずに締めの行に知らせる (op-reason の README の引用符で囲んだ形は使わない) |
-| `files` | `%LOCALAPPDATA%\op-reason\hook.json` (`nix/files/op-reason/hook.json`。Linux の `~/.config/op-reason/hook.json` と同じファイル。どのホストにも配るが、hook を登録しないホストでは読まれない)。forward は `hc exec` だけ (hc 0.1.22 の `hc run` は `--env` を受けず、足すと `hc run` が落ちる)。`ssh-commands` は `pf` |
+| `files` | `%LOCALAPPDATA%\op-reason\hook.json` (`nix/files/op-reason/hook.json`。Linux の `~/.config/op-reason/hook.json` と同じファイル。どのホストにも配るが、hook を登録しないホストでは読まれない)。forward は `hc exec` だけ (hc 0.1.22 の `hc run` は `--env` を受けず、足すと `hc run` が落ちる)。`ssh-commands` は `pf`。`deny-op` は false (0.13.0 から op-reason の hook も `op`・`op.exe` の直打ちを止めるが、この hook は中継を使うホストにしか登録しない。直打ちは、どのホストでも dotfiles の hook `op-guard` が止めるので、二重に止めない。0.12.0 までの op-reason は知らない欄として注意を出し、ほかの欄はそのまま読む) |
 
 - hook の command は Install-OpReason.ps1 の既定の置き場所の `op-reason.exe` (版を上げても変わらないので、登録は書き換わらず Codex の信頼も外れない)。
   置き場所に無ければ、登録して締めの行に知らせる (手順 `op-reason` が入れる)
