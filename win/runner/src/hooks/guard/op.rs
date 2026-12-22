@@ -10,6 +10,7 @@
 //! xargs・nohup・`bash -c`・eval・`pwsh -Command`・`cmd /c`・Invoke-Expression・Start-Process など) の後ろも読む。`wsl` の後ろは WSL の中の
 //! コマンドとして読み、Linux の op-reason-guard.sh と同じく `op.exe` だけを止める (WSL の `op` は op-reason の包み)。WSL から起こした
 //! Windows の program (cmd・powershell・pwsh と、名前が `.exe` で終わるもの) の中は Windows に戻るので、`op` も止める。
+//! `pwsh` は `.exe` が無くても Windows のものとみなすので、WSL に入れた Linux の pwsh の中の `op` も止める。
 //!
 //! 止めないもの (Linux の op-reason-guard.sh と同じ): 承認の要らない `whoami`・`signout`・`--version`・`-v`・`--help`・`-h`・`help` と引数なし。
 //! 引用符・heredoc の本文・コメントの中の `op` (commit の message・grep の引数)。script の中・関数・変数に入れた op は見えない。
@@ -465,6 +466,19 @@ mod tests {
                 "wsl -- timeout 30 powershell.exe -Command \"Start-Process op -ArgumentList 'item list'\"",
             ),
             ("Bash", "wsl -- bash.exe -c 'op item list'"),
+            (
+                "PowerShell",
+                "wsl.exe -e powershell.exe -c \"op item list\"",
+            ),
+            ("Bash", "WSL.EXE --exec pwsh.exe -c 'op item list'"),
+            // コマンドの前の `~` と、値を取る --shell-type
+            ("PowerShell", "wsl ~ -- op.exe item list"),
+            ("Bash", "wsl ~ -d u op.exe item list"),
+            ("Bash", "wsl --shell-type login -- op.exe item list"),
+            (
+                "PowerShell",
+                "wsl ~ -- powershell.exe -Command \"op item list\"",
+            ),
         ] {
             assert!(denied(tool, cmd), "{tool}: {cmd}");
         }
@@ -527,6 +541,13 @@ mod tests {
             ("Bash", "wsl -- op item list"),
             ("PowerShell", "wsl -d u op item list"),
             ("Bash", "wsl -- timeout 30 op item list"),
+            ("Bash", "wsl.exe -- op item list"),
+            (
+                "PowerShell",
+                r"C:\Windows\System32\wsl.exe -d u -- op item list",
+            ),
+            ("PowerShell", "wsl ~ -- op item list"),
+            ("Bash", "wsl --shell-type login op item list"),
             // WSL から起こした PowerShell の中でも、承認の要らない op・op-reason と、もう一度 WSL へ入った先の op は通す
             ("Bash", "wsl -- powershell.exe -Command \"op whoami\""),
             (

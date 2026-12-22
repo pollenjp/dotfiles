@@ -588,14 +588,17 @@ pub fn cmd_command(args: &[String]) -> Option<String> {
     Some(args[i + 1..].join(" "))
 }
 
-/// `wsl` の引数のうち、WSL の中で流すコマンドの語 (`-d`・`-u`・`--cd` などのオプションを外す)。コマンドが無ければ空
+/// `wsl` の引数のうち、WSL の中で流すコマンドの語 (`-d`・`-u`・`--cd` などのオプションと、WSL のホームで起こす `~` を外す)。コマンドが
+/// 無ければ空。値を取るオプションは `wsl --help` の、コマンドと一緒に書けるもの
 pub fn wsl_command(args: &[String]) -> Vec<String> {
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
         match a {
             "--" | "-e" | "--exec" => return args[i + 1..].to_vec(),
-            "-d" | "--distribution" | "-u" | "--user" | "--cd" | "--distribution-id" => i += 2,
+            "-d" | "--distribution" | "-u" | "--user" | "--cd" | "--distribution-id"
+            | "--shell-type" => i += 2,
+            "~" => i += 1,
             _ if a.starts_with('-') => i += 1,
             _ => return args[i..].to_vec(),
         }
@@ -751,5 +754,16 @@ mod tests {
             s(&["git", "push"])
         );
         assert_eq!(wsl_command(&s(&["git", "push"])), s(&["git", "push"]));
+        for args in [
+            &["~", "git", "push"][..],
+            &["~", "-d", "example-wsl", "--", "git", "push"][..],
+            &["--shell-type", "login", "--", "git", "push"][..],
+            &["--shell-type", "none", "git", "push"][..],
+            &["--cd", "~", "--system", "-u", "root", "git", "push"][..],
+        ] {
+            assert_eq!(wsl_command(&s(args)), s(&["git", "push"]), "{args:?}");
+        }
+        // コマンドの後ろの `~` は、コマンドの引数のまま
+        assert_eq!(wsl_command(&s(&["--", "ls", "~"])), s(&["ls", "~"]));
     }
 }

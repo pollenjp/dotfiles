@@ -79,12 +79,19 @@ fn quiet(f: impl FnOnce() -> Option<String>) -> Option<String> {
 }
 
 /// agy の `Cwd`・Codex の `workdir` (コマンドが走る dir。相対なら入力の `cwd` から) を guard の cwd にする。在る dir でなければ `cwd` のまま
-/// (無い dir を渡すと、guard は自分の今の dir の repo を見て判定が緩む)。Windows では `..` と `/` をほどいた形にする
+/// (無い dir を渡すと、guard は自分の今の dir の repo を見て判定が緩む)。Windows では、どちらも Git Bash の形 (`/c/…`) でも読み、`..` と `/` をほどいた形にする
 pub fn shell_cwd(cwd: &str, dir: &str) -> String {
     if dir.is_empty() {
         return cwd.to_string();
     }
-    let dir = Path::new(cwd).join(dir);
+    let native = |p: &str| {
+        if cfg!(windows) {
+            ref_review::scan::norm_windows(p)
+        } else {
+            p.to_string()
+        }
+    };
+    let dir = Path::new(&native(cwd)).join(native(dir));
     if !dir.is_absolute() || !dir.is_dir() {
         return cwd.to_string();
     }
@@ -320,10 +327,43 @@ mod tests {
     //! - `field` は jq の `-r '<path> // empty'` を `$(…)` で受けたのと同じ (null・false・無い・途中が object でない → 空。末尾の改行を落とす)
     //! - 答えの形 (hookSpecificOutput の中に hookEventName と、渡した項目)
     //! - 壊れた入力・知らない名前は黙る
+    //! - `shell_cwd` は Windows で、Git Bash の形 (`/c/…`)・ドライブの無い `\dir`・末尾の `\` も、cwd と dir のどちらでも読む
 
     use super::*;
     use crate::testutil::FakeSys;
     use serde_json::json;
+
+    #[cfg(windows)]
+    #[test]
+    fn shell_cwd_reads_windows_forms() {
+        let t = crate::testutil::TempDir::new("shell-cwd");
+        std::fs::create_dir_all(t.path().join("base").join("sub")).unwrap();
+        std::fs::create_dir_all(t.path().join("other")).unwrap();
+        let root = t.path().to_string_lossy().into_owned();
+        let (base, other) = (format!(r"{root}\base"), format!(r"{root}\other"));
+        // `C:\x` を Git Bash の `/c/x` に
+        let bash = |p: &str| format!("/{}{}", p[..1].to_lowercase(), p[2..].replace('\\', "/"));
+        let real = |p: &str| std::fs::canonicalize(p).unwrap();
+        for (cwd, dir, want) in [
+            (base.clone(), bash(&other), &other),
+            (bash(&base), "../other".to_string(), &other),
+            (bash(&base), bash(&other), &other),
+            (String::new(), bash(&other), &other),
+            (base.clone(), other[2..].to_string(), &other),
+            (bash(&base), other[2..].to_string(), &other),
+            (base.clone(), format!(r"{other}\"), &other),
+            (format!(r"{base}\"), r"..\other\".to_string(), &other),
+            (base.clone(), other.replace('\\', "/"), &other),
+        ] {
+            let got = shell_cwd(&cwd, &dir);
+            assert!(got.as_bytes()[1] == b':', "{cwd} {dir} -> {got}");
+            assert_eq!(real(&got), real(want), "{cwd} {dir} -> {got}");
+        }
+        // 無い dir なら、入力の cwd をそのまま返す
+        for cwd in [bash(&base), format!(r"{base}\")] {
+            assert_eq!(shell_cwd(&cwd, "/c/no-such-dir/x"), cwd);
+        }
+    }
 
     #[test]
     fn field_reads_like_jq() {
