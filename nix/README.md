@@ -3873,7 +3873,8 @@ issue の文・release・`gh api` の書き込みを出そうとしたら、打�
   無いマシンでは 1 段目を飛ばし、止めるときの文で知らせる
 - 印: `${XDG_STATE_HOME:-~/.local/state}/pjp-public-vocab/marks`（repo の外なので push されない）。commit は SHA、文は末尾の
   改行・空白と CRLF を除いた中身の SHA-256、ファイルはバイトのままの SHA-256 で持つ。rebase で SHA が変わった commit は確かめ直し
-  になるので、public な repo への push は、commit を積み終えて PR を出すときにまとめて 1 回にする（共通の指示の「public な repo へ
+  になるので、不要な細かい push は避け、commit は手元に積んで PR を出すとき（と CI やレビューの直しを出すとき）にまとめて push する
+  （重い自動テストは CI に同じテストがあれば任せてよいが、語彙・秘密の確かめは各 push の前に毎回行う。共通の指示の「public な repo へ
   出す」）
 - 同じ script が skill の呼ぶ CLI も兼ねる（`bash ~/.claude/hooks/public-vocab-guard.sh check|mark [--dir <repo>] [--text <文>]…
   [--text-file <f>]… [--file <f>]… [<rev>…]`。rev を渡さなければ、今の branch の push 先の remote の追跡 ref から辿れない commit）。

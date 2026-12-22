@@ -129,7 +129,7 @@ private な repo で積んだ commit を、merge のあとに public な repo �
 ## 気をつけること
 
 - 印は「確かめた」の印。2 段目を流していないのに `mark` を打たない (しないと決まったときは `PJP_PUBLIC_VOCAB=skip`)
-- rebase・amend で SHA が変わった commit は、印が無いので確かめ直しになる。push は commit を積み終えてからまとめて 1 回にする
+- rebase・amend で SHA が変わった commit は、印が無いので確かめ直しになる。不要な細かい push は避け、commit は手元に積んで PR を出すとき (と CI やレビューの直しを出すとき) にまとめて push する (重い自動テストは CI に同じテストがあれば任せてよいが、語彙・秘密の確かめは各 push の前に毎回行う)
 - push・gh・glab は、commit を作る・branch や HEAD を動かす・本文や asset のファイルを書き換えるコマンドと同じコマンドに並べない。
   hook の時点では押す commit や本文がまだ決まっていないので止め、`PJP_PUBLIC_VOCAB=skip` でも通さない。先に打ってから分けて打つ
 - 一覧が無いマシンでは 1 段目は飛ぶ (`check` の頭が `一覧: なし`)。一覧は dotfiles-private の `public-vocab/deny.txt` (1 行 1 語。

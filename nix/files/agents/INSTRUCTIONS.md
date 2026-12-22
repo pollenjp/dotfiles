@@ -47,11 +47,15 @@ public な repo (GitHub・GitLab) に一度出した語と画像は、force push
 
 - 依頼文・fixture・試験の図・PR の本文と画像・commit の message・branch の名前に、ユーザーの業務の素材 (スクショのラベル・
   顧客や案件や社内の名前) を書き写さない。形だけ借り、語は一般的な架空の語にする
-- commit は手元に積み、public な repo への push は PR を出すとき (と merge を頼む前の直し) にまとめて 1 回にする
+- **各 push の前に必ずローカルで実施する**: 業務語・private 情報・秘密・チケット ID や URL が混入していないかの語彙・秘密チェック
+- **CI に任せてよいもの**: それ以外の自動テスト (特に重い E2E やフルスイート) は、対象 repo の CI 上で同じテストが走るなら、
+  ローカルでの完走を待たず push・PR 作成して CI に任せてよい
+- 不要な細かい push は避け、commit は手元に積んで PR を出すとき (と CI やレビューの直しを出すとき) にまとめて push する
 <!-- @agent: claude -->
 - hook (`~/.claude/hooks/public-vocab-guard.sh`) は、確かめの印の無いものを public な repo へ出す push・PR などを止める。止められたら、
   返る文のとおり、今回の確かめをするかをユーザーに聞く (上の節の止まる所に当たる。確かめは時間と費用がかかる)。確かめは
-  `pjp-public-vocab-check` skill。CI に試験を任せて何度も push したい repo でも、印の無い push のたびに聞くことになる。
+  `pjp-public-vocab-check` skill。CI に試験を任せて PR 後に追加 push するときも、印の無い push のたびに確認が入る (禁止語の一覧との
+  突き合わせは毎回走る)。
   push・gh・glab は、commit を作る・branch を動かす・本文のファイルを書くコマンドと同じコマンドに並べず、分けて打つ (並べると、
   hook の時点では中身が決まらないので止まり、確かめを飛ばす口でも通らない)
 <!-- @end -->
