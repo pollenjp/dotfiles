@@ -1,4 +1,4 @@
-//! winget で入れるもの (openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・mise・agy・thorium・orca と、bootstrap の
+//! winget で入れるもの (openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・mise・agy・thorium・orca・glab と、bootstrap の
 //! git・gh・pwsh・vs-buildtools・rustup) の、固定した版より新しい版。WSL の `nix/scripts/check-winget-version.sh --json` の読み方を写した: ps1 から
 //! 固定した版とパッケージ ID を、隣の見送りの一覧から見送った版を読み (`read_local`)、winget-pkgs の manifest のディレクトリの中の版のうち固定した版
 //! より新しいものを、古い順に出す (`newer`)。ディレクトリの一覧と出た日は、呼ぶ側が GitHub の GraphQL でまとめて引いて渡す (`github.rs`)。
@@ -282,6 +282,20 @@ pub const SPECS: &[WingetSpec] = &[
         version_parts: PARTS_3,
         pinned_parts: None,
         version_example: "1.4.286",
+        nested_dirs: &[],
+        series: None,
+        dates: Dates::Winget,
+    },
+    WingetSpec {
+        name: "glab",
+        title: "Windows の GitLab CLI (glab)",
+        ps1: "win/glab/Install-Glab.ps1",
+        skipped: "win/glab/skipped-versions.txt",
+        version_param: "Version",
+        id_var: "packageId",
+        version_parts: PARTS_3,
+        pinned_parts: None,
+        version_example: "1.140.0",
         nested_dirs: &[],
         series: None,
         dates: Dates::Winget,

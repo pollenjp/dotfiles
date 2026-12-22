@@ -41,6 +41,7 @@
 #   dotfiles.ccPages.port                        cc-pages のビューアが待ち受ける port (null なら cc-pages の既定の 7777)
 #   dotfiles.ntn.enable                          ntn (Notion CLI) を入れるか (既定は all だけ on)
 #   dotfiles.ntn.keyring                         ntn (Notion CLI) の config.json の keyring (null なら触らない。false で token を auth.json に置く)
+#   dotfiles.glab.enable                         GitLab CLI (glab。nixpkgs の package) を入れるか (既定は almost・all で on、minimum で off)
 #   dotfiles.codex.enable                        Codex CLI (OpenAI のコーディング エージェントの CLI。GitHub の release の package) を入れるか (既定は all だけ on)
 #   dotfiles.agy.enable                          Antigravity (agy) 一式 (設定・skill・rule・hook・status line・mise の agy・agy-git・abbr/alias a) を入れるか (既定は all だけ on)
 #   dotfiles.herdr.enable                        やめた (旧 herdr の TUI。書いても何もせず、消すよう警告する)
@@ -1007,6 +1008,24 @@ in
 
       使うマシンのホストの modules (dotfiles-private に登録したファイルか、ローカル flake の tmp。mkHome の
       引数ではない) に書く。書き方は nix/README.md の「ntn (Notion CLI) の token をファイルに置く (keyring)」。
+    '';
+  };
+
+  options.dotfiles.glab.enable = lib.mkOption {
+    type = lib.types.bool;
+    default = builtins.elem config.dotfiles.group [
+      "almost"
+      "all"
+    ];
+    defaultText = lib.literalExpression ''builtins.elem config.dotfiles.group [ "almost" "all" ]'';
+    example = true;
+    description = ''
+      GitLab CLI (`glab`。nixpkgs の `pkgs.glab`) を入れるか。既定はグループで決まる (almost・all で on、minimum で off)。
+      minimum のホストで入れるなら、そのホストの modules (dotfiles-private の `nix/hosts/<ホスト>.nix` か、ローカル flake の tmp) で true を書く。
+
+      true のとき `home.packages` に `pkgs.glab` を入れる (`programs.glab` は使わず、認証設定 `~/.config/glab-cli/config.yml` は
+      `glab auth login` に任せる。`programs.gh` を使わないのと同じわけ)。版は `nix/flake.lock` の nixpkgs の pin で決まる。
+      Windows の GitLab CLI は Windows の runner のホストの値の `[tools] windowsGlab`。
     '';
   };
 

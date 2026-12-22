@@ -355,6 +355,7 @@ manifest_dir_of() {
     agy) echo manifests/g/Google/AntigravityCLI ;;
     thorium) echo manifests/e/EDRLab/Thorium ;;
     orca) echo manifests/s/StablyAI/Orca ;;
+    glab) echo manifests/g/GLab/GLab ;;
     git) echo manifests/g/Git/Git ;;
     gh) echo manifests/g/GitHub/cli ;;
     vs-buildtools) echo manifests/m/Microsoft/VisualStudio/2022/BuildTools ;;
@@ -376,6 +377,7 @@ ps1_of() {
     agy) echo Install-Agy.ps1 ;;
     thorium) echo Install-Thorium.ps1 ;;
     orca) echo Install-Orca.ps1 ;;
+    glab) echo Install-Glab.ps1 ;;
     git | gh | pwsh | vs-buildtools | rustup) echo Install-Bootstrap.ps1 ;;
   esac
 }
@@ -739,6 +741,7 @@ new_case() {
     agy) write_portable_ps1 "${d}/Install-Agy.ps1" "$2" "${id:-Google.AntigravityCLI}" Agy ;;
     thorium) write_portable_ps1 "${d}/Install-Thorium.ps1" "$2" "${id:-EDRLab.Thorium}" Thorium ;;
     orca) write_portable_ps1 "${d}/Install-Orca.ps1" "$2" "${id:-StablyAI.Orca}" Orca ;;
+    glab) write_portable_ps1 "${d}/Install-Glab.ps1" "$2" "${id:-GLab.GLab}" Glab ;;
     git) write_bootstrap_ps1 "${d}/Install-Bootstrap.ps1" "$2" "${id:-Git.Git}" ;;
     gh) write_bootstrap_ps1 "${d}/Install-Bootstrap.ps1" "$2" "${id:-GitHub.cli}" ;;
     vs-buildtools) write_bootstrap_ps1 "${d}/Install-Bootstrap.ps1" "$2" "${id:-Microsoft.VisualStudio.2022.BuildTools}" ;;
@@ -1424,7 +1427,8 @@ for spec in \
   'mise|2026.12.0|2026.12.4|j/jdx/mise|jdx.mise|2026.11.14 2026.11.15|mise の新しい版が出たとき|Windows の mise' \
   'agy|1.5.14|1.5.20|g/Google/AntigravityCLI|Google.AntigravityCLI|1.5.12 1.5.13|Antigravity (agy) の新しい版が出たとき|Windows の Antigravity (agy)' \
   'thorium|3.5.1|3.6.0|e/EDRLab/Thorium|EDRLab.Thorium|3.3.0 3.4.0|Thorium Reader の新しい版が出たとき|Windows の Thorium Reader' \
-  'orca|1.4.286|1.4.287|s/StablyAI/Orca|StablyAI.Orca|1.4.284 1.4.285|Orca の新しい版が出たとき|Windows の Orca'; do
+  'orca|1.4.286|1.4.287|s/StablyAI/Orca|StablyAI.Orca|1.4.284 1.4.285|Orca の新しい版が出たとき|Windows の Orca' \
+  'glab|1.140.0|1.141.0|g/GLab/GLab|GLab.GLab|1.138.0 1.139.0|GitLab CLI (glab) の新しい版が出たとき|Windows の GitLab CLI (glab)'; do
   IFS='|' read -r pkg p_pin p_next p_dir p_id p_old p_section p_title <<<"${spec}"
   read -r -a p_olds <<<"${p_old}"
   p_winget_now=$(contents_json "${p_olds[@]}" "${p_pin}")
@@ -1999,6 +2003,7 @@ for spec in \
   'agy|win/agy|1.5.14|1.5.20' \
   'thorium|win/thorium|3.5.1|3.6.0' \
   'orca|win/orca|1.4.286|1.4.287' \
+  'glab|win/glab|1.140.0|1.141.0' \
   'git|win/bootstrap|2.56.0.4|2.56.1' \
   'gh|win/bootstrap|2.103.3|2.104.0' \
   'pwsh|win/bootstrap|7.6.10.0|7.6.11.0' \

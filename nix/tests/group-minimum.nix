@@ -128,9 +128,10 @@ let
       ok =
         !(hasFile minimumPort ".config/cc-pages/config.toml") && !(hasUnit minimumPort "cc-pages.service");
     }
-    (noneOf "minimum の外の package (ntn・codex・herdr-core・claude-account・agent-selector)" (
+    (noneOf "minimum の外の package (ntn・glab・codex・herdr-core・claude-account・agent-selector)" (
       builtins.filter (hasPackage minimum) [
         "ntn"
+        "glab"
         "codex"
         "herdr-core"
         "claude-account"

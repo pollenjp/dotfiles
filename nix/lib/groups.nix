@@ -150,6 +150,8 @@ let
     windowsLinkPicker = "Win の link-picker";
     ntn = "ntn";
     windowsNtn = "Win の ntn";
+    glab = "glab (GitLab CLI)";
+    windowsGlab = "Win の glab";
     codex = "Codex CLI";
     windowsCodex = "Win の Codex CLI";
     agy = "Antigravity (agy)";
@@ -201,6 +203,7 @@ let
     "onePassword"
     "opReasonSshRelay"
     "windowsNtn"
+    "windowsGlab"
     "windowsCodex"
     "windowsAgy"
     "windowsOpenssh"
@@ -266,6 +269,8 @@ let
     # Windows の runner の手順 claude-desktop だけが読む switch
     (winTool "windowsClaudeDesktop" "Windows の Claude Desktop (MSIX)" { })
     (winTool "windowsNtn" "Windows の ntn" { })
+    # Windows の GitLab CLI (glab。winget の GLab.GLab。user スコープの Inno Setup)。Windows の runner の手順 glab が入れて揃える
+    (winTool "windowsGlab" "Windows の GitLab CLI (glab)" { })
     (winTool "windowsCodex" "Windows の Codex CLI" { })
     (winTool "windowsAgy" "Windows の Antigravity (agy)" { })
     # Windows の OpenSSH を dotfiles が固定した版 (winget の Microsoft.OpenSSH.Preview) に入れ替える。Windows には OpenSSH (System32) が
@@ -585,6 +590,9 @@ let
       env = [ "wsl" ];
     })
     (tool "ntn" "ntn (Notion の CLI)" [ "ntn" "enable" ] { })
+    # GitLab の公式 CLI (glab)。Linux・macOS は nixpkgs の pkgs.glab を home.packages に入れ (認証設定は glab auth login に任せる)、
+    # Windows は Windows の runner の手順 glab (win/glab/Install-Glab.ps1) が winget (GLab.GLab) の固定版を入れる
+    (tool "glab" "glab (GitLab の CLI)" [ "glab" "enable" ] { })
     # OpenAI のコーディング エージェントの CLI。Linux・macOS は nix/pkgs/codex、Windows は Windows の runner の手順 codex
     # (win/codex/Install-Codex.ps1) が、同じ GitHub の release の package を同じ版 (nix/pkgs/codex/releases.json) で入れる
     (tool "codex" "Codex CLI (OpenAI)" [ "codex" "enable" ] { })

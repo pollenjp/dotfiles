@@ -761,6 +761,10 @@ function Install-Thorium { & "$HOME\.config\powershell\Install-Thorium.ps1" @arg
 # -Check なら確かめるだけ。per-user の installer なので UAC の確認は出ない。上げるときは Orca を閉じてから打つ。
 function Install-Orca { & "$HOME\.config\powershell\Install-Orca.ps1" @args }
 
+# Windows の GitLab CLI (glab。winget の GLab.GLab) を固定した版に揃える。中身は同じ場所へ配る Install-Glab.ps1
+# (win/README.md の「GitLab CLI (glab)」)。-Check なら確かめるだけ。user スコープなので UAC の確認は出ない。
+function Install-Glab { & "$HOME\.config\powershell\Install-Glab.ps1" @args }
+
 # Windows の Google Chrome (winget の Google.Chrome) が入っていなければ入れる。中身は同じ場所へ配る Install-Chrome.ps1 (win/README.md の
 # 「Google Chrome」)。-Check なら確かめるだけ。版は固定しない (Chrome が自分で上げる)。入れるときは Windows に UAC の確認が 1 回出る。
 function Install-Chrome { & "$HOME\.config\powershell\Install-Chrome.ps1" @args }
