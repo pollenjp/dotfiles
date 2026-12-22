@@ -54,6 +54,8 @@ on:
       - "win/thorium/skipped-versions.txt"
       - "win/orca/Install-Orca.ps1"
       - "win/orca/skipped-versions.txt"
+      - "win/glab/Install-Glab.ps1"
+      - "win/glab/skipped-versions.txt"
       - "win/bootstrap/Install-Bootstrap.ps1"
       - "win/bootstrap/skipped-versions/**"
       - "nix/scripts/check-winget-version.sh"
@@ -132,6 +134,11 @@ jobs:
             title: Windows の Orca
             section: Orca の新しい版が出たとき
             anchor: orca-の新しい版が出たとき
+          # GitLab CLI (glab。Windows の runner の手順 glab が入れて揃える。ホストの値の [tools] windowsGlab が on のマシンだけ)
+          - package: glab
+            title: Windows の GitLab CLI (glab)
+            section: GitLab CLI (glab) の新しい版が出たとき
+            anchor: gitlab-cli-glab-の新しい版が出たとき
           # bootstrap (win/bootstrap/Install-Bootstrap.ps1) が入れる 5 つ。手順の節は 1 つにまとめてある
           - package: git
             title: Windows の Git for Windows

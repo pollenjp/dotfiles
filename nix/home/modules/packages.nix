@@ -94,5 +94,10 @@
     # codex ではなく、公式の GitHub の release の package を Windows と同じ版で入れる (実体は nix/pkgs/codex/。版と sha256 は Windows と
     # 共通の releases.json)。末尾に足すのは、入れないホストの home.packages の並び (home-path の derivation) を変えないため。Windows の
     # Codex CLI は Windows の runner の手順 codex (win/codex/Install-Codex.ps1)
-    ++ lib.optional config.dotfiles.codex.enable (callPackage ../../pkgs/codex { });
+    ++ lib.optional config.dotfiles.codex.enable (callPackage ../../pkgs/codex { })
+    # GitLab の公式 CLI (glab) は dotfiles.glab.enable のホストに入れる (既定はグループ almost・all で on、minimum で off)。
+    # programs.glab は使わず nixpkgs の pkgs.glab のみを入れる (~/.config/glab-cli/config.yml は glab auth login が書き換えるため、
+    # programs.gh を使わないのと同じわけ)。末尾に足すのは、入れないホストの home.packages の並び (home-path の derivation) を変えないため。
+    # Windows の GitLab CLI は Windows の runner の手順 glab (win/glab/Install-Glab.ps1)
+    ++ lib.optional config.dotfiles.glab.enable pkgs.glab;
 }

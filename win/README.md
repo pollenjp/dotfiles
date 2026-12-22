@@ -80,6 +80,7 @@ PowerShell の `Install-*`。
 | `tailscale/Set-TailscaleUnattended.ps1` | `%USERPROFILE%\.config\powershell\Set-TailscaleUnattended.ps1` | Tailscale を無人運転 (Run unattended) にするシステムポリシー (`HKLM\SOFTWARE\Policies\Tailscale` の `UnattendedMode` = `always`) を書く・dotfiles が書いた値を外す (UAC の確認が 1 回出る)。PowerShell の `Set-TailscaleUnattended` から呼ぶ。書くのは runner の `tailscale-unattended` で、ホストの値の `[tailscale] unattended = true` のマシンだけ (既定は false で、グループ all でも書かない。[後述](#tailscale-の無人運転)) |
 | `t3-code/Install-T3Code.ps1` | `%USERPROFILE%\.config\powershell\Install-T3Code.ps1` | T3 Code を winget の `T3Tools.T3Code` (user スコープ) で、固定した版で入れる (入っていないときだけ。入れた後は T3 Code の自動更新に任せる)。PowerShell の `Install-T3Code` から呼ぶ。入れるのは runner の `t3-code` で、ホストの値の `[tools] windowsT3Code = true` (minimum では既定で false) のマシンだけ ([後述](#t3-code)) |
 | `thorium/Install-Thorium.ps1` | `%USERPROFILE%\.config\powershell\Install-Thorium.ps1` | Thorium Reader を winget の `EDRLab.Thorium` (user スコープ) で、固定した版で入れる (入っていないときだけ。UAC は出ない。入っている版の方が新しくても下げない)。PowerShell の `Install-Thorium` から呼ぶ。入れるのは runner の `thorium` で、ホストの値の `[tools] windowsThorium = true` (minimum では既定で false) のマシンだけ ([後述](#thorium-reader)) |
+| `glab/Install-Glab.ps1` | `%USERPROFILE%\.config\powershell\Install-Glab.ps1` | GitLab CLI (`glab`) を winget の `GLab.GLab` (user スコープの Inno Setup) で固定した版に揃える (UAC は出ない。machine スコープが入っていれば手を出さず外し方を出す)。PowerShell の `Install-Glab` から呼ぶ。入れて揃えるのは runner の `glab` で、ホストの値の `[tools] windowsGlab` が on (既定は almost・all で on、minimum で off) のマシンだけ ([後述](#gitlab-cli-glab)) |
 | `chrome/Install-Chrome.ps1` | `%USERPROFILE%\.config\powershell\Install-Chrome.ps1` | Google Chrome を winget の `Google.Chrome` (machine スコープの MSI) で、入っていなければ入れる (版は固定しない。Chrome が自分で上げる。入れるときだけ UAC の確認が出る)。PowerShell の `Install-Chrome` から呼ぶ。入れるのは runner の `chrome` (ホストの値の `[tools]` の `windowsChrome`。all で on、minimum では off。[後述](#google-chrome)) |
 | `1password/Install-1Password.ps1` | `%USERPROFILE%\.config\powershell\Install-1Password.ps1` | 1Password のデスクトップアプリを winget の `AgileBits.1Password` の MSIX で、入っていなければ入れる (版は固定しない。1Password が自分で上げる。UAC は出ない)。PowerShell の `Install-1Password` から呼ぶ。入れるのは runner の `1password` (ホストの値の `[tools]` の `windowsOnePassword`。all で on。[後述](#1password)) |
 | `claude-desktop/Install-ClaudeDesktop.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeDesktop.ps1` | Claude Desktop (Claude のデスクトップ版) を winget の `Anthropic.Claude` の MSIX (`--installer-type msix`) で、固定した版で入れる (入っていないときだけ。管理者の権限で入れるので UAC の確認が 1 回出る。入れた後は Claude Desktop の自動更新に任せる)。PowerShell の `Install-ClaudeDesktop` から呼ぶ。入れるのは runner の `claude-desktop` で、ホストの値の `[tools] windowsClaudeDesktop` が on (既定はグループ all だけ) のマシンだけ ([後述](#claude-desktop)) |
@@ -847,7 +848,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 ```
 
 - 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[linkPicker]` (`installMethod`・`desktopShortcut`・`userPath`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`・`tailnetTcpPorts`)・`[t3Code] clearClaudeEntrypoint`・`[tailscale] unattended`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`)・`[agents]` (`prAssignee`)・`[github.tokens]` (`account`・`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
-  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsAskReason`・`windowsLinkPicker`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsGoogleDrive`・`windowsGeminiDesktop`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsTreeSize`・`windowsLine`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy`・画面自動操作の `windowsCuaDriver` と、
+  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsGlab`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsAskReason`・`windowsLinkPicker`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsGoogleDrive`・`windowsGeminiDesktop`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsTreeSize`・`windowsLine`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy`・画面自動操作の `windowsCuaDriver` と、
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`[linkPicker]` の知らない値 (zip で `desktopShortcut`・`userPath` を true にしたものも)・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値・`[sshd.tailnetTcpPorts]` の書けないポートと送り元は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は全部 false、
@@ -921,6 +922,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   `CLAUDE_CODE_ENTRYPOINT=""` を渡すかは `[t3Code] clearClaudeEntrypoint` (書かなければ false で、`t3-code-settings` が settings.json からその要素を外す)
 - `windowsThorium` は、Thorium Reader を入れるホストが `[tools]` に `windowsThorium = true` を書く (書かなければ `thorium` の行は off。user スコープで UAC の確認は出ない。[後述](#thorium-reader))
 - `windowsOrca` は、Orca を入れるホストが `[tools]` に `windowsOrca = true` を書く (all では既定で on、minimum では書かなければ `orca`・`orca-cli-path`・`orca-settings`・`orca-update-delay`・`orca-hub` の行は off。`orca-hub` は `herdrHub` も要る。per-user の installer で UAC の確認は出ない。[後述](#orca))
+- `windowsGlab` は、GitLab CLI (`glab`) を入れるホストが `[tools]` に `windowsGlab = true` を書く (almost・all では既定で on、minimum では書かなければ `glab` の行は off。user スコープの Inno Setup で UAC の確認は出ず、版のずれも揃える。[後述](#gitlab-cli-glab))
 - `windowsChrome` は、Google Chrome を入れるホストが `[tools]` に `windowsChrome = true` を書く (all では on。書かなければ `chrome` の行は off。
   入れるときだけ UAC の確認が出るので、minimum には入れず、UAC の確認を通せない PC (会社の PC など) では書かない。`windowsAgy` を使うホストは要る。
   [後述](#google-chrome))
@@ -1060,7 +1062,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 97 | `ntn` | `Install-Ntn.ps1`: 入れる・揃える (PATH のずれは知らせるだけ) | `windowsNtn` | 有る |
 | 97 | `obs-studio` | `Install-WingetApp.ps1 -Id OBSProject.OBSStudio`: OBS Studio が入っていなければ入れる (machine スコープ。UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsObsStudio` | 有る |
 | 97 | `op-cli` | `Install-WingetApp.ps1 -Id AgileBits.1Password.CLI -Command op`: 1Password CLI (`op`) が入っていなければ入れる (zip の portable で、このユーザーに入る。UAC は出ない。PATH で `op` が引ければ winget 以外で入れたものも入っているとみる)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `onePassword` | 有る |
-| 97 | `pin-updates` | Windows に固定した版 (`Install-*.ps1`・bootstrap の 5 つ・herdr-app と herdr-core の `releases.json`・Codex CLI の `releases.json`) より新しく、出てから 7 日以上たった版 (見送っていないもの) が出ていないかを、Windows の gh (`gh api graphql` の 1 回の問い合わせ) で GitHub を読んで知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)と同じ名前・判定・文。herdr-app・herdr-core の版ごとの Windows の成果物と出た日は `curl.exe` の HEAD で見る)。7 日たった版は `·` (終了コードに数えない)、確かめられなければ ⚠。何も書かない (check・dry-run・apply は同じ) | `windowsGh` (gh のログインを使うホスト。中の名前ごとに `windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・`windowsTailscale`・`windowsCodex`・`windowsAgy`・`windowsThorium`・`windowsOrca`・`windowsCuaDriver` と、Windows の ghq の dotfiles の clone (bootstrap の 5 つと ghq・fzf・starship・mise)) | 有る |
+| 97 | `pin-updates` | Windows に固定した版 (`Install-*.ps1`・bootstrap の 5 つ・herdr-app と herdr-core の `releases.json`・Codex CLI の `releases.json`) より新しく、出てから 7 日以上たった版 (見送っていないもの) が出ていないかを、Windows の gh (`gh api graphql` の 1 回の問い合わせ) で GitHub を読んで知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)と同じ名前・判定・文。herdr-app・herdr-core の版ごとの Windows の成果物と出た日は `curl.exe` の HEAD で見る)。7 日たった版は `·` (終了コードに数えない)、確かめられなければ ⚠。何も書かない (check・dry-run・apply は同じ) | `windowsGh` (gh のログインを使うホスト。中の名前ごとに `windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・`windowsTailscale`・`windowsCodex`・`windowsAgy`・`windowsThorium`・`windowsOrca`・`windowsGlab`・`windowsCuaDriver` と、Windows の ghq の dotfiles の clone (bootstrap の 5 つと ghq・fzf・starship・mise)) | 有る |
 | 97 | `rufus` | `Install-WingetApp.ps1 -Id Rufus.Rufus -Command rufus -Shortcut Rufus`: Rufus が入っていなければ入れ、このユーザーのスタートメニューにショートカット `Rufus.lnk` を置く (portable の exe で、このユーザーに入る。UAC は入れるときには出ず、Rufus を起こすたびに出る。PATH で `rufus` が引ければ winget 以外で置いたものも入っているとみる。入っていてもショートカットが無い・指す先が違えば作り直す)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsRufus` | 有る |
 | 97 | `screentogif` | `Install-WingetApp.ps1 -Id NickeManarin.ScreenToGif`: ScreenToGif が入っていなければ入れる (winget が machine スコープの MSI を選ぶと UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsScreenToGif` | 有る |
 | 97 | `slack` | `Install-WingetApp.ps1 -Id SlackTechnologies.Slack`: Slack が入っていなければ入れる (user スコープ。UAC は出ない)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsSlack` | 有る |
@@ -1068,6 +1070,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 97 | `t3-code` | `Install-T3Code.ps1`: 入っていなければ入れる (user スコープ。UAC は出ない)。古いときは知らせるだけ (入っている版の方が新しければ揃っている扱い) | `windowsT3Code` | 有る |
 | 97 | `thorium` | `Install-Thorium.ps1`: 入っていなければ入れる (user スコープ。UAC は出ない)。古いときは知らせるだけ (入っている版の方が新しければ揃っている扱い。[Thorium Reader](#thorium-reader)) | `windowsThorium` | 有る |
 | 97 | `orca` | `Install-Orca.ps1`: 入っていなければ入れる (per-user。UAC は出ない)。古いときは知らせるだけ (入れた後は Orca が自分で上げる。入っている版の方が新しければ揃っている扱い。[Orca](#orca)) | `windowsOrca` | 有る |
+| 97 | `glab` | `Install-Glab.ps1`: 入れる・揃える (user スコープの Inno Setup。UAC は出ない。machine スコープが入っていれば入れずに外し方を知らせる。[GitLab CLI (glab)](#gitlab-cli-glab)) | `windowsGlab` | 有る |
 | 97 | `treesize` | `Install-WingetApp.ps1 -Id JAMSoftware.TreeSize.Free`: TreeSize Free が入っていなければ入れる (user スコープ。UAC は出ない)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsTreeSize` | 有る |
 | 97 | `type-clipboard` | `Install-TypeClipboard.ps1`: 入っていなければ入れる。ずれは知らせるだけ | `windowsTypeClipboard` | 有る |
 | 97 | `voicemeeter` | `Install-WingetApp.ps1 -Id VB-Audio.Voicemeeter.Banana`: Voicemeeter Banana が入っていなければ入れる (machine スコープ。UAC の確認が出る)。仮想の音声の機器を入れるので、入れた後に「再起動で効く」の ⚠ を出す (runner は再起動しない)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsVoicemeeter` | 有る |
@@ -3013,6 +3016,7 @@ winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn
 | `agy` | `agy/Install-Agy.ps1`・`agy/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release が無い) | [Antigravity (agy) の新しい版が出たとき](#antigravity-agy-の新しい版が出たとき) |
 | `thorium` | `thorium/Install-Thorium.ps1`・`thorium/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release には winget に載らない版があるので比べない) | [Thorium Reader の新しい版が出たとき](#thorium-reader-の新しい版が出たとき) |
 | `orca` | `orca/Install-Orca.ps1`・`orca/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release はほぼ毎日出て、winget に載らない版・遅れて載る版があるので比べない) | [Orca の新しい版が出たとき](#orca-の新しい版が出たとき) |
+| `glab` | `glab/Install-Glab.ps1`・`glab/skipped-versions.txt` | winget-pkgs に載った日 (上流は GitLab.com で GitHub の release が無い) | [GitLab CLI (glab) の新しい版が出たとき](#gitlab-cli-glab-の新しい版が出たとき) |
 | `git` | `bootstrap/Install-Bootstrap.ps1` の `-GitVersion`・`bootstrap/skipped-versions/git.txt` | GitHub の release (`git-for-windows/git` の `v<X.Y.Z>.windows.<N>`。winget の版は N が 1 なら `X.Y.Z`、ほかは `X.Y.Z.N`) が出た日 | [bootstrap の固定した版の新しい版が出たとき](#bootstrap-の固定した版の新しい版が出たとき) |
 | `gh` | `bootstrap/Install-Bootstrap.ps1` の `-GhVersion`・`bootstrap/skipped-versions/gh.txt` | GitHub の release (`cli/cli` の `vX.Y.Z`) が出た日 | 同じ |
 | `pwsh` | `bootstrap/Install-Bootstrap.ps1` の `-PwshVersion`・`bootstrap/skipped-versions/pwsh.txt` | winget-pkgs に載った日 (7.6 の線の版だけを読む。7.7 は MSI が無く、MSIX は別の package。GitHub の release には読まない線の版も並ぶので比べない) | 同じ |
@@ -3050,7 +3054,7 @@ winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn
     → 下の「パッケージ ID を確かめる」
   - 版の形でないディレクトリがある・GitHub の最新の release から版が読めない・取った release に winget に載る側の
     ものが無い (版や名前の付け方、出し方が変わった) → script の読み方を直す
-- パッケージ ID を確かめる: job が出す `winget search …` (`OpenSSH`・`JapaneseIME`・`ntn`・`ClaudeCode`・`Tailscale`・`ghq`・`fzf`・`starship`・`mise`・`AntigravityCLI`・`Thorium`・`Orca`・`Git.Git`・`GitHub.cli`・
+- パッケージ ID を確かめる: job が出す `winget search …` (`OpenSSH`・`JapaneseIME`・`ntn`・`ClaudeCode`・`Tailscale`・`ghq`・`fzf`・`starship`・`mise`・`AntigravityCLI`・`Thorium`・`Orca`・`GLab`・`Git.Git`・`GitHub.cli`・
   `BuildTools`・`Rustup`) で今のパッケージ ID を
   確かめる。移るなら `git grep <今の ID>` で出る所 (ps1 の `$packageId` と状態の表・bootstrap の見分け・テスト) と
   固定した版を直す
@@ -3072,7 +3076,7 @@ Windows に固定した版で入れているものに新しい版が出て、出
 
 | 名前 | 固定した版 | 新しい版の一覧と出た日 | 見送りの一覧 |
 | --- | --- | --- | --- |
-| `openssh`・`google-japanese-input`・`ntn`・`claude-code`・`tailscale`・`ghq`・`fzf`・`starship`・`mise`・`agy`・`thorium`・`orca` | `win/<名前>/Install-*.ps1` の `-Version` の既定値 | `nix/scripts/check-winget-version.sh --json` (winget-pkgs の版。出た日は [winget の新しい版を確かめる](#winget-の新しい版を確かめる) の表と同じ) | `win/<名前>/skipped-versions.txt` (「版 理由」) |
+| `openssh`・`google-japanese-input`・`ntn`・`claude-code`・`tailscale`・`ghq`・`fzf`・`starship`・`mise`・`agy`・`thorium`・`orca`・`glab` | `win/<名前>/Install-*.ps1` の `-Version` の既定値 | `nix/scripts/check-winget-version.sh --json` (winget-pkgs の版。出た日は [winget の新しい版を確かめる](#winget-の新しい版を確かめる) の表と同じ) | `win/<名前>/skipped-versions.txt` (「版 理由」) |
 | `herdr-app`・`herdr-core` | `nix/pkgs/herdr-core/releases.json` | `nix/scripts/check-herdr-app-version.sh --json` (GitHub の tag のうち Windows の成果物があるもの。出た日は成果物の Last-Modified) | `nix/pkgs/herdr-core/skipped-versions.txt` (「app か core・版・理由」) |
 | `codex` | `nix/pkgs/codex/releases.json` (Linux と macOS の `nix/pkgs/codex` も読む) | `nix/scripts/check-codex-version.sh --json` (GitHub の release (`openai/codex`) の tag `rust-v<X.Y.Z>`。新しく作った順に 100 件から。出た日は release が出た日) | `nix/pkgs/codex/skipped-versions.txt` (「版 理由」) |
 | `cua-driver` | `win/cua-driver/Install-CuaDriver.ps1` の `-Version` の既定値 | runner の `pin-updates` が GitHub の release (`trycua/cua`) の tag `cua-driver-rs-v<X.Y.Z>` (新しく作った順に 100 件から。出た日は release が出た日) を 7 日猶予で監視 | `win/cua-driver/skipped-versions.txt` (「版 理由」) |
@@ -3118,7 +3122,7 @@ Windows の runner の手順 `pin-updates` (`runner/src/steps/pin_updates/`) は
 
 - 名前の on/off は、Windows のホストの値の道具の switch (ntn は `windowsNtn`、Claude Code は `windowsClaudeCode`、
   herdr-app・herdr-core は `windowsHerdr`、Tailscale は `windowsTailscale`、Codex CLI は `windowsCodex`、Antigravity (agy) は `windowsAgy`、Thorium Reader は
-  `windowsThorium`、Orca は `windowsOrca`、Cua Driver は `windowsCuaDriver`。それを入れる手順と同じ switch) と、Windows の ghq の dotfiles の clone
+  `windowsThorium`、Orca は `windowsOrca`、GitLab CLI (glab) は `windowsGlab`、Cua Driver は `windowsCuaDriver`。それを入れる手順と同じ switch) と、Windows の ghq の dotfiles の clone
   (`%USERPROFILE%\ghq\github.com\pollenjp\dotfiles\.git`。bootstrap の 5 つと、その clone の runner の手順 `ghq`・`fzf`・`starship`・`mise` が入れる ghq・fzf・starship・mise) で決める
 - GitHub は Windows の gh (`gh api graphql`。bootstrap が入れてログインする) で読む。gh を起こすたびに Windows で数秒かかるので、全部の名前の
   winget-pkgs の版の一覧・出た日・tag を 1 回の問い合わせにまとめる (名前ごとに REST を打っていた前の形は、Windows の PC で 37 秒かかった)。
@@ -4172,9 +4176,9 @@ winget の `Microsoft.OpenSSH.Preview` で固定する。固定する版は
   ([winget の pin](#winget-の-pin)。試験が確かめる)
 - `Invoke-Winget` は、コンソールの文字コードが UTF-8 でなければ、winget を打つ間だけ UTF-8 にして読む (winget は管へ UTF-8 で書く)。UAC で昇格し直した
   子 (`-LogPath`) の窓と手で打った窓は CP932 で、そのまま読むと進み具合の帯 (█▒) が「笆遺毎」に化けて除けず、昇格した側の行 (`[管理者]`) に残った。
-  runner は UTF-8 にしてから流すので替えない。winget を打つほかの ps1 (`Install-Sshd.ps1`・`Install-Tailscale.ps1`・`Install-Agy.ps1`・`Install-Thorium.ps1`・`Install-Orca.ps1`・`Install-Chrome.ps1`・`Install-1Password.ps1`・`Install-WingetApp.ps1`・`Remove-OneDrive.ps1` と、winget の portable の
-  道具の共通の枠 `win/winget/WingetPortable.ps1` など 15 本) の `Invoke-Winget` も同じ本文にそろえてあり、`Install-OpenSSH.Tests.ps1` が突き合わせ、持つ
-  ps1 の数 (bootstrap と合わせて 16 本) も数える (直すときは全部を直す。winget を打つ ps1 を足したら、この本文を写して試験の数を直す。winget の
+  runner は UTF-8 にしてから流すので替えない。winget を打つほかの ps1 (`Install-Sshd.ps1`・`Install-Tailscale.ps1`・`Install-Agy.ps1`・`Install-Thorium.ps1`・`Install-Orca.ps1`・`Install-Glab.ps1`・`Install-Chrome.ps1`・`Install-1Password.ps1`・`Install-WingetApp.ps1`・`Remove-OneDrive.ps1` と、winget の portable の
+  道具の共通の枠 `win/winget/WingetPortable.ps1` など 16 本) の `Invoke-Winget` も同じ本文にそろえてあり、`Install-OpenSSH.Tests.ps1` が突き合わせ、持つ
+  ps1 の数 (bootstrap と合わせて 17 本) も数える (直すときは全部を直す。winget を打つ ps1 を足したら、この本文を写して試験の数を直す。winget の
   portable の道具は写さずに枠を使う)。昇格した側で winget が見つからないときの `Format-WingetMissingNote` も、
   bootstrap・`Install-OpenSSH.ps1`・`Install-Sshd.ps1` で同じ本文にそろえてあり、同じ試験が突き合わせる
 - `-Check` の終了コードと締めの文 (`Get-OpenSshExitCode`・`Get-OpenSshCheckMessage`) は、96 (runner の `runner/src/steps/ps1.rs`) が読む。変えるときは
@@ -7254,6 +7258,50 @@ nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/orca/Install-Orca.Test
   (キーが無ければ `DisplayName` が `Orca` に一致、または `Orca <数字>` で始まるものを拾う)
 - runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し (`Orca (winget の StablyAI.Orca)`) と印 (`winget show --versions に無い`・
   `比べられない`) で分かれる。変えるときは向こうも直す
+
+## GitLab CLI (glab)
+
+`glab/Install-Glab.ps1` は、GitLab の公式 CLI (`glab`) を winget の `GLab.GLab` (Inno Setup、`--scope user --silent`、`/CURRENTUSER` で
+`%LOCALAPPDATA%\Programs\glab` に入る) で固定した版に揃える。版は `Install-Glab.ps1` の `-Version` の既定値 (今は `1.140.0`。winget-pkgs に
+2026-12-15 に載った版) の 1 か所で固定する。user スコープで入れるため、管理者の権限は要らず UAC の確認は出ない。常駐しない CLI ツールなので、
+runner は入っていないときの導入だけでなく、版のずれ (古いときの `winget upgrade --include-pinned`・新しいときの `winget uninstall` 後の `winget install`) や
+pin 無しも揃える (`Policy::Sync`。dotfiles-private の ADR 169 (`docs/adr/169_glab_linux_win_*`))。
+
+- 入れるのは Windows の runner (手順 `glab`)。道具の switch `windowsGlab` は `almost`・`all` で既定 on、`minimum` で既定 off。minimum のホストで入れるなら、
+  dotfiles-private のホストの値 (`win/hosts/<ユーザー>@<PC>.toml`) の `[tools]` に書く:
+
+  ```toml
+  [tools]
+  windowsGlab = true
+  ```
+
+- machine スコープ (`HKLM`、`%ProgramFiles%\glab`) の GLab が既に入っているときは二重インストールを避けるため手を出さず、`winget uninstall --id GLab.GLab --exact --scope machine`
+  で外してから入れ直すよう案内する。また `glab.exe` が動いているときは入れ替えずに終わらせるよう案内する
+- 認証設定ファイル (`glab auth login`) は dotfiles では管理しない。使い方は Linux 側と同じ ([`nix/README.md` の「GitLab の CLI (glab)」](../nix/README.md#gitlab-の-cli-glab))
+
+### GitLab CLI (glab) を入れる
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles apply --steps glab` | 固定した版を入れて `winget pin` を足す (user スコープ。UAC は出ない)。版のずれや pin 無しも揃える |
+| `Install-Glab -Check` (PowerShell) | 固定した版との差を出すだけ |
+| `Install-Glab` (PowerShell) | 固定した版に揃える (入れ替えるときは動いている `glab` を終わらせてから。pin も足す) |
+
+### GitLab CLI (glab) の新しい版が出たとき
+
+新しい版は `pin-updates`・`winget-versions`・`nix/scripts/check-winget-version.sh --json --dates glab` で確認できる (`GLab.GLab` の
+`winget-pkgs` 掲載から 7 日以上たった最新の版を選ぶ)。上げるときは `win/glab/Install-Glab.ps1` の `-Version` の既定値と上の「今は」を更新し、
+`Install-Glab.Tests.ps1` を流す:
+
+```sh
+nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/glab/Install-Glab.Tests.ps1
+```
+
+- `Install-Glab.ps1` は副作用の無い関数 (版の読み方・Uninstall キーの選び方・plan・winget の引数・状態の表) を `Install-Glab.Tests.ps1` で確かめる。
+  入っている版は、winget の manifest の ProductCode (`{679C50AE-F48A-46D1-9493-77F095E9884D}_is1`) の Uninstall キー (`HKCU`・`HKLM`) の `DisplayVersion` で読む
+  (キーが無ければ `DisplayName` が `GLab` に一致、または `GLab ` で始まるものを拾う)
+- runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し (`glab (winget の GLab.GLab)`)、締めの行 (`→ Install-Glab で入れる`・
+  `→ Install-Glab で揃える`・`→ ※ の手順で直す`)、印 (`machine スコープの glab が入っている`・`winget show --versions に無い`・`比べられない`) で分かれる。変えるときは向こうも直す
 
 ## Google Chrome
 

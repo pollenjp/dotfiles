@@ -2368,7 +2368,7 @@ mod tests {
     }
 
     /// runner が手順の gate で読む道具 (Nix の lib/groups.nix の runnerTools と同じ。最後の pjpPrivateRepos・windowsGh は runner だけが読む道具)
-    const RUNNER_TOOLS: [&str; 49] = [
+    const RUNNER_TOOLS: [&str; 50] = [
         "windowsClaudeCode",
         "windowsHerdr",
         "windowsT3Code",
@@ -2380,6 +2380,7 @@ mod tests {
         "onePassword",
         "opReasonSshRelay",
         "windowsNtn",
+        "windowsGlab",
         "windowsCodex",
         "windowsAgy",
         "windowsOpenssh",

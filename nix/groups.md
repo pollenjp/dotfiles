@@ -10,9 +10,9 @@
 
 | グループ | 使う PC と何を入れるか | 入る道具の switch |
 | --- | --- | --- |
-| `minimum` | どの PC にも初めからあってほしいもの (基本の道具と、証明書の束・掃除)。ほとんどのホストはこれにして、使う道具をホストのファイルで足す (グループを書かないホストもこれ) | 2 / 21 |
-| `almost` | all から Windows の画面自動操作 (windowsCuaDriver) だけを除いたもの (Linux の道具は all と同じ、Windows は windowsCuaDriver だけ既定で off)。GUI 自動操作を入れずに全道具を揃えたい PC で選ぶ | 21 / 21 |
-| `all` | 道具を全部入れる (minimum・almost の全部と、windowsCuaDriver を含むほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」) | 21 / 21 |
+| `minimum` | どの PC にも初めからあってほしいもの (基本の道具と、証明書の束・掃除)。ほとんどのホストはこれにして、使う道具をホストのファイルで足す (グループを書かないホストもこれ) | 2 / 22 |
+| `almost` | all から Windows の画面自動操作 (windowsCuaDriver) だけを除いたもの (Linux の道具は all と同じ、Windows は windowsCuaDriver だけ既定で off)。GUI 自動操作を入れずに全道具を揃えたい PC で選ぶ | 22 / 22 |
+| `all` | 道具を全部入れる (minimum・almost の全部と、windowsCuaDriver を含むほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」) | 22 / 22 |
 
 `minimum` ⊂ `almost` ⊂ `all`。グループを書かないホストは `minimum`。
 
@@ -55,6 +55,7 @@ on の道具は、そのグループのホストで既定で on になる。た�
 | op-reason の SSH の中継 | `opReason.sshRelay.enable` | off | on | on | `wsl.enable`・`onePassword.enable` |
 | ask-reason (理由の窓) と、エージェントへの hook | `askReason.enable` | off | on | on | `wsl.enable` |
 | ntn (Notion の CLI) | `ntn.enable` | off | on | on |  |
+| glab (GitLab の CLI) | `glab.enable` | off | on | on |  |
 | Codex CLI (OpenAI) | `codex.enable` | off | on | on |  |
 | Antigravity (agy) 一式 | `agy.enable` | off | on | on |  |
 | git の名前とメール (pollenjp・pollenjp-sub) | `git.identity.enable` | off | on | on |  |
@@ -71,6 +72,7 @@ Nix の option を持たず、Windows の runner のホストの値 (dotfiles-pr
 | Windows の claude-personal・claude-work | `windowsClaudeAccounts` | off | on | on | `windowsClaudeCode` |
 | Windows の Claude Desktop (MSIX) | `windowsClaudeDesktop` | off | on | on |  |
 | Windows の ntn | `windowsNtn` | off | on | on |  |
+| Windows の GitLab CLI (glab) | `windowsGlab` | off | on | on |  |
 | Windows の Codex CLI | `windowsCodex` | off | on | on |  |
 | Windows の Antigravity (agy) | `windowsAgy` | off | on | on | `windowsChrome`・`windowsNodejs` |
 | Windows の OpenSSH (固定した版) | `windowsOpenssh` | off | on | on |  |
@@ -141,6 +143,7 @@ Nix の option を持たず、Windows の runner のホストの値 (dotfiles-pr
 | op-reason の SSH の中継 | off | off | on | on | – |
 | ask-reason (理由の窓) と、エージェントへの hook | off | off | on | on | – |
 | ntn (Notion の CLI) | off | off | on | on | on |
+| glab (GitLab の CLI) | off | off | on | on | on |
 | Codex CLI (OpenAI) | off | off | on | on | on |
 | Antigravity (agy) 一式 | off | off | on | on | on |
 | git の名前とメール (pollenjp・pollenjp-sub) | off | off | on | on | on |

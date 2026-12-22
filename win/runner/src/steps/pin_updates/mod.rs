@@ -69,6 +69,7 @@ pub const NAMES: &[&str] = &[
     "agy",
     "thorium",
     "orca",
+    "glab",
     "cua-driver",
     "git",
     "gh",
@@ -135,6 +136,7 @@ pub fn name_gate(name: &str) -> NameGate {
         "agy" => NameGate::Tool("windowsAgy"),
         "thorium" => NameGate::Tool("windowsThorium"),
         "orca" => NameGate::Tool("windowsOrca"),
+        "glab" => NameGate::Tool("windowsGlab"),
         "cua-driver" => NameGate::Tool("windowsCuaDriver"),
         "git" | "gh" | "pwsh" | "vs-buildtools" | "rustup" | "ghq" | "fzf" | "starship"
         | "mise" => NameGate::Bootstrapped,

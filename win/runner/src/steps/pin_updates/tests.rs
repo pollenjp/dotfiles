@@ -94,6 +94,7 @@ fn pinned_of(name: &str) -> &'static str {
         "agy" => "1.5.14",
         "thorium" => "3.5.1",
         "orca" => "1.4.286",
+        "glab" => "1.140.0",
         "cua-driver" => "0.73.7",
         "git" => "2.56.0.4",
         "gh" => "2.103.3",
@@ -120,6 +121,7 @@ fn id_of(name: &str) -> &'static str {
         "agy" => "Google.AntigravityCLI",
         "thorium" => "EDRLab.Thorium",
         "orca" => "StablyAI.Orca",
+        "glab" => "GLab.GLab",
         "git" => "Git.Git",
         "gh" => "GitHub.cli",
         "pwsh" => "Microsoft.PowerShell",
@@ -1358,7 +1360,7 @@ fn names_follow_the_host_switches() {
         "[tools]\nwindowsNtn = false\nwindowsClaudeCode = false\nwindowsHerdr = true\nwindowsOpenssh = true\n".to_string();
     assert_eq!(checked(&w), vec!["openssh", "google-japanese-input"]);
     assert!(!codex_asked(&w));
-    w.host = "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\nwindowsThorium = true\nwindowsOrca = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\n"
+    w.host = "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\nwindowsThorium = true\nwindowsOrca = true\nwindowsGlab = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\n"
         .to_string();
     w.bootstrapped();
     assert_eq!(
@@ -1401,6 +1403,7 @@ fn name_switches_match_the_install_steps() {
         ("agy", "agy"),
         ("thorium", "thorium"),
         ("orca", "orca"),
+        ("glab", "glab"),
         ("herdr-app", "herdr-app"),
         ("herdr-core", "herdr-app"),
     ] {
@@ -2978,7 +2981,7 @@ fn reads_the_real_repo_files() {
             roots: Roots::from_home(t.path()),
             state_dir: t.path().join("state"),
             host: parse(
-                "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\nwindowsThorium = true\nwindowsOrca = true\nwindowsCuaDriver = true\n",
+                "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\nwindowsThorium = true\nwindowsOrca = true\nwindowsGlab = true\nwindowsCuaDriver = true\n",
                 Path::new("h.toml"),
                 groups,
             )

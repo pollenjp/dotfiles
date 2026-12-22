@@ -1072,6 +1072,14 @@
               system
               ;
           };
+          glab-state = import ./tests/glab.nix {
+            inherit
+              lib
+              pkgs
+              mkHome
+              system
+              ;
+          };
           herdr-core-state = import ./tests/herdr-core.nix {
             inherit
               lib

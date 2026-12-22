@@ -644,6 +644,7 @@ mod tests {
                 (97, "fzf"),
                 (97, "gemini-desktop"),
                 (97, "ghq"),
+                (97, "glab"),
                 (97, "google-drive"),
                 (97, "herdr-app"),
                 (97, "line"),

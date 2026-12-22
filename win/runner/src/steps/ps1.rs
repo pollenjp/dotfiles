@@ -19,7 +19,7 @@
 //! 写し (`sshd_allow`。ホストの値の `[sshd] allowUsers`・`allowFrom`) と、tailnet から開けるポートの写し (`sshd_ports`。ホストの値の
 //! `[sshd.tailnetTcpPorts]`) を置く。
 //!
-//! Windows にしか無い手順 (winget・ask-reason・link-picker・t3-code・claude-desktop・ghq・fzf・starship・mise・codex・agy・thorium・orca・chrome・1password) は WSL の wrapper を持たなかったので、判断は同じ型の Policy で
+//! Windows にしか無い手順 (winget・ask-reason・link-picker・t3-code・claude-desktop・ghq・fzf・starship・mise・codex・agy・thorium・orca・glab・chrome・1password) は WSL の wrapper を持たなかったので、判断は同じ型の Policy で
 //! 決め、ps1 の締めの行の文言と出力の印は試験が ps1 の字と突き合わせる。winget の portable の道具 (claude-code・ntn・ghq・fzf・starship・mise) の ps1 は、
 //! 締めの行と見張りの行を
 //! 共通の枠 (`win/winget/WingetPortable.ps1`) が組むので、試験は枠の字に道具の表の値を入れてから突き合わせる。枠は、昇格した会話 (winget 1.30 以降) では
@@ -1347,6 +1347,61 @@ pub const SPECS: &[Ps1Spec] = &[
         notices: &[],
         alerts: &[],
     },
+    // GitLab CLI (glab。Windows にしか無い手順。WSL の setup には無い)。道具の switch windowsGlab で on/off (almost・all で on、minimum で off)。
+    // user スコープの Inno Setup installer (winget の GLab.GLab) で UAC は出ない。常駐しない CLI ツールのため版のずれも揃える (Policy::Sync)。
+    // machine スコープが入っている・版が読めない・固定した版が winget に無いときは ps1 が「→ ※ の手順で直す」を出して 1 を返し、runner は直さない
+    Ps1Spec {
+        id: "glab",
+        order: 97,
+        title: "GitLab CLI (glab) を固定した版に揃える",
+        gate: Gate::Tool("windowsGlab"),
+        script: "win/glab/Install-Glab.ps1",
+        command: "Install-Glab",
+        subject: "Windows の GitLab CLI (glab)",
+        package: "glab (winget の GLab.GLab)",
+        header: Header::Contains("glab (winget の GLab.GLab"),
+        check_secs: 120,
+        install_secs: 600,
+        policy: Policy::Sync,
+        uac: false,
+        ok_text: "Windows の GitLab CLI (glab) は、dotfiles で固定した版に揃っています。",
+        installed: &[
+            "Windows に GitLab CLI (glab) を入れました (固定した版と pin が揃っています)。新しい PowerShell から glab と打てます。",
+        ],
+        synced: &["Windows の GitLab CLI (glab) を揃えました (固定した版と pin が揃っています)。"],
+        manual_fix: &[
+            "揃えるには PowerShell で Install-Glab を打つ (入れ替えるときは、動いている glab を先に終わらせる)",
+        ],
+        sync_fix: &[
+            "揃えるには PowerShell で Install-Glab を打つか、dotfiles apply --steps glab を流し直す (入れ替えるときは、動いている glab を先に終わらせる)",
+        ],
+        releases_file: None,
+        ssh_relay: false,
+        sshd_keys: false,
+        one_password: false,
+        link_picker: false,
+        missing_blocked: Some("winget show --versions に無い"),
+        output_fixes: &[
+            (
+                "machine スコープの glab が入っている",
+                "machine スコープの glab が入っているので、user スコープを入れない。PowerShell で winget uninstall --id GLab.GLab --exact --scope machine を打って外し (UAC の確認が出る)、dotfiles apply --steps glab を流し直す (win/README.md の「GitLab CLI (glab)」)",
+            ),
+            (
+                "winget show --versions に無い",
+                "固定した版が winget に無いので、入れることも揃えることもできない。repo の版 (Install-Glab.ps1 の -Version) を winget show --id GLab.GLab --versions にある版へ変える",
+            ),
+            (
+                "比べられない",
+                "入っている版が読めないので、揃えられない。上の ※ のとおり、PowerShell で winget list --id GLab.GLab を打って入っている版を確かめる",
+            ),
+        ],
+        install_notice: None,
+        sync_notice: None,
+        check_hang: None,
+        leftover: None,
+        notices: &[],
+        alerts: &[],
+    },
     // Google Chrome (Windows にしか無い手順。WSL の setup には無い)。道具の switch windowsChrome で on/off (all で on、minimum では off。
     // UAC の確認を通せない PC (会社の PC など) があるので minimum に入れない)。版は固定しない (Chrome が自分で上げる。winget の
     // Google.Chrome は最新版の MSI しか持たない)。chrome.exe が Program Files か %LOCALAPPDATA% にあれば (winget 以外で入れたものも)
@@ -1950,7 +2005,7 @@ impl Step for Ps1Step {
                 ..WingetNeeds::default()
             },
             "google-ime-install" | "openssh" | "tailscale" | "t3-code" | "thorium" | "orca"
-            | "claude-desktop" => WingetNeeds {
+            | "glab" | "claude-desktop" => WingetNeeds {
                 pins: true,
                 direct_winget: true,
                 ..WingetNeeds::default()
@@ -1979,7 +2034,7 @@ impl Step for Ps1Step {
             "sshd" => &["openssh"],
             "google-ime-install" | "openssh" | "tailscale" | "claude-code" | "ntn" | "t3-code"
             | "claude-desktop" | "ghq" | "fzf" | "starship" | "mise" | "agy" | "thorium"
-            | "orca" | "codex" => &["winget"],
+            | "orca" | "glab" | "codex" => &["winget"],
             _ => &[],
         }
     }
