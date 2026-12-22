@@ -63,7 +63,8 @@ let
   # 公開 skill を target 向けに render し、home.file の attrset にする。
   # - target が metadata.pjp-targets に含まれない skill は置かない
   # - target == "claude" かつ .claude-plugin/plugin.json がある skill は、ディレクトリごと source で張る (render しない)
-  # - ほかは SKILL.md・references/** (.md は render したもの、ほかは元)・pjp-env.txt (元) をファイルごとに張る
+  # - ほかは SKILL.md・references/** (.md は render したもの、ほかは元)・pjp-env.txt (元) をファイルごとに張る。target == "codex" で
+  #   frontmatter に disable-model-invocation: true がある skill は、pjp-render が作った agents/openai.yaml も張る
   buildPublicSkills =
     {
       target,
@@ -91,6 +92,11 @@ let
           builtins.filter isPlugin supported
         )
       );
+      # Codex は frontmatter の disable-model-invocation を読まないので、pjp-render が agents/openai.yaml (暗黙に呼ばない) を作る
+      noImplicitInvocation =
+        srcDir:
+        target == "codex"
+        && skillTargets.disablesModelInvocation (builtins.readFile (srcDir + "/SKILL.md"));
       filesOf =
         name:
         let
@@ -99,6 +105,9 @@ let
         in
         {
           "${destPrefix}/${name}/SKILL.md".source = "${rendered}/${name}/SKILL.md";
+        }
+        // lib.optionalAttrs (noImplicitInvocation srcDir) {
+          "${destPrefix}/${name}/agents/openai.yaml".source = "${rendered}/${name}/agents/openai.yaml";
         }
         // lib.optionalAttrs (builtins.pathExists (srcDir + "/pjp-env.txt")) {
           "${destPrefix}/${name}/pjp-env.txt".source = srcDir + "/pjp-env.txt";
@@ -148,7 +157,12 @@ let
     );
 in
 {
-  inherit (skillTargets) validAgents skillTargets supportsTarget;
+  inherit (skillTargets)
+    validAgents
+    skillTargets
+    supportsTarget
+    disablesModelInvocation
+    ;
   inherit
     hostFeatures
     pjpRender

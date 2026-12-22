@@ -3,7 +3,14 @@ name: pjp-dotfiles-apply-all
 description: >-
   この PC と hc でつながっている全マシンに、dotfiles の最新化 (--self-update) と適用を
   まとめて並列実行する。全マシンに setup と Windows の runner を流す重い操作なので、自動起動しない。
+  <!-- @agent: claude agy -->
   `/pjp-dotfiles-apply-all` と明示的に呼ばれたときだけ読む。
+  <!-- @elif-agent: codex -->
+  `$pjp-dotfiles-apply-all` と明示的に呼ばれたときだけ読む。
+  <!-- @end -->
+  <!-- @agent: agy -->
+  自分の判断では使わず、ユーザーが名指ししたときだけ使う。
+  <!-- @end -->
 disable-model-invocation: true
 metadata:
   pjp-pack: machine
@@ -13,10 +20,16 @@ metadata:
 
 この PC (ローカル) と `hc machine ls` で `state == "connected"` の全マシンに対し、dotfiles の最新化 (`--self-update`) と適用を並列実行し、最後に結果サマリ表を報告する。
 
+<!-- @agent: claude -->
 - ユーザーが `/pjp-dotfiles-apply-all` と打ったときだけ動く (`disable-model-invocation: true`。Claude は自分の判断で呼べない)。
+<!-- @elif-agent: agy -->
+- ユーザーが `/pjp-dotfiles-apply-all` と名指ししたときだけ動く (agy には自分では呼ばない設定が無いので、自分の判断では使わない)。
+<!-- @elif-agent: codex -->
+- ユーザーが `$pjp-dotfiles-apply-all` と名指ししたときだけ動く (`agents/openai.yaml` の設定で、暗黙には呼ばない)。
+<!-- @end -->
   呼ばれたら**事前確認なしで実行する** (打ったことが実行の指示)
 - ハブの通常ルール（「ハブから dotfiles runner は打たない」）の例外として、この skill ではローカルの Windows runner を含め実行してよい
-- 1 台だけに流すなら `/pjp-dotfiles-apply-single <machine>` (これも明示呼び出し専用。Claude からは呼べないので、ユーザーに打ってもらう)
+- 1 台だけに流すなら `/pjp-dotfiles-apply-single <machine>` (これも明示呼び出し専用。自分からは呼ばず、ユーザーに打ってもらう)
 
 1 台ぶんの手順 (OS の判定・適用・待つ・ログを拾う・状態と備考を決める) は `references/run-one.md` にある。この skill は対象を並べ、
 台ごとにその手順を並列に回し、表にまとめる。

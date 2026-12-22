@@ -122,6 +122,15 @@ description: >-
    中の symlink の dir・`SKILL.md` の無い dir の消すファイルがあると、何も書かずに落ちる）。
    この印がある skill は、agent-skills に同じ名前があっても、setup（`bootstrap-agent-skills`）と runner（`*-agent-skills`）が警告を
    出さずに private の正本を配る（意図した両持ち）。
+
+5. **自分では呼ばない skill (`disable-model-invocation: true`)**:
+   frontmatter の一番上の段の `disable-model-invocation: true` は Claude Code だけが読む（ユーザーが `/<名前>` と打ったときだけ動く）。
+   Codex CLI 向けには、`pjp render` が skill の `agents/openai.yaml`（`policy.allow_implicit_invocation: false`。暗黙には呼ばず、
+   `$<名前>` で名指ししたときだけ使う）を書く（Linux の home-manager と setup。条件ブロックを展開する前の正本の行で読むので、この行は
+   条件ブロックの中に書かない）。agy には同じ働きの項目が無いので、agy にも配るなら description と本文の頭に
+   `<!-- @agent: agy -->` の枝で、ユーザーが名指ししたときだけ使うと書き足す（`pjp-dotfiles-apply-all` が例）。agy に要らなければ
+   `pjp-targets` から agy を外す。`nix/scripts/check-claude-frontmatter.sh` が、agy の枝の無いものを落とす（agent-skills-private の
+   `scripts/lint.sh` と同じ観点）。
 ### host で要る文だけを配る
 
 skill と共通指示は、その host で要る文だけを配る。host の状態（道具の switch）で要らない手順・例外・説明は、実行時に控えを

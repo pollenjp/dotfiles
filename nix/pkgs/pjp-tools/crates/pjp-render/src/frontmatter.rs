@@ -121,6 +121,30 @@ pub fn skill_supports_target(skill_md: &str, target: Agent) -> Result<bool, Stri
     Ok(skill_targets(skill_md)?.contains(&target))
 }
 
+/// frontmatter の一番上の段の `disable-model-invocation:` が真か (Claude Code が自分では呼ばない skill の印)。値は前後の空白・末尾の
+/// コメント・引用符を外し、大文字小文字を問わず `true` なら真。frontmatter が無い・閉じていない・鍵が無ければ偽。Nix の評価で読む
+/// `nix/lib/skill-targets.nix` の `disablesModelInvocation` と同じ読み方 (どちらも条件ブロックを展開する前の正本を読む)。
+pub fn disables_model_invocation(skill_md: &str) -> bool {
+    let normalized = skill_md.replace("\r\n", "\n");
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    let Some((start, end)) = block(&lines) else {
+        return false;
+    };
+    lines[start..end].iter().any(|line| {
+        let Some(rest) = line.strip_prefix("disable-model-invocation") else {
+            return false;
+        };
+        let Some(val) = rest.trim_start_matches([' ', '\t']).strip_prefix(':') else {
+            return false;
+        };
+        let mut val = val.trim_start_matches([' ', '\t']);
+        if let Some(pos) = val.find(" #").or_else(|| val.find("\t#")) {
+            val = &val[..pos];
+        }
+        unquote(val.trim_end_matches([' ', '\t'])).eq_ignore_ascii_case("true")
+    })
+}
+
 /// `metadata.pjp-public-export` を読む (private な正本から public な写しを作る skill の印)。省けば false。値は引用符で囲まない
 /// `true` か `false` だけで、ほかは誤り。
 pub fn public_export(skill_md: &str) -> Result<bool, String> {
@@ -199,11 +223,36 @@ mod tests {
     //! ## 確かめること
     //!
     //! - `metadata.pjp-targets` の省略・単一・複数 (引用符・末尾のコメントも)・誤り (空・未知・重複) が前の 3 実装と同じに読める
+    //! - `disable-model-invocation` は frontmatter の一番上の段の行だけを読み、`true` (大文字小文字・引用符・末尾のコメントを問わない)
+    //!   なら真。字下げした行・本文・frontmatter の無いファイル・ほかの値は偽
     //! - `metadata.pjp-public-export` は省けば false、`true`・`false` を読み、引用符つき・ほかの値は誤り。metadata の外・別の段の
     //!   同じ名前は読まない
     //! - 印の行を外すと、metadata に他のキーがあれば `metadata:` は残り、無ければ `metadata:` の行ごと外れる。本文の同じ字は触らない
 
     use super::*;
+
+    #[test]
+    fn reads_disable_model_invocation() {
+        for md in [
+            "---\nname: x\ndisable-model-invocation: true\n---\n",
+            "---\ndisable-model-invocation: True # 手で呼ぶ\n---\n",
+            "---\r\ndisable-model-invocation : \"true\"\r\n---\r\n",
+            "---\ndisable-model-invocation:\t'TRUE'\n---\n",
+        ] {
+            assert!(disables_model_invocation(md), "{md:?}");
+        }
+        for md in [
+            "---\nname: x\n---\n",
+            "---\ndisable-model-invocation: false\n---\n",
+            "---\nmetadata:\n  disable-model-invocation: true\n---\n",
+            "---\nname: x\n---\ndisable-model-invocation: true\n",
+            "disable-model-invocation: true\n",
+            "---\ndisable-model-invocation: true\n",
+            "---\ndisable-model-invocation-x: true\n---\n",
+        ] {
+            assert!(!disables_model_invocation(md), "{md:?}");
+        }
+    }
 
     #[test]
     fn parses_skill_targets() {

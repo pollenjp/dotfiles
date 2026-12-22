@@ -40,9 +40,14 @@ enum Output {
     Copy(PathBuf),
 }
 
+/// Codex CLI の skill の `agents/openai.yaml` (skill ごとの Codex の設定)。暗黙に選んで呼ばない (`$<名前>` で名指ししたときだけ使う)。
+/// Claude Code の `disable-model-invocation: true` に当たる (Codex は frontmatter のその鍵を読まない)。
+pub const CODEX_NO_IMPLICIT_YAML: &str = "policy:\n  allow_implicit_invocation: false\n";
+
 /// `src` (`SKILL.md` のある skill の dir) を `dest` へ出す: `SKILL.md` と `references/**/*.md` を render し、`references/` のほかの
-/// ファイルと `pjp-env.txt` は写す。`scripts/`・`assets/` などは写さない (`@SKILL_DIR@` が `src` を指す)。全部を render してから
-/// 書くので、render の誤りで `dest` を半端にしない。
+/// ファイルと `pjp-env.txt` は写す。`scripts/`・`assets/` などは写さない (`@SKILL_DIR@` が `src` を指す)。Codex 向けで、`SKILL.md` の
+/// frontmatter に `disable-model-invocation: true` があれば、`agents/openai.yaml` ([`CODEX_NO_IMPLICIT_YAML`]) も書く。全部を render
+/// してから書くので、render の誤りで `dest` を半端にしない。
 pub fn build_skill(src: &Path, dest: &Path, opts: &BuildOptions) -> Result<(), String> {
     if !src.is_dir() {
         return Err(format!(
@@ -73,6 +78,13 @@ pub fn build_skill(src: &Path, dest: &Path, opts: &BuildOptions) -> Result<(), S
     };
 
     let mut outputs: Vec<(String, Output)> = vec![("SKILL.md".to_string(), render("SKILL.md")?)];
+    if opts.agent == Agent::Codex && frontmatter::disables_model_invocation(&read_text(&skill_md)?)
+    {
+        outputs.push((
+            "agents/openai.yaml".to_string(),
+            Output::Text(CODEX_NO_IMPLICIT_YAML.to_string()),
+        ));
+    }
     if src.join("pjp-env.txt").is_file() {
         outputs.push((
             "pjp-env.txt".to_string(),
@@ -254,6 +266,7 @@ mod tests {
     //!
     //! - build-skill が SKILL.md・references/**・pjp-env.txt だけを出し (.md は render、ほかは写す)、scripts/・assets/ を写さない。
     //!   `@SKILL_DIR@` は既定で src の実体のパス。render に誤りがあれば何も書かない
+    //! - Codex 向けにだけ、`disable-model-invocation: true` の skill に `agents/openai.yaml` (暗黙に呼ばない) を書く
     //! - build-public-skills が pjp-targets にエージェントを含まない skill を出さず、`@SKILL_DIR@` に渡した dir を入れる
     //! - compose-instructions (字・ファイル) が冒頭・共通・Dev Tracker の節を空行 1 つでつなぎ、ホストの値で出し分ける。ファイルの
     //!   ときは各ファイルの `@include` を読む
@@ -319,6 +332,47 @@ mod tests {
         // @host があるのにホストの値が無ければ誤り
         let e = build_skill(&src, &dest, &BuildOptions::new(Agent::Agy)).unwrap_err();
         assert!(e.contains("ホストの値"), "{e}");
+    }
+
+    #[test]
+    fn writes_codex_openai_yaml_for_skills_without_model_invocation() {
+        let t = TempDir::new("build-dmi");
+        t.write(
+            "src/pjp-manual/SKILL.md",
+            "---\nname: pjp-manual\ndescription: d\ndisable-model-invocation: true # 手で呼ぶ\n---\nbody\n",
+        );
+        t.write(
+            "src/pjp-auto/SKILL.md",
+            "---\nname: pjp-auto\ndescription: d\n---\nbody\n",
+        );
+        for (agent, want) in [
+            (Agent::Codex, true),
+            (Agent::Claude, false),
+            (Agent::Agy, false),
+        ] {
+            let dest = t.path().join(format!("out-{agent}"));
+            build_skill(
+                &t.path().join("src/pjp-manual"),
+                &dest.join("pjp-manual"),
+                &BuildOptions::new(agent),
+            )
+            .unwrap();
+            build_skill(
+                &t.path().join("src/pjp-auto"),
+                &dest.join("pjp-auto"),
+                &BuildOptions::new(agent),
+            )
+            .unwrap();
+            let yaml = dest.join("pjp-manual/agents/openai.yaml");
+            assert_eq!(yaml.is_file(), want, "{agent}");
+            if want {
+                assert_eq!(
+                    std::fs::read_to_string(yaml).unwrap(),
+                    "policy:\n  allow_implicit_invocation: false\n"
+                );
+            }
+            assert!(!dest.join("pjp-auto/agents").exists(), "{agent}");
+        }
     }
 
     #[test]
