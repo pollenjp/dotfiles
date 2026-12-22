@@ -23,7 +23,7 @@ pub mod video_offer_nudge;
 
 use crate::process::Sys;
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Windows に写した hook の名前 (`claude-hook <名前>`)。Linux の `nix/files/claude/hooks/<名前>.sh` と同じ名前 (`WINDOWS_ONLY` のものを除く)
 pub const NAMES: [&str; 12] = [
@@ -76,6 +76,22 @@ pub fn run(name: &str, raw: &str, sys: &dyn Sys) -> Option<String> {
 /// 流れを乱す)。panic の文は stderr に出る
 fn quiet(f: impl FnOnce() -> Option<String>) -> Option<String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(None)
+}
+
+/// agy の `Cwd`・Codex の `workdir` (コマンドが走る dir。相対なら入力の `cwd` から) を guard の cwd にする。在る dir でなければ `cwd` のまま
+/// (無い dir を渡すと、guard は自分の今の dir の repo を見て判定が緩む)。Windows では `..` と `/` をほどいた形にする
+pub fn shell_cwd(cwd: &str, dir: &str) -> String {
+    if dir.is_empty() {
+        return cwd.to_string();
+    }
+    let dir = Path::new(cwd).join(dir);
+    if !dir.is_absolute() || !dir.is_dir() {
+        return cwd.to_string();
+    }
+    std::path::absolute(&dir)
+        .unwrap_or(dir)
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// ホーム (Windows は `USERPROFILE`、ほかは `HOME`。Linux の hook の `${HOME}` に当たる)。

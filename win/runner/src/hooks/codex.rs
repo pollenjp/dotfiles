@@ -285,13 +285,14 @@ pub fn to_claude_shell_input(input: &Value, event: &str) -> Option<Value> {
     }
 }
 
-/// apply_patch の patch の本文 (`tool_input` が文字列ならそれ、object なら command・input・patch・raw_input の文字列)
+/// apply_patch の patch の本文 (`tool_input` が文字列ならそれ、object なら command・input・patch・raw_input のうち、空でない初めの文字列)
 fn patch_text(input: &Value) -> Option<String> {
     match input.get("tool_input")? {
         Value::String(s) => Some(s.clone()),
         Value::Object(m) => ["command", "input", "patch", "raw_input"]
             .iter()
-            .find_map(|k| m.get(*k).and_then(Value::as_str))
+            .filter_map(|k| m.get(*k).and_then(Value::as_str))
+            .find(|s| !s.is_empty())
             .map(str::to_string),
         _ => None,
     }
@@ -457,7 +458,7 @@ pub fn to_claude_inputs(input: &Value) -> Vec<Value> {
 }
 
 /// Codex CLI の PreToolUse 入力 (snake_case) を Claude Code の PreToolUse 入力へ正規化する。シェルのコマンドの `tool_name` は
-/// `hooks::AGENT_SHELL_TOOL`
+/// `hooks::AGENT_SHELL_TOOL`、cwd は `workdir` が在る dir ならそれ (`hooks::shell_cwd`)
 pub fn to_claude_input(input: &Value) -> Option<Value> {
     to_claude_input_as(input, hooks::AGENT_SHELL_TOOL)
 }
@@ -480,7 +481,7 @@ pub fn to_claude_input_as(input: &Value, shell: &str) -> Option<Value> {
         "Bash" | "PowerShell" | "shell" | "exec_command" | "shell_command" => Some(json!({
             "hook_event_name": "PreToolUse",
             "tool_name": shell,
-            "cwd": cwd,
+            "cwd": hooks::shell_cwd(&cwd, ti.get("workdir").and_then(Value::as_str).unwrap_or("")),
             "tool_input": { "command": extract_cmd(&ti) }
         })),
         "Write" | "write_file" | "write_to_file" => {
@@ -546,6 +547,9 @@ mod tests {
     //! - op-guard・public-vocab-guard・ref-review-gate を guard として流す
     //! - apply_patch は patch の Add・Update・Delete・Move ごとに Write・Edit になり (tool_input は文字列でも object でも)、public な repo の
     //!   docs/ に作る patch を docs-guard が止める
+    //! - シェルの `workdir` (絶対パスか、cwd からの相対パス) が在る dir なら guard の cwd にし、無い・ファイル・文字列でない・cwd の無い
+    //!   相対パスなら入力の cwd のまま
+    //! - patch の候補の空の文字列は飛ばし、後ろの候補 (command → input → patch → raw_input) を読む
     //! - lang-nudge は PreToolUse のシェルのコマンドで Codex の言い方の文を返し、PostToolUse では黙る
     //! - video-offer-nudge は gh pr create の出力と、apply_patch で新しく作った設計の文書で文を返す (直しただけのファイルでは返さない)
 
@@ -696,6 +700,65 @@ mod tests {
         assert_eq!(v["hookSpecificOutput"]["permissionDecision"], "deny");
         assert_eq!(run("op-guard", &input("op --version"), &sys), None);
         assert_eq!(run("ref-review-gate", &input("gh pr create"), &sys), None);
+    }
+
+    /// シェルの workdir が在る dir なら、それを guard の cwd にする
+    #[test]
+    fn workdir_becomes_the_guard_cwd() {
+        let t = crate::testutil::TempDir::new("codex-workdir");
+        t.write("base/sub/a.txt", "x\n");
+        t.write("other/b.txt", "x\n");
+        let path = |rel: &str| t.path().join(rel).to_string_lossy().into_owned();
+        let cwd_of = |cwd: &str, workdir: Value| {
+            let v = to_claude_inputs(&json!({ "cwd": cwd, "tool_name": "Bash",
+                "tool_input": { "command": "git push", "workdir": workdir } }));
+            assert_eq!(v.len(), 1);
+            assert_eq!(v[0]["tool_input"], json!({ "command": "git push" }));
+            v[0]["cwd"].as_str().unwrap().to_string()
+        };
+        let base = path("base");
+        let same = |got: &str, want: &str| {
+            assert_eq!(
+                std::fs::canonicalize(got).unwrap(),
+                std::fs::canonicalize(want).unwrap(),
+                "{got}"
+            );
+        };
+        same(&cwd_of(&base, json!(path("other"))), &path("other"));
+        same(&cwd_of("", json!(path("other"))), &path("other"));
+        same(&cwd_of(&base, json!("sub")), &path("base/sub"));
+        same(&cwd_of(&base, json!("../other")), &path("other"));
+        for bad in [
+            json!(""),
+            json!("no-such-dir"),
+            json!(path("no-such-dir")),
+            json!("sub/a.txt"),
+            json!(3),
+            json!(null),
+        ] {
+            assert_eq!(cwd_of(&base, bad.clone()), base, "{bad}");
+        }
+        assert_eq!(cwd_of("", json!("src")), "");
+    }
+
+    /// patch の候補が空の文字列なら、後ろの候補を読む
+    #[test]
+    fn empty_patch_candidates_are_skipped() {
+        let patch = "*** Begin Patch\n*** Add File: docs/x.md\n+x\n*** End Patch";
+        for ti in [
+            json!({ "command": "", "input": patch }),
+            json!({ "command": "", "input": "", "patch": patch }),
+            json!({ "command": 3, "input": "", "patch": null, "raw_input": patch }),
+        ] {
+            for name in ["apply_patch", "Write", "Edit"] {
+                let v = to_claude_inputs(
+                    &json!({ "cwd": "/repo", "tool_name": name, "tool_input": ti }),
+                );
+                assert_eq!(v.len(), 1, "{name}: {ti}");
+                assert_eq!(v[0]["tool_name"], "Write", "{name}: {ti}");
+                assert_eq!(v[0]["tool_input"]["file_path"], "/repo/docs/x.md");
+            }
+        }
     }
 
     /// apply_patch は patch が触るファイルごとに Write (作る・移す先) か Edit (直す・消す) にする。tool_input は文字列でも object でも

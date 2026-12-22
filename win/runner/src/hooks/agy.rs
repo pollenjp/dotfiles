@@ -315,7 +315,7 @@ fn norm_mcp(name: &str) -> String {
 }
 
 /// Antigravity の PreToolUse 入力 (camelCase) を Claude Code の PreToolUse 入力 (snake_case) へ変換する。run_command はシェルのコマンド
-/// (`tool_name` は `hooks::AGENT_SHELL_TOOL`)
+/// (`tool_name` は `hooks::AGENT_SHELL_TOOL`、cwd は `Cwd` が在る dir ならそれ (`hooks::shell_cwd`))
 pub fn to_claude_input(input: &Value) -> Option<Value> {
     to_claude_input_as(input, hooks::AGENT_SHELL_TOOL)
 }
@@ -369,7 +369,7 @@ pub fn to_claude_input_as(input: &Value, shell: &str) -> Option<Value> {
             Some(json!({
                 "hook_event_name": "PreToolUse",
                 "tool_name": shell,
-                "cwd": cwd,
+                "cwd": hooks::shell_cwd(&cwd, args.get("Cwd").and_then(Value::as_str).unwrap_or("")),
                 "tool_input": { "command": cmd }
             }))
         }
@@ -406,6 +406,8 @@ mod tests {
     //!   (DOTFILES_WIN_BASH_PARITY=1)
     //! - run_command は Windows では PowerShell として guard に渡り、PowerShell の lexer だけが読む形 (Start-Process の後ろの op.exe) も止める
     //! - op-guard・public-vocab-guard・ref-review-gate を guard として流す (素の op.exe を止め、承認の要らない op と op-reason は通す)
+    //! - run_command の `Cwd` (絶対パスか、cwd からの相対パス) が在る dir なら guard の cwd にし、無い・ファイル・文字列でない・cwd の無い
+    //!   相対パスなら入力の cwd のまま
     //! - lang-nudge: PostToolUse の run_command を PreToolUse の入力として流し、agy の言い方 (Skill tool と書かない) の文を控えに書く
     //! - video-offer-nudge: 新しく作る write_to_file (Overwrite・Append が無い) の設計の文書で文を控えに書き、上書きでは書かない
 
@@ -863,6 +865,45 @@ mod tests {
             }))
             .is_none()
         );
+    }
+
+    /// run_command の Cwd が在る dir なら、それを guard の cwd にする
+    #[test]
+    fn command_cwd_becomes_the_guard_cwd() {
+        let t = TempDir::new("agy-cwd");
+        t.write("base/sub/a.txt", "x\n");
+        t.write("other/b.txt", "x\n");
+        let path = |rel: &str| t.path().join(rel).to_string_lossy().into_owned();
+        let cwd_of = |cwd: &str, dir: Value| {
+            let v = to_claude_input(&json!({ "cwd": cwd, "toolCall": { "name": "run_command",
+                "args": { "CommandLine": "git push", "Cwd": dir } } }))
+            .unwrap();
+            assert_eq!(v["tool_input"], json!({ "command": "git push" }));
+            v["cwd"].as_str().unwrap().to_string()
+        };
+        let base = path("base");
+        let same = |got: &str, want: &str| {
+            assert_eq!(
+                std::fs::canonicalize(got).unwrap(),
+                std::fs::canonicalize(want).unwrap(),
+                "{got}"
+            );
+        };
+        same(&cwd_of(&base, json!(path("other"))), &path("other"));
+        same(&cwd_of("", json!(path("other"))), &path("other"));
+        same(&cwd_of(&base, json!("sub")), &path("base/sub"));
+        same(&cwd_of(&base, json!("../other")), &path("other"));
+        for bad in [
+            json!(""),
+            json!("no-such-dir"),
+            json!(path("no-such-dir")),
+            json!("sub/a.txt"),
+            json!(3),
+            json!(null),
+        ] {
+            assert_eq!(cwd_of(&base, bad.clone()), base, "{bad}");
+        }
+        assert_eq!(cwd_of("", json!("src")), "");
     }
 
     #[test]
