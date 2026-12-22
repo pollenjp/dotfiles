@@ -68,7 +68,7 @@ MSI で UserPath (置き場所をユーザーの PATH の末尾に足す) も入
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '0.1.0',
+    [string]$Version = '0.1.2',
     [switch]$Check,
     [string]$InstallDir = '',
     [ValidateSet('msi', 'zip')]
@@ -94,6 +94,12 @@ function Get-LinkPickerReleases {
             Zip         = '13b7ac59320879bd581407676319b6ae96a60e3c95ed46dbc5cfce38d8d6805d'
             Exe         = '110d139eff529229e37f895bb052c81ba0c32185b16cbcd199a5f47f433d01e6'
             ProductCode = '{8EDF0C67-8F9F-4B17-895E-14AC633E5D3E}'
+        }
+        '0.1.2' = @{
+            Msi         = '508475b89972631b32e4a6afa153211146e328d72936b4b4bb35fc7749ccd491'
+            Zip         = '152770d86b631173f7e3a40bb6c713110ff2203e2a1980860b35a58628cdac52'
+            Exe         = 'ddaf4e86611012d0ca63d67fce720a45c6d5473b0e050f369f8b9e204c4ca2c6'
+            ProductCode = '{EA369A20-F47E-4D9A-9C0E-9F398390DB53}'
         }
     }
 }
