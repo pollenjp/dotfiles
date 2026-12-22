@@ -60,6 +60,7 @@ pub mod one_password;
 pub mod op_reason_hook;
 #[cfg(test)]
 mod op_reason_ps1;
+pub mod op_reason_skill;
 pub mod orca_cli_path;
 pub mod orca_hub;
 pub mod orca_settings;
@@ -545,6 +546,9 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
     for spec in tool_skill::SPECS {
         steps.push(Box::new(tool_skill::ToolSkill(spec)));
     }
+    for spec in op_reason_skill::SPECS {
+        steps.push(Box::new(op_reason_skill::OpReasonSkill(spec)));
+    }
     for spec in ps1::SPECS {
         steps.push(Box::new(ps1::Ps1Step(spec)));
     }
@@ -672,8 +676,10 @@ mod tests {
                 (97, "voicemeeter"),
                 (98, "agy-hc-skill"),
                 (98, "agy-herdr-app-skill"),
+                (98, "agy-op-reason-skill"),
                 (98, "codex-hc-skill"),
                 (98, "codex-herdr-app-skill"),
+                (98, "codex-op-reason-skill"),
                 (98, "discord-settings"),
                 (98, "google-ime"),
                 (98, "hc-skill"),
@@ -682,6 +688,7 @@ mod tests {
                 (98, "herdr-app-skill"),
                 (98, "mise-shims-path"),
                 (98, "mise-tools"),
+                (98, "op-reason-skill"),
                 (98, "orca-cli-path"),
                 (98, "orca-hub"),
                 (98, "orca-settings"),

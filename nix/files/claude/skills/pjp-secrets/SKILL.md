@@ -100,7 +100,7 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
    - 作る前に、どの vault にどの題・どの種類で作るかを 1 行で伝える (知らせるだけで、答えは待たない)。vault は同じ用途の参照が
      使っている vault を選ぶ。cron などで無人で動かす見込みがあれば専用の vault にする (下の「人が承認できない処理」)。手がかりが
      無ければ `Private`
-   - 打つと 1Password の承認の窓が出る (WSL の op-reason)。窓が通らなかった (時間切れ・閉じられた・拒否。ユーザーが席を外して
+   - 打つと 1Password の承認の窓が出る (op-reason)。窓が通らなかった (時間切れ・閉じられた・拒否。ユーザーが席を外して
      いるなど) ときだけ、「いま打ち直してよいか」をユーザーに聞いてターンを終え、よいと言われてから 1 回打ち直す。聞かずに繰り返さない
      (下の「理由と承認」)
    - 用が済んだら消す項目は、題の頭に `🚧 ` を付ける (下の「一時的な項目」)。エージェントが op で作る項目なので、題の頭に
@@ -134,7 +134,8 @@ repo の道具に、このマシンのプロファイルの Notion の API キ�
 
    (op の `item create`・`item edit` は stdin が pipe・file・socket だとそこから項目のテンプレートを読むので、テンプレートは最小の
    JSON を流して `-` を付ける。テンプレートを流さない呼び出しは `</dev/null` を付ける (下の「既にある項目の欄を書き換える」)。op が wrapper の op-reason でない
-   マシン (素の op) では `--reason` を外す。jq が無ければ API 認証情報の器も出力を捨て、参照は 3 の pjp-op-ref で ID にする)
+   マシン (素の op) では `--reason` を外す。jq が無ければ API 認証情報の器も出力を捨て、参照は 3 の pjp-op-ref で ID にする。
+   **Windows では `op` を `op-reason` と打ち、PowerShell ではパイプで流さず `references/windows.md` の形で打つ** (5.1 のパイプは BOM を付ける))
 
    作ったら、ユーザーには「1Password のアプリで vault `<vault>` の項目 `🤖 <名前>` を開き、欄 `credential` に値を貼って保存して
    ください」とだけ頼み、貼ったと言われてから先へ進む (参照を貼ってもらう往復は要らない。空の欄も op は解くので、`-- true` では
@@ -409,7 +410,7 @@ op --reason "<何のために何を書き換えるか>" item edit <項目の ID>
 
 ## program の書き方
 
-- 環境変数を読むだけにし、op を呼ばない。repo の script に `op --reason …` を書かない (`--reason` は WSL の wrapper (op-reason) にだけある
+- 環境変数を読むだけにし、op を呼ばない。repo の script に `op --reason …` を書かない (`--reason` は wrapper (op-reason) にだけある
   flag で、ほかのマシンの op では落ちる。CI では CI のシークレットを環境変数で渡せばそのまま動く)
 - 起こすのは実行ファイルそのもの。`cargo run`・`npm run` は build の script や依存のコードにも値を渡すので、build してから
   `pjp-op-env … -- ./target/release/<名前>` で起こす (`pjp notion-profile exec` も同じ)
@@ -441,6 +442,7 @@ op --reason "<何のために何を書き換えるか>" item edit <項目の ID>
 | 状況 | 見分け方 | すること |
 | --- | --- | --- |
 | WSL の op が wrapper (op-reason) | `~/.local/state/dotfiles/op-reason.json` (旧 `claude-op-reason.json`) の `enable` が true | pjp-op-env を使う (pjp-op-env が op に `--reason` を付ける)。op を自分で打つ前に、初めてなら `op-reason --skill` で wrapper の手引き (理由の書き方・拒否・時間切れのあとにすること) を読む |
+| Windows (WSL でない) | `op-reason` が PATH にある (`Get-Command op-reason`。op-reason.exe か、Smart App Control で止まるホストは op-reason.ps1・.cmd) | 手順の `op --reason …` は全部 `op-reason --reason …` と打つ。素の `op`・`op.exe` は打たない (理由の窓が出ない)。初めてなら `op-reason --skill` を読む。PowerShell の形 (テンプレート・`</dev/null`・jq) は `references/windows.md`。pjp-op-env・pjp-op-ref は無い (下の行) |
 | 素の op のマシン | `enable` が true でなく、`command -v op` がある | pjp-op-env を使う (pjp-op-env は op に `--reason` を付けない) |
 | pjp-op-env が無い | `command -v pjp-op-env` が無い | 平文に逃げず、ユーザーに渡し方を聞く |
 | pjp-op-ref が無い | `command -v pjp-op-ref` が無い (dotfiles が pjp-op-ref の入る前の版) | 名前の参照のまま書く (pjp-op-env はどちらも解く。題に 🚧・🤖 のある項目は上の「一時的な項目」)。`op item get` を素で打って ID を探さない |
@@ -518,6 +520,7 @@ op --reason "<何のために何を書き換えるか>" item edit <項目の ID>
   聞かずに `exec` で起こそうとした
 - `pjp token-push` を `--dry-run` なしで打とうとした (流し込むのはユーザー。道具に断られても、包んで打ち直さない)
 - WSL で `op run` を打とうとした・`op read` を値ごとに打とうとした
+- Windows で素の `op`・`op.exe` を打とうとした・PowerShell でテンプレートの JSON をパイプで op-reason に流そうとした
 - `echo $KEY`・`env`・`printenv`・`set -x`・`ps eww <pid>`・`/proc/<pid>/environ`・`op item get --reveal`
 - ID を探すのに `op item get … --format json` を素で打とうとした (pjp-op-ref を使う)
 - `.env` に触れる `git diff`・`git show`・`git log -p`、`.env.local` などほかの env のファイルを Read で開く
