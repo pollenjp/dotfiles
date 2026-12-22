@@ -641,6 +641,13 @@ function Install-AskReason { & "$HOME\.config\powershell\Install-AskReason.ps1" 
 # 既定のブラウザは替えない (設定 → アプリ → 既定のアプリ で人が選ぶ)。
 function Install-LinkPicker { & "$HOME\.config\powershell\Install-LinkPicker.ps1" @args }
 
+# Windows の pJPD (インタラクティブ構成図エディタのデスクトップアプリ。自作の OSS) を、dotfiles で固定した版に揃える。
+# 中身は同じ場所へ配る Install-Pjpd.ps1 (win/README.md の「pJPD」)。-Check なら確かめるだけ。
+# GitHub の Release の per-user の MSI (SAC 等向けは -Method zip) を、SHA-256 と展開中身の Tree が合うときだけ %LOCALAPPDATA%\Programs\pJPD に
+# 入れる (UAC は出ない。既定で .json ディスパッチャも登録し、外すなら -JsonDispatcher $false)。pjpd-app.exe・pjpd-open.exe が動いていれば止まるので、
+# 窓を閉じてから打ち直す。dotfiles apply でも揃える。
+function Install-Pjpd { & "$HOME\.config\powershell\Install-Pjpd.ps1" @args }
+
 # Windows の ntn (Notion の CLI。winget の Notion.ntn) を、dotfiles で固定した版に揃える。
 # 中身は同じ場所へ配る Install-Ntn.ps1 (win/README.md の「ntn」)。-Check なら確かめるだけ。
 # 入れ替えが要るときは、動いている ntn を先に終わらせる (動いていると止まる)。dotfiles apply でも揃える。

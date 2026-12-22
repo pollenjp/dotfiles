@@ -11,8 +11,8 @@
 | グループ | 使う PC と何を入れるか | 入る道具の switch |
 | --- | --- | --- |
 | `minimum` | どの PC にも初めからあってほしいもの (基本の道具と、証明書の束・掃除)。ほとんどのホストはこれにして、使う道具をホストのファイルで足す (グループを書かないホストもこれ) | 2 / 22 |
-| `almost` | all から Windows の画面自動操作 (windowsCuaDriver) だけを除いたもの (Linux の道具は all と同じ、Windows は windowsCuaDriver だけ既定で off)。GUI 自動操作を入れずに全道具を揃えたい PC で選ぶ | 22 / 22 |
-| `all` | 道具を全部入れる (minimum・almost の全部と、windowsCuaDriver を含むほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」) | 22 / 22 |
+| `almost` | all から all だけの Windows 道具 (windowsCuaDriver・windowsPjpd) を除いたもの (Linux の道具は all と同じ、Windows はこれらだけ既定で off)。これらを入れずに他の全部を揃えたい PC で選ぶ | 22 / 22 |
+| `all` | 道具を全部入れる (minimum・almost の全部と、windowsCuaDriver・windowsPjpd を含むほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」) | 22 / 22 |
 
 `minimum` ⊂ `almost` ⊂ `all`。グループを書かないホストは `minimum`。
 
@@ -108,6 +108,7 @@ Nix の option を持たず、Windows の runner のホストの値 (dotfiles-pr
 | Windows に WSL と distro (ホストの値の [wsl]) を入れる (UAC・再起動) | `windowsWsl` | off | on | on |  |
 | Windows のプライバシーの設定を共有しない側に揃える (PC 全体のものは UAC) | `windowsPrivacy` | off | on | on |  |
 | Windows の Cua Driver MCP (画面設定の自動操作) | `windowsCuaDriver` | off | off | on |  |
+| Windows の pJPD (構成図エディタ) | `windowsPjpd` | off | off | on |  |
 | pollenjp の private な repo (dotfiles-private・agent-skills-private) (Windows) | `pjpPrivateRepos` | off | on | on | `windowsGh` |
 | Windows の GitHub CLI (gh) の導入とログイン | `windowsGh` | off | on | on |  |
 

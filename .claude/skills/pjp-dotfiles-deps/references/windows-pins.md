@@ -121,6 +121,8 @@ Windows に固定した版は、Windows の runner が揃える。ユーザー�
   流れで上げる。`nix/README.md` の「ask-reason の新しい版を出したとき」)
 - link-picker (`win/link-picker/Install-LinkPicker.ps1`。自作のアプリ。公開からの猶予を置かず、Release を出す流れで上げる。`win/README.md` の
   「link-picker の新しい版を出したとき」)
+- pJPD (`win/pjpd/Install-Pjpd.ps1`。自作のアプリ。公開からの猶予を置かず、Release を出す流れで上げる。`win/README.md` の
+  「pJPD の新しい版を出したとき」)
 - winget 自身 (`win/winget/Install-WinGet.ps1`。固定した版は下限で、新しい版を追いかけない。上げるのは道具が新しい winget を前提に
   するとき・直したい不具合があるときだけ。`win/README.md` の「winget の固定した版を上げる」)
 - 週 1 回の CI (`winget-versions` の猶予 30 日・`herdr-app-installers` の猶予 7 日・`codex-version` の猶予 7 日) は、これと別に今までどおり
