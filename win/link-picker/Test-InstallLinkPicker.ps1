@@ -282,10 +282,11 @@ try {
     Copy-Item -LiteralPath $msi -Destination $next
     $rebuildCode = '{' + [guid]::NewGuid().ToString().ToUpperInvariant() + '}'
     $nextCode = '{' + [guid]::NewGuid().ToString().ToUpperInvariant() + '}'
+    $nextVersion = ([version]$Version | ForEach-Object { "$($_.Major).$($_.Minor).$($_.Build + 1)" })
     [LinkPickerRunnerTest]::Rewrite($rebuild, $rebuildCode, $null, '{' + [guid]::NewGuid().ToString().ToUpperInvariant() + '}')
-    [LinkPickerRunnerTest]::Rewrite($next, $nextCode, '0.1.1', '{' + [guid]::NewGuid().ToString().ToUpperInvariant() + '}')
+    [LinkPickerRunnerTest]::Rewrite($next, $nextCode, $nextVersion, '{' + [guid]::NewGuid().ToString().ToUpperInvariant() + '}')
     # 作った MSI の値を読み直す (書き換えが崩れていれば、ここで止める)
-    foreach ($made in @(@($rebuild, $rebuildCode, $Version), @($next, $nextCode, '0.1.1'))) {
+    foreach ($made in @(@($rebuild, $rebuildCode, $Version), @($next, $nextCode, $nextVersion))) {
         $got = @('ProductCode', 'ProductVersion', 'UpgradeCode' | ForEach-Object { [LinkPickerRunnerTest]::GetProperty($made[0], $_) }) -join ' '
         if ($got -ne "$($made[1]) $($made[2]) $UpgradeCode") { throw "作った MSI の値が違う ($($made[0])): $got" }
     }
@@ -341,9 +342,9 @@ try {
     Write-Host '## 6. 新しい版から下げる (/x してから /i)'
     $rc = Invoke-MsiExec "/i `"$next`" /qn" 'next'
     Check '次の版の MSI は上げる (0)' ($rc -eq 0) "exit=$rc"
-    Check 'product は次の版' ((Get-Products) -join ',' -eq $nextCode -and (Get-ProductVersion $nextCode) -eq '0.1.1')
+    Check 'product は次の版' ((Get-Products) -join ',' -eq $nextCode -and (Get-ProductVersion $nextCode) -eq $nextVersion)
     $r = Invoke-Target
-    Check '下げて 1' ($r.Code -eq 1 -and $r.Text.Contains('登録の版 (0.1.1) から上げられないので、先に外す')) "code=$($r.Code)"
+    Check '下げて 1' ($r.Code -eq 1 -and $r.Text.Contains("登録の版 ($nextVersion) から上げられないので、先に外す")) "code=$($r.Code)"
     Check 'product は固定した build' ((Get-Products) -join ',' -eq $Rel.ProductCode) "products=$((Get-Products) -join ', ')"
 
     Check 'MSI の流れで、設定と控え (%APPDATA%\link-picker) は変わらない' ((& $stateHash) -eq $stateBefore) (& $stateHash)
