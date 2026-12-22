@@ -104,6 +104,8 @@ pub const REGISTRATIONS: &[(&str, &str, &str, &str)] = &[
     ),
     // repo の ref-review の skill の pr_gate.py の写し (Linux は repo の .claude/settings.json が python3 で起こす。hooks::WINDOWS_ONLY)
     ("PreToolUse", "Bash|PowerShell", "", "ref-review-gate"),
+    // op・op.exe の直打ちを止める Windows の guard (Linux の op-reason-guard.sh の「打つ前」に当たる。hooks::WINDOWS_ONLY)
+    ("PreToolUse", "Bash|PowerShell", "", "op-guard"),
 ];
 
 /// Linux の組の形に戻す (matcher の `Bash|PowerShell` は `Bash`。PowerShell だけの組 (if の PowerShell(…)) は None)。Linux の
@@ -688,7 +690,7 @@ mod tests {
         assert!(text.find("\"hooks\"").unwrap() < text.find("\"env\"").unwrap());
         let v = after.to_value();
         let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(pre.len(), 10);
+        assert_eq!(pre.len(), 11);
         assert_eq!(pre[0]["hooks"][0]["command"], "pjp hub guard");
         assert_eq!(pre[1]["matcher"], "Write|Edit|MultiEdit|NotebookEdit");
         assert_eq!(pre[2]["matcher"], "Bash|PowerShell");
@@ -709,6 +711,11 @@ mod tests {
         assert_eq!(
             pre[9]["hooks"][0]["args"],
             serde_json::json!(["claude-hook", "ref-review-gate"])
+        );
+        assert_eq!(pre[10]["matcher"], "Bash|PowerShell");
+        assert_eq!(
+            pre[10]["hooks"][0]["args"],
+            serde_json::json!(["claude-hook", "op-guard"])
         );
         assert_eq!(pre[1]["hooks"][0]["command"], EXE);
         assert_eq!(

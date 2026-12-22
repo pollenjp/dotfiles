@@ -1,12 +1,12 @@
 //! agy-hooks (order 50): Windows の Antigravity (`agy`) の `%USERPROFILE%\.gemini\config\hooks.json` に、
-//! runner が写した `dotfiles-agy.exe` (`agy-hook <guard>`) の 4 つの guard と念押しの hook (nudge) を `dotfiles-*` トップレベルキーで
+//! runner が写した `dotfiles-agy.exe` (`agy-hook <guard>`) の guard (`REGISTRATIONS`) と念押しの hook (nudge) を `dotfiles-*` トップレベルキーで
 //! 部分管理する。Linux の `nix/scripts/bootstrap-agy-hooks.sh` に当たる。
 //!
-//! 念押しは Windows の Claude Code に写したもののうち agy に場面のある pr-assignee-nudge と run-through-nudge: キー `dotfiles-pr-assignee-nudge` の
-//! PostToolUse (matcher `run_command`) に `agy-hook pr-assignee-nudge`、キー `dotfiles-run-through-nudge` の PostToolUse (matcher
-//! `read_file|view_file`。agy に Skill tool は無く、skill の SKILL.md をこの道具で読む) に `agy-hook run-through-nudge` (どちらも文を会話ごとの
-//! 控えに書く) を、キー `dotfiles-nudge-inject` の PreInvocation に `agy-hook nudge-inject` (控えを次のモデルの呼び出しの前に injectSteps で
-//! 差し込む) を置く (agy の PostToolUse には文脈に文を差し込む口が無い。`crate::hooks::agy`)。superpowers の skill は手順 agy-superpowers が配る。
+//! 念押しは Windows の Claude Code に写したもののうち agy に場面のあるもの (`NUDGE_REGISTRATIONS`): キー `dotfiles-<名前>` の PostToolUse に
+//! `agy-hook <名前>` (pr-assignee-nudge・lang-nudge は matcher `run_command`、video-offer-nudge は `run_command|write_to_file`、run-through-nudge は
+//! `read_file|view_file`。agy に Skill tool は無く、skill の SKILL.md をこの道具で読む。どれも文を会話ごとの控えに書く) を、キー
+//! `dotfiles-nudge-inject` の PreInvocation に `agy-hook nudge-inject` (控えを次のモデルの呼び出しの前に injectSteps で差し込む) を置く
+//! (agy の PostToolUse・PreToolUse には文脈に文を差し込む口が無い。`crate::hooks::agy`)。superpowers の skill は手順 agy-superpowers が配る。
 //!
 //! 既存のユーザー定義キーと順序は `ojson` で保持し、古い `dotfiles-*` キーは掃除する。
 //! 変更があるときだけ前の中身を `%LOCALAPPDATA%\dotfiles\state\agy-hooks\backup\` へ退避してから原子的に書き換える。
@@ -39,7 +39,8 @@ use std::path::{Path, PathBuf};
 /// バックアップの保持数
 const BACKUPS: usize = 10;
 
-/// 登録する 4 つの guard: `(トップレベルキー, matcher, guard 名)`
+/// 登録する guard: `(トップレベルキー, matcher, guard 名)`。キーは `dotfiles-<guard 名>` (Linux の bootstrap-agy-hooks.sh と同じ形。Windows
+/// だけの op-guard・ref-review-gate も)
 pub const REGISTRATIONS: &[(&str, &str, &str)] = &[
     (
         "dotfiles-docs-guard",
@@ -57,15 +58,28 @@ pub const REGISTRATIONS: &[(&str, &str, &str)] = &[
         "run_command",
         "install-iac-guard",
     ),
+    ("dotfiles-op-guard", "run_command", "op-guard"),
+    (
+        "dotfiles-public-vocab-guard",
+        "run_command",
+        "public-vocab-guard",
+    ),
+    ("dotfiles-ref-review-gate", "run_command", "ref-review-gate"),
 ];
 
-/// 念押しの hook: `(トップレベルキー, PostToolUse の matcher, hook 名)`
+/// 念押しの hook: `(トップレベルキー, PostToolUse の matcher, hook 名)`。キーと matcher は Linux の bootstrap-agy-hooks.sh と同じ
 pub const NUDGE_REGISTRATIONS: &[(&str, &str, &str)] = &[
     (
         "dotfiles-pr-assignee-nudge",
         "run_command",
         "pr-assignee-nudge",
     ),
+    (
+        "dotfiles-video-offer-nudge",
+        "run_command|write_to_file",
+        "video-offer-nudge",
+    ),
+    ("dotfiles-lang-nudge", "run_command", "lang-nudge"),
     (
         "dotfiles-run-through-nudge",
         "read_file|view_file",
@@ -99,7 +113,7 @@ pub fn compact_guard_command(exe: &Path, sub: &str) -> Result<String, String> {
     Ok(format!("{} compact-guard {sub}", exe.display()))
 }
 
-/// op-reason の SSH の理由の hook のキー (dotfiles-* の名前空間。キーの名前の順で dotfiles-op-reason-guard・dotfiles-xref-guard より前に流れる)
+/// op-reason の SSH の理由の hook のキー (dotfiles-* の名前空間。キーの名前の順で dotfiles-public-vocab-guard・dotfiles-xref-guard より前に流れる)
 pub const OP_REASON_KEY: &str = "dotfiles-op-reason";
 
 /// op-reason の SSH の理由の hook の command (`<op-reason.exe> --hook agy`。`hook_command` と同じく引用符を付けない)。空白や cmd の特殊な
@@ -173,7 +187,7 @@ fn load(p: &Path) -> Result<(OValue, bool), String> {
     }
 }
 
-/// `dotfiles-*` 以外のキーと順序を保持し、4 件の guard と念押しの `dotfiles-*` エントリ (と、`op` があれば op-reason の hook、`ask` が
+/// `dotfiles-*` 以外のキーと順序を保持し、guard と念押しの `dotfiles-*` エントリ (と、`op` があれば op-reason の hook、`ask` が
 /// あれば ask-reason の hook) を反映した JSON を返す。
 /// `op` は置く op-reason の hook の op-reason.exe、`ask` は置く ask-reason の hook の ask-reason.exe (どちらも引用符なしで書けるパス。None
 /// なら置かない)
@@ -341,7 +355,7 @@ impl Step for AgyHooks {
         StepInfo {
             id: "agy-hooks",
             order: 50,
-            title: "Antigravity (agy) の ~/.gemini/config/hooks.json の dotfiles-* キーへ 4 件の guard と念押しの hook を登録する",
+            title: "Antigravity (agy) の ~/.gemini/config/hooks.json の dotfiles-* キーへ guard と念押しの hook を登録する",
             gate: Gate::Tool("windowsAgy"),
             ported: true,
         }
@@ -507,7 +521,8 @@ impl Step for AgyHooks {
 mod tests {
     //! ## 確かめること
     //!
-    //! - 新規作成で 4 件の dotfiles-* キーが二重引用符なし形式で書かれ、2 回目は登録済みでバックアップを作らない
+    //! - 登録する guard と念押しの名前は口 (hooks::agy) が受ける名前と同じで、キーは dotfiles-<名前>
+    //! - 新規作成で guard の dotfiles-* キーが二重引用符なし形式で書かれ、2 回目は登録済みでバックアップを作らない
     //! - 念押し: dotfiles-pr-assignee-nudge の PostToolUse (matcher run_command) に `agy-hook pr-assignee-nudge`、dotfiles-nudge-inject の
     //!   PreInvocation (組なし) に `agy-hook nudge-inject` を置く。dotfiles-run-through-nudge の PostToolUse (matcher read_file|view_file) に
     //!   `agy-hook run-through-nudge` を置く
@@ -528,6 +543,26 @@ mod tests {
     use crate::manifest::Roots;
     use crate::process::{Exit, RunResult};
     use crate::testutil::{FakeSys, TempDir};
+
+    /// 登録する名前と、口 (`hooks::agy`) が受ける名前が同じ (口は知らない名前を黙って通すので、食い違うと guard が効かない)。キーは
+    /// `dotfiles-<名前>`
+    #[test]
+    fn registered_names_are_what_the_adapter_takes() {
+        let guards: Vec<&str> = REGISTRATIONS.iter().map(|r| r.2).collect();
+        let mut want = crate::hooks::agy::NAMES.to_vec();
+        let mut got = guards.clone();
+        want.sort_unstable();
+        got.sort_unstable();
+        assert_eq!(got, want);
+        let mut nudges: Vec<&str> = NUDGE_REGISTRATIONS.iter().map(|r| r.2).collect();
+        let mut want = crate::hooks::agy::NUDGES.to_vec();
+        nudges.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(nudges, want);
+        for (key, _, name) in REGISTRATIONS.iter().chain(NUDGE_REGISTRATIONS) {
+            assert_eq!(*key, format!("dotfiles-{name}"));
+        }
+    }
 
     #[test]
     fn manages_dotfiles_keys_and_preserves_user_keys() {

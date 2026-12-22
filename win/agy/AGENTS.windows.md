@@ -18,6 +18,6 @@
 - Git Bash には時刻帯のデータ (zoneinfo) が無く、`TZ=Asia/Tokyo date` は誤りを出さずに UTC (GMT) を返す。Git Bash で日本時間を出すときは
   POSIX の形の `TZ=JST-9` を付けるか (`TZ=JST-9 date +%Y%m%d%H%M`)、PowerShell の `Get-Date` を使う
 <!-- @host: onePassword -->
-- SSH の中継を使うホストの op-reason の hook は、ssh の見える git (`git fetch`・`git push` など) を相手が HTTPS でも理由が無ければ止める。
-  止められたら、何のために・どこへを 1 文の理由にして `OPREASON_SSH_REASON` に付けて打ち直す (GitHub は HTTPS で通るので、窓は出ない)
+- SSH の中継を使うホストの op-reason の hook は、ssh の見える git (`git fetch`・`git push` など) を、行き先が HTTPS だけと分からなければ理由が無いと止める。
+  止められたら、何のために・どこへを 1 文の理由にして `OPREASON_SSH_REASON` に付けて打ち直す (HTTPS なら窓は出ない)
 <!-- @end -->

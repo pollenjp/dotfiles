@@ -1,10 +1,11 @@
 //! codex-hooks (order 50): Windows の Codex CLI の `%USERPROFILE%\.codex\hooks.json` に、
-//! runner が写した `dotfiles-codex.exe` (`codex-hook <guard>`) の 4 つの guard を `hooks.PreToolUse` 内へ、念押しの hook (nudge) を
-//! `hooks.PostToolUse` 内へ部分管理する。Linux の `nix/scripts/bootstrap-codex-hooks.sh` に当たる。
+//! runner が写した `dotfiles-codex.exe` (`codex-hook <guard>`) の guard (`REGISTRATIONS`) を `hooks.PreToolUse` 内へ、念押しの hook (nudge) を
+//! `hooks.PreToolUse`・`hooks.PostToolUse` 内へ部分管理する。Linux の `nix/scripts/bootstrap-codex-hooks.sh` に当たる。
 //!
-//! 念押しは Windows の Claude Code に写したもののうち Codex に場面のある pr-assignee-nudge と run-through-nudge (matcher はシェルの名前、
-//! `codex-hook pr-assignee-nudge`・`codex-hook run-through-nudge`)。Codex の PostToolUse は additionalContext で文脈に文を足せる
-//! (`crate::hooks::codex`)。run-through-nudge は、シェルのコマンドが superpowers の skill (手順 codex-superpowers が配る) の SKILL.md を読んだとき。
+//! 念押しは Windows の Claude Code に写したもののうち Codex に場面のあるもの。Claude Code と同じ event に置く: PreToolUse に lang-nudge
+//! (`PRE_NUDGE_REGISTRATIONS`)、PostToolUse に pr-assignee-nudge・video-offer-nudge (シェルと apply_patch)・run-through-nudge
+//! (`POST_REGISTRATIONS`)。Codex の PreToolUse・PostToolUse は additionalContext で文脈に文を足せる (`crate::hooks::codex`)。run-through-nudge は、
+//! シェルのコマンドが superpowers の skill (手順 codex-superpowers が配る) の SKILL.md を読んだとき。
 //!
 //! ユーザー定義の PreToolUse エントリや他イベントは `ojson` で保持し、dotfiles 管理エントリだけを差し替える。
 //! 変更があるときだけ前の中身を `%LOCALAPPDATA%\dotfiles\state\codex-hooks\backup\` へ退避してから原子的に書き換える。
@@ -33,10 +34,11 @@ use std::path::{Path, PathBuf};
 
 const BACKUPS: usize = 10;
 
-/// 登録する 4 つの guard: `(matcher, guard 名)`
+/// 登録する guard: `(matcher, guard 名)`。編集の guard の matcher には Codex のファイル編集の道具 `apply_patch` も入れる (アダプタが patch の
+/// 触るファイルごとに Write・Edit に直す。`crate::hooks::codex::to_claude_inputs`)
 pub const REGISTRATIONS: &[(&str, &str)] = &[
     (
-        "Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+        "apply_patch|Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
         "docs-guard",
     ),
     (
@@ -51,13 +53,35 @@ pub const REGISTRATIONS: &[(&str, &str)] = &[
         "Bash|PowerShell|shell|exec_command|shell_command",
         "install-iac-guard",
     ),
+    (
+        "Bash|PowerShell|shell|exec_command|shell_command",
+        "op-guard",
+    ),
+    (
+        "Bash|PowerShell|shell|exec_command|shell_command",
+        "public-vocab-guard",
+    ),
+    (
+        "Bash|PowerShell|shell|exec_command|shell_command",
+        "ref-review-gate",
+    ),
 ];
+
+/// PreToolUse の念押しの hook: `(matcher, hook 名)`。guard (と op-reason の hook) の後ろに置く (Linux の bootstrap-codex-hooks.sh と同じ)
+pub const PRE_NUDGE_REGISTRATIONS: &[(&str, &str)] = &[(
+    "Bash|PowerShell|shell|exec_command|shell_command",
+    "lang-nudge",
+)];
 
 /// 念押しの hook: `(PostToolUse の matcher, hook 名)`
 pub const POST_REGISTRATIONS: &[(&str, &str)] = &[
     (
         "Bash|PowerShell|shell|exec_command|shell_command",
         "pr-assignee-nudge",
+    ),
+    (
+        "Bash|PowerShell|shell|exec_command|shell_command|apply_patch|Write|Edit",
+        "video-offer-nudge",
     ),
     (
         "Bash|PowerShell|shell|exec_command|shell_command",
@@ -252,7 +276,7 @@ fn without_managed(val: &OValue, what: &str) -> Result<Vec<OValue>, String> {
     Ok(kept)
 }
 
-/// 既存の他キー・他イベント・ユーザー定義 PreToolUse・PostToolUse を保持し、dotfiles 管理 4 件 (と、`op` があれば op-reason の hook、`ask` が
+/// 既存の他キー・他イベント・ユーザー定義 PreToolUse・PostToolUse を保持し、dotfiles 管理の guard と念押し (と、`op` があれば op-reason の hook、`ask` が
 /// あれば ask-reason の hook) を反映した JSON を返す。`op` は置く op-reason の hook の op-reason.exe、`ask` は置く ask-reason の hook の
 /// ask-reason.exe (どちらも None なら前に置いたものを外すだけ)
 pub fn with_hooks(
@@ -322,6 +346,22 @@ pub fn with_hooks(
             (
                 "matcher".to_string(),
                 OValue::String(OP_REASON_MATCHER.to_string()),
+            ),
+            ("hooks".to_string(), OValue::Array(vec![hook])),
+        ]));
+    }
+    for (matcher, nudge) in PRE_NUDGE_REGISTRATIONS {
+        let hook = OValue::Object(vec![
+            ("type".to_string(), OValue::String("command".to_string())),
+            (
+                "command".to_string(),
+                OValue::String(hook_command(exe, nudge)?),
+            ),
+        ]);
+        kept_pre.push(OValue::Object(vec![
+            (
+                "matcher".to_string(),
+                OValue::String((*matcher).to_string()),
             ),
             ("hooks".to_string(), OValue::Array(vec![hook])),
         ]));
@@ -404,7 +444,7 @@ impl Step for CodexHooks {
         StepInfo {
             id: "codex-hooks",
             order: 50,
-            title: "Codex CLI の ~/.codex/hooks.json の hooks.PreToolUse へ 4 件の guard、hooks.PostToolUse へ念押しの hook を登録する",
+            title: "Codex CLI の ~/.codex/hooks.json の hooks.PreToolUse へ guard、hooks.PreToolUse・PostToolUse へ念押しの hook を登録する",
             gate: Gate::Tool("windowsCodex"),
             ported: true,
         }
@@ -424,6 +464,7 @@ impl Step for CodexHooks {
         let op_exe = op_reason_hook::wanted(ctx);
         let ask = ask_reason_hook::wanted(ctx);
         let count = REGISTRATIONS.len()
+            + PRE_NUDGE_REGISTRATIONS.len()
             + POST_REGISTRATIONS.len()
             + usize::from(op_exe.is_some())
             + 2 * usize::from(ask.exe().is_some());
@@ -531,15 +572,17 @@ impl Step for CodexHooks {
 mod tests {
     //! ## 確かめること
     //!
-    //! - 新規作成で 4 件の PreToolUse が登録され、2 回目は無変更でバックアップを作らない
-    //! - 念押し: PostToolUse にシェルの matcher の `codex-hook pr-assignee-nudge`・`codex-hook run-through-nudge` の 2 件を置き、ユーザーの
+    //! - 登録する guard と念押しの名前は口 (hooks::codex) が受ける名前と同じ
+    //! - 新規作成で guard と lang-nudge の PreToolUse が登録され、2 回目は無変更でバックアップを作らない
+    //! - 念押し: PostToolUse に `codex-hook pr-assignee-nudge`・`codex-hook video-offer-nudge` (matcher に apply_patch も)・
+    //!   `codex-hook run-through-nudge` の 3 件を置き、ユーザーの
     //!   PostToolUse は残し、前に置いた dotfiles の PostToolUse の登録は差し替える
     //! - 登録するコマンドは `& '<exe>' 'codex-hook' '<guard>'` (winquote の `powershell::join`) の後ろに `EXIT_SUFFIX` を足した形。
     //!   プロファイルのパスに空白・`$ % & ( ) ^ @ !`・バッククォート・`'`・ASCII でない字があっても、PowerShell が展開しない形になる。
     //!   ``[ ] ` * ?`` があると、exe の部分が PowerShell の版で分けた形 (winquote 0.1.1) になる
     //! - パスが UTF-8 でない・winquote が断るパス (NUL を含む) は `Err` (古い形に戻さない)。誤りの文に何が断られたかが出る
     //! - 前の 2 つの形 (`"<exe>" codex-hook <guard>`・`cmd.exe /d /c "<exe>" codex-hook <guard>`) と、別のパスの今の形
-    //!   (`[ ]` のあるパスの版で分けた形と、winquote 0.1.0 がそのパスに出していた形も) の 4 件は今の形に置き換わり、ユーザーの登録は残る。
+    //!   (`[ ]` のあるパスの版で分けた形と、winquote 0.1.0 がそのパスに出していた形も) の dotfiles の登録は今の形に置き換わり、ユーザーの登録は残る。
     //!   `[ ]` のあるパスで書いた登録は、打ち直しても変わらない
     //! - ユーザー定義 PreToolUse・他イベントを保持し、古い dotfiles-codex エントリを掃除してバックアップを作る
     //! - 壊れた JSON は上書きせず Failed になる
@@ -580,6 +623,25 @@ mod tests {
         found
     }
 
+    /// 登録する名前と、口 (`hooks::codex`) が受ける名前が同じ (口は知らない名前を黙って通すので、食い違うと guard が効かない)
+    #[test]
+    fn registered_names_are_what_the_adapter_takes() {
+        let mut guards: Vec<&str> = REGISTRATIONS.iter().map(|r| r.1).collect();
+        let mut want = crate::hooks::codex::NAMES.to_vec();
+        guards.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(guards, want);
+        let mut nudges: Vec<&str> = PRE_NUDGE_REGISTRATIONS
+            .iter()
+            .chain(POST_REGISTRATIONS)
+            .map(|r| r.1)
+            .collect();
+        let mut want = crate::hooks::codex::NUDGES.to_vec();
+        nudges.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(nudges, want);
+    }
+
     #[test]
     fn op_reason_command_is_powershell_call_with_exit_code() {
         let cmd = op_reason_command(Path::new(OP)).unwrap();
@@ -617,7 +679,11 @@ mod tests {
         let after = with_hooks(&before, exe, Some(Path::new(OP)), None).unwrap();
         let v = after.to_value();
         let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(pre.len(), 2 + REGISTRATIONS.len(), "{v}");
+        assert_eq!(
+            pre.len(),
+            2 + REGISTRATIONS.len() + PRE_NUDGE_REGISTRATIONS.len(),
+            "{v}"
+        );
         assert_eq!(pre[0]["hooks"][0]["command"], "my-custom");
         assert_eq!(
             op_hooks(&v),
@@ -640,7 +706,7 @@ mod tests {
             .to_value();
         assert_eq!(op_hooks(&v2).len(), 1, "{v2}");
         assert_eq!(op_hooks(&v2)[0].1, op_reason_command(moved).unwrap());
-        // 中継を使わないホストでは外す (ユーザーの hook と 4 guard は残る)
+        // 中継を使わないホストでは外す (ユーザーの hook と guard は残る)
         let v3 = with_hooks(&after, exe, None, None).unwrap().to_value();
         assert!(op_hooks(&v3).is_empty(), "{v3}");
         assert_eq!(v3, with_hooks(&before, exe, None, None).unwrap().to_value());
@@ -704,19 +770,42 @@ mod tests {
         let after = with_hooks(&before, exe, None, None).unwrap();
         let v = after.to_value();
         let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(pre.len(), 5);
+        assert_eq!(
+            pre.len(),
+            1 + REGISTRATIONS.len() + PRE_NUDGE_REGISTRATIONS.len()
+        );
         assert_eq!(pre[0]["hooks"][0]["command"], "my-custom");
+        // guard の後ろに PreToolUse の念押し (lang-nudge)
+        let last = pre.last().unwrap();
+        assert_eq!(
+            last["hooks"][0]["command"],
+            hook_command(exe, "lang-nudge").unwrap()
+        );
+        assert_eq!(
+            last["matcher"],
+            "Bash|PowerShell|shell|exec_command|shell_command"
+        );
         assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["command"], "my-stop");
         assert!(!after.to_pretty().contains("old-guard"));
         assert_eq!(with_hooks(&after, exe, None, None).unwrap().to_value(), v);
-        // 念押しの hook は PostToolUse に 2 件 (PostToolUse が無ければ作る)
+        // 念押しの hook は PostToolUse に 3 件 (PostToolUse が無ければ作る)。video-offer-nudge は apply_patch で作ったファイルも読む
         let post = v["hooks"]["PostToolUse"].as_array().unwrap();
-        assert_eq!(post.len(), 2);
-        for (entry, name) in post.iter().zip(["pr-assignee-nudge", "run-through-nudge"]) {
-            assert_eq!(
-                entry["matcher"],
-                "Bash|PowerShell|shell|exec_command|shell_command"
-            );
+        assert_eq!(post.len(), 3);
+        for (entry, (matcher, name)) in post.iter().zip([
+            (
+                "Bash|PowerShell|shell|exec_command|shell_command",
+                "pr-assignee-nudge",
+            ),
+            (
+                "Bash|PowerShell|shell|exec_command|shell_command|apply_patch|Write|Edit",
+                "video-offer-nudge",
+            ),
+            (
+                "Bash|PowerShell|shell|exec_command|shell_command",
+                "run-through-nudge",
+            ),
+        ]) {
+            assert_eq!(entry["matcher"], matcher);
             assert_eq!(
                 entry["hooks"][0]["command"],
                 hook_command(exe, name).unwrap()
@@ -741,18 +830,19 @@ mod tests {
         let after = with_hooks(&before, exe, None, None).unwrap();
         let v = after.to_value();
         let post = v["hooks"]["PostToolUse"].as_array().unwrap();
-        assert_eq!(post.len(), 3);
+        assert_eq!(post.len(), 1 + POST_REGISTRATIONS.len());
         assert_eq!(post[0]["hooks"][0]["command"], "my-post");
-        assert_eq!(
-            post[1]["hooks"][0]["command"],
-            hook_command(exe, "pr-assignee-nudge").unwrap()
-        );
-        assert_eq!(
-            post[2]["hooks"][0]["command"],
-            hook_command(exe, "run-through-nudge").unwrap()
-        );
+        for (entry, (_, name)) in post[1..].iter().zip(POST_REGISTRATIONS) {
+            assert_eq!(
+                entry["hooks"][0]["command"],
+                hook_command(exe, name).unwrap()
+            );
+        }
         assert!(!after.to_pretty().contains("old-nudge"));
-        assert_eq!(v["hooks"]["PreToolUse"].as_array().unwrap().len(), 4);
+        assert_eq!(
+            v["hooks"]["PreToolUse"].as_array().unwrap().len(),
+            REGISTRATIONS.len() + PRE_NUDGE_REGISTRATIONS.len()
+        );
         assert_eq!(with_hooks(&after, exe, None, None).unwrap().to_value(), v);
         // PostToolUse が配列でなければ断る
         let broken = OValue::parse(r#"{"hooks": {"PostToolUse": {}}}"#).unwrap();
@@ -909,7 +999,11 @@ mod tests {
             let after = with_hooks(&before, exe, None, None).unwrap();
             let v = after.to_value();
             let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
-            assert_eq!(pre.len(), 1 + REGISTRATIONS.len(), "{v}");
+            assert_eq!(
+                pre.len(),
+                1 + REGISTRATIONS.len() + PRE_NUDGE_REGISTRATIONS.len(),
+                "{v}"
+            );
             assert_eq!(pre[0]["hooks"][0]["command"], "my-custom");
             for (group, (matcher, guard)) in pre[1..].iter().zip(REGISTRATIONS) {
                 assert_eq!(group["matcher"], *matcher);
@@ -930,7 +1024,11 @@ mod tests {
         let first = with_hooks(&OValue::parse("{}").unwrap(), wild, None, None).unwrap();
         let v = first.to_value();
         let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(pre.len(), REGISTRATIONS.len(), "{v}");
+        assert_eq!(
+            pre.len(),
+            REGISTRATIONS.len() + PRE_NUDGE_REGISTRATIONS.len(),
+            "{v}"
+        );
         for group in pre {
             let cmd = group["hooks"][0]["command"].as_str().unwrap();
             assert!(cmd.contains("-LiteralPath"), "{cmd}");
@@ -942,7 +1040,11 @@ mod tests {
             .unwrap()
             .to_value();
         let pre = moved["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(pre.len(), REGISTRATIONS.len(), "{moved}");
+        assert_eq!(
+            pre.len(),
+            REGISTRATIONS.len() + PRE_NUDGE_REGISTRATIONS.len(),
+            "{moved}"
+        );
         assert!(!moved.to_string().contains("LiteralPath"), "{moved}");
     }
 
@@ -1058,7 +1160,11 @@ mod tests {
         // それぞれの末尾 (op-reason の hook・念押しの後ろ)。ユーザーの hook は先頭に残る
         let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
         let post = v["hooks"]["PostToolUse"].as_array().unwrap();
-        assert_eq!(pre.len(), 1 + REGISTRATIONS.len() + 2, "{v}");
+        assert_eq!(
+            pre.len(),
+            1 + REGISTRATIONS.len() + PRE_NUDGE_REGISTRATIONS.len() + 2,
+            "{v}"
+        );
         assert_eq!(post.len(), 1 + POST_REGISTRATIONS.len() + 1, "{v}");
         assert_eq!(pre[0]["hooks"][0]["command"], "my-custom");
         assert_eq!(post[0]["hooks"][0]["command"], "my-post");
