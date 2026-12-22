@@ -69,7 +69,8 @@ PowerShell の `Install-*`。
 | `link-picker/Install-LinkPicker.ps1` | `%USERPROFILE%\.config\powershell\Install-LinkPicker.ps1` | Windows の link-picker (自作の OSS。リンクを押すたびに、開くブラウザの profile と仮想デスクトップを選ぶ窓を出す) を、GitHub の Release から固定した版 (SHA-256 も固定) の per-user の MSI で `%LOCALAPPDATA%\Programs\link-picker` に入れる (UAC は出ない。Windows Installer を使えない PC は zip の `link-picker.exe install`)。既定のブラウザは替えず、既定でなければ知らせる。PowerShell の `Install-LinkPicker` から呼ぶ。入れて揃えるのは runner の `link-picker` で、ホストの値の `[tools] windowsLinkPicker` が on (既定は設定グループで決まる) のマシンだけ ([後述](#link-picker)) |
 | `pjpd/Install-Pjpd.ps1` | `%USERPROFILE%\.config\powershell\Install-Pjpd.ps1` | Windows の pJPD (自作の OSS。回路基板風の直交自動配線を備えた構成図エディタのデスクトップアプリ) を、GitHub の Release から固定した版 (MSI・zip・展開中身 Tree の SHA-256 を固定) の per-user の MSI (SAC 等向けは `-Method zip`) で `%LOCALAPPDATA%\Programs\pJPD` に入れ、拡張子関連付け (既定で `--json-dispatcher` も) を揃える (UAC は出ない)。PowerShell の `Install-Pjpd` から呼ぶ。入れて揃えるのは runner の `pjpd` で、ホストの値の `[tools] windowsPjpd` が on (グループ `all` のみ既定 on、`almost`・`minimum` では off) のマシンだけ ([後述](#pjpd)) |
 | `ntn/Install-Ntn.ps1` | `%USERPROFILE%\.config\powershell\Install-Ntn.ps1` | Notion の CLI の ntn を winget の `Notion.ntn` で固定した版に揃える。PowerShell の `Install-Ntn` から呼ぶ。入れて揃えるのは runner の `ntn` で、ホストの値の `[tools] windowsNtn` が on (既定は設定グループで決まる) のマシン ([後述](#ntn)) |
-| `claude-code/Install-ClaudeCode.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeCode.ps1` | Claude Code を winget の `Anthropic.ClaudeCode` で固定した版に揃える。PowerShell の `Install-ClaudeCode` から呼ぶ。入れて揃えるのは runner の `claude-code` で、ホストの値の `[tools] windowsClaudeCode` が on (既定は設定グループで決まる) のマシン ([後述](#claude-code)) |
+| `claude-code/Install-ClaudeCode.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeCode.ps1` | Claude Code を GitHub の release の zip から固定した版 (隣の `claude-code-releases.json`) で `%LOCALAPPDATA%\Programs\claude-code` に入れて揃え、その置き場所をユーザーの PATH に足す (前に winget で入れたものがあれば外す。UAC を出さない)。PowerShell の `Install-ClaudeCode` から呼ぶ。入れて揃えるのは runner の `claude-code` で、ホストの値の `[tools] windowsClaudeCode` が on (既定は設定グループで決まる) のマシン ([後述](#claude-code)) |
+| (`nix/pkgs/claude-code/releases.json`) | `%USERPROFILE%\.config\powershell\claude-code-releases.json` | Claude Code の固定した版と target ごとの sha256。`Install-ClaudeCode.ps1` が読む。Linux と macOS の home-manager も同じファイルを読むので `nix/` に置き、manifest の `base = "nix"` で配る ([後述](#claude-code-の新しい版が出たとき)) |
 | `ghq/Install-Ghq.ps1` | `%USERPROFILE%\.config\powershell\Install-Ghq.ps1` | ghq を winget の `x-motemen.ghq` で固定した版に揃える。PowerShell の `Install-Ghq` から呼ぶ。入れて揃えるのは runner の `ghq` (いつも)。`cdrepo` が使う ([後述](#ghqfzf)) |
 | `fzf/Install-Fzf.ps1` | `%USERPROFILE%\.config\powershell\Install-Fzf.ps1` | fzf を winget の `junegunn.fzf` の portable で固定した版に揃える (MSI の fzf が入っていれば、何も入れずに外し方を出す)。PowerShell の `Install-Fzf` から呼ぶ。入れて揃えるのは runner の `fzf` (いつも)。`cdrepo` が使う ([後述](#ghqfzf)) |
 | `starship/Install-Starship.ps1` | `%USERPROFILE%\.config\powershell\Install-Starship.ps1` | starship (プロンプト) を winget の `Starship.Starship` の portable で、Linux と同じ固定した版に揃える (MSI の starship が入っていれば、何も入れずに外し方を出す)。PowerShell の `Install-Starship` から呼ぶ。入れて揃えるのは runner の `starship` (いつも)。`$PROFILE` の init の 1 行は runner の `starship-init` が足す ([後述](#starship)) |
@@ -1010,7 +1011,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 50 | `agy-keybindings` | `%USERPROFILE%\.gemini\antigravity-cli\keybindings.json` の `prompt.submit_alternate` を `["ctrl+enter", "alt+m"]` で部分管理する (他キーと順は残し、変更時は退避。[後述](#antigravity-agy)) | `windowsAgy` | 有る |
 | 50 | `agy-settings` | `%USERPROFILE%\.gemini\antigravity-cli\settings.json` の `statusLine` のみを `dotfiles-agy.exe agy-statusline` で部分管理する (他キーと順は残し、変更時は退避。[後述](#antigravity-agy)) | `windowsAgy` | 有る |
 | 50 | `agy-skills` | agent-skills-private (旧 claude-skills) の `skills/` を `%USERPROFILE%\.gemini\config\skills\` へ実体ビルド展開し (無効 skill 除外)、`rules/*.md` を Antigravity 形式 (`trigger: glob` + クォート付き `globs:` / `trigger: always_on`) へ変換して `%USERPROFILE%\.gemini\config\rules\` へ記録つき配置・削除分掃除する。clone の場所を `%USERPROFILE%\.local\state\dotfiles\agent-skills-private-dir` に書き、残存する旧 `*-skills-dir` を削除する ([後述](#antigravity-agy)) | `windowsAgy` と `privateSkills` | 有る |
-| 50 | `claude-env` | Claude Code の `%USERPROFILE%\.claude\settings.json` の `env` に、Claude の git を無署名・GitHub は gh の資格情報 (HTTPS) で通す設定と、feedback の送信を止める印と、PowerShell の tool を有効にする印を足す ([後述](#claude-skills-と-windows-のハブ-w0-2)) | `windowsClaudeCode` | 有る |
+| 50 | `claude-env` | Claude Code の `%USERPROFILE%\.claude\settings.json` の `env` に、Claude の git を無署名・GitHub は gh の資格情報 (HTTPS) で通す設定と、feedback の送信を止める印と、自動更新を止める印と、PowerShell の tool を有効にする印を足す ([後述](#claude-skills-と-windows-のハブ-w0-2)) | `windowsClaudeCode` | 有る |
 | 50 | `claude-files` | dotfiles の `CLAUDE.md` (冒頭を Windows のものに)・skill・agent・command を `%USERPROFILE%\.claude\` へ置き (ディレクトリは junction、ファイルはコピー。ハブと子の土台の skill は `herdrHub` のホストにだけ置き、`windowsCuaDriver = true` のホストには `agents\pjp-gui-setup.md` を生成配置・off 時は掃除)、hook の口 (runner の exe の写し `hooks\dotfiles-claude.exe`) を写す ([後述](#claude-code-の設定)) | `windowsClaudeCode` | 有る |
 | 50 | `claude-footer-links` | `settings.json` の `footerLinksRegexes` を `nix/files/claude/footer-links.json` にする | `windowsClaudeCode` | 有る |
 | 50 | `claude-hook` | `settings.json` の `hooks` に、hook の口を exec form で登録する。`windowsAskReason` のホストでは ask-reason の hook も置く ([ask-reason の hook](#ask-reason-の-hook)) | `windowsClaudeCode` | 有る |
@@ -1049,7 +1050,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 97 | `7zip` | `Install-WingetApp.ps1 -Id 7zip.7zip`: 7-Zip が入っていなければ入れる (machine スコープ。UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsSevenZip` | 有る |
 | 97 | `agy` | `Install-Agy.ps1`: 入っていなければ入れる (UAC は出ない)。古いときは知らせるだけ (自己更新で固定版より新しければ揃っている扱い。[Antigravity (agy)](#antigravity-agy)) | `windowsAgy` | 有る |
 | 97 | `chrome` | `Install-Chrome.ps1`: 入っていなければ入れる (machine スコープの MSI。UAC の確認が 1 回出る)。`chrome.exe` が Program Files か `%LOCALAPPDATA%` にあれば (winget 以外で入れたものも) 何もしない。版は固定しない (Chrome が自分で上げる。[Google Chrome](#google-chrome)) | `windowsChrome` | 有る |
-| 97 | `claude-code` | `Install-ClaudeCode.ps1`: 入れる・揃える (PATH のずれは知らせるだけ) | `windowsClaudeCode` | 有る |
+| 97 | `claude-code` | `Install-ClaudeCode.ps1`: 入れる・揃える (clone の `nix/pkgs/claude-code/releases.json` を渡し、GitHub の release の zip を sha256・署名・版で確かめて `%LOCALAPPDATA%\Programs\claude-code` に入れ、そこをユーザーの PATH に足す。前に winget で入れた Claude Code があれば外す (昇格した会話では外さずに知らせる)。PATH のずれと、自動更新が止まっていないことは知らせるだけ。[Claude Code](#claude-code)) | `windowsClaudeCode` | 有る |
 | 97 | `claude-desktop` | `Install-ClaudeDesktop.ps1`: 入っていなければ MSIX を入れる (昇格した Windows PowerShell の winget で。UAC の確認が 1 回出る)。古いときは知らせるだけ (入っている版の方が新しければ揃っている扱い)。旧来の exe の Claude が残っていれば、入れずに外し方を知らせ (UAC も出さない)、仮想マシン プラットフォームが off なら Cowork が使えないことを `·` で知らせる ([Claude Desktop](#claude-desktop)) | `windowsClaudeDesktop` | 有る |
 | 97 | `codex` | `Install-Codex.ps1`: 入れる・揃える (clone の `nix/pkgs/codex/releases.json` を渡し、GitHub の release の package を sha256・署名・package の形・版で確かめて `%LOCALAPPDATA%\Programs\codex` に入れ、その `bin` をユーザーの PATH に足す。前に winget で入れた Codex CLI があれば外す (昇格した会話では外さずに知らせる)。PATH のずれは知らせるだけ。[Codex CLI](#codex-cli)) | `windowsCodex` | 有る |
 | 97 | `cua-driver` | `windowsCuaDriver = true` のホストでは `Install-CuaDriver.ps1` で固定版のバイナリ 6 ファイルを `%LOCALAPPDATA%\Programs\cua-driver` に揃えてユーザー PATH に足し (UAC・常駐・AGPL 拡張なし)、Capability Manifest (`%USERPROFILE%\.config\cua-driver\dotfiles-gui.yaml`、UTF-8 BOM なし・LF) を実ユーザーパス展開済みで生成・記録つきコピー配置する (`%LOCALAPPDATA%\dotfiles\state\cua-driver.deployed.json`)。`windowsCuaDriver = false` のホストでは外部コマンドを打たず、以前この手順が配置した manifest があれば安全に削除する ([Cua Driver](#cua-driver)) | いつも (導入は `windowsCuaDriver`、off 時は manifest 掃除のみ) | 有る |
@@ -1070,7 +1071,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 97 | `ntn` | `Install-Ntn.ps1`: 入れる・揃える (PATH のずれは知らせるだけ) | `windowsNtn` | 有る |
 | 97 | `obs-studio` | `Install-WingetApp.ps1 -Id OBSProject.OBSStudio`: OBS Studio が入っていなければ入れる (machine スコープ。UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsObsStudio` | 有る |
 | 97 | `op-cli` | `Install-WingetApp.ps1 -Id AgileBits.1Password.CLI -Command op`: 1Password CLI (`op`) が入っていなければ入れる (zip の portable で、このユーザーに入る。UAC は出ない。PATH で `op` が引ければ winget 以外で入れたものも入っているとみる)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `onePassword` | 有る |
-| 97 | `pin-updates` | Windows に固定した版 (`Install-*.ps1`・bootstrap の 5 つ・herdr-app と herdr-core の `releases.json`・Codex CLI の `releases.json`) より新しく、出てから 7 日以上たった版 (見送っていないもの) が出ていないかを、Windows の gh (`gh api graphql` の 1 回の問い合わせ) で GitHub を読んで知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)と同じ名前・判定・文。herdr-app・herdr-core の版ごとの Windows の成果物と出た日は `curl.exe` の HEAD で見る)。7 日たった版は `·` (終了コードに数えない)、確かめられなければ ⚠。何も書かない (check・dry-run・apply は同じ) | `windowsGh` (gh のログインを使うホスト。中の名前ごとに `windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・`windowsTailscale`・`windowsCodex`・`windowsAgy`・`windowsThorium`・`windowsOrca`・`windowsGlab`・`windowsCuaDriver` と、Windows の ghq の dotfiles の clone (bootstrap の 5 つと ghq・fzf・starship・mise)) | 有る |
+| 97 | `pin-updates` | Windows に固定した版 (`Install-*.ps1`・bootstrap の 5 つ・herdr-app と herdr-core の `releases.json`・Codex CLI と Claude Code の `releases.json`) より新しく、出てから 7 日以上たった版 (見送っていないもの) が出ていないかを、Windows の gh (`gh api graphql` の 1 回の問い合わせ) で GitHub を読んで知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)と同じ名前・判定・文。herdr-app・herdr-core の版ごとの Windows の成果物と出た日は `curl.exe` の HEAD で見る)。7 日たった版は `·` (終了コードに数えない)、確かめられなければ ⚠。何も書かない (check・dry-run・apply は同じ) | `windowsGh` (gh のログインを使うホスト。中の名前ごとに `windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・`windowsTailscale`・`windowsCodex`・`windowsAgy`・`windowsThorium`・`windowsOrca`・`windowsGlab`・`windowsCuaDriver` と、Windows の ghq の dotfiles の clone (bootstrap の 5 つと ghq・fzf・starship・mise)) | 有る |
 | 97 | `pjpd` | `Install-Pjpd.ps1` (ホストの値の `[pjpd]` が既定でなければ `-Method zip`・`-JsonDispatcher $false` を付ける): Windows の pJPD (per-user の MSI。UAC は出ない。SAC 等向けは zip 展開＋ショートカット＋`pjpd.exe register`) を、入っていなければ入れ、版・導入方式・`.json` ディスパッチャのずれや MSI 登録の無い既存中身も揃える。動いている `pjpd-app.exe` / `pjpd-open.exe` があれば、ps1 が何も変えずに止まる ([pJPD](#pjpd)) | `windowsPjpd` | 有る |
 | 97 | `rufus` | `Install-WingetApp.ps1 -Id Rufus.Rufus -Command rufus -Shortcut Rufus`: Rufus が入っていなければ入れ、このユーザーのスタートメニューにショートカット `Rufus.lnk` を置く (portable の exe で、このユーザーに入る。UAC は入れるときには出ず、Rufus を起こすたびに出る。PATH で `rufus` が引ければ winget 以外で置いたものも入っているとみる。入っていてもショートカットが無い・指す先が違えば作り直す)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsRufus` | 有る |
 | 97 | `screentogif` | `Install-WingetApp.ps1 -Id NickeManarin.ScreenToGif`: ScreenToGif が入っていなければ入れる (winget が machine スコープの MSI を選ぶと UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsScreenToGif` | 有る |
@@ -1240,7 +1241,7 @@ pjp doctor                         # shim・clone・toolchain・外の道具を�
 
 | 手順 | すること | 気をつけること |
 | --- | --- | --- |
-| `claude-env` | `settings.json` の `env` に `GIT_CONFIG_*` (commit・tag を無署名に・GitHub の ssh の URL を https に読み替え・資格情報を `gh auth git-credential` から) と、`CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1`・`CLAUDE_CODE_SEND_FEEDBACK=0`・`DISABLE_FEEDBACK_COMMAND=1`・`GCM_INTERACTIVE=never`・`CLAUDE_CODE_USE_POWERSHELL_TOOL=1` を足す。Linux の `bootstrap-claude-env.sh` と同じ書き方 (この手順のキーの古い組を外し、ほかの組は残して番号を振り直す)。`CLAUDE_CODE_SEND_FEEDBACK=0`・`DISABLE_FEEDBACK_COMMAND=1` は Claude の会話からの feedback の送信 (Claude が下書きする feedback と `/feedback`・`/bug`・`/share`) を止める (Linux と同じ。[`nix/README.md`「Claude の会話からの feedback の送信を止める」](../nix/README.md#claude-の会話からの-feedback-の送信を止める))。`CLAUDE_CODE_USE_POWERSHELL_TOOL=1` は Claude Code の PowerShell の tool を明示で有効にする (Windows だけ。Git Bash のある Windows では既定で有効のはずだが既定に頼らず、Bash の deny の規則を足しても切れないようにする。コマンドを読む hook は `Bash\|PowerShell` に張る) | ほかのキーと順は残す。書く前の中身を `%LOCALAPPDATA%\dotfiles\state\claude-settings\backup\` に写す (10 回分)。Git for Windows の system の設定には Git Credential Manager (`credential.helper = manager`) があり、gh より先に呼ばれる。窓を出して止まらないよう `GCM_INTERACTIVE=never` を足す (gh で通った token は GCM にも保存される)。空の値で helper を消す組は足さない (Windows では空の値の env が消えやすく、欠けると git が全部落ちる)。feedback の口が止まり PowerShell の tool が出るのは、起動し直した Claude Code から (実行中の会話は起動したときのままのことがある) |
+| `claude-env` | `settings.json` の `env` に `GIT_CONFIG_*` (commit・tag を無署名に・GitHub の ssh の URL を https に読み替え・資格情報を `gh auth git-credential` から) と、`CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1`・`CLAUDE_CODE_SEND_FEEDBACK=0`・`DISABLE_FEEDBACK_COMMAND=1`・`DISABLE_AUTOUPDATER=1`・`DISABLE_INSTALLATION_CHECKS=1`・`FORCE_AUTOUPDATE_PLUGINS=1`・`GCM_INTERACTIVE=never`・`CLAUDE_CODE_USE_POWERSHELL_TOOL=1` を足す。Linux の `bootstrap-claude-env.sh` と同じ書き方 (この手順のキーの古い組を外し、ほかの組は残して番号を振り直す)。`CLAUDE_CODE_SEND_FEEDBACK=0`・`DISABLE_FEEDBACK_COMMAND=1` は Claude の会話からの feedback の送信 (Claude が下書きする feedback と `/feedback`・`/bug`・`/share`) を止める (Linux と同じ。[`nix/README.md`「Claude の会話からの feedback の送信を止める」](../nix/README.md#claude-の会話からの-feedback-の送信を止める))。`DISABLE_AUTOUPDATER=1`・`DISABLE_INSTALLATION_CHECKS=1`・`FORCE_AUTOUPDATE_PLUGINS=1` は Claude Code の自動更新を止め (版は手順 `claude-code` が `nix/pkgs/claude-code/releases.json` の版に揃える。止めないと、自分を native の install と読んで `%USERPROFILE%\.local\bin` に新しい版を入れる)、native の置き場所の警告を出さず、plugin の自動更新は続ける (Linux と同じ。[Claude Code](#置き場所と自動更新))。`CLAUDE_CODE_USE_POWERSHELL_TOOL=1` は Claude Code の PowerShell の tool を明示で有効にする (Windows だけ。Git Bash のある Windows では既定で有効のはずだが既定に頼らず、Bash の deny の規則を足しても切れないようにする。コマンドを読む hook は `Bash\|PowerShell` に張る) | ほかのキーと順は残す。書く前の中身を `%LOCALAPPDATA%\dotfiles\state\claude-settings\backup\` に写す (10 回分)。Git for Windows の system の設定には Git Credential Manager (`credential.helper = manager`) があり、gh より先に呼ばれる。窓を出して止まらないよう `GCM_INTERACTIVE=never` を足す (gh で通った token は GCM にも保存される)。空の値で helper を消す組は足さない (Windows では空の値の env が消えやすく、欠けると git が全部落ちる)。feedback の口が止まり PowerShell の tool が出るのは、起動し直した Claude Code から (実行中の会話は起動したときのままのことがある) |
 | `notion` | ホストの値の `[notion]` (旧 `[claude.notion]`) から `notion.json` を書き、残存する旧 `claude-notion.json` を削除する | dotfiles が持つファイルなので、違えば書き直す |
 | `claude-skills` | clone の中身を 1 つずつ `~/.claude/<種類>/` へ。ディレクトリは実体ビルド展開または junction (`cmd /c mklink /J`)、ファイル (`rules/*.md` など) はコピー (記録 `%LOCALAPPDATA%\dotfiles\state\claude-skills.deployed.json`)。clone の場所を `%USERPROFILE%\.local\state\dotfiles\agent-skills-private-dir` に書き、残存する旧 `*-skills-dir` を削除する | README.md は除く。同じ名前の実体 (手で置いたディレクトリなど)・別の先へのリンク・記録の無い違う中身のコピーは飛ばして ⚠ で知らせる (コピーは `--force` で上書き)。clone から消えたものは外す (junction の先は消さない)。ファイルはコピーなので、clone を pull したら `dotfiles apply` で写し直す |
 | `pjp` | shim (`<CARGO_HOME>\bin\pjp-skills.exe`) が無い・起きない・版 (`pjp-skills --version`) が違うときだけ `cargo install --locked --root <使い捨て>\root --target-dir <使い捨て>\target --path <clone>\crates\pjp-shim` (clone の中で、clone の toolchain で) を打ち、出来た `pjp-skills.exe` (無ければ `pjp.exe`) を `pjp-skills.exe` の名前で置く。前の手順が `cargo install` で入れた `<CARGO_HOME>\bin\pjp.exe` は、cargo の記録 (`<CARGO_HOME>\.crates.toml`) に pjp-shim の bin `pjp.exe` があれば `cargo uninstall --root <CARGO_HOME> pjp-shim` で外す (`.cargo\bin` は PATH で `dotfiles\bin` より前にあり、公開の入口 `pjp` を覆うため)。順は、使い捨ての root に作る → 前の shim を外す → 作った shim を置く。毎回 `pjp-skills --build` | 入口 `pjp` (公開の道具。手順 `pjp-tools`) は claude-skills の道具を `pjp-skills` に渡す。前の shim は、公開の入口 (`%LOCALAPPDATA%\dotfiles\bin\` の `pjp.exe` と `pjp-hub.exe`) がまだ無いか、その置き場が runner の PATH に無ければ外さず、残すことを ⚠ で知らせる (`dotfiles apply --steps pjp` だけを打った・同じ apply の `pjp-tools` が止まった・`pjp-tools` がユーザーの PATH に足した直後の流し。外すと `pjp` が無くなり、ハブの hook の `pjp hub guard` も効かなくなる。`pjp-tools` を流し、置き場が PATH に入った新しいシェルでの apply で外れる)。新しい shim を作るのが落ちたら、前の shim は外さない (claude-skills の道具は前の shim で動き続ける)。前の dotfiles が bin を 2 つとも入れた形 (記録に `pjp-skills.exe` もある) は、外すと `pjp-skills.exe` も消えるので、版が同じでも作って、外した後に置き直す。記録に無い `pjp.exe` (ほかのもの) は外さずに ⚠ で知らせる (要らなければ手で消す)。`<CARGO_HOME>` に `pjp.exe` も cargo の記録も残さないよう、使い捨ての root に入れてから写す。pjp・pjp-skills を使っている会話・端末があると、外す・入れ替えるのが落ちることがある (止めてから流し直す) |
@@ -1410,7 +1411,7 @@ dotfiles apply                                                                  
 | `claude-hook` | `settings.json` の `hooks` に、hook の口を exec form (`command` に exe の絶対パス、`args` に `claude-hook <名前>`) で登録する。event・matcher・if は Linux の `bootstrap-claude-hook.sh` の同じ hook の行と同じ。ただしコマンドを読む hook は PowerShell の tool にも登録する (matcher の `Bash` は `Bash\|PowerShell`、if で絞る pr-assignee-nudge・video-offer-nudge は `PowerShell(gh pr create *)` の組も足す)。Linux に同じ名前の bash の版の無い ref-review-gate (repo の skill の `pr_gate.py` の写し) と op-guard (`op`・`op.exe` の直打ちを止める) は `PreToolUse` の `Bash\|PowerShell` に置く。SSH の中継を使うホスト (`opReasonSshRelay`) では、op-reason の SSH の理由の hook も `PreToolUse` の `Bash\|PowerShell` に置く ([op-reason の SSH の理由の hook](#op-reason-の-ssh-の理由の-hook)) | shell を通さないので、Git Bash が見つからない会話でも PowerShell が command を読まない (shell form の PreToolUse の hook は、Git Bash が無いと失敗が tool を止めうる)。この手順の口 (`dotfiles-claude.exe`) の登録で今は入れない組は外す。ほかの hook (ハブの `pjp hub guard` などのプロジェクトの hook は別のファイル) とキーの順は残す |
 | `claude-statusline` | `settings.json` の `statusLine` を `~/.claude/hooks/dotfiles-claude.exe claude-statusline` にする (別の値は置き換える)。ホストの値の `[ccPages] port` を書いたホストは、後ろに `--cc-pages-port <port>` を足す (status line の 📄top が指す cc-pages の port。[cc-pages](#cc-pages)) | status line は Git Bash (無ければ PowerShell) が読む shell の文なので、Claude Code の docs のとおり `~` と `/` で書く。port は数字だけなので、どちらの shell でも同じに読む |
 | `claude-footer-links` | `settings.json` の `footerLinksRegexes` を `nix/files/claude/footer-links.json` で丸ごと置き換える (cc-page の規則の port は、ホストの値の `[ccPages] port`。書かなければ cc-pages の既定の 7777。Linux と同じく `windowsCcPages` によらない) | 手で足した項目も消える (Linux と同じ。足すなら repo の `footer-links.json`) |
-| `claude-model-settings` | `settings.json` の `modelSettings.<モデル>.<キー>` に `nix/files/claude/model-settings.json` の値を書く (今は `claude-opus-5-5` の `autoCompactWindow` を `1000000`)。Linux の `bootstrap-claude-model-settings.sh` と同じ書き方 | ファイルにあるモデル・キーだけを書き、同じモデルのほかのキー・ほかのモデルは残す (ファイルから外したキーも消さない)。Claude Code の「Autocompact now defaults to …」の選択で Apply を選んで下げた窓は、次の apply で戻る。`~/.claude-<名前>\settings.json` は `~/.claude\settings.json` への symlink なので、claude-<名前> にも効く。わけは `nix/README.md` の「auto-compact の窓を 1M に固定する」 |
+| `claude-model-settings` | `settings.json` の `modelSettings.<モデル>.<キー>` に `nix/files/claude/model-settings.json` の値を書く (今は `claude-opus-5-6` と `claude-opus-5-5` の `autoCompactWindow` を `1000000`)。Linux の `bootstrap-claude-model-settings.sh` と同じ書き方 | ファイルにあるモデル・キーだけを書き、同じモデルのほかのキー・ほかのモデルは残す (ファイルから外したキーも消さない)。Claude Code の「Autocompact now defaults to …」の選択で Apply を選んで下げた窓は、次の apply で戻る。`~/.claude-<名前>\settings.json` は `~/.claude\settings.json` への symlink なので、claude-<名前> にも効く。わけは `nix/README.md` の「auto-compact の窓を 1M に固定する」 |
 | `claude-skill-overrides` | `settings.json` の `skillOverrides` に、`pjp-cc-pages-tracker` (`!devTracker && windowsCcPages` で on / off)・`pjp-dev-tracker` (ホストの値の `devTracker` で on / off)・`pjp-t3-hub` (いつも off。T3 Code の会話だけが `--settings` で on にする)・pack の skill (入口 `pjp-pack-<pack>` があれば `name-only`)・claude.ai から同期された skill (`anthropic-skills:<名前>` を `user-invocable-only`) を書く。選び方は Linux の `bootstrap-claude-skill-overrides.sh` と同じ | 書いた key は `%LOCALAPPDATA%\dotfiles\state\claude-skill-overrides.applied.json` に控え、書かなくなったら戻す (`pjp-cc-pages-tracker`・`pjp-dev-tracker`・`pjp-t3-hub` は控えずにいつも書く)。手で別の値を書いた key には触らない。order は 60 (claude-files と claude-skills が skill をつないだ後) |
 | `claude-t3` | `claude-code/t3/` の `settings.json`・`CLAUDE.t3.md` を `%USERPROFILE%\.claude\t3\` に置き (改行は LF。JSON は object かを確かめてから置く)、T3 の Launch arguments の文を出す (`windowsT3Code` のホストでは `t3-code-settings` が書く。[T3 Code の会話だけの設定](#t3-code-の会話だけの設定)) | 記録つきのコピー (`%LOCALAPPDATA%\dotfiles\state\claude-t3.deployed.json`)。Windows 側で変えた・記録の無い違う中身は衝突で飛ばす (dotfiles の `win/claude-code/t3/` に取り込むか、`dotfiles apply --steps claude-t3 --force` で上書き)。置くファイルから外したものは、置いたままなら消す。T3 の設定は書かない |
 
@@ -2344,7 +2345,7 @@ dotfiles apply --steps herdr-app-mods,herdr-app-keys             # 置く・書�
   3. branch は消さない。linked worktree でない (repo の main の checkout・git の外)・`git worktree lock` があるときは、わけを出して何もしない。
      WSL・SSH の先の machine の space でも同じに動く (git・`claude`・フォルダ削除はその machine で打つ。経緯は dotfiles-private の ADR 100・102・103・149・156)
 - `Shift+G` で起動するのは、`c` (`agent-selector claude`) で打ってすぐ Enter したときと同じ引数の claude
-  (`claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions`。effort と model を明示し、Remote Control は付けない)。選ぶ画面は挟まず、直に claude を起こす。
+  (`claude --effort high --model claude-opus-5-6 --dangerously-skip-permissions`。effort と model を明示し、Remote Control は付けない)。選ぶ画面は挟まず、直に claude を起こす。
   argv で起こすので、fish の abbr・bash の alias は広がらず、中身を並べている。machine の space でも同じ argv で、claude が PATH に無ければ herdr-app が
   端末のエラーを出し、shell が残る。selector の既定 (`nix/pkgs/agent-selector/src/choice.rs` の `CLAUDE_DEFAULT_ARGS`) を直すときは `pjp-prefix/main.js` の `CLAUDE` もそろえる
   (runner の試験 `claude_argv_matches_selector_default` が突き合わせる)
@@ -2737,9 +2738,9 @@ winget の portable (zip の中の portable か、portable の exe。管理者�
 | starship | `starship/Install-Starship.ps1` | MSI の starship を見る (表の `Msi`) |
 | mise | `mise/Install-Mise.ps1` | manifest の依存 (VCRedist) を入れない (表の `InstallArguments` に `--skip-dependencies`) |
 | ntn | `ntn/Install-Ntn.ps1` | (なし) |
-| Claude Code | `claude-code/Install-ClaudeCode.ps1` | 自動更新の変数 (`CLAUDE_CODE_PACKAGE_MANAGER_AUTO_UPDATE`) を見て ※ で知らせる (`ReadState`・`Notes`) |
 
-winget 自身 (`winget/Install-WinGet.ps1`) は msixbundle で、枠に入れない。
+winget 自身 (`winget/Install-WinGet.ps1`) は msixbundle で、枠に入れない。Claude Code と Codex CLI は winget でなく GitHub の release から入れる
+([Claude Code](#claude-code)・[Codex CLI](#codex-cli))。
 
 流れ (`Invoke-WingetPortable`)。() の中は道具が足せる custom の口で、表の `Hooks` に関数の名前を書く:
 
@@ -2989,7 +2990,7 @@ Windows 11 (winget v1.30.320) で入れて確かめたこと。決めたこと�
 
 ## winget の pin
 
-winget で版を固定して入れるもの (OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・mise と、[bootstrap](#bootstrap-新しい-windows-で最初に流す) が
+winget で版を固定して入れるもの (OpenSSH・Google 日本語入力・ntn・Tailscale・ghq・fzf・starship・mise と、[bootstrap](#bootstrap-新しい-windows-で最初に流す) が
 入れる 4 つ) は、入れた後に `winget pin add --id <ID> --exact` で pin (種類は Pinning) を足し、`winget upgrade --all` から外す。版を変えるときに
 自分の pin に止められない打ち方は、winget の作り (`microsoft/winget-cli` の `WorkflowBase.cpp`・`PinningData.cpp`) に合わせて決めてある
 ([ADR 063](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/063_win_winget_pin_include_pinned_20261116T132001JST/README.md)):
@@ -3002,7 +3003,7 @@ winget で版を固定して入れるもの (OpenSSH・Google 日本語入力・
 | 入っていないものへの `winget install`・`winget uninstall`・`winget download` | pin を見ない (pin が残っていても) |
 
 - 上げる道は `--include-pinned` を付けた upgrade (OpenSSH・Google 日本語入力・Tailscale と、bootstrap の `-Upgrade` の Git for Windows・GitHub CLI。
-  bootstrap の `-Upgrade` は pin を外さない)、入れ替える道は uninstall → install (ntn・Claude Code・ghq・fzf・starship・mise。
+  bootstrap の `-Upgrade` は pin を外さない)、入れ替える道は uninstall → install (ntn・ghq・fzf・starship・mise。
   入っていない形にしてから入れるので pin を見ない)。どちらも `*.Tests.ps1` が確かめる (upgrade には `--include-pinned` を付け、install・
   uninstall には付けない)
 - 手で揃えるときも、版を名指しした upgrade に `--include-pinned` を付ける (bootstrap の ※ の行と[版のずれを手で揃える](#版のずれを手で揃える))。
@@ -3012,7 +3013,7 @@ winget で版を固定して入れるもの (OpenSSH・Google 日本語入力・
 
 ## winget の新しい版を確かめる
 
-winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・mise と、[bootstrap](#bootstrap-新しい-windows-で最初に流す) が
+winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn・Tailscale・ghq・fzf・starship・mise と、[bootstrap](#bootstrap-新しい-windows-で最初に流す) が
 入れる Git for Windows・GitHub CLI・Visual Studio Build Tools・rustup) は、新しい版が出て 7 日たつと runner の `pin-updates` が
 短く知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)。上げるかはコーディングエージェントに聞かれて決める)。
 それとは別に、流さない間も気付けるよう、GitHub Actions の
@@ -3020,15 +3021,15 @@ winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn
 週 1 回 (月曜の朝) と、固定した版や見送りの一覧を変える PR で確かめ、新しい版が出て 30 日たつと落ちて知らせる
 ([TKT-110](https://app.notion.com/p/Windows-OpenSSH-Win32-OpenSSH-3f179149a66f81eaa691e12ef3e0b86c)、
 [TKT-156](https://app.notion.com/p/herdr-Google-windows-openssh-1-3fa79149a66f81ee8d2bd07a0769cab0))。
-名前ごとに別の job で、落ちた定期実行の通知は `nix.yml` の closure-scan と同じく GitHub から届く。Codex CLI は winget でなく GitHub の release から
-入れるので、ここでなく `codex-version` が確かめる ([Codex CLI の新しい版が出たとき](#codex-cli-の新しい版が出たとき))。
+名前ごとに別の job で、落ちた定期実行の通知は `nix.yml` の closure-scan と同じく GitHub から届く。Codex CLI と Claude Code は winget でなく GitHub の
+release から入れるので、ここでなく `codex-version`・`claude-code-version` が確かめる ([Codex CLI の新しい版が出たとき](#codex-cli-の新しい版が出たとき)・
+[Claude Code の新しい版が出たとき](#claude-code-の新しい版が出たとき))。
 
 | 名前 | 固定した版 (`-Version` の既定値) と見送りの一覧 | 出た日 (猶予を数える起点) | 手順 |
 | --- | --- | --- | --- |
 | `openssh` | `openssh/Install-OpenSSH.ps1`・`openssh/skipped-versions.txt` | GitHub の release (`PowerShell/Win32-OpenSSH`) が出た日 | [OpenSSH の新しい版が出たとき](#openssh-の新しい版が出たとき) |
 | `google-japanese-input` | `google-japanese-input/Install-GoogleJapaneseInput.ps1`・`google-japanese-input/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release が無い) | [Google 日本語入力の新しい版が出たとき](#google-日本語入力の新しい版が出たとき) |
 | `ntn` | `ntn/Install-Ntn.ps1`・`ntn/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release が無い。配布物は ntn.dev) | [ntn の新しい版が出たとき](#ntn-の新しい版が出たとき) |
-| `claude-code` | `claude-code/Install-ClaudeCode.ps1`・`claude-code/skipped-versions.txt` | GitHub の release (`anthropics/claude-code` の `vX.Y.Z`) が出た日 | [Claude Code の新しい版が出たとき](#claude-code-の新しい版が出たとき) |
 | `tailscale` | `tailscale/Install-Tailscale.ps1`・`tailscale/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release には winget に載らない版があるので比べない) | [Tailscale の新しい版が出たとき](#tailscale-の新しい版が出たとき) |
 | `ghq` | `ghq/Install-Ghq.ps1`・`ghq/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release の多くが winget に載らないので比べない) | [ghq・fzf の新しい版が出たとき](#ghqfzf-の新しい版が出たとき) |
 | `fzf` | `fzf/Install-Fzf.ps1`・`fzf/skipped-versions.txt` | winget-pkgs に載った日 (GitHub の release には winget に載らない版があるので比べない) | 同じ |
@@ -3067,7 +3068,7 @@ winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn
 - 猶予がたって落ちる (exit 1) のは:
   - 固定した版より新しい版が winget にある (見送りの一覧に無いもの) → 名前ごとの手順で、上げるか見送るかを決める。
     出た日が分からない (合う release や commit が無い) ときは、待たずに落ちる
-  - GitHub に出た版が winget のこのパッケージに無い (OpenSSH・Claude Code・git・gh だけ。パッケージ ID が移ると、古い ID には
+  - GitHub に出た版が winget のこのパッケージに無い (OpenSSH・git・gh だけ。パッケージ ID が移ると、古い ID には
     新しい版が来ない) → 下の「パッケージ ID を確かめる」
 - 猶予を置かずに落ちる (exit 1) のは、新しい版の知らせではなく、壊れていることの知らせ:
   - 固定した版が winget に無い (新しいマシンで入れられない) → winget にある版を選び直す
@@ -3075,7 +3076,7 @@ winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn
     → 下の「パッケージ ID を確かめる」
   - 版の形でないディレクトリがある・GitHub の最新の release から版が読めない・取った release に winget に載る側の
     ものが無い (版や名前の付け方、出し方が変わった) → script の読み方を直す
-- パッケージ ID を確かめる: job が出す `winget search …` (`OpenSSH`・`JapaneseIME`・`ntn`・`ClaudeCode`・`Tailscale`・`ghq`・`fzf`・`starship`・`mise`・`AntigravityCLI`・`Thorium`・`Orca`・`GLab`・`Git.Git`・`GitHub.cli`・
+- パッケージ ID を確かめる: job が出す `winget search …` (`OpenSSH`・`JapaneseIME`・`ntn`・`Tailscale`・`ghq`・`fzf`・`starship`・`mise`・`AntigravityCLI`・`Thorium`・`Orca`・`GLab`・`Git.Git`・`GitHub.cli`・
   `BuildTools`・`Rustup`) で今のパッケージ ID を
   確かめる。移るなら `git grep <今の ID>` で出る所 (ps1 の `$packageId` と状態の表・bootstrap の見分け・テスト) と
   固定した版を直す
@@ -3097,9 +3098,10 @@ Windows に固定した版で入れているものに新しい版が出て、出
 
 | 名前 | 固定した版 | 新しい版の一覧と出た日 | 見送りの一覧 |
 | --- | --- | --- | --- |
-| `openssh`・`google-japanese-input`・`ntn`・`claude-code`・`tailscale`・`ghq`・`fzf`・`starship`・`mise`・`agy`・`thorium`・`orca`・`glab` | `win/<名前>/Install-*.ps1` の `-Version` の既定値 | `nix/scripts/check-winget-version.sh --json` (winget-pkgs の版。出た日は [winget の新しい版を確かめる](#winget-の新しい版を確かめる) の表と同じ) | `win/<名前>/skipped-versions.txt` (「版 理由」) |
+| `openssh`・`google-japanese-input`・`ntn`・`tailscale`・`ghq`・`fzf`・`starship`・`mise`・`agy`・`thorium`・`orca`・`glab` | `win/<名前>/Install-*.ps1` の `-Version` の既定値 | `nix/scripts/check-winget-version.sh --json` (winget-pkgs の版。出た日は [winget の新しい版を確かめる](#winget-の新しい版を確かめる) の表と同じ) | `win/<名前>/skipped-versions.txt` (「版 理由」) |
 | `herdr-app`・`herdr-core` | `nix/pkgs/herdr-core/releases.json` | `nix/scripts/check-herdr-app-version.sh --json` (GitHub の tag のうち Windows の成果物があるもの。出た日は成果物の Last-Modified) | `nix/pkgs/herdr-core/skipped-versions.txt` (「app か core・版・理由」) |
 | `codex` | `nix/pkgs/codex/releases.json` (Linux と macOS の `nix/pkgs/codex` も読む) | `nix/scripts/check-codex-version.sh --json` (GitHub の release (`openai/codex`) の tag `rust-v<X.Y.Z>`。新しく作った順に 100 件から。出た日は release が出た日) | `nix/pkgs/codex/skipped-versions.txt` (「版 理由」) |
+| `claude-code` | `nix/pkgs/claude-code/releases.json` (Linux と macOS の `nix/pkgs/claude-code` も読む) | `nix/scripts/check-claude-code-version.sh --json` (GitHub の release (`anthropics/claude-code`) の tag `v<X.Y.Z>`。新しく作った順に 100 件から。出た日は release が出た日) | `nix/pkgs/claude-code/skipped-versions.txt` (「版 理由」) |
 | `cua-driver` | `win/cua-driver/Install-CuaDriver.ps1` の `-Version` の既定値 | runner の `pin-updates` が GitHub の release (`trycua/cua`) の tag `cua-driver-rs-v<X.Y.Z>` (新しく作った順に 100 件から。出た日は release が出た日) を 7 日猶予で監視 | `win/cua-driver/skipped-versions.txt` (「版 理由」) |
 | `git`・`gh`・`pwsh`・`vs-buildtools`・`rustup` | `win/bootstrap/Install-Bootstrap.ps1` の名前ごとの param (`-GitVersion` など) の既定値 | `nix/scripts/check-winget-version.sh --json` (出た日は [winget の新しい版を確かめる](#winget-の新しい版を確かめる) の表と同じ) | `win/bootstrap/skipped-versions/<名前>.txt` (「版 理由」) |
 
@@ -3120,13 +3122,13 @@ Windows に固定した版で入れているものに新しい版が出て、出
   名前ごとに、新しい版 (出た日・何日前・URL、見送った版は理由)・猶予ごとの上げ先 (その日数以上たった、見送っていない新しい版の
   うち、いちばん新しいもの。出た日の分からない版は選ばない)・上げ方の節・見送りの一覧の場所を出す。依存の更新の skill は、同じものを
   JSON で読む (`--candidates --json`。固定した版だけなら、ネットワークを使わない `--list --json`。形は script の先頭)。どのマシンが入れるかによらず全部を出す。
-  名前ごとの口 (`check-winget-version.sh --json --dates`・`check-herdr-app-version.sh --json`・`check-codex-version.sh --json`。どれも GitHub を GraphQL で読む) を並べて起こすので、
+  名前ごとの口 (`check-winget-version.sh --json --dates`・`check-herdr-app-version.sh --json`・`check-codex-version.sh --json`・`check-claude-code-version.sh --json`。どれも GitHub を GraphQL で読む) を並べて起こすので、
   全部の名前で数秒で返る (2026-12-12 に Linux で 7 秒ほど)
 - 見送ると、今出ている新しい版は次から runner も CI も知らせない (もっと新しい版が出たら、それぞれの猶予 (runner は 7 日) がたってから
   また知らせる)
 - 対象の外: type-clipboard と op-reason (どちらも自作のアプリで、公開からの猶予を置かない。版は Release を出す流れで上げる。
   [後述](#type-clipboard-の新しい版を出したとき)・[後述](#op-reason-の新しい版を出したとき)) と PowerToys (版を固定しない)
-- 週 1 回の CI (`winget-versions`・`herdr-app-installers`・`codex-version`) は今までどおり、猶予 (30 日・7 日・7 日) がたつと落ちて知らせる
+- 週 1 回の CI (`winget-versions`・`herdr-app-installers`・`codex-version`・`claude-code-version`) は今までどおり、猶予 (30 日・7 日・7 日・7 日) がたつと落ちて知らせる
 
 ### runner の pin-updates
 
@@ -3148,8 +3150,9 @@ Windows の runner の手順 `pin-updates` (`runner/src/steps/pin_updates/`) は
 - GitHub は Windows の gh (`gh api graphql`。bootstrap が入れてログインする) で読む。gh を起こすたびに Windows で数秒かかるので、全部の名前の
   winget-pkgs の版の一覧・出た日・tag を 1 回の問い合わせにまとめる (名前ごとに REST を打っていた前の形は、Windows の PC で 37 秒かかった)。
   winget-pkgs に載った日で数える名前は、7 日前の winget-pkgs の master の commit の木に版のディレクトリがあれば、載ってから 7 日以上たったとみる。
-  GitHub の release で数える名前は、release の一覧 (新しく作った順に 30 件。Claude Code は 100 件) から版に合う release の出た日を引く。Codex CLI は
-  winget でなく、release の一覧 (新しく作った順に 100 件) の tag `rust-v<X.Y.Z>` を版の一覧にし、`nix/pkgs/codex/releases.json` の固定した版と比べる
+  GitHub の release で数える名前は、release の一覧 (新しく作った順に 30 件) から版に合う release の出た日を引く。Codex CLI と Claude Code は
+  winget でなく、release の一覧 (新しく作った順に 100 件) の tag (`rust-v<X.Y.Z>`・`v<X.Y.Z>`) を版の一覧にし、`nix/pkgs/codex/releases.json`・
+  `nix/pkgs/claude-code/releases.json` の固定した版と比べる (読み方は 2 つで共通。`runner/src/steps/pin_updates/release_pins.rs`)
 - herdr-app・herdr-core の版ごとの Windows の成果物があるかと出た日 (Last-Modified) は、curl (PATH で最初に見つかるもの。ふつうは System32 の
   `curl.exe`。`Install-HerdrApp.ps1` も同じ探し方で同じ取得元を落とす) の HEAD で見る (runner に HTTP の crate を足さない)。(redirect の先の) 最後の
   応答が 404 の版は、Windows の成果物が無い版として数えない。ほかの状態・つながらない・Last-Modified が無いか読めない・curl が無いときは、出た日を
@@ -3291,7 +3294,7 @@ alias の名前と中身は WSL の fish の abbr (`nix/home/modules/fish.nix`) 
 | 名前 | 中身 |
 | --- | --- |
 | `e` | `exit` (シェルを抜ける。`exit` はキーワードなので function にしてある) |
-| `c` | `agent-selector claude` (Claude Code。アカウントと option を矢印キーで選んで起こす。打ってすぐ Enter で `claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions`。runner の手順 `agent-selector` が置く exe。[agent-selector (c / cs / a / x)](#agent-selector-c--cs--a--x)) |
+| `c` | `agent-selector claude` (Claude Code。アカウントと option を矢印キーで選んで起こす。打ってすぐ Enter で `claude --effort high --model claude-opus-5-6 --dangerously-skip-permissions`。runner の手順 `agent-selector` が置く exe。[agent-selector (c / cs / a / x)](#agent-selector-c--cs--a--x)) |
 | `cs` | `agent-selector claude` (`c` と同じ) |
 | `claude-selector` | `agent-selector claude` (`c` と同じ) |
 | `a` | `agent-selector agy` (Antigravity CLI。打ってすぐ Enter で `agy-git --model gemini-4-neon-high --dangerously-skip-permissions`) |
@@ -3299,8 +3302,8 @@ alias の名前と中身は WSL の fish の abbr (`nix/home/modules/fish.nix`) 
 | `x` | `agent-selector codex` (Codex CLI。打ってすぐ Enter で `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.3-astra --dangerously-bypass-approvals-and-sandbox --no-daemon`) |
 | `codex-selector` | `agent-selector codex` (`x` と同じ) |
 
-`c` が起こすのは Windows に入れた `claude.exe` (WinGet の `Anthropic.ClaudeCode`。
-dotfiles が固定した版で入れる。[後述](#claude-code)) を叩き、WSL の claude とは別のもの。
+`c` が起こすのは Windows に入れた `claude.exe` (GitHub の release の zip から `%LOCALAPPDATA%\Programs\claude-code` に、
+dotfiles が固定した版で入れる。[後述](#claude-code)) を叩き、WSL の claude とは別のもの (版は同じ)。
 
 ### 始まりの場所
 
@@ -4028,7 +4031,7 @@ nix/scripts/check-herdr-app-version.sh   # 0 = 知らせることは無い、1 =
 
 ### winget に載ったら
 
-herdr-app が winget に載ったら、dotfiles の管理を winget の形 (ntn・Claude Code などの [winget の portable の道具](#winget-の-portable-の道具) と同じ) に移せる。
+herdr-app が winget に載ったら、dotfiles の管理を winget の形 (ntn・ghq などの [winget の portable の道具](#winget-の-portable-の道具) と同じ) に移せる。
 
 1. dotfiles を winget の形に替える PR を merge する。`Install-HerdrApp.ps1` を winget の形 (`-Version`・pin・`-Check`) に書き換えて
    bootstrap も合わせ、CI の `herdr-app-installers` と `herdr-app/upstream-installers.txt` を外して `winget-versions` に足す。替えた
@@ -6526,75 +6529,137 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
 
 ## Claude Code
 
-`claude-code/Install-ClaudeCode.ps1` は、Claude Code を winget の `Anthropic.ClaudeCode` (portable の `claude.exe` 1 つ。管理者は要らない。
-x64 と arm64) で入れ、版を `-Version` の既定値 (今は `2.1.332`) の 1 か所で固定する ([ADR 055](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/055_win_ntn_claude_code_pin_updates_20261114T185136JST/README.md))。PowerShell の `c` (claude-selector) が
-起動する `claude.exe` はこれ ([PowerShell](#powershell))。WSL の claude は mise の `claude@latest` (猶予 1 日) で、別のもの。
+`claude-code/Install-ClaudeCode.ps1` は、Claude Code (Anthropic のコーディング エージェントの CLI) を、GitHub の release (`anthropics/claude-code` の
+tag `v<版>`) の zip (`claude-<target>.zip`。中身は `claude.exe` 1 つ) から入れる。版と target ごとの sha256 は `nix/pkgs/claude-code/releases.json` の
+1 か所で固定し、Linux と macOS の home-manager が入れる claude (`nix/pkgs/claude-code`。`dotfiles.claude.enable`) と同じ版にする
+([`nix/README.md`「`claude` は Nix の package で入れる」](../nix/README.md#claude-は-nix-の-package-で入れる)。設計は dotfiles-private の
+`docs/superpowers/specs/2026-12-22-claude-code-github-release-design.md`)。前は winget の `Anthropic.ClaudeCode` の
+portable で入れていた ([ADR 055](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/055_win_ntn_claude_code_pin_updates_20261114T185136JST/README.md)) が、
+winget には GitHub より数日遅れて載り、載らない版もあるのでやめた。前の形で入っていれば、`Install-ClaudeCode` が外す
+([後述](#前に-winget-で入れた-claude-code))。PowerShell の `c` (agent-selector) が起動する `claude.exe` はこれ ([PowerShell](#powershell))。WSL の claude は、
+Linux の home-manager が同じ版で入れる別のもの。
 
-- winget で入れた Claude Code は自分では上がらない (公式。`claude update` は何もしない)。版は dotfiles が決める
-- `CLAUDE_CODE_PACKAGE_MANAGER_AUTO_UPDATE` (Claude Code に `winget upgrade` を打たせる) は設定しない。ユーザー・マシンの環境変数か
-  `%USERPROFILE%\.claude\settings.json` の `env` で有効になっていれば、`-Check` が ※ の行で知らせる (固定した版から外れうるので消す)
+| 道具 | 取得元 | 固定した版 (`nix/pkgs/claude-code/releases.json`) | 置き場所 |
+| --- | --- | --- | --- |
+| Claude Code | GitHub の release の `claude-win32-x64.zip` (arm64 は `claude-win32-arm64.zip`) | `2.1.354` | `%LOCALAPPDATA%\Programs\claude-code\claude.exe`。ユーザーの PATH の末尾に `%LOCALAPPDATA%\Programs\claude-code` |
+
+- 入れて揃えるのは Windows の runner の手順 `claude-code` (order 97。clone の `nix/pkgs/claude-code/releases.json` を `-ReleasesFile` で渡す) で、ホストの値の
+  `[tools] windowsClaudeCode = true` のマシン。既定は設定グループで決まり、グループ all で true (minimum では使うホストが書く。[ホストの値](#ホストの値))。
+  false に戻しても runner は消さない
+- Claude Code の設定 (`%USERPROFILE%\.claude`) は [Claude Code の設定](#claude-code-の設定) の手順が配る。ログインは dotfiles では扱わない
 - Git for Windows は入れない。無ければ Claude Code は Bash tool の代わりに PowerShell tool で動く (公式)
-- Claude Code の設定 (`%USERPROFILE%\.claude`) とログインは dotfiles では扱わない
-- 入れて揃えるのは runner の手順 `claude-code` で、ホストの値の `[tools] windowsClaudeCode = true` のマシン。既定は設定グループで決まり、
-  グループ all で true (minimum では使うホストが書く。[ホストの値](#ホストの値))。false に戻しても
-  runner は消さない。消すなら PowerShell で
-  `winget pin remove --id Anthropic.ClaudeCode --exact` の後に `winget uninstall --id Anthropic.ClaudeCode --exact`
-- 置き場所は `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe\claude.exe`
+- Claude Code の自動更新は止める ([後述](#置き場所と自動更新))。版は `releases.json` を上げる PR で上げる
+- 入れた後は、新しい PowerShell を開くと `claude` と打てる (`Install-ClaudeCode` がユーザーの PATH に足すのは、これから開く PowerShell の分。herdr-app の
+  中の端末なら herdr-app を上げ直してから)
+- 消すなら、Windows で開いている Claude Code の会話を閉じてから `%LOCALAPPDATA%\Programs\claude-code` を消し、ユーザーの環境変数 `Path` から
+  `%LOCALAPPDATA%\Programs\claude-code` の行を外す (昇格は要らない)
 
 | 打つもの | すること |
 | --- | --- |
-| `Install-ClaudeCode -Check` (PowerShell) | 差を出すだけ。揃っていれば終了コード 0、差があれば 1、入っていなければ 3 (昇格した PowerShell で winget を打てなければ 1) |
-| `Install-ClaudeCode` (PowerShell) | 揃える (入れる・入れ替える (上げる・下げる)・pin を足す) |
-| `dotfiles apply` (runner の手順 `claude-code`。order 97) | 入っていなければ入れ、版か pin がずれていれば揃える。揃わなければ ⚠ で知らせる (runner は止めない) |
-| `nix/scripts/check-winget-version.sh claude-code` (WSL・CI) | 固定した版を winget の版の一覧と比べる。GitHub Actions の `winget-versions` が週 1 回流し、新しい版が GitHub に出て 30 日たつと落ちて知らせる ([後述](#claude-code-の新しい版が出たとき)) |
+| `Install-ClaudeCode -Check` (PowerShell) | 差を出すだけ。揃っていれば終了コード 0、差があれば 1、入っていなければ 3、確かめられない (固定した版のファイルの誤りなど) なら 2 (この PC の CPU に合う zip が無ければ、入っていなくても 1)。自動更新を止めているかも見る |
+| `Install-ClaudeCode` (PowerShell。昇格していないもの) | 揃える (入れる・入れ替える (上げる・下げる)・署名の合わないものを入れ直す・ユーザーの PATH に置き場所を足す・前に winget で入れたものを外す) |
+| `Install-ClaudeCode -InstallDir <一時ディレクトリ>` (PowerShell) | 置き場所だけを替えて本番と同じく入れる (試すとき。ユーザーの PATH・前の winget のもの・自動更新の設定には触らず、見ない) |
+| `dotfiles apply --steps claude-env,claude-code` (PowerShell) | runner の手順で揃える (`windowsClaudeCode` が on のホストだけ。`claude-env` が自動更新を止める env を書き、`claude-code` は入っていなければ入れ、版・ユーザーの PATH・前の winget のものがずれていれば揃える。PATH で別の claude が先に引かれる・昇格した会話で前の winget のものを外せない・winget の記録の無い残り・自動更新が止まっていないは知らせるだけ) |
+| `nix/scripts/check-claude-code-version.sh` (WSL・CI) | 固定した版の release の asset の digest と、Anthropic の鍵で署名した `SHASUMS256.txt` の行が `releases.json` の sha256 と同じかを確かめ、新しい版を知らせる。GitHub Actions の `claude-code-version` が週 1 回流す ([後述](#claude-code-の新しい版が出たとき)) |
 
-揃えるときにすることは [ntn](#ntn) と同じ ([winget の portable の道具](#winget-の-portable-の道具) の共通の枠。取得を確かめてから外して入れ、
-pin を足し、読み直す。昇格した PowerShell では入れない)。違うところ:
+### 置き場所と自動更新
 
-- 入れ替えるときに置き場所の `claude.exe` が動いている (Windows で Claude Code の会話を開いている) と、Windows が exe を lock するので、
-  何も変えずに止まって PID とコマンドラインを出す (runner は ⚠ で知らせる)。会話を閉じてから `Install-ClaudeCode` を打つ。
-  pin を足すだけなら、動いていても進む
-- `claude.exe` は 340 MB ほどあり、入れ替えでは取得の確かめと install で 2 回落とす。runner は 1800 秒まで待つ
-- PATH で別の claude (native の installer か `claude install` の `%USERPROFILE%\.local\bin\claude.exe`・npm の global の `claude.cmd`) が
-  先に引かれると、`-Check` の「PATH の claude」が ⚠ になる。揃える手順では直らないので、その claude を外す: native なら
-  `%USERPROFILE%\.local\bin\claude.exe` と `%USERPROFILE%\.local\share\claude` を消し、npm なら `npm uninstall -g @anthropic-ai/claude-code`
-  (公式の uninstall の手順)
+- 入れるときは、落とした zip の sha256 を `releases.json` の値と照らし (CI が、release の `SHASUMS256.txt` (Anthropic の鍵で署名した `SHASUMS256.txt.sig` を
+  確かめたもの) と GitHub の asset の digest で照らした値)、`System32\tar.exe` で隣の `claude-code.new` に展開してから、`claude.exe` の Authenticode (Valid で、
+  発行先の頭が `CN="Anthropic, PBC", O="Anthropic, PBC", L=San Francisco, S=California, C=US` (EV の証明書なので、後ろに `SERIALNUMBER` などが続く)、発行元が
+  DigiCert の `DigiCert Trusted G4 Code Signing RSA4096 SHA384 <年> CA<番号>`) と `claude.exe --version` を確かめる。どれかが合わなければ何も変えずに止まる
+- 前の版は `claude-code.old` に退けて入れ替え、終わったら消す (入れ替えに失敗したら前の版を戻す)。名前を変える・消すのが一時的に断られたら
+  (入れたばかりの exe をウイルス対策が調べている間など)、250 ms おきに 30 秒まで打ち直す ([Codex CLI](#package-の形と置き場所) と同じ)
+- 入れ替えるときに置き場所の `claude.exe` が動いている (Windows で Claude Code の会話を開いている) と、Windows が exe を lock するので、何も変えずに止まって
+  PID とパスを出す (runner は ⚠ で知らせる)。会話を全部閉じてから、昇格していない PowerShell で `Install-ClaudeCode` を打つ (herdr-app の中の claude の
+  会話から `dotfiles apply` を流すと、その会話の claude が動いているので入れ替えられない)
+- 置き場所を native の installer の置き場所 (`%USERPROFILE%\.local\bin`・`%USERPROFILE%\.local\share\claude`) にしない。claude は winget などの package
+  manager の置き場所でなければ、どこに置いても自分を native の install と読み (`claude doctor` の `Running: native`)、自動更新で `%USERPROFILE%\.local` の
+  下に新しい版を入れて、固定した版から外れる。dotfiles は、runner の手順 `claude-env` が `%USERPROFILE%\.claude\settings.json` の `env` に
+  `DISABLE_AUTOUPDATER=1` (裏の自動更新を止める)・`DISABLE_INSTALLATION_CHECKS=1` (native の置き場所の警告と `claude install` を勧める文を出さない)・
+  `FORCE_AUTOUPDATE_PLUGINS=1` (`DISABLE_AUTOUPDATER` が一緒に止める plugin の自動更新は続ける) を書いて止める (Linux も同じ値。
+  [`nix/README.md`「`claude` は Nix の package で入れる」](../nix/README.md#claude-は-nix-の-package-で入れる))。`claude doctor` の `Auto-updates` が
+  `disabled (set by env: DISABLE_AUTOUPDATER)` になる。`-Check` の「自動更新」の行がそれを見て、止まっていなければ ⚠ と、`dotfiles apply --steps claude-env`
+  を流す ※ を出す (`DISABLE_UPDATES` でも止まっているとみなす)
+- `claude update`・`claude install` は打たない (手で打つと、native の版を `%USERPROFILE%\.local` に入れる)。版は `releases.json` を上げる PR で上げる
+- 入っているものは、`-Check` のたびに `claude.exe` の署名と `claude --version` を見る。署名が合わない・版が読めなければ、版によらず入れ直す (署名の合わない exe は動かさず、`--version` も打たない)
+- PATH で別の claude (native の installer・`claude install`・`claude update` の `%USERPROFILE%\.local\bin\claude.exe`・npm の global の `claude.cmd`) が先に
+  引かれると、`-Check` の「PATH の claude」が ⚠ になる。揃える手順では直らないので、その claude を外す: native なら `%USERPROFILE%\.local\bin\claude.exe` と
+  `%USERPROFILE%\.local\share\claude` を消し、npm なら `npm uninstall -g @anthropic-ai/claude-code` (公式の uninstall の手順)
+
+### 前に winget で入れた Claude Code
+
+前の `Install-ClaudeCode` が winget で入れた `Anthropic.ClaudeCode` の portable (winget の記録 (アプリと機能の行) と
+`%LOCALAPPDATA%\Microsoft\WinGet\Packages\Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe\claude.exe`・`WinGet\Links\claude.exe`) があれば、
+`Install-ClaudeCode` は新しい置き場所に入れた後に、`winget pin remove --id Anthropic.ClaudeCode --exact` で pin を外し、
+`winget uninstall --id Anthropic.ClaudeCode --exact --source winget --silent` で外す (`-Check` の「winget の claude」の行)。前の `Install-ClaudeCode` は
+ユーザーの PATH に何も足していないので、抜く行は無い (winget が足した `WinGet\Links` は、ほかの portable の道具と共有なので触らない)。
+
+- winget は昇格せずに打つ (UAC の確認は出ない)。winget 1.30 は、昇格した会話から user スコープの portable を外すのを `0x8A15007D` で断るので、
+  昇格した会話では外さずに ※ で知らせる (昇格していない PowerShell で打ち直す)
+- 前の claude が動いている (前の版で開いた Claude Code の会話が残っている) と外せないので、会話を閉じてから打ち直す。winget が無ければ外せないと知らせる
+- winget の記録が無いのに置き場所か `WinGet\Links\claude.exe` が残っていれば (手で消しかけたなど)、`Install-ClaudeCode` は消さずに ※ で知らせる。中身を
+  見て、要らなければ消す
+- 移る間 (新しい置き場所に入れたが、前の winget のものをまだ外せない間) は、PATH で前の winget の `claude.exe` が先に引かれることがある (`-Check` の
+  「PATH の claude」が「前に winget で入れたもの」になる)。外し終われば、新しく開く PowerShell から新しい置き場所の `claude.exe` が引かれる
 
 ### Claude Code の新しい版が出たとき
 
-固定した版より新しい winget の版が GitHub に出て 30 日たつと、GitHub Actions の `winget-versions` の `Windows の Claude Code` の job が
-落ちて知らせる。出た日は GitHub の release (`anthropics/claude-code` の `vX.Y.Z`。prerelease を除く) が出た日で、winget の版と tag の
-`v` の後ろで突き合わせる。winget には GitHub より数日遅れて載り、載らない版もある (GitHub にある版が 30 日たっても winget に無ければ、
-それも落ちて知らせる)。猶予・落ちる場合・見送りの一覧は [winget の新しい版を確かめる](#winget-の新しい版を確かめる)。
+固定した版より新しい版が出て 7 日たつと、GitHub Actions の `claude-code-version` が落ちて知らせる (`nix/scripts/check-claude-code-version.sh`。出た日は
+GitHub の release が出た日で、tag が `v<X.Y.Z>` (後ろの付かない形) の release だけを、新しく作った順の 100 件から数える)。固定した版より新しい版の
+知らせ (runner の `pin-updates`) と、依存の更新の skill の候補 (`nix/scripts/windows-pin-updates.sh`) にも出る。Claude Code はほぼ毎日版を出すので、
+知らせはよく出る。同じ job は、固定した版の release の asset の digest と、`SHASUMS256.txt` の署名 (`SHASUMS256.txt.sig` を、`nix/pkgs/claude-code/release-key.asc`
+の鍵 (Anthropic Claude Code Release Signing。指紋 `31DD DE24 DDFA B679 F42D 7BD2 BAA9 29FF 1A7E CACE`) で `gpgv` が確かめる) と行が `releases.json` の
+sha256 と同じかも毎回確かめる (公開の後で asset が差し替えられる・署名が合わないと落ちる)。
+
+- 2.1.354 は、出てから 7 日たつ前 (2026-12-21 公開) に固定した。Opus 5.6 (`claude-opus-5-6`) を使うために、ユーザーが決めた 1 回だけの例外。次の版からは、
+  ほかと同じく出て 7 日たってから上げる (2026-12-22 に出た 2.1.355 は、7 日たつと知らせが出る)
 
 上げるとき:
 
-1. release notes (GitHub の release か、Claude Code の CHANGELOG) で、Windows・PowerShell tool・設定に触る変更が無いかを見る
-2. `claude-code/Install-ClaudeCode.ps1` の `-Version` の既定値と、上の「今は」を新しい版にし、`Install-ClaudeCode.Tests.ps1` を流して
-   PR を出す (`winget-versions` が、書いた版が winget にあるかを確かめる)
-3. merge したら、各マシンで `dotfiles --self-update apply` を流す (runner が揃える)。Windows の Claude Code が動いていて止まったら、会話を閉じてから
-   `Install-ClaudeCode`
-4. `-Check` が「揃っている」になり、`claude --version` が新しい版を出すことを確かめる
-5. 新しい版で選べるモデル (会話の `/model`) と `--effort` の値 (`claude --help`) を確かめ、agent-selector の選択肢・既定と違えば直す
-   (nix/README.md の「[モデルの選択肢と既定を直す](../nix/README.md#モデルの選択肢と既定を直す)」。release notes で先に分かれば、2. の PR に入れてもよい)
+1. release notes (GitHub の release か、Claude Code の CHANGELOG) で、Windows・PowerShell tool・設定・自動更新・インストールの置き場所に触る変更が無いかを見る
+2. `nix/pkgs/claude-code/releases.json` の `version` と 5 つの target (`darwin-arm64`・`linux-arm64`・`linux-x64`・`win32-arm64`・`win32-x64`) の
+   `sha256` を新しい版 (公開から 7 日たったもの) にする。sha256 は `claude-code-version` の job が知らせる版の値 (その版の `SHASUMS256.txt` の署名を
+   確かめたときだけ出す) か、手元で `nix/scripts/check-claude-code-version.sh` が出す値を写す (手で落とした `SHASUMS256.txt` から写すときは、
+   `gpgv --keyring <release-key.asc を gpg --dearmor したもの> SHASUMS256.txt.sig SHASUMS256.txt` の `VALIDSIG` の指紋が上と同じかを確かめる)
+3. 上の道具の表の版を直し、`claude-code/Install-ClaudeCode.Tests.ps1` を流して PR を出す (`claude-code-version` が書いた sha256 と署名を確かめ、nix の CI が
+   Linux と macOS の package を作って `claude --version` と (Linux では) 自動更新が止まることを照らす。手元なら `nix build --no-link ./nix#checks.x86_64-linux.claude-code-test`)
+4. merge したら、Windows で Claude Code の会話を全部閉じ、昇格していない PowerShell で `dotfiles --self-update apply` を流す (clone を進めてから流す)。
+   止まったら `Install-ClaudeCode`。Linux と macOS は `~/dotfiles/setup --self-update --update`
+5. `Install-ClaudeCode -Check` が「揃っている」になり、新しい PowerShell で `claude --version` が新しい版を出し、`claude doctor` の `Auto-updates` が
+   `disabled (set by env: DISABLE_AUTOUPDATER)` のままかを確かめる
+6. 新しい版で選べるモデル (会話の `/model`) と `--effort` の値 (`claude --help`) を確かめ、agent-selector の選択肢・既定と違えば直す
+   (nix/README.md の「[モデルの選択肢と既定を直す](../nix/README.md#モデルの選択肢と既定を直す)」。release notes で先に分かれば、2. の PR に入れてもよい。
+   Windows と Linux・macOS の claude は同じ版 (`nix/pkgs/claude-code/releases.json`) なので、一覧はその版の 1 つで見る)
 
-見送るとき: `claude-code/skipped-versions.txt` に「版 理由」を 1 行足して commit する。版を戻すときは `-Version` を前の版にすれば、
-runner が下げる。
+- 署名の鍵が替わったら (`claude-code-version` が鍵の指紋の違い・署名の不一致で落ちる)、Claude Code の docs (setup の「Binary integrity and code
+  signing」) の新しい指紋と `https://downloads.claude.ai/keys/claude-code.asc` の鍵を照らしてから、`release-key.asc` と script の指紋を替える PR を出す
+  (黙って替えない)
+- Windows の exe の署名の発行先・発行元が替わったら (`Install-ClaudeCode` が「発行先が … でない」などで入れずに止まる。前の版のまま)、新しい証明書を
+  `Get-AuthenticodeSignature` で見て、Anthropic のものと確かめてから `Install-ClaudeCode.ps1` の照らし方を直す
+
+見送るとき: `nix/pkgs/claude-code/skipped-versions.txt` に「版 理由」を 1 行足して commit する。版を戻すときは `releases.json` を前の版と sha256 にすれば、
+runner が下げる (Linux も次の switch で戻る)。
 
 ### Install-ClaudeCode.ps1 を書くときの注意
 
-- `dotfiles.ps1` と同じく **BOM 付きの UTF-8** で保存する
-- 入口は道具の表 (`Get-ClaudeCodeTool`) と、自動更新の変数を見る custom の関数 (`Read-ClaudeCodeState`・`Format-ClaudeCodeNotes`) を持ち、流れは
-  共通の枠 ([WingetPortable.ps1 を書くときの注意](#wingetportableps1-を書くときの注意))
-- 表の値・custom の関数と、表を渡した流れは `claude-code/Install-ClaudeCode.Tests.ps1` で確かめる (Linux の pwsh):
+- `dotfiles.ps1` と同じく **BOM 付きの UTF-8** で保存する。Windows PowerShell 5.1 と PowerShell 7 の両方で動く書き方にする
+- 形は `codex/Install-Codex.ps1` と同じ (共通の枠 `WingetPortable.ps1` は使わない)。副作用の無い関数 (固定した版のファイル・署名・することの決め方・
+  PATH の比べ方と足し方・PATH で引かれる claude の種類・前の winget のものの見分け・自動更新を止めているか・直すことと終了コード・状態の表と締めの行) と、
+  落とす・入れる・PATH・前の winget のものを外す口を偽物に差し替えた流れと、展開した zip の確かめと、置き場所の入れ替え (一時ディレクトリの本物の
+  フォルダで) は `claude-code/Install-ClaudeCode.Tests.ps1` で確かめる。昇格する道と遠くの script を流す道を足さない (試験が `RunAs`・`irm`・`iex` の
+  無いことを確かめる)。Linux の pwsh で流す:
 
   ```sh
   nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/claude-code/Install-ClaudeCode.Tests.ps1
   ```
 
-- 締めの行の文言 (`→ Install-ClaudeCode で入れる`・`→ Install-ClaudeCode で揃える`・`→ ※ の手順で直す`・`昇格した PowerShell では winget が Claude Code を入れない`)
-  は runner が読む。字は共通の枠が組む。変えるときは向こうも直す
-- winget やプロセスに触る本物の部分は、実機で `-Check` と本番を打って確かめる
+- runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し (`Claude Code (GitHub の release の zip、`) と、締めの行の文言
+  (`→ Install-ClaudeCode で入れる`・`→ Install-ClaudeCode で揃える`・`→ ※ の手順で直す`) と印 (`昇格した PowerShell では winget が前の Claude Code (Anthropic.ClaudeCode) を外せない`・
+  `前に winget で入れた Claude Code の残りがある`・`Claude Code の自動更新が止まっていない`・`PATH で dotfiles の claude より先に別の claude が引かれる`) で
+  分かれる。変えるときは向こうも直す (runner の試験が ps1 の字を突き合わせる)
+- 落とす・展開する・署名・PATH・レジストリ・プロセス・winget に触る本物の部分は、実機で `-Check` と、置き場所を一時ディレクトリに向けた本番
+  (`-InstallDir`) を打って確かめる
 
 ## ghq・fzf
 
@@ -6767,7 +6832,7 @@ uv venv              # uv も mise.toml の版。uv は mise の python を見�
 - `"latest"` や `"3.12"` は、`minimum_release_age` を過ぎた版の中の最新になる
 - 道具の置き場は `%LOCALAPPDATA%\mise\installs\<道具>\<版>` (python は python-build-standalone の build)
 - 全体で使う道具は、dotfiles が `mise/dotfiles-tools.toml` で決めるもの (go) だけを入れる ([mise で入れる道具 (go)](#mise-で入れる道具-go))。
-  Linux の setup が mise で入れるほかの道具 (node・claude など) は、Windows では入れないか、winget・bootstrap が入れる
+  Linux の setup が mise で入れるほかの道具 (node・agy など) は、Windows では入れないか、winget・bootstrap が入れる
 
 ### mise で入れる道具 (go)
 
@@ -7070,7 +7135,7 @@ Linux の `nix/pkgs/t3-code` の `version` の 2 か所で、同じ版にする�
   | `providerInstances.claudeAgent` の `driver`・`config.homePath` | `claudeAgent`・`~/.claude-t3` (T3 の Claude は `CLAUDE_CONFIG_DIR=~/.claude-t3` で動く。`config` のほかのキーは残す) |
   | `providerInstances.claudeAgent.config.launchArgs` (Launch arguments) | `claude-t3` が出す文 ([T3 Code の会話だけの設定](#t3-code-の会話だけの設定))。`claude-t3` の置き先に 2 つのファイルがそろっているときだけ書く (そろっていなければ今の値を残し、※ で知らせる)。書いた後、`settings.json` は T3 の会話を開き直すと、`CLAUDE.t3.md` は新しい会話から効く (同じ節) |
   | `providerInstances.claudeAgent.environment` の `CLAUDE_CODE_ENTRYPOINT` | `[t3Code] clearClaudeEntrypoint = true` なら空の値の要素 (ほかの要素は残す)。false なら外す |
-  | `defaultModelSelection` | Claude の Opus 5.5 (`claude-opus-5-5`)・effort high |
+  | `defaultModelSelection` | Claude の Opus 5.6 (`claude-opus-5-6`)・effort high |
   | `defaultThreadEnvMode` | `worktree` (新しいスレッドを新しい worktree で始める) |
 
   UI で変えても、次の `dotfiles apply` で戻る (dotfiles が持つキー)。書いたら T3 Code を開き直す (タスクトレイからも終える)

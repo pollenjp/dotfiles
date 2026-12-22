@@ -51,8 +51,9 @@ dotfiles の依存の更新の、この repo 固有の手順と設定 (repo の�
 | `nix/pkgs/upstream/` (`deps.toml` の `skip`) | 期間付きの例外 (`fromUpstream`) の中身。上げずに、片付け (「上げ方」) で扱う。項目が無いあいだはディレクトリも無い (`skip` と `[upstream_cleanup]` は、次に足す例外のために残す) |
 | `nix/pkgs/herdr-core/` の fetchurl (`deps.toml` の `skip`) | 版は `releases.json` に固定していて、Windows に固定した版 (pins の herdr-app・herdr-core) で見る。印 `# release-source:` を置かず、2 か所で知らせない (build の確かめは `[[checks]]` の `herdr-core` のまま流れる) |
 | `nix/pkgs/codex/` の fetchurl (`deps.toml` の `skip`) | 版は `releases.json` に固定していて、Windows に固定した版 (pins の codex) で見る (Windows の `Install-Codex.ps1` と同じファイル)。印 `# release-source:` を置かず、2 か所で知らせない (build の確かめは `[[checks]]` の `codex` のまま流れる) |
+| `nix/pkgs/claude-code/` の fetchurl (`deps.toml` の `skip`) | codex と同じ。版は `releases.json` に固定していて、Windows に固定した版 (pins の claude-code) で見る (Windows の `Install-ClaudeCode.ps1` と同じファイル)。印 `# release-source:` を置かず、2 か所で知らせない (build の確かめは `[[checks]]` の `claude-code` のまま流れる) |
 | `nix/pkgs/superpowers/` (`deps.toml` の `skip`) | agy・Codex に配る superpowers の skill。版・zip の SHA-256・配る skill を `release.json` に固定し (Windows の runner の手順 `agy-superpowers`・`codex-superpowers` も読む)、Claude Code の plugin の版と揃えて手で上げる (`nix/README.md` の「superpowers を agy・Codex に配る」。build の確かめは `[[checks]]` の `superpowers`) |
-| mise のグローバルの道具 (go・node・usage・claude) | repo に版を書いていない (`nix/scripts/bootstrap-mise.sh` が版を書かずに入れる)。repo の範囲では上げず、merge の後の反映で案内する (「反映」) |
+| mise のグローバルの道具 (go・node・usage) | repo に版を書いていない (`nix/scripts/bootstrap-mise.sh` が版を書かずに入れる)。repo の範囲では上げず、merge の後の反映で案内する (「反映」)。claude は mise でなく `nix/pkgs/claude-code` (pins の claude-code) |
 | Windows の mise の go (`win/mise/dotfiles-tools.toml`) | 版は repo に固定しているが、出た日を winget-pkgs や GitHub の release で数えないので、repo の口 (`windows-pin-updates.sh`) に入れていない。新しい版は Windows の runner の手順 `mise-tools` が、mise の `minimum_release_age` (9d) を過ぎた版で知らせる。上げるときは `win/README.md` の「mise で入れる道具 (go)」の「上げるとき」(Windows で `mise latest go` を見て版を書き換える) |
 
 ほかの対象 (`nix/flake.lock`・印 `# release-source:` のある `nix/pkgs/ntn`・GitHub Actions) は、
@@ -102,8 +103,8 @@ osv-scanner で照らし、受け入れていない advisory があれば重大�
 | `nix/pkgs/ntn` (印のある fetchurl) | 依存の更新の skill の apply が版と hash を書く。残った古い版 (コメントなど) は、その skill が出す「手で直す」の行に従う |
 | Windows に固定した版 | 決まった版を、名前ごとの直す所に書く。上げる前に release notes を読み、見送るなら見送りの一覧に足す。herdr-app は、増えた既定のキーも同じ PR で `win/herdr-app/keys.json` に足す (`references/windows-pins.md` の「直す所」) |
 
-- AI coding agent の版が替わる PR (Windows に固定した `claude-code`・`agy` と、`nix/pkgs/codex/releases.json` の `codex`。codex は Windows と
-  Linux・macOS で同じ版が替わる) では、
+- AI coding agent の版が替わる PR (Windows に固定した `agy` と、`nix/pkgs/claude-code/releases.json` の `claude-code`・`nix/pkgs/codex/releases.json` の
+  `codex`。claude-code と codex は Windows と Linux・macOS で同じ版が替わる) では、
   新しい版で使えるモデルも見る。release notes に新しいモデル・既定のモデルの替わりがあれば PR の本文に書き、agent-selector の
   選択肢と既定を直すかは repo skill `pjp-agent-models-check` の流れで決める (定期実行では聞かず、PR の本文に書くだけにする。
   いつ・どう確かめるかは `nix/README.md` の「モデルの選択肢と既定を直す」)
@@ -121,7 +122,8 @@ osv-scanner で照らし、受け入れていない advisory があれば重大�
 - 閉包スキャンは、flake.lock を上げる `update` が挟むゲート。別には流さない (落ちたら「人が決めること」)
 - PR を出すと、CI の `nix` (lint・lock-age・閉包スキャン) と、`win/` を触った PR なら `winget-versions`・`herdr-app-installers`
   (書いた版が winget にあるか・成果物の sha256)、`nix/pkgs/codex/releases.json` を触った PR なら `codex-version` (書いた版の asset の
-  digest と `codex-package_SHA256SUMS`)、`Cargo.lock`・`Cargo.toml`・`nix/flake.lock` を触った PR なら `cargo-lock-vulns`
+  digest と `codex-package_SHA256SUMS`)、`nix/pkgs/claude-code/` を触った PR なら `claude-code-version` (書いた版の asset の digest と、
+  Anthropic の鍵で署名した `SHASUMS256.txt`)、`Cargo.lock`・`Cargo.toml`・`nix/flake.lock` を触った PR なら `cargo-lock-vulns`
   (Cargo.lock の既知の脆弱性) が走る。落ちたら直すか、直せなければ PR の本文に書く
 
 ## 反映
@@ -132,14 +134,14 @@ merge の後に、ユーザーが各マシンで打つ。Claude は打たない 
 ~/dotfiles/setup --self-update --update
 ```
 
-- flake.lock・`nix/pkgs/ntn`・Linux の herdr-core は switch で入る (`--self-update` が本体を pull し、switch が `~/dotfiles` の
-  lock も張り直す)
+- flake.lock・`nix/pkgs/ntn`・Linux の herdr-core と claude (`nix/pkgs/claude-code`)・codex は switch で入る (`--self-update` が本体を pull し、
+  switch が `~/dotfiles` の lock も張り直す)
 - Windows に固定した版は setup が触らない。Windows で `dotfiles --self-update apply` (3 つの clone を進めてから `dotfiles apply`) を流す。
   名前ごとに揃い方が違う (`references/windows-pins.md` の「merge の後」)
-- mise のグローバルの go・node は setup が上げない (`bootstrap-mise.sh` は claude だけを猶予 1 日で上げ、go・node・usage は入っている
+- mise のグローバルの go・node は setup が上げない (`bootstrap-mise.sh` は agy を猶予 1 日で上げ、go・node・usage は入っている
   版のまま)。依存の更新の skill の PC の範囲の案 (上げ先と打つコマンド) を見せ、ユーザーの了承を得てから `mise up go node` を
   打つ (mise の猶予 `dotfiles.mise.minimumReleaseAge` が効く)。了承が無ければ打たない。Windows の go は `mise up` で上げず、
   `win/mise/dotfiles-tools.toml` の版を上げる PR の merge の後に `dotfiles --self-update apply` が入れる
 - 設定グループ・道具の switch で入れないホスト (グループ minimum でその道具を足していないホストなど。`nix/README.md` の「設定グループ」) では、入れていないもの (ntn・
-  herdr-core・mise の claude・Windows の Claude Code と herdr-app など) を setup も switch も runner も揃えず、上げもしない。この節と
+  herdr-core・claude (`nix/pkgs/claude-code`)・Windows の Claude Code と herdr-app など) を setup も switch も runner も揃えず、上げもしない。この節と
   `references/windows-pins.md` の「merge の後」は、入れているホストでのこと

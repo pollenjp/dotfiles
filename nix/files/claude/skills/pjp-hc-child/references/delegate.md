@@ -87,7 +87,7 @@ effort・子の使い回し・pack・答えてよい範囲・依頼の雛形は 
 
    - `restart`・`cleanup` は控えのマシン (立てたときのマシン) を使い、選び直さない
 2. 子のマシンを `hc exec` で 1 回だけ探り、HOME・claude・agy・`~/.gemini` とログイン済みの印・ghq・claude-account の場所・repo の checkout を読む (`--on local` の Windows ハブでは `sh` に頼らず PATH・ファイルシステム・`ghq list` で直接探る。claude-account は PATH か `%LOCALAPPDATA%\dotfiles\bin\claude-account.exe`)。
-   - `claude` の子: claude が PATH に無ければ `~/.local/share/mise/installs/claude/latest/claude` を使う (再起動の後に core を素の login の env で立てたマシンでは、mise の shim が PATH に無い)。名前のアカウントで立てるなら、続けて launcher `claude-<名前>` の場所とアカウントの用意 (子のマシンに `claude-account` があれば `claude-account check <名前>`) を確かめ、だめならここで止まる。素の claude で立てるなら、子のマシンに claude-account があれば `claude-account check default` を確かめる (下の「アカウント」)
+   - `claude` の子: claude が PATH に無ければ `~/.nix-profile/bin/claude`・`~/.local/state/nix/profiles/profile/bin/claude` (home-manager)、次に前の mise の `~/.local/share/mise/installs/claude/latest/claude` を使う (core を素の login の env で立てたマシンでは PATH に無いことがある)。名前のアカウントで立てるなら、続けて launcher `claude-<名前>` の場所とアカウントの用意 (子のマシンに `claude-account` があれば `claude-account check <名前>`) を確かめ、だめならここで止まる。素の claude で立てるなら、子のマシンに claude-account があれば `claude-account check default` を確かめる (下の「アカウント」)
    - `agy` の子: PATH・`~/.local/share/mise/shims/agy`・`~/.local/share/mise/installs/aqua-google-antigravity-antigravity-cli/latest/agy`・`~/.local/bin/agy` (Windows は PATH と `%USERPROFILE%\.local\bin\agy.exe`) から `agy` を探し、`~/.gemini/antigravity-cli/jetski_state.pbtxt` (空でないファイル) または環境変数 `GEMINI_API_KEY`・`AGY_ADC_AUTH` でログイン済みかも確かめる (dotfiles が初回ログイン前から `~/.gemini/` を配るホストでも未ログインのまま SSH OAuth 待ちで止まらないようにするため。probe ではブラウザや対話プロンプトを開くコマンドを叩かない)。未導入・未ログインのホストは止まる (`--on` 省略の自動選択ではそのホストを外す)。SSH/WSL にログイン済み `agy` が無く手元のローカルにログイン済み `agy` がある場合は、黙って OS の違うローカルに落とさず `--on local` と `hub.toml` の `[auto] order` に `"local"` を足す案内を出す
 3. worktree を作る: checkout (無ければ `ghq get`) で `git fetch origin` し、`origin/HEAD` から `worktree/<名前>` を切って
    `~/.herdr/worktrees/<repo>/<名前>` に置く。追跡先は外す (`branch --unset-upstream`。push や `gh pr create` が main を相手に
@@ -468,7 +468,7 @@ worktree と一緒に Claude Code を起こすキーは素の claude のまま�
 | herdr-app の無いマシンの space | label から herdr-app に作らせた space は、最後の端末を消すと herdr-app が消す。既に space に入った端末の label を付け替えても、別の space へは動かない | 子の端末を手で消して立て直さない (`pjp child restart` は前の端末を消すのを立てた後にする)。片付けは `pjp child cleanup` |
 | PowerShell の `~` | 引用符の無い `~/x` は Windows のホームに替わり、子のマシンのパスでなくなる (`pjp child` が断る) | `'~/x'` と引用符で囲む |
 | 長い依頼 | Windows のコマンドラインの上限 (約 32,767 字) を超える | 30,000 字で `pjp child new` が断る。分けて、後半を `pjp child send` で送る |
-| 子のマシンの PATH | core を素の login の env で立て直すと、mise の claude が PATH に無い | `pjp child new` は mise の置き場所も探す。それでも見つからなければ、子のマシンの素の対話シェルで `hc server restart --fresh` をユーザーに頼む |
+| 子のマシンの PATH | core を素の login の env で立て直すと、claude が PATH に無いことがある | `pjp child new` は home-manager の profile と前の mise の置き場所を探す。それでも見つからなければ、子のマシンの素の対話シェルで `hc server restart --fresh` をユーザーに頼む |
 | HERDR_* の漏れ | 前に旧 herdr の pane から立てた core が動いていると、hc の子に旧 herdr の env が付く | `pjp child` は `env -u` で外して立てる (足し分のあるホストでは `pjp doctor` も漏れを出す)。漏れた core は素の対話シェルから立て直す |
 | 状態を報告しない相手 | `hc send` の `started` が分からない。前面のプロセスが claude なら `pjp child send` は送り、「started: 不明」と出す (前面も claude でなければ送らない) | 届いたかは `pjp child read` で画面を見る (送った後の確かめは画面の入力欄を見るので、状態の報告が無くても残った文に Enter を入れ直す) |
 | 入力欄に残る文 | Windows の Codex で、`hc send` の Enter が改行として飲まれ、文が入力欄に残る (長い文で毎回。作業中の相手でも `started` は true になる) | `pjp child send`・`report` が送った後に入力欄を見て、Enter だけを 2 回まで入れ直す (「依頼を送る」の「送った後の確かめ」)。それでも残って止まったら、送り直さずに `pjp child read <英字> --lines 0` で見て `hc keys <子の端末> enter` |
