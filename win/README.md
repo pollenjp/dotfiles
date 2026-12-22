@@ -6221,7 +6221,7 @@ per-user の MSI (`link-picker-windows-x64.msi`。管理者の権限・UAC は�
 - 置き場所は `%LOCALAPPDATA%\Programs\link-picker` (MSI と `install` の既定)。MSI は `ADDLOCAL=Core,Registration,StartMenuShortcut` (選んだら
   `DesktopShortcut`・`UserPath` も足す) で入れ、今のユーザーのブラウザとして登録し (`HKCU` の `Software\Clients\StartMenuInternet\LinkPicker` など)、
   スタートメニューに Link Picker (設定の窓を開く) を置く。「インストールされているアプリ」にも出る。設定と控え (`%APPDATA%\link-picker`) には触らない
-- 版は `Install-LinkPicker.ps1` の `-Version` の既定値 (今は `0.1.0`) の 1 か所で、その版の MSI の SHA-256 (`Msi`)・zip の SHA-256 (`Zip`)・中の
+- 版は `Install-LinkPicker.ps1` の `-Version` の既定値 (今は `0.1.2`) の 1 か所で、その版の MSI の SHA-256 (`Msi`)・zip の SHA-256 (`Zip`)・中の
   `link-picker.exe` の SHA-256 (`Exe`)・MSI の ProductCode を、同じファイルの表 (`Get-LinkPickerReleases`) で固定する。`Msi` と `Zip` は Release に
   置いた `.sha256` の中身と同じ
 - 自作のアプリの Release なので、type-clipboard・op-reason・ask-reason と同じく公開からの猶予 (7 日) は置かず、依存の更新と `pin-updates` にも載せない

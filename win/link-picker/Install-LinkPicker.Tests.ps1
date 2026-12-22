@@ -63,6 +63,10 @@ Test-Case '0.1.0 の Msi は Release の link-picker-windows-x64.msi.sha256 と�
 Test-Case '0.1.0 の Zip は Release の link-picker-windows-x64.zip.sha256 と同じ値' '13b7ac59320879bd581407676319b6ae96a60e3c95ed46dbc5cfce38d8d6805d' { (Get-LinkPickerReleases)['0.1.0'].Zip }
 Test-Case '0.1.0 の Exe は zip と MSI の中の link-picker.exe の値' '110d139eff529229e37f895bb052c81ba0c32185b16cbcd199a5f47f433d01e6' { (Get-LinkPickerReleases)['0.1.0'].Exe }
 Test-Case '0.1.0 の ProductCode は Release の MSI の値' '{8EDF0C67-8F9F-4B17-895E-14AC633E5D3E}' { (Get-LinkPickerReleases)['0.1.0'].ProductCode }
+Test-Case '0.1.2 の Msi は Release の link-picker-windows-x64.msi.sha256 と同じ値' '508475b89972631b32e4a6afa153211146e328d72936b4b4bb35fc7749ccd491' { (Get-LinkPickerReleases)['0.1.2'].Msi }
+Test-Case '0.1.2 の Zip は Release の link-picker-windows-x64.zip.sha256 と同じ値' '152770d86b631173f7e3a40bb6c713110ff2203e2a1980860b35a58628cdac52' { (Get-LinkPickerReleases)['0.1.2'].Zip }
+Test-Case '0.1.2 の Exe は zip と MSI の中の link-picker.exe の値' 'ddaf4e86611012d0ca63d67fce720a45c6d5473b0e050f369f8b9e204c4ca2c6' { (Get-LinkPickerReleases)['0.1.2'].Exe }
+Test-Case '0.1.2 の ProductCode は Release の MSI の値' '{EA369A20-F47E-4D9A-9C0E-9F398390DB53}' { (Get-LinkPickerReleases)['0.1.2'].ProductCode }
 Test-Case '表のどの版にも Msi・Zip・Exe・ProductCode がある' 0 { @((Get-LinkPickerReleases).Values | Where-Object { -not ($_.Msi -and $_.Zip -and $_.Exe -and $_.ProductCode) }).Count }
 Test-Case '表の SHA-256 はどれも 64 桁の小文字の 16 進' 0 { @((Get-LinkPickerReleases).Values | ForEach-Object { $_.Msi; $_.Zip; $_.Exe } | Where-Object { "$_" -cnotmatch '^[0-9a-f]{64}$' }).Count }
 Test-Case '表の ProductCode はどれも {大文字の GUID}' 0 { @((Get-LinkPickerReleases).Values | Where-Object { "$($_.ProductCode)" -cnotmatch '^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$' }).Count }
@@ -74,7 +78,7 @@ function Get-DefaultVersion {
     $param = $ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'Version' }
     $param.DefaultValue.Value
 }
-Test-Case '-Version の既定値は表にある (今は 0.1.0)' 'True 0.1.0' { (Get-LinkPickerReleases).Contains((Get-DefaultVersion)); Get-DefaultVersion }
+Test-Case '-Version の既定値は表にある (今は 0.1.2)' 'True 0.1.2' { (Get-LinkPickerReleases).Contains((Get-DefaultVersion)); Get-DefaultVersion }
 
 Test-Case '版の Release の MSI と zip の URL' 'https://github.com/pollenjp/link-picker/releases/download/v0.1.0/link-picker-windows-x64.msi https://github.com/pollenjp/link-picker/releases/download/v0.1.0/link-picker-windows-x64.zip' {
     Get-LinkPickerDownloadUrl -Version '0.1.0' -Method 'msi'
@@ -178,7 +182,10 @@ Test-Case 'MSI の登録: 印が無ければ部品は入っていない・置き
     $null -eq $r.InstallDir
     $null -eq (ConvertTo-LinkPickerMsiRegistration -Product $null -App $null)
 }
-Test-Case 'Linux の pwsh では MSI の登録を読まない ($null)' 'True' { $null -eq (Get-LinkPickerMsiRegistration) }
+Test-Case 'Windows でなければ (Linux の pwsh) MSI の登録を読まない ($null)' 'True' {
+    function Test-LinkPickerWindows { $false }
+    $null -eq (Get-LinkPickerMsiRegistration)
+}
 
 function New-MsiReg {
     param([string]$Ver = '0.1.0', [string]$RegDir = $Dir, [string]$Code = $PC, [bool]$Registration = $true, [bool]$StartMenu = $true, [bool]$Desktop = $false, [bool]$PathEntry = $false)
