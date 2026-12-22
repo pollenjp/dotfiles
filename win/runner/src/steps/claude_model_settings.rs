@@ -144,7 +144,7 @@ fn merge(before: &OValue, desired: &OValue) -> Result<(OValue, Vec<String>), Str
 mod tests {
     //! ## 確かめること
     //!
-    //! - repo の model-settings.json を書く (claude-opus-5-5 の autoCompactWindow が 1000000)。同じモデルのほかのキー・ほかのモデル・他のキーは
+    //! - repo の model-settings.json を書く (claude-opus-5-6 (agent-selector の既定) と claude-opus-5-5 の autoCompactWindow が 1000000)。同じモデルのほかのキー・ほかのモデル・他のキーは
     //!   残し、2 回目は登録済み
     //! - 違う値 (選択で下げた窓) は戻し、変えたキーだけを行に出す
     //! - modelSettings (か、その中のモデルの値) が object でなければ failed で書かない。形の合わない元も failed
@@ -188,6 +188,10 @@ mod tests {
         let v = OValue::parse(&std::fs::read_to_string(&p).unwrap())
             .unwrap()
             .to_value();
+        assert_eq!(
+            v["modelSettings"]["claude-opus-5-6"]["autoCompactWindow"],
+            1_000_000
+        );
         assert_eq!(
             v["modelSettings"]["claude-opus-5-5"]["autoCompactWindow"],
             1_000_000

@@ -427,7 +427,7 @@ mod tests {
     //!   要素を残す。ENTRYPOINT が on なら同じ名前の要素を最初の位置で 1 つに置き換え (無ければ末尾に足す)、off なら外し、配列が無ければ
     //!   作らない。手で書いた settings.json (example-host のもの) には defaultModelSelection・defaultThreadEnvMode を足すだけ。型が違えば誤り
     //! - launchArgs: 値を渡せばその値にし (今の値も上書き)、config のほかのキーと順を残す。渡さなければ今の値を残す (無ければ作らない)
-    //! - managed-settings.json の値 (Claude の home・Opus 5.5 の effort high・新しい worktree)
+    //! - managed-settings.json の値 (Claude の home・Opus 5.6 の effort high・新しい worktree)
     //! - 手順: そろっていれば書かない。check と dry-run は書かない。apply は前の中身を写してから書く (無かったら写さない)。壊れた JSON は書かない。
     //!   claude-t3 のログインが無ければ ※ を添える
     //! - 手順の launchArgs: claude-t3 の置き先に 2 つのファイルがそろっていれば claude-t3 の出す文に合わせ、T3 の画面で変えても apply で戻す。
@@ -460,7 +460,7 @@ mod tests {
     }
 
     const ENTRY: &str = r#"{"name":"CLAUDE_CODE_ENTRYPOINT","value":"","sensitive":false}"#;
-    const DMS: &str = r#"{"instanceId":"claudeAgent","model":"claude-opus-5-5","options":[{"id":"effort","value":"high"}]}"#;
+    const DMS: &str = r#"{"instanceId":"claudeAgent","model":"claude-opus-5-6","options":[{"id":"effort","value":"high"}]}"#;
 
     #[test]
     fn managed_values_are_the_agreed_ones() {

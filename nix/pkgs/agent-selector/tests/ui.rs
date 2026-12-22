@@ -5,8 +5,8 @@
 //! 選ぶ画面 (ui::Ui) にキーを並べて流し、3 エージェント (`claude`・`agy`・`codex`) の起こすもの (launch::Plan) と
 //! 描く中身 (Frame の字と見せ方) を見る。端末には触らない。
 //!
-//! - claude: 初期カーソルはアカウント。打ってすぐ Enter 1 回で `claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions`
-//!   (コマンド行は `$ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control] [+ args]`)
+//! - claude: 初期カーソルはアカウント。打ってすぐ Enter 1 回で `claude --effort high --model claude-opus-5-6 --dangerously-skip-permissions`
+//!   (コマンド行は `$ claude --effort high --model claude-opus-5-6 --dangerously-skip-permissions [--remote-control] [+ args]`)
 //! - agy: 初期カーソルは effort (`↓` で即 effort、`→↓` で即モデル、`←` で `agy-git` / `agy` 切替)。
 //!   打ってすぐ Enter 1 回で `agy-git --model gemini-4-neon-high --dangerously-skip-permissions`。`agy-git` が無く `agy` があれば自動で `agy` を選ぶ
 //! - codex: 初期カーソルは effort。打ってすぐ Enter 1 回で
@@ -158,7 +158,7 @@ fn claude_default_enter_and_initial_frame() {
     assert!(f.lines[0].text().starts_with("agent-selector claude"));
     assert_eq!(
         command_text(&f),
-        "claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control] [+ args]"
+        "claude --effort high --model claude-opus-5-6 --dangerously-skip-permissions [--remote-control] [+ args]"
     );
     assert_eq!(selected_text(&f), "claude");
     assert_eq!(absent_texts(&f), ["[--remote-control]", "[+ args]"]);
@@ -171,13 +171,13 @@ fn claude_default_enter_and_initial_frame() {
             "--effort",
             "high",
             "--model",
-            "claude-opus-5-5",
+            "claude-opus-5-6",
             "--dangerously-skip-permissions"
         ]
     );
     assert_eq!(
         plan.shown,
-        "claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions"
+        "claude --effort high --model claude-opus-5-6 --dangerously-skip-permissions"
     );
 }
 
@@ -188,7 +188,7 @@ fn claude_select_account_effort_model_permission_rc_and_extra() {
     press(&mut ui, &[Key::Down, Key::Down]);
     // effort: high (既定) → medium
     press(&mut ui, &[Key::Right, Key::Up]);
-    // model: claude-opus-5-5 (既定) → claude-sonnet-5-5
+    // model: claude-opus-5-6 (既定) → claude-sonnet-5-6
     press(&mut ui, &[Key::Right, Key::Down]);
     // permission: Skip → Auto → Ask (付けない)
     press(&mut ui, &[Key::Right, Key::Down, Key::Down]);
@@ -204,7 +204,7 @@ fn claude_select_account_effort_model_permission_rc_and_extra() {
             "--effort",
             "medium",
             "--model",
-            "claude-sonnet-5-5",
+            "claude-sonnet-5-6",
             "--remote-control=作業 1",
             "-c",
             "質問 です"
@@ -212,7 +212,7 @@ fn claude_select_account_effort_model_permission_rc_and_extra() {
     );
     assert_eq!(
         plan.shown,
-        "claude-token1 --effort medium --model claude-sonnet-5-5 '--remote-control=作業 1' -c '質問 です'"
+        "claude-token1 --effort medium --model claude-sonnet-5-6 '--remote-control=作業 1' -c '質問 です'"
     );
 }
 
@@ -394,12 +394,12 @@ fn choosing_absent_brings_back_the_gray_brackets() {
         absent_texts(&f),
         ["[--effort]", "[--remote-control]", "[+ args]"]
     );
-    // 一覧の既定の印は値の行 (claude-opus-5-5) に残る
+    // 一覧の既定の印は値の行 (claude-opus-5-6) に残る
     let opus = f
         .lines
         .iter()
-        .find(|l| l.text().contains("claude-opus-5-5"))
-        .expect("一覧に claude-opus-5-5 がある");
+        .find(|l| l.text().contains("claude-opus-5-6"))
+        .expect("一覧に claude-opus-5-6 がある");
     assert!(
         opus.spans.iter().any(|s| s.style == Style::DefaultMark),
         "{}",
@@ -494,7 +494,7 @@ fn remote_control_empty_enter_falls_back_to_unnamed() {
             "--effort",
             "high",
             "--model",
-            "claude-opus-5-5",
+            "claude-opus-5-6",
             "--dangerously-skip-permissions",
             "--remote-control="
         ]
@@ -563,7 +563,7 @@ fn extra_args_via_field_and_plus_shortcut_for_all_agents() {
             "--effort",
             "high",
             "--model",
-            "claude-opus-5-5",
+            "claude-opus-5-6",
             "--dangerously-skip-permissions",
             "-p",
             "hello world",
@@ -573,7 +573,7 @@ fn extra_args_via_field_and_plus_shortcut_for_all_agents() {
     );
     assert_eq!(
         plan.shown,
-        "claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions -p 'hello world' --tag a+b"
+        "claude --effort high --model claude-opus-5-6 --dangerously-skip-permissions -p 'hello world' --tag a+b"
     );
     assert_eq!(plan.line().as_deref(), Some(plan.shown.as_str()));
 
@@ -723,7 +723,7 @@ fn extra_args_reedit_clear_cancel_and_placeholder_guard() {
             "--effort",
             "high",
             "--model",
-            "claude-opus-5-5",
+            "claude-opus-5-6",
             "--dangerously-skip-permissions",
             "foo "
         ]

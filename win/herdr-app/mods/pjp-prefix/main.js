@@ -49,7 +49,7 @@ const TRIES = 8;
 // claude が PATH に無い machine では、herdr-app が端末のエラーを出し、shell が残る。
 // selector の既定 (nix/pkgs/agent-selector/src/choice.rs の CLAUDE_DEFAULT_ARGS) と同じ引数・並びかは、runner の試験
 // (win/runner/src/steps/herdr_app_keys.rs の claude_argv_matches_selector_default) が突き合わせる
-const CLAUDE = ["claude", "--effort", "high", "--model", "claude-opus-5-5", "--dangerously-skip-permissions"];
+const CLAUDE = ["claude", "--effort", "high", "--model", "claude-opus-5-6", "--dangerously-skip-permissions"];
 
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 // 押しても次のキーとして読まないもの (修飾キーだけ)

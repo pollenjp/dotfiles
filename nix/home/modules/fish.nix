@@ -208,7 +208,7 @@ in
       # c・cs・claude-selector はいずれも agent-selector claude (nix/pkgs/agent-selector。modules/agent-selector.nix が入れる)。
       # 組み立てる claude のコマンド行をいつも見せ、アカウント・effort・モデル・権限・Remote Control を矢印キーで選んで起こす。
       # effort・model の既定は値を明示し、打ってすぐ Enter で
-      # `claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions` を起こす。後ろの引数 (c -c・c "質問") はそのまま透過する。
+      # `claude --effort high --model claude-opus-5-6 --dangerously-skip-permissions` を起こす。後ろの引数 (c -c・c "質問") はそのまま透過する。
       # 端末でないとき (パイプ・hc exec など) は agent-selector が 2 で止まるので、claude を直に打つ。
       # 同じ名前・同じ中身を bash (bash.nix の shellAliases) と Windows の PowerShell (win/powershell/dotfiles.ps1 の
       # function と略語の表) にも置いている。直すときは 3 つをそろえる (Windows の runner の試験
