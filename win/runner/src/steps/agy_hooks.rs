@@ -521,6 +521,7 @@ impl Step for AgyHooks {
 mod tests {
     //! ## 確かめること
     //!
+    //! - 登録する guard と念押しの名前は口 (hooks::agy) が受ける名前と同じで、キーは dotfiles-<名前>
     //! - 新規作成で guard の dotfiles-* キーが二重引用符なし形式で書かれ、2 回目は登録済みでバックアップを作らない
     //! - 念押し: dotfiles-pr-assignee-nudge の PostToolUse (matcher run_command) に `agy-hook pr-assignee-nudge`、dotfiles-nudge-inject の
     //!   PreInvocation (組なし) に `agy-hook nudge-inject` を置く。dotfiles-run-through-nudge の PostToolUse (matcher read_file|view_file) に
@@ -542,6 +543,26 @@ mod tests {
     use crate::manifest::Roots;
     use crate::process::{Exit, RunResult};
     use crate::testutil::{FakeSys, TempDir};
+
+    /// 登録する名前と、口 (`hooks::agy`) が受ける名前が同じ (口は知らない名前を黙って通すので、食い違うと guard が効かない)。キーは
+    /// `dotfiles-<名前>`
+    #[test]
+    fn registered_names_are_what_the_adapter_takes() {
+        let guards: Vec<&str> = REGISTRATIONS.iter().map(|r| r.2).collect();
+        let mut want = crate::hooks::agy::NAMES.to_vec();
+        let mut got = guards.clone();
+        want.sort_unstable();
+        got.sort_unstable();
+        assert_eq!(got, want);
+        let mut nudges: Vec<&str> = NUDGE_REGISTRATIONS.iter().map(|r| r.2).collect();
+        let mut want = crate::hooks::agy::NUDGES.to_vec();
+        nudges.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(nudges, want);
+        for (key, _, name) in REGISTRATIONS.iter().chain(NUDGE_REGISTRATIONS) {
+            assert_eq!(*key, format!("dotfiles-{name}"));
+        }
+    }
 
     #[test]
     fn manages_dotfiles_keys_and_preserves_user_keys() {

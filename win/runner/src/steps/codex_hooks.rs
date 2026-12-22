@@ -572,6 +572,7 @@ impl Step for CodexHooks {
 mod tests {
     //! ## 確かめること
     //!
+    //! - 登録する guard と念押しの名前は口 (hooks::codex) が受ける名前と同じ
     //! - 新規作成で guard と lang-nudge の PreToolUse が登録され、2 回目は無変更でバックアップを作らない
     //! - 念押し: PostToolUse に `codex-hook pr-assignee-nudge`・`codex-hook video-offer-nudge` (matcher に apply_patch も)・
     //!   `codex-hook run-through-nudge` の 3 件を置き、ユーザーの
@@ -620,6 +621,25 @@ mod tests {
             }
         }
         found
+    }
+
+    /// 登録する名前と、口 (`hooks::codex`) が受ける名前が同じ (口は知らない名前を黙って通すので、食い違うと guard が効かない)
+    #[test]
+    fn registered_names_are_what_the_adapter_takes() {
+        let mut guards: Vec<&str> = REGISTRATIONS.iter().map(|r| r.1).collect();
+        let mut want = crate::hooks::codex::NAMES.to_vec();
+        guards.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(guards, want);
+        let mut nudges: Vec<&str> = PRE_NUDGE_REGISTRATIONS
+            .iter()
+            .chain(POST_REGISTRATIONS)
+            .map(|r| r.1)
+            .collect();
+        let mut want = crate::hooks::codex::NUDGES.to_vec();
+        nudges.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(nudges, want);
     }
 
     #[test]
