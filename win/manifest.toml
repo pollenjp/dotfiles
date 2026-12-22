@@ -124,6 +124,11 @@ dst = "%USERPROFILE%/.config/powershell/Install-LinkPicker.ps1"
 hint = "PowerShell で Install-LinkPicker -Check を打つと、固定した版・入れ方・部品との差と、登録と既定のブラウザが分かる (dotfiles apply の手順 link-picker が入れて揃えるのは、ホストの値の [tools] windowsLinkPicker が on のホストだけ (既定はグループで決まり、all で on)。既定のブラウザにするのは人で、設定 → アプリ → 既定のアプリ で Link Picker を選ぶ)"
 
 [[files]]
+src = "pjpd/Install-Pjpd.ps1"
+dst = "%USERPROFILE%/.config/powershell/Install-Pjpd.ps1"
+hint = "PowerShell で Install-Pjpd -Check を打つと、固定した版・導入方式・.json ディスパッチャとの差が分かる (dotfiles apply の手順 pjpd が入れて揃えるのは、ホストの値の [tools] windowsPjpd が on のホストだけ (既定はグループ all だけ on、almost・minimum では off)。pjpd-app.exe・pjpd-open.exe が動いていれば揃えずに知らせる)"
+
+[[files]]
 src = "op-reason/Install-OpReason.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-OpReason.ps1"
 hint = "PowerShell で Install-OpReason -Check を打つと、固定した版との差が分かる (dotfiles apply の手順 op-reason が入れて揃えるのは、ホストの値の [tools] onePassword が on のホストだけ。ほかのホストでも Install-OpReason で入れられる)"

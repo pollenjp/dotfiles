@@ -69,6 +69,8 @@ pub mod pin_updates;
 pub mod pjp;
 pub mod pjp_ghq_pull;
 pub mod pjp_tools;
+#[cfg(test)]
+mod pjpd_ps1;
 pub mod port_forward;
 pub mod powershell_profile;
 pub mod powertoys;
@@ -658,6 +660,7 @@ mod tests {
                 (97, "op-cli"),
                 (97, "orca"),
                 (97, "pin-updates"),
+                (97, "pjpd"),
                 (97, "rufus"),
                 (97, "screentogif"),
                 (97, "slack"),

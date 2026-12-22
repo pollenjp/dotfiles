@@ -67,6 +67,7 @@ PowerShell の `Install-*`。
 | `ask-reason/Install-AskReason.ps1` | `%USERPROFILE%\.config\powershell\Install-AskReason.ps1` | Windows の ask-reason (自作の OSS。エージェントが人に何かを求めるコマンドの前に理由の窓を出す) を、GitHub の Release から固定した版 (SHA-256 も固定) の per-user の MSI で `%LOCALAPPDATA%\Programs\ask-reason` に入れる (ユーザーの `PATH` とスタートメニューにも登録。UAC は出ない)。PowerShell の `Install-AskReason` から呼ぶ。入れて揃えるのは runner の `ask-reason` で、ホストの値の `[tools] windowsAskReason` が on のマシンだけ ([後述](#ask-reason)) |
 | (`nix/files/ask-reason/rules.json`) | `%LOCALAPPDATA%\ask-reason\rules.json` | ask-reason の追加の規則 (Playwright Extension 接続許可の 2 段階承認 `playwright-cli-attach` など)。Linux (WSL) の home-manager も同じファイルを `~/.config/ask-reason/rules.json` に置くので `nix/` に置き、manifest の `base = "nix"` で配る ([後述](#ask-reason)) |
 | `link-picker/Install-LinkPicker.ps1` | `%USERPROFILE%\.config\powershell\Install-LinkPicker.ps1` | Windows の link-picker (自作の OSS。リンクを押すたびに、開くブラウザの profile と仮想デスクトップを選ぶ窓を出す) を、GitHub の Release から固定した版 (SHA-256 も固定) の per-user の MSI で `%LOCALAPPDATA%\Programs\link-picker` に入れる (UAC は出ない。Windows Installer を使えない PC は zip の `link-picker.exe install`)。既定のブラウザは替えず、既定でなければ知らせる。PowerShell の `Install-LinkPicker` から呼ぶ。入れて揃えるのは runner の `link-picker` で、ホストの値の `[tools] windowsLinkPicker` が on (既定は設定グループで決まる) のマシンだけ ([後述](#link-picker)) |
+| `pjpd/Install-Pjpd.ps1` | `%USERPROFILE%\.config\powershell\Install-Pjpd.ps1` | Windows の pJPD (自作の OSS。回路基板風の直交自動配線を備えた構成図エディタのデスクトップアプリ) を、GitHub の Release から固定した版 (MSI・zip・展開中身 Tree の SHA-256 を固定) の per-user の MSI (SAC 等向けは `-Method zip`) で `%LOCALAPPDATA%\Programs\pJPD` に入れ、拡張子関連付け (既定で `--json-dispatcher` も) を揃える (UAC は出ない)。PowerShell の `Install-Pjpd` から呼ぶ。入れて揃えるのは runner の `pjpd` で、ホストの値の `[tools] windowsPjpd` が on (グループ `all` のみ既定 on、`almost`・`minimum` では off) のマシンだけ ([後述](#pjpd)) |
 | `ntn/Install-Ntn.ps1` | `%USERPROFILE%\.config\powershell\Install-Ntn.ps1` | Notion の CLI の ntn を winget の `Notion.ntn` で固定した版に揃える。PowerShell の `Install-Ntn` から呼ぶ。入れて揃えるのは runner の `ntn` で、ホストの値の `[tools] windowsNtn` が on (既定は設定グループで決まる) のマシン ([後述](#ntn)) |
 | `claude-code/Install-ClaudeCode.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeCode.ps1` | Claude Code を winget の `Anthropic.ClaudeCode` で固定した版に揃える。PowerShell の `Install-ClaudeCode` から呼ぶ。入れて揃えるのは runner の `claude-code` で、ホストの値の `[tools] windowsClaudeCode` が on (既定は設定グループで決まる) のマシン ([後述](#claude-code)) |
 | `ghq/Install-Ghq.ps1` | `%USERPROFILE%\.config\powershell\Install-Ghq.ps1` | ghq を winget の `x-motemen.ghq` で固定した版に揃える。PowerShell の `Install-Ghq` から呼ぶ。入れて揃えるのは runner の `ghq` (いつも)。`cdrepo` が使う ([後述](#ghqfzf)) |
@@ -794,6 +795,10 @@ installMethod = "msi"         # 入れ方: msi (既定。per-user の MSI)・zip
 desktopShortcut = false       # MSI でデスクトップのショートカット (DesktopShortcut) も入れるか: false (既定)・true (msi のときだけ)
 userPath = false              # MSI で置き場所をユーザーの PATH に足す (UserPath) か: false (既定)・true (msi のときだけ)
 
+[pjpd]                        # pJPD の入れ方 (効くのは [tools] windowsPjpd = true のとき)
+installMethod = "msi"         # 入れ方: msi (既定。per-user の MSI)・zip (Smart App Control で未署名 MSI が止められる環境向けのフォールバック)
+jsonDispatcher = true         # .json ディスパッチャ (pjpd-open.exe / --json-dispatcher) も登録するか: true (既定)・false
+
 [sshd]                        # sshd の値 (使うのは [tools] windowsSshd = true のホストだけ)
 authorizedKeys = [            # 入れる公開鍵。authorized_keys の 1 行を 1 つの文字列で。書かなければ null (鍵を置かない)・[] は 0 本
   'from="100.64.0.1,fd7a:115c:a1e0::1" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... herdr@phone',
@@ -847,9 +852,9 @@ label = "bot-user"                           # token の呼び名 (書かなけ�
 item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Password の参照 (欄まで。値ではない)。書かなければ null
 ```
 
-- 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[linkPicker]` (`installMethod`・`desktopShortcut`・`userPath`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`・`tailnetTcpPorts`)・`[t3Code] clearClaudeEntrypoint`・`[tailscale] unattended`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`)・`[agents]` (`prAssignee`)・`[github.tokens]` (`account`・`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
-  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsGlab`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsAskReason`・`windowsLinkPicker`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsGoogleDrive`・`windowsGeminiDesktop`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsTreeSize`・`windowsLine`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy`・画面自動操作の `windowsCuaDriver` と、
-  `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`[linkPicker]` の知らない値 (zip で `desktopShortcut`・`userPath` を true にしたものも)・`authorizedKeys` の読めない値・
+- 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[linkPicker]` (`installMethod`・`desktopShortcut`・`userPath`)・`[pjpd]` (`installMethod`・`jsonDispatcher`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`・`tailnetTcpPorts`)・`[t3Code] clearClaudeEntrypoint`・`[tailscale] unattended`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`)・`[agents]` (`prAssignee`)・`[github.tokens]` (`account`・`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
+  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsGlab`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsAskReason`・`windowsLinkPicker`・`windowsPjpd`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsGoogleDrive`・`windowsGeminiDesktop`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsTreeSize`・`windowsLine`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy`・画面自動操作の `windowsCuaDriver` と、
+  `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`[linkPicker]` の知らない値 (zip で `desktopShortcut`・`userPath` を true にしたものも)・`[pjpd]` の知らない値・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値・`[sshd.tailnetTcpPorts]` の書けないポートと送り元は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は全部 false、
   `almost` では `windowsCuaDriver` だけ false で残りは全部 true、`all` では全部 true。ほとんどのホストは `group = "minimum"` にして、使う道具を `[tools]` に 1 つずつ `true` で書く (何に頼っているかが TOML で分かる)。Windows の画面自動操作 (Cua Driver MCP) だけ入れずに他の全部を入れたい PC は `group = "almost"` を選ぶ。
@@ -892,6 +897,9 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   入れて揃える (off にしても消さない)。入れ方と MSI の任意の部品は `[linkPicker]` で選ぶ: `installMethod` (`msi` (既定)・`zip`。zip は Windows Installer を
   使えない PC 向けの `link-picker.exe install`)、`desktopShortcut`・`userPath` (どちらも既定 false。true は msi のときだけ。zip で true にすると
   runner が止める)。既定のブラウザは runner では替えない (人が選ぶ。[後述](#link-picker))
+- `windowsPjpd` (pJPD 構成図エディタ。Windows にしか無い) は、グループ `all` のみ既定で on、`almost`・`minimum` では off。on のホストでだけ、手順
+  `pjpd` が pJPD を入れて揃える (off にしても消さない)。導入方式と `.json` ディスパッチャの登録は `[pjpd]` で選ぶ: `installMethod` (`msi` (既定)・`zip`。
+  zip は Smart App Control 等で未署名 MSI が止められる環境向け)、`jsonDispatcher` (`true` (既定)・`false`。`true` で `.json` 自動判別ディスパッチャも登録。[後述](#pjpd))
 - `windowsCcPages` (cc-pages。Linux の `dotfiles.ccPages.enable` に当たる) は、all で on、minimum では off (Linux と同じ)。minimum のホストで使うなら
   `[tools]` に `windowsCcPages = true` を書く (書かなければ `cc-pages` の行は off)。待ち受けの port は `[ccPages] port` (Linux の
   `dotfiles.ccPages.port`。1〜65535 の整数。書かなければ null で cc-pages の既定の 7777。0 と範囲の外・数でない値・知らないキーは runner が止める)。
@@ -1063,6 +1071,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 97 | `obs-studio` | `Install-WingetApp.ps1 -Id OBSProject.OBSStudio`: OBS Studio が入っていなければ入れる (machine スコープ。UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsObsStudio` | 有る |
 | 97 | `op-cli` | `Install-WingetApp.ps1 -Id AgileBits.1Password.CLI -Command op`: 1Password CLI (`op`) が入っていなければ入れる (zip の portable で、このユーザーに入る。UAC は出ない。PATH で `op` が引ければ winget 以外で入れたものも入っているとみる)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `onePassword` | 有る |
 | 97 | `pin-updates` | Windows に固定した版 (`Install-*.ps1`・bootstrap の 5 つ・herdr-app と herdr-core の `releases.json`・Codex CLI の `releases.json`) より新しく、出てから 7 日以上たった版 (見送っていないもの) が出ていないかを、Windows の gh (`gh api graphql` の 1 回の問い合わせ) で GitHub を読んで知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)と同じ名前・判定・文。herdr-app・herdr-core の版ごとの Windows の成果物と出た日は `curl.exe` の HEAD で見る)。7 日たった版は `·` (終了コードに数えない)、確かめられなければ ⚠。何も書かない (check・dry-run・apply は同じ) | `windowsGh` (gh のログインを使うホスト。中の名前ごとに `windowsNtn`・`windowsClaudeCode`・`windowsHerdr`・`windowsTailscale`・`windowsCodex`・`windowsAgy`・`windowsThorium`・`windowsOrca`・`windowsGlab`・`windowsCuaDriver` と、Windows の ghq の dotfiles の clone (bootstrap の 5 つと ghq・fzf・starship・mise)) | 有る |
+| 97 | `pjpd` | `Install-Pjpd.ps1` (ホストの値の `[pjpd]` が既定でなければ `-Method zip`・`-JsonDispatcher $false` を付ける): Windows の pJPD (per-user の MSI。UAC は出ない。SAC 等向けは zip 展開＋ショートカット＋`pjpd.exe register`) を、入っていなければ入れ、版・導入方式・`.json` ディスパッチャのずれや MSI 登録の無い既存中身も揃える。動いている `pjpd-app.exe` / `pjpd-open.exe` があれば、ps1 が何も変えずに止まる ([pJPD](#pjpd)) | `windowsPjpd` | 有る |
 | 97 | `rufus` | `Install-WingetApp.ps1 -Id Rufus.Rufus -Command rufus -Shortcut Rufus`: Rufus が入っていなければ入れ、このユーザーのスタートメニューにショートカット `Rufus.lnk` を置く (portable の exe で、このユーザーに入る。UAC は入れるときには出ず、Rufus を起こすたびに出る。PATH で `rufus` が引ければ winget 以外で置いたものも入っているとみる。入っていてもショートカットが無い・指す先が違えば作り直す)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsRufus` | 有る |
 | 97 | `screentogif` | `Install-WingetApp.ps1 -Id NickeManarin.ScreenToGif`: ScreenToGif が入っていなければ入れる (winget が machine スコープの MSI を選ぶと UAC の確認が出る)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsScreenToGif` | 有る |
 | 97 | `slack` | `Install-WingetApp.ps1 -Id SlackTechnologies.Slack`: Slack が入っていなければ入れる (user スコープ。UAC は出ない)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsSlack` | 有る |
@@ -6344,6 +6353,62 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
   設定の「link-picker がこの置き場所の exe でブラウザとして登録されていない」「Link Picker が既定のブラウザでない」と、知らせの「link-picker.exe で
   登録と既定のブラウザを確かめられない」) で分かれる。変えるときは向こうも直す (runner の試験が本物の ps1 の `-Check` を流し、見出しと印の字と
   引数 (`-Method`・`-DesktopShortcut`・`-UserPath`) も見る)
+
+## pJPD
+
+`pjpd/Install-Pjpd.ps1` は、Windows の pJPD (自作の OSS ([pollenjp/pjpd](https://github.com/pollenjp/pjpd))。回路基板風の直交自動配線とマルチレイヤー
+管理を備えた構成図エディタのデスクトップアプリ) を、GitHub の Release から固定した版の per-user の MSI (`pjpd-windows-x86_64.msi`。管理者の権限・UAC は
+要らない) で入れる。Smart App Control (SAC) などで未署名の MSI が止められる環境では、同じ Release の zip (`pjpd-windows-x86_64.zip`) を展開して
+入れる (`-Method zip`)。
+
+- 入れて揃えるのは runner の手順 `pjpd` (order 97。[runner の手順](#runner-の手順))。on/off はホストの値の `[tools] windowsPjpd`
+  (グループ `all` のみ既定 on、`almost`・`minimum` では off)。導入方式と `.json` ディスパッチャの登録は `[pjpd]` ([ホストの値](#ホストの値)):
+
+  ```toml
+  [tools]
+  windowsPjpd = true
+
+  [pjpd]                        # 書かなければ installMethod = "msi"・jsonDispatcher = true
+  installMethod = "msi"         # zip は Smart App Control 等で未署名 MSI が止められる環境向けのフォールバック
+  jsonDispatcher = true         # true (既定) で .json 自動判別ディスパッチャ (--json-dispatcher) も登録する
+  ```
+
+- 置き場所は `%LOCALAPPDATA%\Programs\pJPD` (MSI の既定の置き場所)。MSI は `ADDLOCAL=Core,PathExe,StartMenuShortcut` (+ `JsonDispatcher`、既定 ON) で
+  入れ、ユーザーの `PATH`・スタートメニュー・HKCU 拡張子関連付け (`.pjpdjson` と任意で `.json` ディスパッチャ) を登録する。zip 方式では、展開中身を
+  配置したあとスタートメニューショートカット (`pJPD.lnk`) を作成し、置き場所が既定のときだけ `pjpd.exe register` (`--json-dispatcher` あり/なし) を
+  実行する
+- 版は `Install-Pjpd.ps1` の `-Version` の既定値 (今は `0.1.0`) の 1 か所で、その版の MSI の SHA-256 (`Msi`)・zip の SHA-256 (`Zip`)・展開中身 30 ファイルの
+  Tree ハッシュ (`Tree`) を、同じファイルの表 (`Get-PjpdReleases`) で固定する。MSI と zip の展開中身は完全 1:1 のため、入っている版は置き場所全体の Tree
+  ハッシュで表から引く
+- 自作のアプリの Release なので、type-clipboard・op-reason・ask-reason・link-picker と同じく公開からの猶予 (7 日) は置かず、依存の更新 (`pjp-dep-update`) と
+  `pin-updates` にも載せない ([pJPD の新しい版を出したとき](#pjpd-の新しい版を出したとき))。中身は SHA-256 と Tree ハッシュで固定する
+- 入れ替え時に置き場所の `pjpd-app.exe` または `pjpd-open.exe` が動いていれば、止めずに中断して PID を出す。窓を閉じてから打ち直す
+
+| 打つもの | すること |
+| --- | --- |
+| `Install-Pjpd -Check` (PowerShell) | 差を出すだけ (ネットワークも使わない)。揃っていれば終了コード 0、差・移行・Feature 変更が要れば 1、入っていなければ 3 |
+| `Install-Pjpd` (PowerShell) | 入れる・揃える (`-Method zip`・`-JsonDispatcher $false` はホストの値に合わせて渡す)。`-IfMissing` は未導入のときだけ入れ、既導入なら `-Check` と同じ |
+| `dotfiles check --steps pjpd` (PowerShell。runner) | `-Check` だけを流し、締めの表に揃っている・入っていない (apply で入れる)・揃っていない (apply で揃える) を出す |
+| `dotfiles apply --steps pjpd` (PowerShell。runner) | 入れる・揃える (`dotfiles apply` でも毎回流れる) |
+
+### pJPD の新しい版を出したとき
+
+dotfiles が入れる版は自動では上がらない (依存の更新も見ない)。pjpd の repo で新しい版の Release を出したら:
+
+1. Release の `pjpd-windows-x86_64.msi` と `pjpd-windows-x86_64.zip` の SHA-256 を確かめ、zip を展開した `pjpd-windows-x86_64/` の Tree ハッシュを
+   算出する (`Get-PjpdTreeHash`)
+2. `pjpd/Install-Pjpd.ps1` の表 (`Get-PjpdReleases`) に「版 = Msi・Zip・Tree」の行を足し (古い版の行は、入っている版を名前で出すために残す)、
+   `-Version` の既定値と、上の「今は」を新しい版にする。`Install-Pjpd.Tests.ps1` の表の値の行と既定値の行も更新する
+3. `pwsh -NoProfile -NonInteractive -File win/pjpd/Install-Pjpd.Tests.ps1` と `cargo test --locked --manifest-path win/runner/Cargo.toml` を流して PR を出す
+4. merge したら、Windows で `dotfiles --self-update apply` (手順 `pjpd`) を流す (`pjpd-app.exe` / `pjpd-open.exe` が動いていれば閉じてから)
+
+### Install-Pjpd.ps1 を書くときの注意
+
+- `dotfiles.ps1` と同じく **BOM 付きの UTF-8** で保存する (Windows PowerShell 5.1 互換)
+- 副作用の無い関数・Tree ハッシュ・zip 展開・偽物の msiexec / 登録 / ショートカット / `pjpd.exe` を使った流れは `pjpd/Install-Pjpd.Tests.ps1` で確かめる
+  (実レジストリや実 `%LOCALAPPDATA%` には触らない)
+- runner の `runner/src/steps/ps1.rs` は、終了コード (0・1・3)・状態の表の見出し (`pJPD (GitHub の Release`)・引数 (`-Method`・`-JsonDispatcher`) を読む。
+  変えるときは向こうも直す (`steps::pjpd_ps1` が本物の ps1 の `-Check` を流して確かめる)
 
 ## ntn
 

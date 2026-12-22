@@ -127,6 +127,9 @@ pub struct Ps1Spec {
     /// ホストの値の `[linkPicker]` (導入方式と MSI の任意の部品) を、`-Method 'zip'`・`-DesktopShortcut`・`-UserPath` で渡す (既定の msi と、
     /// 足さない部品は渡さない)。-Check にも揃える流れにも、手で打つ -Check の案内と直し方のコマンドにも渡す
     pub link_picker: bool,
+    /// ホストの値の `[pjpd]` (導入方式と `.json` ディスパッチャの登録) を、`-Method 'zip'`・`-JsonDispatcher $false` で渡す (既定の msi と
+    /// `jsonDispatcher = true` は渡さない)。-Check にも揃える流れにも、手で打つ -Check の案内と直し方のコマンドにも渡す
+    pub pjpd: bool,
     /// 3 でも、出力にこれがあれば入れられないので打たない (google-ime-install の「固定した版が winget に無い」)
     pub missing_blocked: Option<&'static str>,
     /// 出力の印ごとの直し方 (上から見て最初に当たったもの)。当たれば `manual_fix`・`sync_fix` の代わりに出す (google-ime-install の
@@ -250,6 +253,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: None,
         output_fixes: &[(
             "winget を入れられない",
@@ -292,6 +296,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: Some("winget show --versions に無い"),
         output_fixes: &[
             (
@@ -346,6 +351,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: true,
         link_picker: false,
+        pjpd: false,
         missing_blocked: None,
         output_fixes: &[],
         install_notice: None,
@@ -389,6 +395,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: true,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: None,
         // 揃える前に人が直すこと (Install-Sshd.ps1 の締めの行の文言)。揃えるコマンドを打っても直らない
         output_fixes: &[
@@ -462,6 +469,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: Some("winget show --versions に無い"),
         output_fixes: &[
             (
@@ -509,6 +517,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: None,
         output_fixes: &[elevated_fix!("Claude Code", "claude-code")],
         install_notice: None,
@@ -546,6 +555,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: None,
         output_fixes: &[],
         install_notice: None,
@@ -583,6 +593,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: None,
         output_fixes: &[elevated_fix!("ntn", "ntn")],
         install_notice: None,
@@ -629,6 +640,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: None,
         output_fixes: &[],
         install_notice: Some(
@@ -677,6 +689,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: None,
         output_fixes: &[],
         install_notice: Some(
@@ -726,6 +739,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: true,
+        pjpd: false,
         missing_blocked: None,
         output_fixes: &[],
         install_notice: Some(
@@ -766,6 +780,54 @@ pub const SPECS: &[Ps1Spec] = &[
             },
         ],
     },
+    // pJPD (回路基板風の直交自動配線を備えた構成図エディタのデスクトップアプリ。自作の OSS)。Windows にしか無い手順で、
+    // per-user の MSI (既定) か zip (Smart App Control 等向けのフォールバック。ホストの値の [pjpd] installMethod) で入れ、
+    // 既定で .json ディスパッチャも登録する ([pjpd] jsonDispatcher。既定 true)。UAC は出ない
+    Ps1Spec {
+        id: "pjpd",
+        order: 97,
+        title: "Windows の pJPD (既定 MSI・SAC 向け zip) を固定した版に揃える",
+        gate: Gate::Tool("windowsPjpd"),
+        script: "win/pjpd/Install-Pjpd.ps1",
+        command: "Install-Pjpd",
+        subject: "Windows の pJPD",
+        package: "pJPD (GitHub の Release)",
+        header: Header::Contains("pJPD (GitHub の Release"),
+        // -Check はネットワークを使わない。落とすのは MSI / zip 1 つ (中の Invoke-WebRequest は 120 秒で切る)
+        check_secs: 60,
+        install_secs: 300,
+        // 版・導入方式・JsonDispatcher のずれも揃える (op-reason・ask-reason・link-picker と同じ)。
+        // 動いている pjpd-app.exe / pjpd-open.exe があれば、ps1 が何も変えずに止まる
+        policy: Policy::Replace,
+        uac: false,
+        ok_text: "Windows の pJPD は、dotfiles で固定した版に揃っています。",
+        installed: &[
+            "Windows に pJPD を入れました (%LOCALAPPDATA%\\Programs\\pJPD。スタートメニューの pJPD や .pjpdjson ファイルから開く)。",
+        ],
+        synced: &["Windows の pJPD を、dotfiles で固定した版に揃えました。"],
+        manual_fix: &[],
+        sync_fix: &[
+            "[段 1: コマンド] 揃えるには PowerShell で Install-Pjpd を打つか、dotfiles apply --steps pjpd を流し直す (pJPD の窓 (pjpd-app.exe / pjpd-open.exe) が開いているときは、閉じてから)",
+        ],
+        releases_file: None,
+        ssh_relay: false,
+        sshd_keys: false,
+        one_password: false,
+        link_picker: false,
+        pjpd: true,
+        missing_blocked: None,
+        output_fixes: &[],
+        install_notice: Some(
+            "Windows に pJPD が入っていないので、GitHub の Release から固定した版を入れます (Install-Pjpd.ps1)。",
+        ),
+        sync_notice: Some(
+            "Windows の pJPD が dotfiles で固定した版と揃っていないので、入れ替えます (Install-Pjpd.ps1)。",
+        ),
+        check_hang: Some("-Check はネットワークを使わないので、pwsh が止まっているかもしれない"),
+        leftover: None,
+        notices: &[],
+        alerts: &[],
+    },
     Ps1Spec {
         id: "type-clipboard",
         order: 97,
@@ -794,6 +856,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: None,
         output_fixes: &[],
         install_notice: None,
@@ -836,6 +899,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: Some("winget show --versions に無い"),
         output_fixes: &[
             (
@@ -891,6 +955,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: Some("winget show --versions に無い"),
         output_fixes: &[
             (
@@ -996,6 +1061,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: None,
         output_fixes: &[elevated_fix!("ghq", "ghq")],
         install_notice: None,
@@ -1035,6 +1101,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: None,
         output_fixes: &[
             (
@@ -1084,6 +1151,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: None,
         output_fixes: &[
             (
@@ -1132,6 +1200,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: None,
         output_fixes: &[elevated_fix!("mise", "mise")],
         install_notice: None,
@@ -1180,6 +1249,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: None,
         output_fixes: &[
             (
@@ -1230,6 +1300,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: Some("winget show --versions に無い"),
         output_fixes: &[
             elevated_fix!("Antigravity (agy)", "agy"),
@@ -1280,6 +1351,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: Some("winget show --versions に無い"),
         output_fixes: &[
             (
@@ -1329,6 +1401,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: Some("winget show --versions に無い"),
         output_fixes: &[
             (
@@ -1380,6 +1453,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: Some("winget show --versions に無い"),
         output_fixes: &[
             (
@@ -1434,6 +1508,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: None,
         output_fixes: &[],
         install_notice: Some(
@@ -1479,6 +1554,7 @@ pub const SPECS: &[Ps1Spec] = &[
         sshd_keys: false,
         one_password: false,
         link_picker: false,
+        pjpd: false,
         missing_blocked: None,
         output_fixes: &[],
         install_notice: Some(
@@ -1530,6 +1606,23 @@ fn link_picker_args(host: &HostValues, quote: bool) -> String {
     }
     if host.link_picker_user_path() {
         a.push_str(" -UserPath");
+    }
+    a
+}
+
+/// pJPD の手順 (`Ps1Spec::pjpd`) に渡す、ホストの値の `[pjpd]` の引数。既定の msi と `jsonDispatcher = true` は渡さない。`quote` なら
+/// 値を一重引用符で囲む (`-Command` の本文に入れる形。手で打つ -Check の案内には囲まない形)
+fn pjpd_args(host: &HostValues, quote: bool) -> String {
+    let mut a = String::new();
+    if host.pjpd_install_method() == "zip" {
+        a.push_str(if quote {
+            " -Method 'zip'"
+        } else {
+            " -Method zip"
+        });
+    }
+    if !host.pjpd_json_dispatcher() {
+        a.push_str(" -JsonDispatcher $false");
     }
     a
 }
@@ -1812,6 +1905,9 @@ impl Ps1Step {
         if self.0.link_picker {
             a.push_str(&link_picker_args(&ctx.host, true));
         }
+        if self.0.pjpd {
+            a.push_str(&pjpd_args(&ctx.host, true));
+        }
         if self.without_one_password(&ctx.host) {
             a.push_str(NO_ONE_PASSWORD);
         }
@@ -1839,6 +1935,19 @@ impl Ps1Step {
         if self.0.link_picker {
             let command = self.0.command;
             let args = link_picker_args(host, false);
+            picked = picked
+                .into_iter()
+                .map(|n| {
+                    n.replace(
+                        &format!("{command} を打つ"),
+                        &format!("{command}{args} を打つ"),
+                    )
+                })
+                .collect();
+        }
+        if self.0.pjpd {
+            let command = self.0.command;
+            let args = pjpd_args(host, false);
             picked = picked
                 .into_iter()
                 .map(|n| {
@@ -1901,6 +2010,9 @@ impl Ps1Step {
         }
         if self.0.link_picker {
             relay.push_str(&link_picker_args(&ctx.host, false));
+        }
+        if self.0.pjpd {
+            relay.push_str(&pjpd_args(&ctx.host, false));
         }
         format!(
             "[段 1: コマンド] PowerShell で {} -Check{relay} を打つと、同じことを確かめられる",
@@ -4890,6 +5002,142 @@ mod tests {
                 text.contains(want),
                 "Install-LinkPicker.ps1 に「{want}」が無い"
             );
+        }
+    }
+
+    /// pJPD を入れるホスト
+    const PJPD_ON: &str = "[tools]\nwindowsPjpd = true\n";
+
+    /// pJPD: 道具の switch (windowsPjpd) で on/off し、3 も 1 も引数なしで流す (Replace)。ホストの値の [pjpd] の -Method zip・
+    /// -JsonDispatcher $false を -Check にも揃える流れにも、手で打つ案内にも渡す。[pjpd] を渡すのは pjpd の手順だけ
+    #[test]
+    fn pjpd_installs_syncs_and_passes_host_options() {
+        let s = spec("pjpd");
+        assert_eq!(s.gate, Gate::Tool("windowsPjpd"));
+        assert_eq!(s.order, 97);
+        assert_eq!(s.policy, Policy::Replace);
+        assert!(!s.uac);
+        assert!(s.pjpd);
+        let minimum = crate::host::parse(
+            "group = \"minimum\"\n",
+            Path::new("h.toml"),
+            Groups::embedded().unwrap(),
+        )
+        .unwrap();
+        let almost = crate::host::parse(
+            "group = \"almost\"\n",
+            Path::new("h.toml"),
+            Groups::embedded().unwrap(),
+        )
+        .unwrap();
+        let all = crate::host::parse(
+            "group = \"all\"\n",
+            Path::new("h.toml"),
+            Groups::embedded().unwrap(),
+        )
+        .unwrap();
+        assert!(s.gate.off_reason(&minimum).is_some());
+        assert!(s.gate.off_reason(&almost).is_some());
+        assert!(s.gate.off_reason(&all).is_none());
+
+        let missing = (
+            3,
+            vec![
+                header_line(s),
+                "⚠️ pJPD が入っていない → Install-Pjpd で入れる ⚠️".into(),
+            ],
+        );
+        let sys1 = sys(missing.clone(), (0, vec!["揃った".into()]));
+        let (o, out, calls) = run_host("pjpd", &sys1, APPLY, Some(PJPD_ON));
+        assert_eq!(o, vec![Outcome::new(Kind::Ok, "入れた")]);
+        assert_eq!(ends(&calls), vec!["-Check", ""]);
+        assert!(out.contains(&format!("{}\n", s.install_notice.unwrap())));
+
+        let drift = (
+            1,
+            vec![
+                header_line(s),
+                "⚠️ 固定した版と揃っていない → Install-Pjpd で揃える ⚠️".into(),
+            ],
+        );
+        let zip_host = format!("{PJPD_ON}[pjpd]\ninstallMethod = \"zip\"\n");
+        let no_disp_host = format!("{PJPD_ON}[pjpd]\njsonDispatcher = false\n");
+        let both_host =
+            format!("{PJPD_ON}[pjpd]\ninstallMethod = \"zip\"\njsonDispatcher = false\n");
+        for (host, check_end, apply_end, manual_needle) in [
+            (
+                PJPD_ON,
+                "-Check",
+                "",
+                "PowerShell で Install-Pjpd -Check を打つ",
+            ),
+            (
+                zip_host.as_str(),
+                "-Check -Method 'zip'",
+                "-Method 'zip'",
+                "PowerShell で Install-Pjpd -Check -Method zip を打つ",
+            ),
+            (
+                no_disp_host.as_str(),
+                "-Check -JsonDispatcher $false",
+                "-JsonDispatcher $false",
+                "PowerShell で Install-Pjpd -Check -JsonDispatcher $false を打つ",
+            ),
+            (
+                both_host.as_str(),
+                "-Check -Method 'zip' -JsonDispatcher $false",
+                "-Method 'zip' -JsonDispatcher $false",
+                "PowerShell で Install-Pjpd -Check -Method zip -JsonDispatcher $false を打つ",
+            ),
+        ] {
+            let sys2 = sys(drift.clone(), (0, vec!["揃った".into()]));
+            let (o, _, calls) = run_host("pjpd", &sys2, APPLY, Some(host));
+            assert_eq!(o, vec![Outcome::new(Kind::Ok, "揃えた")], "{host}");
+            assert_eq!(ends(&calls), vec![check_end, apply_end], "{host}");
+            let sys3 = sys((-1, vec![]), (9, vec![]));
+            let (o, _, _) = run_host("pjpd", &sys3, Mode::Check, Some(host));
+            assert!(
+                o[0].notes.iter().any(|n| n.contains(manual_needle)),
+                "{host}: {:?}",
+                o[0].notes
+            );
+            let sys4 = sys(drift.clone(), (1, vec!["MSI の導入が失敗した".into()]));
+            let (o, _, _) = run_host("pjpd", &sys4, APPLY, Some(host));
+            assert_eq!(o[0].kind, Kind::Failed, "{host}");
+            let fix = format!(
+                "PowerShell で Install-Pjpd{} を打つか",
+                apply_end
+                    .replace('\'', "")
+                    .split_whitespace()
+                    .fold(String::new(), |a, w| a + " " + w)
+            );
+            assert!(
+                o[0].notes.iter().any(|n| n.contains(&fix)),
+                "{host}: {fix}: {:?}",
+                o[0].notes
+            );
+        }
+        let with: Vec<&str> = SPECS.iter().filter(|s| s.pjpd).map(|s| s.id).collect();
+        assert_eq!(with, vec!["pjpd"]);
+    }
+
+    /// 本物の Install-Pjpd.ps1 は、runner が読む状態の表の見出しと、runner が渡す引数 (-Method msi|zip・-JsonDispatcher) を持つ。
+    #[test]
+    fn pjpd_ps1_takes_the_arguments_the_runner_passes() {
+        let text = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(spec("pjpd").script),
+        )
+        .unwrap()
+        .replace("\r\n", "\n");
+        for want in [
+            "pJPD (GitHub の Release、$InstallDir)",
+            "[ValidateSet('msi', 'zip')]\n    [string]$Method = 'msi',",
+            "[bool]$JsonDispatcher = $true,",
+            "⚠️ pJPD が入っていない → $fixCommand で入れる ⚠️",
+        ] {
+            assert!(text.contains(want), "Install-Pjpd.ps1 に「{want}」が無い");
         }
     }
 

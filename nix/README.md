@@ -1322,11 +1322,11 @@ pwsh.exe -NoProfile -Command '$env:USERNAME'
 | グループ | 入る道具 |
 | --- | --- |
 | `minimum`（既定） | どの PC にも初めからあってほしいもの: switch の無い基本の道具（shell（fish・bash）・starship・git・ssh・vim と neovim・tmux と zellij・CLI（rg・fd・jq・fzf・gh・ghq など）・mise・direnv・python）と、証明書の束（`osCaBundle.enable`）・掃除（`cleanup.enable`） |
-| `almost` | `all` から Windows の画面操作道具（`windowsCuaDriver`）だけを除いた全部（Linux 側で入る道具は `all` と同じ。Windows のホストで Cua Driver MCP を入れずに他の全部を入れたい PC 向け） |
-| `all` | 道具を全部（`minimum`・`almost` の全部と、Windows の `windowsCuaDriver` を含むほかの道具の switch の全部） |
+| `almost` | `all` から `all` だけの Windows 道具（`windowsCuaDriver`・`windowsPjpd`）を除いた全部（Linux 側で入る道具は `all` と同じ。Windows のホストでこれらを入れずに他の全部を入れたい PC 向け） |
+| `all` | 道具を全部（`minimum`・`almost` の全部と、Windows の `windowsCuaDriver`・`windowsPjpd` を含むほかの道具の switch の全部） |
 
 ほとんどのホストは `minimum` にして、使う道具をホストのファイルで 1 つずつ足す（何に頼っているかが、ホストのファイルで分かる）。`almost`・`all` は
-道具が増えるとそれも既定で入るので、全部入れてよい PC だけにする（Windows で画面自動操作の `windowsCuaDriver` だけ外すなら `almost`）。
+道具が増えるとそれも既定で入るので、全部入れてよい PC だけにする（Windows で `all` だけの `windowsCuaDriver`・`windowsPjpd` を外すなら `almost`）。
 
 - **`almost`・`all` は、道具の前提もそろう PC で選ぶ。** 前は既定で off だった道具も入る。評価は止まらないが、前提が無いと使うときに困るものがある:
   - `onePassword.enable`: git の commit を 1Password の SSH agent の鍵で署名する（agent に Signing の鍵が無いと `git commit` が止まる）
@@ -1554,7 +1554,7 @@ WSL の PC で描いた雛形なら、例の `windowsUserName` にはその PC �
 
 | 値 | 既定 | 書くマシン |
 | --- | --- | --- |
-| `group` | `"minimum"` | どの PC も `"minimum"` にして、使う道具 (`claude.enable` など) を足す。道具を全部入れる PC だけ `"all"`（Windows の `windowsCuaDriver` だけ外すなら `"almost"`。[設定グループ](#設定グループ)） |
+| `group` | `"minimum"` | どの PC も `"minimum"` にして、使う道具 (`claude.enable` など) を足す。道具を全部入れる PC だけ `"all"`（Windows の `all` だけの道具 `windowsCuaDriver`・`windowsPjpd` を外すなら `"almost"`。[設定グループ](#設定グループ)） |
 | `devTracker.enable` | `false`（minimum） | Notion Dev Tracker を使うマシン（旧 `claude.devTracker.enable` も後方互換エイリアスあり。[Claude Code の skill を host ごとに止める](#claude-code-の-skill-を-host-ごとに止める)） |
 | `notion.profile` | `null` | Notion へ書く skill を使うマシン。`"personal"` / `"work"`（旧 `claude.notion.profile` も後方互換エイリアスあり。[Notion の宛先を host ごとに選ぶ](#notion-の宛先を-host-ごとに選ぶ)） |
 | `notion.tokens` | `{}` | Notion を API キーで使うマシン。プロファイルごとに種類（`kind = "integration"` / `"personal"`）と 1Password の参照（`item`。欄まで）を書く。値は書かない（旧 `claude.notion.tokens` も後方互換エイリアスあり。[Notion の API キーの種類を宣言する](#notion-の-api-キーの種類を宣言する)） |

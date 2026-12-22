@@ -26,9 +26,9 @@
 #   - ホストが素の値で書いた環境の誤り (WSL でないのに wsl.exeExecTrace.enable = true) は、今までどおり評価で止まる
 #   - やめたグループの名前 (personal・company・client)・知らないグループ ("customer")・やめた段の switch (aiTools.enable・
 #     personalAccounts.enable) は評価で止まる
-#   - runnerTools は全部が表の道具か runner だけの道具 (runnerOnlyTools) で、表の runner の印と runner だけの道具の数の和 (50)
-#   - runner の groups.json (lib.windowsGroups) は、表の道具と runner だけの道具 (windowsCuaDriver・pjpPrivateRepos・windowsGh など) を持つ。
-#     minimum は全部 false、almost は windowsCuaDriver だけ false でほかは true、all は全部 true (group.json の tools には入らない)
+#   - runnerTools は全部が表の道具か runner だけの道具 (runnerOnlyTools) で、表の runner の印と runner だけの道具の数の和 (51)
+#   - runner の groups.json (lib.windowsGroups) は、表の道具と runner だけの道具 (windowsCuaDriver・windowsPjpd・pjpPrivateRepos・windowsGh など) を持つ。
+#     minimum は全部 false、almost は windowsCuaDriver・windowsPjpd だけ false でほかは true、all は全部 true (group.json の tools には入らない)
 #   - groups.json は version 4 で、runner の止める条件 (requires) は privateSkills・opReasonSshRelay が pjpPrivateRepos、pjpPrivateRepos が
 #     windowsGh、herdrHub が windowsHerdr、devTracker が privateSkills、windowsAgy が windowsChrome・windowsNodejs (並びは名前の順)。わけ (requiresWhy) は同じ組を持ち、文が空でない。
 #     pjpPrivateRepos に頼る道具に herdrHub は無い。止める条件の道具と要る道具は全部 runnerTools にある
@@ -338,7 +338,7 @@ let
         });
     }
     {
-      name = "runnerTools は全部が表の道具か runner だけの道具で、表の runner の印と runner だけの道具の数の和 (50)";
+      name = "runnerTools は全部が表の道具か runner だけの道具で、表の runner の印と runner だけの道具の数の和 (51)";
       ok =
         builtins.all (
           k: builtins.any (t: t.key == k) (groups.tools ++ groups.runnerOnlyTools)
@@ -346,15 +346,16 @@ let
         &&
           builtins.length (builtins.filter (t: t.runner) groups.tools)
           + builtins.length groups.runnerOnlyTools == builtins.length groups.runnerTools
-        && builtins.length groups.runnerTools == 50
+        && builtins.length groups.runnerTools == 51
         && builtins.all (r: builtins.elem r.key groups.runnerTools) groups.runnerOnlyTools
         && builtins.all (r: !(builtins.any (t: t.key == r.key) groups.tools)) groups.runnerOnlyTools;
     }
     {
-      name = "runner の groups.json は表の道具と runnerOnlyTools (windowsCuaDriver・pjpPrivateRepos・windowsGh など) を持ち、minimum は全部 false、almost は windowsCuaDriver だけ false、all は全部 true (group.json には入らない)";
+      name = "runner の groups.json は表の道具と runnerOnlyTools (windowsCuaDriver・windowsPjpd・pjpPrivateRepos・windowsGh など) を持ち、minimum は全部 false、almost は windowsCuaDriver・windowsPjpd だけ false、all は全部 true (group.json には入らない)";
       ok =
         let
           keys = lib.sort (a: b: a < b) (map (t: t.key) (groups.tools ++ groups.runnerOnlyTools));
+          isAllOnly = k: k == "windowsCuaDriver" || k == "windowsPjpd";
         in
         builtins.attrNames windowsGroups.groups.minimum.tools == keys
         && builtins.attrNames windowsGroups.groups.almost.tools == keys
@@ -368,8 +369,12 @@ let
         && windowsGroups.groups.minimum.tools.windowsCuaDriver == false
         && windowsGroups.groups.almost.tools.windowsCuaDriver == false
         && windowsGroups.groups.all.tools.windowsCuaDriver
-        && builtins.all (k: k == "windowsCuaDriver" || windowsGroups.groups.almost.tools.${k}) keys
+        && windowsGroups.groups.minimum.tools.windowsPjpd == false
+        && windowsGroups.groups.almost.tools.windowsPjpd == false
+        && windowsGroups.groups.all.tools.windowsPjpd
+        && builtins.all (k: isAllOnly k || windowsGroups.groups.almost.tools.${k}) keys
         && !((json all).tools ? windowsCuaDriver)
+        && !((json all).tools ? windowsPjpd)
         && !((json all).tools ? pjpPrivateRepos)
         && !((json all).tools ? windowsGh);
     }

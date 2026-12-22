@@ -11,6 +11,7 @@
 //! ホストの値は WSL の Nix のホスト (`nix/hosts/<user>@<hostname>.nix`) に当たる。書けるのは設定グループ (`group`)・道具の switch の上書き
 //! (`[tools]`。`group.json` の `tools` と同じ名前)・求める dotfiles の版 (`[runner] min_version`)・op-reason の SSH の中継のモード (`[opReason]`)・
 //! link-picker の導入方式と MSI の任意の部品 (`[linkPicker]`。Nix には無い)・
+//! pJPD の導入方式と .json ディスパッチャの登録 (`[pjpd]`。Nix には無い)・
 //! sshd に入れる公開鍵 (`[sshd] authorizedKeys`)・sshd の AllowUsers のユーザーと
 //! 入ってよい送り元 (`[sshd] allowUsers`・`allowFrom`。Nix には無い)・tailnet から開ける TCP のポートとポートごとの送り元
 //! (`[sshd.tailnetTcpPorts]`。Nix には無い)・
@@ -40,6 +41,10 @@
 //! installMethod = "msi"         # 導入方式 (msi・zip。書かなければ msi。zip は Windows Installer を使えない PC 向けの link-picker.exe install)。効くのは [tools] windowsLinkPicker = true のとき
 //! desktopShortcut = false       # MSI で DesktopShortcut を足すか (true・false。書かなければ false。true は msi のときだけ)
 //! userPath = false              # MSI で UserPath (置き場所をユーザーの PATH に足す) を足すか (true・false。書かなければ false。true は msi のときだけ)
+//!
+//! [pjpd]
+//! installMethod = "msi"         # 導入方式 (msi・zip。書かなければ msi。Smart App Control で未署名 MSI が止められる環境では "zip")。効くのは [tools] windowsPjpd = true のとき
+//! jsonDispatcher = true         # .json ディスパッチャ (pjpd-open.exe / --json-dispatcher) も登録するか (true・false。書かなければ true)
 //!
 //! [sshd]
 //! authorizedKeys = ["from=\"100.64.0.1\" ssh-ed25519 AAAA… iphone"]   # sshd に入れる公開鍵 (1 つが authorized_keys の 1 行)。書かなければ null
@@ -1010,6 +1015,9 @@ pub struct HostValues {
     /// link-picker の入れ方と MSI の任意の部品 (`[linkPicker]`。`installMethod`・`desktopShortcut`・`userPath`)。効くのは道具の switch
     /// `windowsLinkPicker` が on のとき
     link_picker: LinkPickerValues,
+    /// pJPD の入れ方と .json ディスパッチャの登録 (`[pjpd]`。`installMethod`・`jsonDispatcher`)。効くのは道具の switch
+    /// `windowsPjpd` が on のとき
+    pjpd: PjpdValues,
     /// sshd に入れる公開鍵 (`[sshd] authorizedKeys`。1 つが authorized_keys の 1 行)。None は書いていない (dotfiles は鍵を置かない。Nix の
     /// null と同じ)、空の Vec は鍵 0 本。使うのは手順 sshd だけ (`steps::sshd_keys`)
     pub sshd_keys: Option<Vec<String>>,
@@ -1064,6 +1072,7 @@ impl HostValues {
             retired: Vec::new(),
             op_reason: OpReasonValues::default(),
             link_picker: LinkPickerValues::default(),
+            pjpd: PjpdValues::default(),
             sshd_keys: None,
             sshd_allow_users: None,
             sshd_allow_from: None,
@@ -1124,6 +1133,16 @@ impl HostValues {
     /// link-picker の MSI に `UserPath` を足すか (`[linkPicker] userPath`。書かなければ `false`。`true` は msi のときだけ)
     pub fn link_picker_user_path(&self) -> bool {
         self.link_picker.user_path
+    }
+
+    /// pJPD の導入方式 (`[pjpd] installMethod`。`msi`・`zip`。書かなければ `msi`)
+    pub fn pjpd_install_method(&self) -> &str {
+        self.pjpd.install_method.as_str()
+    }
+
+    /// pJPD で `.json` ディスパッチャも登録するか (`[pjpd] jsonDispatcher`。書かなければ `true`)
+    pub fn pjpd_json_dispatcher(&self) -> bool {
+        self.pjpd.json_dispatcher
     }
 
     /// skill name を Claude Code の一覧に出すか (`groups.json` の skills の windows の道具が全部 on。表に無い skill はいつも出す)
@@ -1396,6 +1415,68 @@ fn parse_link_picker(v: &toml::Value) -> Result<LinkPickerValues, String> {
         install_method,
         desktop_shortcut,
         user_path,
+    })
+}
+
+/// pJPD の導入方式 (`Install-Pjpd.ps1 -Method` の値。先頭が書かなかったときの既定)
+pub const PJPD_INSTALL_METHODS: [&str; 2] = ["msi", "zip"];
+
+/// `[pjpd]` の値 (導入方式と `.json` ディスパッチャの登録)。
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PjpdValues {
+    install_method: String,
+    json_dispatcher: bool,
+}
+
+impl Default for PjpdValues {
+    fn default() -> Self {
+        Self {
+            install_method: PJPD_INSTALL_METHODS[0].to_string(),
+            json_dispatcher: true,
+        }
+    }
+}
+
+/// `[pjpd]` を読む (書けるのは installMethod・jsonDispatcher)。
+fn parse_pjpd(v: &toml::Value) -> Result<PjpdValues, String> {
+    let toml::Value::Table(t) = v else {
+        return Err("pjpd は [pjpd] の表で書いてください".to_string());
+    };
+    let unknown: Vec<&str> = t
+        .keys()
+        .map(String::as_str)
+        .filter(|k| !["installMethod", "jsonDispatcher"].contains(k))
+        .collect();
+    if !unknown.is_empty() {
+        return Err(format!(
+            "[pjpd] に知らないキーがあります: {} (書けるのは installMethod・jsonDispatcher)",
+            unknown.join(", ")
+        ));
+    }
+    let install_method = match t.get("installMethod") {
+        None => PJPD_INSTALL_METHODS[0].to_string(),
+        Some(toml::Value::String(m)) if PJPD_INSTALL_METHODS.contains(&m.as_str()) => m.clone(),
+        Some(other) => {
+            let shown = match other {
+                toml::Value::String(s) => s.clone(),
+                other => format!("{other:?}"),
+            };
+            return Err(format!(
+                "[pjpd] の installMethod は {} で書いてください: {shown}",
+                PJPD_INSTALL_METHODS.join(" か ")
+            ));
+        }
+    };
+    let json_dispatcher = match t.get("jsonDispatcher") {
+        None => true,
+        Some(toml::Value::Boolean(b)) => *b,
+        Some(_) => {
+            return Err("[pjpd] の jsonDispatcher は true か false で書いてください".to_string());
+        }
+    };
+    Ok(PjpdValues {
+        install_method,
+        json_dispatcher,
     })
 }
 
@@ -2122,6 +2203,7 @@ pub fn parse_with_version(
                 "runner",
                 "opReason",
                 "linkPicker",
+                "pjpd",
                 "sshd",
                 "t3Code",
                 "tailscale",
@@ -2138,7 +2220,7 @@ pub fn parse_with_version(
         .collect();
     if !unknown.is_empty() {
         return Err(fail(format!(
-            "知らないキーがあります: {} (書けるのは group・[tools]・[runner]・[opReason]・[linkPicker]・[sshd]・[t3Code]・[tailscale]・[power]・[wsl]・[ccPages]・[notion]・[claude.tokens]・[agents]・[github.tokens])",
+            "知らないキーがあります: {} (書けるのは group・[tools]・[runner]・[opReason]・[linkPicker]・[pjpd]・[sshd]・[t3Code]・[tailscale]・[power]・[wsl]・[ccPages]・[notion]・[claude.tokens]・[agents]・[github.tokens])",
             shown_keys(&unknown)
         )));
     }
@@ -2243,6 +2325,10 @@ pub fn parse_with_version(
         None => LinkPickerValues::default(),
         Some(v) => parse_link_picker(v).map_err(fail)?,
     };
+    let pjpd = match t.get("pjpd") {
+        None => PjpdValues::default(),
+        Some(v) => parse_pjpd(v).map_err(fail)?,
+    };
     let sshd = match t.get("sshd") {
         None => SshdValues::default(),
         Some(v) => parse_sshd(v).map_err(fail)?,
@@ -2297,6 +2383,7 @@ pub fn parse_with_version(
         retired,
         op_reason,
         link_picker,
+        pjpd,
         sshd_keys: sshd.keys,
         sshd_allow_users: sshd.allow_users,
         sshd_allow_from: sshd.allow_from,
@@ -2368,7 +2455,7 @@ mod tests {
     }
 
     /// runner が手順の gate で読む道具 (Nix の lib/groups.nix の runnerTools と同じ。最後の pjpPrivateRepos・windowsGh は runner だけが読む道具)
-    const RUNNER_TOOLS: [&str; 50] = [
+    const RUNNER_TOOLS: [&str; 51] = [
         "windowsClaudeCode",
         "windowsHerdr",
         "windowsT3Code",
@@ -2417,6 +2504,7 @@ mod tests {
         "windowsWsl",
         "windowsPrivacy",
         "windowsCuaDriver",
+        "windowsPjpd",
         "pjpPrivateRepos",
         "windowsGh",
     ];
@@ -2429,10 +2517,10 @@ mod tests {
         let tool =
             |group: &str, key: &str| host(&format!("group = \"{group}\"")).unwrap().tool(key);
         // グループは道具の集合: runner が読む道具は minimum に入らず (使うホストが [tools] に書く。Windows の Chrome (windowsChrome) も)、
-        // almost には windowsCuaDriver を除く全部が入り、all には全部入る
+        // almost には windowsCuaDriver・windowsPjpd を除く全部が入り、all には全部入る
         for key in RUNNER_TOOLS {
             assert!(!tool("minimum", key), "{key}");
-            if key == "windowsCuaDriver" {
+            if matches!(key, "windowsCuaDriver" | "windowsPjpd") {
                 assert!(!tool("almost", key), "{key}");
             } else {
                 assert!(tool("almost", key), "{key}");
@@ -2747,6 +2835,30 @@ mod tests {
         assert!(path_only.link_picker_user_path());
         assert!(!host("").unwrap().tool("windowsLinkPicker"));
         assert!(host("group = \"all\"").unwrap().tool("windowsLinkPicker"));
+    }
+
+    #[test]
+    fn pjpd_install_method_and_json_dispatcher() {
+        for h in [
+            host("").unwrap(),
+            host("[pjpd]\n").unwrap(),
+            HostValues::missing(Path::new("h.toml"), groups()),
+        ] {
+            assert_eq!(h.pjpd_install_method(), "msi");
+            assert!(h.pjpd_json_dispatcher());
+        }
+        let zip = host("[pjpd]\ninstallMethod = \"zip\"\njsonDispatcher = false\n").unwrap();
+        assert_eq!(zip.pjpd_install_method(), "zip");
+        assert!(!zip.pjpd_json_dispatcher());
+        let no_disp = host("[pjpd]\njsonDispatcher = false\n").unwrap();
+        assert_eq!(no_disp.pjpd_install_method(), "msi");
+        assert!(!no_disp.pjpd_json_dispatcher());
+        assert!(!host("").unwrap().tool("windowsPjpd"));
+        assert!(!host("group = \"almost\"").unwrap().tool("windowsPjpd"));
+        assert!(host("group = \"all\"").unwrap().tool("windowsPjpd"));
+        let on = host("[tools]\nwindowsPjpd = true\n").unwrap();
+        assert!(on.tool("windowsPjpd"));
+        assert_eq!(on.tool_origin("windowsPjpd"), "ホストの値");
     }
 
     #[test]
@@ -3545,7 +3657,7 @@ mod tests {
         for (text, want) in [
             (
                 "grop = \"x\"",
-                "知らないキーがあります: grop (書けるのは group・[tools]・[runner]・[opReason]・[linkPicker]・[sshd]・[t3Code]・[tailscale]・[power]・[wsl]・[ccPages]・[notion]・[claude.tokens]・[agents]・[github.tokens])",
+                "知らないキーがあります: grop (書けるのは group・[tools]・[runner]・[opReason]・[linkPicker]・[pjpd]・[sshd]・[t3Code]・[tailscale]・[power]・[wsl]・[ccPages]・[notion]・[claude.tokens]・[agents]・[github.tokens])",
             ),
             (
                 "group = \"home\"",
@@ -3626,6 +3738,23 @@ mod tests {
                 "linkPicker = \"zip\"",
                 "linkPicker は [linkPicker] の表で書いてください",
             ),
+            (
+                "[pjpd]\ninstallMethod = \"winget\"",
+                "[pjpd] の installMethod は msi か zip で書いてください: winget",
+            ),
+            (
+                "[pjpd]\ninstallMethod = 1",
+                "[pjpd] の installMethod は msi か zip で書いてください",
+            ),
+            (
+                "[pjpd]\njsonDispatcher = \"yes\"",
+                "[pjpd] の jsonDispatcher は true か false で書いてください",
+            ),
+            (
+                "[pjpd]\nmethod = \"zip\"",
+                "[pjpd] に知らないキーがあります: method (書けるのは installMethod・jsonDispatcher)",
+            ),
+            ("pjpd = \"zip\"", "pjpd は [pjpd] の表で書いてください"),
             ("sshd = 1", "sshd は [sshd] の表で書いてください"),
             (
                 "[sshd]\nkeys = []",
