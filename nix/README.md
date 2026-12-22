@@ -3920,7 +3920,8 @@ issue の文・release・`gh api` の書き込みを出そうとしたら、打�
   （`cat` のほか）・値の分からない変数・`$'…'` の `\n`・`\t` のほかの escape は解けず、字のまま 1 段目にかける（`skip` のときは 1 段目
   しか残らないので、本文はファイルにして `--body-file` で渡す）。ユーザーが手で打つ push・PR は止めない
 - 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 1 件（`Bash`）足す。agy・Codex には登録しない
-  （2 段目が Claude の subagent に頼るため）
+  （skill `pjp-public-vocab-check` は agy・Codex にも配り、その会話では出す前に skill の手順で CLI を打つ。agy・Codex に hook を
+  入れるかは別に決める）
 
 #### 設計の文書を public な repo の docs/ に書かせないフック
 

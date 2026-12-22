@@ -5,8 +5,6 @@ description: >-
   に、業務や private の語・画像が混ざっていないかを確かめるときに使う。hook public-vocab-guard が検査の印の無いものを止め、ユーザー
   (か指揮役) が今回の検査をすると答えたとき、禁止語の一覧の語が入っているとして止めたとき、private な repo で作った commit を public へ
   写す前・merge の前に確かめるとき、public 語彙の検査・印 (check・mark) と言われたときに読む
-metadata:
-  pjp-targets: claude
 ---
 
 # pjp-public-vocab-check
@@ -14,14 +12,26 @@ metadata:
 public な repo に一度出した語と画像は、force push で branch から外しても、古い commit は SHA で、本文の古い版は編集の履歴で引ける
 (消しきれない)。出す前に 2 段で確かめ、通ったものに印を付ける。hook (`~/.claude/hooks/public-vocab-guard.sh`) は、出すものが
 どれも印にあれば通す。
+<!-- @agent: agy codex -->
+この hook は Claude Code にだけあり、この agent が出すものは止めない。
+<!-- @end -->
 
 | 段 | 何をするか | いつ |
 | --- | --- | --- |
+<!-- @agent: claude -->
 | 1 段目 | private な禁止語の一覧と、文字のまま突き合わせる (AI を使わない) | 毎回 (hook も CLI も流す) |
+<!-- @else -->
+| 1 段目 | private な禁止語の一覧と、文字のまま突き合わせる (AI を使わない) | 毎回 (出す前に CLI で流す) |
+<!-- @end -->
 | 2 段目 | subagent が差分・commit の message・画像・本文を読み、業務や private から来たと思える語・画像を探す | ユーザー (か指揮役) が今回するとき |
 
+<!-- @agent: claude -->
 検査するかを決めるのはユーザー。hook に止められて、まだ聞いていなければ、先に聞く (指揮役から任された子の会話なら、聞く文を書いて
 止まり、指揮役に知らせる)。しないと言われたら、この skill は使わず、hook の文のとおり `PJP_PUBLIC_VOCAB=skip` を付けて打ち直す。
+<!-- @else -->
+検査するかを決めるのはユーザー。まだ聞いていなければ、先に聞く (指揮役から任された子の会話なら、聞く文を書いて止まり、指揮役に
+知らせる)。しないと言われたら、2 段目と印は飛ばし、1 段目 (下の「CLI」の `check`) だけを流してから出す。
+<!-- @end -->
 
 ## CLI
 
@@ -30,8 +40,20 @@ public な repo に一度出した語と画像は、force push で branch から
 | OS | 呼び方 |
 | --- | --- |
 | Linux・WSL・macOS | `bash ~/.claude/hooks/public-vocab-guard.sh check\|mark …` |
+<!-- @agent: claude -->
 | Windows の Bash tool (Git Bash) | `"$USERPROFILE/.claude/hooks/dotfiles-claude.exe" public-vocab check\|mark …` |
 | Windows (PowerShell) | `& "$env:USERPROFILE\.claude\hooks\dotfiles-claude.exe" public-vocab check\|mark …` |
+<!-- @elif-agent: agy -->
+| Windows (PowerShell) | `& "$env:USERPROFILE\.gemini\config\hooks\dotfiles-agy.exe" public-vocab check\|mark …` |
+<!-- @elif-agent: codex -->
+| Windows (PowerShell) | `& "$env:USERPROFILE\.codex\hooks\dotfiles-codex.exe" public-vocab check\|mark …` |
+<!-- @end -->
+<!-- @agent: agy codex -->
+
+Linux・WSL・macOS の `~/.claude/hooks/public-vocab-guard.sh` は、Claude Code も入れたホストにだけある。無いホストでは、dotfiles の
+clone (`~/ghq/github.com/pollenjp/dotfiles`) の `nix/files/claude/hooks/public-vocab-guard.sh` を同じ引数で打つ。Windows では、下の
+手順の `bash "$g" check|mark …` を、上の exe の `public-vocab check|mark …` に読み替える。
+<!-- @end -->
 
 ```text
 check|mark [--dir <repo>] [--text <文>]… [--text-file <f>]… [--file <f>]… [<rev>…]
@@ -53,7 +75,11 @@ check|mark [--dir <repo>] [--text <文>]… [--text-file <f>]… [--file <f>]…
 
 ## 手順
 
+<!-- @agent: claude -->
 1. **出すものを決める。** hook の止めた文の項目 (commit・タイトル・本文・asset・フィールド) が、確かめるものの全部。本文は
+<!-- @else -->
+1. **出すものを決める。** push する commit・PR や issue のタイトルと本文・release の asset・`gh api` で書く値が、確かめるものの全部。本文は
+<!-- @end -->
    ファイルに書いて `--body-file` で出す形にする (印はファイルの中身で付く。`--body "$(cat f)"` で出しても同じ鍵。`$(printf …)`・
    変数・`$'…'` で組み立てた文は hook が中身を解けず、印も合わない)
 2. **1 段目を流す。** 出すものを全部 1 回の引数に並べる。例: PR を出す前の push (押す先は origin) と PR の文 (`<scratchpad>` は
@@ -89,8 +115,14 @@ check|mark [--dir <repo>] [--text <文>]… [--text-file <f>]… [--file <f>]…
    `git show "<sha>:<path>" | git lfs smudge -- "<path>" >"<out>/<名前>"` で中身を取り出し直す。PowerShell の tool では、取り出す先を
    scratchpad の下に作り、バイトを崩さないよう `cmd /c "git show <sha>:<path> > <out>\<名前>"` で取り出す。PR の本文が画像を載せるなら、
    載せる前の手元のファイルも足す (URL の先の画像は subagent から見えない)
+<!-- @agent: claude -->
 4. **subagent に確かめさせる。** Agent tool で `subagent_type: general-purpose`・`model: sonnet`・`effort: high` (差分と画像を読んで
    固有の語を拾う仕事で、見落としの損が大きい)。対象は 1 回の呼び出しにまとめる。依頼はこの形 (`<…>` を埋める):
+<!-- @else -->
+4. **subagent に確かめさせる。** subagent を 1 つ立てる (差分と画像を読んで固有の語を拾う仕事で、見落としの損が大きい。model や
+   推論の量を選べるなら軽くしすぎない。立てられないときは、自分で下の依頼のとおりに読む)。対象は 1 回の呼び出しにまとめる。依頼は
+   この形 (`<…>` を埋める):
+<!-- @end -->
 
    ```text
    public な repo <owner/repo> へ出す前の確かめ。読むだけで、ファイルを書き換えない・git の状態を変えない・push しない・ネットに出ない。
@@ -118,7 +150,11 @@ check|mark [--dir <repo>] [--text <文>]… [--text-file <f>]… [--file <f>]…
    - 「読めなかった」がある → その所を自分で読むか、subagent に分けて渡し直す。読み終えるまで印を付けない
    - 見つかった → 表をユーザー (指揮役から任された子の会話なら、聞く文を書いて止まり、指揮役) に見せ、直すか出してよいかを聞く。
      出してよいと言われたら、上と同じ形で `mark` を打つ。直したら 1. から流し直す
+<!-- @agent: claude -->
 6. **止められたコマンドを、そのまま打ち直す。**
+<!-- @else -->
+6. **確かめたものを、そのまま出す。** 確かめた後に変えたら、1. から流し直す。
+<!-- @end -->
 
 ## merge の前に呼ぶ (private な repo の commit を public へ写す形)
 
@@ -128,12 +164,20 @@ private な repo で積んだ commit を、merge のあとに public な repo �
 
 ## 気をつけること
 
+<!-- @agent: claude -->
 - 印は「確かめた」の印。2 段目を流していないのに `mark` を打たない (しないと決まったときは `PJP_PUBLIC_VOCAB=skip`)
+<!-- @else -->
+- 印は「確かめた」の印。2 段目を流していないのに `mark` を打たない
+<!-- @end -->
 - rebase・amend で SHA が変わった commit は、印が無いので確かめ直しになる。不要な細かい push は避け、commit は手元に積んで PR を出すとき (と CI やレビューの直しを出すとき) にまとめて push する (重い自動テストは CI に同じテストがあれば任せてよいが、語彙・秘密の確かめは各 push の前に毎回行う)
+<!-- @agent: claude -->
 - push・gh・glab は、commit を作る・branch や HEAD を動かす・本文や asset のファイルを書き換えるコマンドと同じコマンドに並べない。
   hook の時点では押す commit や本文がまだ決まっていないので止め、`PJP_PUBLIC_VOCAB=skip` でも通さない。先に打ってから分けて打つ
+<!-- @end -->
 - 一覧が無いマシンでは 1 段目は飛ぶ (`check` の頭が `一覧: なし`)。一覧は dotfiles-private の `public-vocab/deny.txt` (1 行 1 語。
   空行と `#` で始まる行は飛ばす)
+<!-- @agent: claude -->
 - hook が見ないもの: `gh api graphql` の mutation・`glab api`・`glab release`・`git subtree push`・annotated tag の message・git の
   notes・ブラウザで上げる画像 (Windows では PowerShell の `Start-Process` で起こした git も)。これらで public へ出すときは、この手順で
   確かめてから打つ
+<!-- @end -->
