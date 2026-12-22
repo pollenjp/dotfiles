@@ -33,7 +33,7 @@
   # environment once」)。--via の machine は、--via のコマンドが login のシェルなら同じになる (Windows の hc が
   # wsl.exe -d example-wsl --cd ~ -e bash -lc でつなぐ example-wsl の形。hc の手引きの例の `-e sh -c` で足した machine は login の環境を読まない)。
   # 下の mise activate は対話のシェルだけで効く (home-manager は ~/.bashrc の対話の部分と config.fish の is-interactive に置く) ので、
-  # mise で入れる claude (bootstrap-mise.sh) が hc の子から名前で引けなかった。shim なら、版を上げても dir が変わらず、cwd の
+  # mise で入れる道具 (bootstrap-mise.sh の agy など。前は claude も) が hc の子から名前で引けなかった。shim なら、版を上げても dir が変わらず、cwd の
   # mise.toml の版も選ぶ。
   #
   # 前ではなく最後に足すのは、project で mise に入れた道具の shim が、Nix の同じ名前の道具を隠さないため (mise の shim は、

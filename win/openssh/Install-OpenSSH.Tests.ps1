@@ -484,7 +484,8 @@ Test-Case 'winget を打つほかの ps1 の Invoke-Winget は、この ps1 と�
         }) -join ' '
 }
 # Invoke-Winget を持つ ps1 の数 (増えた・減ったら、ここと win/README.md の「Install-OpenSSH.ps1 を書くときの注意」を直す)。winget の portable の
-# 道具 (fzf・ghq・starship・ntn・Claude Code・Codex CLI) は、共通の枠 (winget/WingetPortable.ps1) の 1 本を使う
+# 道具 (fzf・ghq・starship・ntn・mise) は、共通の枠 (winget/WingetPortable.ps1) の 1 本を使う (Claude Code と Codex CLI は GitHub の release から
+# 入れ、前に winget で入れたものを外すときだけ winget を打つ。関数の名前は Invoke-ClaudeCodeWinget・Invoke-CodexWinget で、数えない)
 Test-Case 'Invoke-Winget を持つ ps1 は 17 本 (bootstrap と、同じ本文の 16 本)' 17 {
     @($winScripts | Where-Object { $null -ne (Get-FunctionBody -Path $_.FullName -Name 'Invoke-Winget') }).Count
 }

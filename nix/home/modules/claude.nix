@@ -128,8 +128,9 @@
 # 素の claude (名前 default) を宣言したホストでは、素の claude が ~/.config/claude-accounts/default.env の token で起きる (~/.claude の
 # まま。CLAUDE_CONFIG_DIR は付けない)。claude-account の script を ~/.local/share/claude-account/bin/claude (wrapper) として置き、
 #   - login の環境 (hc の core・hc exec。子を立てる pjp child の command -v claude も) の PATH の頭 (home.sessionPath の先頭)
-#   - 対話のシェル (fish・bash) の PATH の頭。mise activate が claude の install の場所を前に足すので、その後に置き直す (mise の
-#     activate_aggressive は既定の false で、activate の後に前へ足した dir は前に残る)
+#   - 対話のシェル (fish・bash) の PATH の頭。mise activate が道具の install の場所を前に足すので、その後に置き直す (mise の
+#     activate_aggressive は既定の false で、activate の後に前へ足した dir は前に残る)。本物の claude (nix/pkgs/claude-code。profile の bin)
+#     より先に引く
 # に足す。wrapper は CLAUDE_CONFIG_DIR を付けて起こされたら (claude-<名前> の launcher・T3 Code・bootstrap) 何もせずに本物の claude を
 # 起こす。dotfiles-private の docs/adr/123_claude_token_watch_* を参照。
 #
@@ -142,7 +143,7 @@
 # ## Claude Code を入れるホストだけ (dotfiles.claude.enable)
 #
 # ここで置くものは、dotfiles.claude.enable のホスト (既定はグループ all だけ on) にだけ置く。false のホスト (Claude Code を
-# 足していない minimum のホストなど) には ~/.claude も claude-<名前> のコマンドも置かず、setup は bootstrap-claude-* を飛ばし、mise の claude を入れない。
+# 足していない minimum のホストなど) には ~/.claude も claude-<名前> のコマンドも claude の package も置かず、setup は bootstrap-claude-* を飛ばす。
 # ただし git-via-gh.json (gitViaGh.enable の値) は Claude Code によらず置く (setup の取得と fetch 系の abbr / alias が読む)。
 # hc の skill は herdr-core も入れるホスト (dotfiles.herdrCore.enable) だけ。
 {
@@ -283,11 +284,11 @@ let
   bareBinRel = ".local/share/claude-account/bin";
   # 対話のシェルで PATH の頭に置き直す行 (mise activate の後)
   bareFishInit = ''
-    # 素の claude を token で起こす wrapper を、mise の claude より先に引く (home/modules/claude.nix。dotfiles.claude.tokens.default)
+    # 素の claude を token で起こす wrapper を、本物の claude (と mise activate が前に足す dir) より先に引く (home/modules/claude.nix。dotfiles.claude.tokens.default)
     set -gx PATH "$HOME/${bareBinRel}" (string match -v -- "$HOME/${bareBinRel}" $PATH)
   '';
   bareBashInit = ''
-    # 素の claude を token で起こす wrapper を、mise の claude より先に引く (home/modules/claude.nix。dotfiles.claude.tokens.default)
+    # 素の claude を token で起こす wrapper を、本物の claude (と mise activate が前に足す dir) より先に引く (home/modules/claude.nix。dotfiles.claude.tokens.default)
     _claude_bare_bin="$HOME/${bareBinRel}"
     _claude_bare_path=":$PATH:"
     _claude_bare_path=''${_claude_bare_path//":$_claude_bare_bin:"/":"}
@@ -400,7 +401,8 @@ lib.mkMerge [
 
       # Claude のセッションに渡す env (settings.json の env)。git の設定 (GIT_CONFIG_*) と、
       # Bash tool の shell (CLAUDE_CODE_SHELL) と、plugin を https で取る印 (CLAUDE_CODE_PLUGIN_PREFER_HTTPS) と、
-      # Claude の会話からの feedback の送信を止める印 (CLAUDE_CODE_SEND_FEEDBACK・DISABLE_FEEDBACK_COMMAND。どのホストでも)。
+      # Claude の会話からの feedback の送信を止める印 (CLAUDE_CODE_SEND_FEEDBACK・DISABLE_FEEDBACK_COMMAND。どのホストでも) と、
+      # Claude Code の自動更新を止める印 (DISABLE_AUTOUPDATER・DISABLE_INSTALLATION_CHECKS・FORCE_AUTOUPDATE_PLUGINS。どのホストでも)。
       {
         ".local/state/dotfiles/claude-env.json".text =
           builtins.toJSON {
@@ -411,6 +413,9 @@ lib.mkMerge [
               "CLAUDE_CODE_PLUGIN_PREFER_HTTPS"
               "CLAUDE_CODE_SEND_FEEDBACK"
               "DISABLE_FEEDBACK_COMMAND"
+              "DISABLE_AUTOUPDATER"
+              "DISABLE_INSTALLATION_CHECKS"
+              "FORCE_AUTOUPDATE_PLUGINS"
               "PJP_PR_ASSIGNEE"
             ];
             vars = {
@@ -420,6 +425,13 @@ lib.mkMerge [
               CLAUDE_CODE_SEND_FEEDBACK = "0";
               # /feedback と、同じ口で送る /bug・/share、Claude が下書きする feedback を止める
               DISABLE_FEEDBACK_COMMAND = "1";
+              # Claude Code の版は dotfiles が決める (nix/pkgs/claude-code/releases.json。Windows も同じ版)。package manager の置き場所でない
+              # claude は自分を native の install と読み、自動更新で ~/.local/share/claude と ~/.local/bin に新しい版を入れて固定した版から外れる
+              # ので止める (Linux は nix/pkgs/claude-code の包みも同じ値を立てる)。native の置き場所の警告も出さず (claude install を勧めない)、
+              # DISABLE_AUTOUPDATER が一緒に止める plugin の自動更新は続ける
+              DISABLE_AUTOUPDATER = "1";
+              DISABLE_INSTALLATION_CHECKS = "1";
+              FORCE_AUTOUPDATE_PLUGINS = "1";
             }
             // lib.optionalAttrs config.dotfiles.agents.gitViaGh.enable {
               CLAUDE_CODE_PLUGIN_PREFER_HTTPS = "1";

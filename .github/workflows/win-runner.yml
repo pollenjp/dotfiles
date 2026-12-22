@@ -31,7 +31,8 @@ name: win-runner
 # dotfiles.onePassword.enable・privateSkills.enable・devTracker.enable と、グループの既定の nix/lib/groups.nix。Linux の CI で runner の host_of と突き合わせる)・
 # runner の Release の key の式 (.github/scripts/tree-key.sh。runner の build_info と突き合わせる)・
 # 固定した版より新しい版の知らせの口
-# (nix/scripts/check-winget-version.sh・check-herdr-app-version.sh・check-codex-version.sh。pin-updates を Linux の CI で突き合わせ、本物の releases.json・見送りの一覧でも流す。
+# (nix/scripts/check-winget-version.sh・check-herdr-app-version.sh・check-codex-version.sh・check-claude-code-version.sh。pin-updates を Linux の CI で突き合わせ、
+# 本物の releases.json・見送りの一覧でも流す。
 # 猶予の日数の数え方を、依存の更新の skill の候補を出す windows-pin-updates.sh の字と比べる)・
 # agent-selector の crate (nix/pkgs/agent-selector。runner の手順 agent-selector が Windows で作る。Windows の既定のアカウントと使えない名前を
 # 突き合わせる。crate 自身の clippy と test も Windows でここが流す。Linux は nix の checks の agent-selector-test・agent-selector-lint) を
@@ -69,6 +70,7 @@ on:
       - "nix/lib/groups.nix"
       - "nix/files/agents/**"
       - "nix/files/claude/**"
+      - "nix/files/t3-code/managed-settings.json"
       # tests/guard_suites.rs が Rust の写しに流す bash の版の試験
       - "nix/tests/xref-guard.test.sh"
       - "nix/tests/gist-guard.test.sh"
@@ -95,11 +97,14 @@ on:
       - "nix/scripts/check-winget-version.sh"
       - "nix/scripts/check-herdr-app-version.sh"
       - "nix/scripts/check-codex-version.sh"
+      - "nix/scripts/check-claude-code-version.sh"
       - "nix/scripts/windows-pin-updates.sh"
       - "nix/pkgs/herdr-core/releases.json"
       - "nix/pkgs/herdr-core/skipped-versions.txt"
       - "nix/pkgs/codex/releases.json"
       - "nix/pkgs/codex/skipped-versions.txt"
+      - "nix/pkgs/claude-code/releases.json"
+      - "nix/pkgs/claude-code/skipped-versions.txt"
       - "nix/pkgs/agent-selector/**"
       - "nix/pkgs/pjp-ghq-pull/**"
       - "nix/flake.lock"
@@ -134,6 +139,7 @@ on:
       - "nix/lib/groups.nix"
       - "nix/files/agents/**"
       - "nix/files/claude/**"
+      - "nix/files/t3-code/managed-settings.json"
       # tests/guard_suites.rs が Rust の写しに流す bash の版の試験
       - "nix/tests/xref-guard.test.sh"
       - "nix/tests/gist-guard.test.sh"
@@ -160,11 +166,14 @@ on:
       - "nix/scripts/check-winget-version.sh"
       - "nix/scripts/check-herdr-app-version.sh"
       - "nix/scripts/check-codex-version.sh"
+      - "nix/scripts/check-claude-code-version.sh"
       - "nix/scripts/windows-pin-updates.sh"
       - "nix/pkgs/herdr-core/releases.json"
       - "nix/pkgs/herdr-core/skipped-versions.txt"
       - "nix/pkgs/codex/releases.json"
       - "nix/pkgs/codex/skipped-versions.txt"
+      - "nix/pkgs/claude-code/releases.json"
+      - "nix/pkgs/claude-code/skipped-versions.txt"
       - "nix/pkgs/agent-selector/**"
       - "nix/pkgs/pjp-ghq-pull/**"
       - "nix/flake.lock"

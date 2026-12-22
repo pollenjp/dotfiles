@@ -653,9 +653,10 @@ function Install-Pjpd { & "$HOME\.config\powershell\Install-Pjpd.ps1" @args }
 # 入れ替えが要るときは、動いている ntn を先に終わらせる (動いていると止まる)。dotfiles apply でも揃える。
 function Install-Ntn { & "$HOME\.config\powershell\Install-Ntn.ps1" @args }
 
-# Windows の Claude Code (winget の Anthropic.ClaudeCode) を、dotfiles で固定した版に揃える。
-# 中身は同じ場所へ配る Install-ClaudeCode.ps1 (win/README.md の「Claude Code」)。-Check なら確かめるだけ。
-# 入れ替えが要るときは、Windows で開いている Claude Code の会話を先に閉じる (動いていると止まる)。dotfiles apply でも揃える。
+# Windows の Claude Code を、GitHub の release (anthropics/claude-code) の zip から、dotfiles で固定した版 (隣の claude-code-releases.json) に
+# 揃える。中身は同じ場所へ配る Install-ClaudeCode.ps1 (win/README.md の「Claude Code」)。-Check なら確かめるだけ。前に winget で入れた
+# Claude Code (Anthropic.ClaudeCode) は外すので、昇格していない PowerShell で打つ。入れ替えが要るときは、Windows で開いている Claude Code の
+# 会話を先に閉じる (動いていると止まる)。dotfiles apply でも揃える。
 function Install-ClaudeCode { & "$HOME\.config\powershell\Install-ClaudeCode.ps1" @args }
 
 # Windows の ghq (winget の x-motemen.ghq) を、dotfiles で固定した版に揃える。下の cdrepo が使う。

@@ -31,7 +31,7 @@ BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無
 両方で動く書き方にする (win/README.md の「dotfiles.ps1 を書くときの注意」)。
 
 道具の表 (Complete-PortableTool が既定の値で埋める。知らない key は止める):
-  Name             (必須) 状態の表の見出しと締めの行に出す名前 ('fzf'・'Claude Code')
+  Name             (必須) 状態の表の見出しと締めの行に出す名前 ('fzf'・'ntn')
   Command          (必須) dotfiles.ps1 の関数の名前 ('Install-Fzf')。締めの行と直し方に出し、試験の名前にもなる (<Command>.ps1)
   PackageId        (必須) winget のパッケージ ID。入口の $packageId の行を渡す (版の知らせがその行を読む)
   CommandName      (必須) PATH で引く名前 ('fzf'。<CommandName>.exe・.cmd・.bat・.ps1 を見る)

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# nix/scripts/bootstrap-mise.sh が mise の遅延 (minimum_release_age) と、claude を入れるとき・cursor-agent の版を引くときの
+# nix/scripts/bootstrap-mise.sh が mise の遅延 (minimum_release_age) と、agy を入れるとき・cursor-agent の版を引くときの
 # 遅延を、状態ファイル (~/.local/state/dotfiles/mise-release-age.json) と今の時刻から決めて書くことと、cursor-agent を
 # ホストの option (~/.local/state/dotfiles/cursor-agent.json) に従って入れる・入れないことを、使い捨ての HOME と偽の
 # checkout と偽の mise で確かめる。
@@ -12,10 +12,11 @@
 #
 # ## 確かめること
 #
-#   - 上書きが無ければ minimum_release_age に minimumReleaseAge (9d・14d) を書き、claude は 1d で入れる
-#     (既定が 0d なら claude も 0d)。上書きの行も警告も出さない
+#   - 上書きが無ければ minimum_release_age に minimumReleaseAge (9d・14d) を書き、cursor-agent の版は 1d で引く
+#     (既定が 0d なら 0d)。上書きの行も警告も出さない。どのケースでも mise use -g claude@latest は打たない (claude は
+#     home-manager の nix/pkgs/claude-code が入れる)
 #   - 上書き中 (from の日 ≤ 今日 ≤ 上限の日 + 既定の日数) は、上限 (from + zeroDays − 1 の日の 23:59:59+09:00) を書き、
-#     「上書き中」の 1 行に理由・上限の日・終わる日・mise up の案内を出す。claude は今日 ≤ 上限の日 + 1 のあいだ上限、
+#     「上書き中」の 1 行に理由・上限の日・終わる日・mise up の案内を出す。cursor-agent は今日 ≤ 上限の日 + 1 のあいだ上限、
 #     その後は 1d。上書き中の最後の日は警告しない
 #   - 日付は Asia/Tokyo で読む (UTC の 10/21 15:30 は JST の 10/22 00:30 で、from = 10/22 の上書きが始まっている)
 #   - from が今日より先の項目は写さず、「まだ始まっていない」の行を出す (警告にしない)
@@ -23,10 +24,10 @@
 #     setup から走るとき (DOTFILES_SETUP_WARNINGS がある) は、まとめ用のファイルにも同じ行を残す
 #   - 上書き中が複数なら、上限がいちばん新しい項目を書く。終わった項目は、上書き中の項目と並んでも (それだけを) 警告する
 #   - 状態ファイルが無い・形が違う (暦に無い from・日の単位でない minimumReleaseAge)・jq が無いときは、警告して 9d を
-#     書き、claude は 1d で入れる。exit 0 (setup を止めない)
+#     書き、cursor-agent の版は 1d で引く。exit 0 (setup を止めない)
 #   - どのケースでも、ほかの settings (lockfile・fetch_remote_versions_timeout) と言語ランタイム (usage・go・node) は、
 #     今までどおり遅延の env なしで打つ。minimum_release_age は 1 回だけ書く
-#   - cursor-agent が on (cursor-agent.json の enable が true) なら、どの遅延のケースでも、claude と同じ遅延の env で
+#   - cursor-agent が on (cursor-agent.json の enable が true) なら、どの遅延のケースでも、agy と同じ遅延の env で
 #     mise latest cursor-agent を打って版を引き、その版を印つきの宣言 (~/.config/mise/conf.d/dotfiles-cursor-agent.toml)
 #     に書いてから、env なしで mise install cursor-agent を打つ。mise upgrade cursor-agent・mise use -g cursor-agent は
 #     打たない。宣言は、1 行目が印で、雛形の [tools.cursor-agent] の行から後ろの @version@ を版に替えたもの。conf.d が
@@ -49,13 +50,16 @@
 #   - cursor-agent.json が無い・形が違う ({"enable":"yes"}・{}・[]・空・JSON が 2 つ)・jq が無いときは、警告して宣言に
 #     触らず、cursor-agent の mise は打たない
 #   - cursor-agent の手順で何が起きても exit 0 で最後まで流れる (後ろの bootstrap を止めない)
-#   - group.json (設定グループ) の tools.claude が false なら claude を入れず (ほかの settings と言語ランタイムは今までどおり)、
+#   - group.json (設定グループ) の tools.claude が false なら claude の mise を打たず (ほかの settings と言語ランタイムは今までどおり)、
 #     「入れない」と出す。config.toml の [tools] に前の claude が残っていれば、外すコマンド (mise unuse -g claude) を 1 行出す
-#     (警告にしない・config.toml を書き換えない)。true なら入れる (group.json が無い前の世代は、ほかのケースのとおり入れる)
+#     (警告にしない・config.toml を書き換えない)
+#   - tools.claude が true (group.json が無い前の世代も) で、[tools] に前の mise の claude が残り、home-manager の profile
+#     (~/.nix-profile/bin/claude) に claude があれば、mise unuse -g --no-prune claude で外し、外したと出す (警告にしない)。
+#     profile に claude が無ければ外さずに警告する。[tools] に claude が無ければ claude の mise を打たない
 #   - ヘッダの `# mise-tools:` (setup.sh が読み、残りの手作業の手順 5 で「setup が書く名前」として数えない) に、
 #     mise use -g で ~/.config/mise/config.toml の [tools] に書く名前 (版を除く) を過不足なく並べている。足りないと
 #     手順 5 が setup の書いた名前を手で消すよう出し、余ると setup が書かなくなった名前の残りを見逃す
-#   - group.json の tools.agy が true のときだけ、claude と同じ遅延 (1d・上書き中は上限) で mise use -g aqua:google-antigravity/antigravity-cli@latest を
+#   - group.json の tools.agy が true のときだけ、cursor-agent と同じ遅延 (1d・上書き中は上限) で mise use -g aqua:google-antigravity/antigravity-cli@latest を
 #     打つ。false・欄が無い・group.json が無いときは打たず、[tools] に前の agy が残っていれば外すコマンド (mise unuse -g aqua:google-antigravity/antigravity-cli) を
 #     1 行出す (警告にしない・config.toml を書き換えない)。mise use -g が落ちても警告して最後まで流れる
 #   - group.json の tools.claudePrivateSkills が false でなければ (無い前の世代も)、rust を遅延の env なしの mise use -g rust で
@@ -165,7 +169,7 @@ EOF
 run() {
   local h=$1 now
   now=$(at "$2")
-  env -u MISE_MINIMUM_RELEASE_AGE HOME="${h}" XDG_CONFIG_HOME="${h}/.config" PATH="${h}/bin:${3:-${PATH}}" \
+  env -u MISE_MINIMUM_RELEASE_AGE HOME="${h}" XDG_CONFIG_HOME="${h}/.config" PATH="${h}/bin:${3:-${PATH}}" USER=bootstrap-mise-test \
     BOOTSTRAP_MISE_NOW="${now}" DOTFILES_SETUP_WARNINGS="${h}/warnings" FAKE_MISE_FAIL="${FAKE_MISE_FAIL-}" \
     FAKE_MISE_LATEST="${FAKE_MISE_LATEST-${latest_default}}" FAKE_MISE_INSTALLED="${FAKE_MISE_INSTALLED-}" \
     FAKE_MISE_IDIOMATIC="${FAKE_MISE_IDIOMATIC-[]}" \
@@ -251,15 +255,15 @@ cursor_ok() {
   fi
 }
 
-# minimum_release_age に $3 を 1 回だけ書き、claude を env $4 で入れ、cursor-agent を env $4 で引いて入れ (第 5 引数が
-# nocursor なら cursor-agent の mise は打たない)、ほかは env なしで打ち、exit 0 か。$1: ケースの名前、$2: HOME
+# minimum_release_age に $3 を 1 回だけ書き、cursor-agent を env $4 で引いて入れ (第 5 引数が nocursor なら cursor-agent の mise は
+# 打たない)、claude の mise use -g は打たず、ほかは env なしで打ち、exit 0 か。$1: ケースの名前、$2: HOME
 expect_ages() {
-  local name=$1 h=$2 setting=$3 claude=$4 cursor=${5-on} n
+  local name=$1 h=$2 setting=$3 agent=$4 cursor=${5-on} n
   n=$(grep -c -- '|settings set minimum_release_age ' "${h}/mise.log")
   if [[ $(cat "${h}/rc") == 0 && ${n} == 1 ]] \
     && grep -Fxq -- "|settings set minimum_release_age ${setting}" "${h}/mise.log" \
-    && grep -Fxq -- "${claude}|use -g claude@latest" "${h}/mise.log" \
-    && cursor_ok "${h}" "${claude}" "${cursor}" \
+    && ! grep -Fq -- 'use -g claude' "${h}/mise.log" \
+    && cursor_ok "${h}" "${agent}" "${cursor}" \
     && others_plain "${h}"; then
     ok "${name}"
   else
@@ -280,7 +284,7 @@ echo "== 雛形: ${template}"
 # 1. 上書きが無い
 h=$(new_home none-9d "$(state 9d)")
 run "${h}" 2026-10-22T03:00:00Z
-expect_ages "上書きが無ければ minimum_release_age に 9d を書き、claude は 1d で入れる" "${h}" 9d 1d
+expect_ages "上書きが無ければ minimum_release_age に 9d を書き、cursor-agent の版は 1d で引く" "${h}" 9d 1d
 if no_warning "${h}" && ! grep -Fq '上書き中' "${h}/out"; then
   ok "上書きが無ければ、上書きの行も警告も出さない"
 else
@@ -289,16 +293,16 @@ fi
 
 h=$(new_home none-14d "$(state 14d)")
 run "${h}" 2026-10-22T03:00:00Z
-expect_ages "minimumReleaseAge = 14d なら 14d を書く (claude は 1d)" "${h}" 14d 1d
+expect_ages "minimumReleaseAge = 14d なら 14d を書く (cursor-agent は 1d)" "${h}" 14d 1d
 
 h=$(new_home none-0d "$(state 0d)")
 run "${h}" 2026-10-22T03:00:00Z
-expect_ages "minimumReleaseAge = 0d なら 0d を書き、claude も 0d で入れる" "${h}" 0d 0d
+expect_ages "minimumReleaseAge = 0d なら 0d を書き、cursor-agent も 0d で引く" "${h}" 0d 0d
 
 # 2. 上書き中 (0d の日)
 h=$(new_home active-zero "$(state 9d "${item_a}")")
 run "${h}" 2026-10-22T03:00:00Z
-expect_ages "from の日 (JST 10/22 12:00) は上限 ${cap} を書き、claude も上限で入れる (cursor-agent の版も上限で引く)" \
+expect_ages "from の日 (JST 10/22 12:00) は上限 ${cap} を書き、cursor-agent の版も上限で引く" \
   "${h}" "${cap}" "${cap}"
 line=$(grep -F '上書き中' "${h}/out")
 if [[ ${line} == *修正版を入れる* && ${line} == *2026-10-24* && ${line} == *2026-11-02* && ${line} == *'mise up'* ]] \
@@ -326,11 +330,11 @@ fi
 # 4. 遅延が伸びる日々 (上限は据え置き)
 h=$(new_home day-plus1 "$(state 9d "${item_a}")")
 run "${h}" 2026-10-25T03:00:00Z
-expect_ages "上限の翌日 (JST 10/25) は上限を書き、claude も上限 (1d より新しい版を取る)" "${h}" "${cap}" "${cap}"
+expect_ages "上限の翌日 (JST 10/25) は上限を書き、cursor-agent も上限 (1d より新しい版を取る)" "${h}" "${cap}" "${cap}"
 
 h=$(new_home day-plus2 "$(state 9d "${item_a}")")
 run "${h}" 2026-10-26T03:00:00Z
-expect_ages "上限の 2 日後 (JST 10/26) は上限を書き、claude は 1d" "${h}" "${cap}" 1d
+expect_ages "上限の 2 日後 (JST 10/26) は上限を書き、cursor-agent は 1d" "${h}" "${cap}" 1d
 
 h=$(new_home last-day "$(state 9d "${item_a}")")
 run "${h}" 2026-11-02T03:00:00Z
@@ -377,7 +381,7 @@ fi
 # 7. 読めない状態ファイル
 h=$(new_home missing "")
 run "${h}" 2026-10-22T03:00:00Z
-expect_ages "状態ファイルが無ければ 9d を書き、claude は 1d で入れる (exit 0)" "${h}" 9d 1d
+expect_ages "状態ファイルが無ければ 9d を書き、cursor-agent は 1d で引く (exit 0)" "${h}" 9d 1d
 if grep -Fq 'mise-release-age.json' "${h}/warnings" && grep -Fq 'switch' "${h}/warnings"; then
   ok "状態ファイルが無いことを、switch を促して警告する"
 else
@@ -386,7 +390,7 @@ fi
 
 h=$(new_home no-jq "$(state 9d "${item_a}")")
 run "${h}" 2026-10-22T03:00:00Z "${nojq_bin}"
-expect_ages "jq が無ければ (上書き中の項目があっても) 9d を書き、claude は 1d で入れる (cursor-agent は打たない。exit 0)" \
+expect_ages "jq が無ければ (上書き中の項目があっても) 9d を書く (cursor-agent は打たない。exit 0)" \
   "${h}" 9d 1d nocursor
 if grep -Fq 'jq' "${h}/warnings" && grep -Fq 'dotfiles.cursorAgent' "${h}/warnings"; then
   ok "jq が無いことを警告する (遅延と cursor-agent の両方)"
@@ -397,7 +401,7 @@ fi
 for bad in "$(state 9d '{"from":"2026-02-30","zeroDays":1,"reason":""}')" "$(state 1w)"; do
   h=$(new_home "bad-$((pass + fail))" "${bad}")
   run "${h}" 2026-10-22T03:00:00Z
-  expect_ages "形の違う状態ファイル (${bad}) なら 9d を書き、claude は 1d で入れる (exit 0)" "${h}" 9d 1d
+  expect_ages "形の違う状態ファイル (${bad}) なら 9d を書き、cursor-agent は 1d で引く (exit 0)" "${h}" 9d 1d
   if grep -Fq 'mise-release-age.json' "${h}/warnings"; then
     ok "形の違う状態ファイル (${bad}) を警告する"
   else
@@ -665,7 +669,8 @@ else
   ng "ヘッダの mise-tools: (ヘッダ: ${declared//$'\n'/ } / 書いた名前: ${written//$'\n'/ })" "$(detail "${h}")"
 fi
 
-# 12. group.json の tools.claude が false なら claude を入れず、[tools] に残った claude は外すコマンドを出すだけ。true なら入れる
+# 12. group.json の tools.claude が false なら claude の mise を打たず、[tools] に残った claude は外すコマンドを出すだけ。true で
+#     [tools] に claude が無ければ、claude の mise を打たない (claude は home-manager の nix/pkgs/claude-code が入れる)
 h=$(new_home group-no-claude "$(state 9d)")
 printf '%s\n' '{"group":"minimum","tools":{"claude":false},"version":2}' \
   >"${h}/.local/state/dotfiles/group.json"
@@ -679,10 +684,48 @@ run "${h2}" 2026-10-22T03:00:00Z
 if finished "${h}" && ! grep -Fq -- 'claude' "${h}/mise.log" && others_plain "${h}" \
   && grep -Fq -- '入れない (dotfiles.claude.enable = false' "${h}/out" && grep -Fq -- 'mise unuse -g claude' "${h}/out" \
   && no_warning "${h}" && grep -Fxq 'claude = "latest"' "${h}/.config/mise/config.toml" \
-  && finished "${h2}" && grep -Fxq -- '1d|use -g claude@latest' "${h2}/mise.log"; then
-  ok "group.json の tools.claude が false なら claude を入れず、[tools] に残った claude は外すコマンドを出すだけ (true なら入れる)"
+  && finished "${h2}" && ! grep -Fq -- 'claude' "${h2}/mise.log" && no_warning "${h2}" \
+  && grep -Fq -- 'mise には入れない (home-manager が nix/pkgs/claude-code で入れる)' "${h2}/out"; then
+  ok "group.json の tools.claude が false なら claude の mise を打たず、[tools] に残った claude は外すコマンドを出すだけ (true でも [tools] に無ければ打たない)"
 else
   ng "group.json の tools.claude" "$(detail "${h}") / $(detail "${h2}")"
+fi
+
+# 12b. tools.claude が true で [tools] に前の mise の claude が残っていれば、home-manager の profile に claude があるときだけ
+#      mise unuse -g --no-prune claude で外す (無ければ外さずに警告する)。group.json が無い前の世代も true と読む
+h=$(new_home claude-migrate "$(state 9d)")
+printf '%s\n' '{"group":"all","tools":{"claude":true},"version":2}' \
+  >"${h}/.local/state/dotfiles/group.json"
+mkdir -p "${h}/.config/mise" "${h}/.nix-profile/bin"
+printf '[tools]\nclaude = "latest"\ngo = "latest"\n' >"${h}/.config/mise/config.toml"
+printf '#!/bin/sh\n' >"${h}/.nix-profile/bin/claude"
+chmod +x "${h}/.nix-profile/bin/claude"
+run "${h}" 2026-10-22T03:00:00Z
+h2=$(new_home claude-migrate-noprofile "$(state 9d)")
+mkdir -p "${h2}/.config/mise"
+printf '[tools]\nclaude = "latest"\n' >"${h2}/.config/mise/config.toml"
+run "${h2}" 2026-10-22T03:00:00Z
+if finished "${h}" && grep -Fxq -- '|unuse -g --no-prune claude' "${h}/mise.log" && [[ $(grep -c -- 'claude' "${h}/mise.log") == 1 ]] \
+  && grep -Fq -- '前に mise で入れた claude を ~/.config/mise/config.toml の [tools] から外しました' "${h}/out" && no_warning "${h}" \
+  && finished "${h2}" && ! grep -Fq -- 'claude' "${h2}/mise.log" \
+  && grep -Fq -- 'home-manager の profile に claude がまだありません' "${h2}/err" \
+  && grep -Fq -- 'home-manager の profile に claude がまだありません' "${h2}/warnings"; then
+  ok "[tools] の前の mise の claude は、home-manager の profile に claude があるときだけ外す (無ければ外さずに警告する)"
+else
+  ng "前の mise の claude を外す" "$(detail "${h}") / $(detail "${h2}")"
+fi
+FAKE_MISE_FAIL='unuse -g --no-prune claude'
+h=$(new_home claude-migrate-fail "$(state 9d)")
+mkdir -p "${h}/.config/mise" "${h}/.nix-profile/bin"
+printf '[tools]\nclaude = "latest"\n' >"${h}/.config/mise/config.toml"
+printf '#!/bin/sh\n' >"${h}/.nix-profile/bin/claude"
+chmod +x "${h}/.nix-profile/bin/claude"
+run "${h}" 2026-10-22T03:00:00Z
+unset FAKE_MISE_FAIL
+if finished "${h}" && grep -Fq -- '前に mise で入れた claude を [tools] から外せませんでした' "${h}/err"; then
+  ok "mise unuse が落ちても警告して最後まで流れる"
+else
+  ng "mise unuse が落ちたとき" "$(detail "${h}")"
 fi
 
 # 13. rust (rustup): group.json の tools.claudePrivateSkills が false でなければ入れ、idiomatic_version_file_enable_tools に rust を足す
@@ -737,7 +780,7 @@ for failing in 'use -g rust' 'settings add idiomatic_version_file_enable_tools r
   fi
 done
 
-# 14. agy: group.json の tools.agy が true のときだけ claude と同じ遅延 (1d・上書き中は上限) で入れる。false・欄が無い・group.json が無いときは入れない
+# 14. agy: group.json の tools.agy が true のときだけ cursor-agent と同じ遅延 (1d・上書き中は上限) で入れる。false・欄が無い・group.json が無いときは入れない
 h=$(new_home agy-on "$(state 9d)")
 printf '%s\n' '{"group":"minimum","tools":{"agy":true,"claude":false,"claudePrivateSkills":false},"version":2}' \
   >"${h}/.local/state/dotfiles/group.json"
@@ -750,7 +793,7 @@ if finished "${h}" && grep -Fxq -- '1d|use -g aqua:google-antigravity/antigravit
   && ! grep -Fq -- 'claude@latest' "${h}/mise.log" && no_warning "${h}" \
   && finished "${h_cap}" && grep -Fxq -- "${cap}|use -g aqua:google-antigravity/antigravity-cli@latest" "${h_cap}/mise.log" \
   && no_warning "${h_cap}"; then
-  ok "tools.agy が true なら claude と同じ遅延 (1d・上書き中は上限) で agy を入れる (claude が false でも単独で動く)"
+  ok "tools.agy が true なら cursor-agent と同じ遅延 (1d・上書き中は上限) で agy を入れる (claude が false でも単独で動く)"
 else
   ng "agy: on" "$(detail "${h}") / $(detail "${h_cap}")"
 fi

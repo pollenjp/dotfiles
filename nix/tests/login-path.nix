@@ -1,6 +1,6 @@
 # login の環境の PATH (home/modules/shell-common.nix の home.sessionPath と home.sessionVariablesExtra) に、~/.cargo/bin と mise の
 # shim が入るかを確かめる。hc の core は、SSH・--via で立つとアカウントの shell の非対話の login 環境を読み、hc の子をその env で
-# 起こすので、hc の子が claude (mise)・pjp (~/.cargo/bin)・hc (~/.local/bin) を名前で引けるのはここで入れた PATH による。
+# 起こすので、hc の子が agy (mise)・pjp (~/.cargo/bin)・hc (~/.local/bin) を名前で引けるのはここで入れた PATH による。
 # flake.nix の checks (login-path-state) から呼ぶ。
 #
 # ## 確かめること

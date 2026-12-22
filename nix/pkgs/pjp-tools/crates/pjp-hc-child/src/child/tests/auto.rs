@@ -401,7 +401,7 @@ fn new_skips_ssh_machine_without_claude() {
     assert_out(
         &r,
         &[
-            "  - 外した host-a (SSH 先): 子のマシン (host-a) に claude が見つかりません (PATH にも ~/.local/share/mise/installs/claude/latest/claude にも無い)",
+            "  - 外した host-a (SSH 先): 子のマシン (host-a) に claude が見つかりません (PATH にも、home-manager の profile (~/.nix-profile/bin/claude・~/.local/state/nix/profiles/profile/bin/claude) にも、前の mise の置き場所 (~/.local/share/mise/installs/claude/latest/claude) にも無い)",
         ],
     );
 }

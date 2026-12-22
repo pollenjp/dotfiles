@@ -13,13 +13,16 @@
 #     CLAUDE_CODE_SHELL は option によらず profile の bash (<home>/.nix-profile/bin/bash)。
 #     CLAUDE_CODE_PLUGIN_PREFER_HTTPS は true のときだけ vars に "1" で入り、managedVars には
 #     どちらでも載る (false にしたとき bootstrap が env から消す)。
-#     Claude の会話からの feedback の送信を止める 2 つ (CLAUDE_CODE_SEND_FEEDBACK=0・DISABLE_FEEDBACK_COMMAND=1) は
+#     Claude の会話からの feedback の送信を止める 2 つ (CLAUDE_CODE_SEND_FEEDBACK=0・DISABLE_FEEDBACK_COMMAND=1) と、
+#     Claude Code の自動更新を止める 3 つ (DISABLE_AUTOUPDATER=1・DISABLE_INSTALLATION_CHECKS=1・FORCE_AUTOUPDATE_PLUGINS=1) は
 #     option によらず vars に入る
 #   - ~/.local/state/dotfiles/git-via-gh.json の中身 (true / false それぞれ)。setup の取得の git_github
 #     (nix/scripts/) が jq を使わずに読むので、空白の無い {"enable":true} / {"enable":false} で、改行で終わる
 #   - home.packages に gh が入る (true の前提)
 #   - home.packages に bash が入る (CLAUDE_CODE_SHELL が指す profile の bin/bash の元)。
 #     programs.bash.enable を false にしても、programs.bash.package を null にしても評価で止まる
+#   - home.packages の claude-code は 1 つだけで、pkgs/claude-code (公式の release の build 済みの binary。版は
+#     pkgs/claude-code/releases.json) のものになる。claude.enable = false (グループ minimum の既定) のホストには入らない
 {
   lib,
   pkgs,
@@ -41,6 +44,20 @@ let
       // args
     );
   configWith = args: (homeWith args [ ]).config;
+  # Claude Code 一式を入れないホスト (グループ minimum の既定)
+  minimum =
+    (mkHome {
+      username = "tester";
+      inherit system;
+      group = "minimum";
+    }).config;
+  # home.packages の claude-code。pkgs/claude-code は公式の build 済みの binary (sourceProvenance が binaryNativeCode)
+  claudeCodePkgs = cfg: builtins.filter (p: lib.getName p == "claude-code") cfg.home.packages;
+  claudeCodeReleases = lib.importJSON ../pkgs/claude-code/releases.json;
+  isReleaseClaudeCode =
+    p:
+    lib.getVersion p == claudeCodeReleases.version
+    && builtins.elem lib.sourceTypes.binaryNativeCode (p.meta.sourceProvenance or [ ]);
 
   textOf = cfg: cfg.home.file.".local/state/dotfiles/claude-env.json".text;
   viaGhOf = cfg: cfg.home.file.".local/state/dotfiles/git-via-gh.json".text;
@@ -82,6 +99,9 @@ let
     "CLAUDE_CODE_PLUGIN_PREFER_HTTPS"
     "CLAUDE_CODE_SEND_FEEDBACK"
     "DISABLE_FEEDBACK_COMMAND"
+    "DISABLE_AUTOUPDATER"
+    "DISABLE_INSTALLATION_CHECKS"
+    "FORCE_AUTOUPDATE_PLUGINS"
     "PJP_PR_ASSIGNEE"
   ];
   # option によらない vars
@@ -95,6 +115,10 @@ let
     # Claude の会話からの feedback の送信 (Claude が下書きする feedback と /feedback・/bug・/share) を止める
     CLAUDE_CODE_SEND_FEEDBACK = "0";
     DISABLE_FEEDBACK_COMMAND = "1";
+    # Claude Code の自動更新を止め (版は nix/pkgs/claude-code/releases.json)、native の置き場所の警告を出さず、plugin の自動更新は続ける
+    DISABLE_AUTOUPDATER = "1";
+    DISABLE_INSTALLATION_CHECKS = "1";
+    FORCE_AUTOUPDATE_PLUGINS = "1";
   };
   # true のときだけ足す (plugin の marketplace と plugin を https で取る)
   varsGh = vars // {
@@ -129,7 +153,7 @@ let
       ok = byDefault.dotfiles.agents.gitViaGh.enable && !disabledLegacy.dotfiles.agents.gitViaGh.enable;
     }
     {
-      name = "既定 (true) の状態ファイルは無署名の 2 組と HTTPS の 3 組で、管理キーは 4 つ。CLAUDE_CODE_SHELL は profile の bash、CLAUDE_CODE_PLUGIN_PREFER_HTTPS は 1、CLAUDE_CODE_SEND_FEEDBACK は 0、DISABLE_FEEDBACK_COMMAND は 1";
+      name = "既定 (true) の状態ファイルは無署名の 2 組と HTTPS の 3 組で、管理キーは 4 つ。CLAUDE_CODE_SHELL は profile の bash、CLAUDE_CODE_PLUGIN_PREFER_HTTPS は 1、CLAUDE_CODE_SEND_FEEDBACK は 0、DISABLE_FEEDBACK_COMMAND は 1、自動更新を止める 3 つは 1";
       ok =
         builtins.fromJSON (textOf byDefault) == {
           inherit managed managedVars;
@@ -138,7 +162,7 @@ let
         };
     }
     {
-      name = "false の状態ファイルは無署名の 2 組だけで、管理キーは 4 つのまま。CLAUDE_CODE_SHELL と feedback を止める 2 つは変わらず、CLAUDE_CODE_PLUGIN_PREFER_HTTPS は vars に無い (managedVars には残る)";
+      name = "false の状態ファイルは無署名の 2 組だけで、管理キーは 4 つのまま。CLAUDE_CODE_SHELL と feedback を止める 2 つと自動更新を止める 3 つは変わらず、CLAUDE_CODE_PLUGIN_PREFER_HTTPS は vars に無い (managedVars には残る)";
       ok =
         builtins.fromJSON (textOf disabled) == {
           inherit managed managedVars vars;
@@ -160,6 +184,13 @@ let
     {
       name = "home.packages に bash (bash-interactive) が入る";
       ok = builtins.any (p: lib.getName p == "bash-interactive") byDefault.home.packages;
+    }
+    {
+      name = "claude-code の package は pkgs/claude-code (公式の release の build 済みの binary。版は releases.json) の 1 つだけで、minimum には入らない";
+      ok =
+        claudeCodePkgs minimum == [ ]
+        && builtins.length (claudeCodePkgs byDefault) == 1
+        && builtins.all isReleaseClaudeCode (claudeCodePkgs byDefault);
     }
     {
       name = "programs.bash.package を null にすると評価で止まる";

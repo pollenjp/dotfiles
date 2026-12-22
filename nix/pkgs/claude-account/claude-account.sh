@@ -27,7 +27,8 @@
 # 宣言のあるホスト (@bareToken@ が 1) では、home/modules/claude.nix が ~/<@bareBinRel@>/claude をこの script への link にし、login の環境と
 # 対話のシェル (mise の後) の PATH の頭に足す。CLAUDE_CONFIG_DIR を付けずに起こされたら ~/.config/claude-accounts/default.env の token を
 # 渡して本物の claude を起こし (CLAUDE_CONFIG_DIR は付けない)、CLAUDE_CONFIG_DIR を付けて起こされたら (claude-<名前> の launcher・T3 Code・
-# bootstrap) 何もせずに本物の claude を起こす。本物の claude は、PATH の claude のうちこの script でない最初のもの (無ければ mise which)。
+# bootstrap) 何もせずに本物の claude を起こす。本物の claude は、PATH の claude のうちこの script でない最初のもの (無ければ home-manager の
+# profile の claude。nix/pkgs/claude-code)。
 #
 # ## 初めての画面を済ませた印 (.claude.json の hasCompletedOnboarding)
 #
@@ -606,7 +607,7 @@ guidance() {
       "       (Claude Code の会話の中では打たない。token は画面に出るだけで、どこにも保存されない)" \
       "    2. このマシンの端末で claude-account set-token ${bare_name} を打ち、token を貼る (見えない入力。${f} に権限 600 で書く)" \
       "    3. token は 1Password にも入れておく (このマシンから消したときに入れ直せる)" \
-      "  token を使わずに本物の claude を起こすなら (/login の資格情報): mise which claude が出すパスを直に打つ。"
+      "  token を使わずに本物の claude を起こすなら (/login の資格情報): type -a claude の 2 つ目 (この wrapper の後ろの、home-manager が入れた本物の claude) のパスを直に打つ。"
     return 0
   fi
   if is_default "${name}"; then
@@ -1459,8 +1460,8 @@ manager() {
 
 # --- launcher
 
-# 本物の claude を探して claude に入れる (mise 管理)。PATH の claude のうち、この script (素の claude の wrapper) でない最初のもの。
-# シェルを通さずに起こされた (PATH に無い) ときは mise に実体を聞く。無ければ 1
+# 本物の claude を探して claude に入れる (home-manager が nix/pkgs/claude-code で profile に入れる)。PATH の claude のうち、この script
+# (素の claude の wrapper) でない最初のもの。シェルを通さずに起こされた (PATH に無い) ときは profile の置き場所を直に見る。無ければ 1
 find_claude() {
   local self c real
   claude=""
@@ -1474,11 +1475,16 @@ find_claude() {
     claude=${c}
     break
   done < <(type -ap claude 2>/dev/null)
-  if [[ -z ${claude} ]] && command -v mise >/dev/null; then
-    claude=$(mise which claude 2>/dev/null || true)
+  if [[ -z ${claude} ]]; then
+    for c in "${HOME}/.nix-profile/bin/claude" "${HOME}/.local/state/nix/profiles/profile/bin/claude"; do
+      if [[ -x ${c} ]]; then
+        claude=${c}
+        break
+      fi
+    done
   fi
   if [[ -z ${claude} ]]; then
-    err "$1: claude が見つかりません (mise で入れる: ~/dotfiles/setup --steps bootstrap-mise)。"
+    err "$1: claude が見つかりません (home-manager が nix/pkgs/claude-code で入れる: ~/dotfiles/setup --update)。"
     return 1
   fi
 }

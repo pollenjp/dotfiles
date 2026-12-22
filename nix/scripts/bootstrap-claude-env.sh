@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 #
 # Claude Code のセッションにだけ渡す env (git の設定と、Bash tool の shell と、plugin を https で取る印と、
-# feedback の送信を止める印) を ~/.claude/settings.json へ登録する。冪等。`setup.sh --update` でも毎回走る。
+# feedback の送信を止める印と、自動更新を止める印) を ~/.claude/settings.json へ登録する。冪等。`setup.sh --update` でも毎回走る。
 #
 # tool: claude (dotfiles.claude.enable)
 #
@@ -34,6 +34,11 @@
 #    Claude Code の公式の env で、Claude が下書きする feedback (SendFeedback) と、/feedback (同じ口の /bug・/share も)
 #    を止める。feedback は会話の transcript も付けて Anthropic へ送りうる。shell の env でなく settings.json の env に
 #    置くのは 3. と同じわけ (GUI から起こす Claude にも届き、起動の仕方によらない)。
+# 5. Claude Code に自分で版を上げさせない (DISABLE_AUTOUPDATER=1・DISABLE_INSTALLATION_CHECKS=1・FORCE_AUTOUPDATE_PLUGINS=1。いつも)。
+#    版は dotfiles が決める (nix/pkgs/claude-code/releases.json。Windows も同じ版)。package manager の置き場所でない claude は、自分を
+#    native の install と読んで ~/.local/share/claude と ~/.local/bin に新しい版を入れ、固定した版から外れる。native の置き場所の警告
+#    (claude install を勧める) も止め、DISABLE_AUTOUPDATER が一緒に止める plugin の自動更新は続ける。Linux の nix/pkgs/claude-code は
+#    包みでも同じ値を立てる (settings.json を書く前に起こした claude にも効く)。
 #
 # ## なぜ env なのか
 #
@@ -286,6 +291,11 @@ feedback=$(jq -r '(.vars // {}) as $v
 if [[ -n ${feedback} ]]; then
   echo "              Claude の会話からの feedback の送信を止める env (${feedback})"
 fi
+autoupdate=$(jq -r '(.vars // {}) as $v
+  | ["DISABLE_AUTOUPDATER", "DISABLE_INSTALLATION_CHECKS", "FORCE_AUTOUPDATE_PLUGINS"] | map(select(. as $k | $v | has($k))) | join("・")' "${generated}")
+if [[ -n ${autoupdate} ]]; then
+  echo "              Claude Code の自動更新を止める env (${autoupdate})"
+fi
 pr_assignee=$(jq -r '.vars.PJP_PR_ASSIGNEE // empty' "${generated}")
 if [[ -n ${pr_assignee} ]]; then
   echo "              PR 作成時の既定 Assignee を ${pr_assignee} にする env (PJP_PR_ASSIGNEE)"
@@ -304,6 +314,9 @@ fi
 if [[ -n ${feedback} ]]; then
   echo "確認:  Claude に env | grep FEEDBACK を実行させる (CLAUDE_CODE_SEND_FEEDBACK=0 と DISABLE_FEEDBACK_COMMAND=1)"
   echo "feedback の口が止まるのは、起動し直した Claude Code から (実行中の会話は起動したときのままのことがある)。"
+fi
+if [[ -n ${autoupdate} ]]; then
+  echo "確認:  claude doctor を打つ (Auto-updates: disabled (set by env: DISABLE_AUTOUPDATER) と出る)"
 fi
 echo
 echo '注意: "Require signed commits" が有効な repo では、Claude の commit は push で弾かれます。'

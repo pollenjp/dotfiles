@@ -1,0 +1,11 @@
+{
+  "comment": "dotfiles が固定した Claude Code (anthropics/claude-code) の版と、その GitHub の release (tag v<版>) の claude-<platform>.tar.gz (Windows は claude-<platform>.zip) の sha256 (release の SHASUMS256.txt (隣の release-key.asc の Anthropic の鍵で署名した SHASUMS256.txt.sig つき) と、GitHub が asset に付ける digest と同じ値)。Windows と Linux・macOS で同じ版を入れるための 1 か所 (Windows へは win/manifest.toml が claude-code-releases.json として配る)。上げ方は win/README.md の「Claude Code の新しい版が出たとき」",
+  "version": "2.1.354",
+  "sha256": {
+    "darwin-arm64": "7898dccb2ed6048fa1b19dda86ade112aa1d39634ec89a5011e0ff6e928706a0",
+    "linux-arm64": "1695dd17e50701eb2d6f4c26c0275b937157d2f3f0367d2851a73e05b936742e",
+    "linux-x64": "cb7b59a920a550d04aae0d30a42584387b2f165ceb8443142467417b376045ec",
+    "win32-arm64": "d4a8296785c9e77ea58402ec38bac0fdca246cbacdcda2528c733a446d49f7ad",
+    "win32-x64": "acdca2d90d7fe952349b94955e006de216535a1d160aa307f73d7634f1d2d648"
+  }
+}
