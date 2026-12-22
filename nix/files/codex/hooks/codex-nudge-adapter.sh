@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 #
 # Codex CLI の PreToolUse・PostToolUse から、Claude Code 用の念押しの hook (nudge。pr-assignee-nudge.sh・video-offer-nudge.sh・
-# lang-nudge.sh・run-through-nudge.sh) を使い回すアダプタ。
+# lang-nudge.sh・run-through-nudge.sh・ntn-auth-nudge.sh) を使い回すアダプタ。
 #
 # 使い方:
 #   codex-nudge-adapter.sh <nudge スクリプトのパス>

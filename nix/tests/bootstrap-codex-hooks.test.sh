@@ -7,8 +7,9 @@
 #
 # ## 確かめること
 #
-#   - ~/.codex/hooks/ に adapter と 6 guard と念押しの hook が揃っているとき ~/.codex/hooks.json の PreToolUse へ 6 guard と
-#     lang-nudge の 7 件、PostToolUse へ pr-assignee-nudge・video-offer-nudge・run-through-nudge の 3 件を登録する
+#   - ~/.codex/hooks/ に adapter と 7 guard と念押しの hook が揃っているとき ~/.codex/hooks.json の PreToolUse へ 7 guard と
+#     lang-nudge・ntn-auth-nudge の 9 件、PostToolUse へ pr-assignee-nudge・video-offer-nudge・run-through-nudge・ntn-auth-nudge の
+#     4 件を登録する。public-vocab-guard はシェル、docs-guard・nix-managed-guard は apply_patch も matcher に持つ
 #   - 前に登録した念押し (codex-nudge-adapter.sh で始まるもの) は PreToolUse・PostToolUse のどちらでも差し替え、ユーザーの
 #     PostToolUse は残す
 #   - ユーザー定義の PreToolUse エントリや他イベントを壊さずに dotfiles 分だけを差し替える
@@ -53,8 +54,8 @@ ng() {
 setup_hooks() {
   local h=$1 f
   mkdir -p "${h}/.codex/hooks"
-  for f in codex-pretool-adapter.sh docs-guard.sh xref-guard.sh gist-guard.sh install-iac-guard.sh nix-managed-guard.sh op-reason-guard.sh \
-    codex-nudge-adapter.sh pr-assignee-nudge.sh video-offer-nudge.sh lang-nudge.sh run-through-nudge.sh; do
+  for f in codex-pretool-adapter.sh docs-guard.sh xref-guard.sh gist-guard.sh install-iac-guard.sh nix-managed-guard.sh op-reason-guard.sh public-vocab-guard.sh \
+    codex-nudge-adapter.sh pr-assignee-nudge.sh video-offer-nudge.sh lang-nudge.sh run-through-nudge.sh ntn-auth-nudge.sh; do
     printf '#!%s\nexit 0\n' "${BASH}" >"${h}/.codex/hooks/${f}"
     chmod +x "${h}/.codex/hooks/${f}"
   done
@@ -66,8 +67,8 @@ setup_hooks "${h1}"
 HOME="${h1}" bash "${script}" >/dev/null 2>&1
 rc=$?
 cnt=$(jq '.hooks.PreToolUse | length' "${h1}/.codex/hooks.json" 2>/dev/null || echo 0)
-if [[ ${rc} == 0 && ${cnt} == 7 ]]; then
-  ok "hooks.json が無いときに 7 件の PreToolUse を登録する"
+if [[ ${rc} == 0 && ${cnt} == 9 ]]; then
+  ok "hooks.json が無いときに 9 件の PreToolUse を登録する"
 else
   ng "新規登録" "rc=${rc} cnt=${cnt}"
 fi
@@ -75,15 +76,28 @@ hd="${h1}/.codex/hooks"
 want_post=$(jq -cn --arg a "${hd}/codex-nudge-adapter.sh" --arg d "${hd}" '[
   {matcher: "Bash|shell|exec_command|shell_command", hooks: [{type: "command", command: ($a + " " + $d + "/pr-assignee-nudge.sh")}]},
   {matcher: "Bash|shell|exec_command|shell_command|apply_patch|Write|Edit", hooks: [{type: "command", command: ($a + " " + $d + "/video-offer-nudge.sh")}]},
-  {matcher: "Bash|shell|exec_command|shell_command", hooks: [{type: "command", command: ($a + " " + $d + "/run-through-nudge.sh")}]}
+  {matcher: "Bash|shell|exec_command|shell_command", hooks: [{type: "command", command: ($a + " " + $d + "/run-through-nudge.sh")}]},
+  {matcher: "Bash|shell|exec_command|shell_command", hooks: [{type: "command", command: ($a + " " + $d + "/ntn-auth-nudge.sh")}]}
 ]')
-want_lang=$(jq -cn --arg a "${hd}/codex-nudge-adapter.sh" --arg d "${hd}" \
-  '{matcher: "Bash|shell|exec_command|shell_command", hooks: [{type: "command", command: ($a + " " + $d + "/lang-nudge.sh")}]}')
+want_pre_nudges=$(jq -cn --arg a "${hd}/codex-nudge-adapter.sh" --arg d "${hd}" '[
+  {matcher: "Bash|shell|exec_command|shell_command", hooks: [{type: "command", command: ($a + " " + $d + "/lang-nudge.sh")}]},
+  {matcher: "Bash|shell|exec_command|shell_command", hooks: [{type: "command", command: ($a + " " + $d + "/ntn-auth-nudge.sh")}]}
+]')
 if [[ $(jq -c '.hooks.PostToolUse' "${h1}/.codex/hooks.json") == "${want_post}" ]] \
-  && [[ $(jq -c '.hooks.PreToolUse[-1]' "${h1}/.codex/hooks.json") == "${want_lang}" ]]; then
-  ok "念押しを PostToolUse (pr-assignee・video-offer・run-through) と PreToolUse (lang) にアダプタ経由で置く"
+  && [[ $(jq -c '.hooks.PreToolUse[-2:]' "${h1}/.codex/hooks.json") == "${want_pre_nudges}" ]]; then
+  ok "念押しを PostToolUse (pr-assignee・video-offer・run-through・ntn-auth) と PreToolUse (lang・ntn-auth) にアダプタ経由で置く"
 else
   ng "念押しの登録" "$(jq -c '.hooks' "${h1}/.codex/hooks.json")"
+fi
+
+# guard: public-vocab-guard はシェル、docs-guard・nix-managed-guard は apply_patch も拾う
+guard_matchers=$(jq -c '[.hooks.PreToolUse[] | {m: .matcher, g: (.hooks[0].command | sub(".* "; "") | sub(".*/"; ""))}
+  | select(.g | IN("docs-guard.sh", "nix-managed-guard.sh", "public-vocab-guard.sh"))]' "${h1}/.codex/hooks.json")
+want_guard_matchers='[{"m":"apply_patch|Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content","g":"docs-guard.sh"},{"m":"apply_patch|Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|Bash|shell|exec_command|shell_command","g":"nix-managed-guard.sh"},{"m":"Bash|shell|exec_command|shell_command","g":"public-vocab-guard.sh"}]'
+if [[ ${guard_matchers} == "${want_guard_matchers}" ]]; then
+  ok "public-vocab-guard をシェルに置き、docs-guard・nix-managed-guard の matcher に apply_patch を入れる"
+else
+  ng "guard の matcher" "${guard_matchers}"
 fi
 
 # 2. 冪等性
@@ -117,10 +131,10 @@ HOME="${h2}" bash "${script}" >/dev/null 2>&1
 rc=$?
 bak_cnt=$(find "${h2}/.codex" -name 'hooks.json.bak.*' | wc -l)
 if [[ ${rc} == 0 && ${bak_cnt} == 1 ]] \
-  && [[ $(jq '.hooks.PreToolUse | length' "${h2}/.codex/hooks.json") == 8 ]] \
+  && [[ $(jq '.hooks.PreToolUse | length' "${h2}/.codex/hooks.json") == 10 ]] \
   && [[ $(jq -r '.hooks.PreToolUse[0].hooks[0].command' "${h2}/.codex/hooks.json") == "my-custom-hook" ]] \
   && [[ $(jq -r '.hooks.Stop[0].hooks[0].command' "${h2}/.codex/hooks.json") == "my-stop-hook" ]] \
-  && [[ $(jq -c '[.hooks.PostToolUse[].hooks[0].command | sub(".*/"; "")]' "${h2}/.codex/hooks.json") == '["my-post-hook","pr-assignee-nudge.sh","video-offer-nudge.sh","run-through-nudge.sh"]' ]] \
+  && [[ $(jq -c '[.hooks.PostToolUse[].hooks[0].command | sub(".*/"; "")]' "${h2}/.codex/hooks.json") == '["my-post-hook","pr-assignee-nudge.sh","video-offer-nudge.sh","run-through-nudge.sh","ntn-auth-nudge.sh"]' ]] \
   && ! grep -qF 'obsolete.sh' "${h2}/.codex/hooks.json" && ! grep -qF 'obsolete-nudge.sh' "${h2}/.codex/hooks.json"; then
   ok "ユーザー定義・他イベントを保持し、古い管理エントリを掃除して退避ファイルを作る"
 else
@@ -174,7 +188,7 @@ HOME="${h5}" bash "${script}" >"${h5}/out" 2>&1
 rc=$?
 want_op="${op} --hook codex"
 if [[ ${rc} == 0 ]] \
-  && [[ $(jq '.hooks.PreToolUse | length' "${h5}/.codex/hooks.json") == 9 ]] \
+  && [[ $(jq '.hooks.PreToolUse | length' "${h5}/.codex/hooks.json") == 11 ]] \
   && [[ $(jq -c --arg c "${want_op}" '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command == $c)]' "${h5}/.codex/hooks.json") == "$(jq -cn --arg c "${want_op}" '[{type: "command", command: $c, timeout: 10}]')" ]] \
   && grep -qF '/hooks' "${h5}/out"; then
   ok "op-reason.json の hook.enable が true なら、matcher Bash に <hook.command> --hook codex (timeout 10) を足し、/hooks の信頼し直しを知らせる"
@@ -202,13 +216,13 @@ else
   ng "op-reason の hook の差し替え" "$(cat "${h5}/.codex/hooks.json")"
 fi
 
-# hook.enable が false になれば外す (ユーザーの hook と 6 guard は残る)
+# hook.enable が false になれば外す (ユーザーの hook と 7 guard は残る)
 op_state "${h5}" false ""
 HOME="${h5}" bash "${script}" >/dev/null 2>&1
-if [[ $(jq '.hooks.PreToolUse | length' "${h5}/.codex/hooks.json") == 8 ]] \
+if [[ $(jq '.hooks.PreToolUse | length' "${h5}/.codex/hooks.json") == 10 ]] \
   && ! grep -qF -- '--hook codex' "${h5}/.codex/hooks.json" \
   && [[ $(jq -r '.hooks.PreToolUse[0].hooks[0].command' "${h5}/.codex/hooks.json") == "my-custom-hook" ]]; then
-  ok "hook.enable が false になれば op-reason の hook を外し、ユーザーの hook と 6 guard は残す"
+  ok "hook.enable が false になれば op-reason の hook を外し、ユーザーの hook と 7 guard は残す"
 else
   ng "op-reason の hook を外す" "$(cat "${h5}/.codex/hooks.json")"
 fi
@@ -219,7 +233,7 @@ setup_hooks "${h6}"
 op_state "${h6}" true "${h6}/profile/bin/op-reason"
 HOME="${h6}" bash "${script}" >"${h6}/out" 2>&1
 rc=$?
-if [[ ${rc} == 0 ]] && [[ $(jq '.hooks.PreToolUse | length' "${h6}/.codex/hooks.json") == 7 ]] \
+if [[ ${rc} == 0 ]] && [[ $(jq '.hooks.PreToolUse | length' "${h6}/.codex/hooks.json") == 9 ]] \
   && grep -qF 'op-reason の hook を登録しません' "${h6}/out"; then
   ok "hook.command が無ければ op-reason の hook を足さずに知らせ、exit 0"
 else
@@ -253,8 +267,8 @@ want_ask=$(jq -cn --arg c "${ask} hook codex" '[
   {ev: "PostToolUse", m: "Bash", h: {type: "command", command: $c, timeout: 30}}
 ]')
 if [[ ${rc} == 0 && $(ask_entries "${h7}/.codex/hooks.json") == "${want_ask}" ]] \
-  && [[ $(jq '.hooks.PreToolUse | length' "${h7}/.codex/hooks.json") == 9 ]] \
-  && [[ $(jq '.hooks.PostToolUse | length' "${h7}/.codex/hooks.json") == 5 ]] \
+  && [[ $(jq '.hooks.PreToolUse | length' "${h7}/.codex/hooks.json") == 11 ]] \
+  && [[ $(jq '.hooks.PostToolUse | length' "${h7}/.codex/hooks.json") == 6 ]] \
   && [[ $(jq -r '.hooks.PreToolUse[-1].hooks[0].command, .hooks.PostToolUse[-1].hooks[0].command' "${h7}/.codex/hooks.json") == "${ask} hook codex"$'\n'"${ask} hook codex" ]] \
   && [[ $(jq -r '.hooks.PreToolUse[0].hooks[0].command, .hooks.PostToolUse[0].hooks[0].command' "${h7}/.codex/hooks.json") == $'my-custom-hook\nmy-post-hook' ]] \
   && grep -qF '/hooks' "${h7}/out"; then
@@ -289,12 +303,12 @@ else
 fi
 op_state "${h7}" false ""
 
-# hook.enable が false になれば dotfiles が足した 2 件を外す (手で登録した ask-reason の hook・ユーザーの hook・6 guard・念押しは残る)
+# hook.enable が false になれば dotfiles が足した 2 件を外す (手で登録した ask-reason の hook・ユーザーの hook・7 guard・念押しは残る)
 ask_state "${h7}" false "${ask}"
 HOME="${h7}" bash "${script}" >/dev/null 2>&1
 if [[ $(ask_entries "${h7}/.codex/hooks.json") == "${manual_ask}" ]] \
-  && [[ $(jq '.hooks.PreToolUse | length' "${h7}/.codex/hooks.json") == 9 ]] \
-  && [[ $(jq '.hooks.PostToolUse | length' "${h7}/.codex/hooks.json") == 5 ]] \
+  && [[ $(jq '.hooks.PreToolUse | length' "${h7}/.codex/hooks.json") == 11 ]] \
+  && [[ $(jq '.hooks.PostToolUse | length' "${h7}/.codex/hooks.json") == 6 ]] \
   && [[ $(jq -r '.hooks.PreToolUse[1].hooks[0].command' "${h7}/.codex/hooks.json") == "my-custom-hook" ]]; then
   ok "hook.enable が false になれば dotfiles が足した ask-reason の hook を 2 件とも外し、手で登録した ask-reason の hook・ユーザーの hook・guard・念押しは残す"
 else

@@ -10,7 +10,8 @@
 #   - write_file / edit_file の args.Path と write_to_file / replace_file_content / multi_replace_file_content の
 #     args.TargetFile が Claude の Write / Edit の tool_input.file_path へ変換される
 #   - 相対パスが stdin の cwd 基準で解決されて guard へ渡る
-#   - run_command の args.CommandLine が Bash の tool_input.command へ変換される
+#   - run_command の args.CommandLine が Bash の tool_input.command へ変換され、args.Cwd (相対なら cwd から) が在る dir なら cwd になる
+#     (文字列でない・在る dir でなければ stdin の cwd のまま、guard を流す)
 #   - MCP ツール名 (mcp_github_create_gist 等) が mcp__<...> へ正規化され、本物の gist-guard.sh と結合して deny を返す
 #   - guard が permissionDecision: "deny" を返すと {"decision":"deny","reason":...} へ変換される
 #   - guard が沈黙・許可・失敗したとき、対象外ツール・不正 JSON のときは {"decision":"allow"} を返して exit 0 する
@@ -119,6 +120,22 @@ if [[ $(jq -r '.decision' <<<"${out}") == allow ]] \
 else
   ng "run_command" "out=${out} cap=$(cat "${work}/captured.json" 2>/dev/null)"
 fi
+
+# run_command の args.Cwd が在る dir なら、それを cwd にする (相対なら stdin の cwd から)。文字列でない・在る dir でなければ stdin の cwd のまま
+mkdir -p "${work}/w/sub" "${work}/other"
+for row in "$(jq -cn --arg p "${work}/other" '$p') ${work}/other" "\"sub\" ${work}/w/sub" "\"none\" ${work}/w" "\"/none/dir\" ${work}/w" \
+  "\"~/x\" ${work}/w" "\"\" ${work}/w" "null ${work}/w" "5 ${work}/w" "[\"sub\"] ${work}/w"; do
+  given=${row%% *}
+  want=${row#* }
+  rm -f "${work}/captured.json"
+  jq -cn --arg cwd "${work}/w" --argjson wd "${given}" '{cwd:$cwd,toolCall:{name:"run_command",args:{CommandLine:"git push",Cwd:$wd}}}' \
+    | bash "${adapter}" "${fake_allow}" >/dev/null
+  if [[ $(jq -r '.cwd + " " + .tool_input.command' "${work}/captured.json" 2>/dev/null) == "${want} git push" ]]; then
+    ok "run_command の Cwd ${given//${work}/<work>} で、cwd を ${want//${work}/<work>} にして渡す"
+  else
+    ng "run_command の Cwd ${given}" "cap=$(cat "${work}/captured.json" 2>/dev/null)"
+  fi
+done
 
 # 5. 対象外ツール・不正 JSON・guard 異常終了は allow で exit 0
 rm -f "${work}/captured.json"

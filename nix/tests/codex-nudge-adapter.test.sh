@@ -15,7 +15,7 @@
 #   - 対象外のツール・不正 JSON・nudge の失敗では何も出さずに exit 0
 #   - PostToolUse のシェルのコマンドが Codex の skill の置き場の <名前>/SKILL.md を読めば、名前ごとに Skill (success は exit_code が 0 か)
 #     も流す (~/.codex・$CODEX_HOME・展開した CODEX_HOME の字。ほかの置き場・PreToolUse では流さない)
-#   - 本物の pr-assignee-nudge.sh・video-offer-nudge.sh・lang-nudge.sh・run-through-nudge.sh と結合し、Codex の入力から念押しが返る
+#   - 本物の pr-assignee-nudge.sh・video-offer-nudge.sh・lang-nudge.sh・run-through-nudge.sh・ntn-auth-nudge.sh と結合し、Codex の入力から念押しが返る
 
 set -u -o pipefail
 
@@ -208,6 +208,26 @@ if [[ ${got} == using-git-worktrees ]]; then
   ok "CODEX_HOME を展開したパスの SKILL.md も拾う"
 else
   ng "展開した CODEX_HOME" "got=${got}"
+fi
+
+# 7b. 本物の ntn-auth-nudge.sh と結合: 打つ前 (PreToolUse) と、0 以外で終わったコマンドの出力の認証の失敗 (PostToolUse) に、Skill tool の
+#     言い方なしの念押しを返す (XDG_STATE_HOME で印の置き場を試験の中に閉じる)
+mkdir -p "${HOME}/.codex/skills/pjp-notion-profile"
+echo x >"${HOME}/.codex/skills/pjp-notion-profile/SKILL.md"
+out=$(XDG_STATE_HOME="${work}/state" bash "${adapter}" "${claude_hooks}/ntn-auth-nudge.sh" <<<'{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"Bash","tool_input":{"command":"ntn api v1/users/me"}}')
+msg=$(jq -r '.hookSpecificOutput.additionalContext' <<<"${out}")
+if [[ $(jq -r '.hookSpecificOutput.hookEventName' <<<"${out}") == PreToolUse && ${msg} == "[Notion の認証] 素の \`ntn\`"*"skill \`pjp-notion-profile\` の節"* && ${msg} != *"Skill tool"* ]]; then
+  ok "本物の ntn-auth-nudge.sh が PreToolUse の素の ntn に、Skill tool の言い方なしの念押しを返す"
+else
+  ng "ntn-auth-nudge.sh との結合 (PreToolUse)" "${out}"
+fi
+in=$(jq -cn '{hook_event_name: "PostToolUse", session_id: "s1", tool_name: "Bash", tool_input: {command: "pjp ticket list"}, tool_response: {exit_code: 1, stderr: "Error: No auth token found for the current workspace"}}')
+out=$(XDG_STATE_HOME="${work}/state" bash "${adapter}" "${claude_hooks}/ntn-auth-nudge.sh" <<<"${in}")
+msg=$(jq -r '.hookSpecificOutput.additionalContext' <<<"${out}")
+if [[ $(jq -r '.hookSpecificOutput.hookEventName' <<<"${out}") == PostToolUse && ${msg} == "[Notion の認証] 出力に ntn の認証の失敗"* && ${msg} != *"Skill tool"* ]]; then
+  ok "本物の ntn-auth-nudge.sh が PostToolUse の出力の認証の失敗に念押しを返す"
+else
+  ng "ntn-auth-nudge.sh との結合 (PostToolUse)" "${out}"
 fi
 
 # 8. 本物の run-through-nudge.sh と結合

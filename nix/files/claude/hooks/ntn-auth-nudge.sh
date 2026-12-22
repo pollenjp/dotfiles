@@ -44,6 +44,10 @@
 # scripts/bootstrap-claude-hook.sh が settings.json の hooks の PreToolUse・PostToolUse・PostToolUseFailure に 1 件ずつ (matcher Bash) 足す。
 # 0 以外で終わった Bash は PostToolUseFailure にだけ来るので、Post は 2 つとも登録する (ssh-agent-notice.sh と同じ)。
 #
+# Codex CLI (PreToolUse・PostToolUse。nix/files/codex/hooks/codex-nudge-adapter.sh) と Antigravity (PostToolUse と PreInvocation。
+# nix/files/agy/hooks/agy-nudge-adapter.sh) でも、アダプタが入力を直してこの script を流す。そのとき CLAUDE_CONFIG_DIR はそのエージェントの
+# 設定の dir (skill の有る無しをそこで見る) になり、環境変数 PJP_HOOK_AGENT (codex・agy) が付いて、文から Skill tool の言い方を外す。
+#
 # Windows の Claude Code では、同じふるまい (と文) を Rust に写した win/runner/src/hooks/ntn_auth_nudge.rs が動く (Git Bash に jq が無いため)。
 # ここ (コマンドの読み方の jq の式も) を直したら、そちらも同じに直す (win-runner の CI が、同じ入力でこの script と突き合わせ、この script の
 # 試験 nix/tests/ntn-auth-nudge.test.sh を Rust の口にも流す)。
@@ -131,14 +135,19 @@ if [[ ${session_id} =~ ^[A-Za-z0-9_-]+$ ]]; then
 fi
 
 section="「ntn login を頼む前に」"
+# skill の読み方。Codex・agy (アダプタが PJP_HOOK_AGENT を付ける) には Skill tool が無いので、skill を読む、とだけ書く
+case ${PJP_HOOK_AGENT:-claude} in
+  codex | agy) read_skill="skill \`${skill}\` の節${section}を読" ;;
+  *) read_skill="Skill tool で \`${skill}\` を名前を指して呼び、節${section}を読" ;;
+esac
 case ${kind} in
   pre)
     event=PreToolUse
-    msg="[Notion の認証] 素の \`ntn\` を打とうとしている。Skill tool で \`${skill}\` を名前を指して呼び、節${section}を読んでから、\`pjp notion-profile ntn …\` か \`pjp notion-profile exec -- …\` で打つ (このマシンに Notion の API キー (\`PJP_NOTION_TOKEN_<名前>\`) があれば、ntn login は要らない)。"
+    msg="[Notion の認証] 素の \`ntn\` を打とうとしている。${read_skill}んでから、\`pjp notion-profile ntn …\` か \`pjp notion-profile exec -- …\` で打つ (このマシンに Notion の API キー (\`PJP_NOTION_TOKEN_<名前>\`) があれば、ntn login は要らない)。"
     ;;
   post)
     event=$(jq -r '.hook_event_name' <<<"${input}" 2>/dev/null) || exit 0
-    msg="[Notion の認証] 出力に ntn の認証の失敗 (ntn login が使えない) がある (中で ntn を呼ぶ道具が落ちたときも)。ユーザーに ntn login を頼む前に、Skill tool で \`${skill}\` を名前を指して呼び、節${section}を読む (このマシンに Notion の API キーがあれば、\`pjp notion-profile ntn …\`・\`pjp notion-profile exec -- <道具>\` で通る)。"
+    msg="[Notion の認証] 出力に ntn の認証の失敗 (ntn login が使えない) がある (中で ntn を呼ぶ道具が落ちたときも)。ユーザーに ntn login を頼む前に、${read_skill}む (このマシンに Notion の API キーがあれば、\`pjp notion-profile ntn …\`・\`pjp notion-profile exec -- <道具>\` で通る)。"
     ;;
 esac
 

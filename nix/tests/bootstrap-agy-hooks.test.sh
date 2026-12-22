@@ -7,8 +7,9 @@
 #
 # ## 確かめること
 #
-#   - 新規作成で dotfiles-* の 6 つの guard・念押しの hook (PostToolUse の 4 つと PreInvocation の --inject)・compact-guard (PreInvocation と Stop) が
-#     ~/.gemini/config/hooks.json に登録される。lang-nudge は PostToolUse に --event PreToolUse 付きで置き、run-through は read_file・view_file の PostToolUse に置く
+#   - 新規作成で dotfiles-* の 7 つの guard (public-vocab-guard も)・念押しの hook (PostToolUse の 5 つと PreInvocation の --inject)・compact-guard
+#     (PreInvocation と Stop) が ~/.gemini/config/hooks.json に登録される。lang-nudge は PostToolUse に --event PreToolUse 付きで置き、run-through は
+#     read_file・view_file の PostToolUse に置き、ntn-auth-nudge は PostToolUse に --event PreToolUse 付きと出力を読むものの 2 件を置く
 #   - 2 回目の実行は冪等で書き換えず、バックアップも増えない
 #   - 既存の他キー (ユーザー定義 hook) と順序を維持し、古い dotfiles-* キーを掃除し、変更時に退避ファイルを作る
 #   - hooks.json が JSON として壊れているときは上書きせず非 0 で終了する
@@ -50,8 +51,8 @@ ng() {
 setup_home() {
   local h=$1 f
   mkdir -p "${h}/.gemini/antigravity-cli/hooks"
-  for f in agy-pretool-adapter.sh docs-guard.sh xref-guard.sh gist-guard.sh install-iac-guard.sh nix-managed-guard.sh op-reason-guard.sh \
-    agy-nudge-adapter.sh pr-assignee-nudge.sh video-offer-nudge.sh lang-nudge.sh run-through-nudge.sh; do
+  for f in agy-pretool-adapter.sh docs-guard.sh xref-guard.sh gist-guard.sh install-iac-guard.sh nix-managed-guard.sh op-reason-guard.sh public-vocab-guard.sh \
+    agy-nudge-adapter.sh pr-assignee-nudge.sh video-offer-nudge.sh lang-nudge.sh run-through-nudge.sh ntn-auth-nudge.sh; do
     printf '#!%s\nexit 0\n' "${BASH}" >"${h}/.gemini/antigravity-cli/hooks/${f}"
     chmod +x "${h}/.gemini/antigravity-cli/hooks/${f}"
   done
@@ -65,9 +66,9 @@ rc=$?
 hooks1="${h1}/.gemini/config/hooks.json"
 keys=$(jq -r 'keys_unsorted | join(",")' "${hooks1}")
 if [[ ${rc} == 0 ]] \
-  && [[ ${keys} == "dotfiles-docs-guard,dotfiles-xref-guard,dotfiles-gist-guard,dotfiles-install-iac-guard,dotfiles-nix-managed-guard,dotfiles-op-reason-guard,dotfiles-pr-assignee-nudge,dotfiles-video-offer-nudge,dotfiles-lang-nudge,dotfiles-run-through-nudge,dotfiles-nudge-inject,dotfiles-compact-guard" ]] \
+  && [[ ${keys} == "dotfiles-docs-guard,dotfiles-xref-guard,dotfiles-gist-guard,dotfiles-install-iac-guard,dotfiles-nix-managed-guard,dotfiles-op-reason-guard,dotfiles-public-vocab-guard,dotfiles-pr-assignee-nudge,dotfiles-video-offer-nudge,dotfiles-lang-nudge,dotfiles-run-through-nudge,dotfiles-ntn-auth-nudge,dotfiles-nudge-inject,dotfiles-compact-guard" ]] \
   && [[ $(jq -r '.["dotfiles-docs-guard"].PreToolUse[0].hooks[0].type' "${hooks1}") == command ]]; then
-  ok "新規作成で 6 つの guard・4 つの念押し・compact-guard の dotfiles-* フックが登録される"
+  ok "新規作成で 7 つの guard・5 つの念押し・compact-guard の dotfiles-* フックが登録される"
 else
   ng "新規作成" "rc=${rc} keys=${keys}"
 fi
@@ -84,13 +85,25 @@ want_nudge=$(jq -cn --arg a "${hd}/agy-nudge-adapter.sh" --arg d "${hd}" '{
   "dotfiles-video-offer-nudge": {PostToolUse: [{matcher: "run_command|write_to_file", hooks: [{type: "command", command: ($a + " " + $d + "/video-offer-nudge.sh")}]}]},
   "dotfiles-lang-nudge": {PostToolUse: [{matcher: "run_command", hooks: [{type: "command", command: ($a + " " + $d + "/lang-nudge.sh --event PreToolUse")}]}]},
   "dotfiles-run-through-nudge": {PostToolUse: [{matcher: "read_file|view_file", hooks: [{type: "command", command: ($a + " " + $d + "/run-through-nudge.sh")}]}]},
+  "dotfiles-ntn-auth-nudge": {PostToolUse: [
+    {matcher: "run_command", hooks: [{type: "command", command: ($a + " " + $d + "/ntn-auth-nudge.sh --event PreToolUse")}]},
+    {matcher: "run_command", hooks: [{type: "command", command: ($a + " " + $d + "/ntn-auth-nudge.sh")}]}
+  ]},
   "dotfiles-nudge-inject": {PreInvocation: [{type: "command", command: ($a + " --inject")}]}
 }')
-got_nudge=$(jq -c '{"dotfiles-pr-assignee-nudge", "dotfiles-video-offer-nudge", "dotfiles-lang-nudge", "dotfiles-run-through-nudge", "dotfiles-nudge-inject"}' "${hooks1}")
+got_nudge=$(jq -c '{"dotfiles-pr-assignee-nudge", "dotfiles-video-offer-nudge", "dotfiles-lang-nudge", "dotfiles-run-through-nudge", "dotfiles-ntn-auth-nudge", "dotfiles-nudge-inject"}' "${hooks1}")
 if [[ ${got_nudge} == "${want_nudge}" ]]; then
-  ok "念押しは PostToolUse にアダプタ経由で置き (lang は --event PreToolUse・run-through は read_file・view_file)、PreInvocation に --inject を置く"
+  ok "念押しは PostToolUse にアダプタ経由で置き (lang は --event PreToolUse・run-through は read_file・view_file・ntn-auth は --event PreToolUse と出力を読む 2 件)、PreInvocation に --inject を置く"
 else
   ng "念押しの登録" "got=${got_nudge}"
+fi
+
+want_vocab=$(jq -cn --arg a "${hd}/agy-pretool-adapter.sh" --arg d "${hd}" \
+  '{PreToolUse: [{matcher: "run_command", hooks: [{type: "command", command: ($a + " " + $d + "/public-vocab-guard.sh")}]}]}')
+if [[ $(jq -c '.["dotfiles-public-vocab-guard"]' "${hooks1}") == "${want_vocab}" ]]; then
+  ok "public-vocab-guard を run_command の PreToolUse にアダプタ経由で置く"
+else
+  ng "public-vocab-guard の登録" "got=$(jq -c '.["dotfiles-public-vocab-guard"]' "${hooks1}")"
 fi
 
 HOME="${h1}" bash "${script}" >/dev/null
@@ -173,7 +186,7 @@ hooks5="${h5}/.gemini/config/hooks.json"
 want=$(jq -cn --arg c "${op} --hook agy" '{PreToolUse: [{matcher: "run_command", hooks: [{type: "command", command: $c, timeout: 10}]}]}')
 if [[ ${rc} == 0 ]] && [[ $(jq -c '.["dotfiles-op-reason"]' "${hooks5}") == "${want}" ]] \
   && [[ $(jq -r 'keys_unsorted[0]' "${hooks5}") == z-user-hook ]] \
-  && [[ $(jq 'keys | length' "${hooks5}") == 14 ]]; then
+  && [[ $(jq 'keys | length' "${hooks5}") == 16 ]]; then
   ok "hook.enable が true なら、dotfiles-op-reason に run_command の <hook.command> --hook agy (timeout 10) を置き、ユーザーのキーを残す"
 else
   ng "op-reason の hook を置く" "rc=${rc} $(cat "${hooks5}")"
@@ -187,7 +200,7 @@ else
 fi
 op_state "${h5}" false ""
 HOME="${h5}" bash "${script}" >/dev/null 2>&1
-if [[ $(jq 'has("dotfiles-op-reason")' "${hooks5}") == false ]] && [[ $(jq 'keys | length' "${hooks5}") == 13 ]]; then
+if [[ $(jq 'has("dotfiles-op-reason")' "${hooks5}") == false ]] && [[ $(jq 'keys | length' "${hooks5}") == 15 ]]; then
   ok "hook.enable が false になれば dotfiles-op-reason を外す"
 else
   ng "op-reason の hook を外す" "$(cat "${hooks5}")"
@@ -232,7 +245,7 @@ want_ask=$(jq -cn --arg c "${ask} hook agy" '{
 first_dotfiles=$(jq -r '[keys[] | select(startswith("dotfiles-"))][0]' "${hooks7}")
 if [[ ${rc} == 0 ]] && [[ $(jq -c '.["dotfiles-ask-reason"]' "${hooks7}") == "${want_ask}" ]] \
   && [[ $(jq -r 'keys_unsorted[0]' "${hooks7}") == z-user-hook ]] \
-  && [[ $(jq 'keys | length' "${hooks7}") == 15 ]] \
+  && [[ $(jq 'keys | length' "${hooks7}") == 17 ]] \
   && [[ $(jq -c '.["ask-reason"].PreToolUse[0].hooks[0].command' "${hooks7}") == '"ask-reason hook agy"' ]] \
   && [[ ${first_dotfiles} == dotfiles-ask-reason ]]; then
   ok "hook.enable が true なら、dotfiles-ask-reason に run_command の <hook.command> hook agy を PreToolUse (timeout 90)・PostToolUse (timeout 30) で置き、ユーザーのキー (手で登録した ask-reason も) を残す (名前の順で dotfiles の hook の最初)"
@@ -254,7 +267,7 @@ chmod +x "${op}"
 op_state "${h7}" true "${op}"
 HOME="${h7}" bash "${script}" >/dev/null 2>&1
 if [[ $(jq -c '.["dotfiles-ask-reason"]' "${hooks7}") == "${want_ask}" ]] && [[ $(jq 'has("dotfiles-op-reason")' "${hooks7}") == true ]] \
-  && [[ $(jq 'keys | length' "${hooks7}") == 16 ]]; then
+  && [[ $(jq 'keys | length' "${hooks7}") == 18 ]]; then
   ok "dotfiles-ask-reason と dotfiles-op-reason は並べて置ける"
 else
   ng "ask-reason と op-reason を並べる" "$(cat "${hooks7}")"
@@ -262,7 +275,7 @@ fi
 op_state "${h7}" false ""
 ask_state "${h7}" false "${ask}"
 HOME="${h7}" bash "${script}" >/dev/null 2>&1
-if [[ $(jq 'has("dotfiles-ask-reason")' "${hooks7}") == false ]] && [[ $(jq 'keys | length' "${hooks7}") == 14 ]] \
+if [[ $(jq 'has("dotfiles-ask-reason")' "${hooks7}") == false ]] && [[ $(jq 'keys | length' "${hooks7}") == 16 ]] \
   && [[ $(jq 'has("ask-reason")' "${hooks7}") == true ]]; then
   ok "hook.enable が false になれば dotfiles-ask-reason を外す (手で登録した ask-reason のキーは残す)"
 else

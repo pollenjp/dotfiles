@@ -17,7 +17,7 @@
 #   - PostToolUse の stdout はいつも {} で、文は <artifactDirectoryPath>/scratch/dotfiles-nudge.jsonl に足す
 #   - --inject は控えを injectSteps の systemMessage にして消し (同じ文は 1 回)、2 回目と控えの無いときは {}
 #   - artifactDirectoryPath が無い・相対パス・不正 JSON・nudge が落ちたときも {} で exit 0
-#   - 本物の pr-assignee-nudge.sh・lang-nudge.sh・run-through-nudge.sh と結合し、agy の入力から念押しが届く
+#   - 本物の pr-assignee-nudge.sh・lang-nudge.sh・run-through-nudge.sh・ntn-auth-nudge.sh と結合し、agy の入力から念押しが届く
 
 set -u -o pipefail
 
@@ -236,6 +236,22 @@ if [[ ${text} == *"[assignee]"*"https://github.com/o/r/pull/7"* && ${text} == *"
   ok "本物の pr-assignee-nudge.sh・lang-nudge.sh の念押しが、Claude Code 固有の言い方なしで次の PreInvocation に届く"
 else
   ng "本物の nudge との結合" "${text}"
+fi
+
+# 8b. 本物の ntn-auth-nudge.sh と結合: --event PreToolUse の登録は素の ntn を、出力を読む登録は error の認証の失敗を拾い、どちらも Skill tool の
+#     言い方なしで次の PreInvocation に届く (XDG_STATE_HOME で印の置き場を試験の中に閉じる)
+mkdir -p "${HOME}/.gemini/config/skills/pjp-notion-profile"
+echo x >"${HOME}/.gemini/config/skills/pjp-notion-profile/SKILL.md"
+rm -f "${pending}"
+agy_input run_command '{"CommandLine":"ntn api v1/users/me"}' '{"error":"Error: No auth token found for the current workspace"}' \
+  | XDG_STATE_HOME="${work}/state" bash "${adapter}" "${claude_hooks}/ntn-auth-nudge.sh" --event PreToolUse >/dev/null
+agy_input run_command '{"CommandLine":"ntn api v1/users/me"}' '{"error":"Error: No auth token found for the current workspace"}' \
+  | XDG_STATE_HOME="${work}/state" bash "${adapter}" "${claude_hooks}/ntn-auth-nudge.sh" >/dev/null
+text=$(bash "${adapter}" --inject <<<"${inject_input}" | jq -r '.injectSteps[0].systemMessage.systemMessage')
+if [[ ${text} == *"[Notion の認証] 素の \`ntn\`"*"skill \`pjp-notion-profile\` の節"* && ${text} == *"[Notion の認証] 出力に ntn の認証の失敗"* && ${text} != *"Skill tool"* ]]; then
+  ok "本物の ntn-auth-nudge.sh の打つ前と出力の念押しが、Skill tool の言い方なしで次の PreInvocation に届く"
+else
+  ng "ntn-auth-nudge.sh との結合" "${text}"
 fi
 
 # 9. 本物の run-through-nudge.sh と結合

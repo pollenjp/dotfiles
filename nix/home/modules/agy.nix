@@ -15,10 +15,10 @@
 #       ハブと子の土台の skill (groups.skills) は claude.nix と同じく、privateSkills が on のときは
 #       ~/.local/state/dotfiles/agy-base-skills.tsv 経由で bootstrap-agy-skills.sh が張る。
 #   - ~/.gemini/antigravity-cli/hooks/{agy-pretool-adapter,docs-guard,xref-guard,gist-guard,
-#       install-iac-guard,nix-managed-guard,op-reason-guard}.sh
+#       install-iac-guard,nix-managed-guard,op-reason-guard,public-vocab-guard}.sh
 #   - ~/.gemini/config/skills/<superpowers の skill>/
 #       superpowers (obra/superpowers) の skill (pkgs/superpowers。版は pkgs/superpowers/release.json)。無効 skill に挙げたものは除く
-#   - ~/.gemini/antigravity-cli/hooks/{agy-nudge-adapter,pr-assignee-nudge,video-offer-nudge,lang-nudge,run-through-nudge}.sh
+#   - ~/.gemini/antigravity-cli/hooks/{agy-nudge-adapter,pr-assignee-nudge,video-offer-nudge,lang-nudge,run-through-nudge,ntn-auth-nudge}.sh
 #       (念押しの hook。Claude Code の nudge をアダプタで使い回す)
 #   - ~/.gemini/antigravity-cli/statusline-command.sh (@ccPagesPort@ を埋めたもの)
 #   - ~/.local/state/dotfiles/agy-skills.json (無効 skill 一覧。bootstrap-agy-skills.sh が読む)
@@ -156,6 +156,7 @@ let
     "install-iac-guard.sh"
     "nix-managed-guard.sh"
     "op-reason-guard.sh"
+    "public-vocab-guard.sh"
   ];
 
   # 念押しの hook (nudge)。Claude Code の hook をそのまま置き、アダプタ (agy-nudge-adapter.sh) が入力を直して流す
@@ -164,6 +165,7 @@ let
     "video-offer-nudge.sh"
     "lang-nudge.sh"
     "run-through-nudge.sh"
+    "ntn-auth-nudge.sh"
   ];
 
   # superpowers の skill (Claude Code は公式の plugin が入れる。agy・Codex には plugin を入れず、skill の置き場に張る)
@@ -206,7 +208,7 @@ lib.mkIf cfg.enable {
       };
     }
 
-    # 6 つの既存 guard スクリプトと念押しの hook を ~/.gemini/antigravity-cli/hooks/ へ配置する
+    # 7 つの既存 guard スクリプトと念押しの hook を ~/.gemini/antigravity-cli/hooks/ へ配置する
     (builtins.listToAttrs (
       map (
         name:

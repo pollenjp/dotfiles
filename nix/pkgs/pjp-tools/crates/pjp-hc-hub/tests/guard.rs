@@ -749,6 +749,26 @@ fn codex_pre_tool_use_guards_apply_patch_and_write_tools() {
             "tool_input": { "input": patch },
         });
         assert_denied(&run_codex(&payload), &want_prefix);
+        // パッチの文は tool_input.command に来る (Codex の hook の文書)。tool_input そのものの文字列でも、Write・Edit の名でも読む。
+        // command が空なら次の欄を読む
+        for (tool, input) in [
+            ("apply_patch", json!({ "command": patch })),
+            ("apply_patch", json!({ "command": "", "input": patch })),
+            ("apply_patch", json!(patch)),
+            ("Edit", json!({ "command": patch })),
+            ("Write", json!({ "command": patch })),
+        ] {
+            let payload = json!({
+                "session_id": "sess-1",
+                "cwd": s(&t.hub_wt),
+                "hook_event_name": "PreToolUse",
+                "model": "gpt-5.4",
+                "turn_id": "turn-1",
+                "tool_name": tool,
+                "tool_input": input,
+            });
+            assert_denied(&run_codex(&payload), &want_prefix);
+        }
     }
 
     // 2. Codex の Write / Edit ペイロードもブロックする

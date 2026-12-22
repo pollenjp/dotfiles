@@ -9,7 +9,7 @@
 #       agy-git・agent-selector パッケージ・fish/bash の略語/alias a・agy-selector が一切入らない
 #     - dotfiles.agy.enable = true かつ dotfiles.claude.enable = false の単独構成で評価でき、
 #       ~/.gemini/AGENTS.md (24,000 bytes 以下・YAML frontmatter なし・共通節あり)・
-#       ~/.gemini/antigravity-cli/{statusline-command.sh,hooks/agy-pretool-adapter.sh,hooks/docs-guard.sh 等 6 本}・
+#       ~/.gemini/antigravity-cli/{statusline-command.sh,hooks/agy-pretool-adapter.sh,hooks/docs-guard.sh 等 7 本の guard と念押しの hook}・
 #       ~/.local/state/dotfiles/{agy-skills.json,claude-iac-guard.json}・agy-git・agent-selector・略語/alias a・agy-selector が入る
 #     - 略語/alias a と agy-selector は "agent-selector agy" になり、`as` (/usr/bin/as と衝突) は作らない
 #     - タスク管理節と disabledSkills の 3 択:
@@ -111,12 +111,14 @@ let
     ".gemini/antigravity-cli/hooks/install-iac-guard.sh"
     ".gemini/antigravity-cli/hooks/nix-managed-guard.sh"
     ".gemini/antigravity-cli/hooks/op-reason-guard.sh"
+    ".gemini/antigravity-cli/hooks/public-vocab-guard.sh"
     # 念押しの hook (nudge) とアダプタ
     ".gemini/antigravity-cli/hooks/agy-nudge-adapter.sh"
     ".gemini/antigravity-cli/hooks/pr-assignee-nudge.sh"
     ".gemini/antigravity-cli/hooks/video-offer-nudge.sh"
     ".gemini/antigravity-cli/hooks/lang-nudge.sh"
     ".gemini/antigravity-cli/hooks/run-through-nudge.sh"
+    ".gemini/antigravity-cli/hooks/ntn-auth-nudge.sh"
   ];
 
   cases = [

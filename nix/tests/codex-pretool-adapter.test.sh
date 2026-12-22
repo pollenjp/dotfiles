@@ -13,6 +13,11 @@
 #   - guard が permissionDecision: "deny" を返すと snake_case の hookSpecificOutput 1 行 JSON へ変換される
 #   - guard が沈黙・許可・失敗したとき、対象外ツール・不正 JSON のときは無出力で exit 0 する
 #   - 本物の docs-guard.sh と結合し、public な dotfiles の docs/ 配下への Write が deny になる
+#   - apply_patch の patch (tool_input.command・input・文字列の tool_input) の Add File・Move to を Write、Update File・Delete File を
+#     Edit にして、ファイルごとに guard を流し、どれかが deny ならその deny を返す。Write・Edit の名で来た patch も同じに読む。対象の無い patch は guard を呼ばない。本物の docs-guard.sh と
+#     結合し、apply_patch で docs/ に作るのを deny する
+#   - シェルの tool_input.workdir が在る dir なら、それを cwd にする (文字列でない・在る dir でなければ cwd のまま、guard を流す)
+#   - apply_patch の command が空文字なら、次の欄 (input など) の patch を読む
 
 set -u -o pipefail
 
@@ -150,6 +155,98 @@ if [[ $(jq -r '.hookSpecificOutput.permissionDecision' <<<"${out}") == deny ]]; 
 else
   ng "本物 docs-guard" "out=${out}"
 fi
+
+# 6. apply_patch: patch の対象のファイルごとに guard を流す (Add File・Move to は Write、Update・Delete は Edit)
+fake_log="${work}/fake-log.sh"
+cat >"${fake_log}" <<EOS
+#!${BASH}
+jq -c '[.tool_name, .tool_input.file_path, .cwd]' >>"${work}/calls.jsonl"
+EOS
+chmod +x "${fake_log}"
+patch=$'*** Begin Patch\n*** Add File: notes/new.md\n+hi\n*** Update File: src/a.rs\n*** Move to: src/b.rs\n@@\n-x\n+y\n*** Delete File: /abs/old.txt\n*** End Patch\n'
+rm -f "${work}/calls.jsonl"
+out=$(jq -cn --arg p "${patch}" '{cwd:"/repo",tool_name:"apply_patch",tool_input:{command:$p}}' | bash "${adapter}" "${fake_log}")
+rc=$?
+want='["Write","/repo/notes/new.md","/repo"]
+["Edit","/repo/src/a.rs","/repo"]
+["Write","/repo/src/b.rs","/repo"]
+["Edit","/abs/old.txt","/repo"]'
+if [[ ${rc} == 0 && -z ${out} && $(cat "${work}/calls.jsonl" 2>/dev/null) == "${want}" ]]; then
+  ok "apply_patch の Add File・Move to を Write、Update・Delete を Edit にしてファイルごとに guard を流す"
+else
+  ng "apply_patch のファイルごと" "rc=${rc} out=${out} calls=$(cat "${work}/calls.jsonl" 2>/dev/null)"
+fi
+
+# tool_input が文字列の apply_patch も読む。2 つ目のファイルで deny なら、その deny を返す
+fake_deny_b="${work}/fake-deny-b.sh"
+cat >"${fake_deny_b}" <<'EOS'
+#!/usr/bin/env bash
+if jq -e '.tool_input.file_path | endswith("/b.md")' >/dev/null; then
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"b を止めた"}}\n'
+fi
+EOS
+chmod +x "${fake_deny_b}"
+patch=$'*** Begin Patch\n*** Add File: a.md\n+a\n*** Add File: b.md\n+b\n*** End Patch\n'
+out=$(jq -cn --arg p "${patch}" '{cwd:"/w",tool_name:"apply_patch",tool_input:$p}' | bash "${adapter}" "${fake_deny_b}")
+if [[ $(jq -r '.hookSpecificOutput.permissionDecision' <<<"${out}") == deny ]] \
+  && [[ $(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"${out}") == "b を止めた" ]]; then
+  ok "文字列の apply_patch も読み、どれかのファイルが deny ならその deny を返す"
+else
+  ng "apply_patch の deny" "out=${out}"
+fi
+
+# Write・Edit の名で patch が来ても、patch の対象のファイルごとに流す (Codex の matcher は apply_patch を Write・Edit の名でも当てる)
+rm -f "${work}/calls.jsonl"
+patch=$'*** Begin Patch\n*** Update File: docs/x.md\n@@\n-a\n+b\n*** End Patch\n'
+out=$(jq -cn --arg p "${patch}" '{cwd:"/w",tool_name:"Edit",tool_input:{command:$p}}' | bash "${adapter}" "${fake_log}")
+if [[ -z ${out} && $(cat "${work}/calls.jsonl" 2>/dev/null) == '["Edit","/w/docs/x.md","/w"]' ]]; then
+  ok "Edit の名で来た patch (tool_input.command) も対象のファイルごとに guard を流す"
+else
+  ng "Edit の名の patch" "out=${out} calls=$(cat "${work}/calls.jsonl" 2>/dev/null)"
+fi
+
+# command が空文字なら、次の欄の patch を読む
+rm -f "${work}/calls.jsonl"
+out=$(jq -cn --arg p "${patch}" '{cwd:"/w",tool_name:"apply_patch",tool_input:{command:"",input:$p}}' | bash "${adapter}" "${fake_log}")
+if [[ -z ${out} && $(cat "${work}/calls.jsonl" 2>/dev/null) == '["Edit","/w/docs/x.md","/w"]' ]]; then
+  ok "command が空文字の apply_patch は input の patch を読む"
+else
+  ng "空の command" "out=${out} calls=$(cat "${work}/calls.jsonl" 2>/dev/null)"
+fi
+
+# patch にパスが無ければ guard を呼ばない
+rm -f "${work}/calls.jsonl"
+out=$(jq -cn '{cwd:"/w",tool_name:"apply_patch",tool_input:{input:"*** Begin Patch\n*** End Patch\n"}}' | bash "${adapter}" "${fake_log}")
+if [[ -z ${out} && ! -e ${work}/calls.jsonl ]]; then
+  ok "対象のファイルの無い apply_patch は guard を呼ばない"
+else
+  ng "空の apply_patch" "out=${out}"
+fi
+
+# 本物の docs-guard.sh と結合: apply_patch で dotfiles/docs/ に作ろうとしたら deny
+patch=$'*** Begin Patch\n*** Add File: docs/plan.md\n+x\n*** End Patch\n'
+out=$(jq -cn --arg c "${fake_dotfiles}" --arg p "${patch}" '{cwd:$c,tool_name:"apply_patch",tool_input:{command:$p}}' | bash "${adapter}" "${docs_guard}")
+if [[ $(jq -r '.hookSpecificOutput.permissionDecision' <<<"${out}") == deny ]]; then
+  ok "本物の docs-guard.sh と結合し apply_patch の dotfiles/docs/ への Add File を deny する"
+else
+  ng "本物 docs-guard apply_patch" "out=${out}"
+fi
+
+# 7. シェルの tool_input.workdir が在る dir なら、それを cwd にする (相対なら cwd から)。文字列でない・在る dir でなければ cwd のまま
+mkdir -p "${work}/w/sub" "${work}/other"
+for row in "$(jq -cn --arg p "${work}/other" '$p') ${work}/other" "\"sub\" ${work}/w/sub" "\"none\" ${work}/w" "\"/none/dir\" ${work}/w" \
+  "\"~/x\" ${work}/w" "\"\" ${work}/w" "null ${work}/w" "5 ${work}/w" "[\"sub\"] ${work}/w"; do
+  given=${row%% *}
+  want=${row#* }
+  rm -f "${work}/captured.json"
+  jq -cn --arg cwd "${work}/w" --argjson wd "${given}" '{cwd:$cwd,tool_name:"Bash",tool_input:{command:"git push",workdir:$wd}}' \
+    | bash "${adapter}" "${fake_allow}" >/dev/null
+  if [[ $(jq -r '.cwd + " " + .tool_input.command' "${work}/captured.json" 2>/dev/null) == "${want} git push" ]]; then
+    ok "シェルの workdir ${given//${work}/<work>} で、cwd を ${want//${work}/<work>} にして渡す"
+  else
+    ng "シェルの workdir ${given}" "cap=$(cat "${work}/captured.json" 2>/dev/null)"
+  fi
+done
 
 echo "== ${pass} passed, ${fail} failed"
 [[ ${fail} == 0 ]]

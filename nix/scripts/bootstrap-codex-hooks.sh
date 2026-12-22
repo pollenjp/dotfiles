@@ -12,7 +12,7 @@
 # ## なぜ部分管理するか
 #
 # ~/.codex/hooks.json にはユーザー自身が追加した PreToolUse や他イベントのフックも置かれる。
-# dotfiles が管理する 6 つの guard は、コマンドが `~/.codex/hooks/codex-pretool-adapter.sh` で始まる
+# dotfiles が管理する 7 つの guard は、コマンドが `~/.codex/hooks/codex-pretool-adapter.sh` で始まる
 # エントリだけを差し替え・掃除し、ユーザー定義のエントリや他イベントには一切触れない。念押しの hook は、コマンドが
 # `~/.codex/hooks/codex-nudge-adapter.sh` で始まるエントリを、PreToolUse と PostToolUse の両方で同じく差し替え・掃除する。
 # 変更があるときだけ hooks.json.bak.<YYYYMMDD-HHMMSS> へ退避してから原子的に書き換える。
@@ -20,12 +20,20 @@
 #
 # ## 念押しの hook (nudge)
 #
-# Claude Code の念押し (pr-assignee-nudge.sh・video-offer-nudge.sh・lang-nudge.sh) を、codex-nudge-adapter.sh を挟んで
+# Claude Code の念押し (pr-assignee-nudge.sh・video-offer-nudge.sh・lang-nudge.sh・ntn-auth-nudge.sh) を、codex-nudge-adapter.sh を挟んで
 # Claude Code と同じ event に置く: PostToolUse に pr-assignee (matcher はシェル) と video-offer (シェルと apply_patch)、PreToolUse に
-# lang (シェル)。Codex は PreToolUse・PostToolUse の additionalContext を文脈に足すので、Claude Code と同じ時に届く。
+# lang (シェル)、ntn-auth は PreToolUse と PostToolUse の両方 (シェル。Codex は 0 以外で終わったコマンドも PostToolUse に渡すので、
+# Claude Code の PostToolUseFailure に当たる event は要らない)。Codex は PreToolUse・PostToolUse の additionalContext を文脈に足すので、
+# Claude Code と同じ時に届く。
 # run-through-nudge.sh (superpowers の skill を読んだ直後) は PostToolUse のシェルに置く。Codex に Skill tool は無く、skill は一覧のパスの
 # SKILL.md をシェルで開いて読むので、アダプタがコマンドの中の ~/.codex/skills/<名前>/SKILL.md を Skill に直す (superpowers の skill は
 # home-manager が nix/pkgs/superpowers から張る)。
+#
+# ## guard の matcher
+#
+# Codex のシェルの道具は Bash の名で来る (古い版の shell・exec_command・shell_command も並べる)。ファイルの編集は apply_patch で来るので、
+# ファイルの書き先を見る guard (docs-guard・nix-managed-guard) の matcher にも入れる (codex-pretool-adapter.sh が patch の
+# 「*** Add File:」などを Write・Edit に直し、ファイルごとに guard を流す)。
 #
 # ## op-reason の SSH の理由の hook (op-reason --hook codex。0.10.0 から)
 #
@@ -61,6 +69,7 @@ guards=(
   install-iac-guard.sh
   nix-managed-guard.sh
   op-reason-guard.sh
+  public-vocab-guard.sh
 )
 
 nudges=(
@@ -68,6 +77,7 @@ nudges=(
   video-offer-nudge.sh
   lang-nudge.sh
   run-through-nudge.sh
+  ntn-auth-nudge.sh
 )
 
 if ! command -v jq &>/dev/null; then
@@ -167,10 +177,12 @@ cmd_gist=$(shell_cmd "${adapter}" "${hooks_dir}/gist-guard.sh")
 cmd_iac=$(shell_cmd "${adapter}" "${hooks_dir}/install-iac-guard.sh")
 cmd_nix=$(shell_cmd "${adapter}" "${hooks_dir}/nix-managed-guard.sh")
 cmd_op=$(shell_cmd "${adapter}" "${hooks_dir}/op-reason-guard.sh")
+cmd_vocab=$(shell_cmd "${adapter}" "${hooks_dir}/public-vocab-guard.sh")
 cmd_lang=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/lang-nudge.sh")
 cmd_pr_assignee=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/pr-assignee-nudge.sh")
 cmd_video_offer=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/video-offer-nudge.sh")
 cmd_run_through=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/run-through-nudge.sh")
+cmd_ntn=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/ntn-auth-nudge.sh")
 
 managed_entries=$(jq -n \
   --arg cmd_docs "${cmd_docs}" \
@@ -179,14 +191,16 @@ managed_entries=$(jq -n \
   --arg cmd_iac "${cmd_iac}" \
   --arg cmd_nix "${cmd_nix}" \
   --arg cmd_op "${cmd_op}" \
+  --arg cmd_vocab "${cmd_vocab}" \
   --arg cmd_op_hook "${cmd_op_hook}" \
   --arg cmd_ask_hook "${cmd_ask_hook}" \
   --arg ask_matcher "${ask_matcher}" \
   --argjson ask_timeout "${ask_pre_timeout}" \
   --arg cmd_lang "${cmd_lang}" \
+  --arg cmd_ntn "${cmd_ntn}" \
   '[
     {
-      "matcher": "Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+      "matcher": "apply_patch|Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
       "hooks": [{"type": "command", "command": $cmd_docs}]
     },
     {
@@ -202,12 +216,16 @@ managed_entries=$(jq -n \
       "hooks": [{"type": "command", "command": $cmd_iac}]
     },
     {
-      "matcher": "Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|Bash|shell|exec_command|shell_command",
+      "matcher": "apply_patch|Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|Bash|shell|exec_command|shell_command",
       "hooks": [{"type": "command", "command": $cmd_nix}]
     },
     {
       "matcher": "Bash|shell|exec_command|shell_command",
       "hooks": [{"type": "command", "command": $cmd_op}]
+    },
+    {
+      "matcher": "Bash|shell|exec_command|shell_command",
+      "hooks": [{"type": "command", "command": $cmd_vocab}]
     }
   ]
   + (if $cmd_op_hook == "" then [] else [
@@ -220,6 +238,10 @@ managed_entries=$(jq -n \
     {
       "matcher": "Bash|shell|exec_command|shell_command",
       "hooks": [{"type": "command", "command": $cmd_lang}]
+    },
+    {
+      "matcher": "Bash|shell|exec_command|shell_command",
+      "hooks": [{"type": "command", "command": $cmd_ntn}]
     }
   ]
   + (if $cmd_ask_hook == "" then [] else [
@@ -233,6 +255,7 @@ managed_post_entries=$(jq -n \
   --arg cmd_pr_assignee "${cmd_pr_assignee}" \
   --arg cmd_video_offer "${cmd_video_offer}" \
   --arg cmd_run_through "${cmd_run_through}" \
+  --arg cmd_ntn "${cmd_ntn}" \
   --arg cmd_ask_hook "${cmd_ask_hook}" \
   --arg ask_matcher "${ask_matcher}" \
   --argjson ask_timeout "${ask_post_timeout}" \
@@ -248,6 +271,10 @@ managed_post_entries=$(jq -n \
     {
       "matcher": "Bash|shell|exec_command|shell_command",
       "hooks": [{"type": "command", "command": $cmd_run_through}]
+    },
+    {
+      "matcher": "Bash|shell|exec_command|shell_command",
+      "hooks": [{"type": "command", "command": $cmd_ntn}]
     }
   ]
   + (if $cmd_ask_hook == "" then [] else [

@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 #
 # Antigravity (agy) で、Claude Code 用の念押しの hook (nudge。pr-assignee-nudge.sh・video-offer-nudge.sh・lang-nudge.sh・
-# run-through-nudge.sh) を使い回すアダプタ。
+# run-through-nudge.sh・ntn-auth-nudge.sh) を使い回すアダプタ。
 #
 # 使い方:
 #   agy-nudge-adapter.sh <nudge スクリプトのパス> [--event PreToolUse]   (PostToolUse に登録する)
@@ -40,8 +40,8 @@
 # session_id には conversationId を渡す (video-offer-nudge.sh の「このセッションでは作らない」の印)。rootConversationId が
 # conversationId と違えば subagent の中なので agent_id を渡す (video-offer-nudge.sh は subagent の中では黙る)。
 #
-# --event PreToolUse は、Claude Code で PreToolUse に登録する nudge (lang-nudge.sh) を PostToolUse で流すときに付ける。agy の
-# PreToolUse にも差し込む口が無いので、agy ではコマンドを打った後の知らせになる。
+# --event PreToolUse は、Claude Code で PreToolUse に登録する nudge (lang-nudge.sh と、ntn-auth-nudge.sh の打つ前の分) を PostToolUse で
+# 流すときに付ける。agy の PreToolUse にも差し込む口が無いので、agy ではコマンドを打った後の知らせになる。
 #
 # nudge は CLAUDE_CONFIG_DIR=~/.gemini/config で流す (skill の有る無しを agy の skill の置き場 ~/.gemini/config/skills で見る。
 # skillOverrides を書く settings.json は無いので、skill があれば知らせる)。PJP_HOOK_AGENT=agy も渡し、nudge の文から Claude Code
