@@ -298,7 +298,7 @@ fn patch_text(input: &Value) -> Option<String> {
 }
 
 /// patch が触るファイル (`*** Add File:`・`*** Move to:` は作るもの (true)、`*** Update File:`・`*** Delete File:` は直すもの (false))。
-/// nix/pkgs/pjp-tools の pjp-hc-hub の guard (`extract_patch_paths`) と同じ見出しを読む
+/// Codex の patch の形でファイルを名指す見出しはこの 4 つ。行の頭の空白は許す (止める側は広く読む)
 pub fn patch_files(patch: &str) -> Vec<(bool, String)> {
     const HEADS: [(&str, bool); 4] = [
         ("*** Add File:", true),

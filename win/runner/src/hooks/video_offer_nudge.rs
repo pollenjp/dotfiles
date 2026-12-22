@@ -38,9 +38,8 @@ pub fn run(input: &Value, sys: &dyn Sys) -> Option<String> {
     run_in(input, &env_for(config_dir(sys)?, sys)?)
 }
 
-/// 設定の dir を `config` にした流す場所 (ホームと state は環境変数から)。Antigravity・Codex のアダプタ (`super::agy`・`super::codex`) は、
-/// そのエージェントの skill の置き場の親 (`~/.gemini/config`・`~/.codex`) を渡す (Linux のアダプタが `CLAUDE_CONFIG_DIR` をそこにして
-/// bash の版を流すのと同じ)
+/// 設定の dir を `config` にした流す場所 (ホームと state は環境変数から)。skill の有る無しは `<config>/skills`、skillOverrides は
+/// `<config>/settings.json` で見る (bash の版の `CLAUDE_CONFIG_DIR` に当たる。エージェントごとの skill の置き場の親を渡せる)
 pub fn env_for(config: PathBuf, sys: &dyn Sys) -> Option<Env> {
     let home = home(sys)?;
     let state = match sys.env("XDG_STATE_HOME").filter(|s| !s.is_empty()) {
