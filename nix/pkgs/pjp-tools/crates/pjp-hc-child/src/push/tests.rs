@@ -20,7 +20,7 @@ const PR5: &str = "https://github.com/example/demo/pull/5";
 /// 偽の hc・gh・cc-pages。hc の label はセルから読む (`pjp mark panel` が付けた label を、続く hook が読む)。
 fn respond(labels: &Rc<RefCell<Value>>, argv: &[String]) -> Output {
     let a: Vec<&str> = argv.iter().map(String::as_str).collect();
-    let program = a[0].rsplit('/').next().unwrap_or_default();
+    let program = a[0].rsplit(['/', '\\']).next().unwrap_or_default();
     match (program, &a[1..]) {
         ("hc", ["get", addr, ..]) => {
             if *addr == "host-a/t13" {
@@ -675,7 +675,7 @@ fn with_qa_responder(
     let labels = Rc::new(RefCell::new(labels));
     let l = labels.clone();
     let f = Fake::new(move |a| {
-        let program = a[0].rsplit('/').next().unwrap_or_default();
+        let program = a[0].rsplit(['/', '\\']).next().unwrap_or_default();
         if program == "pjp-skills" {
             return qa_reply(a);
         }
