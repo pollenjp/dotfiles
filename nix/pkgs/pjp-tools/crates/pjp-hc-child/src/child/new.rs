@@ -14,6 +14,7 @@ use serde_json::Value;
 use super::account::{self, Account};
 use super::agent;
 use super::machine::{self, Target};
+use super::rules;
 use super::{
     Cli, agy_git_env, check_cmdline, git, grand, help, open_ledger, open_ledger_with,
     pr_assignee_env, probe, read_text_file, ready_agy, ready_codex, remote_path, short_remote,
@@ -146,6 +147,7 @@ fn child_argv(
     windows: bool,
     pr_assignee: &str,
     program: &str,
+    model: Option<&str>,
     effort: &str,
     chrome: bool,
     settings: Option<&str>,
@@ -167,7 +169,16 @@ fn child_argv(
                 argv.push("--".to_owned());
             }
             argv.push(program.to_owned());
-            argv.extend(claude_config_args()?);
+            let mut cfg = claude_config_args()?;
+            if let Some(m) = model {
+                if let Some(i) = cfg.iter().position(|a| a == "--model") {
+                    cfg.drain(i..(i + 2).min(cfg.len()));
+                } else if let Some(i) = cfg.iter().position(|a| a.starts_with("--model=")) {
+                    cfg.remove(i);
+                }
+                cfg.extend(["--model".to_owned(), m.to_owned()]);
+            }
+            argv.extend(cfg);
             argv.extend(["--effort".to_owned(), effort.to_owned()]);
             argv.push(if chrome { "--chrome" } else { "--no-chrome" }.to_owned());
             if let Some(json) = settings {
@@ -199,6 +210,9 @@ fn child_argv(
             }
             argv.push(program.to_owned());
             argv.extend(agy_config_args()?);
+            if let Some(m) = model {
+                argv.extend(["--model".to_owned(), m.to_owned()]);
+            }
             argv.extend(["--effort".to_owned(), effort.to_owned()]);
             match resume {
                 Resume::No => {}
@@ -223,6 +237,9 @@ fn child_argv(
             argv.push(program.to_owned());
             // resume 時にもバイパスフラグと effort を必ず付与する (付けないと確認プロンプトが復活する)
             argv.extend(codex_config_args()?);
+            if let Some(m) = model {
+                argv.extend(["--model".to_owned(), m.to_owned()]);
+            }
             argv.extend([
                 "-c".to_owned(),
                 format!("model_reasoning_effort=\"{effort}\""),
@@ -383,7 +400,7 @@ pub fn new(
     err: &mut dyn Write,
 ) -> Result<u8> {
     let spec = Spec {
-        flags: &["--chrome", "--dry-run"],
+        flags: &["--chrome", "--dry-run", "--no-effort-cap"],
         values: &[
             "--agent",
             "--label",
@@ -395,6 +412,7 @@ pub fn new(
             "--base",
             "--effort",
             "--cli",
+            "--model",
             "--pack",
             "--synced",
             "--ticket",
@@ -425,7 +443,15 @@ pub fn new(
     if brief.trim().is_empty() {
         return Err(Error::config("--brief のファイルが空です"));
     }
-    let effort = effort_of(&p, DEFAULT_EFFORT)?;
+    let explicit_effort = match p.value("--effort")? {
+        Some(v) => Some(rules::validate_effort(v, "--effort")?),
+        None => None,
+    };
+    let explicit_model = match p.value("--model")? {
+        Some(v) => Some(rules::validate_model(v, "--model")?),
+        None => None,
+    };
+    let no_effort_cap = p.flag("--no-effort-cap");
     let chrome = p.flag("--chrome");
     let dry = p.flag("--dry-run");
     if p.value("--base")?.is_some_and(|b| b.starts_with('-')) {
@@ -466,14 +492,15 @@ pub fn new(
         Some(v) => Some(Cli::from_flag(v)?),
         None => None,
     };
+    let (hub_path, _hub_table, hub_rules) = rules::load_hub_child(r)?;
 
     let hc = Hc::new(r);
     hc.require()?;
     let parent = r
         .env("HC_TERMINAL_ID")
         .ok_or_else(|| Error::config("hc の端末の中で打つ (子はこの端末の子として立つ)"))?;
-    // --cli が省略されたときだけ親の端末を先に読んで Antigravity かを判定する (open_ledger_with でも使い回す)
-    let parent_term = if explicit_cli.is_none() {
+    // --cli も [child].default_cli も無いときだけ先に親の端末を読む (open_ledger_with でも使い回す)
+    let mut parent_term = if explicit_cli.is_none() && hub_rules.default_cli.is_none() {
         Some(
             hc.get(&parent)?
                 .ok_or_else(|| Error::failure(format!("hc にこの端末 ({parent}) がありません")))?,
@@ -481,9 +508,10 @@ pub fn new(
     } else {
         None
     };
-    let (cli, cli_why) = match explicit_cli {
-        Some(c) => (c, "--cli から"),
-        None => {
+    let (cli, cli_why) = match (explicit_cli, hub_rules.default_cli) {
+        (Some(c), _) => (c, "--cli から"),
+        (None, Some(c)) => (c, "hub.toml の [child].default_cli から"),
+        (None, None) => {
             if parent_term.as_ref().is_some_and(agent::is_antigravity) {
                 (Cli::Agy, "親の端末が Antigravity のため既定")
             } else if parent_term.as_ref().is_some_and(agent::is_codex) {
@@ -507,14 +535,44 @@ pub fn new(
             )));
         }
     }
-    let effort = match cli {
-        Cli::Claude => effort,
-        Cli::Agy => agy_effort(effort, err),
-        Cli::Codex => codex_effort(effort, err),
+    let (model, model_why) = match explicit_model {
+        Some(m) => (Some(m.to_owned()), "--model から".to_owned()),
+        None => match hub_rules.model_for(cli) {
+            Some((m, why)) => (Some(m.to_owned()), format!("{why} から")),
+            None => (None, "既定".to_owned()),
+        },
     };
-    // 子を立てるアカウント (cli=claude のときだけ: --account かハブの CLAUDE_CONFIG_DIR)。決まらなければ何も打たずに止まる
+    let (desired_effort, mut effort_why) = match explicit_effort {
+        Some(e) => (e, "--effort から".to_owned()),
+        None => match hub_rules.default_effort_for(cli) {
+            Some((e, why)) => (e, format!("{why} から")),
+            None => (DEFAULT_EFFORT, "既定".to_owned()),
+        },
+    };
+    let capped_effort = if no_effort_cap {
+        desired_effort
+    } else if let Some((cap, cap_why)) = hub_rules.max_effort_for(cli) {
+        let (eff, capped) = rules::cap_effort(desired_effort, cap);
+        if capped {
+            let _ = writeln!(
+                err,
+                "note: effort {desired_effort} は {cap_why} ({cap}) を超えるため {cap} に丸めて起動します (--no-effort-cap で外せる)"
+            );
+            effort_why = format!("{cap_why} ({cap}) で上限キャップ (元: {desired_effort})");
+        }
+        eff
+    } else {
+        desired_effort
+    };
+    let effort = match cli {
+        Cli::Claude => capped_effort,
+        Cli::Agy => agy_effort(capped_effort, err),
+        Cli::Codex => codex_effort(capped_effort, err),
+    };
+    // 子を立てるアカウント (cli=claude のときだけ: --account → hub.toml [child].default_account → ハブの CLAUDE_CONFIG_DIR)。
+    // cli=agy|codex のときは hub.toml の default_account を無視する
     let choice = match cli {
-        Cli::Claude => account::choose(r, p.value("--account")?)?,
+        Cli::Claude => account::choose(r, p.value("--account")?, &hub_rules.default_account)?,
         Cli::Agy | Cli::Codex => account::Choice {
             account: Account::Default,
             why: String::new(),
@@ -557,12 +615,28 @@ pub fn new(
             (Vec::new(), Vec::new(), None)
         }
     };
+    if parent_term.is_none() && p.value("--ticket")?.is_none() {
+        parent_term = Some(
+            hc.get(&parent)?
+                .ok_or_else(|| Error::failure(format!("hc にこの端末 ({parent}) がありません")))?,
+        );
+    }
     let (ledger, key) = open_ledger_with(
         r,
         &hc,
         p.value("--ticket")?,
         parent_term.as_ref().map(|t| (parent.as_str(), t)),
     )?;
+    let scope_ticket = p.value("--ticket")?.or_else(|| {
+        parent_term
+            .as_ref()
+            .and_then(|t| crate::hc::label_of(t, "pjp.ticket"))
+    });
+    let rules_scope = rules::resolve_scope(r, scope_ticket);
+    // 本実行では worktree・space・控えを作る前に child-rules.md の鮮度ガードを確かめる
+    if !dry {
+        rules::check_freshness(r, &rules_scope, &hub_rules, &hub_path)?;
+    }
 
     let repo_arg = match place {
         Place::Repo(repo) => repo,
@@ -635,6 +709,7 @@ pub fn new(
         pr.windows,
         &pr.pr_assignee,
         &ready.program,
+        model.as_deref(),
         effort,
         chrome,
         settings.as_deref(),
@@ -672,14 +747,14 @@ pub fn new(
             (None, false) => "local (このマシン)".to_owned(),
         };
         let _ = writeln!(out, "  マシン: {shown_machine}");
-        match cli {
-            Cli::Claude => {
-                let _ = writeln!(out, "  アカウント: {}", account::describe(&choice, &ready));
-            }
-            Cli::Agy | Cli::Codex => {
-                let _ = writeln!(out, "  CLI: {} ({cli_why})", cli.name());
-            }
+        let _ = writeln!(out, "  CLI: {} ({cli_why})", cli.name());
+        if cli == Cli::Claude {
+            let _ = writeln!(out, "  アカウント: {}", account::describe(&choice, &ready));
         }
+        if let Some(m) = &model {
+            let _ = writeln!(out, "  model: {m} ({model_why})");
+        }
+        let _ = writeln!(out, "  effort: {effort} ({effort_why})");
         if plan.needs_ghq_get {
             let _ = writeln!(out, "  ghq get {} ({GHQ_HOW})", plan.repo);
         }
@@ -738,6 +813,7 @@ pub fn new(
             shown.join(" "),
             brief.chars().count()
         );
+        rules::write_dry_run_rules(r, &rules_scope, out)?;
         return Ok(exit::OK);
     }
 
@@ -761,6 +837,7 @@ pub fn new(
             Cli::Agy | Cli::Codex => String::new(),
         },
         cli: cli.ledger_value().to_owned(),
+        model: model.clone().unwrap_or_default(),
         ..Row::default()
     })?;
     let letter = row.letter.clone();
@@ -895,13 +972,12 @@ pub fn new(
         "  マシン: {}{chose_mark}{where_}",
         m.unwrap_or("local")
     );
-    match cli {
-        Cli::Claude => {
-            let _ = writeln!(out, "  アカウント: {}", account::describe(&choice, &ready));
-        }
-        Cli::Agy | Cli::Codex => {
-            let _ = writeln!(out, "  CLI: {} ({cli_why})", cli.name());
-        }
+    let _ = writeln!(out, "  CLI: {} ({cli_why})", cli.name());
+    if cli == Cli::Claude {
+        let _ = writeln!(out, "  アカウント: {}", account::describe(&choice, &ready));
+    }
+    if let Some(m) = &model {
+        let _ = writeln!(out, "  model: {m} ({model_why})");
     }
     let shown_dir = short_remote(&plan.dir, home);
     if plan.branch.is_empty() {
@@ -1001,6 +1077,10 @@ pub fn new(
         Cli::Agy => "・cli agy".to_owned(),
         Cli::Codex => "・cli codex".to_owned(),
     };
+    let model_note = model
+        .as_deref()
+        .map(|m| format!("・model {m}"))
+        .unwrap_or_default();
     let account_note = match (cli, &choice.account) {
         (Cli::Agy | Cli::Codex, _) | (Cli::Claude, Account::Default) => String::new(),
         (Cli::Claude, named) => format!("・{}", named.label()),
@@ -1010,7 +1090,7 @@ pub fn new(
     let machine_note = chose.map(|c| format!("・{}", c.note)).unwrap_or_default();
     let _ = writeln!(
         out,
-        "  note 用: 子 {letter} = {what} ({addr}・{shown_dir}・effort {effort}{cli_note}{account_note}{machine_note})"
+        "  note 用: 子 {letter} = {what} ({addr}・{shown_dir}・effort {effort}{cli_note}{model_note}{account_note}{machine_note})"
     );
     Ok(if parent_ok { exit::OK } else { exit::FAILURE })
 }
@@ -1538,10 +1618,17 @@ pub fn restart(
     err: &mut dyn Write,
 ) -> Result<u8> {
     let spec = Spec {
-        flags: &["--chrome", "--no-chrome", "--force", "--fresh"],
+        flags: &[
+            "--chrome",
+            "--no-chrome",
+            "--force",
+            "--fresh",
+            "--no-effort-cap",
+        ],
         values: &[
             "--effort",
             "--cli",
+            "--model",
             "--pack",
             "--synced",
             "--session",
@@ -1602,7 +1689,13 @@ pub fn restart(
             row.letter
         )));
     }
-    // cli・effort・pack・chrome は、渡されなければ控えの前の起動の値を引き継ぐ
+    let explicit_model = match p.value("--model")? {
+        Some(v) => Some(rules::validate_model(v, "--model")?.to_owned()),
+        None => None,
+    };
+    let (_hub_path, _hub_table, hub_rules) = rules::load_hub_child(r)?;
+    let no_effort_cap = p.flag("--no-effort-cap");
+    // cli・effort・model・pack・chrome は、渡されなければ控えの前の起動の値を引き継ぐ
     let cli = match p.value("--cli")? {
         Some(v) => Cli::from_flag(v)?,
         None => Cli::from_ledger(&row.cli),
@@ -1621,7 +1714,12 @@ pub fn restart(
             )));
         }
     }
-    let effort = effort_of(
+    let model = match explicit_model {
+        Some(m) => Some(m),
+        None if !row.model.is_empty() => Some(row.model.clone()),
+        None => None,
+    };
+    let desired_effort = effort_of(
         &p,
         if row.effort.is_empty() {
             DEFAULT_EFFORT
@@ -1629,10 +1727,24 @@ pub fn restart(
             &row.effort
         },
     )?;
+    let capped_effort = if no_effort_cap {
+        desired_effort
+    } else if let Some((cap, cap_why)) = hub_rules.max_effort_for(cli) {
+        let (eff, capped) = rules::cap_effort(desired_effort, cap);
+        if capped {
+            let _ = writeln!(
+                err,
+                "note: effort {desired_effort} は {cap_why} ({cap}) を超えるため {cap} に丸めて起動します (--no-effort-cap で外せる)"
+            );
+        }
+        eff
+    } else {
+        desired_effort
+    };
     let effort = match cli {
-        Cli::Claude => effort,
-        Cli::Agy => agy_effort(effort, err),
-        Cli::Codex => codex_effort(effort, err),
+        Cli::Claude => capped_effort,
+        Cli::Agy => agy_effort(capped_effort, err),
+        Cli::Codex => codex_effort(capped_effort, err),
     };
     let chrome = match cli {
         Cli::Claude => {
@@ -1701,6 +1813,7 @@ pub fn restart(
         pr.windows,
         &pr.pr_assignee,
         &ready.program,
+        model.as_deref(),
         effort,
         chrome,
         settings.as_deref(),
@@ -1949,6 +2062,7 @@ pub fn restart(
             Cli::Agy | Cli::Codex => String::new(),
         };
         x.cli = cli.ledger_value().to_owned();
+        x.model = model.clone().unwrap_or_default();
     })?;
     let how = match (cli, resume) {
         (Cli::Codex, Resume::Session(id)) => format!("resume {id}"),
@@ -1958,12 +2072,16 @@ pub fn restart(
         (_, Resume::No) => "新しい会話 (--continue なし)".to_owned(),
         (_, Resume::Continue) => "--continue".to_owned(),
     };
+    let model_text = model
+        .as_deref()
+        .map(|m| format!("、model {m}"))
+        .unwrap_or_default();
     match cli {
         Cli::Claude => {
             let pack_text = crate::ledger::Row::join_packs(&packs, &synced);
             let _ = writeln!(
                 out,
-                "子 {} を立て直した: {} ({addr})。{how}、effort {effort}、pack {}、chrome {}",
+                "子 {} を立て直した: {} ({addr})。{how}、effort {effort}{model_text}、pack {}、chrome {}",
                 row.letter,
                 row.name,
                 if pack_text.is_empty() {
@@ -1979,7 +2097,7 @@ pub fn restart(
         Cli::Agy | Cli::Codex => {
             let _ = writeln!(
                 out,
-                "子 {} を立て直した: {} ({addr})。{how}、cli {}、effort {effort}",
+                "子 {} を立て直した: {} ({addr})。{how}、cli {}、effort {effort}{model_text}",
                 row.letter,
                 row.name,
                 cli.name()

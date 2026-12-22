@@ -135,7 +135,7 @@ fn first_line(s: &str) -> &str {
 }
 
 /// 文字列の欄 (空は無いとみる)。
-fn text<'v>(v: &'v Value, key: &str) -> Option<&'v str> {
+pub(crate) fn text<'v>(v: &'v Value, key: &str) -> Option<&'v str> {
     v[key].as_str().map(str::trim).filter(|s| !s.is_empty())
 }
 

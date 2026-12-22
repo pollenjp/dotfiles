@@ -18,7 +18,7 @@ use serde_json::Value;
 
 use super::{Orca, absolute, text};
 use crate::args::{self, Spec};
-use crate::child::{CMDLINE_LIMIT, claude_config_args, read_text_file};
+use crate::child::{CMDLINE_LIMIT, Cli, claude_config_args, read_text_file, rules};
 use crate::hc::Runner;
 use crate::ledger::{Ledger, Row, state};
 
@@ -27,8 +27,9 @@ pjp child (Orca の会話。ORCA_WORKTREE_ID があり HC_TERMINAL_ID が無い)
 
 使い方:
   pjp child new --label '<repo>: <一言>' --brief <依頼のファイル> [--repo <id:…|name:…|path:…|owner/repo>] [--environment <名前>]
-                [--name <worktree の名前>] [--base <branch>] [--model <id> --effort low|medium|high|xhigh|max] [--chrome]
-                [--ticket <TKT-n>] [--dry-run]
+                [--name <worktree の名前>] [--base <branch>] [--model <id>] [--effort low|medium|high|xhigh|max]
+                [--no-effort-cap] [--chrome] [--ticket <TKT-n>] [--dry-run]
+  pjp child rules [--path] [--init] [--ticket <TKT-n>]
   pjp child ls [--all] [--ticket <TKT-n>]
   pjp child send <英字> (--file <ファイル> | <文>) [--ticket <TKT-n>]
   pjp child read <英字> [--ticket <TKT-n>]
@@ -38,8 +39,11 @@ new      子の worktree を Orca に作り (この会話の worktree の子)、
          (id:<repoId> か name:・path:。owner/repo なら登録から引く)。--environment <名前> は pair したサーバーに立てる (依頼文の
          中身を渡す。このマシンの子には、依頼文のファイルを読ませる 1 行を渡す)。立てた直後に報告の宛先の dispatch の mail
          (件名 '<英字>: 報告の宛先') を子へ送る。子は、その mail の id への orca orchestration reply で報告する。
-         --effort は --model と組む。--chrome は agent なしで worktree を作り、端末で claude --chrome を起こす (--repo を省くと
-         この会話の repo の worktree。このマシンの子だけ)。
+         --effort は --model (または hub.toml の [child.claude].model) と組む。hub.toml の [child] / [child.claude] の
+         default_effort・max_effort (--no-effort-cap で外せる)・model と、child-rules.md の鮮度ガードが効く。
+         --chrome は agent なしで worktree を作り、端末で claude --chrome を起こす (--repo を省くとこの会話の repo の worktree。
+         このマシンの子だけ)。
+rules    ハブ PC 上のローカルルール (~/.config/pjp/hub.toml の [child] と ~/.config/pjp/child-rules.md) を確認・雛形作成する
 ls       控えの子と、Orca の worktree の名前・状態・コメントを並べる (--all で片付けた子も)
 send     子へ dispatch の mail を送る (件名 '<英字>: 頼み足し')
 read     子の端末の画面を読む
@@ -162,7 +166,7 @@ fn new(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
     let p = args::parse(
         args,
         &Spec {
-            flags: &["--chrome", "--dry-run"],
+            flags: &["--chrome", "--dry-run", "--no-effort-cap"],
             values: &[
                 "--label",
                 "--brief",
@@ -196,7 +200,16 @@ fn new(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
     let brief_path = absolute(r, &need("--brief")?)?;
     let environment = p.value("--environment")?;
     let chrome = p.flag("--chrome");
-    let (model, effort) = (p.value("--model")?, p.value("--effort")?);
+    let no_effort_cap = p.flag("--no-effort-cap");
+    let dry = p.flag("--dry-run");
+    let explicit_model = match p.value("--model")? {
+        Some(v) => Some(rules::validate_model(v, "--model")?),
+        None => None,
+    };
+    let explicit_effort = match p.value("--effort")? {
+        Some(v) => Some(rules::validate_effort(v, "--effort")?),
+        None => None,
+    };
     if let Some(cli) = p.value("--cli")?
         && cli != "claude"
     {
@@ -204,11 +217,50 @@ fn new(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
             "Orca の会話の子は claude だけです (--cli claude)",
         ));
     }
-    if effort.is_some() && model.is_none() {
+    let (hub_path, _hub_table, hub_rules) = rules::load_hub_child(r)?;
+    let (model, model_why) = match explicit_model {
+        Some(m) => (Some(m.to_owned()), Some("--model から".to_owned())),
+        None => match hub_rules.model_for(Cli::Claude) {
+            Some((m, why)) => (Some(m.to_owned()), Some(format!("{why} から"))),
+            None => (None, None),
+        },
+    };
+    if explicit_effort.is_some() && model.is_none() {
         return Err(Error::config(
-            "--effort は --model と組む (Orca の CLI の決まり)。--model <id> --effort <level> と渡す",
+            "--effort は --model と組む (Orca の CLI の決まり)。--model <id> --effort <level> と渡すか、hub.toml の [child.claude].model を設定する",
         ));
     }
+    let (desired_effort, mut effort_why) = match explicit_effort {
+        Some(e) => (Some(e.to_owned()), Some("--effort から".to_owned())),
+        None => match hub_rules.default_effort_for(Cli::Claude) {
+            Some((e, why)) if model.is_some() => (Some(e.to_owned()), Some(format!("{why} から"))),
+            Some((e, why)) => {
+                let _ = writeln!(
+                    err,
+                    "note: {why} ({e}) は Orca では --model と組むため適用しません (--model か hub.toml の [child.claude].model を指定すると効きます)"
+                );
+                (None, None)
+            }
+            None => (None, None),
+        },
+    };
+    let effort = match desired_effort {
+        Some(desired) if !no_effort_cap => match hub_rules.max_effort_for(Cli::Claude) {
+            Some((cap, cap_why)) => {
+                let (eff, capped) = rules::cap_effort(&desired, cap);
+                if capped {
+                    let _ = writeln!(
+                        err,
+                        "note: effort {desired} は {cap_why} ({cap}) を超えるため {cap} に丸めて起動します (--no-effort-cap で外せる)"
+                    );
+                    effort_why = Some(format!("{cap_why} ({cap}) で上限キャップ (元: {desired})"));
+                }
+                Some(eff.to_owned())
+            }
+            None => Some(desired),
+        },
+        other => other,
+    };
     if chrome && environment.is_some() {
         return Err(Error::config(
             "--chrome の子はこのマシンだけ (--environment とは組めない)",
@@ -239,6 +291,13 @@ fn new(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
         None => None,
     };
     let me = orca.current()?;
+    let scope_ticket = p
+        .value("--ticket")?
+        .or_else(|| text(&me, "displayName").and_then(crate::mark::ticket_of));
+    let rules_scope = rules::resolve_scope(r, scope_ticket);
+    if !dry {
+        rules::check_freshness(r, &rules_scope, &hub_rules, &hub_path)?;
+    }
     let parent = match environment {
         Some(_) => {
             let key = me["identity"]["key"].as_str().ok_or_else(|| {
@@ -251,7 +310,7 @@ fn new(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
         None => ("active".to_owned(), None),
     };
     let (ledger, key) = open_ledger(r, &orca, p.value("--ticket")?)?;
-    if p.flag("--dry-run") {
+    if dry {
         let letter = ledger.peek_next()?;
         let _ = writeln!(
             out,
@@ -260,6 +319,21 @@ fn new(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
             environment.unwrap_or("local"),
             prompt.chars().count()
         );
+        if let Some(m) = &model {
+            let _ = writeln!(
+                out,
+                "  model: {m} ({})",
+                model_why.as_deref().unwrap_or("既定")
+            );
+        }
+        if let Some(e) = &effort {
+            let _ = writeln!(
+                out,
+                "  effort: {e} ({})",
+                effort_why.as_deref().unwrap_or("既定")
+            );
+        }
+        rules::write_dry_run_rules(r, &rules_scope, out)?;
         return Ok(exit::OK);
     }
 
@@ -268,7 +342,8 @@ fn new(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
         machine: environment.unwrap_or_default().to_owned(),
         repo: repo.clone().unwrap_or_default(),
         cli: "claude".into(),
-        effort: effort.unwrap_or_default().to_owned(),
+        effort: effort.clone().unwrap_or_default(),
+        model: model.clone().unwrap_or_default(),
         chrome: if chrome { "1".into() } else { String::new() },
         created: r
             .now()
@@ -303,10 +378,10 @@ fn new(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
     }
     if !chrome {
         create.extend(["--agent", "claude", "--prompt", &prompt]);
-        if let Some(m) = model {
+        if let Some(m) = model.as_deref() {
             create.extend(["--model", m]);
         }
-        if let Some(e) = effort {
+        if let Some(e) = effort.as_deref() {
             create.extend(["--effort", e]);
         }
     }
@@ -324,7 +399,7 @@ fn new(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
         .map(str::to_owned);
 
     if chrome {
-        let cmdline = chrome_command(r, &prompt, model, effort)?;
+        let cmdline = chrome_command(r, &prompt, model.as_deref(), effort.as_deref())?;
         let title = format!("{letter}: {label}");
         let term = orca
             .json(&[

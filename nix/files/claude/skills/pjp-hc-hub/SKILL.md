@@ -196,6 +196,7 @@ answer は slash command として流れ、流れ終えたら段を done にす�
 
 ## 3. repo の中を変えるとき (集約)
 
+- 子を立てる前 (方針の承認を取る案を出す前も含む) に `pjp child rules` を打ち、ハブ PC 上のローカルルール (`~/.config/pjp/hub.toml` の `[child]` と `~/.config/pjp/child-rules.md`) を確認する。ルールがあれば、それに従って CLI・effort・model・account を選ぶ (`pjp hub hello` の `ローカルルール:` 行でも有無が分かる)
 - 方針の承認は、ユーザーの CLAUDE.md の「方針を承認したら PR まで走り切る」の 1 回をハブで取る。直す中身も PR までも
   ユーザーが言い切っている依頼は、それを承認とみなしてよい。設計の文書が要るなら scratchpad に書き、依頼に場所を書いて
   子の repo に commit させる (子の repo の CLAUDE.md が置き場を別の repo に決めていれば、そちら)

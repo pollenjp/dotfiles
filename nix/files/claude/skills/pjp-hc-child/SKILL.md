@@ -88,14 +88,17 @@ ID を頭に付けるなら、その分を引く)。ハブの会話の始めの�
 
 ### 2. 子を立てる
 
+子を立てる前 (方針の承認を取る案を出す前も含む) に `pjp child rules` でハブ PC 上のローカルルール (`~/.config/pjp/hub.toml` の `[child]` と `~/.config/pjp/child-rules.md`) を確認する。ルールがあれば、その方針に従って CLI・effort・model・account を選ぶ (未確認・更新後の `child-rules.md` があるまま `pjp child new` を打つと、鮮度ガードが最新全文を表示して 1 回止める)。
+
 依頼を Write で scratchpad のファイルに書き (雛形は `references/common.md` の「依頼の雛形」)、1 つのコマンドで立てる。
 
 ```text
 pjp child new --repo <owner/repo> --label '<repo>: <一言>' --agent <名前> --brief <依頼のファイル> [--on <machine>]
-              [--cli claude|agy|codex] [--effort low|medium|high|xhigh|max (既定 high)] [--pack <pack>]… [--synced <名前>]… [--chrome] [--account <名前>|default]
+              [--cli claude|agy|codex] [--model <id>] [--effort low|medium|high|xhigh|max (既定 high)] [--no-effort-cap]
+              [--pack <pack>]… [--synced <名前>]… [--chrome] [--account <名前>|default]
 ```
 
-- **子の CLI (`--cli`):** `claude`・`agy` (Antigravity CLI)・`codex` (Codex CLI)。省略すると、親の端末の CLI (`agy` / `codex` / `claude`) を引き継ぐ。控えに `cli` を残し、`restart` は省略時に立てたときの CLI を引き継ぐ。`agy` では `--effort max` を持つモデルが無いため `high` に丸め (`note:` を 1 行出す)、`agy`・`codex` では `--pack`・`--synced` は無視 (`note:`)、`--account`・`--chrome` は設定エラーで断る (`agy` のブラウザ操作は子を立てずローカルハブ自身の `/browser` を使う。細部は `references/delegate.md`・`references/chrome.md`)
+- **子の CLI (`--cli`)・model (`--model`)・ローカルルール:** `--cli` は `claude`・`agy` (Antigravity CLI)・`codex` (Codex CLI)。省略すると `hub.toml` の `[child].default_cli` (`"inherit"` 以外) → 親の端末の CLI (`agy` / `codex` / `claude`) の順に決まる。`--model` は `[child.<cli>].model` より優先し、控えに `cli`・`model` を残す (`restart` は省略時に立てたときの値を引き継ぐ)。`hub.toml` の `max_effort` は明示 `--effort` や `restart` にも上限キャップとして効く (`--no-effort-cap` で外せる)。`agy` では `--effort max` を持つモデルが無いため `high` に、`codex` では `xhigh` に丸め (`note:` を 1 行出す)、`agy`・`codex` では `--pack`・`--synced` は無視 (`note:`)、`--account`・`--chrome` は設定エラーで断る (`hub.toml` の `[child].default_account` は `claude` 以外では無視。`agy` のブラウザ操作は子を立てずローカルハブ自身の `/browser` を使う。細部は `references/delegate.md`・`references/chrome.md`)
 
 - **子のマシン:** `--on` を省くと (hub.toml の `default_machine` も無ければ) 自動で選ぶ: `hc machine ls` の SSH 先の
   Linux を測り、空きコア (コア数 - 1 分の負荷) の多い所 (空きコア 1・空きメモリ 4 GiB・ディスクの空き 10% 以上で、ハブと同じ

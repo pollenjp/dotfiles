@@ -73,6 +73,135 @@ fn active_only_without_hc_terminal() {
 }
 
 #[test]
+fn orca_child_rules_hub_toml_and_freshness_guard() {
+    let f = orca_fake();
+    let cfg = f.base().join("config").join("pjp");
+    std::fs::create_dir_all(&cfg).unwrap();
+    let brief = f.base().join("brief.md");
+    std::fs::write(&brief, "Orca 子の依頼\n").unwrap();
+    let brief_s = brief.to_str().unwrap();
+
+    // 1. pjp child rules は Orca 会話でも共通に動作する
+    let (code, out, err) = child(&f, &["rules", "--path"]);
+    assert_eq!(code, OK, "{out}\n{err}");
+    assert!(
+        out.contains("hub.toml:") && out.contains("child-rules.md:"),
+        "{out}"
+    );
+
+    // 2. [child.claude].model があれば --effort 単体でも Orca の制約を満たし、max_effort キャップも効く
+    std::fs::write(
+        cfg.join("hub.toml"),
+        "[child]\ndefault_effort = \"high\"\nmax_effort = \"medium\"\n[child.claude]\nmodel = \"claude-sonnet-4-6\"\n",
+    )
+    .unwrap();
+    std::fs::write(cfg.join("child-rules.md"), "- Orca のローカルルール\n").unwrap();
+
+    // 未確認の child-rules.md があると worktree create 前に終了コード 1 で止まる
+    let (code, out, err) = child(
+        &f,
+        &[
+            "new",
+            "--label",
+            "dotfiles: test",
+            "--brief",
+            brief_s,
+            "--repo",
+            "id:repo-1",
+            "--effort",
+            "max",
+        ],
+    );
+    assert_eq!(code, pjp_core::exit::FAILURE, "{out}\n{err}");
+    assert!(err.contains("Orca のローカルルール"), "{err}");
+    assert!(
+        !f.lines().iter().any(|l| l.contains("worktree create")),
+        "{:?}",
+        f.lines()
+    );
+
+    // 再実行は通り、model 補完と max_effort (medium) キャップが効く
+    let (code, out, err) = child(
+        &f,
+        &[
+            "new",
+            "--label",
+            "dotfiles: test",
+            "--brief",
+            brief_s,
+            "--repo",
+            "id:repo-1",
+            "--effort",
+            "max",
+        ],
+    );
+    assert_eq!(code, OK, "{out}\n{err}");
+    assert!(err.contains("丸めて起動"), "{err}");
+    let create = f
+        .lines()
+        .into_iter()
+        .find(|l| l.contains("worktree create"))
+        .unwrap();
+    assert!(create.contains("--model claude-sonnet-4-6"), "{create}");
+    assert!(create.contains("--effort medium"), "{create}");
+
+    // 3. --no-effort-cap でキャップを外せる
+    let (code, out, err) = child(
+        &f,
+        &[
+            "new",
+            "--label",
+            "dotfiles: test2",
+            "--brief",
+            brief_s,
+            "--repo",
+            "id:repo-1",
+            "--effort",
+            "max",
+            "--no-effort-cap",
+        ],
+    );
+    assert_eq!(code, OK, "{out}\n{err}");
+    assert!(!err.contains("丸めて起動"), "{err}");
+    let create2 = f
+        .lines()
+        .into_iter()
+        .rfind(|l| l.contains("worktree create"))
+        .unwrap();
+    assert!(create2.contains("--effort max"), "{create2}");
+
+    // 4. model 未設定かつ --effort 未指定で hub.toml に default_effort だけある場合は note を出してエラーにしない
+    std::fs::write(
+        cfg.join("hub.toml"),
+        "[child]\ndefault_effort = \"medium\"\n",
+    )
+    .unwrap();
+    let (code, out, err) = child(
+        &f,
+        &[
+            "new",
+            "--label",
+            "dotfiles: test3",
+            "--brief",
+            brief_s,
+            "--repo",
+            "id:repo-1",
+        ],
+    );
+    assert_eq!(code, OK, "{out}\n{err}");
+    assert!(
+        err.contains("Orca では --model と組むため適用しません"),
+        "{err}"
+    );
+    let create3 = f
+        .lines()
+        .into_iter()
+        .rfind(|l| l.contains("worktree create"))
+        .unwrap();
+    assert!(!create3.contains("--effort"), "{create3}");
+}
+
+#[test]
 fn mark_name_asking_answered() {
     let f = orca_fake();
     assert_eq!(mark(&f, &["name", "TKT-1 設計"]).0, OK);

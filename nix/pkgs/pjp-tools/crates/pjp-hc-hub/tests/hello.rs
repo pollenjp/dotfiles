@@ -541,3 +541,48 @@ fn hub_with_differences_is_flagged() {
     let o = stdout(&hello(&sb, &wt));
     assert!(line(&o, "!!  雛形:").contains("pjp hub check"), "{o}");
 }
+
+#[test]
+fn local_rules_line_reports_hub_toml_and_child_rules_md() {
+    let sb = Sandbox::new("hello-local-rules");
+    let (_, wt) = hub_and_worktree(&sb);
+    let cfg = sb.home.join(".config").join("pjp");
+
+    // 1. 両方未設定
+    let o = stdout(&hello(&sb, &wt));
+    assert_eq!(
+        line(&o, "ok  ローカルルール:"),
+        "ok  ローカルルール: 未設定 (pjp child rules --init で雛形作成)"
+    );
+
+    // 2. hub.toml [child] と child-rules.md (コメントのみ)
+    sb.write(
+        &cfg.join("hub.toml"),
+        "[child]\ndefault_cli = \"codex\"\nmax_effort = \"high\"\n",
+    );
+    sb.write(&cfg.join("child-rules.md"), "<!-- コメントのみ -->\n");
+    let o = stdout(&hello(&sb, &wt));
+    let l = line(&o, "ok  ローカルルール:");
+    assert!(
+        l.contains("hub.toml [child] あり (default_cli=codex・max_effort=high)")
+            && l.contains("child-rules.md あり (1 行・コメントのみまたは空)"),
+        "{l}"
+    );
+
+    // 3. child-rules.md に有効な本文を追加
+    sb.write(&cfg.join("child-rules.md"), "# ルール\n- 調査は codex\n");
+    let o = stdout(&hello(&sb, &wt));
+    let l = line(&o, "ok  ローカルルール:");
+    assert!(
+        l.contains("child-rules.md あり (2 行。pjp child rules で確認)"),
+        "{l}"
+    );
+
+    // 4. hub.toml が壊れているときは !! (Warn)
+    sb.write(&cfg.join("hub.toml"), "[child\n");
+    let o = stdout(&hello(&sb, &wt));
+    assert!(
+        line(&o, "!!  ローカルルール:").contains("hub.toml の読込エラー"),
+        "{o}"
+    );
+}

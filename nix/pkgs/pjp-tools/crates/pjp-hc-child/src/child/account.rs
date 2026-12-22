@@ -83,7 +83,7 @@ pub(super) struct Ready {
 /// アカウントの名前の形 (`[a-z0-9][a-z0-9_-]*`。dotfiles の claude.nix・bootstrap-claude-accounts.sh・Windows の launcher と
 /// 同じ)。`default` は `--account default` (既定) と重なるので名前にしない。`account` も、`claude-account` が管理のコマンド
 /// で launcher と重なるので名前にしない (dotfiles の claude-account も断る)。
-fn name_ok(name: &str) -> bool {
+pub(super) fn name_ok(name: &str) -> bool {
     let mut chars = name.chars();
     let lead_ok = chars
         .next()
@@ -168,10 +168,29 @@ fn from_config_dir(dir: Option<&str>, homes: &[String]) -> Result<Choice> {
     }
 }
 
-/// `pjp child new`: `--account` → ハブの `CLAUDE_CONFIG_DIR` (家は Windows の USERPROFILE と HOME のどちらでもよい)。
-pub(super) fn choose(r: &dyn Runner, flag: Option<&str>) -> Result<Choice> {
+/// `pjp child new`: `--account` → `hub.toml` の `[child].default_account` → ハブの `CLAUDE_CONFIG_DIR`。
+pub(super) fn choose(
+    r: &dyn Runner,
+    flag: Option<&str>,
+    hub_default: &super::rules::AccountDefault,
+) -> Result<Choice> {
     if let Some(v) = flag {
         return from_flag(v);
+    }
+    match hub_default {
+        super::rules::AccountDefault::Default => {
+            return Ok(Choice {
+                account: Account::Default,
+                why: "hub.toml の [child].default_account = \"default\" から".to_owned(),
+            });
+        }
+        super::rules::AccountDefault::Named(name) => {
+            return Ok(Choice {
+                account: Account::Named(name.clone()),
+                why: "hub.toml の [child].default_account から".to_owned(),
+            });
+        }
+        super::rules::AccountDefault::Inherit => {}
     }
     let homes: Vec<String> = ["USERPROFILE", "HOME"]
         .iter()
