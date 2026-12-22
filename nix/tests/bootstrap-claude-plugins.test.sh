@@ -16,7 +16,8 @@
 #   - 入れられない plugin があっても止めずに残りを入れ、plugin list まで流れて exit 0 する。入れられなかった plugin の名前と、
 #     一覧を新しくする claude plugin marketplace update claude-plugins-official と入れ直す --steps を警告し、setup の最後の
 #     まとめ (DOTFILES_SETUP_WARNINGS) にも同じ行を残す。入れられなかった plugin が 2 つなら警告も 2 つ
-#   - claude が見つからなければ (PATH にも mise にも無い) 何も打たずに警告して exit 0
+#   - claude が見つからなければ (PATH にも home-manager の profile にも無い) 何も打たずに警告して exit 0
+#   - PATH に claude が無くても、home-manager の profile (~/.nix-profile/bin/claude) にあれば、それで入れる
 #   - marketplace を登録できなければ plugin を入れずに警告して exit 0
 #   - 素の claude の wrapper (~/.local/share/claude-account/bin/claude。dotfiles.claude.tokens.default のホスト) が PATH の先にあっても、
 #     それを飛ばして本物の claude で入れる (plugin の出し入れに token は要らず、token の無い wrapper は止まる)。別の綴りの dir から辿った
@@ -78,7 +79,7 @@ EOF
 } >"${fakebin}/claude"
 chmod +x "${fakebin}/claude"
 
-# 何も置かない PATH (claude も mise も無い)
+# 何も置かない PATH (claude も無い)
 emptybin="${work}/empty-bin"
 mkdir -p "${emptybin}"
 
@@ -151,6 +152,16 @@ if [[ $(cat "${h}/rc") == 0 && ! -e ${h}/claude.log ]] \
   ok "claude が見つからなければ何も打たずに警告して exit 0"
 else
   ng "claude が無いとき" "$(detail "${h}")"
+fi
+
+# 4b. PATH に claude が無くても、home-manager の profile (~/.nix-profile/bin/claude) の claude で入れる
+mkdir -p "${work}/profile-claude/.nix-profile/bin"
+ln -s "${fakebin}/claude" "${work}/profile-claude/.nix-profile/bin/claude"
+h=$(run profile-claude "${emptybin}")
+if [[ $(cat "${h}/rc") == 0 && $(cat "${h}/claude.log" 2>/dev/null) == "${want_log}" ]] && [[ ! -s ${h}/warnings ]]; then
+  ok "PATH に無くても home-manager の profile の claude で入れる"
+else
+  ng "profile の claude で入れる" "$(detail "${h}")"
 fi
 
 # 5. marketplace を登録できない: plugin を入れずに警告して exit 0

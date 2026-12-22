@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 #
 # nix/scripts/windows-pin-updates.sh の振る舞いを、使い捨ての HOME と、偽の check-winget-version.sh・
-# check-herdr-app-version.sh・check-codex-version.sh・gh で確かめる。
+# check-herdr-app-version.sh・check-codex-version.sh・check-claude-code-version.sh・gh で確かめる。
 #
 #   bash nix/tests/windows-pin-updates.test.sh [<script のパス>]
 #
@@ -22,9 +22,9 @@
 #   - --candidates --json は、--dates で読んだ新しい版を candidates に古い順に入れ (age は age_days に。url の無い版は
 #     winget-pkgs の manifest のディレクトリ)、猶予ごとの上げ先を targets (日数の文字列から版か null) に入れる。見送った版も
 #     理由つきで入れて上げ先にはせず、出た日の分からない版は published・age_days を null にして上げ先にしない。--grace の
-#     日数は数に読み直して key にする (07 は 7)。winget で入れないもの (codex・herdr-app・herdr-core) は winget_id が null
-#   - codex は check-codex-version.sh の口 (--list は --json --offline、--candidates は --json --dates) から読み、files は
-#     nix/pkgs/codex/releases.json、skip_file は nix/pkgs/codex/skipped-versions.txt
+#     日数は数に読み直して key にする (07 は 7)。winget で入れないもの (claude-code・codex・herdr-app・herdr-core) は winget_id が null
+#   - claude-code・codex は check-<名前>-version.sh の口 (--list は --json --offline、--candidates は --json --dates) から読み、files は
+#     nix/pkgs/<名前>/releases.json、skip_file は nix/pkgs/<名前>/skipped-versions.txt
 #   - --candidates --json で確かめられない名前 (口が落ちる・出た日を確かめられない・gh が無い) は、error にわけを書いて
 #     candidates を []・targets を全部 null にし、ほかの名前は出したうえで exit 2。gh が無ければ新しい版の口は呼ばない
 #   - 引数が無い・知らない名前・--candidates か --list の無い名前・読めない --grace・知らない引数・--json の無い --list・
@@ -35,9 +35,8 @@
 #
 # ## 本物の口と gh を見せない
 #
-# script は隣の check-winget-version.sh・check-herdr-app-version.sh・check-codex-version.sh を呼ぶので、script を使い捨ての
-# ディレクトリへ写し、
-# その隣に偽物を置く。gh も偽物だけを並べた PATH で流す (本物の GitHub API を呼ばない)。偽物の shebang は $BASH から作る
+# script は隣の check-winget-version.sh・check-herdr-app-version.sh・check-codex-version.sh・check-claude-code-version.sh を呼ぶので、
+# script を使い捨てのディレクトリへ写し、その隣に偽物を置く。gh も偽物だけを並べた PATH で流す (本物の GitHub API を呼ばない)。偽物の shebang は $BASH から作る
 # (サンドボックスに /usr/bin/env が無い)。
 
 set -u -o pipefail
@@ -77,21 +76,21 @@ done
 
 # 新しい版の JSON (check-winget-version.sh --json と同じ形)。$1: name、$2: title、$3: 固定した版、残り: 新しい版
 # 「版|見送った理由|出た日|日数[|nourl]」(空の欄は null。5 つ目に nourl と書くと url を null にする)。packageId は名前ごとの
-# 本物の ID (codex・herdr-app・herdr-core は null)。codex の固定した版と見送りの一覧は、本物と同じ nix/pkgs/codex/ のファイル
+# 本物の ID (claude-code・codex・herdr-app・herdr-core は null)。claude-code・codex の固定した版と見送りの一覧は、本物と同じ
+# nix/pkgs/<名前>/ のファイル
 pin_json() {
   local name=$1 title=$2 pinned=$3 e v reason day age nourl items='[]' id='' file skip
   shift 3
   file="win/${name}/Install-X.ps1"
   skip="win/${name}/skipped-versions.txt"
   case ${name} in
-    codex)
-      file=nix/pkgs/codex/releases.json
-      skip=nix/pkgs/codex/skipped-versions.txt
+    claude-code | codex)
+      file=nix/pkgs/${name}/releases.json
+      skip=nix/pkgs/${name}/skipped-versions.txt
       ;;
     openssh) id=Microsoft.OpenSSH.Preview ;;
     google-japanese-input) id=Google.JapaneseIME ;;
     ntn) id=Notion.ntn ;;
-    claude-code) id=Anthropic.ClaudeCode ;;
     tailscale) id=Tailscale.Tailscale ;;
     ghq) id=x-motemen.ghq ;;
     fzf) id=junegunn.fzf ;;
@@ -134,9 +133,10 @@ new_case() {
   local d="${work}/$1" n
   mkdir -p "${d}/home" "${d}/scripts" "${d}/bin" "${d}/json" "${d}/rc" "${d}/err" "${d}/rc-local" "${d}/err-local"
   cp "${script}" "${d}/scripts/windows-pin-updates.sh"
-  for n in openssh google-japanese-input ntn claude-code tailscale ghq fzf starship mise agy thorium orca glab git gh pwsh vs-buildtools rustup; do
+  for n in openssh google-japanese-input ntn tailscale ghq fzf starship mise agy thorium orca glab git gh pwsh vs-buildtools rustup; do
     pin_json "${n}" "Windows の ${n}" 1.0.0 >"${d}/json/${n}.json"
   done
+  pin_json claude-code 'Claude Code' 2.1.354 >"${d}/json/claude-code.json"
   pin_json codex 'Codex CLI' 0.177.3 >"${d}/json/codex.json"
   pin_json herdr-app "Windows の herdr-app" 0.1.0 >"${d}/json/herdr-app.json"
   pin_json herdr-core herdr-core 0.1.0 >"${d}/json/herdr-core.json"
@@ -215,33 +215,36 @@ fi
 exit "${rc}"
 EOF
   } >"${d}/scripts/check-herdr-app-version.sh"
-  # 偽の check-codex-version.sh。引数を記録し、codex の 1 行を返す。--offline なら固定した版だけの形にする
-  {
-    printf '#!%s\n' "${BASH}"
-    cat <<'EOF'
-printf 'codex %s\n' "$*" >>"${FAKE_DIR}/calls"
+  # 偽の check-claude-code-version.sh・check-codex-version.sh。引数を記録し、その名前の 1 行を返す。--offline なら固定した版だけの形にする
+  for n in claude-code codex; do
+    {
+      printf '#!%s\n' "${BASH}"
+      printf 'name=%s\n' "${n}"
+      cat <<'EOF'
+printf '%s %s\n' "${name}" "$*" >>"${FAKE_DIR}/calls"
 if [[ " $* " != *' --offline '* ]]; then
   . "${FAKE_DIR}/barrier.sh"
-  wait_barrier codex
+  wait_barrier "${name}"
 fi
 if [[ " $* " == *' --offline '* ]]; then
-  [[ ! -f ${FAKE_DIR}/err-local/codex ]] || cat "${FAKE_DIR}/err-local/codex" >&2
+  [[ ! -f ${FAKE_DIR}/err-local/${name} ]] || cat "${FAKE_DIR}/err-local/${name}" >&2
   rc=0
-  [[ ! -f ${FAKE_DIR}/rc-local/codex ]] || rc=$(<"${FAKE_DIR}/rc-local/codex")
+  [[ ! -f ${FAKE_DIR}/rc-local/${name} ]] || rc=$(<"${FAKE_DIR}/rc-local/${name}")
   if [[ ${rc} == 0 ]]; then
-    jq -c '.newer = null | .pinnedListed = null | .datesChecked = false | .datesProblem = null' "${FAKE_DIR}/json/codex.json"
+    jq -c '.newer = null | .pinnedListed = null | .datesChecked = false | .datesProblem = null' "${FAKE_DIR}/json/${name}.json"
   fi
   exit "${rc}"
 fi
-[[ ! -f ${FAKE_DIR}/err/codex ]] || cat "${FAKE_DIR}/err/codex" >&2
+[[ ! -f ${FAKE_DIR}/err/${name} ]] || cat "${FAKE_DIR}/err/${name}" >&2
 rc=0
-[[ ! -f ${FAKE_DIR}/rc/codex ]] || rc=$(<"${FAKE_DIR}/rc/codex")
+[[ ! -f ${FAKE_DIR}/rc/${name} ]] || rc=$(<"${FAKE_DIR}/rc/${name}")
 if [[ ${rc} == 0 ]]; then
-  cat "${FAKE_DIR}/json/codex.json"
+  cat "${FAKE_DIR}/json/${name}.json"
 fi
 exit "${rc}"
 EOF
-  } >"${d}/scripts/check-codex-version.sh"
+    } >"${d}/scripts/check-${n}-version.sh"
+  done
   # 偽の gh。呼ばれたことだけを記録する (script は gh が PATH にあるかだけを見て、gh 自体は偽の口の中で使う)
   {
     printf '#!%s\n' "${BASH}"
@@ -287,16 +290,17 @@ echo "== windows-pin-updates.sh: ${script}"
 # 1. --candidates: --dates で呼び、猶予ごとの上げ先を出す。出た日の分からない版は選ばない。
 #    見送った版は理由つきで並べ、上げ先にしない。新しい版の無い名前は最後に 1 行でまとめる
 d=$(new_case t1)
-pin_json claude-code 'Windows の Claude Code' 2.1.318 '2.1.321||2026-11-04|10' '2.1.322|速すぎた|2026-11-08|6' \
+pin_json claude-code 'Claude Code' 2.1.318 '2.1.321||2026-11-04|10' '2.1.322|速すぎた|2026-11-08|6' \
   '2.1.323||2026-11-09|5' '2.1.325||2026-11-12|2' '2.1.330|||' >"${d}/json/claude-code.json"
 run "${d}" 0 --candidates
-if [[ $(rc "${d}") == 0 ]] && [[ $(ncalls "${d}" winget) == 18 && $(ncalls "${d}" codex) == 1 && $(ncalls "${d}" herdr-app) == 1 ]] \
+if [[ $(rc "${d}") == 0 ]] && [[ $(ncalls "${d}" winget) == 17 && $(ncalls "${d}" claude-code) == 1 && $(ncalls "${d}" codex) == 1 ]] \
+  && [[ $(ncalls "${d}" herdr-app) == 1 ]] \
   && ! called "${d}" -vF -- '--dates' \
-  && seen "${d}" -xF '■ Windows の Claude Code (claude-code)' \
+  && seen "${d}" -xF '■ Claude Code (claude-code)' \
   && seen "${d}" -F '2.1.322 (見送った: 速すぎた)' && seen "${d}" -F '2.1.330 (出た日が分からない)' \
   && seen "${d}" -F '2.1.321 (2026-11-04 に出た、10 日前)  https://example.invalid/2.1.321' \
   && seen "${d}" -xF '  猶予 1 日 : 2.1.325' && seen "${d}" -xF '  猶予 3 日 : 2.1.323' && seen "${d}" -xF '  猶予 7 日 : 2.1.321' \
-  && seen "${d}" -F '上げ方     : win/README.md の「Windows の Claude Code の新しい版が出たとき」' \
+  && seen "${d}" -F '上げ方     : win/README.md の「Claude Code の新しい版が出たとき」。見送るなら nix/pkgs/claude-code/skipped-versions.txt に足す' \
   && seen "${d}" -F '新しい版は無い (見送った版を除く): Windows の openssh (1.0.0)'; then
   ok "--candidates は --dates で呼び、猶予ごとの上げ先を出す (出た日の分からない版・見送った版は選ばない)"
 else
@@ -360,9 +364,12 @@ if [[ $(rc "${d}") == 0 ]] && jq -e '.version == 1 and ([.items[].name] == ["ope
     and (.items[] | select(.name == "herdr-app") | .winget_id == null and .files == ["win/herdr-app/Install-X.ps1"] and .pinned == "0.1.0")
     and (.items[] | select(.name == "codex") | . == {name: "codex", title: "Codex CLI", files: ["nix/pkgs/codex/releases.json"],
       pinned: "0.177.3", winget_id: null, skip_file: "nix/pkgs/codex/skipped-versions.txt", error: null})
+    and (.items[] | select(.name == "claude-code") | . == {name: "claude-code", title: "Claude Code",
+      files: ["nix/pkgs/claude-code/releases.json"], pinned: "2.1.354", winget_id: null,
+      skip_file: "nix/pkgs/claude-code/skipped-versions.txt", error: null})
     and ([.items[] | has("candidates") or has("targets")] | any | not)' "${d}/out" >/dev/null \
-  && [[ $(ncalls "${d}" winget) == 18 && $(ncalls "${d}" codex) == 1 && $(ncalls "${d}" herdr-app) == 1 ]] \
-  && ! called "${d}" -vF -- '--offline' \
+  && [[ $(ncalls "${d}" winget) == 17 && $(ncalls "${d}" claude-code) == 1 && $(ncalls "${d}" codex) == 1 ]] \
+  && [[ $(ncalls "${d}" herdr-app) == 1 ]] && ! called "${d}" -vF -- '--offline' \
   && ! called "${d}" -F -- '--dates' && ! called "${d}" '^gh ' \
   && [[ $(rc "${d2}") == 0 ]] && jq -e '[.items[].name] == ["ntn", "herdr-core"]' "${d2}/out" >/dev/null; then
   ok "--list --json は gh が無くても --offline の口で固定した版を出し、名前を渡せばその名前だけ"
@@ -389,8 +396,9 @@ fi
 # 7. --candidates --json: 新しい版を candidates に、猶予ごとの上げ先を targets に入れる。見送った版・出た日の分からない版は
 #    上げ先にしない。url の無い版は winget-pkgs の manifest のディレクトリ。--grace の 07 は 7 の key になる
 d=$(new_case t7)
-pin_json claude-code 'Windows の Claude Code' 2.1.318 '2.1.321||2026-11-04|10' '2.1.322|速すぎた|2026-11-08|6' \
-  '2.1.323||2026-11-09|5' '2.1.325||2026-11-12|2' '2.1.330||||nourl' >"${d}/json/claude-code.json"
+pin_json claude-code 'Claude Code' 2.1.318 '2.1.321||2026-11-04|10' '2.1.322|速すぎた|2026-11-08|6' \
+  '2.1.323||2026-11-09|5' '2.1.325||2026-11-12|2' '2.1.330|||' >"${d}/json/claude-code.json"
+pin_json tailscale 'Windows の Tailscale' 1.104.5 '1.104.6||||nourl' >"${d}/json/tailscale.json"
 pin_json herdr-core herdr-core 0.1.18 '0.1.19||2026-11-08|6' >"${d}/json/herdr-core.json"
 pin_json codex 'Codex CLI' 0.177.3 '0.177.4||2026-11-05|9' '0.178.0|速すぎた|2026-11-07|7' '0.179.0||2026-11-10|4' >"${d}/json/codex.json"
 run "${d}" 0 --candidates --json --grace 1,3,07
@@ -400,13 +408,18 @@ if [[ $(rc "${d}") == 0 ]] && jq -e '
         and ([.candidates[].version] == ["0.177.4", "0.178.0", "0.179.0"]) and .candidates[1].skipped == "速すぎた"
         and .targets == {"1": "0.179.0", "3": "0.179.0", "7": "0.177.4"} and .error == null) and
     (.items[] | select(.name == "claude-code")
-      | .winget_id == "Anthropic.ClaudeCode" and .pinned == "2.1.318" and .error == null
+      | .winget_id == null and .files == ["nix/pkgs/claude-code/releases.json"]
+        and .skip_file == "nix/pkgs/claude-code/skipped-versions.txt" and .pinned == "2.1.318" and .error == null
         and ([.candidates[].version] == ["2.1.321", "2.1.322", "2.1.323", "2.1.325", "2.1.330"])
         and .candidates[0] == {version: "2.1.321", published: "2026-11-04", age_days: 10, url: "https://example.invalid/2.1.321", skipped: null}
         and .candidates[1].skipped == "速すぎた"
-        and .candidates[4] == {version: "2.1.330", published: null, age_days: null,
-          url: "https://github.com/microsoft/winget-pkgs/tree/master/manifests/a/Anthropic/ClaudeCode/2.1.330", skipped: null}
+        and .candidates[4] == {version: "2.1.330", published: null, age_days: null, url: "https://example.invalid/2.1.330", skipped: null}
         and .targets == {"1": "2.1.325", "3": "2.1.323", "7": "2.1.321"})
+    and (.items[] | select(.name == "tailscale")
+      | .winget_id == "Tailscale.Tailscale"
+        and .candidates == [{version: "1.104.6", published: null, age_days: null,
+          url: "https://github.com/microsoft/winget-pkgs/tree/master/manifests/t/Tailscale/Tailscale/1.104.6", skipped: null}]
+        and .targets == {"1": null, "3": null, "7": null})
     and (.items[] | select(.name == "herdr-core") | .winget_id == null and .targets == {"1": "0.1.19", "3": "0.1.19", "7": null})
     and (.items[] | select(.name == "ntn") | .candidates == [] and .targets == {"1": null, "3": null, "7": null})' "${d}/out" >/dev/null \
   && [[ $(grep -c -- '--dates' "${d}/calls") == 20 ]]; then
@@ -452,7 +465,7 @@ else
   ng "JSON の口の引数の誤り" "rc=$(rc "${d}")/$(rc "${d2}")/$(rc "${d3}") $(outerr "${d}")"
 fi
 
-# 10. 新しい版を引く口は、名前ごとに並べて起こす (herdr-app と herdr-core は 1 つ)。18 の winget の名前と codex と herdr の口が、どれも
+# 10. 新しい版を引く口は、名前ごとに並べて起こす (herdr-app と herdr-core は 1 つ)。17 の winget の名前と claude-code・codex と herdr の口が、どれも
 #     ほかの口が起きるのを待ち合わせられる (順に起こすと、初めの口が待ちきれずに終わる)。--candidates も --candidates --json も
 d=$(new_case t10)
 FAKE_BARRIER=20 run "${d}" 0 --candidates

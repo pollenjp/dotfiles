@@ -20,7 +20,7 @@
 //! `[sshd.tailnetTcpPorts]`) を置く。
 //!
 //! Windows にしか無い手順 (winget・ask-reason・link-picker・t3-code・claude-desktop・ghq・fzf・starship・mise・codex・agy・thorium・orca・glab・chrome・1password) は WSL の wrapper を持たなかったので、判断は同じ型の Policy で
-//! 決め、ps1 の締めの行の文言と出力の印は試験が ps1 の字と突き合わせる。winget の portable の道具 (claude-code・ntn・ghq・fzf・starship・mise) の ps1 は、
+//! 決め、ps1 の締めの行の文言と出力の印は試験が ps1 の字と突き合わせる。winget の portable の道具 (ntn・ghq・fzf・starship・mise) の ps1 は、
 //! 締めの行と見張りの行を
 //! 共通の枠 (`win/winget/WingetPortable.ps1`) が組むので、試験は枠の字に道具の表の値を入れてから突き合わせる。枠は、昇格した会話 (winget 1.30 以降) では
 //! winget を打たずに止まり、入っていなくても 1 を返す (締めの行は「→ ※ の手順で直す」だけ)。その印 ([`elevated_fix!`]) で直し方を出す
@@ -488,38 +488,66 @@ pub const SPECS: &[Ps1Spec] = &[
         notices: &[],
         alerts: &[],
     },
+    // Claude Code (Anthropic のコーディング エージェントの CLI。Windows にしか無い手順。Linux・macOS は home-manager の nix/pkgs/claude-code)。道具の
+    // switch windowsClaudeCode で on/off (minimum では off)。GitHub の release (anthropics/claude-code) の zip を、Linux と共通の固定した版 (clone の
+    // nix/pkgs/claude-code/releases.json を -ReleasesFile で渡す) で %LOCALAPPDATA%\Programs\claude-code に入れ、版のずれも揃える (Policy::Sync)。
+    // ps1 はユーザーの PATH に置き場所を足し、前に winget で入れた Claude Code (Anthropic.ClaudeCode の portable) があれば外す。UAC は出さない。
+    // 昇格した会話では winget が前の Claude Code を外さないので、ps1 は外さずに 1 を返し、締めの行は「→ ※ の手順で直す」になる (winget の記録の
+    // 無い残り・自動更新が止まっていない (手順 claude-env が settings.json の env に書く)・PATH で別の claude が先に引かれるも)。その行の印で直し方を出す
     Ps1Spec {
         id: "claude-code",
         order: 97,
-        title: "Claude Code を固定した版に揃える",
+        title: "Claude Code を固定した版 (GitHub の release の zip) に揃え、ユーザーの PATH に置く",
         gate: Gate::Tool("windowsClaudeCode"),
         script: "win/claude-code/Install-ClaudeCode.ps1",
         command: "Install-ClaudeCode",
         subject: "Windows の Claude Code",
-        package: "Claude Code (winget の Anthropic.ClaudeCode)",
-        header: Header::Contains("Claude Code (winget の Anthropic.ClaudeCode"),
+        package: "Claude Code (GitHub の release の zip)",
+        header: Header::Contains("Claude Code (GitHub の release の zip、"),
         check_secs: 120,
-        // claude.exe は約 340 MB で、winget download と install で 2 回落とす (もとの WSL の script の apply_timeout と同じ)
+        // zip は約 160 MB (展開して約 330 MB の claude.exe 1 つ)。前に winget で入れたものを外すときは winget も打つ
         install_secs: 1800,
         policy: Policy::Sync,
+        // 置き場所は %LOCALAPPDATA% の下で、前の winget のもの (user スコープの portable) は昇格せずに外す
         uac: false,
         ok_text: "Windows の Claude Code は、dotfiles で固定した版に揃っています。",
-        installed: &["Windows の Claude Code を入れました (固定した版と pin が揃っています)。"],
-        synced: &["Windows の Claude Code を揃えました (固定した版と pin が揃っています)。"],
+        installed: &[
+            "Windows に Claude Code を入れました (固定した版を %LOCALAPPDATA%\\Programs\\claude-code に置き、その置き場所をユーザーの PATH に足しました)。新しい PowerShell から claude と打てます (herdr-app の中の端末なら herdr-app を上げ直してから)。",
+        ],
+        synced: &[
+            "Windows の Claude Code を揃えました (固定した版と、ユーザーの PATH の置き場所が揃っています。前に winget で入れた Claude Code があれば外しました)。",
+        ],
         manual_fix: &[
-            "PATH のずれは揃える手順では直らない。上の ※ の行の手順で直す (win/README.md の「Claude Code」)",
+            "PATH のずれ・前に winget で入れたものの残り・自動更新は、揃える手順では直らない。上の ※ の行の手順で直す (win/README.md の「Claude Code」)",
         ],
         sync_fix: &[
-            "揃えるには PowerShell で Install-ClaudeCode を打つか、dotfiles apply --steps claude-code を流し直す (入れ替えるときは、Windows で開いている Claude Code の会話を先に閉じる)",
+            "揃えるには、昇格していない PowerShell で Install-ClaudeCode を打つか、dotfiles apply --steps claude-code を流し直す (入れ替えるときは、Windows で開いている Claude Code の会話を先に閉じる)",
         ],
-        releases_file: None,
+        releases_file: Some("nix/pkgs/claude-code/releases.json"),
         ssh_relay: false,
         sshd_keys: false,
         one_password: false,
         link_picker: false,
         pjpd: false,
         missing_blocked: None,
-        output_fixes: &[elevated_fix!("Claude Code", "claude-code")],
+        output_fixes: &[
+            (
+                "昇格した PowerShell では winget が前の Claude Code (Anthropic.ClaudeCode) を外せない",
+                "winget 1.30 は、昇格した会話 (UAC で昇格した PowerShell・管理者として実行した端末) から user スコープの portable を外すのを断る。昇格していない PowerShell (デスクトップの普通の端末) で dotfiles apply --steps claude-code を流し直す (win/README.md の「Claude Code」)",
+            ),
+            (
+                "前に winget で入れた Claude Code の残りがある",
+                "winget の記録の無い残り (WinGet\\Packages の Anthropic.ClaudeCode の置き場所か WinGet\\Links\\claude.exe) なので、Install-ClaudeCode は消さない。中身を見て、要らなければ消す (win/README.md の「Claude Code」)",
+            ),
+            (
+                "Claude Code の自動更新が止まっていない",
+                "dotfiles apply --steps claude-env を流す (settings.json の env に DISABLE_AUTOUPDATER=1 などを書く。止めないと Claude Code が自分を native の install と読んで上がり、%USERPROFILE%\\.local\\bin に固定した版より新しい版を入れる。win/README.md の「Claude Code」)",
+            ),
+            (
+                "PATH で dotfiles の claude より先に別の claude が引かれる",
+                "上の ※ の行の dir の claude を外す (native の installer・claude install・claude update が入れた %USERPROFILE%\\.local\\bin\\claude.exe と %USERPROFILE%\\.local\\share\\claude、npm の @anthropic-ai/claude-code) か、その dir をユーザーの PATH から外す (win/README.md の「Claude Code」)",
+            ),
+        ],
         install_notice: None,
         sync_notice: None,
         check_hang: None,
@@ -2110,7 +2138,7 @@ impl Step for Ps1Step {
                 version: true,
                 ..WingetNeeds::default()
             },
-            "claude-code" | "ntn" | "ghq" | "fzf" | "starship" | "mise" | "agy" => WingetNeeds {
+            "ntn" | "ghq" | "fzf" | "starship" | "mise" | "agy" => WingetNeeds {
                 version: true,
                 pins: true,
                 direct_winget: true,
@@ -2741,13 +2769,23 @@ mod tests {
             1,
             vec![
                 header_line(s),
-                "⚠️ 固定した版と揃っていない → Install-ClaudeCode で揃える ⚠️".into(),
+                "⚠️ Claude Code が固定した版・置き場所と揃っていない → Install-ClaudeCode で揃える ⚠️".into(),
             ],
         );
+        // claude-code は clone の releases.json を -ReleasesFile で渡すので、その後ろを落として比べる
+        let flags = |calls: &[String]| -> Vec<String> {
+            ends(calls)
+                .iter()
+                .map(|e| match e.split_once("-ReleasesFile ") {
+                    Some((head, _)) => head.trim().to_string(),
+                    None => e.clone(),
+                })
+                .collect()
+        };
         let sys1 = sys(drift.clone(), (0, vec![]));
         let (o, _, calls) = run("claude-code", &sys1, APPLY);
         assert_eq!(o, vec![Outcome::new(Kind::Ok, "揃えた")]);
-        assert_eq!(ends(&calls), vec!["-Check", ""]);
+        assert_eq!(flags(&calls), vec!["-Check", ""]);
         let sys1c = sys(drift, (0, vec![]));
         let (o, _, _) = run("claude-code", &sys1c, Mode::Check);
         assert_eq!(o[0].kind, Kind::Fix);
@@ -2760,17 +2798,23 @@ mod tests {
             1,
             vec![
                 header_line(s),
-                "⚠️ PATH の claude が winget のものではない → ※ の手順で直す ⚠️".into(),
+                "⚠️ PATH で dotfiles の claude より先に別の claude が引かれる → ※ の手順で直す ⚠️"
+                    .into(),
             ],
         );
         let sys2 = sys(path_only, (0, vec![]));
         let (o, _, calls) = run("claude-code", &sys2, APPLY);
         assert_eq!(o[0].kind, Kind::Manual);
-        assert!(
-            o[0].text
-                .contains("PATH で引かれるものが winget のものではない")
+        assert_eq!(
+            o[0].text,
+            "PATH で dotfiles の claude より先に別の claude が引かれる (Install-ClaudeCode -Check の ※ の行。runner は直さない)"
         );
-        assert_eq!(ends(&calls), vec!["-Check"]);
+        assert!(
+            o[0].notes[0].contains("%USERPROFILE%\\.local\\bin\\claude.exe"),
+            "{:?}",
+            o[0].notes
+        );
+        assert_eq!(flags(&calls), vec!["-Check"]);
     }
 
     #[test]
@@ -2984,7 +3028,6 @@ mod tests {
     #[test]
     fn portable_tools_report_an_elevated_session_without_installing() {
         for (id, name, command) in [
-            ("claude-code", "Claude Code", "Install-ClaudeCode"),
             ("ntn", "ntn", "Install-Ntn"),
             ("ghq", "ghq", "Install-Ghq"),
             ("fzf", "fzf", "Install-Fzf"),
@@ -3151,6 +3194,104 @@ mod tests {
             for mode in [Mode::Check, APPLY] {
                 let sys4 = sys((1, vec![header_line(s), line.into()]), (0, vec![]));
                 let (o, _, calls) = run("codex", &sys4, mode);
+                assert_eq!(o.len(), 1);
+                assert_eq!(o[0].kind, Kind::Manual);
+                assert_eq!(o[0].text, text);
+                assert_eq!(calls.len(), 1);
+                assert_eq!(o[0].notes.len(), 1);
+                assert!(o[0].notes[0].contains(fix), "{:?}", o[0].notes);
+            }
+        }
+    }
+
+    /// claude-code: 道具の switch (windowsClaudeCode) で on/off の Windows にしか無い手順。-Check にも入れる・揃える流れにも clone の
+    /// nix/pkgs/claude-code/releases.json を -ReleasesFile で渡す。3 は -IfMissing で入れ、「→ Install-ClaudeCode で揃える」(版のずれ・ユーザーの
+    /// PATH・前に winget で入れたもの) なら引数なしで揃える。UAC は出さない。「→ ※ の手順で直す」だけ (PATH で別の claude が先・昇格した会話・
+    /// winget の記録の無い残り・自動更新が止まっていない) なら打たずに知らせ、印ごとの直し方を出す
+    #[test]
+    fn claude_code_installs_the_release_zip_and_reports_what_it_cannot_fix() {
+        let s = spec("claude-code");
+        assert_eq!(s.gate, Gate::Tool("windowsClaudeCode"));
+        assert_eq!(s.order, 97);
+        assert_eq!(s.policy, Policy::Sync);
+        assert!(!s.uac);
+        assert_eq!(s.releases_file, Some("nix/pkgs/claude-code/releases.json"));
+        // -Check は winget を打たない (前の winget のものを外すときだけ打つ。codex と同じ)
+        assert_eq!(Ps1Step(s).winget_needs(), WingetNeeds::default());
+        let releases_of = |c: &str| {
+            c.split_once(" -ReleasesFile '")
+                .map(|(_, rest)| rest.split('\'').next().unwrap_or("").to_string())
+                .unwrap_or_default()
+        };
+        // 3: -IfMissing で入れ (UAC は知らせない)、新しい PowerShell から claude と打てると添える
+        let sys1 = sys(
+            (
+                3,
+                vec![
+                    header_line(s),
+                    "⚠️ Claude Code が入っていない → Install-ClaudeCode で入れる ⚠️".into(),
+                ],
+            ),
+            (0, vec![]),
+        );
+        let (o, out, calls) = run("claude-code", &sys1, APPLY);
+        assert_eq!(o, vec![Outcome::new(Kind::Ok, "入れた")]);
+        assert_eq!(calls.len(), 2);
+        assert!(calls[0].contains("' -Check -ReleasesFile '"), "{calls:?}");
+        assert!(
+            calls[1].contains("' -IfMissing -ReleasesFile '"),
+            "{calls:?}"
+        );
+        for c in &calls {
+            let file = releases_of(c);
+            assert!(
+                file.ends_with("releases.json")
+                    && file.contains("claude-code")
+                    && file.contains("pkgs"),
+                "{c}"
+            );
+        }
+        assert!(!out.contains("UAC"), "{out}");
+        assert!(
+            out.contains("新しい PowerShell から claude と打てます"),
+            "{out}"
+        );
+        // 1 (版のずれ・ユーザーの PATH・前に winget で入れたもの): 引数なしで揃える
+        let sync_line =
+            "⚠️ Claude Code が固定した版・置き場所と揃っていない → Install-ClaudeCode で揃える ⚠️";
+        let sys2 = sys((1, vec![header_line(s), sync_line.into()]), (0, vec![]));
+        let (o, out, calls) = run("claude-code", &sys2, APPLY);
+        assert_eq!(o, vec![Outcome::new(Kind::Ok, "揃えた")]);
+        assert_eq!(calls.len(), 2);
+        assert!(calls[1].contains(".ps1' -ReleasesFile '"), "{calls:?}");
+        assert!(out.contains("Windows の Claude Code を揃えました"), "{out}");
+        // 人が直すもの: 打たずに知らせ、印ごとの直し方を出す (check も apply も)
+        let cases = [
+            (
+                "⚠️ 昇格した PowerShell では winget が前の Claude Code (Anthropic.ClaudeCode) を外せない → ※ の手順で直す ⚠️",
+                "昇格した PowerShell では winget が前の Claude Code (Anthropic.ClaudeCode) を外せない (Install-ClaudeCode -Check の ※ の行。runner は直さない)",
+                "昇格していない PowerShell (デスクトップの普通の端末) で dotfiles apply --steps claude-code を流し直す",
+            ),
+            (
+                "⚠️ 前に winget で入れた Claude Code の残りがある → ※ の手順で直す ⚠️",
+                "前に winget で入れた Claude Code の残りがある (Install-ClaudeCode -Check の ※ の行。runner は直さない)",
+                "Install-ClaudeCode は消さない",
+            ),
+            (
+                "⚠️ Claude Code の自動更新が止まっていない → ※ の手順で直す ⚠️",
+                "Claude Code の自動更新が止まっていない (Install-ClaudeCode -Check の ※ の行。runner は直さない)",
+                "dotfiles apply --steps claude-env を流す",
+            ),
+            (
+                "⚠️ PATH で dotfiles の claude より先に別の claude が引かれる → ※ の手順で直す ⚠️",
+                "PATH で dotfiles の claude より先に別の claude が引かれる (Install-ClaudeCode -Check の ※ の行。runner は直さない)",
+                "npm の @anthropic-ai/claude-code",
+            ),
+        ];
+        for (line, text, fix) in cases {
+            for mode in [Mode::Check, APPLY] {
+                let sys3 = sys((1, vec![header_line(s), line.into()]), (0, vec![]));
+                let (o, _, calls) = run("claude-code", &sys3, mode);
                 assert_eq!(o.len(), 1);
                 assert_eq!(o[0].kind, Kind::Manual);
                 assert_eq!(o[0].text, text);
@@ -3423,10 +3564,7 @@ mod tests {
             .filter(|s| script_text(&repo, s.script).1)
             .map(|s| s.id)
             .collect();
-        assert_eq!(
-            framed,
-            vec!["claude-code", "ntn", "ghq", "fzf", "starship", "mise"]
-        );
+        assert_eq!(framed, vec!["ntn", "ghq", "fzf", "starship", "mise"]);
         for s in SPECS {
             let (text, framed) = script_text(&repo, s.script);
             if framed {
@@ -5566,7 +5704,7 @@ mod tests {
             1,
             vec![
                 header_line(s),
-                "⚠️ 固定した版と揃っていない → Install-ClaudeCode で揃える ⚠️".into(),
+                "⚠️ Claude Code が固定した版・置き場所と揃っていない → Install-ClaudeCode で揃える ⚠️".into(),
             ],
         );
         let sys1 = sys(drift, (0, vec![]));

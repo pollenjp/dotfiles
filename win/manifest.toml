@@ -46,7 +46,15 @@ hint = "PowerShell で Install-Ntn -Check を打つと、固定した版との�
 [[files]]
 src = "claude-code/Install-ClaudeCode.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-ClaudeCode.ps1"
-hint = "PowerShell で Install-ClaudeCode -Check を打つと、固定した版との差が分かる (dotfiles apply の手順 claude-code が入れて揃えるのは、ホストの値の [tools] windowsClaudeCode が on のホスト (既定はグループで決まり、all で on)。Windows の Claude Code が動いていれば揃えずに知らせる)"
+hint = "PowerShell で Install-ClaudeCode -Check を打つと、固定した版との差と、ユーザーの PATH・前に winget で入れた Claude Code の有る無し・自動更新が止まっているかが分かる (dotfiles apply の手順 claude-code が GitHub の release の zip から入れて揃えるのは、ホストの値の [tools] windowsClaudeCode が on のホスト (既定はグループで決まり、all で on)。UAC は出さない。前の winget のものを外すので、昇格していない PowerShell で打つ。Windows の Claude Code が動いていれば揃えずに知らせる)"
+
+# Claude Code の固定した版と target ごとの sha256。Install-ClaudeCode.ps1 が隣のこのファイルを読む。Linux と macOS の home-manager
+# (nix/pkgs/claude-code) も同じファイルを読むので、nix/ に置いて base = "nix" で配る
+[[files]]
+base = "nix"
+src = "pkgs/claude-code/releases.json"
+dst = "%USERPROFILE%/.config/powershell/claude-code-releases.json"
+hint = "手で打つ Install-ClaudeCode が読む固定した版 (ホストの値の [tools] windowsClaudeCode が on なら、dotfiles apply の手順 claude-code が clone の nix/pkgs/claude-code/releases.json を渡して、その版に揃える)"
 
 [[files]]
 src = "herdr-app/Install-HerdrApp.ps1"

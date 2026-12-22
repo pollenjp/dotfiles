@@ -5,7 +5,7 @@
 //! agy はモデル名が effort を含むので、effort の既定だけ「付けない」のまま。
 //! 選択肢の一覧は repo skill `pjp-agent-models-check` (`.claude/skills/`) で月 1 回、各 CLI の一覧と突き合わせる。
 //!
-//! - `claude`: 既定 `$ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control] [+ args]` (初期カーソル: アカウント)
+//! - `claude`: 既定 `$ claude --effort high --model claude-opus-5-6 --dangerously-skip-permissions [--remote-control] [+ args]` (初期カーソル: アカウント)
 //! - `agy`:    既定 `$ agy-git [--effort] --model gemini-4-neon-high --dangerously-skip-permissions [--remote-control] [+ args]` (初期カーソル: effort)
 //! - `codex`:  既定 `$ codex-git -c 'model_reasoning_effort="high"' -m gpt-6.3-astra --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] [+ args]` (初期カーソル: effort)
 
@@ -55,18 +55,20 @@ impl Agent {
 
 /// claude の effort 選択肢 (`claude --help` の並び)
 pub const CLAUDE_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
-/// claude のモデル選択肢
-pub const CLAUDE_MODELS: [&str; 5] = [
+/// claude のモデル選択肢 (今の系列の Opus・Sonnet・Haiku と、ひとつ前の Opus・Sonnet・いちばん新しい Fable。Claude Code 2.1.354 が
+/// claude-opus-5-6・claude-sonnet-5-6 を足した。5.5 は 5.6 が使えない組織 (Enterprise の管理者が 5.6 を有効にしていないなど) のために残す)
+pub const CLAUDE_MODELS: [&str; 6] = [
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
     "claude-fable-5-2",
-    "claude-fable-5-1",
 ];
 /// claude の既定の effort (`CLAUDE_EFFORTS` の値)
 pub const CLAUDE_DEFAULT_EFFORT: &str = "high";
 /// claude の既定のモデル (`CLAUDE_MODELS` の値)
-pub const CLAUDE_DEFAULT_MODEL: &str = "claude-opus-5-5";
+pub const CLAUDE_DEFAULT_MODEL: &str = "claude-opus-5-6";
 /// claude の既定で渡す引数 (effort・model を明示し、権限確認を飛ばす。Remote Control は付けない)。
 /// herdr-app の prefix の mod (win/herdr-app/mods/pjp-prefix/main.js の CLAUDE) と runner の試験
 /// claude_argv_matches_selector_default が突き合わせる (試験は字面の "…" を拾うので、値は文字列で並べる)。
@@ -75,7 +77,7 @@ pub const CLAUDE_DEFAULT_ARGS: [&str; 5] = [
     "--effort",
     "high",
     "--model",
-    "claude-opus-5-5",
+    "claude-opus-5-6",
     "--dangerously-skip-permissions",
 ];
 
@@ -308,7 +310,7 @@ pub fn claude_spec(found: &Found, note: &str) -> AgentSpec {
         "名前を入れる (別名の opus・fable なども)",
         InputSpec {
             prompt: "  モデルの名前: ",
-            hint: "  claude --model に渡す名前 (claude-opus-5-5・別名の opus など)",
+            hint: "  claude --model に渡す名前 (claude-opus-5-6・別名の opus など)",
             what: "モデルの名前",
             placeholder: "<モデル名>",
             format: InputFormat::ModelFlag("--model"),

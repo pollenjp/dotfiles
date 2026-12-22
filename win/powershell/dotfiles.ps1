@@ -71,7 +71,7 @@ function e { exit }
 # Claude Code・Antigravity (agy)・Codex CLI。単一バイナリ agent-selector.exe (runner の手順 agent-selector が
 # nix/pkgs/agent-selector から作って %LOCALAPPDATA%\dotfiles\bin に置く) を、短縮形・別名から呼び分ける。
 # 組み立てるコマンド行をいつも見せ、コマンド / アカウント・effort・モデル・権限等を矢印キーで選んで起こす。
-# effort と model の既定は値を明示する (claude は high と claude-opus-5-5、codex は high と gpt-6.3-astra、agy は gemini-4-neon-high
+# effort と model の既定は値を明示する (claude は high と claude-opus-5-6、codex は high と gpt-6.3-astra、agy は gemini-4-neon-high
 # だけ。nix/pkgs/agent-selector/src/choice.rs)。後ろの引数はそのまま透過する。
 # WSL の fish の abbr (nix/home/modules/fish.nix)・bash の alias (nix/home/modules/bash.nix)・下の略語の表 ($DotfilesAbbr) と
 # 名前・中身をそろえる (`as` は /usr/bin/as と衝突するため作らない)。herdr-app の prefix の mod
@@ -653,9 +653,10 @@ function Install-Pjpd { & "$HOME\.config\powershell\Install-Pjpd.ps1" @args }
 # 入れ替えが要るときは、動いている ntn を先に終わらせる (動いていると止まる)。dotfiles apply でも揃える。
 function Install-Ntn { & "$HOME\.config\powershell\Install-Ntn.ps1" @args }
 
-# Windows の Claude Code (winget の Anthropic.ClaudeCode) を、dotfiles で固定した版に揃える。
-# 中身は同じ場所へ配る Install-ClaudeCode.ps1 (win/README.md の「Claude Code」)。-Check なら確かめるだけ。
-# 入れ替えが要るときは、Windows で開いている Claude Code の会話を先に閉じる (動いていると止まる)。dotfiles apply でも揃える。
+# Windows の Claude Code を、GitHub の release (anthropics/claude-code) の zip から、dotfiles で固定した版 (隣の claude-code-releases.json) に
+# 揃える。中身は同じ場所へ配る Install-ClaudeCode.ps1 (win/README.md の「Claude Code」)。-Check なら確かめるだけ。前に winget で入れた
+# Claude Code (Anthropic.ClaudeCode) は外すので、昇格していない PowerShell で打つ。入れ替えが要るときは、Windows で開いている Claude Code の
+# 会話を先に閉じる (動いていると止まる)。dotfiles apply でも揃える。
 function Install-ClaudeCode { & "$HOME\.config\powershell\Install-ClaudeCode.ps1" @args }
 
 # Windows の ghq (winget の x-motemen.ghq) を、dotfiles で固定した版に揃える。下の cdrepo が使う。

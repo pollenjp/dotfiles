@@ -11,8 +11,8 @@
 # passthru の tokenDefaults・blockedDefaults は、claude.nix が宣言をどう渡したかを試験 (tests/claude-tokens.nix) が読むためのもの。
 #
 # 素の claude の wrapper (~/<bareBinRel>/claude) は package に入れず、home/modules/claude.nix が home.file で claude-account への link に
-# する (宣言 dotfiles.claude.tokens.default のホストだけ)。profile の bin に claude を置くと、ほかの package の claude とぶつかり、対話の
-# シェルでは mise の claude より後ろになるため。bareToken はその宣言の有る無しで、check・set-token・audit の default の扱いを決める。
+# する (宣言 dotfiles.claude.tokens.default のホストだけ)。profile の bin に claude を置くと、本物の claude (nix/pkgs/claude-code) の package と
+# ぶつかり、対話のシェルでは mise activate が前に足す dir より後ろになるため。bareToken はその宣言の有る無しで、check・set-token・audit の default の扱いを決める。
 #
 # claude-account add が足すアカウントの launcher は、~/.local/bin/claude-<名前> から profileBin の claude-account への link
 # (package は後から足せないので、PATH にある書き込める dir に置く。link の先を /nix/store にすると GC で切れるので profile の bin)。

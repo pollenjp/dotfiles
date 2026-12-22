@@ -3,7 +3,8 @@
 //! 分からない版は知らせない (依存の更新の skill の候補 (`nix/scripts/windows-pin-updates.sh --candidates`) が、出た日の分からない版を選ばない
 //! のと同じ)。もとは WSL の setup の手順 (今は無い) を写したもの (確かめる名前・新しい版の判定・見送り・知らせる文・keys.json の注意・確かめられ
 //! ないときの文をそろえる)。新しい版の一覧と出た日は、WSL の `check-winget-version.sh --json --dates` (`winget.rs`)・
-//! `check-herdr-app-version.sh --json` (`herdr.rs`)・`check-codex-version.sh --json` (`codex.rs`) と同じ判定で、GitHub は GraphQL の 1 回の
+//! `check-herdr-app-version.sh --json` (`herdr.rs`)・`check-codex-version.sh --json` (`codex.rs`)・`check-claude-code-version.sh --json`
+//! (`claude_code.rs`。codex と中身を共通にした `release_pins.rs`) と同じ判定で、GitHub は GraphQL の 1 回の
 //! 問い合わせにまとめて読む (`github.rs`)。移し方は
 //! dotfiles-private の docs/adr/060_win_runner_core_* の spec §8 の 6、猶予と GraphQL は docs/adr/157_win_pin_updates_grace_*。
 //!
@@ -12,8 +13,9 @@
 //!   starship・mise が入れる ghq・fzf・starship・mise は、WSL と同じく Windows の ghq に dotfiles の clone がある (`%USERPROFILE%\ghq\github.com\pollenjp\dotfiles\.git`。
 //!   bootstrap を流した) ときだけ
 //! - 出た日 (猶予を数える起点) は名前ごとに WSL と同じ所から取る: winget-pkgs に載った日 (猶予の境目の commit の木に版のディレクトリがあるか)・
-//!   GitHub の release が出た日 (openssh・claude-code・git・gh)・herdr-app と herdr-core は版ごとの Windows の成果物の Last-Modified。
-//!   codex は版の一覧も出た日も GitHub の release (openai/codex の tag `rust-v<X.Y.Z>`。新しく作った順の 100 件) から取る
+//!   GitHub の release が出た日 (openssh・git・gh)・herdr-app と herdr-core は版ごとの Windows の成果物の Last-Modified。
+//!   codex と claude-code は版の一覧も出た日も GitHub の release (openai/codex の tag `rust-v<X.Y.Z>`・anthropics/claude-code の tag `v<X.Y.Z>`。
+//!   新しく作った順の 100 件) から取る
 //! - GitHub は Windows の gh で読む (`gh api graphql`。HTTP の crate を足さない)。gh を起こすたびに Windows で数秒かかるので、全部の名前を 1 回の
 //!   問い合わせにまとめる (`github.rs`)。herdr-app・herdr-core は、版ごとの Windows の成果物が releases.herdr.dev にあるかと出た日を HEAD で見る
 //!   (無い版は数えない)。gh では読めない所なので、WSL と同じ引数の curl (PATH で最初に見つかるもの。Windows はふつう System32 の curl.exe。
@@ -36,10 +38,12 @@
 //! - on/off は道具の switch `windowsGh` (gh の導入とログインを使うホスト。任意のアカウントで動く。dotfiles-private の
 //!   docs/adr/111_win_runner_without_gh_*)。gh にログインできない PC (客先の PC など) では流さない (↷)
 
+mod claude_code;
 mod codex;
 mod cua_driver;
 mod github;
 mod herdr;
+mod release_pins;
 mod winget;
 
 #[cfg(test)]
@@ -82,6 +86,8 @@ pub const NAMES: &[&str] = &[
 
 /// Codex CLI の名前 (`NAMES` の 1 つ。版は winget でなく、GitHub の release と nix/pkgs/codex/releases.json から読む)
 const CODEX: &str = "codex";
+/// Claude Code の名前 (`NAMES` の 1 つ。版は winget でなく、GitHub の release と nix/pkgs/claude-code/releases.json から読む)
+const CLAUDE_CODE: &str = "claude-code";
 /// Cua Driver の名前 (`NAMES` の 1 つ。版は winget でなく、trycua/cua の GitHub の release (`cua-driver-rs-v<X.Y.Z>`) と Install-CuaDriver.ps1 から読む)
 const CUA_DRIVER: &str = "cua-driver";
 
@@ -418,6 +424,9 @@ pub fn check_all(
         .any(|n| herdr::COMPONENTS.iter().any(|(c, _, _)| c == n))
         .then(|| herdr::read_local(ctx));
     let codex_local = names.contains(&CODEX).then(|| codex::read_local(ctx));
+    let claude_code_local = names
+        .contains(&CLAUDE_CODE)
+        .then(|| claude_code::read_local(ctx));
     let cua_driver_local = names
         .contains(&CUA_DRIVER)
         .then(|| cua_driver::read_local(ctx));
@@ -449,6 +458,14 @@ pub fn check_all(
             name: CODEX,
             repo: codex::REPO,
             first: codex::FIRST,
+            assets: false,
+        });
+    }
+    if let Some(Ok(_)) = &claude_code_local {
+        ask.releases.push(github::ReleaseAsk {
+            name: CLAUDE_CODE,
+            repo: claude_code::REPO,
+            first: claude_code::FIRST,
             assets: false,
         });
     }
@@ -498,6 +515,14 @@ pub fn check_all(
                     Ok(codex::found(
                         &local,
                         &reply.releases(CODEX, codex::REPO)?,
+                        cutoff,
+                    ))
+                })
+            } else if let (true, Some(local)) = (*name == CLAUDE_CODE, &claude_code_local) {
+                local.clone().and_then(|local| {
+                    Ok(claude_code::found(
+                        &local,
+                        &reply.releases(CLAUDE_CODE, claude_code::REPO)?,
                         cutoff,
                     ))
                 })

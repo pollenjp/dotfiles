@@ -1,6 +1,6 @@
 //! claude-env (order 50): Windows の Claude Code の `~/.claude/settings.json` の `env` に、Claude のセッションの git だけを commit・tag の
 //! 署名なし・GitHub は gh の資格情報 (HTTPS) で通す設定 (`GIT_CONFIG_*`) と、plugin を HTTPS で取る印と、Claude の会話からの feedback の
-//! 送信を止める印と、PowerShell の tool を有効にする印を足す。Linux の `nix/scripts/bootstrap-claude-env.sh` (値は home/modules/claude.nix の gitConfigBase・lib/git-via-gh.nix と
+//! 送信を止める印と、Claude Code の自動更新を止める印と、PowerShell の tool を有効にする印を足す。Linux の `nix/scripts/bootstrap-claude-env.sh` (値は home/modules/claude.nix の gitConfigBase・lib/git-via-gh.nix と
 //! claude-env.json の vars) と同じ書き方:
 //!
 //! - 既にある `GIT_CONFIG_*` の組のうち、この手順が持つキーの組は外し、ほかの組は順を保って残し、その後ろにこの手順の組を足して 0 から番号を
@@ -44,6 +44,13 @@ pub const VARS: &[(&str, &str)] = &[
     ("CLAUDE_CODE_PLUGIN_PREFER_HTTPS", "1"),
     ("CLAUDE_CODE_SEND_FEEDBACK", "0"),
     ("DISABLE_FEEDBACK_COMMAND", "1"),
+    // Claude Code の版は dotfiles が決める (手順 claude-code が nix/pkgs/claude-code/releases.json の版を %LOCALAPPDATA%\Programs\claude-code に
+    // 置く)。package manager の置き場所でない claude.exe は自分を native の install と読み、自動更新で %USERPROFILE%\.local\bin に新しい版を
+    // 入れて固定した版から外れるので止める (Install-ClaudeCode -Check が見る)。native の置き場所の警告 (claude install を勧める) も出さず、
+    // DISABLE_AUTOUPDATER が一緒に止める plugin の自動更新は続ける
+    ("DISABLE_AUTOUPDATER", "1"),
+    ("DISABLE_INSTALLATION_CHECKS", "1"),
+    ("FORCE_AUTOUPDATE_PLUGINS", "1"),
     ("GCM_INTERACTIVE", "never"),
     ("CLAUDE_CODE_USE_POWERSHELL_TOOL", "1"),
 ];
@@ -58,7 +65,7 @@ impl Step for ClaudeEnv {
         StepInfo {
             id: "claude-env",
             order: 50,
-            title: "Claude Code の settings.json の env に、Claude の git を無署名・GitHub は gh の資格情報 (HTTPS) で通す設定と、feedback の送信を止める印と、PowerShell の tool を有効にする印を足す",
+            title: "Claude Code の settings.json の env に、Claude の git を無署名・GitHub は gh の資格情報 (HTTPS) で通す設定と、feedback の送信を止める印と、自動更新を止める印と、PowerShell の tool を有効にする印を足す",
             gate: Gate::Tool("windowsClaudeCode"),
             ported: true,
         }
@@ -315,7 +322,7 @@ fn notes(ctx: &mut Ctx) -> Vec<String> {
 mod tests {
     //! ## 確かめること
     //!
-    //! - settings.json が無ければ作る (check と dry-run は書かない)。env に 5 組と 5 つの名前が入り、2 回目は揃っている
+    //! - settings.json が無ければ作る (check と dry-run は書かない)。env に 5 組と 8 つの名前が入り、2 回目は揃っている
     //! - ほかのキーと順・ユーザーの env の名前は残り、関係の無い GIT_CONFIG の組は前に残って番号が振り直され、この手順のキーの古い組と
     //!   この手順の名前の古い値 (手で入れた CLAUDE_CODE_SEND_FEEDBACK=1 など) は外れる。書く前の中身を控えに写す
     //! - 壊れた JSON・object でない env・数でない GIT_CONFIG_COUNT は failed (書かない)
@@ -414,7 +421,7 @@ mod tests {
             .collect()
     }
 
-    const OURS: [(&str, &str); 16] = [
+    const OURS: [(&str, &str); 19] = [
         ("GIT_CONFIG_COUNT", "5"),
         ("GIT_CONFIG_KEY_0", "commit.gpgsign"),
         ("GIT_CONFIG_VALUE_0", "false"),
@@ -429,6 +436,9 @@ mod tests {
         ("CLAUDE_CODE_PLUGIN_PREFER_HTTPS", "1"),
         ("CLAUDE_CODE_SEND_FEEDBACK", "0"),
         ("DISABLE_FEEDBACK_COMMAND", "1"),
+        ("DISABLE_AUTOUPDATER", "1"),
+        ("DISABLE_INSTALLATION_CHECKS", "1"),
+        ("FORCE_AUTOUPDATE_PLUGINS", "1"),
         ("GCM_INTERACTIVE", "never"),
         ("CLAUDE_CODE_USE_POWERSHELL_TOOL", "1"),
     ];
@@ -480,6 +490,9 @@ mod tests {
             ("CLAUDE_CODE_PLUGIN_PREFER_HTTPS", "1"),
             ("CLAUDE_CODE_SEND_FEEDBACK", "0"),
             ("DISABLE_FEEDBACK_COMMAND", "1"),
+            ("DISABLE_AUTOUPDATER", "1"),
+            ("DISABLE_INSTALLATION_CHECKS", "1"),
+            ("FORCE_AUTOUPDATE_PLUGINS", "1"),
             ("GCM_INTERACTIVE", "never"),
             ("CLAUDE_CODE_USE_POWERSHELL_TOOL", "1"),
         ]));
@@ -675,6 +688,25 @@ mod tests {
             !env_of(&e.settings())
                 .iter()
                 .any(|(k, _)| k == "PJP_PR_ASSIGNEE")
+        );
+    }
+
+    /// Install-ClaudeCode -Check は、settings.json の env (ほか) で自動更新を止める名前 ($ClaudeCodeAutoUpdateNames) のどれかが '1' か 'true' なら
+    /// 止まっているとみる。この手順の VARS がその名前のどれかを '1' で書かないと、apply のたびに -Check が ⚠ を出す
+    #[test]
+    fn vars_stop_the_auto_update_that_install_claude_code_checks() {
+        let ps1 = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../win/claude-code/Install-ClaudeCode.ps1");
+        let text = std::fs::read_to_string(&ps1).unwrap();
+        let line = text
+            .lines()
+            .find(|l| l.starts_with("$ClaudeCodeAutoUpdateNames = @("))
+            .expect("Install-ClaudeCode.ps1 に $ClaudeCodeAutoUpdateNames = @(…) の行が無い");
+        let names: Vec<&str> = line.split('\'').skip(1).step_by(2).collect();
+        assert!(!names.is_empty(), "{line}");
+        assert!(
+            VARS.iter().any(|(k, v)| names.contains(k) && *v == "1"),
+            "VARS に {names:?} のどれも '1' で無い"
         );
     }
 }

@@ -31,7 +31,7 @@
     # 1Password で git の署名をする (WSL ならホスト側 Windows の 1Password)。
     onePassword.enable = true;
 
-    # Claude Code 一式 (設定・hook・skill・status line・plugin・mise の claude)。minimum に入らないので、使うマシンで足す。
+    # Claude Code 一式 (設定・hook・skill・status line・plugin・claude の package)。minimum に入らないので、使うマシンで足す。
     claude.enable = true;
     # private な skill 置き場 (agent-skills-private の clone。Dev Tracker の skill もここ)。minimum に入らないので、使うマシンで足す。
     privateSkills.enable = true;

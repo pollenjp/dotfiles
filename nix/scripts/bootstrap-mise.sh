@@ -7,10 +7,11 @@
 # order: 10
 #
 # ^ setup.sh が読む実行順。既定は 50 で、小さいほど先に走る。
-#   bootstrap-claude-plugins.sh が claude を要求し、その claude を入れるのは
-#   ここなので、辞書順 (bootstrap-mise は最後尾) より前に出す必要がある。
+#   bootstrap-pjp.sh (55) が使う cargo (rustup) を入れるのはここで、前の mise の claude を [tools] から外す (下の claude の節) のも
+#   bootstrap-claude-* より前がよいので、辞書順 (bootstrap-mise は最後尾) より前に出す。claude そのものは home-manager の switch
+#   (bootstrap より前) が nix/pkgs/claude-code で入れる (前は bootstrap-claude-plugins.sh が要る claude をここで入れていた)。
 #
-# mise-tools: aqua:jdx/usage go node claude aqua:google-antigravity/antigravity-cli rust
+# mise-tools: aqua:jdx/usage go node aqua:google-antigravity/antigravity-cli rust
 #
 # ^ setup.sh が読む、この script が mise use -g で config.toml の [tools] に書く名前 (版は除く)。
 #   setup の「残りの手作業」の手順 5 は、[tools] のうちこれ以外の名前 (前の setup や旧経路が書いた
@@ -35,7 +36,7 @@
 #
 # ## 役割分担
 #
-#   グローバルな CLI ツール    -> Nix (nix/home/modules/packages.nix。例外は下の claude と cursor-agent)
+#   グローバルな CLI ツール    -> Nix (nix/home/modules/packages.nix。claude も nix/pkgs/claude-code。例外は下の agy と cursor-agent)
 #   言語ランタイム (go/node)   -> mise (このスクリプト。rust (rustup) も。下の rust の節)
 #   プロジェクト毎のツール固定 -> mise (各リポジトリの mise.toml)
 #
@@ -109,14 +110,14 @@ shape_jq='
 # 書く値を決める (冒頭の「遅延と、期間を区切った上書き」の表)。出すもの:
 #
 #   setting  minimum_release_age に書く値 (上書き中なら上限の日時、無ければ既定)
-#   claude   claude を入れるとき・cursor-agent の版を引くときの MISE_MINIMUM_RELEASE_AGE (下の claude と cursor-agent の節)
+#   agent    agy を入れるとき・cursor-agent の版を引くときの MISE_MINIMUM_RELEASE_AGE (下の agy と cursor-agent の節)
 #   age      既定 (minimumReleaseAge)
 #   use      上限を書く項目 (無ければ null)。ended (終わった)・pending (まだ) は from・zeroDays・reason の順に並べる
 #            (list の順は home-manager の module system が決めるので頼らない。上限が同じ項目のどれを出すかも決まる)
 #
 # 日付は 1970-01-01 からの日数にして比べる (day・date)。今日は Asia/Tokyo の日で、夏時間が無いので
-# UNIX 秒に 9 時間を足して日に割る (tzdata の無い環境でも同じ日になる)。claude は 1d に縮める
-# (既定がそれより短ければ既定。$claudeAge) ので、上限を使うのは上限が「今 − その日数」より新しいあいだ
+# UNIX 秒に 9 時間を足して日に割る (tzdata の無い環境でも同じ日になる)。コーディング エージェントの CLI (agy・cursor-agent) は
+# 1d に縮める (既定がそれより短ければ既定。$agentAge) ので、上限を使うのは上限が「今 − その日数」より新しいあいだ
 # (今日 ≤ 上限の日 + その日数) だけ。
 # shellcheck disable=SC2016 # jq の $ はシェルの展開ではない
 plan_jq='
@@ -124,7 +125,7 @@ plan_jq='
   def date: . * 86400 | strftime("%Y-%m-%d");
   (.minimumReleaseAge | rtrimstr("d") | tonumber) as $age
   | (($now + 9 * 3600) / 86400 | floor) as $today
-  | ([1, $age] | min) as $claudeAge
+  | ([1, $age] | min) as $agentAge
   | ([ .releaseAgeOverrides[]
       | (.from | day) as $from
       | ($from + .zeroDays - 1) as $capDay
@@ -138,7 +139,7 @@ plan_jq='
   | ($items | map(select(.state == "active")) | max_by(.capDay)) as $use
   | {
       setting: (if $use then $use.cap else .minimumReleaseAge end),
-      claude: (if $use and $today <= $use.capDay + $claudeAge then $use.cap else "\($claudeAge)d" end),
+      agent: (if $use and $today <= $use.capDay + $agentAge then $use.cap else "\($agentAge)d" end),
       age: .minimumReleaseAge,
       use: $use,
       ended: ($items | map(select(.state == "ended"))),
@@ -147,7 +148,7 @@ plan_jq='
 '
 
 setting=${fallback_age}
-claude_age=1d
+agent_age=1d
 decided=""
 if ! command -v jq &>/dev/null; then
   warn "jq が見つかりません。mise の遅延 (dotfiles.mise) の状態ファイルを読めません。" \
@@ -166,7 +167,7 @@ elif ! decided=$(jq -c --argjson now "${now}" "${plan_jq}" "${state_file}"); the
   decided=""
 else
   setting=$(jq -r '.setting' <<<"${decided}")
-  claude_age=$(jq -r '.claude' <<<"${decided}")
+  agent_age=$(jq -r '.agent' <<<"${decided}")
 fi
 
 echo "==> settings"
@@ -204,7 +205,7 @@ fi
 
 echo "==> 言語ランタイム"
 # CLI ツール (bat/eza/fd/ripgrep/fzf/jq/...) は Nix が管理するので入れない。
-# ここに書くのはプロジェクト毎の切り替えが必要なものだけ (例外は下の claude と cursor-agent)。
+# ここに書くのはプロジェクト毎の切り替えが必要なものだけ (例外は下の agy と cursor-agent)。
 # 短縮名 `usage` は registry に 3 つの backend を持つ
 # (aqua:jdx/usage / asdf:mise-plugins/mise-usage / cargo:usage-cli)。
 # 短縮名のままだとどれが選ばれるかを mise に委ねることになるので、
@@ -220,34 +221,20 @@ mise use -g aqua:jdx/usage # mise 自身の補完に必要
 mise use -g go
 mise use -g node@24
 
-echo "==> claude (役割分担の例外)"
-# claude は「グローバルな CLI」なので、上の役割分担どおりなら Nix
-# (packages.nix) 側が筋。nixpkgs にも claude-code は在り、wrapper が
-# DISABLE_AUTOUPDATER を立てるので Nix 管理でも動作自体は問題ない。
+echo "==> claude (前は mise。今は home-manager の nix/pkgs/claude-code)"
+# claude は「グローバルな CLI」なので Nix (home-manager) が入れる: nix/pkgs/claude-code (公式の GitHub の release の build 済みの binary を、
+# Windows と同じ版で。版と sha256 は nix/pkgs/claude-code/releases.json) を、modules/packages.nix が dotfiles.claude.enable のホストの
+# home.packages に入れる。前はここが MISE_MINIMUM_RELEASE_AGE=1d mise use -g claude@latest で入れていた (nixpkgs の版は flake.lock を
+# 上げるまで動かず、mise の latest は手元ごとに版がずれ、Windows とも揃わなかった)。
 #
-# それでも mise に置くのは **リリース頻度が flake.lock の更新周期に
-# 合わない**ため。nixpkgs pin にすると、版は flake.lock を上げるまで動かない。
-#
-# 遅延も claude だけ上の既定 (9d) ではなく 1d に縮める (対話シェルの `mise1` と同じ。
-# script では alias が効かないので env を直接書く)。claude は新しい版をこまめに
-# 使いたいことが多いが、ほぼ毎日出るので 9d を課すと手元の版が常に 9 日ぶん遅れる。
-# 1d でも公開から 1 日経っていない版は取らないので、repo の「先端は取らない」方針
-# (flake-lock-age.sh) の線は残る。env が効くのはこの 1 回だけで、config.toml の
-# minimum_release_age は上で書いた値のまま。既定が 1d より短ければ既定で入れる。
-#
-# 上書き中で、上書きの上限の方が 1d より新しい版を取るあいだ (上限の日の翌日まで) は、
-# claude も上限で入れる (claude_age。冒頭の「遅延と、期間を区切った上書き」)。
-#
-# ここで入れておかないと bootstrap-claude-plugins.sh が動けない。
-# そのためヘッダの `order: 10` で bootstrap-* の先頭に出してある。
-#
-# 上の go / usage と違ってここだけ `@latest` を明示するのは、まさにその
-# 「自動で上がってほしい」を成立させるため。省くと --update を何度回しても
-# 入った版で固まり、mise に置いた理由 (nixpkgs pin より速い刻み) が消える。
+# 前に入れた mise の claude が config.toml の [tools] に残っていると、mise activate がその置き場所を PATH の前に足し、固定した版より先に
+# 引かれる。そこで Claude Code を入れるホストでは、home-manager の profile に claude があるときだけ [tools] から外す
+# (mise unuse -g --no-prune claude)。入れた版は消さない (動いている claude の実体を消さない。mise prune や週 1 回の掃除で消える)。profile に
+# claude がまだ無い (switch の前に --steps bootstrap-mise だけを流した) なら外さずに警告する (外すと claude が無くなる)。
 #
 # Claude Code を入れないホスト (dotfiles.claude.enable が false。グループ minimum で Claude Code を足していないホストなど) では
-# 入れない。値は ~/.local/state/dotfiles/group.json (nix/home/modules/group.nix) の tools.claude で、ファイル・欄が無い
-# (この仕組みの前の世代)・読めないときは今までどおり入れる。前に入れた claude が config.toml の [tools] に残っていれば、
+# 外さない。値は ~/.local/state/dotfiles/group.json (nix/home/modules/group.nix) の tools.claude で、ファイル・欄が無い
+# (この仕組みの前の世代)・読めないときは入れるホストと読む。前に入れた claude が config.toml の [tools] に残っていれば、
 # 外すコマンドを 1 行出すだけで、消さない (setup は off にした道具の入れたものを消さない。ADR 057)。
 group_state="${HOME}/.local/state/dotfiles/group.json"
 # group.json の tools.<$1> が on なら 0 (入れる)。ファイル・欄が無い・読めないときの既定は $2 (既定 true。新しい道具の agy は false)
@@ -289,8 +276,28 @@ global_tools_has() {
   ' "${f}")
   [[ ${found} == yes ]]
 }
+# home-manager の profile に claude があるか (単独の home-manager は ~/.nix-profile、NixOS の module の useUserPackages は
+# /etc/profiles/per-user/<名前> に入れる)
+profile_has_claude() {
+  local c
+  for c in "${HOME}/.nix-profile/bin/claude" ${USER:+"/etc/profiles/per-user/${USER}/bin/claude"}; do
+    [[ -x ${c} ]] && return 0
+  done
+  return 1
+}
 if claude_wanted; then
-  MISE_MINIMUM_RELEASE_AGE="${claude_age}" mise use -g claude@latest
+  if ! global_tools_has claude; then
+    echo "  mise には入れない (home-manager が nix/pkgs/claude-code で入れる)"
+  elif ! profile_has_claude; then
+    warn "前に mise で入れた claude が ~/.config/mise/config.toml の [tools] に残っていますが、home-manager の profile に claude がまだありません。" \
+      "外すと claude が無くなるので、今回は外しません。home-manager switch (~/dotfiles/setup --update) の後に流し直すと外します。"
+  elif mise unuse -g --no-prune claude; then
+    echo "  前に mise で入れた claude を ~/.config/mise/config.toml の [tools] から外しました (claude は home-manager の nix/pkgs/claude-code が入れます)。"
+    echo "  入れてあった版は消していません (動いている claude が無くなってから mise prune で消せます。週 1 回の掃除 (dotfiles.cleanup.enable) でも消えます)。"
+  else
+    warn "前に mise で入れた claude を [tools] から外せませんでした (上の mise のエラー)。PATH で固定した版より先に引かれます。" \
+      "手で外すなら: mise unuse -g --no-prune claude"
+  fi
 else
   echo "  入れない (dotfiles.claude.enable = false。設定グループ)"
   if global_tools_has claude; then
@@ -299,11 +306,11 @@ else
 fi
 
 echo "==> agy (Antigravity CLI。役割分担の例外。dotfiles.agy.enable のホストだけ)"
-# claude と同じ理由 (リリースの頻度が flake.lock の更新の周期に合わない) で mise に置き、同じ遅延 (claude_age。既定 1d) で
+# リリースの頻度が flake.lock の更新の周期に合わないので mise に置き、既定より短い遅延 (agent_age。既定 1d) で
 # aqua:google-antigravity/antigravity-cli@latest を入れる。入れるのは dotfiles.agy.enable = true (group.json の tools.agy が true) の
 # ホストだけ (ファイル・欄が無い前の世代では入れない)。入れられなくても止めない (警告して後ろの bootstrap を続ける)。
 if tool_wanted agy false; then
-  if ! MISE_MINIMUM_RELEASE_AGE="${claude_age}" mise use -g aqua:google-antigravity/antigravity-cli@latest; then
+  if ! MISE_MINIMUM_RELEASE_AGE="${agent_age}" mise use -g aqua:google-antigravity/antigravity-cli@latest; then
     warn "mise の agy (aqua:google-antigravity/antigravity-cli) を入れられませんでした (上の mise のエラー)。" \
       "次の ~/dotfiles/setup --update で入れ直します。"
   fi
@@ -329,7 +336,7 @@ echo "==> rust (rustup。agent-skills-private の Rust の道具のため。dotf
 #
 # 入れるのは Rust の道具を使うホスト (claude-skills の clone を持つ dotfiles.claude.privateSkills.enable。値は group.json の
 # tools.claudePrivateSkills) だけ。off なら入れず、前に入れた rust が [tools] に残っていれば外すコマンドを 1 行出すだけで、消さない
-# (claude と同じ。ADR 057)。idiomatic の設定は off でも外さない (mise の rust を使わないなら効かない)。
+# (agy と同じ。ADR 057)。idiomatic の設定は off でも外さない (mise の rust を使わないなら効かない)。
 #
 # 入れられなくても止めない (警告して続ける)。止めると後ろの bootstrap が走らない。rustup が無いマシンでも、bootstrap-pjp.sh と
 # claude-skills の shim (pjp-skills) は claude-skills の nix の devShell の rustup で作れる。
@@ -352,7 +359,7 @@ else
 fi
 
 echo "==> cursor-agent (Cursor の CLI。役割分担の例外。dotfiles.cursorAgent.enable のホストだけ)"
-# claude と同じ理由 (リリースの頻度が flake.lock の更新の周期に合わない) で mise に置く。入れるのは host option
+# agy と同じ理由 (リリースの頻度が flake.lock の更新の周期に合わない) で mise に置く。入れるのは host option
 # dotfiles.cursorAgent.enable (既定 false) のホストだけ。home-manager が on / off を状態ファイル
 # (~/.local/state/dotfiles/cursor-agent.json。nix/home/modules/cursor-agent.nix) に置き、ここで読む。
 #
@@ -364,7 +371,7 @@ echo "==> cursor-agent (Cursor の CLI。役割分担の例外。dotfiles.cursor
 #
 # 版の決め方 (on。--update のたび):
 #
-#   1. claude と同じ遅延 (claude_age) で mise latest cursor-agent を引く (遅延の中なら何も出さずに 0 で終わる。版の日付は
+#   1. agy と同じ遅延 (agent_age) で mise latest cursor-agent を引く (遅延の中なら何も出さずに 0 で終わる。版の日付は
 #      日までなので、遅延はその日の終わりから数える)
 #   2. 出なければ今の宣言の版 (版の形のときだけ。手で latest に書き換えたものは使わない)、それも無ければ入っている
 #      一番新しい版 (前の作りで入れた版もここで拾う)
@@ -478,23 +485,23 @@ cursor_on() {
     before=${cur:-版の無い宣言}
   fi
 
-  if ! latest=$(MISE_MINIMUM_RELEASE_AGE="${claude_age}" mise latest cursor-agent); then
-    echo "  遅延 (${claude_age}) を過ぎた版を引けませんでした (上の mise のエラー)。今の宣言か、入っている版で入れます"
+  if ! latest=$(MISE_MINIMUM_RELEASE_AGE="${agent_age}" mise latest cursor-agent); then
+    echo "  遅延 (${agent_age}) を過ぎた版を引けませんでした (上の mise のエラー)。今の宣言か、入っている版で入れます"
     latest=""
   fi
   if [[ -n ${latest} ]]; then
     target=${latest}
-    from="遅延 (${claude_age}) を過ぎた一番新しい版"
+    from="遅延 (${agent_age}) を過ぎた一番新しい版"
   elif [[ -n ${cur} ]] && cursor_version_ok "${cur}"; then
     target=${cur}
-    from="遅延 (${claude_age}) を過ぎた版が無いので、今の宣言の版"
+    from="遅延 (${agent_age}) を過ぎた版が無いので、今の宣言の版"
   else
     # 宣言の版が版の形でない (手で latest に書き換えたなど) ときは、その版を使わずに入っている版へ進む
     if [[ -n ${cur} ]]; then
       echo "  今の宣言の版 (${cur}) は版の形でないので使いません。入っている一番新しい版で書き直します"
     fi
     if target=$(mise latest --installed cursor-agent) && [[ -n ${target} ]]; then
-      from="遅延 (${claude_age}) を過ぎた版も、版を指した宣言も無いので、入っている一番新しい版"
+      from="遅延 (${agent_age}) を過ぎた版も、版を指した宣言も無いので、入っている一番新しい版"
     else
       # ここに来て宣言があるなら、その宣言は版を指していない。残すと素の mise install が遅延で落ちうる (入っている版も
       # 無いので、消しても使える cursor-agent は減らない)
@@ -502,8 +509,8 @@ cursor_on() {
       if ((had)) && rm -f -- "${cursor_decl}"; then
         dropped="版を指していない宣言 (${before}) は消しました。"
       fi
-      warn "cursor-agent の版を決められませんでした: 遅延 (${claude_age}) を過ぎた版も、版を指した宣言も、入っている版もありません。" \
-        "${dropped}宣言は書かず、cursor-agent は入れません。出てから ${claude_age} を過ぎた後の ~/dotfiles/setup --update で入ります。"
+      warn "cursor-agent の版を決められませんでした: 遅延 (${agent_age}) を過ぎた版も、版を指した宣言も、入っている版もありません。" \
+        "${dropped}宣言は書かず、cursor-agent は入れません。出てから ${agent_age} を過ぎた後の ~/dotfiles/setup --update で入ります。"
       return 0
     fi
   fi

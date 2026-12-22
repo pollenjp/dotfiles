@@ -454,8 +454,16 @@ fn remote_path(path: &str, home: &str, windows: bool) -> Result<String> {
 /// 子のマシンで、HOME・claude・agy・codex・~/.gemini・認証・ghq・git-gh・claude-account・(repo の) checkout を 1 回で探る `sh` の script の頭。$1 は `owner/repo` (無ければ空)。
 const PROBE_HEAD: &str = r#"printf 'home=%s\n' "$HOME"
 c=$(command -v claude 2>/dev/null) || c=
-if [ -z "$c" ] && [ -x "$HOME/.local/share/mise/installs/claude/latest/claude" ]; then
-  c="$HOME/.local/share/mise/installs/claude/latest/claude"
+if [ -z "$c" ]; then
+  for cand in \
+    "$HOME/.nix-profile/bin/claude" \
+    "$HOME/.local/state/nix/profiles/profile/bin/claude" \
+    "$HOME/.local/share/mise/installs/claude/latest/claude"; do
+    if [ -x "$cand" ]; then
+      c="$cand"
+      break
+    fi
+  done
 fi
 printf 'claude=%s\n' "$c"
 a=$(command -v agy 2>/dev/null) || a=

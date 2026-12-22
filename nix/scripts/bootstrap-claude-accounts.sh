@@ -226,8 +226,7 @@ else
   done
 fi
 
-# claude の探し方は bootstrap-claude-plugins.sh と同じ。
-# mise は `mise activate` 方式なので、同じ setup.sh の実行内で入った直後は PATH に無い。
+# claude の探し方は bootstrap-claude-plugins.sh と同じ (PATH に無ければ home-manager の profile の claude を直に見る)。
 # 素の claude の wrapper (dotfiles.claude.tokens.default のホストの ~/.local/share/claude-account/bin/claude。素の claude を token で
 # 起こす。home/modules/claude.nix) は飛ばす。plugin の出し入れに token は要らず、token がまだ無いと wrapper は claude を起こさずに止まる。
 # wrapper は claude-account の script への link なので、PATH の綴りによらず、辿った先が …/bin/claude-account なら飛ばす (readlink -f の
@@ -243,8 +242,14 @@ while IFS= read -r c; do
   claude=${c}
   break
 done < <(type -ap claude 2>/dev/null || true)
-if [[ -z ${claude} ]] && command -v mise &>/dev/null; then
-  claude=$(mise which claude 2>/dev/null || true)
+# PATH に無ければ (素の login の env で流したなど)、home-manager の profile の claude (nix/pkgs/claude-code) を探す
+if [[ -z ${claude} ]]; then
+  for c in "${HOME}/.nix-profile/bin/claude" "${HOME}/.local/state/nix/profiles/profile/bin/claude"; do
+    if [[ -x ${c} ]]; then
+      claude=${c}
+      break
+    fi
+  done
 fi
 
 # marketplace の clone で認証のプロンプトを出させない (bootstrap-claude-skills.sh と同じ)。

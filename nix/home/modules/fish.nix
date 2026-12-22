@@ -165,7 +165,7 @@ in
       mr = "mise run";
       # settings.minimum_release_age (bootstrap-mise.sh が dotfiles.mise の値 (既定 9d) を入れる) を、この 1 回の
       # 実行だけ 0d / 1d にする。公開 9 日未満の版が要るときの逃げ道
-      # (`mise0 use -g claude@latest` など。bootstrap-mise.sh も claude は mise1 と同じ
+      # (`mise0 use -g <道具>@latest` など。bootstrap-mise.sh も agy は mise1 と同じ
       # 1d で入れる)。config.toml は書き換えないので、次の素の `mise` では遅延が効いたまま。
       mise_with_no_release_age = "MISE_MINIMUM_RELEASE_AGE=0d mise";
       mise_with_one_release_age = "MISE_MINIMUM_RELEASE_AGE=1d mise";
@@ -208,7 +208,7 @@ in
       # c・cs・claude-selector はいずれも agent-selector claude (nix/pkgs/agent-selector。modules/agent-selector.nix が入れる)。
       # 組み立てる claude のコマンド行をいつも見せ、アカウント・effort・モデル・権限・Remote Control を矢印キーで選んで起こす。
       # effort・model の既定は値を明示し、打ってすぐ Enter で
-      # `claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions` を起こす。後ろの引数 (c -c・c "質問") はそのまま透過する。
+      # `claude --effort high --model claude-opus-5-6 --dangerously-skip-permissions` を起こす。後ろの引数 (c -c・c "質問") はそのまま透過する。
       # 端末でないとき (パイプ・hc exec など) は agent-selector が 2 で止まるので、claude を直に打つ。
       # 同じ名前・同じ中身を bash (bash.nix の shellAliases) と Windows の PowerShell (win/powershell/dotfiles.ps1 の
       # function と略語の表) にも置いている。直すときは 3 つをそろえる (Windows の runner の試験

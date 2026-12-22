@@ -7,7 +7,7 @@
 //! - 見送っていない新しい版のうち、出てから 7 日以上たった版があれば、頼み方の見出しと名前ごとの 1 行 (4 つ以上は頭と末尾と個数) を出し、行は ·
 //!   (終了コードに数えない)。GitHub は GraphQL の 1 回の問い合わせで読み、herdr-app と herdr-core の出た日は HEAD の Last-Modified
 //! - 出た日: winget-pkgs に載った日 (7 日前の commit の木にあるか)・GitHub の release (openssh は asset の MSI、git は v<X.Y.Z>.windows.<N>、
-//!   claude-code・gh は v<X.Y.Z>。draft・出た時刻の無い release は数えず、同じ鍵は早く出た方)・herdr の Last-Modified。境目はちょうど 7 日
+//!   gh は v<X.Y.Z>。draft・出た時刻の無い release は数えず、同じ鍵は早く出た方)・herdr の Last-Modified。境目はちょうど 7 日
 //! - 7 日たっていない版だけ・出た日の分からない版だけ (合う release が無い) なら知らせない。新しい版が無い・見送った版だけでも「無い」の 1 行で ✔。
 //!   パッケージのディレクトリごと 7 日以内に載った (7 日前の木に無い。本物の API と同じく null と NOT_FOUND の誤りで答える) ときも ✔
 //! - herdr-app に 7 日たった見送っていない新しい版があれば、続きの行の末尾に keys.json の注意を 2 行。herdr-core だけ・herdr-app は見送った版か
@@ -24,18 +24,19 @@
 //! - herdr-app・herdr-core: tag の vX.Y.Z のうち新しい版で、Windows の成果物の HEAD が (redirect の先で) 404 の版は数えない。見送った版は HEAD を
 //!   打たない。HEAD が落ちた・200 でない・Last-Modified が無いか読めない・curl が無いときは、その部品を確かめられない。tag は 100 件ずつ全部読む。
 //!   releases.json の誤り・見送りの一覧の誤りは 2 つとも確かめられない
-//! - codex: nix/pkgs/codex/releases.json の版より新しい、openai/codex の release (新しく作った順に 100 件) の tag rust-v<X.Y.Z> を sort -V の古い順に
-//!   (alpha などの後ろの付いた tag・頭の違う tag・draft・出た時刻の無い release は数えず、同じ版は早く出た方の日)。見送った版は理由つきで (知らせない)。
-//!   releases.json の誤り (版の形・target の sha256 の形・足りない target と余分な target)・見送りの一覧の誤り・release の一覧の別名の失敗は
-//!   確かめられない
+//! - codex・claude-code: nix/pkgs/<名前>/releases.json の版より新しい、openai/codex・anthropics/claude-code の release (新しく作った順に 100 件) の
+//!   tag rust-v<X.Y.Z>・v<X.Y.Z> を sort -V の古い順に (alpha などの後ろの付いた tag・頭の違う tag・draft・出た時刻の無い release は数えず、同じ版は
+//!   早く出た方の日)。見送った版は理由つきで (知らせない)。releases.json の誤り (版の形・target の sha256 の形・足りない target と余分な target)・
+//!   見送りの一覧の誤り・release の一覧の別名の失敗は確かめられない
 //! - gh の GraphQL と curl は、上限 (60 秒) の残りまでしか待たない。上限を過ぎていれば打たない
 //! - check・dry-run・apply は同じで、何も書かない。2 フェーズの apply は Phase 1 の答えを使い、確かめられなくても問い合わせ直さない
 //! - sort -V の比べ方 (filevercmp とバイト列)・bash の read の切り方・reason_of・HTTP の日時・問い合わせの文と応答の読み方
 //! - check-*.sh の字と比べる (名前ごとの題と ps1 と param と変数と版の形と例と Preview と出た日の取り方・herdr-app・herdr-core の取得元と title・
-//!   codex の releases.json と見送りの一覧の場所・repo・tag の形・target・件数・誤りの文の形)
+//!   codex・claude-code の releases.json と見送りの一覧の場所・repo・tag の形・target・件数・誤りの文の形)
 //!
 //! WSL の版との突き合わせ (Linux。bash と jq があれば流れ、`DOTFILES_WIN_BASH_PARITY=1` なら無いと落ちる):
-//! - WSL の check-winget-version.sh --json --dates <名前>・check-herdr-app-version.sh --json・check-codex-version.sh --json と runner を、同じ
+//! - WSL の check-winget-version.sh --json --dates <名前>・check-herdr-app-version.sh --json・check-codex-version.sh --json・
+//!   check-claude-code-version.sh --json と runner を、同じ
 //!   作り物の winget-pkgs・release・tag・
 //!   成果物 (WSL の偽の gh には REST の形の答えのファイルに置いて、偽の gh が check-*.sh の GraphQL の問い合わせに答え、runner には
 //!   GraphQL の答えに直して) と同じ repo のファイルで流し、新しい版 (と見送った理由) と、出てから 7 日
@@ -112,7 +113,6 @@ fn id_of(name: &str) -> &'static str {
         "openssh" => "Microsoft.OpenSSH.Preview",
         "google-japanese-input" => "Google.JapaneseIME",
         "ntn" => "Notion.ntn",
-        "claude-code" => "Anthropic.ClaudeCode",
         "tailscale" => "Tailscale.Tailscale",
         "ghq" => "x-motemen.ghq",
         "fzf" => "junegunn.fzf",
@@ -151,7 +151,17 @@ fn ps1_text(params: &[(&str, &str)], ids: &[(&str, &str)]) -> String {
 
 /// codex の releases.json の作り物 (版と、5 つの target の sha256)
 fn codex_releases_json(version: &str) -> String {
-    let sha: Vec<String> = codex::TARGETS
+    pinned_releases_json(&codex::TARGETS, version)
+}
+
+/// claude-code の releases.json の作り物 (版と、5 つの target の sha256)
+fn claude_code_releases_json(version: &str) -> String {
+    pinned_releases_json(&claude_code::TARGETS, version)
+}
+
+/// GitHub の release から入れるもの (codex・claude-code) の releases.json の作り物 (版と、target ごとの sha256)
+fn pinned_releases_json(targets: &[&str], version: &str) -> String {
+    let sha: Vec<String> = targets
         .iter()
         .zip(['a', 'b', 'c', 'd', 'e'])
         .map(|(t, c)| format!("\"{t}\": \"{}\"", c.to_string().repeat(64)))
@@ -214,6 +224,10 @@ fn write_repo(base: &Path) {
     write(
         codex::RELEASES_REL,
         &codex_releases_json(pinned_of("codex")),
+    );
+    write(
+        claude_code::RELEASES_REL,
+        &claude_code_releases_json(pinned_of("claude-code")),
     );
     write(
         cua_driver::PS1_REL,
@@ -353,6 +367,7 @@ fn rel_of(name: &str, v: &str, published: i64) -> Rel {
             (format!("v{}.windows.{n}", parts[..3].join(".")), Vec::new())
         }
         "codex" => (format!("{}{v}", codex::TAG_PREFIX), Vec::new()),
+        "claude-code" => (format!("{}{v}", claude_code::TAG_PREFIX), Vec::new()),
         "cua-driver" => (format!("{}{v}", cua_driver::TAG_PREFIX), Vec::new()),
         _ => (format!("v{v}"), Vec::new()),
     };
@@ -364,10 +379,13 @@ fn rel_of(name: &str, v: &str, published: i64) -> Rel {
     }
 }
 
-/// 名前の出た日を引く GitHub の repo (release で数える名前だけ。codex は版の一覧も release から読む)
+/// 名前の出た日を引く GitHub の repo (release で数える名前だけ。codex・claude-code は版の一覧も release から読む)
 fn release_repo(name: &str) -> Option<&'static str> {
     if name == CODEX {
         return Some(codex::REPO);
+    }
+    if name == CLAUDE_CODE {
+        return Some(claude_code::REPO);
     }
     match spec_of(name).dates {
         Dates::Release { repo, .. } => Some(repo),
@@ -680,6 +698,10 @@ impl World {
             codex::REPO.into(),
             vec![rel_of(CODEX, pinned_of(CODEX), ago(30))],
         );
+        w.net.releases.insert(
+            claude_code::REPO.into(),
+            vec![rel_of(CLAUDE_CODE, pinned_of(CLAUDE_CODE), ago(30))],
+        );
         w
     }
 
@@ -688,9 +710,9 @@ impl World {
         self.net.winget.insert(manifest_dir(id_of(name)), es);
     }
 
-    /// winget-pkgs に `days` 日前に載せ、release で数える名前は同じ日に release も出す (codex は release だけ)
+    /// winget-pkgs に `days` 日前に載せ、release で数える名前は同じ日に release も出す (codex・claude-code は release だけ)
     fn add(&mut self, name: &str, v: &str, days: i64) {
-        if name != CODEX {
+        if name != CODEX && name != CLAUDE_CODE {
             self.net
                 .winget
                 .get_mut(&manifest_dir(id_of(name)))
@@ -969,7 +991,7 @@ fn reports_ripe_versions_per_name() {
     // winget-pkgs に載った日で数える
     w.add("ntn", "0.23.29", 10);
     w.add("ntn", "0.23.30", 2);
-    // GitHub の release で数える
+    // GitHub の release で数える (claude-code は版の一覧も release から読む)
     for (v, days) in [
         ("2.1.321", 20),
         ("2.1.322", 15),
@@ -989,7 +1011,7 @@ fn reports_ripe_versions_per_name() {
         vec![
             format!("!! {HEADING}"),
             "   Windows の ntn: 0.23.28 → 0.23.29".to_string(),
-            "   Windows の Claude Code: 2.1.318 → 2.1.321・…・2.1.325 (新しい版 4 個)".to_string(),
+            "   Claude Code: 2.1.318 → 2.1.321・…・2.1.325 (新しい版 4 個)".to_string(),
             "   herdr-core: 0.1.21 → 0.1.22".to_string(),
         ]
     );
@@ -1000,7 +1022,7 @@ fn reports_ripe_versions_per_name() {
         r.outcomes[0].notes,
         vec![
             "Windows の ntn: 0.23.28 → 0.23.29",
-            "Windows の Claude Code: 2.1.318 → 2.1.321・…・2.1.325 (新しい版 4 個)",
+            "Claude Code: 2.1.318 → 2.1.321・…・2.1.325 (新しい版 4 個)",
             "herdr-core: 0.1.21 → 0.1.22",
         ]
     );
@@ -1022,7 +1044,6 @@ fn reports_ripe_versions_per_name() {
         "w_openssh: file(path: \"manifests/m/Microsoft/OpenSSH/Preview\")",
         "w_google_japanese_input: file(path: \"manifests/g/Google/JapaneseIME\")",
         "w_ntn: file(path: \"manifests/n/Notion/ntn\")",
-        "w_claude_code: file(path: \"manifests/a/Anthropic/ClaudeCode\")",
         "o_google_japanese_input: file(path: \"manifests/g/Google/JapaneseIME\")",
         "o_ntn: file(path: \"manifests/n/Notion/ntn\")",
         "r_openssh: repository(owner: \"PowerShell\", name: \"Win32-OpenSSH\") { releases(first: 30,",
@@ -1034,6 +1055,7 @@ fn reports_ripe_versions_per_name() {
     }
     for unwanted in [
         "o_openssh",
+        "w_claude_code",
         "o_claude_code",
         "r_ntn",
         "w_tailscale",
@@ -1131,7 +1153,6 @@ fn young_versions_are_not_notified() {
             rel_of("claude-code", "2.1.319", edge - 60),
         ],
     );
-    w.set_entries("claude-code", entries(&["2.1.318", "2.1.319", "2.1.320"]));
     w.set_tags("herdr-app", &["v0.1.15", "v0.1.16", "v0.1.17"]);
     w.set_head(artifact_url("app", "0.1.16"), head(&["200"], edge - 60));
     w.set_head(artifact_url("app", "0.1.17"), head(&["200"], edge + 60));
@@ -1157,8 +1178,7 @@ fn young_versions_are_not_notified() {
 fn undated_versions_are_not_notified() {
     let mut w = World::new();
     w.bootstrapped();
-    // winget に載ったが、合う release が無い
-    w.set_entries("claude-code", entries(&["2.1.318", "2.1.319", "2.1.320"]));
+    // claude-code は版を release から読む (codex と同じ)。draft・出た時刻の無い release・後ろの付いた tag は版に数えない
     w.net.releases.insert(
         "anthropics/claude-code".into(),
         vec![
@@ -1223,10 +1243,7 @@ fn undated_versions_are_not_notified() {
         ],
     );
     let cc = w.found("claude-code");
-    assert_eq!(
-        ages(&cc),
-        vec![("2.1.319", Age::Unknown), ("2.1.320", Age::Unknown)]
-    );
+    assert_eq!(ages(&cc), vec![]);
     assert_eq!(cc.line(), None);
     let git = w.found("git");
     assert_eq!(
@@ -1321,9 +1338,11 @@ fn nothing_newer_is_ok() {
         "win/ntn/skipped-versions.txt",
         "0.23.29 試したら設定が読めなかった\n",
     );
+    // winget の名前の出た日の一覧 (openssh の release) は、見送っていない新しい版が無ければ読めなくてよい (claude-code・codex は版の一覧そのもの
+    // なので、読めなければ確かめられない)
     w.net.broken.insert(
-        "r_claude_code".into(),
-        "Could not resolve to a Repository with the name 'anthropics/claude-code'.".into(),
+        "r_openssh".into(),
+        "Could not resolve to a Repository with the name 'PowerShell/Win32-OpenSSH'.".into(),
     );
     let r = w.run(CHECK);
     assert_eq!(
@@ -1455,7 +1474,7 @@ fn unreadable_names_are_failed_with_the_first_reason() {
         r.out,
         vec![
             format!("!! {HEADING}"),
-            "   Windows の Claude Code: 2.1.318 → 2.1.321".to_string(),
+            "   Claude Code: 2.1.318 → 2.1.321".to_string(),
             failed,
         ]
     );
@@ -1530,10 +1549,10 @@ fn winget_trouble_reasons() {
         w.reason(name)
     };
     assert_eq!(
-        reason("claude-code", &|w| {
-            w.net.winget.remove(&manifest_dir(id_of("claude-code")));
+        reason("gh", &|w| {
+            w.net.winget.remove(&manifest_dir(id_of("gh")));
         }),
-        "Anthropic.ClaudeCode が winget-pkgs に無い (manifests/a/Anthropic/ClaudeCode が無い)。新しい版を出せない"
+        "GitHub.cli が winget-pkgs に無い (manifests/g/GitHub/cli が無い)。新しい版を出せない"
     );
     assert_eq!(
         reason("ntn", &|w| w.set_entries("ntn", entries(&["file:a.yaml"]))),
@@ -1624,34 +1643,28 @@ fn ps1_and_skip_list_troubles() {
     );
     // 見送りの一覧の書き損じ (理由が無い・版の形でない)
     let w = World::new();
-    w.write(
-        "win/claude-code/skipped-versions.txt",
-        "# 注釈\n\n2.1.321\n",
-    );
+    w.write(claude_code::SKIPPED_REL, "# 注釈\n\n2.1.321\n");
     let (why, q) = first_reason(&w);
     assert_eq!(
         why,
-        "claude-code: 見送りの一覧の 3 行目が読めません (win/claude-code/skipped-versions.txt): 2.1.321 / 1 行に「版 理由」を空白で区切って書く。版は Windows の Claude Code の版の形 (例: 2.1.318 試したら設定が読めなかった)。"
+        "claude-code: 見送りの一覧の 3 行目が読めません (nix/pkgs/claude-code/skipped-versions.txt): 2.1.321 / 1 行に「版 理由」を空白で区切って書く。版は Claude Code の版の形 (例: 2.1.360 試したら設定が読めなかった)。"
     );
     assert!(
         !q.contains("w_claude_code") && !q.contains("r_claude_code"),
         "{q}"
     );
-    w.write(
-        "win/claude-code/skipped-versions.txt",
-        "preview-1 速すぎた\n",
-    );
+    w.write(claude_code::SKIPPED_REL, "preview-1 速すぎた\n");
     assert!(first_reason(&w).0.starts_with(
-        "claude-code: 見送りの一覧の 1 行目が読めません (win/claude-code/skipped-versions.txt): preview-1 速すぎた"
+        "claude-code: 見送りの一覧の 1 行目が読めません (nix/pkgs/claude-code/skipped-versions.txt): preview-1 速すぎた"
     ));
     // どの名前も repo のファイルで確かめられなければ、GitHub に問い合わせない
     let w = World::new();
     w.write(herdr::RELEASES_REL, "not json");
+    w.write(claude_code::RELEASES_REL, "not json");
     for p in [
         "win/openssh/Install-OpenSSH.ps1",
         "win/google-japanese-input/Install-GoogleJapaneseInput.ps1",
         "win/ntn/Install-Ntn.ps1",
-        "win/claude-code/Install-ClaudeCode.ps1",
     ] {
         std::fs::remove_file(w.t.path().join("repo").join(p)).unwrap();
     }
@@ -1666,25 +1679,47 @@ fn ps1_and_skip_list_troubles() {
 #[test]
 fn winget_versions_are_ordered_and_filtered() {
     let mut w = World::new();
+    // gh は bootstrap の clone があるときだけ確かめる
+    w.bootstrapped();
     w.set_entries(
-        "claude-code",
+        "gh",
         entries(&[
-            "2.2.0",
-            "2.1.318",
+            "2.104.0",
+            "2.103.3",
             "Preview",
-            "2.1.1000",
-            "2.1.319",
+            "2.103.1000",
+            "2.103.4",
             "odd",
-            "file:2.1.320",
-            "2.1.317",
+            "file:2.103.5",
+            "2.103.2",
         ]),
     );
     w.net.releases.insert(
-        "anthropics/claude-code".into(),
-        ["2.2.0", "2.1.1000", "2.1.320", "2.1.319"]
+        "cli/cli".into(),
+        ["2.104.0", "2.103.1000", "2.103.5", "2.103.4"]
             .iter()
-            .map(|v| rel_of("claude-code", v, ago(20)))
+            .map(|v| rel_of("gh", v, ago(20)))
             .collect(),
+    );
+    // claude-code は版を release の tag から読む (後ろの付いた tag・頭の違う tag は数えない)
+    w.net.releases.insert(
+        claude_code::REPO.into(),
+        [
+            "v2.2.0",
+            "v2.1.1000",
+            "2.1.330",
+            "v2.1.321-beta",
+            "v2.1.319",
+            "v2.1.318",
+        ]
+        .iter()
+        .map(|t| Rel {
+            tag: t.to_string(),
+            published: Some(ago(20)),
+            draft: false,
+            assets: Vec::new(),
+        })
+        .collect(),
     );
     w.set_entries(
         "openssh",
@@ -1701,12 +1736,16 @@ fn winget_versions_are_ordered_and_filtered() {
     assert_eq!(r.out[1], "   Windows の OpenSSH: 10.1.0.0 → 10.1.0.1・10.2");
     assert_eq!(
         r.out[2],
-        "   Windows の Claude Code: 2.1.318 → 2.1.319・2.1.1000・2.2.0"
+        "   Claude Code: 2.1.318 → 2.1.319・2.1.1000・2.2.0"
+    );
+    assert_eq!(
+        r.out[3],
+        "   Windows の GitHub CLI: 2.103.3 → 2.103.4・2.103.1000・2.104.0"
     );
     // 見送りの一覧: BOM・CRLF・注釈と空行・前後の空白。同じ版は初めの行の理由
     let mut w2 = World::new();
     w2.write(
-        "win/claude-code/skipped-versions.txt",
+        claude_code::SKIPPED_REL,
         "\u{feff}# 見送った版\r\n\r\n  2.1.319   試したら  設定が読めなかった \r\n2.1.319 後の行\r\n",
     );
     w2.add("claude-code", "2.1.319", 20);
@@ -1727,10 +1766,7 @@ fn winget_versions_are_ordered_and_filtered() {
             },
         ]
     );
-    assert_eq!(
-        found.line().unwrap(),
-        "Windows の Claude Code: 2.1.318 → 2.1.320"
-    );
+    assert_eq!(found.line().unwrap(), "Claude Code: 2.1.318 → 2.1.320");
 }
 
 /// 候補の線を決めた名前 (pwsh の 7.6 の線) は、その線の版だけを新しい版にする (7.7 の版と Preview のディレクトリは数えない)
@@ -1774,7 +1810,7 @@ fn unicode_spaces_follow_bash_in_c_utf8() {
     w.add("claude-code", "2.1.319", 10);
     w.add("claude-code", "2.1.320", 10);
     w.write(
-        "win/claude-code/skipped-versions.txt",
+        claude_code::SKIPPED_REL,
         "\u{3000}\n\u{3000}# 全角の空白の後ろの注釈\n\u{2003}\u{205f}\t\n2.1.319 試したら設定が読めなかった\n",
     );
     w.write(
@@ -1793,14 +1829,14 @@ fn unicode_spaces_follow_bash_in_c_utf8() {
         vec![
             format!("!! {HEADING}"),
             "   Windows の ntn: 0.23.28 → 0.23.29".to_string(),
-            "   Windows の Claude Code: 2.1.318 → 2.1.320".to_string(),
+            "   Claude Code: 2.1.318 → 2.1.320".to_string(),
         ]
     );
-    w.write("win/claude-code/skipped-versions.txt", "\u{a0}\n");
+    w.write(claude_code::SKIPPED_REL, "\u{a0}\n");
     let r = w.run(CHECK);
     let failed = r.outcomes.iter().find(|o| o.kind == Kind::Failed).unwrap();
     assert!(failed.notes[0].starts_with(
-        "claude-code: 見送りの一覧の 1 行目が読めません (win/claude-code/skipped-versions.txt): \u{a0}"
+        "claude-code: 見送りの一覧の 1 行目が読めません (nix/pkgs/claude-code/skipped-versions.txt): \u{a0}"
     ));
     // わけの行頭の空白も同じ
     assert_eq!(
@@ -2075,6 +2111,16 @@ fn codex_versions_follow_releases() {
         ("rust-v0.177.3.1", None),
     ] {
         assert_eq!(codex::tag_version(tag), want, "{tag}");
+    }
+    // claude-code の tag は v<X.Y.Z> (後ろの付いた tag・頭の違う tag は版にしない)
+    for (tag, want) in [
+        ("v2.1.354", Some("2.1.354")),
+        ("v2.1.354-beta", None),
+        ("2.1.354", None),
+        ("rust-v2.1.354", None),
+        ("v2.1", None),
+    ] {
+        assert_eq!(claude_code::tag_version(tag), want, "{tag}");
     }
 
     // 手順として流す: 知らせる行と、問い合わせ (release の一覧の 100 件だけ。curl は打たない)
@@ -2921,6 +2967,55 @@ fn codex_texts_match_the_wsl_script() {
     assert_eq!(codex::SKIPPED_REL, "nix/pkgs/codex/skipped-versions.txt");
 }
 
+/// claude-code の読み方と文は WSL の check-claude-code-version.sh と同じ (場所・repo・tag の形・target・件数・題・誤りの文・release の数え方。
+/// 中身は codex と共通の release_pins.rs なので、codex と同じ字を見る)
+#[test]
+fn claude_code_texts_match_the_wsl_script() {
+    let s = script_text("nix/scripts/check-claude-code-version.sh");
+    let (owner, name) = claude_code::REPO.split_once('/').unwrap();
+    for needle in [
+        format!(
+            "releases_file=${{args[0]:-${{repo_dir}}/{}}}",
+            claude_code::RELEASES_REL
+        ),
+        format!("repo_owner={owner}"),
+        format!("repo_name={name}"),
+        format!("tag_prefix={}", claude_code::TAG_PREFIX),
+        format!("releases_first={}", claude_code::FIRST),
+        format!("targets=({})", claude_code::TARGETS.join(" ")),
+        format!("title='{}'", claude_code::TITLE),
+        format!("version_example={}", claude_code::VERSION_EXAMPLE),
+        r#"echo "!! releases.json が読めません (無い・JSON でない): ${releases_file}" >&2"#.to_string(),
+        r#"echo "!! releases.json から固定した版と sha256 を読めません (${bad# }): ${releases_file}" >&2"#.to_string(),
+        r#"[[ ${version} =~ ${version_re} ]] || bad+=" version=${version}""#.to_string(),
+        r#"[[ ${pinned_sha[${target}]} =~ ^[0-9a-f]{64}$ ]] || bad+=" sha256.${target}=${pinned_sha[${target}]}""#.to_string(),
+        r#"[[ -z ${target} ]] || bad+=" sha256.${target}=(知らない target)""#.to_string(),
+        r#"cannot_check "見送りの一覧の ${n} 行目が読めません (${skipped_label}): ${line}" \"#.to_string(),
+        r#""1 行に「版 理由」を空白で区切って書く。版は ${title} の版の形 (例: ${version_example} 試したら設定が読めなかった)。""#.to_string(),
+        r#"cannot_check "GitHub の ${repo_owner}/${repo_name} の release の一覧を読めませんでした (gh api graphql):" "${list_why}""#.to_string(),
+        r#"releases(first: $first, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { tagName publishedAt isDraft isPrerelease url } }"#.to_string(),
+        r#"-F "first=${releases_first}""#.to_string(),
+        r#"| [ .[] | select((.isDraft | not) and .publishedAt != null)"#.to_string(),
+        r#"capture("^" + $prefix + "(?<v>[0-9]+[.][0-9]+[.][0-9]+)$")"#.to_string(),
+        "| sort_by(.at)".to_string(),
+        r#"| reduce .[] as $r ([]; if any(.[]; .v == $r.v) then . else . + [$r] end)"#.to_string(),
+        r#"--argjson age "$(((now - ${at[${v}]}) / 86400))""#.to_string(),
+    ] {
+        assert!(
+            s.contains(&needle),
+            "check-claude-code-version.sh に無い: {needle}"
+        );
+    }
+    assert_eq!(
+        claude_code::RELEASES_REL,
+        "nix/pkgs/claude-code/releases.json"
+    );
+    assert_eq!(
+        claude_code::SKIPPED_REL,
+        "nix/pkgs/claude-code/skipped-versions.txt"
+    );
+}
+
 /// `reads_the_real_repo_files` が名前ごとに足す新しい版 (どの固定した版よりも新しい版。pwsh は読む線 7.6 の中、mise は年の版)
 fn far_newer(name: &str) -> &'static str {
     match name {
@@ -2966,6 +3061,13 @@ fn reads_the_real_repo_files() {
         ],
     );
     net.releases.insert(
+        claude_code::REPO.into(),
+        vec![
+            rel_of(CLAUDE_CODE, "99.0.0", ago(30)),
+            rel_of(CLAUDE_CODE, "0.0.1", ago(400)),
+        ],
+    );
+    net.releases.insert(
         cua_driver::REPO.into(),
         vec![
             rel_of(CUA_DRIVER, "99.0.0", ago(30)),
@@ -3006,6 +3108,12 @@ fn reads_the_real_repo_files() {
     assert!(
         out.lines()
             .any(|l| l.starts_with("   Codex CLI: ") && l.ends_with(" → 99.0.0")),
+        "{out}"
+    );
+    // claude-code は nix/pkgs/claude-code/releases.json の版と、隣の見送りの一覧
+    assert!(
+        out.lines()
+            .any(|l| l.starts_with("   Claude Code: ") && l.ends_with(" → 99.0.0")),
         "{out}"
     );
     // cua-driver は win/cua-driver/Install-CuaDriver.ps1 の版と、隣の見送りの一覧
@@ -3276,6 +3384,7 @@ exit "${rc}"
                 "check-winget-version.sh",
                 "check-herdr-app-version.sh",
                 "check-codex-version.sh",
+                "check-claude-code-version.sh",
                 "windows-pin-updates.sh",
             ] {
                 std::fs::copy(
@@ -3544,10 +3653,20 @@ exit "${rc}"
 
         /// codex を両方で流して比べる (WSL は check-codex-version.sh --json)。確かめられなかったときは stderr の行が runner のわけと同じ
         fn same_codex(&self, net: &Net) {
+            self.same_pinned(net, CODEX, "check-codex-version.sh");
+        }
+
+        /// claude-code を両方で流して比べる (WSL は check-claude-code-version.sh --json)
+        fn same_claude_code(&self, net: &Net) {
+            self.same_pinned(net, CLAUDE_CODE, "check-claude-code-version.sh");
+        }
+
+        /// GitHub の release から入れるもの (codex・claude-code) を両方で流して比べる。確かめられなかったときは stderr の行が runner のわけと同じ
+        fn same_pinned(&self, net: &Net, name: &'static str, script: &str) {
             self.serve(net);
-            let (rc, stdout, stderr) = self.wsl("check-codex-version.sh", &["--json"]);
-            let (target, error) = self.candidates(&[CODEX]).remove(0);
-            match self.runner(net, &[CODEX]).remove(0) {
+            let (rc, stdout, stderr) = self.wsl(script, &["--json"]);
+            let (target, error) = self.candidates(&[name]).remove(0);
+            match self.runner(net, &[name]).remove(0) {
                 Ok(f) => {
                     assert_eq!(rc, 0, "{stderr:?}");
                     assert_eq!(stdout.len(), 1, "{stdout:?}");
@@ -3704,36 +3823,7 @@ exit "${rc}"
         // WSL が境目 (90 日前) の木にあった版として全部をたどり直す版と、境目より後だけをたどる版
         w.add("starship", "1.28.0", 120);
         w.add("starship", "1.29.0", 3);
-        // release で数える名前: GitHub だけの版・合う release の無い版・同じ鍵の 2 つの release・asset の無い release・draft
-        for (v, days) in [("2.1.321", 20), ("2.1.322", 3), ("2.1.323", 9)] {
-            w.add("claude-code", v, days);
-        }
-        w.net
-            .winget
-            .get_mut(&manifest_dir(id_of("claude-code")))
-            .unwrap()
-            .extend(entries(&[
-                "2.1.325",
-                "2.2.0",
-                "Preview",
-                "odd",
-                "file:2.1.326",
-            ]));
-        let cc = w.net.releases.get_mut("anthropics/claude-code").unwrap();
-        cc.insert(0, rel_of("claude-code", "2.1.330", ago(1)));
-        cc.insert(
-            0,
-            Rel {
-                tag: "v2.2.0".into(),
-                published: None,
-                draft: true,
-                assets: Vec::new(),
-            },
-        );
-        w.write(
-            "win/claude-code/skipped-versions.txt",
-            "\u{feff}# 見送った版\r\n\r\n  2.1.322   試したら  設定が読めなかった \r\n2.1.322 後の行\r\n",
-        );
+        // release で数える名前 (git・openssh・gh): GitHub だけの版・合う release の無い版・同じ鍵の 2 つの release・asset の無い release・draft
         w.add("git", "2.56.0.5", 10);
         w.add("git", "2.56.1", 2);
         w.net
@@ -3787,7 +3877,6 @@ exit "${rc}"
         w.add("google-japanese-input", "3.35.6301.0", 12);
         // テストの repo は World の repo なので、Pw の repo にも写す
         for rel in [
-            "win/claude-code/skipped-versions.txt",
             "win/bootstrap/skipped-versions/git.txt",
             "win/google-japanese-input/Install-GoogleJapaneseInput.ps1",
         ] {
@@ -3808,10 +3897,6 @@ exit "${rc}"
         }
         // ps1 と見送りの一覧の誤り
         p.write("win/ntn/Install-Ntn.ps1", "$packageId = 'Notion.ntn'\n");
-        p.write(
-            "win/claude-code/Install-ClaudeCode.ps1",
-            "[string]$Version = '2.1'\n$packageId = 'Anthropic.ClaudeCode'\n",
-        );
         p.write("win/ghq/Install-Ghq.ps1", "[string]$Version = '1.12.0'\n");
         std::fs::remove_file(p.repo.join("win/openssh/Install-OpenSSH.ps1")).unwrap();
         p.write("win/bootstrap/skipped-versions/gh.txt", "# x\n2.104.0\n");
@@ -3826,15 +3911,7 @@ exit "${rc}"
                 &[("packageId", "Tailscale.Tailscale")],
             ),
         );
-        for n in [
-            "ntn",
-            "claude-code",
-            "ghq",
-            "openssh",
-            "gh",
-            "rustup",
-            "tailscale",
-        ] {
+        for n in ["ntn", "ghq", "openssh", "gh", "rustup", "tailscale"] {
             p.same_winget(&w.net, n);
         }
     }
@@ -3889,6 +3966,58 @@ exit "${rc}"
         p.same_codex(&net);
         p.write(codex::RELEASES_REL, "not json");
         p.same_codex(&net);
+    }
+
+    /// claude-code の口: 新しい版 (sort -V の並び)・後ろの付いた tag・頭の違う tag・draft・出た時刻の無い release・同じ版の早い方の日・
+    /// 猶予の境目・見送り (BOM・CRLF・注釈・同じ版は初めの行)・releases.json と見送りの一覧の誤り・release の一覧の別名の失敗
+    #[test]
+    fn claude_code_matches_check_claude_code_version() {
+        let Some(p) = Pw::new() else { return };
+        let mut net = base_net();
+        p.same_claude_code(&net);
+        let rel = |tag: &str, days: Option<i64>, draft: bool| Rel {
+            tag: tag.to_string(),
+            published: days.map(ago),
+            draft,
+            assets: Vec::new(),
+        };
+        let rels = net.releases.get_mut(claude_code::REPO).unwrap();
+        for r in [
+            rel("v2.1.319", Some(20), false),
+            rel("v2.1.330", Some(12), false),
+            rel("v2.1.321", Some(9), false),
+            rel("v2.1.322-beta", Some(8), false),
+            rel("2.1.323", Some(8), false),
+            rel("v2.1.324", None, true),
+            rel("v2.1.325", None, false),
+            rel("v2.1.340", Some(7), false),
+            rel("v2.1.331", Some(6), false),
+            rel("v2.1.319", Some(2), false),
+            rel("v2.2.0", Some(1), false),
+        ] {
+            rels.insert(0, r);
+        }
+        p.same_claude_code(&net);
+        p.write(
+            claude_code::SKIPPED_REL,
+            "\u{feff}# 注釈\r\n\r\n2.1.321 試したら PowerShell tool が動かなかった\r\n2.1.321 二つ目\r\n2.1.300 前に見送った\r\n",
+        );
+        p.same_claude_code(&net);
+        // release の一覧が読めない
+        let mut gone = net.clone();
+        gone.releases.remove(claude_code::REPO);
+        p.same_claude_code(&gone);
+        // 見送りの一覧と releases.json の誤り
+        p.write(claude_code::SKIPPED_REL, "2.1 速すぎた\n");
+        p.same_claude_code(&net);
+        p.write(claude_code::SKIPPED_REL, "");
+        p.write(
+            claude_code::RELEASES_REL,
+            r#"{"version":"2.1","sha256":{"win32-x64":"ABC","zz-new":"x"}}"#,
+        );
+        p.same_claude_code(&net);
+        p.write(claude_code::RELEASES_REL, "not json");
+        p.same_claude_code(&net);
     }
 
     /// herdr-app・herdr-core の口: 新しい版・見送り (HEAD を打たない)・404 (redirect の先も)・Last-Modified (redirect の先も) の日数・出た日を

@@ -6,4 +6,4 @@
 # off で立てる (ユーザーの指示 2026-10-20。旧 herdr の子から続く決まり。selector の既定も付けない)。
 # --effort (子ごとに選ぶ)・--no-chrome か --chrome・--settings (pack の JSON)・--continue か --resume・依頼は、pjp child が足す。
 # selector の既定のモデル・権限が変わったら、ここも合わせる。
-args = ["--dangerously-skip-permissions", "--model", "claude-opus-5-5"]
+args = ["--dangerously-skip-permissions", "--model", "claude-opus-5-6"]

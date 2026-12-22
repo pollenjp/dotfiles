@@ -11,6 +11,7 @@ flake_lock_age = ["nix/scripts/flake-lock-age.sh"]
 #   無い (skip と下の [upstream_cleanup] は、次に足す例外のために残す)
 # - nix/pkgs/herdr-core/: 版は [[pins]] の windows (releases.json の herdr-app・herdr-core) で見る
 # - nix/pkgs/codex/: 版は [[pins]] の windows (releases.json の codex。Windows の Install-Codex.ps1 と同じファイル) で見る
+# - nix/pkgs/claude-code/: 版は [[pins]] の windows (releases.json の claude-code。Windows の Install-ClaudeCode.ps1 と同じファイル) で見る
 # - nix/pkgs/op-reason/: 自作のアプリ (WSL の op の wrapper) の Release。公開からの猶予を置かず、Release を出す流れで
 #   win/op-reason/ と同じ PR で上げる (nix/README.md の「op-reason の新しい版を出したとき」)。印 # release-source: も置かない
 # - nix/pkgs/ask-reason/: 自作のアプリ (エージェントのコマンドの前に理由の窓を出す) の Release。公開からの猶予を置かず、Release を出す
@@ -19,7 +20,7 @@ flake_lock_age = ["nix/scripts/flake-lock-age.sh"]
 #   まだ載せていない。nix/README.md の「T3 Code の版を上げる」)。印 # release-source: も置かない
 # - nix/pkgs/superpowers/: agy・Codex に配る superpowers の skill。版は release.json (Windows の runner も読む) に固定し、Claude Code の
 #   plugin の版と揃えて手で上げる (nix/README.md の「superpowers を agy・Codex に配る」)。印 # release-source: も置かない
-skip = ["nix/pkgs/upstream/", "nix/pkgs/herdr-core/", "nix/pkgs/codex/", "nix/pkgs/op-reason/", "nix/pkgs/ask-reason/", "nix/pkgs/t3-code/", "nix/pkgs/superpowers/"]
+skip = ["nix/pkgs/upstream/", "nix/pkgs/herdr-core/", "nix/pkgs/codex/", "nix/pkgs/claude-code/", "nix/pkgs/op-reason/", "nix/pkgs/ask-reason/", "nix/pkgs/t3-code/", "nix/pkgs/superpowers/"]
 
 # release-age.nix の fromUpstream の消し時を見る (dotfiles だけの仕組み。nix/README.md の「猶予の日数と例外」)
 [upstream_cleanup]
@@ -53,6 +54,11 @@ run = ["nix", "build", "--no-link", "-L", "./nix#checks.x86_64-linux.codex-test"
 when = ["nix/pkgs/codex/"]
 
 [[checks]]
+name = "claude-code"
+run = ["nix", "build", "--no-link", "-L", "./nix#checks.x86_64-linux.claude-code-test"]
+when = ["nix/pkgs/claude-code/"]
+
+[[checks]]
 name = "superpowers"
 run = ["nix", "build", "--no-link", "-L", "./nix#checks.x86_64-linux.superpowers-skills-test"]
 when = ["nix/pkgs/superpowers/"]
@@ -80,10 +86,11 @@ name = "win-ntn"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/ntn/Install-Ntn.Tests.ps1"]
 when = ["win/ntn/", "win/winget/"]
 
+# Install-ClaudeCode.Tests.ps1 は repo の nix/pkgs/claude-code/releases.json も読む
 [[checks]]
 name = "win-claude-code"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/claude-code/Install-ClaudeCode.Tests.ps1"]
-when = ["win/claude-code/", "win/winget/"]
+when = ["win/claude-code/", "nix/pkgs/claude-code/releases.json"]
 
 [[checks]]
 name = "t3-code"
@@ -130,12 +137,12 @@ name = "win-winget"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/winget/Install-WinGet.Tests.ps1"]
 when = ["win/winget/"]
 
-# winget の portable の道具の共通の枠 (win/winget/WingetPortable.ps1)。道具ごとの入口 (ntn・claude-code・ghq・fzf・starship・mise) の
+# winget の portable の道具の共通の枠 (win/winget/WingetPortable.ps1)。道具ごとの入口 (ntn・ghq・fzf・starship・mise) の
 # 試験も、枠を読むので when に win/winget/ を持つ。この試験は枠を使う入口を全部起こすので、入口の版を上げたときも流す
 [[checks]]
 name = "win-winget-portable"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/winget/WingetPortable.Tests.ps1"]
-when = ["win/winget/", "win/ntn/", "win/claude-code/", "win/ghq/", "win/fzf/", "win/starship/", "win/mise/"]
+when = ["win/winget/", "win/ntn/", "win/ghq/", "win/fzf/", "win/starship/", "win/mise/"]
 
 [[checks]]
 name = "win-codex"

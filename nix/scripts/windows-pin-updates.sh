@@ -19,7 +19,7 @@
 #   openssh                 win/openssh/Install-OpenSSH.ps1              check-winget-version.sh --json
 #   google-japanese-input   win/google-japanese-input/Install-*.ps1      check-winget-version.sh --json
 #   ntn                     win/ntn/Install-Ntn.ps1                      check-winget-version.sh --json
-#   claude-code             win/claude-code/Install-ClaudeCode.ps1       check-winget-version.sh --json
+#   claude-code             nix/pkgs/claude-code/releases.json           check-claude-code-version.sh --json
 #   tailscale               win/tailscale/Install-Tailscale.ps1          check-winget-version.sh --json
 #   ghq・fzf                win/ghq/Install-Ghq.ps1・win/fzf/Install-Fzf.ps1
 #                                                                        check-winget-version.sh --json
@@ -47,8 +47,8 @@
 # 見送りの一覧の場所を出す。確かめられない名前があれば、出せるものを出したうえで exit 2。
 #
 # 口は名前ごとに並べて起こし (fetch_all)、全部が返ってから名前の順に出す。どの口も GitHub を GraphQL で 1〜数回読む
-# (check-winget-version.sh・check-herdr-app-version.sh・check-codex-version.sh の頭の「GitHub の問い合わせ」) ので、全部の名前でも
-# 数秒で返る。
+# (check-winget-version.sh・check-herdr-app-version.sh・check-codex-version.sh・check-claude-code-version.sh の頭の
+# 「GitHub の問い合わせ」) ので、全部の名前でも数秒で返る。
 #
 # ## JSON の口 (--list --json・--candidates --json)
 #
@@ -68,7 +68,7 @@
 #   つきで入れる)。published・age_days は、出た日の分からない版 (見送った版の多く・release と突き合わせられない版) で null。
 #   url はいつも文字列 (release notes などが無い版は winget-pkgs の manifest のディレクトリ)。targets は --candidates の上げ先と
 #   同じ選び方で、日数ごとに版か null
-# - winget_id は winget で入れないもの (codex・herdr-app・herdr-core) で null。files は版を書くファイル (ps1 か releases.json)
+# - winget_id は winget で入れないもの (claude-code・codex・herdr-app・herdr-core) で null。files は版を書くファイル (ps1 か releases.json)
 # - 確かめられなかった名前は error にわけを書き、ほかの名前は出したうえで exit 2 (stdout の JSON は読める)。ps1 が読めない
 #   名前は title が名前・files が []・pinned が ""・winget_id と skip_file が null。出た日を確かめられなかった名前・gh が
 #   無いときは candidates が []・targets が全部 null
@@ -194,10 +194,11 @@ fetch_run() {
       echo "${rc}" >"${tmp}/herdr-app.rc"
       echo "${rc}" >"${tmp}/herdr-core.rc"
       ;;
-    codex)
-      timeout "${fetch_limit}" "${BASH}" "${script_dir}/check-codex-version.sh" --json "${flag[@]}" \
-        >"${tmp}/codex.json" 2>"${tmp}/codex.err" </dev/null || rc=$?
-      echo "${rc}" >"${tmp}/codex.rc"
+    # GitHub の release から入れるもの (版と sha256 は nix/pkgs/<名前>/releases.json)。口は check-<名前>-version.sh
+    claude-code | codex)
+      timeout "${fetch_limit}" "${BASH}" "${script_dir}/check-${name}-version.sh" --json "${flag[@]}" \
+        >"${tmp}/${name}.json" 2>"${tmp}/${name}.err" </dev/null || rc=$?
+      echo "${rc}" >"${tmp}/${name}.rc"
       ;;
     *)
       timeout "${fetch_limit}" "${BASH}" "${script_dir}/check-winget-version.sh" --json "${flag[@]}" "${name}" \
@@ -268,9 +269,9 @@ fetch_local() {
         cp "${tmp}/herdr-app.local.err" "${tmp}/herdr-core.local.err"
       fi
       ;;
-    codex)
-      "${BASH}" "${script_dir}/check-codex-version.sh" --json --offline \
-        >"${tmp}/codex.local.json" 2>"${tmp}/codex.local.err" </dev/null || rc=$?
+    claude-code | codex)
+      "${BASH}" "${script_dir}/check-${name}-version.sh" --json --offline \
+        >"${tmp}/${name}.local.json" 2>"${tmp}/${name}.local.err" </dev/null || rc=$?
       ;;
     *)
       "${BASH}" "${script_dir}/check-winget-version.sh" --json --offline "${name}" \

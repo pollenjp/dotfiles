@@ -82,11 +82,9 @@ summary_warn() {
 
 # claude の探し方。
 #
-# claude は mise 管理 (bootstrap-mise.sh が入れる)。そして mise は
-# `mise activate` 方式で、install 先を **シェル起動時に** PATH へ前置する
-# (shim ディレクトリは PATH に無い)。同じ setup.sh の実行内で mise が
-# claude を入れた直後は PATH が古いままなので command -v では見つからない。
-# その場合は mise which で実体を引く。
+# claude は home-manager が nix/pkgs/claude-code で profile に入れる (前は bootstrap-mise.sh が mise で入れていた)。setup は
+# switch の後にこの手順を流すが、素の login の env で流すと profile の bin が PATH に無いことがあるので、PATH に無ければ
+# profile の置き場所を直に見る。
 # 素の claude の wrapper (dotfiles.claude.tokens.default のホストの ~/.local/share/claude-account/bin/claude。素の claude を token で
 # 起こす。home/modules/claude.nix) は飛ばす。plugin の出し入れに token は要らず、token がまだ無いと wrapper は claude を起こさずに止まる。
 # wrapper は claude-account の script への link なので、PATH の綴りによらず、辿った先が …/bin/claude-account なら飛ばす (readlink -f の
@@ -102,8 +100,14 @@ while IFS= read -r c; do
   claude=${c}
   break
 done < <(type -ap claude 2>/dev/null || true)
-if [[ -z ${claude} ]] && command -v mise &>/dev/null; then
-  claude=$(mise which claude 2>/dev/null || true)
+# PATH に無ければ (素の login の env で流したなど)、home-manager の profile の claude (nix/pkgs/claude-code) を探す
+if [[ -z ${claude} ]]; then
+  for c in "${HOME}/.nix-profile/bin/claude" "${HOME}/.local/state/nix/profiles/profile/bin/claude"; do
+    if [[ -x ${c} ]]; then
+      claude=${c}
+      break
+    fi
+  done
 fi
 
 # 見つからないときに exit 1 しないのは、setup.sh が手順を 1 つ失敗させると
@@ -111,7 +115,7 @@ fi
 # bootstrap-claude-skills.sh が鍵の無いマシンで exit 0 しているのと同じ扱い。
 if [[ -z ${claude} || ! -x ${claude} ]]; then
   warn "claude が見つかりません。プラグインの導入は飛ばします。" \
-    "先に ./nix/scripts/bootstrap-mise.sh を実行してから" \
+    "先に home-manager switch (~/dotfiles/setup --update) で claude (nix/pkgs/claude-code) を入れてから" \
     "  ~/dotfiles/setup --steps bootstrap-claude-plugins" \
     "で入れ直してください。"
   exit 0

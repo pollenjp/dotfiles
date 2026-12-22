@@ -11,7 +11,7 @@
 #
 # ## 確かめること
 #
-#   - 名前 (openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・mise・git・gh・pwsh・vs-buildtools・rustup) を最初の引数に取る。名前が無い・知らない名前は、gh を
+#   - 名前 (openssh・google-japanese-input・ntn・tailscale・ghq・fzf・starship・mise・git・gh・pwsh・vs-buildtools・rustup) を最初の引数に取る。名前が無い・知らない名前は、gh を
 #     呼ばずに exit 2。名前だけ渡すと、repo の win/<ディレクトリ>/ の ps1 と見送りの一覧を読む
 #
 #   OpenSSH (出た日は GitHub の release):
@@ -39,12 +39,6 @@
 #   ntn (出た日は winget-pkgs に載った日):
 #   - Install-Ntn.ps1 の形から読み、winget-pkgs の manifests/n/Notion/ntn を見る。GitHub の release は引かない
 #   - 新しい版が載って 29 日なら exit 0 で待ち、30 日たったら exit 1 で manifest の URL を添える
-#
-#   Claude Code (出た日は GitHub の release):
-#   - Install-ClaudeCode.ps1 の形から読み、winget-pkgs の manifests/a/Anthropic/ClaudeCode と anthropics/claude-code の
-#     release (直近 100 件) を見る。GitHub の最新は v の付かない版で出す
-#   - 新しい winget の版が GitHub に出て 30 日たったら exit 1 で release notes の URL を添える
-#   - GitHub にある版が winget に無いのは、30 日たつまで ※ で待ち、たったら exit 1
 #
 #   Tailscale (出た日は winget-pkgs に載った日):
 #   - Install-Tailscale.ps1 の形から読み、winget-pkgs の manifests/t/Tailscale/Tailscale を見る。GitHub の release は引かない
@@ -346,7 +340,6 @@ manifest_dir_of() {
     openssh) echo manifests/m/Microsoft/OpenSSH/Preview ;;
     google-japanese-input) echo manifests/g/Google/JapaneseIME ;;
     ntn) echo manifests/n/Notion/ntn ;;
-    claude-code) echo manifests/a/Anthropic/ClaudeCode ;;
     tailscale) echo manifests/t/Tailscale/Tailscale ;;
     ghq) echo manifests/x/x-motemen/ghq ;;
     fzf) echo manifests/j/junegunn/fzf ;;
@@ -368,7 +361,6 @@ ps1_of() {
     openssh) echo Install-OpenSSH.ps1 ;;
     google-japanese-input) echo Install-GoogleJapaneseInput.ps1 ;;
     ntn) echo Install-Ntn.ps1 ;;
-    claude-code) echo Install-ClaudeCode.ps1 ;;
     tailscale) echo Install-Tailscale.ps1 ;;
     ghq) echo Install-Ghq.ps1 ;;
     fzf) echo Install-Fzf.ps1 ;;
@@ -454,29 +446,6 @@ releases_json() {
           browser_download_url: "https://github.com/PowerShell/Win32-OpenSSH/releases/download/\($tag)/OpenSSH-Win64.zip",
           digest: "sha256:23f50f3458c4c5d0b12217c6a5ddfde0137210a30fa870e98b29827f7b43aba5" }
       ]
-    }'
-  done | jq -s '.'
-}
-
-# anthropics/claude-code の releases (新しい順)。引数は「tag|公開日時」(3 つめに |pre を足すと prerelease にする)。
-# 本物は版ごとに 1 つ出し、成果物は付けない (配布物は downloads.claude.ai)
-claude_releases_json() {
-  local e tag at pre
-  for e in "$@"; do
-    IFS='|' read -r tag at pre <<<"${e}"
-    jq -n --arg tag "${tag}" --arg at "${at}" --arg pre "${pre}" '{
-      url: "https://api.github.com/repos/anthropics/claude-code/releases/262000000",
-      html_url: ("https://github.com/anthropics/claude-code/releases/tag/" + $tag),
-      id: 262000000,
-      tag_name: $tag,
-      target_commitish: "main",
-      name: $tag,
-      draft: false,
-      prerelease: ($pre == "pre"),
-      created_at: $at,
-      published_at: $at,
-      assets: [],
-      body: "## What'"'"'s changed\n\n- Bug fixes"
     }'
   done | jq -s '.'
 }
@@ -626,25 +595,6 @@ write_ntn_ps1() {
   } >"$1"
 }
 
-# Install-ClaudeCode.ps1 の形 ($packageId は関数の中)。引数は write_openssh_ps1 と同じ
-write_claude_code_ps1() {
-  {
-    printf '\xef\xbb\xbf<#\n.SYNOPSIS\nWindows の Claude Code (winget の Anthropic.ClaudeCode) を、決めた版に揃える。\n#>\n'
-    printf '[CmdletBinding()]\nparam(\n'
-    if [[ -n $2 ]]; then
-      printf "    [string]\$Version = '%s',\n" "$2"
-    fi
-    # shellcheck disable=SC2016
-    printf '    [switch]$Check,\n    [switch]$IfMissing\n)\n\n'
-    # shellcheck disable=SC2016
-    printf 'function Invoke-InstallClaudeCode {\n    param([string]$Version, [switch]$Check, [switch]$IfMissing)\n'
-    if [[ $3 != - ]]; then
-      printf "    \$packageId = '%s'\n" "$3"
-    fi
-    printf '}\n'
-  } >"$1"
-}
-
 # Install-Tailscale.ps1 の形 ($packageId は関数の中)。引数は write_openssh_ps1 と同じ
 write_tailscale_ps1() {
   {
@@ -732,7 +682,6 @@ new_case() {
     openssh) write_openssh_ps1 "${d}/Install-OpenSSH.ps1" "$2" "${id:-Microsoft.OpenSSH.Preview}" ;;
     google-japanese-input) write_gime_ps1 "${d}/Install-GoogleJapaneseInput.ps1" "$2" "${id:-Google.JapaneseIME}" ;;
     ntn) write_ntn_ps1 "${d}/Install-Ntn.ps1" "$2" "${id:-Notion.ntn}" ;;
-    claude-code) write_claude_code_ps1 "${d}/Install-ClaudeCode.ps1" "$2" "${id:-Anthropic.ClaudeCode}" ;;
     tailscale) write_tailscale_ps1 "${d}/Install-Tailscale.ps1" "$2" "${id:-Tailscale.Tailscale}" ;;
     ghq) write_portable_ps1 "${d}/Install-Ghq.ps1" "$2" "${id:-x-motemen.ghq}" Ghq ;;
     fzf) write_portable_ps1 "${d}/Install-Fzf.ps1" "$2" "${id:-junegunn.fzf}" Fzf ;;
@@ -1481,52 +1430,6 @@ for spec in \
   fi
 done
 
-echo "-- claude-code"
-pkg=claude-code
-
-# 2026-11-14 の winget-pkgs (manifests/a/Anthropic/ClaudeCode の新しい方。2.1.313・2.1.315 は無い) と GitHub の release
-c_pin=2.1.318
-cc_winget_now=$(contents_json 2.1.314 2.1.316 2.1.317 "${c_pin}")
-cc_winget_next=$(contents_json 2.1.314 2.1.316 2.1.317 "${c_pin}" 2.1.321)
-# 固定した版 (winget の最新) の release を 40 日前に出たことにした 1 件
-c_pin_rel="v2.1.318|$(ago 40)"
-
-# cc1. 固定した版が winget の最新で、GitHub の最新も同じ: exit 0。manifests/a/Anthropic/ClaudeCode と
-#      anthropics/claude-code の release (直近 100 件) を見る。GitHub の最新は v の付かない版で出す
-d=$(new_case cc1 "${c_pin}" -)
-FAKE_GH_CONTENTS="${cc_winget_now}" FAKE_GH_RELEASES=$(claude_releases_json "${c_pin_rel}" "v2.1.317|$(ago 41)") run "${d}" 0
-if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && seen "${d}" -F 'Windows の Claude Code (winget の Anthropic.ClaudeCode)' \
-  && called "${d}" -F 'tree=master:manifests/a/Anthropic/ClaudeCode ' \
-  && called "${d}" -F 'owner=anthropics name=claude-code first=100 ' \
-  && seen_out "${d}" -E '^  GitHub の最新 : 2\.1\.318 \(v2\.1\.318、出て 40 日\)$'; then
-  ok "claude-code: 固定した版が最新なら exit 0 (anthropics/claude-code の release を 100 件読み、GitHub の最新は v の付かない版で出す)"
-else
-  ng "claude-code: 最新" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
-fi
-
-# cc2. 新しい winget の版 2.1.321 が GitHub に出て 31 日: exit 1 で release notes の URL を出す
-d=$(new_case cc2 "${c_pin}" -)
-FAKE_GH_CONTENTS="${cc_winget_next}" FAKE_GH_RELEASES=$(claude_releases_json "v2.1.321|$(ago 31)" "${c_pin_rel}") run "${d}" 0
-if [[ $(rc "${d}") == 1 ]] && seen "${d}" '⚠ 固定した版 2\.1\.318 より新しい版が winget にある: 2\.1\.321' \
-  && seen "${d}" -F 'https://github.com/anthropics/claude-code/releases/tag/v2.1.321' \
-  && seen "${d}" -F 'Claude Code の新しい版が出たとき'; then
-  ok "claude-code: 新しい winget の版が GitHub に出て 31 日なら exit 1 で release notes の URL を出す"
-else
-  ng "claude-code: 猶予がたった" "rc=$(rc "${d}") $(outerr "${d}")"
-fi
-
-# cc3. GitHub にある 2.1.325 が winget に無い: 29 日なら ※ で待ち、31 日なら exit 1 (パッケージ ID が移ったかもしれない)
-d=$(new_case cc3 "${c_pin}" -)
-FAKE_GH_CONTENTS="${cc_winget_now}" FAKE_GH_RELEASES=$(claude_releases_json "v2.1.325|${at29}" "${c_pin_rel}") run "${d}" 0
-d2=$(new_case cc3b "${c_pin}" -)
-FAKE_GH_CONTENTS="${cc_winget_now}" FAKE_GH_RELEASES=$(claude_releases_json "v2.1.325|$(ago 31)" "${c_pin_rel}") run "${d2}" 0
-if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && seen "${d}" 'GitHub の 2\.1\.325 が winget の Anthropic\.ClaudeCode にまだ無い.*あと 1 日' \
-  && [[ $(rc "${d2}") == 1 ]] && seen "${d2}" -F 'winget search ClaudeCode'; then
-  ok "claude-code: GitHub にあって winget に無い版は、29 日なら ※ で待ち、31 日なら exit 1"
-else
-  ng "claude-code: winget に無い版" "rc=$(rc "${d}")/$(rc "${d2}") $(outerr "${d}") / $(outerr "${d2}")"
-fi
-
 echo "-- bootstrap (git・gh・vs-buildtools・rustup)"
 
 # 2026-11-15 の winget-pkgs と GitHub の release (win/bootstrap/Install-Bootstrap.ps1 の固定した版のまわり)
@@ -1723,14 +1626,14 @@ else
 fi
 
 # j3. --json --dates (GitHub の release): release の日と URL を入れる。新しい版が無ければ newer は空
-pkg=claude-code
-d=$(new_case j3 "${c_pin}" -)
-FAKE_GH_CONTENTS="${cc_winget_next}" FAKE_GH_RELEASES=$(claude_releases_json "v2.1.321|$(ago 5)" "${c_pin_rel}") \
-  run_args "${d}" 0 --json --dates claude-code "${d}/Install-ClaudeCode.ps1" "${d}/skipped-versions.txt"
-d2=$(new_case j3b "${c_pin}" -)
-FAKE_GH_CONTENTS="${cc_winget_now}" run_args "${d2}" 0 --json claude-code "${d2}/Install-ClaudeCode.ps1" "${d2}/skipped-versions.txt"
-if [[ $(rc "${d}") == 0 ]] && jq -e '.datesFrom == "github" and .datesChecked == true and .newer[0].version == "2.1.321"
-    and .newer[0].age == 5 and .newer[0].url == "https://github.com/anthropics/claude-code/releases/tag/v2.1.321"' "${d}/out" >/dev/null \
+pkg=gh
+d=$(new_case j3 2.103.3 -)
+FAKE_GH_CONTENTS=$(contents_json 2.103.3 2.104.0) FAKE_GH_RELEASES=$(plain_releases_json cli/cli "v2.104.0|$(ago 5)" "${gh_pin_rel}") \
+  run_args "${d}" 0 --json --dates gh "${d}/Install-Bootstrap.ps1" "${d}/skipped-versions.txt"
+d2=$(new_case j3b 2.103.3 -)
+FAKE_GH_CONTENTS=$(contents_json 2.103.1 2.103.2 2.103.3) run_args "${d2}" 0 --json gh "${d2}/Install-Bootstrap.ps1" "${d2}/skipped-versions.txt"
+if [[ $(rc "${d}") == 0 ]] && jq -e '.datesFrom == "github" and .datesChecked == true and .newer[0].version == "2.104.0"
+    and .newer[0].age == 5 and .newer[0].url == "https://github.com/cli/cli/releases/tag/v2.104.0"' "${d}/out" >/dev/null \
   && [[ $(rc "${d2}") == 0 ]] && jq -e '.newer == [] and .pinnedListed == true' "${d2}/out" >/dev/null; then
   ok "--json --dates: GitHub の release の日と URL を入れ、新しい版が無ければ newer は空"
 else
@@ -1738,11 +1641,11 @@ else
 fi
 
 # j4. release の一覧が取れない: exit 0 で datesChecked を false にし、datesProblem にわけを入れる
-d=$(new_case j4 "${c_pin}" -)
-FAKE_GH_CONTENTS="${cc_winget_next}" FAKE_GH_RELEASES_RC=1 FAKE_GH_RELEASES_ERR='HTTP 403: API rate limit exceeded' \
-  run_args "${d}" 0 --json --dates claude-code "${d}/Install-ClaudeCode.ps1" "${d}/skipped-versions.txt"
+d=$(new_case j4 2.103.3 -)
+FAKE_GH_CONTENTS=$(contents_json 2.103.3 2.104.0) FAKE_GH_RELEASES_RC=1 FAKE_GH_RELEASES_ERR='HTTP 403: API rate limit exceeded' \
+  run_args "${d}" 0 --json --dates gh "${d}/Install-Bootstrap.ps1" "${d}/skipped-versions.txt"
 if [[ $(rc "${d}") == 0 ]] && jq -e '.datesChecked == false and (.datesProblem | test("rate limit"))
-    and .newer[0].version == "2.1.321" and .newer[0].published == null' "${d}/out" >/dev/null; then
+    and .newer[0].version == "2.104.0" and .newer[0].published == null' "${d}/out" >/dev/null; then
   ok "--json --dates: release の一覧が取れなければ、exit 0 で datesChecked を false にし、わけを datesProblem に入れる"
 else
   ng "--json --dates の失敗" "rc=$(rc "${d}") $(outerr "${d}")"
@@ -1994,7 +1897,6 @@ for spec in \
   'openssh|win/openssh|10.0.0.0|10.1.0.0' \
   'google-japanese-input|win/google-japanese-input|3.34.6260.0|3.35.6300.0' \
   'ntn|win/ntn|0.23.28|0.23.29' \
-  'claude-code|win/claude-code|2.1.318|2.1.321' \
   'tailscale|win/tailscale|1.104.5|1.104.6' \
   'ghq|win/ghq|1.12.0|1.12.1' \
   'fzf|win/fzf|0.75.0|0.76.0' \
@@ -2022,7 +1924,6 @@ for spec in \
   fi
   case ${pkg} in
     openssh) releases=${releases_now} ;;
-    claude-code) releases=$(claude_releases_json 'v2.1.318|2026-11-04T00:01:03Z') ;;
     git) releases=$(plain_releases_json git-for-windows/git 'v2.56.0.windows.4|2026-10-26T07:05:26Z') ;;
     gh) releases=$(plain_releases_json cli/cli 'v2.103.3|2026-10-26T19:20:08Z') ;;
     *) releases='' ;;

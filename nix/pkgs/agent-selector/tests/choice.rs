@@ -5,7 +5,7 @@
 //! 各エージェント (`claude`・`agy`・`codex`) の選択肢・既定・引数仕様 (`choice`) と CLI 引数解釈 (`app::parse_args`)。
 //!
 //! - effort・model の既定は値を明示する (ADR 143)。「付けない」は選択肢の先頭 (index 0) に残る
-//! - claude の既定引数は `CLAUDE_DEFAULT_ARGS` (`--effort high --model claude-opus-5-5 --dangerously-skip-permissions`)
+//! - claude の既定引数は `CLAUDE_DEFAULT_ARGS` (`--effort high --model claude-opus-5-6 --dangerously-skip-permissions`)
 //! - agy の既定引数は `--model gemini-4-neon-high --dangerously-skip-permissions` (effort は既定で付けない・Remote Control は既定 off・
 //!   effort に `max` が無い・`--remote-control` に `=` を付けない)
 //! - codex の既定引数は `-c model_reasoning_effort="high" -m gpt-6.3-astra --dangerously-bypass-approvals-and-sandbox --no-daemon`
@@ -53,7 +53,7 @@ fn claude_defaults_name_effort_and_model() {
             "--effort",
             "high",
             "--model",
-            "claude-opus-5-5",
+            "claude-opus-5-6",
             "--dangerously-skip-permissions"
         ]
     );

@@ -479,7 +479,7 @@ commit の日時は公開の日時より古い側に出るので、公開で選�
 その commit では CI の `lock-age` が落ちるが、**それは意図どおり**。通したいときは
 `workflow_dispatch` の `min_release_age_days` に `0` を入れて再実行する。
 
-mise で入れるもの（言語ランタイム・`claude`・各 repo の `mise.toml` のツール）の遅延は別の口で、期間を区切って
+mise で入れるもの（言語ランタイム・`agy`・`cursor-agent`・各 repo の `mise.toml` のツール）の遅延は別の口で、期間を区切って
 緩められる（[遅延を期間付きで緩める](#遅延-minimum_release_age-を期間付きで緩める)）。
 
 #### 閉包のスキャンと pin↔先端の差分 (遅延の補完)
@@ -897,8 +897,8 @@ DOTFILES_BACKUP_EXT=bak ~/dotfiles/setup --update
 
 | スクリプト | order | 理由 |
 | --- | --- | --- |
-| `bootstrap-mise.sh` | 10 | `claude` と rust (rustup) を入れる |
-| `bootstrap-claude-plugins.sh` | 20 | その `claude` を使う |
+| `bootstrap-mise.sh` | 10 | rust (rustup) を入れ、前に mise で入れた `claude` を `[tools]` から外す（`claude` そのものは switch が `nix/pkgs/claude-code` で入れる） |
+| `bootstrap-claude-plugins.sh` | 20 | `claude` を使う（前の mise の `claude` を外した後に流し、固定した版の `claude` を引く） |
 | その他 | 50（既定） | 依存なし |
 | `bootstrap-dotfiles-private.sh` | 50 | private な dotfiles-private を取る。中身を読む `bootstrap-ssh-config.sh` (60) より先ならよい (既定と同じ値を書いてある)。clone があれば、手順 2.4 `private-fetch` が同じ script を switch の前にも流し、そのときはこの手順を飛ばす |
 | `bootstrap-pjp.sh` | 55 | `bootstrap-claude-skills.sh`（50）が取得した claude-skills の clone から、shim を `pjp-skills` として入れて (前の `~/.cargo/bin/pjp` は外す) 道具を作る。cargo は `bootstrap-mise.sh`（10）の rust が入れる（[後述](#claude-skills-の-rust-の道具-shim-の-pjp)） |
@@ -1000,7 +1000,7 @@ clone がまだ無かったので stub を指している。setup はこれを�
 | 2.5 | `./nix/scripts/setup-local-flake.sh` | `local-flake` | `~/dotfiles` を用意する（[前述](#置き場所)） |
 | 3 | `nix run ~/dotfiles#home-manager -- switch --flake ~/dotfiles#<host>` | `switch` | 初回はこの形。既存ファイルの扱いは[前述](#既存ファイルを退避するか選ぶ) |
 | 3.5 | systemd の linger を有効にする | `linger` | `dotfiles.linger.enable = true`（既定は herdr-core と同じ。herdr-core を足した Linux か、グループ all の Linux なら true）のマシンで、linger が有効でなければ `sudo loginctl enable-linger` を打つ（ほかのマシンでは何もしない。NixOS では打たずに nixos-config を案内する。[後述](#ログアウトしても止めない-linger)） |
-| 4 | `./nix/scripts/bootstrap-mise.sh` | `bootstrap-mise` | mise のグローバル設定・言語ランタイム・`claude`（[後述](#claude-だけ-mise-に置いている理由)）・`cursor-agent`（`dotfiles.cursorAgent.enable` のホストだけ。[後述](#cursor-agent-も-mise-に置いている理由)）・rust（rustup。`privateSkills.enable` のホストだけ。[後述](#claude-skills-の-rust-の道具-shim-の-pjp)） |
+| 4 | `./nix/scripts/bootstrap-mise.sh` | `bootstrap-mise` | mise のグローバル設定・言語ランタイム・前に mise で入れた `claude` を外す（[後述](#claude-は-nix-の-package-で入れる)）・`cursor-agent`（`dotfiles.cursorAgent.enable` のホストだけ。[後述](#cursor-agent-も-mise-に置いている理由)）・rust（rustup。`privateSkills.enable` のホストだけ。[後述](#claude-skills-の-rust-の道具-shim-の-pjp)） |
 | 4.1 | `./nix/scripts/bootstrap-claude-plugins.sh` | `bootstrap-claude-plugins` | Claude Code の公式プラグイン導入（後述） |
 | 5 | `~/.config/mise/config.toml` を手で整理 | — | 既存マシンのみ（後述） |
 | 6 | `./nix/scripts/bootstrap-claude-hook.sh` | `bootstrap-claude-hook` | Claude Code のフック登録（ガード・解説動画の知らせ・走り切りの念押し・1Password の承認の知らせ・ほかの repo への参照で止める・public な repo へ出す前に語を確かめる・設計の文書を `docs/` に書かせない・PR の assignee の念押し・`op.exe` の直打ちを止める） |
@@ -1098,8 +1098,8 @@ nix run ~/dotfiles#home-manager -- switch --flake ~/dotfiles#<ホスト>
 冪等なので何度実行してもよい。詳細は後述の「mise との役割分担」を参照。遅延（`minimum_release_age`）は
 option の値を書く（[遅延を期間付きで緩める](#遅延-minimum_release_age-を期間付きで緩める)）。
 
-`claude` もここで入る。グローバルな CLI なので役割分担どおりなら Nix 側だが、
-例外にしている（[理由](#claude-だけ-mise-に置いている理由)）。Cursor の CLI（`cursor-agent`）も同じ理由でここで入るが、
+`claude` はここでは入れない（home-manager の switch が `nix/pkgs/claude-code` で入れる。[後述](#claude-は-nix-の-package-で入れる)）。前に mise で入れた
+`claude` が `[tools]` に残っていれば、ここが外す。Cursor の CLI（`cursor-agent`）は、リリースの頻度が `flake.lock` の更新周期に合わないのでここで入るが、
 入れるのは `dotfiles.cursorAgent.enable` が true のマシンだけ（`minimum` では既定で入れず、`all` では入れる。[理由と入れ方](#cursor-agent-も-mise-に置いている理由)）。
 
 #### 2.1 Claude Code の公式プラグイン (手順 4.1)
@@ -1149,9 +1149,8 @@ marketplace の clone は SSH（`git@github.com:`）で行われるので GitHub
 - スキャンの結果は repo の `CLAUDE-SECURITY-<時刻>/` に書かれる（中に自前の `.gitignore` を置く）
 - hook は外へ通信しない（metrics は Claude Code に渡す JSON を標準出力に出すだけ）
 
-> ⚠️ `claude` は `bootstrap-mise.sh` が入れるので、**このスクリプトはその後に走る必要がある**。
-> 実行順は `bootstrap-mise.sh` の `order: 10` と、こちらの `order: 20` で決めている
-> （[後述](#bootstrap-の実行順)）。
+> `claude` は home-manager の switch（手順 3）が `nix/pkgs/claude-code` で入れる。前に mise で入れた `claude` は `bootstrap-mise.sh`（`order: 10`）が
+> `[tools]` から外し、その後にこちら（`order: 20`）が走るので、固定した版の `claude` を引く（[後述](#bootstrap-の実行順)）。
 
 #### 3. private な skill の取得 (手順 6.5)
 
@@ -1345,7 +1344,7 @@ pwsh.exe -NoProfile -Command '$env:USERNAME'
 
 | 道具の switch | 止めるもの |
 | --- | --- |
-| `claude.enable` | `~/.claude`（CLAUDE.md・hook・skill・agent・command・status line）・Claude Code 向けの state・`claude-<名前>`・`agent-selector`・abbr / alias の `c`・`cs`・`claude-selector`・setup の bootstrap-claude-*（6 本。clone 取得は `privateSkills.enable` 側）と mise の claude。agent-skills の skill の claude への配置（setup の bootstrap-agent-skills。`agy.enable`・`codex.enable` も同じく、そのエージェントの分） |
+| `claude.enable` | `~/.claude`（CLAUDE.md・hook・skill・agent・command・status line）・Claude Code 向けの state・`claude-<名前>`・`agent-selector`・abbr / alias の `c`・`cs`・`claude-selector`・setup の bootstrap-claude-*（6 本。clone 取得は `privateSkills.enable` 側）と `claude` の package（`nix/pkgs/claude-code`）。agent-skills の skill の claude への配置（setup の bootstrap-agent-skills。`agy.enable`・`codex.enable` も同じく、そのエージェントの分） |
 | `dotfiles.herdrCore.enable` | herdr-core（hc。Linux だけ） |
 | `dotfiles.herdrApp.enable` | herdr-app（desktop app。Linux で `herdrCore.enable` も on のときだけ。[後述](#herdr-app-linux-を-nix-で入れる)） |
 | `dotfiles.herdrApp.mods.enable`・`hub.enable` | dotfiles のキーと自作の mod（`hub` はハブの mod pjp-spaces と layout pjp-main も）を herdr-app に配る setup の手順 bootstrap-herdr-app の中身（`~/.local/state/dotfiles/herdr-app.json` の値。グループでは on にならず、明示したホストだけ。[後述](#herdr-app-linux-のキーと-mod)） |
@@ -1411,7 +1410,7 @@ tmp = dotfiles.lib.mkHome {
   bootstrap-*.sh の冒頭の `# tool: <key> (<option>)` の道具が off のホストで、その手順を流さずに飛ばす（結果に `↷ … (このホストでは off)`）。
   `group.json` が無い前の世代は今までどおり全部流す。実行の頭には、対象ホストのグループを 1 行出す（`グループ: minimum (ホストで選んだ)`。
   選んでいなければ「選んでいない。既定」と、下の「前のグループから移す」の場所をもう 1 行）
-- **off にしても、前に入れたものは消さない。** setup が見なくなるだけ（mise の claude は外すコマンドを 1 行出す。clone した repo・
+- **off にしても、前に入れたものは消さない。** setup が見なくなるだけ（前に mise で入れた claude は外すコマンドを 1 行出す。clone した repo・
   `~/bin/cc-pages`・Windows のアプリは残る。消し方はそれぞれの節）
 - dotfiles-private を読めない PC は今までどおり `~/dotfiles/flake.nix` の `tmp` に置く。雛形の tmp の例（コメント）に、グループの選び方と
   道具の行が入っている
@@ -1949,7 +1948,9 @@ CI では通るのにマシン上の switch で落ちる。module から `../../
 Windows に固定した版を確かめる script は WSL・Linux の側に残る（Windows には触らない。CI も流す）。
 
 ```sh
-./nix/scripts/check-winget-version.sh openssh       # winget で固定した版が winget の最新か（名前は openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・mise と bootstrap の git・gh・pwsh・vs-buildtools・rustup。CI の winget-versions が週 1 回流す。gh のログインが要る）
+./nix/scripts/check-winget-version.sh openssh       # winget で固定した版が winget の最新か（名前は openssh・google-japanese-input・ntn・tailscale・ghq・fzf・starship・mise と bootstrap の git・gh・pwsh・vs-buildtools・rustup。CI の winget-versions が週 1 回流す。gh のログインが要る）
+./nix/scripts/check-claude-code-version.sh          # Claude Code の固定した版 (nix/pkgs/claude-code/releases.json) の asset の digest と署名つきの SHASUMS256.txt、7 日たった新しい版（CI の claude-code-version が週 1 回流す。gh のログインと gpgv が要る）
+./nix/scripts/check-codex-version.sh                # Codex CLI の固定した版 (nix/pkgs/codex/releases.json) の asset の digest と codex-package_SHA256SUMS、7 日たった新しい版（CI の codex-version が週 1 回流す。gh のログインが要る）
 ./nix/scripts/check-herdr-app-version.sh            # herdr-app と herdr-core の固定した版の成果物 (core は Windows と Linux) が変わっていないかと、7 日たった新しい版（CI の herdr-app-installers が週 1 回流す。gh のログインが要る）
 ./nix/scripts/check-herdr-app-installers.sh         # herdr-app の公式の install.ps1 が、写したときから変わっていないか（CI の herdr-app-installers が週 1 回流す）
 ./nix/scripts/windows-pin-updates.sh --candidates   # Windows に固定した版より新しい版と、猶予ごとの上げ先の候補（--json・--list --json は依存の更新の skill が読む口。gh のログインが要る）
@@ -3563,7 +3564,7 @@ ls -ld ~/.config/notion ~/.config/notion/auth.json   # keyring: false なら drw
 
 ## Claude Code
 
-`nix/files/claude/` 配下を `~/.claude/` へ配置する。
+`nix/files/claude/` 配下を `~/.claude/` へ配置する。`claude` 本体は `nix/pkgs/claude-code` が入れる（[後述](#claude-は-nix-の-package-で入れる)）。
 
 | 配置先 | 実体 | 単位 |
 | --- | --- | --- |
@@ -4279,12 +4280,12 @@ bootstrap は登録のあと「再起動すると有効になります」と出�
 
 ### auto-compact の窓を 1M に固定する
 
-Claude Code の auto-compact の窓（会話をこの tokens 数の手前で要約して詰める）を、Opus 5.5 で 1M に固定する。
+Claude Code の auto-compact の窓（会話をこの tokens 数の手前で要約して詰める）を、Opus 5.6（agent-selector の既定）と Opus 5.5 で 1M に固定する。
 `nix/files/claude/model-settings.json` に書いた値を、`bootstrap-claude-model-settings.sh`（Windows は runner の手順
 `claude-model-settings`）が `~/.claude/settings.json` の `modelSettings` に書く。
 
 ```json
-{ "modelSettings": { "claude-opus-5-5": { "autoCompactWindow": 1000000 } } }
+{ "modelSettings": { "claude-opus-5-6": { "autoCompactWindow": 1000000 }, "claude-opus-5-5": { "autoCompactWindow": 1000000 } } }
 ```
 
 - Claude Code は 1M のモデルで、設定の無い（auto の）窓の既定を 400k に下げ始めた。起動時に
@@ -4295,7 +4296,8 @@ Claude Code の auto-compact の窓（会話をこの tokens 数の手前で要�
   `claude-<名前>` のアカウントにも同じ値が効く
 - 書くのはファイルにあるモデル・キーだけ。同じモデルのほかのキー（Claude Code が書く値）とほかのモデルは残す。ファイルから外した
   キーは消さない（戻すなら `/autocompact auto`）。モデルを足すときは `model-settings.json` に足す（キーは `/autocompact` が書く名前。
-  Opus 5.5 は `claude-opus-5-5`）
+  Opus 5.6 は `claude-opus-5-6`、Opus 5.5 は `claude-opus-5-5`）。Claude Code 2.1.354 は、Opus 5.5 に保存した窓（と effort）を Opus 5.6 に
+  引き継がないので、新しいモデルを既定にするときは、そのモデルの行も足す
 - 選択で Apply を選ぶとこのキーが下がり、次の setup で 1M に戻る（setup は元の値と書いた値を並べて出す）
 - 環境変数 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` があると、それが settings より先に効く（dotfiles は置かない）
 
@@ -4612,6 +4614,23 @@ Claude が下書きする feedback は、tool が失敗し続けたとき・頼�
 - 起動し直した Claude Code から効く（`settings.json` の `env` は保存すると実行中の会話にも入るが、起動したときに読む機能は前の値のまま）
 
 確認は、起動し直した Claude に `env | grep FEEDBACK` を実行させる（`CLAUDE_CODE_SEND_FEEDBACK=0` と `DISABLE_FEEDBACK_COMMAND=1` が出る）。
+
+### Claude Code の自動更新を止める
+
+`settings.json` の `env` に `DISABLE_AUTOUPDATER=1`・`DISABLE_INSTALLATION_CHECKS=1`・`FORCE_AUTOUPDATE_PLUGINS=1` を入れ、Claude Code に自分で版を
+上げさせない（Claude Code の公式の env。[docs の Environment variables](https://code.claude.com/docs/en/env-vars)）。版は dotfiles が決める
+（`nix/pkgs/claude-code/releases.json`。Windows も同じ版。[`claude` は Nix の package で入れる](#claude-は-nix-の-package-で入れる)）。どのマシンでも入れる
+（host option は無い）。登録は[上の git の env](#claude-のセッションだけ-git-の設定を変える) と同じ `bootstrap-claude-env.sh` が行い、`~/dotfiles/setup --update`
+で入る。Windows は runner の手順 `claude-env` が同じ 3 つを足す（[`win/README.md`「Claude Code」](../win/README.md#置き場所と自動更新)）。
+
+| env | すること |
+| --- | --- |
+| `DISABLE_AUTOUPDATER=1` | 裏の自動更新を止める。package manager の置き場所でない claude（store の中・Windows の `%LOCALAPPDATA%\Programs\claude-code`）は、自分を native の install と読み、新しい版を `~/.local/share/claude/versions` に落として `~/.local/bin/claude` を張り、固定した版から外れる。`claude update` を手で打てば上がる（dotfiles は打たない） |
+| `DISABLE_INSTALLATION_CHECKS=1` | native の置き場所の警告（`~/.local/bin` が無い・`claude install` を勧める）を出さない |
+| `FORCE_AUTOUPDATE_PLUGINS=1` | `DISABLE_AUTOUPDATER` が一緒に止める plugin の自動更新は続ける |
+
+- Linux の `nix/pkgs/claude-code` は包みでも同じ値を立てる（settings.json を書く前に起こした claude・`CLAUDE_CONFIG_DIR` を替えた claude にも効く）
+- 起動し直した Claude Code から効く。確認は `claude doctor`（`Auto-updates: disabled (set by env: DISABLE_AUTOUPDATER)` が出る）
 
 ### Claude Code の skill を host ごとに止める
 
@@ -4963,7 +4982,7 @@ Windows の Claude Code (herdr-app のハブなど) では、Windows の runner 
 （token のアカウントは、外したあとに token を入れる）。`home/modules/claude.nix` が入れる `pkgs/claude-account` の
 1 本の script で、呼ばれた名前で振り分ける（`claude-account` は管理のコマンド、`claude-<名前>` は launcher）。PATH にあり、
 bash / fish のどちらからも、シェルを通さない起動元（hc exec など）からも呼べる（`claude` が PATH に無ければ
-`mise which claude` で探す）。既定の personal・work はどのマシンにもある（package の中の link。ホストの宣言で token のアカウントにできる）。
+home-manager の profile（`~/.nix-profile/bin/claude`・`~/.local/state/nix/profiles/profile/bin/claude`）を見る）。既定の personal・work はどのマシンにもある（package の中の link。ホストの宣言で token のアカウントにできる）。
 
 #### 初めての画面を省く (hasCompletedOnboarding)
 
@@ -5201,16 +5220,16 @@ token で起きる。`~/.claude` のまま（`CLAUDE_CONFIG_DIR` は付けない
 
 - `home/modules/claude.nix` が、claude-account の script を `~/.local/share/claude-account/bin/claude`（wrapper）として置き、その dir を
   - login の環境の PATH の頭（`home.sessionPath` の先頭。hc の core・`hc exec`・子を立てる pjp child の `command -v claude` が引く）
-  - 対話のシェル（fish・bash）の PATH の頭（`mise activate` が mise の claude の場所を前に足すので、その後に置き直す。mise の
+  - 対話のシェル（fish・bash）の PATH の頭（`mise activate` が道具の置き場所を前に足すので、その後に置き直す。mise の
     `activate_aggressive` は既定の false で、activate の後に前へ足した dir は前に残る）
-  に足す。package の中（profile の bin）に置かないのは、ほかの package の `claude` とぶつかり、対話のシェルでは mise の claude より後ろに
-  なるため
+  に足す。package の中（profile の bin）に置かないのは、本物の claude の package（`nix/pkgs/claude-code`）とぶつかり、対話のシェルでは
+  `mise activate` が前に足す dir より後ろになるため
 - wrapper は、`CLAUDE_CONFIG_DIR` を付けずに起こされたら token を渡し（受け継いだ `ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN`・
-  `CLAUDE_CODE_OAUTH_TOKEN` は外す）、本物の claude（PATH の claude のうち wrapper でない最初のもの。無ければ `mise which claude`）を
+  `CLAUDE_CODE_OAUTH_TOKEN` は外す）、本物の claude（PATH の claude のうち wrapper でない最初のもの。無ければ home-manager の profile の claude）を
   起こす。`CLAUDE_CONFIG_DIR` を付けて起こされたら（`claude-<名前>` の launcher・T3 Code・bootstrap）、何もせずに本物の claude を起こす。
   `claude-<名前>` の launcher と bootstrap の plugin の手順は、wrapper を飛ばして本物の claude を引く
 - token が無い・形が違う・権限が緩いと、claude を起こさずに置き方を出して止まる（`claude --version` も止まる。token を使わずに本物の
-  claude を起こすなら `mise which claude` が出すパスを直に打つ）。読み方（ローカル・`op://`）は token のアカウントと同じ
+  claude を起こすなら `type -a claude` の 2 つ目（wrapper の後ろの、home-manager が入れた本物の claude）のパスを直に打つ）。読み方（ローカル・`op://`）は token のアカウントと同じ
 - `claude-account check default` は token のファイルと wrapper の有る無しを見る（宣言の無いホストは `~/.claude/.credentials.json`）。
   `claude-account set-token default` は宣言のあるホストでだけ打てる。`add`・`remove` に `default` は使えない
 - 宣言して switch した後は、立っている hc の core を login の環境で立て直す（core は PATH を立てたときに 1 回だけ読むので、立て直すまで
@@ -5315,7 +5334,7 @@ c -c            # 第 2 引数以降は一切パースせず、起動コマン�
 
 ```text
 agent-selector claude   ←→ / h l 項目   ↑↓ / j k 値   + 引数   Enter 起こす   Esc やめる
-$ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control] [+ args]
+$ claude --effort high --model claude-opus-5-6 --dangerously-skip-permissions [--remote-control] [+ args]
 
   アカウント
 > claude           (既定)  ~/.claude
@@ -5323,18 +5342,18 @@ $ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [-
   claude-work              ~/.claude-work
 ```
 
-`effort` と `model` の既定は値を明示して渡す（CLI 側の設定に任せない。dotfiles-private の ADR 143 が ADR 132 の「付けない」を改めた）。claude は `--effort high --model claude-opus-5-5`、codex は `-c model_reasoning_effort="high" -m gpt-6.3-astra`、agy は `--model gemini-4-neon-high` だけ（agy のモデル名が effort を含むので、effort の既定は「付けない」のまま）。「付けない」は各項目の先頭に残り、選ぶと灰色の括弧（`[--effort]` / `[-c model_reasoning_effort]`・`[--model]`）でコマンド行に出る。選択肢のモデルの一覧は、CLI の版を上げたときと、月 1 回の repo skill `pjp-agent-models-check`（`.claude/skills/`）で、各 CLI の一覧と突き合わせる（下の「[モデルの選択肢と既定を直す](#モデルの選択肢と既定を直す)」）。
+`effort` と `model` の既定は値を明示して渡す（CLI 側の設定に任せない。dotfiles-private の ADR 143 が ADR 132 の「付けない」を改めた）。claude は `--effort high --model claude-opus-5-6`、codex は `-c model_reasoning_effort="high" -m gpt-6.3-astra`、agy は `--model gemini-4-neon-high` だけ（agy のモデル名が effort を含むので、effort の既定は「付けない」のまま）。「付けない」は各項目の先頭に残り、選ぶと灰色の括弧（`[--effort]` / `[-c model_reasoning_effort]`・`[--model]`）でコマンド行に出る。選択肢のモデルの一覧は、CLI の版を上げたときと、月 1 回の repo skill `pjp-agent-models-check`（`.claude/skills/`）で、各 CLI の一覧と突き合わせる（下の「[モデルの選択肢と既定を直す](#モデルの選択肢と既定を直す)」）。
 
 | エージェント | 既定コマンド行 (初期カーソル) | 項目と主な選択肢 (太字が既定) |
 | --- | --- | --- |
-| `claude` (`c`・`cs`・`claude-selector`) | `$ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [--remote-control] [+ args]` (アカウント) | アカウント (**`claude`** / `claude-<名前>`)・effort (付けない / low・medium・**high**・xhigh・max)・モデル (付けない / **`claude-opus-5-5`** ほか 5 モデル / 手で打つ)・権限 (**`--dangerously-skip-permissions`** / `--permission-mode auto` / 付けない / acceptEdits / plan)・Remote Control (**付けない** / `--remote-control=` / `--remote-control=<名前>`)・追加引数 (**付けない** / 手で打つ) |
+| `claude` (`c`・`cs`・`claude-selector`) | `$ claude --effort high --model claude-opus-5-6 --dangerously-skip-permissions [--remote-control] [+ args]` (アカウント) | アカウント (**`claude`** / `claude-<名前>`)・effort (付けない / low・medium・**high**・xhigh・max)・モデル (付けない / **`claude-opus-5-6`** ほか 5 モデル (`claude-sonnet-5-6`・`claude-opus-5-5`・`claude-sonnet-5-5`・`claude-haiku-5-5`・`claude-fable-5-2`) / 手で打つ)・権限 (**`--dangerously-skip-permissions`** / `--permission-mode auto` / 付けない / acceptEdits / plan)・Remote Control (**付けない** / `--remote-control=` / `--remote-control=<名前>`)・追加引数 (**付けない** / 手で打つ) |
 | `agy` (`a`・`agy-selector`) | `$ agy-git [--effort] --model gemini-4-neon-high --dangerously-skip-permissions [--remote-control] [+ args]` (effort) | コマンド (**`agy-git`** / `agy`。PATH 不在は disabled)・effort (**付けない** / low〜xhigh)・モデル (付けない (`~/.gemini/antigravity-cli/settings.json` の既定を表示) / **`gemini-4-neon-high`** ほか主要 6 モデル / 手で打つ)・権限 (**`--dangerously-skip-permissions`** / `--mode auto` / 付けない / accept-edits / plan)・Remote Control (**付けない** / `--remote-control`)・追加引数 (**付けない** / 手で打つ) |
 | `codex` (`x`・`codex-selector`) | `$ codex-git -c 'model_reasoning_effort="high"' -m gpt-6.3-astra --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] [+ args]` (effort) | コマンド (**`codex-git`** / `codex`。PATH 不在は disabled)・effort (付けない (`~/.codex/config.toml` の既定を表示) / `-c model_reasoning_effort="<値>"` (low・medium・**high**・xhigh・max・ultra))・モデル (付けない (`~/.codex/config.toml` の既定を表示) / `-m` **`gpt-6.3-astra`** ほか主要 6 モデル / 手で打つ)・権限 / サンドボックス (**`--dangerously-bypass-approvals-and-sandbox`** / `--approve-for-me` / 付けない / workspace-write / read-only)・デーモン (**`--no-daemon`** / 付けない)・Web 検索 (**付けない** / `--search`)・追加引数 (**付けない** / 手で打つ) |
 
 - キー: ←→（h・l・Tab・Shift+Tab）で項目を移る（端で止まる）、↑↓（k・j・Ctrl+P・Ctrl+N・Home・End）で値を選ぶ（すぐコマンド行に出る）、`+` でどの項目からでも追加引数 (`[+ args]`) の自由入力へ一発で移る、Enter でどの項目からでも今のコマンド行のまま起こす（対話の fish・bash では shell が打つ。selector を直に呼んだとき (script など) は exec で置き換わる）。Esc・Ctrl+C でやめる（終了コード 130）。`agy` と `codex` は初期カーソルが `effort` なので、`↓` で即 effort、`→↓` で即モデル、`←` で `*-git` / 素のコマンドを切り替えられる
 - 選んでいる項目はコマンド行の中で反転表示になる（`NO_COLOR` なら色を付けず `{ }` で囲む）。付けない値は灰色の括弧（`[--effort]`・`[--model]`・`[+ args]` 等）で表示し、CLI には渡さない（既定が値の項目でも、「付けない」を選べば括弧に戻る）。第 2 引数以降の透過引数は `[+ args]` の直前に出る（項目ではない）。`-h`/`--help`・`-V`/`--version`・`--emit-line <FILE>` はサブコマンドより前のときだけ解釈する
 - 字を打つ値（モデルの「手で打つ」・claude の Remote Control の「名前を付ける」・末尾の追加引数 `[+ args]` の「手で打つ」）は、その行で Enter を押すと入力を開始し、Enter で確定して一覧へ戻り、もう一度 Enter で起こす。プレースホルダ（`<モデル名>`・`<名前>`・`<追加引数>`）のまま Enter を押すと、起こさずにその項目の入力へ移る。追加引数は空白区切り・`'...'` / `"..."` 引用・`\` エスケープのシェル風分割で複数の引数へ分け、空のまま確定すると「付けない」へ戻る
-- herdr-app の prefix の mod（`Shift+G`）は画面を挟まず、`agent-selector claude` の既定と同じ引数（`claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions`）で直に `claude` を起こす
+- herdr-app の prefix の mod（`Shift+G`）は画面を挟まず、`agent-selector claude` の既定と同じ引数（`claude --effort high --model claude-opus-5-6 --dangerously-skip-permissions`）で直に `claude` を起こす
 - `selector` は claude のアカウント名に使えない（`claude-account add selector` は断る。`claude-selector` の別名と重なるため）
 - 端末でなければ（パイプ・`hc exec` など）何もせずに終了コード 2 で止まる。選ばずに起こすなら `claude`・`agy-git`・`codex-git` 等を直に打つ
 - **history に入れる**: 対話の fish・bash では、略語が呼ぶ `agent-selector` は shell の function（`nix/pkgs/agent-selector/shell/` の `agent-selector.fish`・`agent-selector.sh`。`modules/agent-selector.nix` が fish の functions と `~/.bashrc` に置く）で、selector に `--emit-line <一時ファイル>` を付けて呼ぶ。selector は起こさず、組み立てた 1 行（bash と fish のどちらで読んでも同じ引数になる形。画面の `$ …` と同じ字）を書いて 0 で終わり、function がそれを history に入れてから `eval` で打つ。上矢印で同じ組をそのまま打ち直せる（Windows の PowerShell も同じ。`win/README.md` の「[agent-selector (c / cs / a / x)](../win/README.md#agent-selector-c--cs--a--x)」）
@@ -5352,8 +5371,8 @@ $ claude --effort high --model claude-opus-5-5 --dangerously-skip-permissions [-
 | いつ | 確かめる CLI |
 | --- | --- |
 | Windows に固定した版を上げたとき（`win/README.md` の「[Claude Code の新しい版が出たとき](../win/README.md#claude-code-の新しい版が出たとき)」「[Antigravity (agy) の新しい版が出たとき](../win/README.md#antigravity-agy-の新しい版が出たとき)」「[Codex CLI の新しい版が出たとき](../win/README.md#codex-cli-の新しい版が出たとき)」の最後の段） | 上げた CLI |
-| `nix/pkgs/codex/releases.json` の版を上げて、Linux・macOS の codex も Windows と同じ版に替わったとき（上の「Codex CLI の新しい版が出たとき」の最後の段） | codex |
-| 月 1 回の点検（定期に回す一覧から repo skill を流す） | 3 つとも。Linux の claude・agy は `setup --update` のたびに mise が latest（猶予 1 日）を入れ、agy は自分でも上がるので、上げる手順が無い。ここで拾う |
+| `nix/pkgs/codex/releases.json`・`nix/pkgs/claude-code/releases.json` の版を上げて、Linux・macOS の codex・claude も Windows と同じ版に替わったとき（上の「Codex CLI の新しい版が出たとき」「Claude Code の新しい版が出たとき」の最後の段） | codex・claude |
+| 月 1 回の点検（定期に回す一覧から repo skill を流す） | 3 つとも。Linux の agy は `setup --update` のたびに mise が latest（猶予 1 日）を入れ、自分でも上がるので、上げる手順が無い。ここで拾う |
 
 確かめ方（codex と agy は、その CLI が入っているマシンで打つ）:
 
@@ -5666,37 +5685,48 @@ Anthropic 配信 skill、`plugins/`、実行時の状態（`projects/` `sessions
 | グローバルな CLI ツール | Nix (`home/modules/packages.nix`) |
 | 言語ランタイム (go / node) | mise |
 | プロジェクト毎のツール固定 | mise (`mise.toml`) |
-| `claude` | mise（この表の例外。[理由](#claude-だけ-mise-に置いている理由)） |
+| `claude`（Claude Code） | Nix（`nix/pkgs/claude-code`。GitHub の release の build 済みの binary を Windows と同じ版で。[後述](#claude-は-nix-の-package-で入れる)） |
 | `cursor-agent`（Cursor の CLI） | mise（この表の例外。`dotfiles.cursorAgent.enable` のホストだけ。[理由と入れ方](#cursor-agent-も-mise-に置いている理由)） |
 | `python3` | Nix（`home/modules/python.nix`。言語ランタイムだが、プロジェクトで切り替えず道具の前提として使う。[後述](#python3-と-uv)） |
 
-### `claude` だけ mise に置いている理由
+### `claude` は Nix の package で入れる
 
-`claude` はグローバルな CLI なので、上の表どおりなら `packages.nix` 側が筋。
-nixpkgs にも `claude-code` は在り、wrapper が `DISABLE_AUTOUPDATER` を立てるので
-Nix 管理でも動作自体に問題はない。
+`claude`（Claude Code）は、グローバルな CLI として上の表どおり Nix で入れる。nixpkgs の `claude-code`（版が `flake.lock` を上げるまで動かない）でも、
+前の mise の `claude@latest`（猶予 1 日。手元ごとに版がずれ、Windows とも揃わない）でもなく、公式の GitHub の release（`anthropics/claude-code` の
+tag `v<版>`）の `claude-<platform>.tar.gz` を、Windows（`win/claude-code/Install-ClaudeCode.ps1`）と同じ版で入れる（`nix/pkgs/claude-code`。
+`home/modules/packages.nix` が `dotfiles.claude.enable` のホストの `home.packages` に入れる）。設計は dotfiles-private の
+`docs/superpowers/specs/2026-12-22-claude-code-github-release-design.md`。
 
-それでも mise に置いているのは **リリース頻度が `flake.lock` の更新周期に合わない**ため。
-nixpkgs pin にすると、版は `flake.lock` を上げるまで動かない。
+| 項目 | 中身 |
+| --- | --- |
+| 版と sha256 | `nix/pkgs/claude-code/releases.json` の 1 か所（target は `darwin-arm64`・`linux-arm64`・`linux-x64`・`win32-arm64`・`win32-x64`。Windows も CI の `nix/scripts/check-claude-code-version.sh` も読む）。sha256 は release の `SHASUMS256.txt` と GitHub の asset の digest と同じ値で、CI が `SHASUMS256.txt.sig` を隣の `release-key.asc`（Anthropic Claude Code Release Signing。指紋 `31DD DE24 DDFA B679 F42D 7BD2 BAA9 29FF 1A7E CACE`）で確かめる |
+| 置き方 | 実体（Bun で build した単一の実行ファイル）を `libexec/claude-code/claude` に置き、`bin/claude` はそれを起こす包み（makeWrapper。動いている process の名前は `claude` のまま）。Linux は `autoPatchelfHook` で interpreter を store の glibc に向け（NixOS に `/lib64/ld-linux-x86-64.so.2` は無い）、strip はしない（埋め込んだ JS の `.bun` の section が落ちる）。macOS の署名は変えない |
+| 自動更新 | 包みが `DISABLE_AUTOUPDATER=1`・`DISABLE_INSTALLATION_CHECKS=1`・`FORCE_AUTOUPDATE_PLUGINS=1`（既定。外から 0 を渡せば止まる）を立てる。package manager の置き場所でない claude は、store の中でも自分を native の install と読み、`~/.local/share/claude/versions` に新しい版を落として `~/.local/bin/claude`（PATH で profile より前）を張るため。同じ値は settings.json の `env` にも書く（[後述](#claude-code-の自動更新を止める)） |
+| 確かめ | flake の checks の `claude-code-test`（全 system）が `claude --version` と、Linux では `claude doctor` の `Auto-updates: disabled` も照らす（macOS の sandbox の doctor は確かめていない）。switch せずに試すなら `nix run ./nix#claude-code -- --version` |
+| 上げ方 | `win/README.md` の「[Claude Code の新しい版が出たとき](../win/README.md#claude-code-の新しい版が出たとき)」（`releases.json` を上げる PR で、Windows と一緒に上がる） |
 
-遅延も `claude` だけ settings の `minimum_release_age`（既定の 9d）ではなく **1d** に縮めて
-`latest` を入れている（`bootstrap-mise.sh` の
-`MISE_MINIMUM_RELEASE_AGE=1d mise use -g claude@latest`。下の `mise1` と同じ）。
-`claude` は新しい版をこまめに使いたいことが多いが、ほぼ毎日出るので 9d を課すと手元の版が
-常に 9 日ぶん遅れるため。1d でも公開から 1 日経っていない版は取らないので、
-[「先端は取らない」方針](#依存-flakelock-の更新)の線は残る。遅延を期間付きで緩めている間、上書きの上限の方が
-新しい版を取るなら `claude` も上限で入れる（[後述](#遅延-minimum_release_age-を期間付きで緩める)）。
+- `claude doctor` は `Running: native`・`Auto-updates: disabled (set by env: DISABLE_AUTOUPDATER)`・`No installation issues found` を出す（Path は store の
+  `libexec/claude-code/claude`）。`claude update`・`claude install` は打たない（手で打つと `~/.local/share/claude` に native の版を入れる）
+- 前に mise で入れた claude（`~/.config/mise/config.toml` の `[tools]` の `claude = "latest"`）が残っていると、`mise activate` が置き場所を PATH の前に足し、
+  固定した版より先に引かれる。`bootstrap-mise.sh` は、Claude Code を入れるホスト（`dotfiles.claude.enable`）で home-manager の profile に claude が
+  あれば（`~/.nix-profile/bin/claude`・`/etc/profiles/per-user/<名前>/bin/claude`）、`mise unuse -g --no-prune claude` で `[tools]` から外す。入れてあった版は
+  消さない（動いている claude の実体を消さない。`mise prune` か週 1 回の掃除（`dotfiles.cleanup.enable`）で消える）。profile に claude がまだ無い
+  （switch の前に `--steps bootstrap-mise` だけを流した）なら外さずに警告する。Claude Code を入れないホストでは外すコマンドを 1 行出すだけ
+  （[ADR 057](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/057_host_setting_groups_20261115T111656JST/README.md)）
+- `claude-account`・`bootstrap-claude-plugins.sh`・`bootstrap-claude-accounts.sh` は PATH の claude（素の claude の wrapper は飛ばす）を使い、PATH に無ければ
+  profile（`~/.nix-profile/bin/claude`・`~/.local/state/nix/profiles/profile/bin/claude`）を直に見る（前は `mise which claude`）。hc の子を立てる `pjp child new`
+  も、子のマシンの PATH に無ければ profile を見て、それも無ければ前の mise の置き場所（`~/.local/share/mise/installs/claude/latest/claude`）を見る
+- 2.1.354 は、出てから 7 日たつ前に固定した（Opus 5.6 を使うための、ユーザーが決めた 1 回だけの例外）。次の版からは、ほかと同じく出て 7 日たってから上げる
+
+### 遅延をその 1 回だけ変える
 
 遅延をその 1 回だけ変える alias / abbr を bash・fish の両方に置いている。
 `config.toml` は書き換えないので、以後の素の `mise` は settings の遅延（既定の 9d か、上書きの上限）のまま。
 
 | 名前 | 短縮形 | 中身 | 使いどころ |
 | --- | --- | --- | --- |
-| `mise_with_no_release_age` | `mise0` | `MISE_MINIMUM_RELEASE_AGE=0d mise` | 1 日も待てないとき（出たばかりの版にしか無い修正が要るなど）。`mise0 use -g claude@latest` |
-| `mise_with_one_release_age` | `mise1` | `MISE_MINIMUM_RELEASE_AGE=1d mise` | `setup.sh --update` を待たずに `claude` を上げるとき（`mise1 use -g claude@latest`）や、9d の他のツールを 1d で取るとき |
-
-この選択には副作用があり、`bootstrap-claude-plugins.sh` が `claude` を要求するので
-実行順の制御が必要になっている（次節）。
+| `mise_with_no_release_age` | `mise0` | `MISE_MINIMUM_RELEASE_AGE=0d mise` | 1 日も待てないとき（出たばかりの版にしか無い修正が要るなど）。`mise0 use -g <道具>@latest` |
+| `mise_with_one_release_age` | `mise1` | `MISE_MINIMUM_RELEASE_AGE=1d mise` | `setup.sh --update` を待たずに agy を上げるとき（`mise1 use -g aqua:google-antigravity/antigravity-cli@latest`）や、9d の他のツールを 1d で取るとき |
 
 ### `~/.config/mise/config.toml` は Nix 管理下に置かない
 
@@ -5711,8 +5741,8 @@ mise 自身のコマンドで行う（config.toml は mise のスキーマであ
 ```
 
 `[settings]`（`minimum_release_age` / `lockfile` / `fetch_remote_versions_timeout`）と、`[tools]` に
-言語ランタイム（`go` / `node`）・mise の補完に要る `usage`（`aqua:jdx/usage`）・`claude`（[前述](#claude-だけ-mise-に置いている理由)）を
-入れる。`mise settings set` は該当キーだけを触るので冪等で、既存の `[tools]` も壊さない。`minimum_release_age` は
+言語ランタイム（`go` / `node`）・mise の補完に要る `usage`（`aqua:jdx/usage`）を入れる（`claude` は入れない。前に入れた `claude` が
+`[tools]` に残っていれば外す。[前述](#claude-は-nix-の-package-で入れる)）。`mise settings set` は該当キーだけを触るので冪等で、既存の `[tools]` も壊さない。`minimum_release_age` は
 option の値（既定の 9d か、期間付きの上書きの上限。[後述](#遅延-minimum_release_age-を期間付きで緩める)）を書く。
 Windows の mise は、同じ 3 つの値（`minimum_release_age` は option の既定）を `win/mise/dotfiles-settings.toml` で持つ
 （Windows の runner の試験が、ここの `mise settings set` の行と option の既定に突き合わせる。[`win/README.md`「mise の設定」](../win/README.md#mise-の設定)）。
@@ -5723,7 +5753,7 @@ Windows の mise は、同じ 3 つの値（`minimum_release_age` は option の
 
 > ⚠️ **既存マシンでは、旧経路（`main.bash` のシェル設定）が書き込んだ 16 エントリが自動では消えない。**
 > マシン毎に一度だけ `~/.config/mise/config.toml` を手で編集し、`[tools]` には `bootstrap-mise.sh` が書く名前
-> （今は `aqua:jdx/usage` / `go` / `node` / `claude`）だけを残すこと。消さないと mise の shim が PATH 先頭にいるため
+> （今は `aqua:jdx/usage` / `go` / `node`。agy を入れるホストは `aqua:google-antigravity/antigravity-cli`、Rust の道具を使うホストは `rust` も）だけを残すこと。消さないと mise の shim が PATH 先頭にいるため
 > Nix 側のツールが使われない。旧経路と前の `setup` が書いた短縮名の `usage` も消す（今は `aqua:jdx/usage` を書く。
 > 同じ道具で、短縮名だと backend を mise が選ぶ）。
 > `setup.sh` は、`[tools]` に残っている名前のうち `bootstrap-mise.sh` が書かないものを、実行後の「残りの手作業」に
@@ -5747,7 +5777,7 @@ mise 本体は nixpkgs から入るので、その版を急いで上げるのは
 脆弱性の修正版を出た日に入れたいときのように、しばらく遅延を緩めたいときに上書きを足す。手で
 `mise settings set minimum_release_age 0d` としても次の `--update` で既定に戻るが、上書きは option なので戻らない。
 上書きのあいだは別の repo の `mise install`・`mise up` も新しい版を取る。1 回だけ外すなら、今までどおり
-`mise0` / `mise1`（[前述](#claude-だけ-mise-に置いている理由)の表）でよい。入れた版は、上書きが終わって遅延が戻っても
+`mise0` / `mise1`（[前述](#遅延をその-1-回だけ変える)の表）でよい。入れた版は、上書きが終わって遅延が戻っても
 古い版へは戻らない（mise 2026.8.6 で実測）。
 
 項目は「from の日から zeroDays 日（from の日を含む）のうちに出た版まで取る」と読む。取る版の上限（from + zeroDays − 1 の
@@ -5802,7 +5832,7 @@ option の値は home-manager が `~/.local/state/dotfiles/mise-release-age.json
 
 ### `cursor-agent` も mise に置いている理由
 
-Cursor の CLI（mise の registry の名前は `cursor-agent`、別名 `cursor-cli`）も、`claude` と同じ理由（リリースの頻度が
+Cursor の CLI（mise の registry の名前は `cursor-agent`、別名 `cursor-cli`）は、agy と同じ理由（リリースの頻度が
 `flake.lock` の更新の周期に合わない）で mise に置く。ただし**既定では入れず**、ホストで `dotfiles.cursorAgent.enable = true` に
 したマシンにだけ入れる（[ADR 051](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/051_cursor_agent_opt_in_pinned_20261110T180826JST/README.md)・[設計](https://github.com/pollenjp/dotfiles-private/blob/main/docs/superpowers/specs/2026-11-10-cursor-agent-opt-in-design.md)）。
 中身は Cursor が `downloads.cursor.com` で配る配布物（公式のインストーラが入れるものと同じ）で、registry の http backend が取る。
@@ -5882,8 +5912,8 @@ install が落ちたら宣言を前の中身に戻し（無かったなら消し
 
 ### Antigravity (`agy`) の設定と導入
 
-Google の Antigravity CLI（`agy`）は、`claude` と同じくリリースの頻度が `flake.lock` の更新周期に合わないため、
-`bootstrap-mise.sh` が `aqua:google-antigravity/antigravity-cli` を `claude` と同じ猶予（1d）で `mise use -g` する。
+Google の Antigravity CLI（`agy`）は、リリースの頻度が `flake.lock` の更新周期に合わないため、
+`bootstrap-mise.sh` が `aqua:google-antigravity/antigravity-cli` を既定より短い猶予（1d。cursor-agent と同じ）で `mise use -g` する。
 既定（`minimum`）では入れず、ホストで `dotfiles.agy.enable = true` を指定したマシンだけに入れる。
 
 - 宣言的な設定は `home/modules/agy.nix` が `~/.gemini/` に配置し、`dotfiles.claude.enable = false` のホストでも単独で動く:
@@ -6272,8 +6302,8 @@ process の env を写し、SSH で立った Linux の core だけが login 環�
 
 - login の環境の PATH (`home/modules/shell-common.nix`。`~/.profile` が読む hm-session-vars と、fish の config.fish が読む同じ中身) に、
   `~/.cargo/bin` (agent-skills-private の shim の `pjp-skills`。`privateSkills.enable` のホスト) を前に、mise の shim (`~/.local/share/mise/shims`。mise で入れる
-  `claude` など。`herdrCore.enable` のホスト) を最後に足す。`mise activate` は対話のシェルでだけ効くので、前は hc の子から `claude` を
-  名前で引けなかった。shim を最後に置くのは、project で mise に入れた道具の shim が Nix の同じ名前の道具を隠さないため (mise の shim は、
+  `agy`・`node` など。`herdrCore.enable` のホスト) を最後に足す。`mise activate` は対話のシェルでだけ効くので、前は hc の子から mise の道具 (claude を
+  mise で入れていたころの `claude` も。今の claude は home-manager の profile にある) を名前で引けなかった。shim を最後に置くのは、project で mise に入れた道具の shim が Nix の同じ名前の道具を隠さないため (mise の shim は、
   cwd に版の無い道具だと「No version is set for shim」で落ちる)。対話のシェルでは `mise activate` が install の場所を前に足すので、
   今までどおり mise の版が先に来る
 - 旧 herdr の pane で打った最初の hc (WSL を立ち上げ直した後の `hc ls`・pane の中の `hc server restart --fresh`) から core が立つと、

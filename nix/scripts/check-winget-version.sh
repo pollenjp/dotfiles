@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# Windows で winget の版を固定しているもの (OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・mise と、bootstrap が
+# Windows で winget の版を固定しているもの (OpenSSH・Google 日本語入力・ntn・Tailscale・ghq・fzf・starship・mise と、bootstrap が
 # 入れる Git for Windows・GitHub CLI・PowerShell 7・Visual Studio Build Tools・rustup) が、winget の最新に追いついているかを確かめる。
 #
 #   check-winget-version.sh <名前> [<Install-*.ps1> [<skipped-versions.txt>]]
@@ -12,7 +12,6 @@
 #   openssh                 openssh/Install-OpenSSH.ps1                              GitHub (PowerShell/Win32-OpenSSH) の release
 #   google-japanese-input   google-japanese-input/Install-GoogleJapaneseInput.ps1    winget-pkgs に載った日
 #   ntn                     ntn/Install-Ntn.ps1                                      winget-pkgs に載った日
-#   claude-code             claude-code/Install-ClaudeCode.ps1                       GitHub (anthropics/claude-code) の release
 #   tailscale               tailscale/Install-Tailscale.ps1                          winget-pkgs に載った日
 #   ghq                     ghq/Install-Ghq.ps1                                      winget-pkgs に載った日
 #   fzf                     fzf/Install-Fzf.ps1                                      winget-pkgs に載った日
@@ -55,8 +54,6 @@
 #   10 個のうち 1 個)
 # - ntn: Google 日本語入力と同じく、winget-pkgs に足した commit の日 (ntn は GitHub の release を出さず、配布物は
 #   ntn.dev に置く)。winget で入れられるようになった日なので、上流の公開の日より遅いか同じ
-# - claude-code: GitHub (anthropics/claude-code) の release (tag が v<X.Y.Z> で、prerelease でないもの) が出た日。
-#   winget の版 (X.Y.Z) と、tag の v の後ろで突き合わせる。winget には数日遅れて載り、載らない版もある
 # - tailscale: winget-pkgs に足した commit の日。Tailscale は GitHub (tailscale/tailscale) に release を出すが、Windows の MSI を
 #   出さない版 (1.98.5・1.102.5) は winget に載らない。GitHub と比べると「GitHub に出た版が winget に無い」で落ちうるので比べない
 # - ghq・fzf: winget-pkgs に足した commit の日。どちらも GitHub (x-motemen/ghq・junegunn/fzf) に release を出すが、winget に載らない版が
@@ -84,7 +81,7 @@
 # - 固定した版より新しい版が winget にあり、見送りの一覧にも無い。上げるか見送るかの手順は win/README.md の
 #   「<名前> の新しい版が出たとき」。出た日が分からない (合う release や commit が無い) ときは待たない
 # - GitHub の release の版が、winget のこのパッケージの最新より新しいのに winget に無い (見送った版は除く。
-#   openssh・claude-code・git・gh だけ)。パッケージ ID が移ると、古い ID には新しい版が来ないまま残る (2024-10 に
+#   openssh・git・gh だけ)。パッケージ ID が移ると、古い ID には新しい版が来ないまま残る (2024-10 に
 #   Microsoft.OpenSSH.Preview ができてから、Beta には 9.5.0.0 より新しい版が来なかった)。比べるのは winget に
 #   載る側の release だけ (どれも prerelease を除く)。新しいかは版で比べる。google-japanese-input と ntn は比べる
 #   相手が無く、ID が移っても気付けない (vs-buildtools・rustup・tailscale・ghq・fzf・starship・mise・pwsh も同じ)
@@ -95,7 +92,7 @@
 # - パッケージが winget-pkgs に無い (Microsoft.OpenSSH.Beta は 2025-04-09 に全部の版が外された)
 # - 版の形でないディレクトリがある (版の付け方が変わると、新しい版を読み落とす)。ID の続く別のパッケージの
 #   ディレクトリ (pwsh の manifests/m/Microsoft/PowerShell/Preview は Microsoft.PowerShell.Preview) は、版ではないので除く
-# - GitHub の最新の release から版が読めない (openssh は OpenSSH-Win64-v<版>.msi が無い、claude-code は tag が
+# - GitHub の最新の release から版が読めない (openssh は OpenSSH-Win64-v<版>.msi が無い、gh は tag が
 #   v<X.Y.Z> の形でない)・取った release に winget に載る側のものが無い。出し方や付け方が変わると、版も
 #   出た日も引けない
 #
@@ -184,7 +181,7 @@ Windows で winget の版を固定しているものが、winget の最新に追
   check-winget-version.sh --json [--dates] <名前> [<Install-*.ps1> [<skipped-versions.txt>]]
   check-winget-version.sh --json --offline <名前> [<Install-*.ps1> [<skipped-versions.txt>]]
 
-  名前: openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・mise・agy・thorium・orca・glab・git・gh・pwsh・vs-buildtools・rustup
+  名前: openssh・google-japanese-input・ntn・tailscale・ghq・fzf・starship・mise・agy・thorium・orca・glab・git・gh・pwsh・vs-buildtools・rustup
   ps1 と見送りの一覧の既定は、repo の win/<名前>/ の Install-*.ps1 と skipped-versions.txt。git・gh・pwsh・vs-buildtools・rustup は
   win/bootstrap/Install-Bootstrap.ps1 と win/bootstrap/skipped-versions/<名前>.txt。
 
@@ -304,27 +301,6 @@ case ${name} in
     upgrade_after=''
     # ntn は GitHub の release を出さない (配布物は ntn.dev)。winget-pkgs に載った日から数える
     dates_from=winget
-    ;;
-  claude-code)
-    title='Windows の Claude Code'
-    ps1_name=Install-ClaudeCode.ps1
-    version_re='^[0-9]+\.[0-9]+\.[0-9]+$'
-    version_example=2.1.318
-    readme_section='Claude Code の新しい版が出たとき'
-    search_word=ClaudeCode
-    upgrade_before='変更点を読み、'
-    upgrade_after=''
-    dates_from=github
-    releases_repo=anthropics/claude-code
-    # 1 日に 1 つほど出るので、30 件では 1 か月ほどしか遡れない
-    releases_per_page=100
-    # 鍵は tag の v の後ろ (winget の版と同じ X.Y.Z の形)。GitHub の最新の行にもこの形で出し、claude-skills の
-    # pjp-dep-update (scripts/winget.py) がそれを winget の版と突き合わせる
-    release_key='(.tag_name // "" | capture("^v(?<k>[0-9]+\\.[0-9]+\\.[0-9]+)$").k) // ""'
-    release_channel='.prerelease | not'
-    channel_desc='prerelease でない release'
-    key_missing='の tag が v<X.Y.Z> の形でない'
-    moved_example='winget に載らなくなった・別の ID へ移った、など'
     ;;
   tailscale)
     title='Windows の Tailscale'
@@ -539,7 +515,7 @@ case ${name} in
     dates_from=winget
     ;;
   *)
-    echo "知らない名前です: ${name} (openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・mise・agy・thorium・orca・glab・git・gh・pwsh・vs-buildtools・rustup のどれか)" >&2
+    echo "知らない名前です: ${name} (openssh・google-japanese-input・ntn・tailscale・ghq・fzf・starship・mise・agy・thorium・orca・glab・git・gh・pwsh・vs-buildtools・rustup のどれか)" >&2
     usage >&2
     exit 2
     ;;
@@ -1203,7 +1179,7 @@ if ((${#unskipped[@]})); then
   fi
 fi
 
-# GitHub と比べる (openssh・claude-code など)。winget に載る側の release で、winget のこのパッケージの最新より新しいのに
+# GitHub と比べる (openssh・git・gh)。winget に載る側の release で、winget のこのパッケージの最新より新しいのに
 # winget に無い版 (見送った版は除く) を、猶予がたったら知らせる
 if [[ ${dates_from} == github ]]; then
   if ((dates_ok)) && [[ -z ${latest} ]]; then

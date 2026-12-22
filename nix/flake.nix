@@ -431,6 +431,19 @@
           check-herdr-app-installers-test = scriptTest "check-herdr-app-installers" ./scripts/check-herdr-app-installers.sh;
           check-herdr-app-version-test = scriptTest "check-herdr-app-version" ./scripts/check-herdr-app-version.sh;
           check-codex-version-test = scriptTest "check-codex-version" ./scripts/check-codex-version.sh;
+          # SHASUMS256.txt の署名を本物の gpg (試験の使い捨ての鍵で書く) と gpgv で確かめるので、gnupg を足して流す
+          check-claude-code-version-test =
+            pkgs.runCommand "check-claude-code-version-test"
+              {
+                nativeBuildInputs = [
+                  pkgs.jq
+                  pkgs.gnupg
+                ];
+              }
+              ''
+                bash ${./tests/check-claude-code-version.test.sh} ${./scripts/check-claude-code-version.sh}
+                touch $out
+              '';
           # osv-scanner は偽物 (ネットワークに出ない)。git の repo を作って git ls-files を本物の git で流す
           check-cargo-lock-vulns-test = scriptTest "check-cargo-lock-vulns" ./scripts/check-cargo-lock-vulns.sh;
           check-test-headers-test = scriptTest "check-test-headers" ./scripts/check-test-headers.sh;
@@ -853,6 +866,10 @@
           # installCheck が `codex --version` と package の形 (codex-package.json の版と target・同梱の rg) を照らす。配布物は system
           # ごとに違うので、macOS (aarch64-darwin) でも build する (全 system)
           codex-test = pkgs.callPackage ./pkgs/codex { };
+          # Claude Code (pkgs/claude-code) の package そのもの。GitHub の release の tar.gz を releases.json の sha256 で落とし、build の
+          # installCheck が `claude --version` と、包みが自動更新を止めること (claude doctor) を照らす。配布物は system ごとに違うので、
+          # macOS (aarch64-darwin) でも build する (全 system)
+          claude-code-test = pkgs.callPackage ./pkgs/claude-code { };
           # superpowers の skill (pkgs/superpowers) の package そのもの。build の中で、zip の comment の commit と skill の名前を
           # release.json と照らす (agy・Codex に張るもの)。全 system
           superpowers-skills-test = pkgs.callPackage ./pkgs/superpowers { };
@@ -1357,6 +1374,13 @@
           #
           #   nix run ./nix#codex -- --version
           codex = pkgs.callPackage ./pkgs/codex { };
+
+          # Claude Code。mise の claude@latest でも nixpkgs の claude-code でもなく、公式の GitHub の release の tar.gz を、Windows と同じ版と
+          # sha256 で固定する (pkgs/claude-code。版と sha256 は Windows と共通の releases.json)。home には modules/packages.nix が入れる。
+          # switch せずに試すなら:
+          #
+          #   nix run ./nix#claude-code -- --version
+          claude-code = pkgs.callPackage ./pkgs/claude-code { };
         }
         # WSL の .exe の起動を記録する道具 (ADR 012)。bcc も WSL も Linux にしか無い。
         # home には home/modules/exe-exec-trace.nix が入れる。単体で試すなら:

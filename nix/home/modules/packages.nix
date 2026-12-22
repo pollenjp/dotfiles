@@ -99,5 +99,11 @@
     # programs.glab は使わず nixpkgs の pkgs.glab のみを入れる (~/.config/glab-cli/config.yml は glab auth login が書き換えるため、
     # programs.gh を使わないのと同じわけ)。末尾に足すのは、入れないホストの home.packages の並び (home-path の derivation) を変えないため。
     # Windows の GitLab CLI は Windows の runner の手順 glab (win/glab/Install-Glab.ps1)
-    ++ lib.optional config.dotfiles.glab.enable pkgs.glab;
+    ++ lib.optional config.dotfiles.glab.enable pkgs.glab
+    # Claude Code は dotfiles.claude.enable のホストに入れる (既定はグループ all だけ on)。前の mise の claude@latest でも nixpkgs の
+    # claude-code でもなく、公式の GitHub の release の tar.gz を Windows と同じ版で入れる (実体は nix/pkgs/claude-code/。版と sha256 は
+    # Windows と共通の releases.json。包みが Claude Code の自動更新を止める)。末尾に足すのは、入れないホストの home.packages の並び
+    # (home-path の derivation) を変えないため。前に mise で入れた claude は bootstrap-mise.sh が [tools] から外す。Windows の Claude Code
+    # は Windows の runner の手順 claude-code (win/claude-code/Install-ClaudeCode.ps1)
+    ++ lib.optional config.dotfiles.claude.enable (callPackage ../../pkgs/claude-code { });
 }

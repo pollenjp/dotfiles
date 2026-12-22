@@ -1,4 +1,4 @@
-//! winget で入れるもの (openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・mise・agy・thorium・orca・glab と、bootstrap の
+//! winget で入れるもの (openssh・google-japanese-input・ntn・tailscale・ghq・fzf・starship・mise・agy・thorium・orca・glab と、bootstrap の
 //! git・gh・pwsh・vs-buildtools・rustup) の、固定した版より新しい版。WSL の `nix/scripts/check-winget-version.sh --json` の読み方を写した: ps1 から
 //! 固定した版とパッケージ ID を、隣の見送りの一覧から見送った版を読み (`read_local`)、winget-pkgs の manifest のディレクトリの中の版のうち固定した版
 //! より新しいものを、古い順に出す (`newer`)。ディレクトリの一覧と出た日は、呼ぶ側が GitHub の GraphQL でまとめて引いて渡す (`github.rs`)。
@@ -54,7 +54,7 @@ pub enum Dates {
 /// release から winget の版の形の鍵を出す読み方 (WSL の release_key の jq の式)。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReleaseKey {
-    /// tag が `v<X.Y.Z>` (claude-code・gh)。鍵は v の後ろ
+    /// tag が `v<X.Y.Z>` (gh)。鍵は v の後ろ
     VTag,
     /// tag が `v<X.Y.Z>.windows.<N>` (git)。鍵は N が 1 なら `X.Y.Z`、ほかは `X.Y.Z.N`
     GitForWindows,
@@ -154,25 +154,6 @@ pub const SPECS: &[WingetSpec] = &[
         nested_dirs: &[],
         series: None,
         dates: Dates::Winget,
-    },
-    WingetSpec {
-        name: "claude-code",
-        title: "Windows の Claude Code",
-        ps1: "win/claude-code/Install-ClaudeCode.ps1",
-        skipped: "win/claude-code/skipped-versions.txt",
-        version_param: "Version",
-        id_var: "packageId",
-        version_parts: PARTS_3,
-        pinned_parts: None,
-        version_example: "2.1.318",
-        nested_dirs: &[],
-        series: None,
-        dates: Dates::Release {
-            repo: "anthropics/claude-code",
-            // 1 日に 1 つほど出るので、30 件では 1 か月ほどしか遡れない (WSL の releases_per_page)
-            first: 100,
-            key: ReleaseKey::VTag,
-        },
     },
     WingetSpec {
         name: "tailscale",

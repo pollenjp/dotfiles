@@ -13,7 +13,7 @@
 #   - 生成ファイルの値を settings.json の modelSettings.<モデル>.<キー> へ書き、同じモデルのほかのキー・
 #     ほかのモデル・settings.json の他のキーは残す。再実行では変わらない
 #   - 違う値 (Claude Code の選択で下げた窓など) は書いた値に戻し、元の値を出す
-#   - repo の model-settings.json は claude-opus-5-5 の autoCompactWindow を 1000000 にする
+#   - repo の model-settings.json は claude-opus-5-6 (agent-selector の既定) と claude-opus-5-5 の autoCompactWindow を 1000000 にする
 #   - settings.json が無ければ作る。生成ファイルが無ければ警告して飛ばし (exit 0)、settings.json が壊れている・
 #     生成ファイルの形が違う・modelSettings が object でないときは書かずに落ちる (exit 1)
 #   - settings.json の隣に中間ファイルを残さない
@@ -113,11 +113,13 @@ else
   ng "settings.json が無ければ作る" "rc=$(rc "${h}") err=$(cat "${h}/err")"
 fi
 
-# 5. repo の model-settings.json: claude-opus-5-5 の窓を 1M にする
+# 5. repo の model-settings.json: claude-opus-5-6 (agent-selector の既定) と claude-opus-5-5 の窓を 1M にする (Claude Code 2.1.354 は
+#    5.5 に保存した窓を 5.6 に引き継がない)
 h=$(new_home t5 '{}' "$(cat "${repo_json}")")
 run "${h}"
-if [[ $(rc "${h}") == 0 && $(jq '.modelSettings["claude-opus-5-5"].autoCompactWindow' "${h}/.claude/settings.json") == 1000000 ]]; then
-  ok "repo の model-settings.json は claude-opus-5-5 の autoCompactWindow を 1000000 にする"
+if [[ $(rc "${h}") == 0 && $(jq '.modelSettings["claude-opus-5-6"].autoCompactWindow' "${h}/.claude/settings.json") == 1000000 ]] \
+  && [[ $(jq '.modelSettings["claude-opus-5-5"].autoCompactWindow' "${h}/.claude/settings.json") == 1000000 ]]; then
+  ok "repo の model-settings.json は claude-opus-5-6 と claude-opus-5-5 の autoCompactWindow を 1000000 にする"
 else
   ng "repo の model-settings.json" "rc=$(rc "${h}") err=$(cat "${h}/err") got=$(settings_of "${h}")"
 fi

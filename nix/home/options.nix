@@ -15,7 +15,7 @@
 #   dotfiles.wsl.exeExecTrace.enable             WSL から起動された .exe を祖先付きで常時記録するか (ADR 012。既定は all だけ on。WSL)
 #   dotfiles.wsl.mtuGuard.enable                 WSL の eth0 の MTU を上限まで下げ続ける見張り (system の unit) を置くか (既定は all だけ on。WSL)
 #   dotfiles.wsl.mtuGuard.maxMtu                 その上限 (既定 1350。1280〜1500)
-#   dotfiles.claude.enable                       Claude Code 一式 (設定・hook・skill・status line・plugin・mise の claude) を入れるか (既定は all だけ on)
+#   dotfiles.claude.enable                       Claude Code 一式 (設定・hook・skill・status line・plugin・claude の package) を入れるか (既定は all だけ on)
 #   dotfiles.claude.tokens                       このホストのどのアカウント (default は素の claude。personal・work は宣言で token にする) に、どの claude setup-token の token を置いたか (呼び名・1Password の参照。値は持たない)
 #   dotfiles.privateSkills.enable                private な skill 置き場 (agent-skills-private) を clone して繋ぐか (既定は all だけ on)
 #   dotfiles.devTracker.enable                   Notion Dev Tracker (pjp-dev-tracker) を使うマシンか (既定は all だけ on)
@@ -417,11 +417,11 @@ in
         Claude Code 一式を入れるか。既定はグループで決まる (all なら on、minimum なら off)。
 
         true のとき入るもの: `~/.claude` の CLAUDE.md・hook・skill・agent・command・status line と、`~/.local/state/dotfiles/` の
-        Claude Code 向けの state (home/modules/claude.nix)、`claude-<名前>` のコマンド、fish・bash の abbr / alias の `c`。setup の
-        手順では、mise の claude (bootstrap-mise.sh) と bootstrap-claude-* (plugin・hook と status line の登録・env・footer の
-        リンク・skillOverrides・アカウントの dir)。
+        Claude Code 向けの state (home/modules/claude.nix)、`claude-<名前>` のコマンド、fish・bash の abbr / alias の `c`、`claude` の
+        package (nix/pkgs/claude-code。GitHub の release の build 済みの binary を、Windows と同じ版 (releases.json) で)。setup の
+        手順では bootstrap-claude-* (plugin・hook と status line の登録・env・footer のリンク・skillOverrides・アカウントの dir)。
 
-        false なら、どれも入れない (setup は bootstrap-claude-* を飛ばし、mise の claude を入れない。前に入れたものは消さない)。
+        false なら、どれも入れない (setup は bootstrap-claude-* を飛ばす。前に入れたもの (前の mise の claude など) は消さない)。
         minimum のホストで使うなら、そのホストで `claude.enable = true;` を書く (agent-skills-private・cc-pages・herdr は入らない)。
         `git-via-gh.json` (setup の取得が gh を使うか) は Claude Code によらず書く。
       '';
@@ -860,7 +860,7 @@ in
       入れるなら、そのホストの modules
       (dotfiles-private の `nix/hosts/<ホスト>.nix` か、ローカル flake の tmp。mkHome の引数ではない) で true にする。
 
-      - true: nix/scripts/bootstrap-mise.sh が `~/dotfiles/setup --update` のたびに、出てから claude と同じ遅延
+      - true: nix/scripts/bootstrap-mise.sh が `~/dotfiles/setup --update` のたびに、出てから agy と同じ遅延
         (1d。dotfiles.mise.releaseAgeOverrides の上書き中は上限) を過ぎた一番新しい版を決め、mise の宣言
         `~/.config/mise/conf.d/dotfiles-cursor-agent.toml` に版そのものを書いて入れる (雛形は
         files/mise/conf.d/cursor-agent.toml)。版を指すので、どのディレクトリの素の `mise install` も遅延で落ちない

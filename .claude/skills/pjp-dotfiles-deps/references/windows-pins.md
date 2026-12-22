@@ -10,7 +10,7 @@ Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・
   (gh のログインが要る。見送った版の理由・上げ方の README の節・見送りの一覧の場所も出る)
 - 出た日は、OpenSSH・Claude Code・git・gh・codex が GitHub の release、Google 日本語入力・ntn・Tailscale・ghq・fzf・starship・mise・agy・thorium・orca・glab・pwsh・vs-buildtools・rustup が winget-pkgs に
   載った日、herdr-app・herdr-core が成果物の Last-Modified。winget で入れるものは winget の版だけを数える (GitHub にあって winget にまだ無い版は上げ先にならない)。
-  codex は GitHub の release の tag `rust-v<X.Y.Z>` (alpha などの後ろの付かない形) の版を数える
+  codex は GitHub の release の tag `rust-v<X.Y.Z>`、Claude Code は tag `v<X.Y.Z>` (どちらも alpha などの後ろの付かない形) の版を数える
 - 口の JSON で `error` のある名前は確かめられていない。その名前は上げず、わけを報告と PR の本文に書く
 
 ## 問い
@@ -40,7 +40,7 @@ Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・
 | `openssh` | `win/openssh/Install-OpenSSH.ps1` の `-Version` の既定値 | 「OpenSSH」の冒頭の「今は」 | 「OpenSSH の新しい版が出たとき」(入れずに試す手順がある) |
 | `google-japanese-input` | `win/google-japanese-input/Install-GoogleJapaneseInput.ps1` の同じ所 | (README に版は書いていない) | 「Google 日本語入力の新しい版が出たとき」(「版を上げる」の 1〜5。Windows で上げて設定を読み書きできるかを確かめてから merge する) |
 | `ntn` | `win/ntn/Install-Ntn.ps1` の同じ所 | 「ntn」の「今は」 | 「ntn の新しい版が出たとき」 |
-| `claude-code` | `win/claude-code/Install-ClaudeCode.ps1` の同じ所 | 「Claude Code」の「今は」 | 「Claude Code の新しい版が出たとき」 |
+| `claude-code` | `nix/pkgs/claude-code/releases.json` の版と 5 つの target の sha256 (CI の `claude-code-version` か `nix/scripts/check-claude-code-version.sh` が、署名を確かめた `SHASUMS256.txt` から出す値。Linux と macOS の `nix/pkgs/claude-code` も同じファイルを読むので、Windows と一緒に上がる) | 「Claude Code」の道具の表の版 | 「Claude Code の新しい版が出たとき」(release notes で Windows・PowerShell tool・設定・自動更新・インストールの置き場所に触る変更が無いかを見る。Windows の exe の署名の発行先・発行元、署名の鍵が替わったときの手もそこ) |
 | `tailscale` | `win/tailscale/Install-Tailscale.ps1` の同じ所 | 「Tailscale」の「今は」 | 「Tailscale の新しい版が出たとき」(固定した版は新しく入れるときの版。入っている Tailscale は自動更新で上がるので、上げ遅れても困るのは新しいマシンだけ) |
 | `ghq`・`fzf` | `win/ghq/Install-Ghq.ps1`・`win/fzf/Install-Fzf.ps1` の同じ所 | 「ghq・fzf」の道具の表の版。ghq は `.github/workflows/win-runner.yml` が落とす公式の zip の版と sha256 も | 「ghq・fzf の新しい版が出たとき」(cdrepo が使う `ghq list`・`ghq root` の出力と、`fzf -1 +m` の振る舞いが変わっていないか。fzf は winget の manifest に portable の zip が残っているか (`--installer-type portable`)) |
 | `starship` | `win/starship/Install-Starship.ps1` の同じ所 | 「starship」の今の版 | 「starship の新しい版が出たとき」(上げる版は Linux の home-manager が入れる starship (`nix/flake.lock` の nixpkgs。`nix eval --raw --inputs-from ./nix nixpkgs#starship.version`) と揃える方向で選び、違う版を選ぶならわけを PR の本文に書く。PowerShell の init (`src/init/starship.ps1`) が ViModeChangeHandler を包む形が変わっていないか (`dotfiles.ps1` の Vi モードが前提にする)・`nix/files/starship.toml` が警告なしで読めるか・winget の manifest に portable の zip が残っているか) |
@@ -85,7 +85,8 @@ Windows に固定した版は、Windows の runner が揃える。ユーザー�
 
 | 名前 | dotfiles apply のあと |
 | --- | --- |
-| `ntn`・`claude-code` | `dotfiles apply` が揃える。exe が動いていると (Windows の Claude Code の会話を開いている・ntn が動いている) ⚠ で止まるので、閉じてから `Install-Ntn`・`Install-ClaudeCode` |
+| `ntn` | `dotfiles apply` が揃える。exe が動いていると ⚠ で止まるので、閉じてから `Install-Ntn` |
+| `claude-code` | Windows の runner の手順 `claude-code` が入れて揃える (ホストの値の `[tools] windowsClaudeCode` が on のマシンだけ)。Windows で Claude Code の会話を全部閉じ、昇格していない PowerShell で `dotfiles --self-update apply` (`--steps claude-env,claude-code` で絞れる) を流すと、新しい版の zip を落として入れ替える (UAC の確認は出ない)。`claude.exe` が動いていると ⚠ で止まるので、会話を閉じてから `Install-ClaudeCode`。Linux と macOS のホストは `~/dotfiles/setup --self-update --update` (switch) で入る |
 | `openssh` | 差が ⚠ で出る (固定した版に入れ替えるホスト (`windowsOpenssh`) だけ。off のホストは Windows に初めからある OpenSSH のまま)。Windows で動いている `ssh.exe` (ssh の接続など) を閉じてから `Install-OpenSSH` (UAC が 1 回出る)。sshd を入れたマシン (`windowsSshd`) では Server も一緒に入れ直るので、続けて `Install-Sshd` で揃える (上げ直した MSI が 22 番の受信の許可を有効に戻す。SSH でつないだ会話は入れ直す間に切れる) |
 | `google-japanese-input` | 差が ⚠ で出る。日本語入力を使っているアプリをできるだけ閉じてから `Install-GoogleJapaneseInput` (UAC の確認が出る) |
 | `tailscale` | 入っている版の方が新しければ揃っている扱い (※ だけ)。古ければ差が ⚠ で出るので、Tailscale の自動更新を待つか `Install-Tailscale` (UAC の確認が出て、上げる間 Tailscale の接続が少しの間切れる)。新しいマシンは `dotfiles apply` が固定した版で入れる |
@@ -101,7 +102,7 @@ Windows に固定した版は、Windows の runner が揃える。ユーザー�
 | `herdr-app`・`herdr-core` | `dotfiles apply` の手順 `herdr-app` が揃える (Linux のホストは switch で新しい herdr-core と herdr-app が入る)。`win/herdr-app/keys.json` にキーを足したなら、続く手順 `herdr-app-keys` が書き足す (`--steps herdr-app-keys` で絞れる。Linux の `dotfiles.herdrApp.mods.enable` のホストは `~/dotfiles/setup --update` の手順 `bootstrap-herdr-app`) |
 | `git`・`gh`・`pwsh`・`vs-buildtools`・`rustup` | 新しい Windows は、bootstrap が新しい版で入れる。入っている Windows の `git`・`gh` は、Windows で `dotfiles --self-update apply` を流すと、runner の手順 `bootstrap` が上げる (`Install-Bootstrap.ps1 -Upgrade`。入っている版が古いときだけで、下げない。道具ごとに UAC の確認が出るので「はい」を押す。Git Bash・Windows の Claude Code の会話の git など、使っているプロセスがあれば上げずに ⚠ で並べるので、閉じてから `dotfiles apply --steps bootstrap`。SSH の会話では上げない。`win/README.md` の「古い Git と gh を上げる (-Upgrade)」)。`vs-buildtools`・`rustup` は `dotfiles apply` が揃えない: bootstrap の `-Check` が版のずれを ⚠ で出すので、`win/README.md` の「版のずれを手で揃える」の手順 (名指しの `winget upgrade --id <ID> --exact --version <版> --include-pinned`。`--include-pinned` が無いと bootstrap が足した pin に止められる) で手で揃える。`pwsh` は版を揃えない (入れ方を問わず 7.6.0 より古くなければよい。普段のアカウントが管理者でない PC は MSIX でない PowerShell 7 も要る。上げた版は、PowerShell 7 の入っていない Windows に bootstrap が入れる版で、管理者の PC は MSIX、管理者でない PC は MSI で入る) |
 
-- winget の portable の道具 (`ntn`・`claude-code`・`ghq`・`fzf`・`starship`・`mise`。共通の枠 `win/winget/WingetPortable.ps1`) は、
+- winget の portable の道具 (`ntn`・`ghq`・`fzf`・`starship`・`mise`。共通の枠 `win/winget/WingetPortable.ps1`) は、
   昇格していない端末 (デスクトップの普通の PowerShell か、そこから開いた WSL) で流す。winget 1.30 は昇格した会話からの user スコープの portable を
   `0x8A15007D` で断り、枠の道具は winget を打たずに「昇格した PowerShell では winget が <道具> を入れない」と ⚠ で止まる (`win/README.md` の
   「winget の portable の道具」)。版は今までどおり各 `Install-*.ps1` の `-Version` の既定値に書く (`$packageId` の行も残す)
@@ -125,5 +126,5 @@ Windows に固定した版は、Windows の runner が揃える。ユーザー�
   「pJPD の新しい版を出したとき」)
 - winget 自身 (`win/winget/Install-WinGet.ps1`。固定した版は下限で、新しい版を追いかけない。上げるのは道具が新しい winget を前提に
   するとき・直したい不具合があるときだけ。`win/README.md` の「winget の固定した版を上げる」)
-- 週 1 回の CI (`winget-versions` の猶予 30 日・`herdr-app-installers` の猶予 7 日・`codex-version` の猶予 7 日) は、これと別に今までどおり
+- 週 1 回の CI (`winget-versions` の猶予 30 日・`herdr-app-installers` の猶予 7 日・`codex-version` の猶予 7 日・`claude-code-version` の猶予 7 日) は、これと別に今までどおり
   知らせる。見送りの一覧はどれにも効く

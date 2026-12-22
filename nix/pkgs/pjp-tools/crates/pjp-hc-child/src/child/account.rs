@@ -322,7 +322,7 @@ pub(super) fn ready(
     let name = match account {
         Account::Default if claude.is_empty() => {
             return Err(Error::failure(format!(
-                "子のマシン ({machine}) に claude が見つかりません (PATH にも ~/.local/share/mise/installs/claude/latest/claude にも無い)"
+                "子のマシン ({machine}) に claude が見つかりません (PATH にも、home-manager の profile (~/.nix-profile/bin/claude・~/.local/state/nix/profiles/profile/bin/claude) にも、前の mise の置き場所 (~/.local/share/mise/installs/claude/latest/claude) にも無い)"
             )));
         }
         Account::Default => {
