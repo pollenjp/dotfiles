@@ -164,7 +164,11 @@ function ConvertTo-PjpdShortVersion {
 function Test-PjpdMsiPathMatch {
     param([string]$RegisteredDir, [string]$InstallDir)
     if ((-not $RegisteredDir) -or (-not $InstallDir)) { return $false }
-    [string]::Equals($RegisteredDir.TrimEnd('\', '/'), $InstallDir.TrimEnd('\', '/'), [StringComparison]::OrdinalIgnoreCase)
+    [string]::Equals(
+        $RegisteredDir.TrimEnd('\', '/').Replace('/', '\'),
+        $InstallDir.TrimEnd('\', '/').Replace('/', '\'),
+        [StringComparison]::OrdinalIgnoreCase
+    )
 }
 
 # MSI 導入時に ADDLOCAL に渡す Feature の一覧 (pjpd.wxs の Feature ID)
@@ -272,21 +276,23 @@ function Get-PjpdRegisterArguments {
 function Get-PjpdShortcutKind {
     param([bool]$Exists, [string]$LinkTarget, [string]$Exe)
     if (-not $Exists) { return 'missing' }
-    if ($LinkTarget -and ($LinkTarget -eq $Exe)) { return 'ok' }
+    if ($LinkTarget -and [string]::Equals($LinkTarget.Replace('/', '\'), $Exe.Replace('/', '\'), [StringComparison]::OrdinalIgnoreCase)) { return 'ok' }
     'other'
 }
 
-# HKCU の拡張子関連付けが、この置き場所と JsonDispatcher の望みに合っているか (zip 方式で既定の置き場所のときだけ見る)
+# HKCU の拡張子関連付けが、この置き場所と JsonDispatcher の望みに合っているか (zip 方式で既定の置き場所のときだけ見る)。
+# Linux 上の pwsh テストでもドライブ文字付きパス (C:\...) を安全に比べられるよう Join-Path を使わず区切りを揃えて照合する
 function Test-PjpdRegistrationMatch {
     param($Registration, [string]$InstallDir, [bool]$JsonDispatcher = $true)
-    if (-not $Registration) { return $false }
+    if ((-not $Registration) -or (-not $InstallDir)) { return $false }
     if ("$(Get-PjpdField $Registration 'PjpdJsonProgId')" -cne 'pJPD.Diagram') { return $false }
-    $appExe = Join-Path ($InstallDir.TrimEnd('\', '/')) 'pjpd-app.exe'
-    $diagramCmd = "$(Get-PjpdField $Registration 'DiagramCommand')"
+    $base = $InstallDir.TrimEnd('\', '/').Replace('/', '\')
+    $appExe = "$base\pjpd-app.exe"
+    $diagramCmd = "$(Get-PjpdField $Registration 'DiagramCommand')".Replace('/', '\')
     if ($diagramCmd.IndexOf($appExe, [StringComparison]::OrdinalIgnoreCase) -lt 0) { return $false }
     if ($JsonDispatcher) {
-        $openExe = Join-Path ($InstallDir.TrimEnd('\', '/')) 'pjpd-open.exe'
-        $dispCmd = "$(Get-PjpdField $Registration 'DispatcherCommand')"
+        $openExe = "$base\pjpd-open.exe"
+        $dispCmd = "$(Get-PjpdField $Registration 'DispatcherCommand')".Replace('/', '\')
         if ($dispCmd.IndexOf($openExe, [StringComparison]::OrdinalIgnoreCase) -lt 0) { return $false }
     }
     $true
@@ -344,7 +350,9 @@ function Get-PjpdDirection {
 function Test-PjpdBusyPath {
     param([string]$Path, [string]$InstallDir)
     if (-not $Path) { return $true }
-    $Path.StartsWith($InstallDir.TrimEnd('\', '/') + '\', [StringComparison]::OrdinalIgnoreCase)
+    $normPath = $Path.Replace('/', '\')
+    $normDir = $InstallDir.TrimEnd('\', '/').Replace('/', '\')
+    $normPath.StartsWith("$normDir\", [StringComparison]::OrdinalIgnoreCase)
 }
 
 # 前の実行が残した途中の物か (置き場所の隣の <置き場所の名前>.download-*・.new-*・.old-*・.msi-*)

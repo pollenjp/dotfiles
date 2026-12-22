@@ -244,12 +244,14 @@ Test-Case 'Get-PjpdShortcutKind: ok / missing / other' 'ok ok missing other othe
     Get-PjpdShortcutKind -Exists $true -LinkTarget 'C:\other\pjpd-app.exe' -Exe $AppExe
     Get-PjpdShortcutKind -Exists $true -LinkTarget '' -Exe $AppExe
 }
-Test-Case 'Test-PjpdRegistrationMatch: .pjpdjson と --json-dispatcher の検証' 'True True False False False False' {
+Test-Case 'Test-PjpdRegistrationMatch: .pjpdjson と --json-dispatcher の検証' 'True True True False False False False' {
     $regBoth = [pscustomobject]@{ PjpdJsonProgId = 'pJPD.Diagram'; DiagramCommand = "`"$AppExe`" `"%1`""; DispatcherCommand = "`"$OpenExe`" `"%1`"" }
     $regCoreOnly = [pscustomobject]@{ PjpdJsonProgId = 'pJPD.Diagram'; DiagramCommand = "`"$AppExe`" `"%1`""; DispatcherCommand = '' }
     $regOtherDir = [pscustomobject]@{ PjpdJsonProgId = 'pJPD.Diagram'; DiagramCommand = '"C:\other\pjpd-app.exe" "%1"'; DispatcherCommand = '"C:\other\pjpd-open.exe" "%1"' }
+    $regSlash = [pscustomobject]@{ PjpdJsonProgId = 'pJPD.Diagram'; DiagramCommand = '"/tmp/pJPD/pjpd-app.exe" "%1"'; DispatcherCommand = '"/tmp/pJPD/pjpd-open.exe" "%1"' }
     Test-PjpdRegistrationMatch -Registration $regBoth -InstallDir $Dir -JsonDispatcher $true
     Test-PjpdRegistrationMatch -Registration $regCoreOnly -InstallDir $Dir -JsonDispatcher $false
+    Test-PjpdRegistrationMatch -Registration $regSlash -InstallDir '/tmp/pJPD' -JsonDispatcher $true
     Test-PjpdRegistrationMatch -Registration $regCoreOnly -InstallDir $Dir -JsonDispatcher $true
     Test-PjpdRegistrationMatch -Registration $regOtherDir -InstallDir $Dir -JsonDispatcher $true
     Test-PjpdRegistrationMatch -Registration ([pscustomobject]@{ PjpdJsonProgId = ''; DiagramCommand = "`"$AppExe`""; DispatcherCommand = "`"$OpenExe`"" }) -InstallDir $Dir -JsonDispatcher $true
