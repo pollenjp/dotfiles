@@ -3405,7 +3405,7 @@ impl<'a> Vocab<'a> {
             if self.has_fix("text") {
                 msg.push_str("\n- 本文はファイルに書いて --body-file で渡すと、skill がそのファイルを確かめて印を付けられる");
             }
-            msg.push_str("\n- public な repo への push は、commit を手元に積み終えてから、PR を出すとき (と merge を頼む前の直し) にまとめて 1 回にする (印の無い push のたびに聞くことになる。CI に試験を任せて何度も push する repo でも同じ)");
+            msg.push_str("\n- public な repo への push は、不要な細かい push を避け、commit を手元に積んで PR を出すとき (と CI やレビューの直しを出すとき) にまとめて押す (印の無い push のたびに聞くことになる。重い自動テストは CI に同じテストがあれば任せてよいが、語彙・秘密の確かめは各 push の前に毎回行う)");
         }
         if self.s1_skipped {
             msg.push_str(&format!(

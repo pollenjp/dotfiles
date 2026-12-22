@@ -32,7 +32,7 @@
 #
 #   hook (git push):
 #   - public な repo へ印の無い commit を押すと止め、行き先・commit の短い SHA と件名・聞く文 (skill の名前・通す口・自分の判断では
-#     付けない・まとめて 1 回) を返す。公開範囲は push 先を github.com を付けて 1 回だけ引く。印があれば通す
+#     付けない・まとめて押す・CI 委任と各 push 前の確かめ) を返す。公開範囲は push 先を github.com を付けて 1 回だけ引く。印があれば通す
 #   - PJP_PUBLIC_VOCAB=skip (頭・env の引数) は印を問わず通し、ほかの値は通さない。private・internal は引いて黙る。押すものが無い
 #     push・削除・--dry-run・--help・手元の path への push・git stash push・echo の中・github.com と GitLab でない host は、公開範囲も
 #     引かずに黙る
@@ -439,7 +439,7 @@ commit_in "${repo}" "feat: b"
 b=$(sha_of "${repo}")
 expect_reason "印の無い commit の push: 行き先・commit・聞く文・通す口・決まりを返す" "git push -u origin feat" "${repo}" \
   "[public-vocab-guard]" "git push → pollenjp/dotfiles (public な repo):" "commit ${b:0:7}「feat: b」" \
-  "pjp-public-vocab-check" "PJP_PUBLIC_VOCAB=skip" "自分の判断では付けない" "まとめて 1 回" "指揮役"
+  "pjp-public-vocab-check" "PJP_PUBLIC_VOCAB=skip" "自分の判断では付けない" "まとめて押す" "重い自動テストは CI に同じテストがあれば任せてよい" "語彙・秘密の確かめは各 push の前に毎回行う" "指揮役"
 if [[ $(cat "${work}/gh.log") == "repo view github.com/pollenjp/dotfiles --json nameWithOwner,visibility" ]]; then
   ok "push 先の repo を github.com を付けて 1 回だけ引く"
 else

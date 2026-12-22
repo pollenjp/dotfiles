@@ -2795,8 +2795,8 @@ emit() {
     if [[ " ${fixes[*]} " == *" text "* ]]; then
       msg+=$'\n'"- 本文はファイルに書いて --body-file で渡すと、skill がそのファイルを確かめて印を付けられる"
     fi
-    msg+=$'\n'"- public な repo への push は、commit を手元に積み終えてから、PR を出すとき (と merge を頼む前の直し) にまとめて 1 回にする"
-    msg+=" (印の無い push のたびに聞くことになる。CI に試験を任せて何度も push する repo でも同じ)"
+    msg+=$'\n'"- public な repo への push は、不要な細かい push を避け、commit を手元に積んで PR を出すとき (と CI やレビューの直しを出すとき) にまとめて押す"
+    msg+=" (印の無い push のたびに聞くことになる。重い自動テストは CI に同じテストがあれば任せてよいが、語彙・秘密の確かめは各 push の前に毎回行う)"
   fi
   if ((s1_skipped)); then
     msg+=$'\n\n'"禁止語の一覧が無いので、1 段目 (決まった語の突き合わせ) は飛ばした (探した所: $(tried_text))。"
