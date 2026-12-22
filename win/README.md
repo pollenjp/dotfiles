@@ -1082,6 +1082,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 98 | `herdr-app-pjp-spaces` | dotfiles のハブの mod `herdr-app/mods/pjp-spaces/` を herdr-app の home の `mods\pjp-spaces\` へ記録つきのコピーで置き、同梱の layout `main` を写した `layouts\pjp-main.json` の spaces を pjp-spaces に替え、`pjp-sidebar-tabs` が置けていれば sidebar の Spaces と Agents をタブで切り替える stack にする (初めては `herdr-app do layout.clone` で写し、表示する layout が pjp-main に替わる。main が変わったら作り直す。[後述](#herdr-app-の印-pjp-spaces)) | `herdrHub` | 有る |
 | 98 | `mise-shims-path` | mise の shims の置き場 (`%LOCALAPPDATA%\mise\shims`。環境変数 `MISE_DATA_DIR`・`XDG_DATA_HOME` があれば mise と同じくその下) を、ユーザーの PATH の頭 (最初の要素) に置く (無ければ頭に足し、ほかの所にあれば同じものを指す要素を全部抜いて頭へ移す。展開した絶対パスで、値の型と、ほかの要素の並びと `%VAR%` の書き方は変えない。`%VAR%` を展開して大文字小文字を見ずに比べる)。置き場がまだ無くても足す (mise が初めて道具を入れたときに作る)。足したら、新しく開く端末から効くことを ※ で出す。check と dry-run は読むだけ ([shims の置き場](#shims-の置き場)) | いつも | 有る |
 | 98 | `mise-tools` | `mise/dotfiles-tools.toml` の `[tools]` の道具 (go) を、固定した版で入れる。`mise where <道具>@<版>` で入っているかを見て、無ければ apply で `mise install <道具>@<版>` を打ち、読み直して確かめる (mise は `%USERPROFILE%` で起こす。PATH に無ければ winget の置き場の `mise.exe`)。版が全部の桁まで数字で書かれていなければ読まずに ⚠。mise のグローバルの設定の版が違う (`config.toml` が勝っている)・mise の `minimum_release_age` を過ぎた新しい版があるときは ※ で知らせる。check と dry-run は入れない ([mise で入れる道具 (go)](#mise-で入れる道具-go)) | いつも | 有る |
+| 98 | `op-reason-skill`・`agy-op-reason-skill`・`codex-op-reason-skill` | 手順 `op-reason` が入れた `%LOCALAPPDATA%\Programs\op-reason\SKILL.md` (op-reason の手引き。`op-reason --skill` と同じ中身) を、Claude Code・agy・Codex の skill の置き場の `op-reason\SKILL.md` に置く。違えば書き直す (op-reason を上げると写し直る)。claude-<名前> のアカウントへは `claude-accounts` が写す ([op-reason の手引き (skill)](#op-reason-の手引き-skill)) | `onePassword` と、`windowsClaudeCode`・`windowsAgy`・`windowsCodex` | 有る |
 | 98 | `orca-cli-path` | Orca の CLI (`orca.exe`) の置き場 `%LOCALAPPDATA%\Programs\orca\resources\bin` を、ユーザーの PATH の末尾に足す (展開した絶対パスで、値の型と、ほかの要素の `%VAR%` の書き方は変えない。`%VAR%` を展開して大文字小文字を見ずに比べ、入っていれば何もしない。`orca.exe` が無ければ足さない)。足したら、新しく開く端末から効くことを ※ で出す。check と dry-run は読むだけ ([Orca の CLI を PATH に足す](#orca-の-cli-を-path-に足す)) | `windowsOrca` | 有る |
 | 98 | `orca-hub` | Orca のハブ `%USERPROFILE%\o` を、手順 `pjp-tools` が置いた公開の `pjp-hub.exe init --dir %USERPROFILE%\o --flavor orca` で作り (作り済みなら雛形との差だけ直す。決め方は `hc-hub` と同じで、`pjp-hub.exe check` で差を見て、ほかの種類のハブなど init が止まる所では init を打たない)、Orca に登録する (2 行目。`orca repo list` に無ければ `orca repo add`。止まっている Orca は、登録を確かめた印が無いときだけ `orca open` で起こす。SSH の会話では起こさない。登録できなければ、Orca の画面で登録するよう `[段 2: 画面]` の ※ で出す。check と dry-run は `orca status`・`orca repo list` だけを打つ。[Orca のハブ](#orca-のハブ-o)) | `windowsOrca`・`herdrHub` | 有る |
 | 98 | `orca-settings` | Orca の匿名の使用状況データの送信 (テレメトリ) を切るユーザー環境変数 `ORCA_TELEMETRY_DISABLED=1` と `DO_NOT_TRACK=1` を確かめて書く (`t3-code-settings` の環境変数と同じ手。別の値が入っていれば上書きする。`DO_NOT_TRACK` はほかの道具の送信も止めうる)。書いたら Orca を終えて (タスクトレイからも) 起こし直すよう ※ で出す。check と dry-run は読むだけ ([Orca のテレメトリ](#orca-のテレメトリ)) | `windowsOrca` | 有る |
@@ -1236,6 +1237,7 @@ pjp doctor                         # shim・clone・toolchain・外の道具を�
 | `pjp` | shim (`<CARGO_HOME>\bin\pjp-skills.exe`) が無い・起きない・版 (`pjp-skills --version`) が違うときだけ `cargo install --locked --root <使い捨て>\root --target-dir <使い捨て>\target --path <clone>\crates\pjp-shim` (clone の中で、clone の toolchain で) を打ち、出来た `pjp-skills.exe` (無ければ `pjp.exe`) を `pjp-skills.exe` の名前で置く。前の手順が `cargo install` で入れた `<CARGO_HOME>\bin\pjp.exe` は、cargo の記録 (`<CARGO_HOME>\.crates.toml`) に pjp-shim の bin `pjp.exe` があれば `cargo uninstall --root <CARGO_HOME> pjp-shim` で外す (`.cargo\bin` は PATH で `dotfiles\bin` より前にあり、公開の入口 `pjp` を覆うため)。順は、使い捨ての root に作る → 前の shim を外す → 作った shim を置く。毎回 `pjp-skills --build` | 入口 `pjp` (公開の道具。手順 `pjp-tools`) は claude-skills の道具を `pjp-skills` に渡す。前の shim は、公開の入口 (`%LOCALAPPDATA%\dotfiles\bin\` の `pjp.exe` と `pjp-hub.exe`) がまだ無いか、その置き場が runner の PATH に無ければ外さず、残すことを ⚠ で知らせる (`dotfiles apply --steps pjp` だけを打った・同じ apply の `pjp-tools` が止まった・`pjp-tools` がユーザーの PATH に足した直後の流し。外すと `pjp` が無くなり、ハブの hook の `pjp hub guard` も効かなくなる。`pjp-tools` を流し、置き場が PATH に入った新しいシェルでの apply で外れる)。新しい shim を作るのが落ちたら、前の shim は外さない (claude-skills の道具は前の shim で動き続ける)。前の dotfiles が bin を 2 つとも入れた形 (記録に `pjp-skills.exe` もある) は、外すと `pjp-skills.exe` も消えるので、版が同じでも作って、外した後に置き直す。記録に無い `pjp.exe` (ほかのもの) は外さずに ⚠ で知らせる (要らなければ手で消す)。`<CARGO_HOME>` に `pjp.exe` も cargo の記録も残さないよう、使い捨ての root に入れてから写す。pjp・pjp-skills を使っている会話・端末があると、外す・入れ替えるのが落ちることがある (止めてから流し直す) |
 | `hc-hub` | 手順 `pjp-tools` が置いた公開の `%LOCALAPPDATA%\dotfiles\bin\pjp-hub.exe` を絶対パスで打つ (agent-skills-private の shim は使わない)。`pjp-hub.exe check` で差を見て、差があれば `pjp-hub.exe init` (引数なし。`%USERPROFILE%\h`)。雛形の `settings.json` には、agent-skills-private の clone 直下の足し分 (`skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`) があれば `skillOverrides` を重ねる | `pjp-hub.exe` が無ければ、手順 `pjp-tools` が置いていないと出して止まる (`dotfiles apply --steps pjp-tools`。ほかの手順は進む)。まだハブでない場所に雛形の外のものがある・別の repo の中などでは、`pjp-hub.exe init` が何も書かずに止まる (runner は ⚠ でわけを出す)。終了コード 2 (重ねのファイルが壊れている・git が無いなど) は道具の文を ※ に添えて止まる。`privateSkills` のホストで clone 直下に雛形の重ねのファイルが無く (agent-skills-private の clone が足し分 `pjp-hc-hub-private` を持つ版に進んでいない)、作り済みのハブの `.claude\settings.json` に `skillOverrides` があれば、`pjp-hub.exe` を打たずに ※ で知らせる (このまま init すると重ねの無い雛形で書き直し、`skillOverrides` が消えて commit される。`dotfiles --self-update` で agent-skills-private を進めてから apply する。check・dry-run も同じ行)。`privateSkills` が off のホストは重ねが無いのが正しいので、今までどおり。ハブで動いている Claude Code の会話には、作った後から hook (`pjp hub guard`) が効く |
 | `hc-skill`・`herdr-app-skill` | `<道具> --skill` に頭 (frontmatter と版のコメント) を足して `~/.claude/skills/<道具>/SKILL.md` | 道具は PATH → 公式の置き場所 (`%LOCALAPPDATA%\Programs\herdr-core\hc.exe`・`…\herdr-app\herdr-app.exe`) の順に探す。手で置いた写しも書き直す。道具を上げたら `dotfiles apply` で作り直る |
+| `op-reason-skill` | 入れた op-reason の `SKILL.md` (frontmatter つき) をそのまま `~/.claude/skills/op-reason/SKILL.md` | `onePassword` のホストだけ。手で置いた写しも書き直す。op-reason を上げたら `dotfiles apply` で写し直る ([op-reason の手引き (skill)](#op-reason-の手引き-skill)) |
 
 - junction を手で外すなら `cmd /c rmdir "%USERPROFILE%\.claude\skills\<名前>"` (先は消えない)。Windows PowerShell 5.1 の `Remove-Item -Recurse` を junction に
   打たない (先の中身まで消すことがある)
@@ -1514,7 +1516,7 @@ claude-work                                # 初回は /login で会社のアカ
 | --- | --- |
 | `.claude-<名前>\settings.json`・`CLAUDE.md` | `~/.claude` へのファイルの symlink。ファイルの symlink は管理者の権限か開発者モードが要るので、足りないものを全部のアカウントのぶん集め、直に張れなければ **UAC の確認 1 回**でまとめて張る (昇格した cmd の `mklink`)。足りていれば確認は出ない |
 | `.claude-<名前>\projects` | `~/.claude\projects` への junction (履歴と auto memory。権限は要らない) |
-| `.claude-<名前>\skills\`・`agents\`・`commands\`・`rules\` | 実体の dir。`~/.claude\<種類>` の中身を 1 つずつ写す (dir は junction、ファイルは記録つきのコピー。記録は `%LOCALAPPDATA%\dotfiles\state\claude-accounts.deployed.json`)。skills はリンク・`pjp-*`・runner が書く `hc`・`herdr-app` だけで、`synced`・`manifest.json` は写さない (Claude Code がアカウントごとに置く) |
+| `.claude-<名前>\skills\`・`agents\`・`commands\`・`rules\` | 実体の dir。`~/.claude\<種類>` の中身を 1 つずつ写す (dir は junction、ファイルは記録つきのコピー。記録は `%LOCALAPPDATA%\dotfiles\state\claude-accounts.deployed.json`)。skills はリンク・`pjp-*`・runner が書く `hc`・`herdr-app`・`op-reason` だけで、`synced`・`manifest.json` は写さない (Claude Code がアカウントごとに置く) |
 | `.claude-<名前>\plugins\`・`.credentials.json`・`.claude.json` など | 実体。Claude Code が作る (この手順は触らない。`.claude.json` には、launcher が起こす前に初めての画面を済ませた印を入れることがある。下の launcher の行) |
 | `%LOCALAPPDATA%\dotfiles\bin\claude-<名前>.exe`・`claude-account.exe` | runner の exe の写し (exe の名前で launcher・管理のコマンドとして動く)。置き場をユーザーの PATH の末尾に足す (`HKCU\Environment` の生の値に足す。値の型と、ほかの要素の `%VAR%` の書き方はそのまま) |
 
@@ -5796,6 +5798,28 @@ dotfiles が入れる版は自動では上がらない。cc-pages の repo で W
   (zip で入れた場合は op の呼び出しが無いときに `%LOCALAPPDATA%\Programs\op-reason` を消す。記録の `%LOCALAPPDATA%\op-reason` も要らなければ消す)
 - 設計の経緯とロールバック・SAC フォールバックの細部は dotfiles-private の ADR 148 (`docs/adr/148_op_reason_msi_installer_*`)
 
+### op-reason の手引き (skill)
+
+op-reason の手引き (AI エージェント向けの skill。理由の書き方・拒否と時間切れのあとにすること。`op-reason --skill` と同じ中身) を、
+Windows のエージェントが自分で見つける skill の置き場に置く。置かないと、Windows のエージェントは op-reason を知らずに素の `op.exe` を
+打ち、理由の窓の無い 1Password の承認だけが出る。
+
+| 手順 | 置き先 | 効く条件 |
+| --- | --- | --- |
+| `op-reason-skill` | `%USERPROFILE%\.claude\skills\op-reason\SKILL.md` (claude-<名前> のアカウントの `~/.claude-<名前>\skills\` へは `claude-accounts` が写す) | `onePassword` と `windowsClaudeCode` |
+| `agy-op-reason-skill` | `%USERPROFILE%\.gemini\config\skills\op-reason\SKILL.md` | `onePassword` と `windowsAgy` |
+| `codex-op-reason-skill` | `%USERPROFILE%\.codex\skills\op-reason\SKILL.md` | `onePassword` と `windowsCodex` |
+
+- 写す元は、手順 `op-reason` が入れた置き場所の `SKILL.md` (`%LOCALAPPDATA%\Programs\op-reason\SKILL.md`。MSI と zip のどちらの中身にもあり、
+  `Install-OpReason.ps1` が中身の値で確かめる)。`op-reason.exe` を起こさないので、Smart App Control が exe を止めるホストでも置ける
+- 置いた `SKILL.md` は dotfiles が持つ生成物で、違えば書き直す (手で直した写しも。衝突として残さない)。op-reason の版を上げると写す元が
+  替わり、`dotfiles check` が違いを出し、`dotfiles apply` が写し直す。写す元が無ければ (op-reason が入っていない) ⚠ で知らせ、何も書かない
+- op-reason 自身の設定 `skill.windows`・`skill.folder.<folder>` (`op-reason --settings`) は off のままにする (on にすると、同じ置き先を
+  op-reason と runner の 2 か所から書く)
+- `onePassword` を off にしても、置いた `SKILL.md` は消さない (要らなければ手で消す)
+- 素の `op.exe` を打たせない決まりは、dotfiles の skill `pjp-secrets` の「マシンの違い」の Windows の行と、その `references/windows.md`
+  (PowerShell でテンプレートを渡す形) にも書く
+
 ### SSH の中継
 
 0.4.0 からの `op-reason.exe` は SSH の中継 (`op-reason.exe --ssh-agent`) にもなる。1Password の SSH agent (`\\.\pipe\openssh-ssh-agent`)
@@ -6929,6 +6953,7 @@ winget に載らないので、GitHub とは比べない)。猶予・落ちる�
   - `agy-settings` (50): `%USERPROFILE%\.gemini\antigravity-cli\settings.json` の `statusLine` のみを部分管理 (他キーと順序を維持、変更時のみバックアップ)。`agy-statusline` は描画に加えて残量 % を `%USERPROFILE%\.local\state\pjp\agy-context\<session_id>.json` (`XDG_STATE_HOME` があればそちら) へ原子的に控え、`dotfiles-compact-guard` と連携する。`agy-hooks` と同様に引用符なしで出力する (空白・cmd 特殊文字入りパスは 8.3 短縮パスへ解決し、解決不可時は失敗として壊れた設定を書かない)
   - `agy` (97): `Install-Agy.ps1 -IfMissing` で入っていないときだけ導入
   - `agy-hc-skill`・`agy-herdr-app-skill` (98、`windowsAgy` と `windowsHerdr`): `hc --skill`・`herdr-app --skill` から `%USERPROFILE%\.gemini\config\skills\{hc,herdr-app}\SKILL.md` を生成
+  - `agy-op-reason-skill` (98、`onePassword` と `windowsAgy`): 入れた op-reason の `SKILL.md` を `%USERPROFILE%\.gemini\config\skills\op-reason\SKILL.md` に置く ([op-reason の手引き (skill)](#op-reason-の手引き-skill))
 - 起動略語/関数 `a` (`win/powershell/dotfiles.ps1`) は `agent-selector agy` を呼び、打ってすぐ Enter で `agy-git --model gemini-4-neon-high --dangerously-skip-permissions` を起こす (`agy-git.exe` が `GIT_CONFIG_*` 5 組と `GCM_INTERACTIVE=never` を付けて `agy.exe` を起動する)。
 
 ### Antigravity (agy) の新しい版が出たとき
@@ -7527,6 +7552,7 @@ home-manager が入れる codex (`nix/pkgs/codex`。`dotfiles.codex.enable`) と
   - `codex-config` (50): `%USERPROFILE%\.codex\config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "tab"`, `submit = "enter"`) を部分管理 (他設定とコメントを保持、変更時のみバックアップ)。`windowsCuaDriver = true` のホストではあわせて `[mcp_servers.cua_driver_dotfiles]` (`enabled = false`) と `[mcp_servers.cua_driver_dotfiles.env]` を配置・更新し、off 時は安全に削除する。hc send (herdr の space 間のやり取り・`pjp child send`) は貼り付けて Enter で送るので、Enter は作業中でもすぐ送る submit にしておく (Enter を queue にすると、作業中の Codex には積まれるだけでターンが終わるまで届かない)。Ctrl+Enter は submit に入れない (herdr-app の上の `codex.exe` では、改行を含む文 (メモ帳の CRLF の文など) を貼ると行の区切りが ConPTY を通って Ctrl+Enter として届き、submit に Ctrl+Enter があると 1 行ごとに送ってしまうため)。前の値 (`queue = "enter"`, `submit = "ctrl-enter"`・`submit = ["enter", "ctrl-enter"]`) は apply で書き換わる
   - `codex-hooks` (50): `%USERPROFILE%\.codex\hooks.json` の `PreToolUse` の `dotfiles-codex.exe` 登録 4 件 (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`) と `PostToolUse` の念押しの 2 件 (`pr-assignee-nudge`・`run-through-nudge`。Claude Code の設定の念押しの表) を部分管理 (他設定を保持、変更時のみバックアップ。足した・中身を変えた hook は Codex の `/hooks` で信頼すると動く)。コマンドは `& '<exe>' 'codex-hook' '<guard>'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1` の形で、前半を crate `winquote` の `powershell::join` で組む (Codex は hook の command をユーザーの shell (pwsh。無ければ Windows PowerShell 5.1) に `-NoProfile -Command` で渡す。呼び出し演算子と一重引用符なので、プロファイルのパスの空白・`$ % & ( ) ^ @ !`・バッククォートを PowerShell が展開せず、`'` は `''` に、ASCII でない字は `$('…'+[char]0x…)` になる。パスに ``[ ] ` * ?`` があると、PowerShell の `&` がワイルドカードとして読むので、exe の部分は版で分けた `$(if ($PSVersionTable.PSVersion.Major -lt 6) {'<それらをバッククォートで escape したパス>'} else {Microsoft.PowerShell.Management\Get-Item -LiteralPath '<パス>'})` になる (winquote 0.1.1 から)。後ろの行は Codex が `-Command` の後ろに足すのと同じ形で、`-Command` が exe の 0 以外の終了コードを 1 に潰すのを防ぎ、exe が起きないとき (パスが無いなど) は 1 で返す。`exit $LASTEXITCODE` だけだと、起きないときに 0 (hook が通った) になる)。winquote が組めないパス (UTF-8 でない・NUL を含む) なら、手順は誤りで止まり、hooks.json を書かない。前の 2 つの形 (`"<exe>" codex-hook <guard>`・`cmd.exe /d /c "<exe>" codex-hook <guard>`) の登録は apply で今の形に置き換わる。本物の pwsh と 5.1 に渡して exe に届く argv と終了コード・exe が無いときの終了コードを、`[ ]` を含むプロファイルのパス (名前の合う別の exe を隣に置いたものも) で見る試験は `runner/tests/codex_hook_powershell.rs` (Windows の CI)。`windowsAskReason` のホストでは、ask-reason の hook (`& '<ask-reason.exe>' 'hook' 'codex'`) も `PreToolUse` と `PostToolUse` の末尾に置く ([ask-reason の hook](#ask-reason-の-hook))
   - `codex-hc-skill`・`codex-herdr-app-skill` (98、`windowsCodex` と `windowsHerdr`): `hc --skill`・`herdr-app --skill` から `%USERPROFILE%\.codex\skills\{hc,herdr-app}\SKILL.md` を生成
+  - `codex-op-reason-skill` (98、`onePassword` と `windowsCodex`): 入れた op-reason の `SKILL.md` を `%USERPROFILE%\.codex\skills\op-reason\SKILL.md` に置く ([op-reason の手引き (skill)](#op-reason-の手引き-skill))
 - 起動略語/関数 `x` (`win/powershell/dotfiles.ps1`) は `agent-selector codex` を呼び、打ってすぐ Enter で `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.3-astra --dangerously-bypass-approvals-and-sandbox --no-daemon` を起こす (`codex-git.exe` が `GIT_CONFIG_*` 5 組と `GCM_INTERACTIVE=never` を付けて `codex.exe` を起動する)
 - 入れた後は、新しい PowerShell を開くと `codex` と打てる (`Install-Codex` がユーザーの PATH に足すのは、これから開く PowerShell の分。herdr-app の
   中の端末なら herdr-app を上げ直してから)

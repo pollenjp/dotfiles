@@ -7,7 +7,7 @@
 //! | --- | --- |
 //! | `settings.json`・`CLAUDE.md` | `~/.claude` へのファイルの symlink (管理者の権限か開発者モードが要る。足りないものを全部のアカウントのぶん集め、直に張れなければ UAC の確認 1 回でまとめて張る) |
 //! | `projects` | `~/.claude/projects` への junction (履歴と auto memory) |
-//! | `skills\`・`agents\`・`commands\`・`rules\` | 実体の dir。`~/.claude/<種類>` の中身を 1 つずつ (dir は junction、ファイルは記録つきの写し。claude-skills の手順と同じ `Linker`)。skills はリンク・`pjp-*`・runner が書く実体 (hc・herdr-app) だけ、どの種類も `synced`・`manifest.json` は写さない |
+//! | `skills\`・`agents\`・`commands\`・`rules\` | 実体の dir。`~/.claude/<種類>` の中身を 1 つずつ (dir は junction、ファイルは記録つきの写し。claude-skills の手順と同じ `Linker`)。skills はリンク・`pjp-*`・runner が書く実体 (hc・herdr-app・op-reason) だけ、どの種類も `synced`・`manifest.json` は写さない |
 //! | `plugins\`・`.credentials.json`・`.claude.json` など | 実体。Claude Code が作る (この手順は触らない。`.claude.json` の初めての画面を済ませた印は、launcher が起こす前に入れる。`crate::onboarding`) |
 //! | `%LOCALAPPDATA%\dotfiles\bin\claude-<名前>.exe`・`claude-account.exe` | この runner の exe の写し (exe の名前で launcher・管理のコマンドとして動く。`crate::launcher`・`crate::account_cli`)。動いている exe は上書きできないので、退けてから置く |
 //!
@@ -29,8 +29,8 @@ use super::linker::{Linker, Source, Tally};
 use super::prompt_notice::{self, Ask, Decision, Prompt};
 use super::ps1::{find_powershell, run_streaming};
 use super::{
-    ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record, tool_skill,
-    user_path,
+    ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, op_reason_skill,
+    skip_if_all_ok_with_record, tool_skill, user_path,
 };
 use crate::accounts::{self, Registry};
 use crate::context::{Ctx, join_segments};
@@ -70,7 +70,7 @@ const ELEVATE_SCRIPT: &str = "[Console]::OutputEncoding = [Text.Encoding]::UTF8;
 const CLEANUP: &str = "片付け方は win/README.md の「既に ~/.claude-<名前> があるとき」";
 
 /// `~/.claude/<kind>/` の中の `src` を薄い dir へ写すか。Linux の bootstrap-claude-accounts.sh の mirrorable と同じ選び方に、runner が書く
-/// skill の実体 (tool_skill の dir。hc・herdr-app) を足したもの。
+/// skill の実体 (tool_skill の dir の hc・herdr-app と、op_reason_skill の dir の op-reason) を足したもの。
 pub fn mirrorable(kind: &str, src: &Path) -> bool {
     let Some(name) = src.file_name().map(|n| n.to_string_lossy().into_owned()) else {
         return false;
@@ -83,7 +83,10 @@ pub fn mirrorable(kind: &str, src: &Path) -> bool {
     }
     // skills は Claude Code もアカウントごとに実体を置く (synced など) ので、リンク (claude-files・claude-skills が張る)・命名規約どおりの
     // 自作 (pjp-*)・runner が書く実体だけにする
-    is_link(src) || name.starts_with("pjp-") || tool_skill::SPECS.iter().any(|s| s.dir == name)
+    is_link(src)
+        || name.starts_with("pjp-")
+        || tool_skill::SPECS.iter().any(|s| s.dir == name)
+        || name == op_reason_skill::DIR
 }
 
 /// 張る組 (リンク, 先) を、昇格した cmd の mklink でまとめて張る PowerShell のコマンド。cmd の引数は `/d /c mklink "<link>" "<target>" & …`
@@ -228,6 +231,7 @@ impl Step for ClaudeAccounts {
             "claude-code",
             "hc-skill",
             "herdr-app-skill",
+            "op-reason-skill",
         ]
     }
 }
@@ -1551,6 +1555,7 @@ mod tests {
         assert!(m("skills", "skills/pjp-a"));
         assert!(m("skills", "skills/hc"));
         assert!(m("skills", "skills/herdr-app"));
+        assert!(m("skills", "skills/op-reason"));
         assert!(m("skills", "skills/pjp-local"));
         assert!(!m("skills", "skills/mine"));
         assert!(!m("skills", "skills/synced"));
