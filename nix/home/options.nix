@@ -695,8 +695,8 @@ in
         (agent-skills-private の pjp-video-explainer-offer)。false (既定) なら作る前に聞く (ADR 023)。
 
         値は `~/.local/state/dotfiles/video-offer.json` (`{"autoStart": <bool>}`) に落ち (home/modules/agents.nix)、
-        hook (`video-offer-nudge.sh`) と skill が読む。skill を配るときの条件 `<!-- @host: videoAutoStart -->` にもなり、false の
-        ホストには、作り始める手順の文を配らない。
+        hook (`video-offer-nudge.sh`) が読む。skill と共通指示を配るときの条件 `<!-- @host: videoAutoStart -->` にもなり、
+        false のホストには、答えを待たずに作り始める文を配らない。
       '';
     };
 

@@ -3707,7 +3707,7 @@ PR を作った瞬間に、「`pjp-video-explainer-offer` skill を読み、条�
 
 聞くか、答えを待たずに作り始めるかは、host option **`dotfiles.agents.videoOffer.autoStart.enable`**（既定 false。旧 `dotfiles.claude.videoOffer.autoStart.enable` も後方互換エイリアスあり）で
 選ぶ。home-manager が値を `~/.local/state/dotfiles/video-offer.json`（`{"autoStart":false}`）に置き、
-このフックと skill が読む（[ADR 023](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/023_claude_video_offer_host_option_20261018T121637JST/README.md)）。
+このフックと、skill を配る setup の手順が読む（[ADR 023](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/023_claude_video_offer_host_option_20261018T121637JST/README.md)）。
 
 | `autoStart` | フックが差し込む文 | skill の動き |
 | --- | --- | --- |
@@ -3717,9 +3717,8 @@ PR を作った瞬間に、「`pjp-video-explainer-offer` skill を読み、条�
 - 使うマシンは、dotfiles-private に登録したファイルか `~/dotfiles/flake.nix` に足したホストの `mkHome` に
   `agents.videoOffer.autoStart.enable = true;` を書く。反映は `home-manager switch`（`~/dotfiles/setup --update` でもよい）。
   settings.json は通らない
-- skill を配るときの条件 `<!-- @host: videoAutoStart -->`（`nix/files/claude/skills/README.md`）にもなり、false のホストには、答えを
-  待たずに作り始める手順の文を配らない。値を変えたら `~/dotfiles/setup --update` で skill も配り直す
-- `~/.claude/CLAUDE.md` の「解説動画を作るか聞く」の節は、値によらず同じ文（どちらにするかは skill が決める）
+- skill と共通指示を配るときの条件 `<!-- @host: videoAutoStart -->`（`nix/files/claude/skills/README.md`）にもなり、false のホストには、
+  答えを待たずに作り始める文を配らない。値を変えたら `~/dotfiles/setup --update` で配り直す
 - 名指しで頼んだ解説動画（`pjp-video-explainer-pictogram` / `pjp-video-explainer-dialogue`）は、値によらず作れる
 
 | 知らせる場面 | 条件 |
