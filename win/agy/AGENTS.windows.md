@@ -11,8 +11,8 @@
 - この `AGENTS.md` は組み立てた写し。直すのは dotfiles の `nix/files/agents/INSTRUCTIONS.md` (共通の部分) か `win/agy/AGENTS.windows.md`
   (この冒頭)。`config\skills\` と `config\rules\` は dotfiles と `agent-skills-private` (旧 `claude-skills`)・`agent-skills` の clone から Antigravity 向けにビルド出力した実体ファイルで、
   runner が写したファイルを変えると次の apply が衝突として知らせる
-- hook と status line は、runner が写した `config\hooks\dotfiles-agy.exe` が動かす。入れたのは Linux の guard のうち Windows 向けの 4 件だけ
-  (どれを入れたかは dotfiles の `win/README.md` の「Antigravity (agy) の設定」)
+- hook と status line は、runner が写した `config\hooks\dotfiles-agy.exe` が動かす (どの hook を入れたかは dotfiles の `win/README.md` の
+  「Antigravity (agy)」の `agy-hooks`)
 - `a` / `agy-git` 経由で起動した Antigravity の git は、ラッパーの `GIT_CONFIG_*` と `GCM_INTERACTIVE=never` で commit・tag を無署名にし、
   GitHub へは gh の資格情報 (HTTPS) で通す (1Password の SSH の鍵を使わない)。GitHub の操作は gh で打つ
 - Git Bash には時刻帯のデータ (zoneinfo) が無く、`TZ=Asia/Tokyo date` は誤りを出さずに UTC (GMT) を返す。Git Bash で日本時間を出すときは

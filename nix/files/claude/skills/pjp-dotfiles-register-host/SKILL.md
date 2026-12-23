@@ -1,16 +1,12 @@
 ---
 name: pjp-dotfiles-register-host
 description: >-
-  この PC (Linux / macOS / WSL) の home-manager のホストを dotfiles-private の nix/hosts/<user>@<hostname>.nix に登録するとき・登録した値を
-  直すとき (設定グループ (group) を変える・道具の switch を足す・外すときも) に使う。「この PC を dotfiles-private に登録して」「--host を
-  付け忘れる」「PC ごとに ~/dotfiles/flake.nix を切り替えるのが面倒」「ホストの値を private に置きたい」「この PC に Claude Code (や
-  herdr-core・ntn など) を足して」「この PC のグループを minimum (か all) にして」と言われたとき、setup が「dotfiles-private に、この PC の
-  ホスト … があります」「この PC は dotfiles-private に … として登録されていますが」「ホストの要約 … が今の設定と違います / がありません」と
-  知らせたとき、ホストの要約 (dotfiles-private の docs/hosts/。Windows のホストの分も) を出し直すとき、登録の PR が merge されて
-  ~/dotfiles/flake.nix を仕上げるとき、新しい PC を登録するときに読む。machine (PC・VM・WSL) を足す・外す・作り直すときは
-  pjp-machine-add-remove と一緒に読む。ローカル flake を今の雛形へ移すだけの話は skill pjp-dotfiles-apply-all の
-  references/local-flake-migrate.md、Windows のホストの値 (win/hosts/*.toml) を手元の host.toml から移す・直すのは
-  pjp-dotfiles-register-win-host の側。
+  この PC (Linux・macOS・WSL) の home-manager のホストを dotfiles-private の nix/hosts/ に登録する・登録した値を直す (グループを変える・
+  道具の switch を足す・外す) ときに読む。「この PC を dotfiles-private に登録して」「--host を付け忘れる」「PC ごとに flake.nix を切り替える
+  のが面倒」「ホストの値を private に置きたい」「この PC に Claude Code (など) を足して」「この PC のグループを minimum (か all) にして」と
+  言われたとき、setup が「dotfiles-private に、この PC のホスト … があります」「… として登録されていますが」「ホストの要約 … が今の設定と違います / がありません」と
+  知らせたとき、ホストの要約 (docs/hosts/。Windows の分も) を出し直すとき、登録の PR の merge の後に ~/dotfiles/flake.nix を仕上げるときも。
+  Windows のホストの値は pjp-dotfiles-register-win-host、雛形へ移すだけなら pjp-dotfiles-apply-all
 metadata:
   pjp-pack: machine
 ---
