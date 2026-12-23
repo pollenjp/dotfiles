@@ -139,7 +139,8 @@ impl ListSize {
 
 /// skill の置き場 `dir` の直下の skill の、agy の一覧での大きさ (`disable-model-invocation: true` の skill は一覧に出ない)。1 本ごとに、
 /// 名前・`SKILL.md` のパス・説明のバイト数の和を 3 で割って切り上げる (agy 1.6.3 が上限と比べるときの数え方。会話の控えに残る一覧で
-/// 確かめた)。ワークスペースの skill・MCP の tool・subagent も同じ上限を分け合うが、ここでは数えない。
+/// 確かめた)。同梱の skill (1.6.3 で 6 本・約 900 token)・ワークスペースの skill・MCP の tool・subagent も同じ上限を分け合うが、ここでは
+/// 数えない ([`LIST_WARN`] までの余りに入る)。
 pub fn list_size(dir: &Path) -> Result<ListSize, String> {
     let unreadable = |e: std::io::Error| format!("{} を読めません ({e})", dir.display());
     let mut skills = Vec::new();

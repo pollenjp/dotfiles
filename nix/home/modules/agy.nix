@@ -94,7 +94,9 @@ let
     ) (builtins.readDir skillsDir)
   );
   # 話題ごとの skill (metadata の pjp-pack) は、privateSkills が on のとき、土台の skill と同じく bootstrap-agy-skills.sh に任せる。agy の一覧から
-  # 外すかは pack の入口を配るかで決まり、入口の多くは評価では見えない agent-skills-private にあるため
+  # 外すかは pack の入口を配るかで決まり、入口の多くは評価では見えない agent-skills-private にあるため。
+  # off のときは、ハブの入口 (pjp-pack-hc) を配るホストでも、ここで張る hc の pack の skill を一覧に残す (2 本だけで上限に遠く、評価の中でも
+  # 印を足す形を持つほどではない。Windows の agy-files と、agent-skills を配る bootstrap-agent-skills.sh は、このホストでも外す)
   skillMd = name: builtins.readFile (skillsDir + "/${name}/SKILL.md");
   inPack = name: lib.hasInfix "\n  pjp-pack: " (skillMd name);
   publicSkillEntries = agentRender.buildPublicSkills {

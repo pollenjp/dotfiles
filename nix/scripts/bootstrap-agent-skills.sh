@@ -21,8 +21,8 @@
 #        agy     ~/.gemini/config/skills/<名前>/   無効 skill は ~/.local/state/dotfiles/agy-skills.json の disabledSkills (home/modules/agy.nix)
 #        codex   ~/.codex/skills/<名前>/           無効 skill は ~/.local/state/dotfiles/codex-skills.json の disabledSkills (home/modules/codex.nix)
 #      @SKILL_DIR@ は clone の skill のディレクトリ (scripts/・assets/ は写さず、clone を指す)。metadata.pjp-targets にそのエージェントを
-#      含まない skill は出さない。agy では、置き場に pack の入口 (pjp-pack-<pack>) がある pack の skill を一覧から外す
-#      (bootstrap-agy-skills.sh と同じ)
+#      含まない skill は出さない。agy では、置き場に pack の入口 (pjp-pack-<pack>) がある pack の skill を一覧から外し
+#      (bootstrap-agy-skills.sh と同じ)、配った後に一覧の大きさを見て、上限に近ければ知らせる
 #   4. 前に出した記録 (~/.local/state/dotfiles/<エージェント>-agent-skills.deployed.json) にあって、今回は出さないものを消す
 #
 # ## 出さないもの (警告で知らせる)
@@ -586,6 +586,18 @@ deploy_agent() {
   fi
   note "${agent}: 追加/更新 ${linked} / 削除 ${removed} / 飛ばした ${skipped}"
   skipped_total=$((skipped_total + skipped))
+  [[ ${agent} != agy ]] || check_list_size "${dest_dir}"
+}
+
+# agy の一覧の大きさを見て、上限に近ければ知らせる (見られなくても止めない)。setup の --update では、agy の skill を配る手順はこれが最後
+check_list_size() {
+  local size
+  [[ ${dry_run} == 0 && -d $1 ]] || return 0
+  size=$(bash "${agent_render}" agy-list "$1" 2>/dev/null) || return 0
+  note "${size%%$'\n'*}"
+  if [[ ${size} == *$'\n'* ]]; then
+    warn "${size#*$'\n'}"
+  fi
 }
 
 ##########

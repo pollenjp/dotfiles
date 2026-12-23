@@ -4796,8 +4796,8 @@ agy も、置き場（`~/.gemini/config/skills/`）の skill の名前・場所�
   選び、隣の `../<名前>/SKILL.md` を読む。名前だけで指された skill の場所は `~/.gemini/AGENTS.md` に書いてある
 - 一部の pack の skill を一覧に戻して起こすなら `agy --add-dir ~/.gemini/config/skills/pjp-pack-<pack>`（`pjp child new --cli agy --pack
   <pack>` はこれを渡す）。入口の dir の中の `.agents/skills/` に、説明だけの小さな `SKILL.md` を置いてある
-- setup の `bootstrap-agy-skills` と Windows の runner の `agy-skills` が一覧の大きさを出し、上限の 8 割（16,000 token）を超えたら知らせる。
-  手で見るなら `pjp render agy-list ~/.gemini/config/skills`
+- 配った後に一覧の大きさを出し、上限の 8 割（16,000 token）を超えたら知らせる（setup の `bootstrap-agy-skills` と、その後に agent-skills の
+  skill を配る `bootstrap-agent-skills`、Windows の runner の `agy-skill-list`）。手で見るなら `pjp render agy-list ~/.gemini/config/skills`
 - この鍵は agy の公式の文書に無い（同梱の skill の `/swarm` などが使っている）。効かなくなっても、一覧が前の大きさに戻るだけ
 
 Codex CLI は一覧に名前と場所だけを入れる（0.176.0 から）ので、減らさない。

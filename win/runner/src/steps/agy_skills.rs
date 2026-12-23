@@ -1,15 +1,14 @@
 //! agy-skills (order 50): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `agy` 向けに展開して
 //! `%USERPROFILE%\.gemini\config\skills\` へ実体出力し、`rules/*.md` を条件ブロック展開したうえで
 //! Antigravity 形式 (`trigger: glob` / `trigger: always_on`) へ変換して `%USERPROFILE%\.gemini\config\rules\` へ配置する。
-//! Linux の `nix/scripts/bootstrap-agy-skills.sh` に当たる。最後に agy の skill の一覧の大きさを見て、上限に近ければ ※ で知らせる (超えると、
-//! 大きい skill から説明が落ちて選ばれなくなる)。
+//! Linux の `nix/scripts/bootstrap-agy-skills.sh` に当たる。
 
 use super::agy_files::disabled_skills;
 use super::claude_skills::{clone_dir, read_prev_clone, sync_clone_state_file};
 use super::linker::{Linker, Source};
 use super::skill_deploy;
 use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
-use crate::agent_render::{self, Agent, RenderOptions, Visibility, agy, convert_rule_to_agy};
+use crate::agent_render::{self, Agent, RenderOptions, Visibility, convert_rule_to_agy};
 use crate::context::Ctx;
 use crate::fsutil;
 use crate::link::is_link;
@@ -96,14 +95,7 @@ impl Step for AgySkills {
         prune_converted_rules(ctx, &mut w, &gemini_config, &kept_rules);
         w.run(ctx);
         let state = sync_clone_state_file(ctx, &mut w, &home);
-        let mut out = w.finish(ctx, &record_path, state);
-        if let Ok(size) = agy::list_size(&gemini_config.join("skills")) {
-            ctx.say(size.summary());
-            if let (Some(note), Some(first)) = (size.warning(), out.first_mut()) {
-                first.notes.push(note);
-            }
-        }
-        out
+        w.finish(ctx, &record_path, state)
     }
 
     fn apply_decision(&self, ctx: &Ctx, force: bool, check_outcomes: &[Outcome]) -> ApplyDecision {
@@ -246,7 +238,7 @@ mod tests {
     //! - skills は実体展開 (@SKILL_DIR@・条件ブロック展開)、rules は条件ブロック展開後に変換コピーされ、
     //!   README.md・pjp-t3-hub・!devTracker 時の pjp-dev-tracker・claude 専用 skill は入らない
     //! - 上流から消えた skill・変換済みルールが掃除され、ユーザー手動の外部ルールは残る
-    //! - 入口を配る pack の skill は一覧から外れ、入口の中に一覧に戻すための SKILL.md が置かれる。一覧の大きさを出し、上限に近ければ ※ で知らせる
+    //! - 入口を配る pack の skill は一覧から外れ、入口の中に一覧に戻すための SKILL.md が置かれる。入口が agy の対象から外れると一覧に戻る
 
     use super::*;
     use crate::host::{Groups, parse};
@@ -299,13 +291,10 @@ mod tests {
             (o, String::from_utf8(out).unwrap())
         };
 
-        let topic = |name: &str, description: &str| {
-            t.write(
-                &format!("g/claude-skills/skills/{name}/SKILL.md"),
-                &format!("---\nname: {name}\ndescription: {description}\nmetadata:\n  pjp-pack: notion video\n---\n"),
-            );
-        };
-        topic("pjp-topic", "topic");
+        t.write(
+            "g/claude-skills/skills/pjp-topic/SKILL.md",
+            "---\nname: pjp-topic\ndescription: topic\nmetadata:\n  pjp-pack: notion video\n---\n",
+        );
         t.write(
             "g/claude-skills/skills/pjp-pack-notion/SKILL.md",
             "---\nname: pjp-pack-notion\ndescription: n\nmetadata:\n  pjp-targets: claude agy\n---\n",
@@ -341,11 +330,8 @@ mod tests {
         assert!(hidden("pjp-topic") && listed.is_file());
         assert!(!hidden("pjp-sample") && !hidden("pjp-pack-notion"));
         assert!(!cfg.join("skills/pjp-pack-video").exists());
-        assert!(out.contains("agy の skill の一覧: 2 本"), "{out}");
-        assert!(o[0].notes.iter().all(|n| !n.contains("上限")), "{o:?}");
 
-        // 入口が agy の対象から外れると、話題ごとの skill は一覧に戻る。説明が長ければ、上限に近いと知らせる
-        topic("pjp-topic", &"字".repeat(16_000));
+        // 入口が agy の対象から外れると、話題ごとの skill は一覧に戻る
         t.write(
             "g/claude-skills/skills/pjp-pack-notion/SKILL.md",
             "---\nname: pjp-pack-notion\ndescription: n\nmetadata:\n  pjp-targets: claude\n---\n",
@@ -353,10 +339,6 @@ mod tests {
         let (o, out) = run(Mode::Apply { force: false }, host);
         assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
         assert!(!hidden("pjp-topic") && !cfg.join("skills/pjp-pack-notion").exists());
-        assert!(
-            o[0].notes.iter().any(|n| n.contains("上限 20000 に近い")),
-            "{o:?}"
-        );
 
         // 描けないルールは失敗にして、前に配ったものを残す
         t.write(

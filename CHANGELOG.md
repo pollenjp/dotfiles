@@ -13,9 +13,9 @@
 
 ## Unreleased
 
-- **agy (Antigravity) の skill の一覧から、話題ごとの skill を外しました。** agy は一覧の上限 (20,000 token) を超えると大きい skill から説明を落とすので、話題の入口 (`pjp-pack-<話題>`) を配るホストでは、その話題の skill に `disable-model-invocation: true` を足して配り、入口の目録から読ませます。一覧に出なくても、どの skill も `/<名前>` で打てます。`pjp child new`・`restart` の `--pack` が agy の子でも効くようになり (入口の dir を `--add-dir` で渡します)、一覧が上限の 8 割を超えたら setup の `bootstrap-agy-skills` と Windows の `agy-skills` が知らせます (手で見るなら `pjp render agy-list ~/.gemini/config/skills`)。
+- **agy (Antigravity) の skill の一覧から、話題ごとの skill を外しました。** agy は一覧の上限 (20,000 token) を超えると大きい skill から説明を落とすので、話題の入口 (`pjp-pack-<話題>`) を配るホストでは、その話題の skill に `disable-model-invocation: true` を足して配り、入口の目録から読ませます。一覧に出なくても、どの skill も `/<名前>` で打てます。`pjp child new`・`restart` の `--pack` が agy の子でも効くようになり (入口の dir を `--add-dir` で渡します)、配った後の一覧が上限の 8 割を超えたら setup と Windows の `agy-skill-list` が知らせます (手で見るなら `pjp render agy-list ~/.gemini/config/skills`)。
 - **ハブの雛形に private な `skillOverrides` を重ねる仕組みをやめました。** 話題ごとの skill は、ハブの会話でも名前だけになり、入口から呼びます。作り済みのハブに残った `skillOverrides` は、次の `pjp hub init` (Windows は `dotfiles apply`) が消します。
-- 上の 2 つの設計は dotfiles-private の `docs/adr/177_agy_skill_list_20261224T062133JST/README.md` です。反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+- 上の 2 つの設計は dotfiles-private の `docs/adr/177_agy_skill_list_20261224T062133JST/README.md` です。反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update` (ハブ `~/h`・`~/o` のあるマシンは、その後に `pjp hub init`・`pjp hub init --flavor orca` も 1 回)、Windows で `dotfiles --self-update apply` です。
 
 ## 1.22.0 — 2026-12-24
 

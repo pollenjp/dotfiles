@@ -10,6 +10,7 @@ pub mod agy_files;
 pub mod agy_hooks;
 pub mod agy_keybindings;
 pub mod agy_settings;
+pub mod agy_skill_list;
 pub mod agy_skills;
 pub mod ask_reason_hook;
 #[cfg(test)]
@@ -450,6 +451,9 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // superpowers の skill を agy・Codex へ配る (Windows にしか無い手順。Linux は home-manager の nix/pkgs/superpowers)
         Box::new(superpowers_skills::SuperpowersSkills(Agent::Agy)),
         Box::new(superpowers_skills::SuperpowersSkills(Agent::Codex)),
+        // agy の skill の一覧の大きさを見る (Windows にしか無い手順。Linux は setup の bootstrap-agy-skills.sh・bootstrap-agent-skills.sh が、
+        // 配った後に見る)
+        Box::new(agy_skill_list::AgySkillList),
         // ハブと子の道具 (nix/pkgs/pjp-tools) の exe を、key ごとの Release から落として dotfiles\bin に置く (Windows にしか無い手順。
         // dotfiles-private の docs/adr/124_*)。手順 pjp・hc-hub より先
         Box::new(pjp_tools::PjpTools),
@@ -709,6 +713,7 @@ mod tests {
                 (98, "t3-hub"),
                 (98, "tailscale-unattended"),
                 (99, "agent-selector"),
+                (99, "agy-skill-list"),
                 (99, "alt-tab"),
                 (99, "cc-pages"),
                 (99, "claude-accounts"),
@@ -920,8 +925,8 @@ mod tests {
             ApplyDecision::Run
         );
 
-        // 2. 常に Phase 2 必須 (pjp・google-ime) かつ Phase 1 の無駄な Check 自体を省略する
-        for id in ["pjp", "google-ime"] {
+        // 2. 常に Phase 2 必須 (pjp・google-ime・agy-skill-list) かつ Phase 1 の無駄な Check 自体を省略する
+        for id in ["pjp", "google-ime", "agy-skill-list"] {
             assert!(
                 step_of(id).always_runs_in_apply(),
                 "{id} は always_runs_in_apply() == true"

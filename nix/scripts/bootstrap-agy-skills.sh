@@ -13,7 +13,8 @@
 #
 # 話題ごとの skill (metadata の pjp-pack) は、その pack の入口 (pjp-pack-<pack>) を配るなら、印 (disable-model-invocation: true) を足して
 # agy の一覧から外す (agent-render.sh build-skill の --entries)。agy は一覧に載せる名前・場所・説明に上限があり、超えると大きい skill から
-# 説明が落ちるため。最後に一覧の大きさを見て、上限に近ければ知らせる。
+# 説明が落ちるため。最後に一覧の大きさを見て、上限に近ければ知らせる (setup の --update では、この後に agent-skills の skill を配る
+# bootstrap-agent-skills.sh も、配った後に見る)。
 #
 # 冪等。private repo が手元に無いマシン (未取得・アクセス権なし) でもエラーにせず警告を出して
 # exit 0 する。macOS の /bin/bash (3.2) でも動くよう、連想配列・mapfile・名前参照は使わない。

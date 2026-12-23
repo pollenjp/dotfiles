@@ -18,7 +18,7 @@
 #   - 2 回目は fetch して fast-forward し (clone の未追跡のファイルは数えない)、増えた skill を出し、clone から消えた skill を片付ける。記録に無いもの
 #     (手で置いた skill) には触らない
 #   - agy の置き場に入口 (pjp-pack-<pack>) がある pack の skill は、agy でだけ印を足して一覧から外し、入口の中に一覧に戻すための SKILL.md を
-#     置く。clone から消えたら、入口の中のものも消す
+#     置く。clone から消えたら、入口の中のものも消す。配った後に、手で置いたものも入れた一覧の大きさを出し、上限に近ければ知らせる
 #   - group.json で off のエージェントの置き場所 (~/.gemini・~/.codex) は作らない
 #   - 置き先が空のディレクトリなら使い、記録に無い中身のある実体・別の symlink・Nix 管理 (store を指す SKILL.md) は飛ばして知らせる。
 #     記録にある名前でも、Nix 管理になっていれば片付けない。手で張った clone への symlink は、出さない名前なら外す
@@ -239,7 +239,16 @@ if grep -q '^disable-model-invocation: true # ' "${g}/pjp-topic/SKILL.md" && [[ 
 else
   ng "話題ごとの skill" "$(detail "${h}")"
 fi
-rm -rf "${author}/skills/pjp-topic"
+mkdir -p "${g}/big-hand"
+printf -- '---\nname: big-hand\ndescription: %s\n---\n' "$(printf 'x%.0s' {1..50000})" >"${g}/big-hand/SKILL.md"
+run "${h}"
+near="agy の skill の一覧が .* token で、上限 20000 に近い"
+if grep -q '^  agy の skill の一覧: [0-9]* 本・[0-9]* token' "${h}/out" && grep -q "${near}.*big-hand" "${h}/err"; then
+  ok "agy に配った後の一覧の大きさを出し、上限に近ければ知らせる"
+else
+  ng "一覧の大きさ" "$(detail "${h}")"
+fi
+rm -rf "${g}/big-hand" "${author}/skills/pjp-topic"
 push untopic
 run "${h}"
 if [[ ! -e ${g}/pjp-topic && ! -e ${listed} && -f ${g}/pjp-pack-hc/SKILL.md ]]; then
