@@ -13,6 +13,8 @@
 
 ## Unreleased
 
+- **repo に残っていた Python の道具を Go に替え、Go のコードを確かめる CI を足しました。** PR の関門と印の検査 (この repo の skill `pjp-dotfiles-ref-review` の `pr_gate`・`check_ifchange`)・WSL の承認ダイアログの要求元を出す `pjp-who-is-asking`・Google 日本語入力の設定とテキストを行き来させる `pjp-google-ime` を、標準ライブラリだけの Go で書き直しました。引数・出力・終了コードは前と同じです。関門は `go` で動くようになり、`go` の無い Linux・macOS では止めずに通します (Windows は今までどおり hook の exe が止めます)。Windows の関門の hook は、`pr_gate` を Go で持つほかの repo でも効くようになりました。トレーサ `pjp-exe-exec-trace` は、BPF を動いているカーネルに合わせてその場でコンパイルする bcc が要るので、Python のまま残しています。Go のコードは、新しい workflow `go` (手元では `./nix/scripts/check-go.sh`) が、静的解析・既知の脆弱性・テスト・Windows 向けの build で確かめます。反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。関門の登録が変わったので、Codex CLI ではこの repo で `/hooks` を開いて信頼し直してください。
+
 ## 1.23.0 — 2026-12-24
 
 **反映のときにすること**
