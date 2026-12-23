@@ -11,6 +11,7 @@ use crate::check::check_file;
 use crate::export::{ExportOptions, export_public};
 use crate::frontmatter::{public_export, skill_targets};
 use crate::host::{Host, Visibility};
+use crate::lint;
 use crate::render::{RenderOptions, render_file, render_str};
 use crate::rule::render_rule;
 use crate::skill::{BuildOptions, build_public_skills, build_skill, compose_instructions_files};
@@ -32,6 +33,7 @@ pjp render — 3 エージェント (claude・agy・codex) 向けの skill と�
   pjp render host-features [<group.json>]
   pjp render host-features --all
   pjp render export-public --src <private な skill の dir> --dest <public な skill の dir> [--include-root <dir>] [--force]
+  pjp render lint [--repo <dir>] [--over <表>] <見る dir かファイル>...
   pjp render --version
 
   <a>: claude・agy・codex
@@ -49,6 +51,10 @@ pjp render — 3 エージェント (claude・agy・codex) 向けの skill と�
                  @SKILL_DIR@ は残す。SKILL.md に metadata.pjp-public-export: true が要る。--force で無くても出す)。写す元は git の
                  work tree の中なら git が追うものと ignore に当たらない新しいもの。tests/・.pjp-export-ignore に当たるもの・dotenv は
                  写さない。dest の古いファイルは消す (tests/・dotenv・dest の git が ignore するものは残す)
+  lint           skill の太り直しと、切れた見出しの参照を見つける (誤りがあれば終了コード 1。警告だけなら 0)。--repo (省けば今の dir) は
+                 git の repo の頭。見るもの: description (450 字で警告・600 字で誤り。pjp-pack-* は 350 字で警告)・SKILL.md (12 KB で警告・
+                 20 KB で誤り。どちらも全部の条件で展開した中で一番大きいもの)・「<ファイル>.md の「<見出し>」」の見出しがその repo にあるか。
+                 --over は、誤りの境を超えたまま残すものの表 (1 行に「<skill> <SKILL.md か description> <大きさ>」。増えれば誤り)
 ";
 
 /// 引数 (サブコマンドから) を読んで流し、終了コードを返す。
@@ -512,6 +518,47 @@ fn dispatch(args: &[String], stdin: &mut dyn Read, out: &mut dyn Write) -> Resul
             }
             write_all(out, &text)?;
             Ok(0)
+        }
+        "lint" => {
+            let Some(p) = parse(rest, &["--repo", "--over"], &[])? else {
+                return help(out);
+            };
+            if p.positional.is_empty() {
+                return Err(Failure::Usage(
+                    "見る dir かファイルを渡してください".to_string(),
+                ));
+            }
+            let repo = PathBuf::from(p.get("--repo").unwrap_or("."));
+            let paths = p
+                .positional
+                .iter()
+                .map(|x| lint::relative_to(&repo, Path::new(x)))
+                .collect::<Result<Vec<_>, _>>()?;
+            let report = lint::lint(&repo, &paths, p.get("--over").map(Path::new))?;
+            // 警告は CI を止めないので、ログだけでは誰も見ない。GitHub Actions では PR の画面にも出す
+            let on_actions = std::env::var_os("GITHUB_ACTIONS").is_some_and(|v| v == "true");
+            let mut text = String::new();
+            for f in &report.findings {
+                let (name, level) = if f.error {
+                    ("誤り", "error")
+                } else {
+                    ("警告", "warning")
+                };
+                text.push_str(&format!("{name}: {}: {}\n", f.file, f.message));
+                if on_actions {
+                    let message = f.message.replace('%', "%25");
+                    text.push_str(&format!("::{level} file={}::{message}\n", f.file));
+                }
+            }
+            let errors = report.findings.iter().filter(|f| f.error).count();
+            text.push_str(&format!(
+                "lint: skill {} 個・文書 {} 個を見た。誤り {errors}・警告 {}\n",
+                report.skills,
+                report.docs,
+                report.findings.len() - errors
+            ));
+            write_all(out, &text)?;
+            Ok(u8::from(errors > 0))
         }
         other => Err(Failure::Usage(format!("知らないサブコマンド: {other}"))),
     }

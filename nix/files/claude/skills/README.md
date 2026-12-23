@@ -131,6 +131,17 @@ description: >-
    `<!-- @agent: agy -->` の枝で、ユーザーが名指ししたときだけ使うと書き足す（`pjp-dotfiles-apply-all` が例）。agy に要らなければ
    `pjp-targets` から agy を外す。`nix/scripts/check-claude-frontmatter.sh` が、agy の枝の無いものを落とす（agent-skills-private の
    `scripts/lint.sh` と同じ観点）。
+### 太らせない
+
+- 経緯（いつ・誰が・前はどうだったか・確かめた記録）は commit・チケット・ADR に残し、skill に書かない
+- まれな失敗の手は、初めから `references/` に置く。`SKILL.md` には、どの場面で読むかの 1 行だけを足す
+- `description` には起動のきっかけだけを書き、中身の要約を足さない
+- その skill や道具を直す人の手順は、`SKILL.md` に書かない（使う会話が毎回読むことになる）
+
+`pjp render lint <見る dir>…` が、太ったものと、切れた見出しの参照（「`<ファイル>.md` の「<見出し>」」と書いた先に、その見出しが無い）を
+見つける。`description` は 450 字を超えると警告・600 字で誤り（pack の入口 `pjp-pack-*` は 350 字で警告）、`SKILL.md` は 12 KB で警告・
+20 KB で誤り（どちらも、全部のエージェントと条件で展開した中で一番大きいもの）。警告だけなら終了コードは 0。
+
 ### host で要る文だけを配る
 
 skill と共通指示は、その host で要る文だけを配る。host の状態（道具の switch）で要らない手順・例外・説明は、実行時に控えを

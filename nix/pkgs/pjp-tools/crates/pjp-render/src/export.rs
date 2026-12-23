@@ -429,7 +429,7 @@ fn kind_of(ty: std::fs::FileType) -> EntryKind {
 }
 
 /// `git -C <dir> ls-files -z <args>` の並び (`dir` からの相対パス。`/` 区切り)。
-fn git_ls_files(dir: &Path, args: &[&str]) -> Result<Vec<String>, String> {
+pub(crate) fn git_ls_files(dir: &Path, args: &[&str]) -> Result<Vec<String>, String> {
     let mut cmd = std::process::Command::new("git");
     cmd.arg("-C").arg(dir).args(["ls-files", "-z"]).args(args);
     for name in GIT_REPO_ENV {
