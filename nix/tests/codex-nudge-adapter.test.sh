@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# nix/files/codex/hooks/codex-nudge-adapter.sh の動作を確かめる。
+# 入口 bash-hooks.sh が hook を 1 本だけ流す形 (前の版の登録が呼ぶ口 nix/files/codex/hooks/codex-nudge-adapter.sh) で、入力と答えの直し方
+# (nix/files/codex/hooks/codex-hooks.sh) を確かめる。まとめて流す形は nix/tests/agent-hooks.test.sh。
 #
-#   bash nix/tests/codex-nudge-adapter.test.sh [<adapter のパス> <claude hooks ディレクトリ>]
+#   bash nix/tests/codex-nudge-adapter.test.sh [<nix/files/codex/hooks のパス> <nix/files/claude/hooks のパス>]
 #
 # ## 確かめること
 #
@@ -12,7 +13,7 @@
 #   - apply_patch の patch の「*** Add File:」ごとに Write (type create・cwd から解決) にして流し、文をつなぐ。PreToolUse では流さない
 #   - nudge の additionalContext を、入力の event 名の hookSpecificOutput で返す。nudge が黙れば何も出さない
 #   - nudge には CLAUDE_CONFIG_DIR=${CODEX_HOME:-~/.codex} と PJP_HOOK_AGENT=codex が渡る
-#   - 対象外のツール・不正 JSON・nudge の失敗では何も出さずに exit 0
+#   - 対象外のツール・不正 JSON では何も出さずに exit 0。落ちた nudge は名前を systemMessage で知らせる
 #   - PostToolUse のシェルのコマンドが Codex の skill の置き場の <名前>/SKILL.md を読めば、名前ごとに Skill (success は exit_code が 0 か)
 #     も流す (~/.codex・$CODEX_HOME・展開した CODEX_HOME の字。ほかの置き場・PreToolUse では流さない)
 #   - 本物の pr-assignee-nudge.sh・video-offer-nudge.sh・lang-nudge.sh・run-through-nudge.sh・ntn-auth-nudge.sh と結合し、Codex の入力から念押しが返る。
@@ -24,11 +25,16 @@ here=$(
   cd -- "$(dirname "$0")" &>/dev/null || exit
   pwd -P
 )
-adapter=${1:-${here}/../files/codex/hooks/codex-nudge-adapter.sh}
+agent_hooks=${1:-${here}/../files/codex/hooks}
 claude_hooks=${2:-${here}/../files/claude/hooks}
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/codex-nudge-adapter-test.XXXXXX")
 trap 'rm -rf "${work}"' EXIT
+
+# 配った形 (入口・直し方・hook が 1 つの dir に並ぶ) にして流す
+mkdir "${work}/hooks"
+cp "${claude_hooks}"/*.sh "${agent_hooks}"/*.sh "${work}/hooks/"
+adapter=${work}/hooks/codex-nudge-adapter.sh
 
 pass=0
 fail=0
@@ -135,10 +141,12 @@ fi
 
 # 5. 黙る・失敗
 for nudge in "${fake_quiet}" "${fake_fail}"; do
+  want=""
+  [[ ${nudge} == "${fake_quiet}" ]] || want="⚠ 答えずに終わった hook: fake-fail (この検査は流れていない。ほかの hook は流れた)"
   out=$(run "${nudge}" '{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":"x"}')
   rc=$?
-  if [[ ${rc} == 0 && -z ${out} ]]; then
-    ok "nudge が $(basename "${nudge}" .sh) なら何も出さずに exit 0"
+  if [[ ${rc} == 0 && $(jq -r 'if keys == ["systemMessage"] then .systemMessage else . end' <<<"${out}") == "${want}" ]]; then
+    ok "nudge が $(basename "${nudge}" .sh) なら ${want:-何も出さず} exit 0"
   else
     ng "nudge $(basename "${nudge}")" "rc=${rc} out=${out}"
   fi

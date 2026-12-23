@@ -16,12 +16,13 @@
 #       および hc (herdrCore.enable) の skill。public な agent-skills の skill は setup の bootstrap-agent-skills.sh が配る。
 #       ハブと子の土台の skill (groups.skills) は privateSkills が on のときは
 #       ~/.local/state/dotfiles/codex-base-skills.tsv 経由で bootstrap-codex-skills.sh が配置する。
-#   - ~/.codex/hooks/{codex-pretool-adapter,docs-guard,xref-guard,gist-guard,
+#   - ~/.codex/hooks/{bash-hooks,codex-hooks,docs-guard,xref-guard,gist-guard,
 #       install-iac-guard,nix-managed-guard,op-reason-guard,public-vocab-guard}.sh
 #   - ~/.codex/skills/<superpowers の skill>/
 #       superpowers (obra/superpowers) の skill (pkgs/superpowers。版は pkgs/superpowers/release.json)。無効 skill に挙げたものは除く
-#   - ~/.codex/hooks/{codex-nudge-adapter,pr-assignee-nudge,video-offer-nudge,lang-nudge,run-through-nudge,ntn-auth-nudge}.sh
-#       (念押しの hook。Claude Code の nudge をアダプタで使い回す)
+#   - ~/.codex/hooks/{pr-assignee-nudge,video-offer-nudge,lang-nudge,run-through-nudge,ntn-auth-nudge}.sh
+#       (念押しの hook。guard と同じく Claude Code のものを、入口 bash-hooks.sh と codex-hooks.sh が入力と答えの形を直して流す)
+#   - ~/.codex/hooks/{codex-pretool-adapter,codex-nudge-adapter}.sh (1 本ずつ登録した前の版の登録が呼ぶ口)
 #   - ~/.local/state/dotfiles/codex-skills.json (無効 skill 一覧。bootstrap-codex-skills.sh が読む)
 #   - PATH の codex-git (git の環境変数だけを codex へ渡して起動するラッパー)
 #
@@ -141,6 +142,7 @@ let
   '';
 
   guardScripts = [
+    "bash-hooks.sh" # 入口 (下の hook を並べて流す)
     "docs-guard.sh"
     "xref-guard.sh"
     "gist-guard.sh"
@@ -150,7 +152,7 @@ let
     "public-vocab-guard.sh"
   ];
 
-  # 念押しの hook (nudge)。Claude Code の hook をそのまま置き、アダプタ (codex-nudge-adapter.sh) が入力を直して流す
+  # 念押しの hook (nudge)。Claude Code の hook をそのまま置き、入口が入力を直して流す
   nudgeScripts = [
     "pr-assignee-nudge.sh"
     "video-offer-nudge.sh"
@@ -183,7 +185,12 @@ lib.mkIf cfg.enable {
         }
         + "\n";
 
-      # PreToolUse アダプタ (claude.enable = false でも単独で動く)
+      # 入口 bash-hooks.sh が読む、Codex CLI の入力と答えの直し方 (claude.enable = false でも単独で動く)
+      ".codex/hooks/codex-hooks.sh" = {
+        source = codexRoot + "/hooks/codex-hooks.sh";
+        executable = true;
+      };
+      # 1 本ずつ登録した前の版の登録が呼ぶ口 (setup が登録を書き直すまでの間も hook が効くように残す)
       ".codex/hooks/codex-pretool-adapter.sh" = {
         source = codexRoot + "/hooks/codex-pretool-adapter.sh";
         executable = true;
@@ -194,7 +201,7 @@ lib.mkIf cfg.enable {
       };
     }
 
-    # 7 つの既存 guard スクリプトと念押しの hook を ~/.codex/hooks/ へ配置する
+    # 入口と、7 つの guard と念押しの hook を ~/.codex/hooks/ へ配置する
     (builtins.listToAttrs (
       map (
         name:

@@ -9,7 +9,7 @@
 #       agy-git・agent-selector パッケージ・fish/bash の略語/alias a・agy-selector が一切入らない
 #     - dotfiles.agy.enable = true かつ dotfiles.claude.enable = false の単独構成で評価でき、
 #       ~/.gemini/AGENTS.md (24,000 bytes 以下・YAML frontmatter なし・共通節あり)・
-#       ~/.gemini/antigravity-cli/{statusline-command.sh,hooks/agy-pretool-adapter.sh,hooks/docs-guard.sh 等 7 本の guard と念押しの hook}・
+#       ~/.gemini/antigravity-cli/{statusline-command.sh,hooks/bash-hooks.sh (入口),hooks/agy-hooks.sh,hooks/docs-guard.sh 等 7 本の guard と念押しの hook}・
 #       ~/.local/state/dotfiles/{agy-skills.json,claude-iac-guard.json}・agy-git・agent-selector・略語/alias a・agy-selector が入る
 #     - 略語/alias a と agy-selector は "agent-selector agy" になり、`as` (/usr/bin/as と衝突) は作らない
 #     - タスク管理節と disabledSkills の 3 択:
@@ -104,6 +104,8 @@ let
   wantA = "agent-selector agy";
 
   guardFiles = [
+    ".gemini/antigravity-cli/hooks/bash-hooks.sh"
+    ".gemini/antigravity-cli/hooks/agy-hooks.sh"
     ".gemini/antigravity-cli/hooks/agy-pretool-adapter.sh"
     ".gemini/antigravity-cli/hooks/docs-guard.sh"
     ".gemini/antigravity-cli/hooks/xref-guard.sh"

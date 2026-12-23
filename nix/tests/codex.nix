@@ -9,7 +9,7 @@
 #       codex-git・agent-selector パッケージ・fish/bash の略語/alias x・codex-selector が一切入らない
 #     - dotfiles.codex.enable = true かつ claude/agy が false の単独構成で評価でき、
 #       ~/.codex/AGENTS.md (32,768 bytes 以下・YAML frontmatter なし・共通節あり・条件ブロック展開済み)・
-#       ~/.codex/hooks/{codex-pretool-adapter.sh,docs-guard.sh 等 7 本の guard と念押しの hook}・
+#       ~/.codex/hooks/{bash-hooks.sh (入口),codex-hooks.sh,docs-guard.sh 等 7 本の guard と念押しの hook}・
 #       ~/.local/state/dotfiles/{codex-skills.json,claude-iac-guard.json}・codex-git・agent-selector・略語/alias x・codex-selector が入る
 #     - codex の package は 1 つだけで、pkgs/codex (公式の release の build 済みの binary。版は pkgs/codex/releases.json) の
 #       ものになり (nixpkgs の codex ではない)、minimum には入らない
@@ -122,6 +122,8 @@ let
   wantX = "agent-selector codex";
 
   guardFiles = [
+    ".codex/hooks/bash-hooks.sh"
+    ".codex/hooks/codex-hooks.sh"
     ".codex/hooks/codex-pretool-adapter.sh"
     ".codex/hooks/docs-guard.sh"
     ".codex/hooks/xref-guard.sh"

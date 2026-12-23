@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# nix/files/agy/hooks/agy-nudge-adapter.sh の動作を確かめる。
+# 入口 bash-hooks.sh が hook を 1 本だけ流す形 (前の版の登録が呼ぶ口 nix/files/agy/hooks/agy-nudge-adapter.sh) で、入力と答えの直し方
+# (nix/files/agy/hooks/agy-hooks.sh) を確かめる。まとめて流す形は nix/tests/agent-hooks.test.sh。
 #
-#   bash nix/tests/agy-nudge-adapter.test.sh [<adapter のパス> <claude hooks ディレクトリ>]
+#   bash nix/tests/agy-nudge-adapter.test.sh [<nix/files/agy/hooks のパス> <nix/files/claude/hooks のパス>]
 #
 # ## 確かめること
 #
@@ -26,11 +27,16 @@ here=$(
   cd -- "$(dirname "$0")" &>/dev/null || exit
   pwd -P
 )
-adapter=${1:-${here}/../files/agy/hooks/agy-nudge-adapter.sh}
+agent_hooks=${1:-${here}/../files/agy/hooks}
 claude_hooks=${2:-${here}/../files/claude/hooks}
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/agy-nudge-adapter-test.XXXXXX")
 trap 'rm -rf "${work}"' EXIT
+
+# 配った形 (入口・直し方・hook が 1 つの dir に並ぶ) にして流す
+mkdir "${work}/hooks"
+cp "${claude_hooks}"/*.sh "${agent_hooks}"/*.sh "${work}/hooks/"
+adapter=${work}/hooks/agy-nudge-adapter.sh
 
 pass=0
 fail=0
@@ -214,8 +220,8 @@ for case_ in '{"artifactDirectoryPath":"rel/dir","toolCall":{"name":"run_command
 done
 rm -f "${pending}"
 out=$(agy_input run_command '{"CommandLine":"ls"}' | bash "${adapter}" "${fake_fail}")
-if [[ ${out} == '{}' && ! -e ${pending} ]]; then
-  ok "nudge が落ちても {} で、控えに何も書かない"
+if [[ ${out} == '{}' && $(jq -r .message "${pending}") == "⚠ 答えずに終わった hook: fake-fail (この検査は流れていない。ほかの hook は流れた)" ]]; then
+  ok "nudge が落ちても {} で、控えには落ちた hook の名前だけを書く"
 else
   ng "nudge の失敗" "${out}"
 fi

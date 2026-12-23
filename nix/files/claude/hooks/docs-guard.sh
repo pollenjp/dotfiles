@@ -83,10 +83,17 @@ origin_slug() {
   printf '%s/%s' "${owner,,}" "${name,,}"
 }
 
-input=$(cat)
-fields=$(jq -r '[.tool_name // "", (.tool_input.file_path // .tool_input.notebook_path // ""), .cwd // ""]
-  | map(tostring) | join("\u001f")' <<<"${input}" 2>/dev/null) || exit 0
-IFS=$'\x1f' read -r tool path cwd <<<"${fields}"
+if declare -F field >/dev/null; then
+  # 入口 bash-hooks.sh から読まれたときは、入口が控えた欄を使う
+  tool=$(field '.tool_name')
+  path=$(field '.tool_input.file_path // .tool_input.notebook_path')
+  cwd=$(field '.cwd')
+else
+  input=$(cat)
+  fields=$(jq -r '[.tool_name // "", (.tool_input.file_path // .tool_input.notebook_path // ""), .cwd // ""]
+    | map(tostring) | join("\u001f")' <<<"${input}" 2>/dev/null) || exit 0
+  IFS=$'\x1f' read -r tool path cwd <<<"${fields}"
+fi
 
 case ${tool} in
   Write | Edit | MultiEdit | NotebookEdit) ;;

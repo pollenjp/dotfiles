@@ -12,28 +12,26 @@
 # ## なぜ部分管理するか
 #
 # ~/.codex/hooks.json にはユーザー自身が追加した PreToolUse や他イベントのフックも置かれる。
-# dotfiles が管理する 7 つの guard は、コマンドが `~/.codex/hooks/codex-pretool-adapter.sh` で始まる
-# エントリだけを差し替え・掃除し、ユーザー定義のエントリや他イベントには一切触れない。念押しの hook は、コマンドが
-# `~/.codex/hooks/codex-nudge-adapter.sh` で始まるエントリを、PreToolUse と PostToolUse の両方で同じく差し替え・掃除する。
+# dotfiles の hook は、コマンドが入口 `~/.codex/hooks/bash-hooks.sh` で始まるエントリ (と、1 本ずつ登録した前の版の
+# `~/.codex/hooks/codex-pretool-adapter.sh`・`codex-nudge-adapter.sh` で始まるエントリ) だけを、PreToolUse と PostToolUse の両方で差し替え・掃除し、
+# ユーザー定義のエントリや他イベントには一切触れない。
 # 変更があるときだけ hooks.json.bak.<YYYYMMDD-HHMMSS> へ退避してから原子的に書き換える。
 # JSON が壊れているときは上書きせずエラー終了する。
 #
-# ## 念押しの hook (nudge)
+# ## guard と念押しの hook
 #
-# Claude Code の念押し (pr-assignee-nudge.sh・video-offer-nudge.sh・lang-nudge.sh・ntn-auth-nudge.sh) を、codex-nudge-adapter.sh を挟んで
-# Claude Code と同じ event に置く: PostToolUse に pr-assignee (matcher はシェル) と video-offer (シェルと apply_patch)、PreToolUse に
-# lang (シェル)、ntn-auth は PreToolUse と PostToolUse の両方 (シェル。Codex は 0 以外で終わったコマンドも PostToolUse に渡すので、
-# Claude Code の PostToolUseFailure に当たる event は要らない)。Codex は PreToolUse・PostToolUse の additionalContext を文脈に足すので、
-# Claude Code と同じ時に届く。
-# run-through-nudge.sh (superpowers の skill を読んだ直後) は PostToolUse のシェルに置く。Codex に Skill tool は無く、skill は一覧のパスの
-# SKILL.md をシェルで開いて読むので、アダプタがコマンドの中の ~/.codex/skills/<名前>/SKILL.md を Skill に直す (superpowers の skill は
-# home-manager が nix/pkgs/superpowers から張る)。
+# 1 本ずつ登録すると、道具を 1 回使うたびに hook の数だけ起動する (dotfiles-private の ADR 174)。event ごとに 1 件だけ登録し、入口 bash-hooks.sh
+# (`bash-hooks.sh <event> codex`) が入力を 1 回だけ直し、道具に合う hook を並べて流す。どの道具でどの hook を流すかは入口の隣の codex-hooks.sh が
+# 持ち、ここの matcher はその道具を全部並べる。
 #
-# ## guard の matcher
+#   PreToolUse   7 つの guard (docs・xref・gist・install-iac・nix-managed・op-reason・public-vocab) と、念押しの lang・ntn-auth
+#   PostToolUse  念押し (pr-assignee・video-offer・run-through・ntn-auth)。Codex は 0 以外で終わったコマンドも PostToolUse に渡すので、
+#                Claude Code の PostToolUseFailure に当たる event は要らない
 #
-# Codex のシェルの道具は Bash の名で来る (古い版の shell・exec_command・shell_command も並べる)。ファイルの編集は apply_patch で来るので、
-# ファイルの書き先を見る guard (docs-guard・nix-managed-guard) の matcher にも入れる (codex-pretool-adapter.sh が patch の
-# 「*** Add File:」などを Write・Edit に直し、ファイルごとに guard を流す)。
+# Codex のシェルの道具は Bash の名で来る (古い版の shell・exec_command・shell_command も並べる)。ファイルの編集は apply_patch で来る。Codex は
+# PreToolUse・PostToolUse の additionalContext を文脈に足すので、念押しは Claude Code と同じ時に届く。
+#
+# timeout は、入口が hook 1 本を切る時間 (dotfiles_hook_limit) より長くする。
 #
 # ## op-reason の SSH の理由の hook (op-reason --hook codex。0.10.0 から)
 #
@@ -59,6 +57,8 @@ set -eu -o pipefail
 
 hooks_json="${HOME}/.codex/hooks.json"
 hooks_dir="${HOME}/.codex/hooks"
+entry="${hooks_dir}/bash-hooks.sh"
+# 1 本ずつ登録した前の版の口。登録は掃除する (ファイルは、この手順を流すまでの間も前の登録が効くよう、いまも配る)
 adapter="${hooks_dir}/codex-pretool-adapter.sh"
 nudge_adapter="${hooks_dir}/codex-nudge-adapter.sh"
 
@@ -85,7 +85,7 @@ if ! command -v jq &>/dev/null; then
   exit 1
 fi
 
-for f in "${adapter}" "${nudge_adapter}" "${guards[@]/#/${hooks_dir}/}" "${nudges[@]/#/${hooks_dir}/}"; do
+for f in "${entry}" "${hooks_dir}/codex-hooks.sh" "${guards[@]/#/${hooks_dir}/}" "${nudges[@]/#/${hooks_dir}/}"; do
   if [[ ! -x ${f} ]]; then
     echo "フックが配置されていません: ${f}" >&2
     echo "先に home-manager switch を実行してください。" >&2
@@ -119,6 +119,7 @@ shell_cmd() {
   printf '%s' "${out}"
 }
 
+entry_prefix=$(shell_cmd "${entry}")
 adapter_prefix=$(shell_cmd "${adapter}")
 nudge_prefix=$(shell_cmd "${nudge_adapter}")
 
@@ -171,118 +172,29 @@ ask_matcher=Bash
 ask_pre_timeout=90
 ask_post_timeout=30
 # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/ask_reason_hook.rs:timeouts)
-cmd_docs=$(shell_cmd "${adapter}" "${hooks_dir}/docs-guard.sh")
-cmd_xref=$(shell_cmd "${adapter}" "${hooks_dir}/xref-guard.sh")
-cmd_gist=$(shell_cmd "${adapter}" "${hooks_dir}/gist-guard.sh")
-cmd_iac=$(shell_cmd "${adapter}" "${hooks_dir}/install-iac-guard.sh")
-cmd_nix=$(shell_cmd "${adapter}" "${hooks_dir}/nix-managed-guard.sh")
-cmd_op=$(shell_cmd "${adapter}" "${hooks_dir}/op-reason-guard.sh")
-cmd_vocab=$(shell_cmd "${adapter}" "${hooks_dir}/public-vocab-guard.sh")
-cmd_lang=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/lang-nudge.sh")
-cmd_pr_assignee=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/pr-assignee-nudge.sh")
-cmd_video_offer=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/video-offer-nudge.sh")
-cmd_run_through=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/run-through-nudge.sh")
-cmd_ntn=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/ntn-auth-nudge.sh")
+# 入口が流す道具 (codex-hooks.sh の表と同じ) と、登録の timeout (秒。scripts/bootstrap-claude-hook.sh の entry_timeout と同じ)
+shell_matcher='Bash|shell|exec_command|shell_command'
+pre_matcher="${shell_matcher}|apply_patch|Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|mcp__.*[Gg]ist.*|mcp_.*[Gg]ist.*|.*gist.*"
+post_matcher="${shell_matcher}|apply_patch|Write|Edit"
+entry_timeout=600
 
-managed_entries=$(jq -n \
-  --arg cmd_docs "${cmd_docs}" \
-  --arg cmd_xref "${cmd_xref}" \
-  --arg cmd_gist "${cmd_gist}" \
-  --arg cmd_iac "${cmd_iac}" \
-  --arg cmd_nix "${cmd_nix}" \
-  --arg cmd_op "${cmd_op}" \
-  --arg cmd_vocab "${cmd_vocab}" \
-  --arg cmd_op_hook "${cmd_op_hook}" \
-  --arg cmd_ask_hook "${cmd_ask_hook}" \
-  --arg ask_matcher "${ask_matcher}" \
-  --argjson ask_timeout "${ask_pre_timeout}" \
-  --arg cmd_lang "${cmd_lang}" \
-  --arg cmd_ntn "${cmd_ntn}" \
-  '[
-    {
-      "matcher": "apply_patch|Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
-      "hooks": [{"type": "command", "command": $cmd_docs}]
-    },
-    {
-      "matcher": "Bash|shell|exec_command|shell_command",
-      "hooks": [{"type": "command", "command": $cmd_xref}]
-    },
-    {
-      "matcher": "Bash|shell|exec_command|shell_command|mcp__.*[Gg]ist.*|mcp_.*[Gg]ist.*|.*gist.*",
-      "hooks": [{"type": "command", "command": $cmd_gist}]
-    },
-    {
-      "matcher": "Bash|shell|exec_command|shell_command",
-      "hooks": [{"type": "command", "command": $cmd_iac}]
-    },
-    {
-      "matcher": "apply_patch|Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|Bash|shell|exec_command|shell_command",
-      "hooks": [{"type": "command", "command": $cmd_nix}]
-    },
-    {
-      "matcher": "Bash|shell|exec_command|shell_command",
-      "hooks": [{"type": "command", "command": $cmd_op}]
-    },
-    {
-      "matcher": "Bash|shell|exec_command|shell_command",
-      "hooks": [{"type": "command", "command": $cmd_vocab}]
-    }
-  ]
-  + (if $cmd_op_hook == "" then [] else [
-    {
-      "matcher": "Bash",
-      "hooks": [{"type": "command", "command": $cmd_op_hook, "timeout": 10}]
-    }
-  ] end)
-  + [
-    {
-      "matcher": "Bash|shell|exec_command|shell_command",
-      "hooks": [{"type": "command", "command": $cmd_lang}]
-    },
-    {
-      "matcher": "Bash|shell|exec_command|shell_command",
-      "hooks": [{"type": "command", "command": $cmd_ntn}]
-    }
-  ]
-  + (if $cmd_ask_hook == "" then [] else [
-    {
-      "matcher": $ask_matcher,
-      "hooks": [{"type": "command", "command": $cmd_ask_hook, "timeout": $ask_timeout}]
-    }
-  ] end)')
-
-managed_post_entries=$(jq -n \
-  --arg cmd_pr_assignee "${cmd_pr_assignee}" \
-  --arg cmd_video_offer "${cmd_video_offer}" \
-  --arg cmd_run_through "${cmd_run_through}" \
-  --arg cmd_ntn "${cmd_ntn}" \
-  --arg cmd_ask_hook "${cmd_ask_hook}" \
-  --arg ask_matcher "${ask_matcher}" \
-  --argjson ask_timeout "${ask_post_timeout}" \
-  '[
-    {
-      "matcher": "Bash|shell|exec_command|shell_command",
-      "hooks": [{"type": "command", "command": $cmd_pr_assignee}]
-    },
-    {
-      "matcher": "Bash|shell|exec_command|shell_command|apply_patch|Write|Edit",
-      "hooks": [{"type": "command", "command": $cmd_video_offer}]
-    },
-    {
-      "matcher": "Bash|shell|exec_command|shell_command",
-      "hooks": [{"type": "command", "command": $cmd_run_through}]
-    },
-    {
-      "matcher": "Bash|shell|exec_command|shell_command",
-      "hooks": [{"type": "command", "command": $cmd_ntn}]
-    }
-  ]
-  + (if $cmd_ask_hook == "" then [] else [
-    {
-      "matcher": $ask_matcher,
-      "hooks": [{"type": "command", "command": $cmd_ask_hook, "timeout": $ask_timeout}]
-    }
-  ] end)')
+# 入口の登録 1 件: <event> <matcher>
+entry_group() {
+  jq -cn --arg m "$2" --arg c "${entry_prefix} $1 codex" --argjson t "${entry_timeout}" '{matcher: $m, hooks: [{type: "command", command: $c, timeout: $t}]}'
+}
+# ほかの program の hook の登録 1 件: <matcher> <コマンド> <timeout>。コマンドが空なら何も出さない
+other_group() {
+  [[ -z $2 ]] || jq -cn --arg m "$1" --arg c "$2" --argjson t "$3" '{matcher: $m, hooks: [{type: "command", command: $c, timeout: $t}]}'
+}
+managed_entries=$({
+  entry_group PreToolUse "${pre_matcher}"
+  other_group Bash "${cmd_op_hook}" 10
+  other_group "${ask_matcher}" "${cmd_ask_hook}" "${ask_pre_timeout}"
+} | jq -sc .)
+managed_post_entries=$({
+  entry_group PostToolUse "${post_matcher}"
+  other_group "${ask_matcher}" "${cmd_ask_hook}" "${ask_post_timeout}"
+} | jq -sc .)
 
 tmp=$(mktemp "${hooks_json}.XXXXXX")
 trap 'rm -f "${tmp}"' EXIT
@@ -292,7 +204,8 @@ op_hook_re="(^|/)op-reason'? --hook codex\$"
 
 # shellcheck disable=SC2016 # jq の式の $ は jq の変数
 merge_filter='
-  def is_mine: ((.command // "") | (. == $prefix or startswith($prefix + " ")
+  def is_mine: ((.command // "") | (startswith($entry_prefix + " ")
+    or . == $prefix or startswith($prefix + " ")
     or . == $nudge_prefix or startswith($nudge_prefix + " ") or test($op_hook_re)
     or ($cmd_ask_mine != "" and . == $cmd_ask_mine)));
   def kept($groups): [
@@ -306,7 +219,7 @@ merge_filter='
 '
 
 if [[ ${had_file} == 1 ]]; then
-  if ! jq --arg prefix "${adapter_prefix}" --arg nudge_prefix "${nudge_prefix}" --arg op_hook_re "${op_hook_re}" \
+  if ! jq --arg entry_prefix "${entry_prefix}" --arg prefix "${adapter_prefix}" --arg nudge_prefix "${nudge_prefix}" --arg op_hook_re "${op_hook_re}" \
     --arg cmd_ask_mine "${cmd_ask_mine}" \
     --argjson managed "${managed_entries}" --argjson managed_post "${managed_post_entries}" \
     "${merge_filter}" "${hooks_json}" >"${tmp}" 2>/dev/null; then

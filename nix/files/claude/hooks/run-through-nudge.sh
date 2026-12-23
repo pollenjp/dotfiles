@@ -24,8 +24,8 @@
 #
 # ## Antigravity (agy) と Codex CLI
 #
-# agy (nix/files/agy/hooks/agy-nudge-adapter.sh) と Codex (nix/files/codex/hooks/codex-nudge-adapter.sh) でも、アダプタが入力を直して
-# この script を流す。どちらにも Skill tool は無く、skill の SKILL.md をファイルとして読む。アダプタは「そのエージェントの skill の置き場
+# agy と Codex でも、入口 bash-hooks.sh (隣の agy-hooks.sh・codex-hooks.sh) が入力を直してこの script を流す。どちらにも Skill tool は無く、
+# skill の SKILL.md をファイルとして読む。入口は「そのエージェントの skill の置き場
 # (~/.gemini/config/skills・~/.codex/skills) の <名前>/SKILL.md を読んだ」を tool_name Skill・tool_input.skill <名前> に直して渡し、
 # 環境変数 PJP_HOOK_AGENT (agy・codex) を付ける。dotfiles は superpowers の skill を、plugin の名前空間なしにその置き場へ配る
 # (nix/pkgs/superpowers) ので、PJP_HOOK_AGENT があるときは「:」の無い名前を superpowers:<名前> と読む。文の正本の場所も、そのエージェントの
@@ -50,13 +50,13 @@
 
 set -u -o pipefail
 
-# 黙って抜ける場合も、先に stdin を読み切る (書き手の Claude Code を待たせない)
-input=$(cat) || exit 0
+# 黙って抜ける場合も、先に stdin を読み切る (書き手の Claude Code を待たせない)。入口 bash-hooks.sh から読まれたときは、入口が読んだ入力を使う
+input=${dotfiles_hook_input-$(cat)} || exit 0
 
 command -v jq &>/dev/null || exit 0
 
 # 入力の 1 項目を取り出す。無い・壊れている → 空文字
-field() {
+declare -F field >/dev/null || field() {
   jq -r "$1 // empty" <<<"${input}" 2>/dev/null || true
 }
 

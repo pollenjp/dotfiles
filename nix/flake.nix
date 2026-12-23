@@ -557,7 +557,7 @@
                 ];
               }
               ''
-                bash ${./tests/agy-pretool-adapter.test.sh} ${./files/agy/hooks/agy-pretool-adapter.sh} ${./files/claude/hooks}
+                bash ${./tests/agy-pretool-adapter.test.sh} ${./files/agy/hooks} ${./files/claude/hooks}
                 touch $out
               '';
           agy-nudge-adapter-test =
@@ -569,7 +569,7 @@
                 ];
               }
               ''
-                bash ${./tests/agy-nudge-adapter.test.sh} ${./files/agy/hooks/agy-nudge-adapter.sh} ${./files/claude/hooks}
+                bash ${./tests/agy-nudge-adapter.test.sh} ${./files/agy/hooks} ${./files/claude/hooks}
                 touch $out
               '';
           bootstrap-agy-skills-test = scriptTest "bootstrap-agy-skills" ./scripts;
@@ -587,7 +587,7 @@
                 ];
               }
               ''
-                bash ${./tests/codex-pretool-adapter.test.sh} ${./files/codex/hooks/codex-pretool-adapter.sh} ${./files/claude/hooks}
+                bash ${./tests/codex-pretool-adapter.test.sh} ${./files/codex/hooks} ${./files/claude/hooks}
                 touch $out
               '';
           codex-nudge-adapter-test =
@@ -599,7 +599,7 @@
                 ];
               }
               ''
-                bash ${./tests/codex-nudge-adapter.test.sh} ${./files/codex/hooks/codex-nudge-adapter.sh} ${./files/claude/hooks}
+                bash ${./tests/codex-nudge-adapter.test.sh} ${./files/codex/hooks} ${./files/claude/hooks}
                 touch $out
               '';
           bootstrap-codex-skills-test = scriptTest "bootstrap-codex-skills" ./scripts;

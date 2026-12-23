@@ -14,12 +14,13 @@
 #       および hc (herdrCore.enable) の skill。public な agent-skills の skill は setup の bootstrap-agent-skills.sh が配る。
 #       ハブと子の土台の skill (groups.skills) は claude.nix と同じく、privateSkills が on のときは
 #       ~/.local/state/dotfiles/agy-base-skills.tsv 経由で bootstrap-agy-skills.sh が張る。
-#   - ~/.gemini/antigravity-cli/hooks/{agy-pretool-adapter,docs-guard,xref-guard,gist-guard,
+#   - ~/.gemini/antigravity-cli/hooks/{bash-hooks,agy-hooks,docs-guard,xref-guard,gist-guard,
 #       install-iac-guard,nix-managed-guard,op-reason-guard,public-vocab-guard}.sh
 #   - ~/.gemini/config/skills/<superpowers の skill>/
 #       superpowers (obra/superpowers) の skill (pkgs/superpowers。版は pkgs/superpowers/release.json)。無効 skill に挙げたものは除く
-#   - ~/.gemini/antigravity-cli/hooks/{agy-nudge-adapter,pr-assignee-nudge,video-offer-nudge,lang-nudge,run-through-nudge,ntn-auth-nudge}.sh
-#       (念押しの hook。Claude Code の nudge をアダプタで使い回す)
+#   - ~/.gemini/antigravity-cli/hooks/{pr-assignee-nudge,video-offer-nudge,lang-nudge,run-through-nudge,ntn-auth-nudge}.sh
+#       (念押しの hook。guard と同じく Claude Code のものを、入口 bash-hooks.sh と agy-hooks.sh が入力と答えの形を直して流す)
+#   - ~/.gemini/antigravity-cli/hooks/{agy-pretool-adapter,agy-nudge-adapter}.sh (1 本ずつ登録した前の版の登録が呼ぶ口)
 #   - ~/.gemini/antigravity-cli/statusline-command.sh (@ccPagesPort@ を埋めたもの)
 #   - ~/.local/state/dotfiles/agy-skills.json (無効 skill 一覧。bootstrap-agy-skills.sh が読む)
 #   - PATH の agy-git (git の環境変数だけを agy へ渡して起動するラッパー)
@@ -146,6 +147,7 @@ let
   '';
 
   guardScripts = [
+    "bash-hooks.sh" # 入口 (下の hook を並べて流す)
     "docs-guard.sh"
     "xref-guard.sh"
     "gist-guard.sh"
@@ -155,7 +157,7 @@ let
     "public-vocab-guard.sh"
   ];
 
-  # 念押しの hook (nudge)。Claude Code の hook をそのまま置き、アダプタ (agy-nudge-adapter.sh) が入力を直して流す
+  # 念押しの hook (nudge)。Claude Code の hook をそのまま置き、入口が入力を直して流す
   nudgeScripts = [
     "pr-assignee-nudge.sh"
     "video-offer-nudge.sh"
@@ -189,7 +191,12 @@ lib.mkIf cfg.enable {
         }
         + "\n";
 
-      # PreToolUse アダプタと statusLine (claude.enable = false でも単独で動く)
+      # 入口 bash-hooks.sh が読む、Antigravity の入力と答えの直し方 と statusLine (claude.enable = false でも単独で動く)
+      ".gemini/antigravity-cli/hooks/agy-hooks.sh" = {
+        source = agyRoot + "/hooks/agy-hooks.sh";
+        executable = true;
+      };
+      # 1 本ずつ登録した前の版の登録が呼ぶ口 (setup が登録を書き直すまでの間も hook が効くように残す)
       ".gemini/antigravity-cli/hooks/agy-pretool-adapter.sh" = {
         source = agyRoot + "/hooks/agy-pretool-adapter.sh";
         executable = true;
@@ -204,7 +211,7 @@ lib.mkIf cfg.enable {
       };
     }
 
-    # 7 つの既存 guard スクリプトと念押しの hook を ~/.gemini/antigravity-cli/hooks/ へ配置する
+    # 入口と、7 つの guard と念押しの hook を ~/.gemini/antigravity-cli/hooks/ へ配置する
     (builtins.listToAttrs (
       map (
         name:
