@@ -30,6 +30,7 @@ pjp child (Orca の会話。ORCA_WORKTREE_ID があり HC_TERMINAL_ID が無い)
                 [--name <worktree の名前>] [--base <branch>] [--model <id>] [--effort low|medium|high|xhigh|max]
                 [--no-effort-cap] [--chrome] [--ticket <TKT-n>] [--dry-run]
   pjp child rules [--path] [--init] [--ticket <TKT-n>]
+  pjp child rules sync [--check | --dry-run] [--force | --accept-local] [--source <既定の child-rules.md>]
   pjp child ls [--all] [--ticket <TKT-n>]
   pjp child send <英字> (--file <ファイル> | <文>) [--ticket <TKT-n>]
   pjp child read <英字> [--ticket <TKT-n>]
@@ -43,7 +44,8 @@ new      子の worktree を Orca に作り (この会話の worktree の子)、
          default_effort・max_effort (--no-effort-cap で外せる)・model と、child-rules.md の鮮度ガードが効く。
          --chrome は agent なしで worktree を作り、端末で claude --chrome を起こす (--repo を省くとこの会話の repo の worktree。
          このマシンの子だけ)。
-rules    ハブ PC 上のローカルルール (~/.config/pjp/hub.toml の [child] と ~/.config/pjp/child-rules.md) を確認・雛形作成する
+rules    ハブ PC 上のローカルルール (~/.config/pjp/hub.toml の [child] と ~/.config/pjp/child-rules.md) を確認する・無ければ作る。
+         sync は dotfiles の既定の child-rules.md を配る (hc の会話と同じ。pjp child --help)
 ls       控えの子と、Orca の worktree の名前・状態・コメントを並べる (--all で片付けた子も)
 send     子へ dispatch の mail を送る (件名 '<英字>: 頼み足し')
 read     子の端末の画面を読む

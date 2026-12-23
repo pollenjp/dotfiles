@@ -359,7 +359,7 @@ pub fn local_rules_line(config_dir: &Path) -> Line {
 
     let mark = if warn { Mark::Warn } else { Mark::Ok };
     match (hub_part, md_part) {
-        (None, None) => Line::new(mark, LABEL, "未設定 (pjp child rules --init で雛形作成)"),
+        (None, None) => Line::new(mark, LABEL, "未設定 (pjp child rules --init で既定を置く)"),
         (Some(h), None) => Line::new(mark, LABEL, format!("{h}・child-rules.md なし")),
         (None, Some(m)) => Line::new(mark, LABEL, format!("hub.toml [child] なし・{m}")),
         (Some(h), Some(m)) => Line::new(mark, LABEL, format!("{h}・{m}")),

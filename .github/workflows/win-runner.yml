@@ -63,6 +63,8 @@ on:
       # 読み手 (tests/claude_parity.rs が突き合わせる)
       - "nix/pkgs/pjp-tools/crates/pjp-render/**"
       - "nix/pkgs/pjp-tools/Cargo.toml"
+      # 手順 child-rules が配る子の運用ルールの既定 (試験が、書いたパスにあることを見る)
+      - "nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md"
       - "nix/lib/skill-targets.nix"
       # runner の Release の key の式 (build_info の試験が突き合わせる)
       - ".github/scripts/tree-key.sh"
@@ -132,6 +134,8 @@ on:
       # 読み手 (tests/claude_parity.rs が突き合わせる)
       - "nix/pkgs/pjp-tools/crates/pjp-render/**"
       - "nix/pkgs/pjp-tools/Cargo.toml"
+      # 手順 child-rules が配る子の運用ルールの既定 (試験が、書いたパスにあることを見る)
+      - "nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md"
       - "nix/lib/skill-targets.nix"
       # runner の Release の key の式 (build_info の試験が突き合わせる)
       - ".github/scripts/tree-key.sh"

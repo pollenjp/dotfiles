@@ -91,6 +91,18 @@ impl Timestamp {
             second: of_day % 60,
         }
     }
+
+    /// UTC の `20261123-051130Z` (ファイルの名前に付ける日時)。
+    pub fn utc_stamp(self) -> String {
+        let (year, month, day) = civil_from_days(self.secs.div_euclid(86_400));
+        let of_day = self.secs.rem_euclid(86_400);
+        format!(
+            "{year:04}{month:02}{day:02}-{:02}{:02}{:02}Z",
+            of_day / 3600,
+            of_day % 3600 / 60,
+            of_day % 60
+        )
+    }
 }
 
 impl JstDateTime {
@@ -335,6 +347,17 @@ mod tests {
         assert_eq!(
             jst("2026-12-31T14:59:59Z").iso_seconds(),
             "2026-12-31T23:59:59+09:00"
+        );
+    }
+
+    #[test]
+    fn utc_stamp_is_in_utc() {
+        // 日本時間の 0 時台は、UTC では前の日
+        let t = parse_time("2026-12-23T00:43:09+09:00").unwrap();
+        assert_eq!(t.utc_stamp(), "20261222-154309Z");
+        assert_eq!(
+            Timestamp { secs: 0, nanos: 0 }.utc_stamp(),
+            "19700101-000000Z"
         );
     }
 

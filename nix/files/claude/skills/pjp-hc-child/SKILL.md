@@ -88,7 +88,7 @@ ID を頭に付けるなら、その分を引く)。ハブの会話の始めの�
 
 ### 2. 子を立てる
 
-子を立てる前 (方針の承認を取る案を出す前も含む) に `pjp child rules` でハブ PC 上のローカルルール (`~/.config/pjp/hub.toml` の `[child]` と `~/.config/pjp/child-rules.md`) を確認する。ルールがあれば、その方針に従って CLI・effort・model・account を選ぶ (未確認・更新後の `child-rules.md` があるまま `pjp child new` を打つと、鮮度ガードが最新全文を表示して 1 回止める)。
+子を立てる前 (方針の承認を取る案を出す前も含む) に `pjp child rules` でハブ PC 上のローカルルール (`~/.config/pjp/hub.toml` の `[child]` と `~/.config/pjp/child-rules.md`) を読み、それに従って CLI・effort・model・account を選ぶ (未確認・更新後の `child-rules.md` があるまま `pjp child new` を打つと、鮮度ガードが最新全文を表示して 1 回止める)。`child-rules.md` の既定は dotfiles の apply / setup が手元の変更を残して配る。両方が変わったと知らされたら、どちらを取り込むかをユーザーに聞く (`references/delegate.md` の「起動する」の 1.)。
 
 依頼を Write で scratchpad のファイルに書き (雛形は `references/common.md` の「依頼の雛形」)、1 つのコマンドで立てる。
 
@@ -128,8 +128,8 @@ pjp child new --repo <owner/repo> --label '<repo>: <一言>' --agent <名前> --
   (`claude-skills: ` なら 25 桁・全角 12 字、`dotfiles: ` なら 30 桁・全角 15 字)。測った値と sidebar の幅ごとの桁は pjp-hc-hub の
   `references/spaces.md` の「名前の幅」
 - 出力の `note 用:` の行 (`子 A = <repo> (<子の端末>・<worktree>・effort …)`) は、子を記録するときにそのまま貼れる 1 行
-- effort (既定 high。深い思考が要る・ミスが致命的な作業は max をそこそこの頻度で選び、言い切れる作業は medium。`--effort` は 5 つを
-  受けるが、指揮役が選ぶのは high・max・medium)・pack・`--chrome` の選び方は `references/common.md`。起動の細部・立った直後の画面・罠は
+- effort は `child-rules.md` の「effort」の表で選ぶ (渡し方と、ユーザーへの告げ方は `references/common.md` の「effort を選ぶ」)。pack・
+  `--chrome` の選び方は `references/common.md`。起動の細部・立った直後の画面・罠は
   **`references/delegate.md`** (子を立てるときに読む)。ブラウザ操作 (Claude in Chrome を使う `claude` の子、`agy` ハブ自身の `/browser`、およびエージェントごとの使い分け) は **`references/chrome.md`** も読む
 - 作業場所が repo の worktree でない子: `--checkout '<子のマシンの repo>'` (origin の無い `~/h` などから worktree を切る)・
   `--dir '<子のマシンのディレクトリ>'` (worktree を作らない)。PowerShell では `~` を引用符で囲む。どちらもパスはあるマシンの

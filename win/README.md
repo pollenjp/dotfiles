@@ -735,6 +735,25 @@ pjp --version                                # pjp <版>・key=<key>・pjp-skill
 - PR の exe を試すときは、clone を PR の branch にして、cargo のある PC で `dotfiles apply --steps pjp-tools` を流す (PR の key の Release は無いので
   cargo で作る)。runner の exe と違い、置き場に手で置いた zip・exe は使わない (印の無い写しは使わず、Release から落とし直す)
 
+### 子の運用ルールの既定 (child-rules.md)
+
+ハブの会話が子を立てる前に読むルール `%USERPROFILE%\.config\pjp\child-rules.md` の既定を、runner の手順 `child-rules` (order 60。`herdrHub` の
+ホスト) が配る。何を比べてどう決めるか・衝突の解き方・既定の直し方は Linux と同じ
+([`nix/README.md`「子の運用ルールの既定 (child-rules.md)」](../nix/README.md#子の運用ルールの既定-child-rulesmd))。
+
+```powershell
+dotfiles check --steps child-rules            # 配った版から変わったかを見る (何も書かない)
+dotfiles apply --steps child-rules            # 配る
+dotfiles apply --steps child-rules --force    # 既定を取り込む (PC の側は退避する)
+pjp child rules sync --accept-local           # PC の側を残す・手でマージした後に、今の既定を反映済みにする (衝突のときに出たコマンドをそのまま打つ)
+```
+
+- 判定も書くのも `%LOCALAPPDATA%\dotfiles\bin\pjp-child.exe` (手順 `pjp-tools` が置く)。runner は clone のファイルを渡して打つので、
+  exe の Release がまだ無くても、前の exe が `rules sync` を知っていれば新しい既定が配られる
+- ほかの手順と違い、PC の側だけを変えたファイルは衝突にしない (書き換えて使うファイルなので)。ただし `--force` はそれも既定に戻す。
+  ほかの手順の衝突を解くときは `--steps` で絞る
+- `pjp-child.exe` が無い・前の版なら、ほかの手順は止めずに ⚠ で知らせる
+
 ### Semantic Versioning・2 層 Release・新規バイナリ配布の追加
 
 dotfiles はリポジトリ直下の `VERSION` と `nix/lib/version.nix` で Semantic Versioning (`v1.0.0`〜) を管理している (`CHANGELOG.md` に変更履歴と移行手順を記録)。
@@ -1032,6 +1051,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 54 | `pjp-tools` | ハブと子の道具 (`pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`) の exe を、clone の HEAD の `nix/pkgs/pjp-tools` に合う key の Release から落とし (sha256 と `pjp.exe --version` の key を確かめ、`%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に写しと印を置く)、`%LOCALAPPDATA%\dotfiles\bin\` に置いて (入口の `pjp.exe` は最後に) ユーザーの PATH に足す。Release が無く cargo があれば手元で作る。sha256・key が合わない Release・写しの `pjp.exe` を起こせないときは止まる (cargo に戻らない。[後述](#ハブと子の道具-pjp-tools)) | `herdrHub`・`privateSkills`・`windowsAgy` のいずれか | 有る |
 | 55 | `notion-tokens` | ホストの値の `[notion.tokens]` (旧 `[claude.notion.tokens]`) から `%USERPROFILE%\.local\state\dotfiles\notion-tokens.json` を書き、宣言したプロファイルごとに `~/.config/pjp/env` の変数の行と、env の ACL を値を出さずに確かめて知らせる (Linux の home-manager と `bootstrap-notion-tokens` を 1 つにしたもの。env と ACL は書き換えない。[後述](#notion-の-api-キーの宣言-notiontokens)) | `windowsClaudeCode`・`windowsAgy`・`windowsCodex`・`privateSkills` のいずれか | 有る |
 | 55 | `pjp` | agent-skills-private (旧 claude-skills) の shim を (要れば) `cargo install` して `<CARGO_HOME>\bin\pjp-skills.exe` に置き、`pjp-skills --build` で道具を作る。前の手順が入れた `<CARGO_HOME>\bin\pjp.exe` (cargo の記録で pjp-shim のもの) は、公開の入口 `pjp` を覆うので外す。外すのは、公開の入口 (手順 `pjp-tools` が置く `pjp.exe` と `pjp-hub.exe`) が置かれていて、新しい shim を作れてから ([後述](#claude-skills-と-windows-のハブ-w0-2)) | `privateSkills` | 有る |
+| 60 | `child-rules` | 子の運用ルールの既定 (`nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md`) を、手順 `pjp-tools` が置いた `pjp-child.exe rules sync` で `%USERPROFILE%\.config\pjp\child-rules.md` に配る。手で直していなければ既定で書き換え、PC の側だけが変わっていれば残し、両方が変わっていれば書かずに差分と取り込み方を出す (衝突)。`--force` は元を `child-rules.md.dotfiles-bak-<日時>` に退避して既定に戻す ([後述](#子の運用ルールの既定-child-rulesmd)) | `herdrHub` | 有る |
 | 60 | `claude-skill-overrides` | `settings.json` の `skillOverrides` (pjp-cc-pages-tracker・pjp-dev-tracker の on/off・pjp-t3-hub の off・pack の skill を名前だけ・同期された skill を隠す) を書く | `windowsClaudeCode` | 有る |
 | 60 | `hc-hub` | ハブ `%USERPROFILE%\h` を、手順 `pjp-tools` が置いた公開の `%LOCALAPPDATA%\dotfiles\bin\pjp-hub.exe init` で作る (作り済みなら雛形との差だけ直す。claude-skills の shim は使わない。`privateSkills` のホストで clone 直下の雛形の重ね (`skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`) が無く、作り済みのハブに `skillOverrides` があれば init を打たない。[後述](#claude-skills-と-windows-のハブ-w0-2)) | `herdrHub` | 有る |
 | 90 | `files` | `manifest.toml` のファイルを配る ([配る](#配る)と同じ判定。記録は `%LOCALAPPDATA%\dotfiles\state\windows-files.deployed.json`)。runner の clone の `core.autocrlf` が true なら ⚠ (テキストが CRLF で取り出され、前に置いた LF のファイルと合わずに衝突になる。bootstrap の clone は false) | いつも | 有る |
@@ -2670,6 +2690,8 @@ dotfiles apply --steps files --force
 手で設定してあった) ときも衝突になり、「置いた記録が無く」と出る。手で同じ設定をしてあっても、id や
 書式が違えばバイト列は揃わない ([PowerToys](#powertoys) など)。diff を見て、違いがそれだけなら
 `--force` で上書きしてよい。
+
+書き換えて使うファイル (子の運用ルール) は決め方が違う ([子の運用ルールの既定](#子の運用ルールの既定-child-rulesmd))。
 
 ## winget
 
