@@ -466,11 +466,18 @@ fn dispatch(args: &[String], stdin: &mut dyn Read, out: &mut dyn Write) -> Resul
                 }
             };
             let read = |f: PathBuf| std::fs::read_to_string(f).unwrap_or_default();
+            // 前の世代の home-manager が書いた、旧い名前の video-offer.json も読む (解説動画の hook と同じ)
+            let video_offer = |group: &Path| {
+                ["video-offer.json", "claude-video-offer.json"]
+                    .map(|name| group.with_file_name(name))
+                    .into_iter()
+                    .find(|f| f.is_file())
+                    .map(read)
+                    .unwrap_or_default()
+            };
             let host = file.map_or(Host::FALLBACK, |f| {
-                Host::from_state(
-                    &read(f.clone()),
-                    &read(f.with_file_name("video-offer.json")),
-                )
+                let video_offer = video_offer(&f);
+                Host::from_state(&read(f), &video_offer)
             });
             write_all(out, &format!("{}\n", host.to_list()))?;
             Ok(0)

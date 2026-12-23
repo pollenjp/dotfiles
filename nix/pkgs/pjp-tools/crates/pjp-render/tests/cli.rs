@@ -192,6 +192,14 @@ fn reads_metadata_and_host_features() {
         stdout(&run(&["host-features", g.to_str().unwrap()])),
         "privateSkills devTracker videoAutoStart\n"
     );
+    // 旧い名前のファイルは、新しい名前のファイルが無いときだけ読む
+    t.write("old/group.json", "{}");
+    t.write("old/claude-video-offer.json", "{\"autoStart\":true}\n");
+    let old = t.path("old/group.json");
+    let old = || stdout(&run(&["host-features", old.to_str().unwrap()]));
+    assert_eq!(old(), "onePassword videoAutoStart\n");
+    t.write("old/video-offer.json", "{\"autoStart\":false}\n");
+    assert_eq!(old(), "onePassword\n");
     t.write("video-offer.json", "{\"autoStart\":false}\n");
     let none = t.path("none.json");
     assert_eq!(

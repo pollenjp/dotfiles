@@ -178,6 +178,24 @@ else
   ng "rules 変換" "rust=${rust_rule} inline=${inline_rule} always=${always_rule}"
 fi
 
+# 2b. 描けない skill・ルール (条件の名前を知らない古い render で流したときと同じ誤り) -> 知らせ、前に配ったものと記録を残す
+deployed() { cat "${skills_dest}/pjp-sample/SKILL.md" "${skills_dest}/pjp-hc-child/SKILL.md" "${rules_dest}/pjp-inline.md"; }
+before=$(deployed)
+for f in "${clone_dir}/skills/pjp-sample/SKILL.md" "${store_dir}/${base_hash}-pjp-hc-child/SKILL.md" "${clone_dir}/rules/pjp-inline.md"; do
+  printf '<!-- @host: unknownCondition -->\nx\n<!-- @end -->\n' >>"${f}"
+done
+err=$(HOME="${home_dir}" NIX_STORE_DIR="${store_dir}" AGENT_RENDER_SH="${agent_render}" \
+  bash "${script}" --dir "${clone_dir}" 2>&1 >/dev/null)
+rc=$?
+if [[ ${rc} == 0 && $(deployed) == "${before}" ]] \
+  && grep -qF 'skills/pjp-sample: ビルド展開に失敗しました' <<<"${err}" \
+  && grep -qF 'skills/pjp-hc-child: ビルド展開に失敗しました' <<<"${err}" \
+  && grep -qF 'rules/pjp-inline.md: 変換に失敗しました' <<<"${err}"; then
+  ok "描けなかった skill・ルールは知らせて、前に配ったものを残す"
+else
+  ng "描けない skill・ルール" "rc=${rc} err=${err} skills=$(ls -la "${skills_dest}") rules=$(ls -la "${rules_dest}")"
+fi
+
 # 3. 上流から skill・ルールを消し、土台表からも外して再実行
 rm -rf "${clone_dir}/skills/pjp-sample" "${clone_dir}/rules/pjp-inline.md"
 : >"${state_dir}/agy-base-skills.tsv"

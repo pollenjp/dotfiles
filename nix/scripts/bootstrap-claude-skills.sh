@@ -366,6 +366,17 @@ was_deployed_skill() {
     || in_list "$1" ${prev_base_skills[@]+"${prev_base_skills[@]}"}
 }
 
+# 描けなかった skill を、前に配っていれば配ったままにする。記録から外すと、後の掃除が、消えた skill とみなして消す (条件の名前を知らない
+# 古い render で流したときに、使えている skill を失わせない)
+keep_deployed() { # <名前> <priv か base>
+  was_deployed_skill "$1" || return 0
+  if [[ $2 == priv ]]; then
+    cur_priv_skills+=("$1")
+  else
+    cur_base_skills+=("$1")
+  fi
+}
+
 was_deployed_rule() {
   in_list "$1" ${prev_rules[@]+"${prev_rules[@]}"}
 }
@@ -486,8 +497,9 @@ deploy_skill_one() {
     return 0
   fi
   if ! targets_str=$(bash "${agent_render}" targets "${src}/SKILL.md" 2>/dev/null); then
-    warn "skills/${name}: metadata.pjp-targets を読めません。飛ばします (${src}/SKILL.md)。"
+    warn "skills/${name}: metadata.pjp-targets を読めません。前に配ったものがあれば残します (${src}/SKILL.md)。"
     skipped=$((skipped + 1))
+    keep_deployed "${name}" "${kind_tag}"
     return 0
   fi
   if [[ " ${targets_str} " != *" claude "* ]]; then
@@ -568,8 +580,9 @@ deploy_skill_one() {
     printf '+ bash %s build-skill --agent claude --src %s --dest %s --host %q --visibility %s\n' "${agent_render}" "${src}" "${dest}" "${render_host}" "${vis}"
   else
     if ! bash "${agent_render}" build-skill --agent claude --src "${src}" --dest "${dest}" --host "${render_host}" --visibility "${vis}"; then
-      warn "skills/${name}: ビルド展開に失敗しました (${src})。飛ばします。"
+      warn "skills/${name}: ビルド展開に失敗しました (${src})。前に配ったものがあれば残します。"
       skipped=$((skipped + 1))
+      keep_deployed "${name}" "${kind_tag}"
       return 0
     fi
   fi
@@ -674,9 +687,10 @@ sync_private_rules() {
 
       tmp=$(mktemp "${TMPDIR:-/tmp}/claude-rule.XXXXXX")
       if ! bash "${agent_render}" render-rule --agent claude --stem "${stem}" --host "${render_host}" --visibility private "${src}" >"${tmp}"; then
-        warn "rules/${name}: 展開に失敗しました (${src})。飛ばします。"
+        warn "rules/${name}: 展開に失敗しました (${src})。前に配ったものがあれば残します。"
         rm -f "${tmp}"
         skipped=$((skipped + 1))
+        ! was_deployed_rule "${name}" || cur_rules+=("${name}")
         continue
       fi
       # 条件ブロック展開後に空になったルールは配置しない

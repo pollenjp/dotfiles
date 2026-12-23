@@ -305,6 +305,18 @@ else
   ng "分岐" "$(detail "${h}")"
 fi
 
+# 5b-2. 描けない skill (条件の名前を知らない古い render で流したときと同じ誤り): 知らせて、前に配ったものと記録を残す
+before=$(cat "${h}/.claude/skills/pjp-alpha/SKILL.md" "${h}/.codex/skills/pjp-alpha/SKILL.md")
+printf '<!-- @host: unknownCondition -->\nx\n<!-- @end -->\n' >>"${dirty}/skills/pjp-alpha/SKILL.md"
+run "${h}" --dir "${dirty}"
+if [[ $(rc "${h}") == 0 && $(cat "${h}/.claude/skills/pjp-alpha/SKILL.md" "${h}/.codex/skills/pjp-alpha/SKILL.md") == "${before}" ]] \
+  && grep -qF 'claude: skills/pjp-alpha: ビルド展開に失敗しました' "${h}/err" \
+  && record_has "${h}" claude pjp-alpha && record_has "${h}" codex pjp-alpha; then
+  ok "描けなかった skill は知らせて、前に配ったものと記録を残す"
+else
+  ng "描けない skill" "$(detail "${h}")"
+fi
+
 # 5c. clone に skills/ が無い: exit 0 で知らせ、前に出したものと記録を残す
 noskills="${work}/noskills"
 git init --quiet "${noskills}"

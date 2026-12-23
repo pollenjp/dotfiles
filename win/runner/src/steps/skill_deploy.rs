@@ -70,6 +70,8 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
 
     let mut kept_files: HashSet<PathBuf> = HashSet::new();
     let mut kept_plugin_links: HashSet<String> = HashSet::new();
+    // 描けなかった skill の dir。前に配ったものを残す (掃除が、消えた skill とみなして消さないようにする)
+    let mut broken: HashSet<PathBuf> = HashSet::new();
 
     let src_dir = src_root.join("skills");
     if let Ok(entries) = std::fs::read_dir(&src_dir) {
@@ -92,6 +94,7 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
                 ctx.say(format!("張らない ({why}): {label}"));
                 continue;
             }
+            let dest_dir = dest_skills.join(&name);
             let skill_md_path = skill_src.join("SKILL.md");
             if !skill_md_path.is_file() {
                 continue;
@@ -99,6 +102,7 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
             let skill_md_raw = match std::fs::read_to_string(&skill_md_path) {
                 Ok(s) => s,
                 Err(e) => {
+                    broken.insert(dest_dir.clone());
                     w.fail(ctx, format!("{label}/SKILL.md が読めない ({e})"));
                     continue;
                 }
@@ -107,6 +111,7 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
                 let supports = match agent_render::skill_supports_target(&skill_md_raw, agent) {
                     Ok(b) => b,
                     Err(e) => {
+                        broken.insert(dest_dir.clone());
                         w.fail(ctx, format!("{label}/SKILL.md: {e}"));
                         continue;
                     }
@@ -116,7 +121,6 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
                 }
             }
 
-            let dest_dir = dest_skills.join(&name);
             let is_claude_plugin = matches!(style, Style::Render(Agent::Claude, _))
                 && skill_src
                     .join(".claude-plugin")
@@ -168,6 +172,7 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
                     }
                     Mode::Apply { .. } => {
                         if let Err(e) = remove_link(&dest_dir) {
+                            broken.insert(dest_dir.clone());
                             w.fail(ctx, format!("{label} の旧リンクを外せない ({e})"));
                             continue;
                         }
@@ -186,6 +191,7 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
                 // そのまま写す: skill の dir の全部のファイル
                 let mut files = Vec::new();
                 if let Err(e) = collect_files(&skill_src, &skill_src, &mut files) {
+                    broken.insert(dest_dir.clone());
                     w.fail(ctx, format!("{label} が読めない ({e})"));
                     continue;
                 }
@@ -197,6 +203,7 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
                     match std::fs::read(skill_src.join(&rel)) {
                         Ok(bytes) => planned.push((dest_dir.join(&rel), bytes, file_label)),
                         Err(e) => {
+                            broken.insert(dest_dir.clone());
                             w.fail(ctx, format!("{file_label} が読めない ({e})"));
                             failed = true;
                             break;
@@ -226,6 +233,7 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
             let rendered_skill_md = match agent_render::render_file(&skill_md_path, &opts) {
                 Ok(s) => s,
                 Err(e) => {
+                    broken.insert(dest_dir.clone());
                     w.fail(ctx, format!("{label}/SKILL.md の展開に失敗 ({e})"));
                     continue;
                 }
@@ -247,6 +255,7 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
                         format!("{label}/pjp-env.txt"),
                     )),
                     Err(e) => {
+                        broken.insert(dest_dir.clone());
                         w.fail(ctx, format!("{label}/pjp-env.txt が読めない ({e})"));
                         continue;
                     }
@@ -257,6 +266,7 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
             if refs_src.is_dir() {
                 let mut ref_files = Vec::new();
                 if let Err(e) = collect_files(&refs_src, &refs_src, &mut ref_files) {
+                    broken.insert(dest_dir.clone());
                     w.fail(ctx, format!("{label}/references が読めない ({e})"));
                     continue;
                 }
@@ -277,6 +287,7 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
                             Ok(text) if text.is_empty() => {}
                             Ok(text) => planned.push((dest_file, text.into_bytes(), file_label)),
                             Err(e) => {
+                                broken.insert(dest_dir.clone());
                                 w.fail(ctx, format!("{file_label} の展開に失敗 ({e})"));
                                 ref_failed = true;
                                 break;
@@ -286,6 +297,7 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
                         match std::fs::read(&src_file) {
                             Ok(bytes) => planned.push((dest_file, bytes, file_label)),
                             Err(e) => {
+                                broken.insert(dest_dir.clone());
                                 w.fail(ctx, format!("{file_label} が読めない ({e})"));
                                 ref_failed = true;
                                 break;
@@ -305,7 +317,7 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
         }
     }
 
-    prune_deployed_files(ctx, w, dest_skills, &kept_files);
+    prune_deployed_files(ctx, w, dest_skills, &kept_files, &broken);
     prune_old_links(ctx, w, dest_skills, &kept_plugin_links);
 }
 
@@ -373,12 +385,13 @@ fn remove_recorded_tree(
     true
 }
 
-/// `dest_skills` 配下の管理記録にあるファイルのうち `kept_files` に無いものを掃除する。
+/// `dest_skills` 配下の管理記録にあるファイルのうち、`kept_files` に無いものを掃除する (`broken` の dir の下は、記録も残して触らない)。
 fn prune_deployed_files(
     ctx: &mut Ctx,
     w: &mut Linker,
     dest_skills: &Path,
     kept_files: &HashSet<PathBuf>,
+    broken: &HashSet<PathBuf>,
 ) {
     let mut keys = w.records.keys();
     keys.sort();
@@ -387,7 +400,7 @@ fn prune_deployed_files(
         let Ok(rel) = dest.strip_prefix(dest_skills) else {
             continue;
         };
-        if kept_files.contains(&dest) {
+        if kept_files.contains(&dest) || broken.iter().any(|dir| dest.starts_with(dir)) {
             continue;
         }
         let label = format!("skills/{}", rel.to_string_lossy().replace('\\', "/"));
@@ -503,6 +516,7 @@ mod tests {
     //! - metadata.pjp-targets に対象エージェントを含まない skill は配置されない
     //! - Claude plugin (.claude-plugin/plugin.json) は Claude 向けのみ junction を張り、agy/codex 向けは通常実体展開される
     //! - 移行時に旧自管理 junction があれば、リンク先の中身を一切消さずリンクだけ外して実体展開へ置き換える
+    //! - 描けなかった skill (条件の名前を知らない古い runner で流したときなど) は失敗にして、前に配ったものを全部残す
     //! - 上流から消えた管理対象は掃除され、ユーザー手動の実体や外部リンクには一切触らない
 
     use super::*;
@@ -613,6 +627,22 @@ mod tests {
         assert!(!is_link(&dest_skills.join("pjp-plug")));
         assert!(dest_skills.join("pjp-plug/SKILL.md").is_file());
         assert!(dest_skills.join("user-manual/SKILL.md").is_file());
+
+        // 描けない references と、描けない SKILL.md -> 失敗にして、前に配ったものを全部残す
+        let broken = "<!-- @host: unknownCondition -->\nx\n<!-- @end -->\n";
+        for rel in ["references/sub.md", "SKILL.md"] {
+            t.write(&format!("src/skills/pjp-demo/{rel}"), broken);
+            let o = run_once(Agent::Agy, Mode::Apply { force: false });
+            assert_eq!(o[0].kind, crate::report::Kind::Failed, "{rel}: {o:?}");
+            let kept = std::fs::read_to_string(dest_skills.join("pjp-demo/SKILL.md")).unwrap();
+            assert_eq!(kept, md, "{rel}");
+            for file in ["references/sub.md", "references/data.json", "pjp-env.txt"] {
+                assert!(
+                    dest_skills.join("pjp-demo").join(file).is_file(),
+                    "{rel}: {file}"
+                );
+            }
+        }
 
         // 上流から pjp-demo を消して再実行 -> 実体と空ディレクトリが掃除され、user-manual は残る
         std::fs::remove_dir_all(src_root.join("skills/pjp-demo")).unwrap();
