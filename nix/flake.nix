@@ -196,8 +196,8 @@
       #   <名前>.nix       home の設定が作るもの。評価時に assert するので全 system (ビルドして
       #                    確かめる項目は、その system のランナーだけ)
       #
-      # pjp-google-ime (ADR 015。Windows の runner の google-ime が突き合わせる Python の版) の unittest は、protobuf の入った
-      # python と記述子 (Mozc の .proto から作る) が要るので、unittest / scriptTest ではなく専用に組む。
+      # Go の道具 (pjp-who-is-asking・pjp-google-ime) の unittest は、package を doCheck = true に戻して build し、go test を流す
+      # (package の build では流さない)。静的解析は CI の go (scripts/check-go.sh) が見る。
       checks = forAllSystems (
         system:
         let
@@ -633,17 +633,7 @@
                 touch $out
               '';
           bootstrap-path-shadow-test = scriptTest "bootstrap-path-shadow" ./scripts/bootstrap-path-shadow.sh;
-          pjp-google-ime-unittest =
-            pkgs.runCommand "pjp-google-ime-unittest"
-              {
-                nativeBuildInputs = [ googleIme.python ];
-                PJP_GOOGLE_IME_DESCRIPTORS = googleIme.descriptors;
-              }
-              ''
-                cd ${./pkgs/pjp-google-ime}
-                PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -p 'test_*.py'
-                touch $out
-              '';
+          pjp-google-ime-unittest = googleIme.overrideAttrs { doCheck = true; };
           bootstrap-dotfiles-private-test = scriptTest "bootstrap-dotfiles-private" ./scripts/bootstrap-dotfiles-private.sh;
           bootstrap-cc-pages-test = scriptTest "bootstrap-cc-pages" ./scripts/bootstrap-cc-pages.sh;
           bootstrap-claude-skills-test = scriptTest "bootstrap-claude-skills" ./scripts;

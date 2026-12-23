@@ -4958,7 +4958,7 @@ PowerToys の割り当ては、これとは別に、91 が Keyboard Manager と�
 
 ### pjp-google-ime
 
-テキストとバイナリを行き来させる CLI (`nix/pkgs/pjp-google-ime/`)。runner の `google-ime` が同じバイト列を Rust で組み立てるときの手本で、
+テキストとバイナリを行き来させる CLI (`nix/pkgs/pjp-google-ime/`。Go)。runner の `google-ime` が同じバイト列を Rust で組み立てるときの手本で、
 runner の試験が突き合わせる ([runner を直すとき](#runner-を直すとき))。Windows には触らない。PATH には入れないので、使うなら dotfiles の root で
 `nix run ./nix#pjp-google-ime -- <引数>`。
 

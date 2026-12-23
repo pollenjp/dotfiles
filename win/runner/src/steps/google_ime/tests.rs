@@ -1,4 +1,4 @@
-//! ## 確かめること (nix/pkgs/pjp-google-ime/test_google_ime.py のケースを、runner だけの試験と、pjp-google-ime との突き合わせに分けたもの)
+//! ## 確かめること
 //!
 //! runner だけの試験 (偽の Sys。Windows の CI でも流れる):
 //! - config.txtpb が無い・Google 日本語入力が入っていないなら飛ばす。入っているがまだ使っていない (置き先が無い) なら知らせる (Program Files の
@@ -16,7 +16,7 @@
 //!   促す (dotfiles は worktree と PR の手順、dotfiles-private は clone で commit)。単語登録の形 (コメントの無い語) の辞書も取り込める
 //! - 取り込みの --into: 設定のテキストはその checkout にだけ書き、commit していない変更もそこで確かめる。dotfiles の checkout でなければ何も書かない
 //! - 記録が無い check は、apply で記録だけ作ると出し、衝突の解き方 (dotfiles import google-ime・--force) を添える
-//! - 記録と印と退避の名前・待つ秒数・置き先・config.txtpb の頭 (google_ime.py と同じ字)
+//! - 記録と印と退避の名前・待つ秒数・置き先・config.txtpb の頭 (pjp-google-ime と同じ字)
 //!
 //! pjp-google-ime との突き合わせ (Linux。pjp-google-ime は nix で repo の flake から作る。`DOTFILES_WIN_NIX_PARITY=1` なら作れないと落ちる):
 //! - 組み立てたバイト列・digest・テキストへ戻したもの・取り込んだテキストが pjp-google-ime と 1 バイトも違わない (作り物のテキストと、作ったバイナリ。
@@ -1376,21 +1376,21 @@ fn texts_and_names() {
     assert_eq!(CONFIG_REL, "win/google-japanese-input");
     assert_eq!(DICT_REL, "google-japanese-input/dictionaries");
     assert_eq!(IME_REL, "AppData/LocalLow/Google/Google Japanese Input");
-    // config.txtpb の頭は google_ime.py と同じ字
-    let py = std::fs::read_to_string(crate::hooks::parity::repo_file(
-        "nix/pkgs/pjp-google-ime/google_ime.py",
+    // config.txtpb の頭は pjp-google-ime と同じ字
+    let go = std::fs::read_to_string(crate::hooks::parity::repo_file(
+        "nix/pkgs/pjp-google-ime/ime.go",
     ))
     .unwrap()
     .replace("\r\n", "\n");
     for line in ime::TXTPB_HEADER.lines() {
         assert!(
-            py.contains(&format!("\"{line}\\n\"")),
-            "google_ime.py に {line} が無い"
+            go.contains(&format!("\"{line}\\n\"")),
+            "ime.go に {line} が無い"
         );
     }
 }
 
-// ------------------------------------------------------------------ pjp-google-ime (Python の版) との突き合わせ
+// ------------------------------------------------------------------ pjp-google-ime との突き合わせ
 
 #[cfg(unix)]
 mod parity {
@@ -1437,7 +1437,7 @@ mod parity {
     }
 
     /// pjp-google-ime を流す (終了コードと stdout)
-    fn py(args: &[&str]) -> (i32, String) {
+    fn cli(args: &[&str]) -> (i32, String) {
         let o = Command::new(tool().unwrap())
             .args(args)
             .stdin(std::process::Stdio::null())
@@ -1644,7 +1644,7 @@ mod parity {
                 .collect();
             write_texts(&dir.join("conf"), &files);
             let out = dir.join("out");
-            let (rc, _) = py(&[
+            let (rc, _) = cli(&[
                 "build",
                 "--config-dir",
                 dir.join("conf").to_str().unwrap(),
@@ -1675,7 +1675,7 @@ mod parity {
                 std::fs::write(dir.join("dict").join(format!("{n}.tsv")), text).unwrap();
             }
             let out = dir.join("out");
-            let (rc, _) = py(&[
+            let (rc, _) = cli(&[
                 "build",
                 "--config-dir",
                 dir.join("conf").to_str().unwrap(),
@@ -1860,7 +1860,7 @@ mod parity {
             for (name, bytes) in cases {
                 let file = t.path().join(format!("{k}-{name}.db"));
                 std::fs::write(&file, bytes).unwrap();
-                let (rc, out) = py(&["digest", "--kind", k, file.to_str().unwrap()]);
+                let (rc, out) = cli(&["digest", "--kind", k, file.to_str().unwrap()]);
                 match ime::digest(kind, bytes, "x") {
                     Ok(dg) => assert_eq!((rc, out.trim()), (0, dg.as_str()), "{k} {name}"),
                     Err(e) => {
@@ -1868,7 +1868,7 @@ mod parity {
                     }
                 }
                 let dec = t.path().join(format!("dec-{k}-{name}"));
-                let (rc, _) = py(&[
+                let (rc, _) = cli(&[
                     "decode",
                     "--kind",
                     k,
@@ -1920,7 +1920,7 @@ mod parity {
             .into(),
         )
         .unwrap();
-        for side in ["py", "rn"] {
+        for side in ["cli", "rn"] {
             let w = t.path().join(side).join("win");
             std::fs::create_dir_all(&w).unwrap();
             std::fs::write(w.join("config1.db"), cfg.encode()).unwrap();
@@ -1938,14 +1938,14 @@ mod parity {
             );
         }
         let p = |s: &str, n: &str| t.path().join(s).join(n);
-        let (rc, out) = py(&[
+        let (rc, out) = cli(&[
             "import",
             "--windows-dir",
-            p("py", "win").to_str().unwrap(),
+            p("cli", "win").to_str().unwrap(),
             "--config-dir",
-            p("py", "conf").to_str().unwrap(),
+            p("cli", "conf").to_str().unwrap(),
             "--dictionary-dir",
-            p("py", "dict").to_str().unwrap(),
+            p("cli", "dict").to_str().unwrap(),
         ]);
         assert_eq!(rc, 0);
         let r = ime::import(&p("rn", "win"), &p("rn", "conf"), Some(&p("rn", "dict"))).unwrap();
@@ -1956,7 +1956,7 @@ mod parity {
             .collect();
         let theirs: Vec<String> = out
             .lines()
-            .map(|l| l.replace(&format!("{}/py/", t.path().display()), ""))
+            .map(|l| l.replace(&format!("{}/cli/", t.path().display()), ""))
             .collect();
         assert_eq!(ours, theirs);
         for dir in ["conf", "dict"] {
@@ -1974,7 +1974,7 @@ mod parity {
                 v.sort();
                 v
             };
-            assert_eq!(list("py"), list("rn"), "{dir}");
+            assert_eq!(list("cli"), list("rn"), "{dir}");
         }
     }
 }

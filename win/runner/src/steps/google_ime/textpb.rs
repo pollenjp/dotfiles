@@ -1,5 +1,5 @@
-//! protobuf のテキスト形式 (`config.txtpb`) の読み書き。pjp-google-ime が使う Python の protobuf の `text_format.Parse` と
-//! `text_format.MessageToString(as_utf8=True)` (protobuf 7.36.2) を、要る型 (`pb::Ty`) の分だけ写したもの。
+//! protobuf のテキスト形式 (`config.txtpb`) の読み書き。Python の protobuf 7.36.2 の `text_format.Parse` と
+//! `text_format.MessageToString(as_utf8=True)` を、要る型 (`pb::Ty`) の分だけ写したもの (pjp-google-ime も同じ形で読み書きする)。
 //!
 //! - 読み: 行ごとに字句に分け (Python の `Tokenizer` と同じ正規表現の振る舞い)、項目ごとに読む。repeated でない項目が 2 度出たら止める
 //!   (`Parse` は Merge と違い、上書きしない)。整数は Python の `int(…, 0)` と同じ書き方 (`0x`・`0o`・`0b`・`_`。頭が 0 の 10 進は 8 進)、bool は
@@ -732,7 +732,7 @@ pub(crate) fn cunescape(text: &[char]) -> Result<Vec<u8>, String> {
 mod tests {
     //! ## 確かめること
     //!
-    //! Python の protobuf 7.36.2 (pjp-google-ime と同じ nixpkgs のもの) で確かめた値と同じになる:
+    //! Python の protobuf 7.36.2 で確かめた値と同じになる:
     //! - 書き: 番号の順・メッセージの入れ子と空のメッセージ・enum の名前 (負の値も)・string のエスケープ (制御文字は 8 進・UTF-8 でないバイトも 8 進)
     //! - 読み: 整数の書き方 (8 進・16 進・2 進・_・符号・範囲)・bool・enum の名前と番号 (閉じた enum)・2 度出た項目・メッセージの `<>` と `:`・
     //!   短い repeated・区切りの , と ;・コメント・隣り合う引用・エスケープ (\x の 1 桁・\u・\U・8 進・知らない \c・\あ・\u005cn)・閉じない引用・

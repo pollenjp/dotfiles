@@ -24,7 +24,7 @@ name: win-runner
 # (runner の claude-tokens。Linux の CI で nix/lib/claude-tokens.nix の stateText・assertions と突き合わせる)・git の設定の正本 (nix/home/modules/git.toml。Linux の CI で
 # git.nix と direnv.nix が作る home-manager の programs.git と突き合わせる)・c の中身 (nix/home/modules/fish.nix・bash.nix。herdr-app の
 # prefix の mod が Claude Code を起こす argv と突き合わせる)・Google 日本語入力の pjp-google-ime (nix/pkgs/pjp-google-ime/ の .proto の写しと
-# Python の版。Linux の CI で repo の flake から nix で作って突き合わせる。nixpkgs の protobuf の版で振る舞いが変わりうるので nix/flake.lock も)・
+# Go の版。Linux の CI で repo の flake から nix で作って突き合わせる)・flake の nixpkgs と home-manager の版 (nix/flake.lock。突き合わせる Nix の評価が使う)・
 # skill と共通指示の render (runner が path で読む pjp-render の crate。nix/pkgs/pjp-tools/crates/pjp-render と、値を継ぐ workspace の
 # nix/pkgs/pjp-tools/Cargo.toml)・skill の対象のエージェントを評価で読む
 # Nix の小さな読み手 (nix/lib/skill-targets.nix。Linux の CI で runner の skill_targets と突き合わせる)・@host を決めるホストの値 (nix/home/options.nix の
