@@ -13,7 +13,7 @@
 #   mkHome {
 #     username = "…";
 #     system = "x86_64-linux";
-#     claude.notion.profile = "…";
+#     notion.profile = "…";
 #     modules = [ { dotfiles.ccPages.port = …; } ];
 #   }
 #

@@ -427,13 +427,20 @@ linked=0
 removed=0
 skipped=0
 
+# 描けなかった skill を、前に配っていれば配ったままにする。記録から外すと、後の掃除が、消えた skill とみなして消す (条件の名前を知らない
+# 古い render で流したときに、使えている skill を失わせない)
+keep_deployed() { # <名前>
+  ! in_list "$1" ${prev_skills[@]+"${prev_skills[@]}"} || cur_skills+=("$1")
+}
+
 deploy_one() {
   local agent=$1 name=$2 dest_dir=$3
   local src="${dir}/skills/${name}" dest="${dest_dir}/${name}" target targets_str
 
   if ! targets_str=$(bash "${agent_render}" targets "${src}/SKILL.md" 2>/dev/null); then
-    warn "${agent}: skills/${name}: metadata.pjp-targets を読めません。飛ばします (${src}/SKILL.md)。"
+    warn "${agent}: skills/${name}: metadata.pjp-targets を読めません。前に配ったものがあれば残します (${src}/SKILL.md)。"
     skipped=$((skipped + 1))
+    keep_deployed "${name}"
     return 0
   fi
   if [[ " ${targets_str} " != *" ${agent} "* ]]; then
@@ -480,8 +487,9 @@ deploy_one() {
   if [[ ${dry_run} == 1 ]]; then
     printf '+ bash %s build-skill --agent %s --src %s --dest %s --host %q --visibility public\n' "${agent_render}" "${agent}" "${src}" "${dest}" "${render_host}"
   elif ! bash "${agent_render}" build-skill --agent "${agent}" --src "${src}" --dest "${dest}" --host "${render_host}" --visibility public; then
-    warn "${agent}: skills/${name}: ビルド展開に失敗しました (${src})。飛ばします。"
+    warn "${agent}: skills/${name}: ビルド展開に失敗しました (${src})。前に配ったものがあれば残します。"
     skipped=$((skipped + 1))
+    keep_deployed "${name}"
     return 0
   fi
   linked=$((linked + 1))
@@ -615,8 +623,8 @@ if [[ ${fetch_only} == 0 ]]; then
   [[ -f ${agent_render} ]] || die "agent-render.sh が見つかりません: ${agent_render}"
 fi
 
-# skill と rule の <!-- @host: … --> を出し分けるホストの値 (home-manager が書く group.json の tools の onePassword・privateSkills・devTracker。
-# agent-render.sh host-features。読めなければ onePassword だけ on)
+# skill と rule の <!-- @host: … --> を出し分けるホストの値 (home-manager が書いた状態のファイルを
+# agent-render.sh host-features が読む。読めなければ onePassword だけ on)
 render_host=$(bash "${agent_render}" host-features 2>/dev/null || echo onePassword)
 
 echo "==> クローン (${dir})"

@@ -397,6 +397,31 @@ else
   ng "--fetch-only (未 commit の変更)" "$(detail "${h}")"
 fi
 
+# 10. 描けない skill・ルール (条件の名前を知らない古い render で流したときと同じ誤り): 知らせて、前に配ったものを残す。clone から消えれば片付ける
+h="${work}/t10"
+mkdir -p "${fclone}/rules"
+printf '# r\n' >"${fclone}/rules/r.md"
+run "${h}" --dir "${fclone}"
+deployed() { cat "${h}/.claude/skills/a/SKILL.md" "${h}/.claude/rules/r.md"; }
+before=$(deployed)
+for f in "${fclone}/skills/a/SKILL.md" "${fclone}/rules/r.md"; do
+  printf '<!-- @host: unknownCondition -->\nx\n<!-- @end -->\n' >>"${f}"
+done
+run "${h}" --dir "${fclone}"
+if [[ $(rc "${h}") == 0 && -n ${before} && $(deployed) == "${before}" ]] \
+  && grep -qF 'skills/a: ビルド展開に失敗しました' "${h}/err" \
+  && grep -qF 'rules/r.md: 展開に失敗しました' "${h}/err"; then
+  rm -r "${fclone}/skills/a" "${fclone}/rules/r.md"
+  run "${h}" --dir "${fclone}"
+  if [[ ! -e ${h}/.claude/skills/a && ! -e ${h}/.claude/rules/r.md ]]; then
+    ok "描けなかった skill・ルールは知らせて前に配ったものを残し、clone から消えれば片付ける"
+  else
+    ng "描けない skill・ルールの片付け" "$(detail "${h}")"
+  fi
+else
+  ng "描けない skill・ルール" "before=${before} $(detail "${h}")"
+fi
+
 # 8. macOS の /bin/bash (3.2) 互換チェック
 if bad=$(grep -nE 'declare -A|local -A|typeset -A|mapfile|readarray|declare -n|local -n|\$\{[^}]*(,,|\^\^)\}' "${script}" \
   | grep -vE '^[0-9]+:[[:space:]]*#'); then

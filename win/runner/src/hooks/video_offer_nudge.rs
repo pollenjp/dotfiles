@@ -6,7 +6,8 @@
 //! Write でタグ「設計」を含む cc-page の `index.html` を新しく作った・Write で `docs/superpowers/specs/*.md` か ADR そのもの
 //! (`docs/adr/<名前>.md`・`docs/adr/<名前>/README.md`) を新しく作った。
 //!
-//! 黙る場面も同じ: skill が無い・skillOverrides で off か user-invocable-only・subagent の中 (`agent_id`)・「このセッションでは作らない」の印
+//! 黙る場面も同じ: skill が無い・skillOverrides で off か user-invocable-only・subagent の中 (`agent_id`)・指揮役から依頼を受けた子の会話
+//! ([`in_child_conversation`])・`gh pr create` を打っていない ([`runs_create`])・「このセッションでは作らない」の印
 //! (`${XDG_STATE_HOME:-~/.local/state}/pjp-video-offer/off-<session_id>`)・新しく作ったのではない書き込み・ADR の dir の中の textbook や図と一覧。
 //!
 //! 聞くか作り始めるかは `~/.local/state/dotfiles/video-offer.json` (無ければ旧名 `claude-video-offer.json`) の `autoStart` が真偽値の true か
@@ -15,32 +16,60 @@
 //! Windows だけの足し (bash の版に無い。突き合わせの例には入れない): PowerShell の tool で打った `gh pr create` も読む (登録は matcher
 //! PowerShell・if `PowerShell(gh pr create *)`)。Write のパスの `\` を `/` と読む (Windows の Claude Code は `C:\…` の形で渡す)。
 
-use super::pr_assignee_nudge::pr_urls;
+use super::pr_assignee_nudge::{pr_urls, runs_create};
 use super::{answer, config_dir, contains_in_order, field, home};
-use crate::process::Sys;
+use crate::process::{CommandSpec, Sys};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// 流す場所 (bash の版の環境変数から決まるもの)
-pub struct Env {
+struct Env {
     /// `${CLAUDE_CONFIG_DIR:-~/.claude}`
-    pub config: PathBuf,
+    config: PathBuf,
     /// `${HOME}` (Windows は `USERPROFILE`)
-    pub home: PathBuf,
+    home: PathBuf,
     /// `${XDG_STATE_HOME:-${HOME}/.local/state}`
-    pub state: PathBuf,
+    state: PathBuf,
     /// パスを Windows の形 (`\` も区切り) で読む
-    pub win: bool,
+    win: bool,
 }
 
 /// Claude Code の hook
 pub fn run(input: &Value, sys: &dyn Sys) -> Option<String> {
-    run_in(input, &env_for(config_dir(sys)?, sys)?)
+    run_in(input, &config_dir(sys)?, sys)
 }
 
-/// 設定の dir を `config` にした流す場所 (ホームと state は環境変数から)。skill の有る無しは `<config>/skills`、skillOverrides は
-/// `<config>/settings.json` で見る (bash の版の `CLAUDE_CONFIG_DIR` に当たる。エージェントごとの skill の置き場の親を渡せる)
-pub fn env_for(config: PathBuf, sys: &dyn Sys) -> Option<Env> {
+/// `config` を設定の dir として流す。skill の有る無しは `<config>/skills`、skillOverrides は `<config>/settings.json` で見る (bash の版の
+/// `CLAUDE_CONFIG_DIR` に当たる。エージェントごとの skill の置き場の親を渡せる)
+pub fn run_in(input: &Value, config: &Path, sys: &dyn Sys) -> Option<String> {
+    let nudge = nudge_in(input, &env_for(config.to_path_buf(), sys)?)?;
+    (!in_child_conversation(sys)).then_some(nudge)
+}
+
+/// 指揮役から依頼を受けた子の会話か (hc の端末の label `pjp.role` が `child`。`pjp child new` が付ける)。聞くのは指揮役の 1 か所。hc の端末の
+/// 外・hc が無い・2 秒で答えないときは、子と分からないので false
+fn in_child_conversation(sys: &dyn Sys) -> bool {
+    let Some(terminal) = sys.env("HC_TERMINAL_ID").filter(|t| !t.is_empty()) else {
+        return false;
+    };
+    let Some(hc) = sys.which("hc") else {
+        return false;
+    };
+    let spec = CommandSpec::new(hc)
+        .arg("get")
+        .arg(terminal)
+        .arg("--json")
+        .stdout_only()
+        .timeout(Duration::from_secs(2));
+    let r = sys.run(&spec, &mut |_| {});
+    r.code() == Some(0)
+        && serde_json::from_str::<Value>(&r.output.join("\n"))
+            .is_ok_and(|v| field(&v, &["labels", "pjp.role"]) == "child")
+}
+
+/// 流す場所 (ホームと state は環境変数から)
+fn env_for(config: PathBuf, sys: &dyn Sys) -> Option<Env> {
     let home = home(sys)?;
     let state = match sys.env("XDG_STATE_HOME").filter(|s| !s.is_empty()) {
         Some(s) => PathBuf::from(s),
@@ -54,8 +83,8 @@ pub fn env_for(config: PathBuf, sys: &dyn Sys) -> Option<Env> {
     })
 }
 
-/// `env` の場所で流す
-pub fn run_in(input: &Value, env: &Env) -> Option<String> {
+/// `env` の場所で、入力から念押しの答えを作る
+fn nudge_in(input: &Value, env: &Env) -> Option<String> {
     let skill_md = env
         .config
         .join("skills")
@@ -94,7 +123,7 @@ pub fn run_in(input: &Value, env: &Env) -> Option<String> {
     let (kind, target) = match field(input, &["tool_name"]).as_str() {
         // PowerShell は Windows だけの足し
         "Bash" | "PowerShell" => {
-            if !field(input, &["tool_input", "command"]).contains("gh pr create") {
+            if !runs_create(&field(input, &["tool_input", "command"])) {
                 return None;
             }
             let stdout = field(input, &["tool_response", "stdout"]);
@@ -245,13 +274,17 @@ mod tests {
     //!
     //! - PR の作成・タグ「設計」の cc-page・spec と ADR の新規作成で知らせ、上書き・タグの無いページ・ADR の textbook や一覧では黙る
     //!   (Linux の bash の版の試験 `nix/tests/video-offer-nudge.test.sh` は `tests/nudge_suites.rs` が Rust の口に流す)
+    //! - `gh pr create` を打っていないコマンドでは黙る (pr-assignee-nudge と同じ見本)
+    //! - hc の端末の label `pjp.role` が `child` の会話では黙り、hub・label なし・hc が無い・hc が落ちたときは知らせる
     //! - Windows だけの足し: PowerShell の tool の `gh pr create`・`\` で区切った Write のパス (cc-page の dir も `\` のまま文に入れる)
     //! - glob と dirname が bash と同じ
     //! - bash の版と同じ入力で同じ答え (bash と jq がある Linux)
 
     use super::*;
     use crate::hooks::parity;
-    use crate::testutil::TempDir;
+    use crate::hooks::pr_assignee_nudge::CREATE_LINES;
+    use crate::process::{Exit, RunResult};
+    use crate::testutil::{FakeSys, TempDir};
     use serde_json::json;
 
     fn env(t: &TempDir) -> Env {
@@ -318,7 +351,7 @@ mod tests {
     fn nudges_on_pr_and_design_writes() {
         let t = TempDir::new("video-offer");
         let e = env(&t);
-        let c = context(run_in(
+        let c = context(nudge_in(
             &pr(
                 "Bash",
                 "gh pr create -t x",
@@ -332,7 +365,7 @@ mod tests {
         );
         assert!(c.contains("解説動画を作るかを聞くこと"), "{c}");
         assert_eq!(
-            run_in(
+            nudge_in(
                 &pr(
                     "Bash",
                     "gh pr create -t x",
@@ -343,24 +376,27 @@ mod tests {
             None
         );
         assert!(
-            run_in(
+            nudge_in(
                 &write("/r/docs/superpowers/specs/2026-01-01-x-design.md", "create"),
                 &e
             )
             .is_some()
         );
         assert_eq!(
-            run_in(
+            nudge_in(
                 &write("/r/docs/superpowers/specs/2026-01-01-x-design.md", "update"),
                 &e
             ),
             None
         );
-        assert!(run_in(&write("/r/docs/adr/001_x/README.md", "create"), &e).is_some());
-        assert!(run_in(&write("/r/docs/adr/001_x.md", "create"), &e).is_some());
-        assert_eq!(run_in(&write("/r/docs/adr/README.md", "create"), &e), None);
+        assert!(nudge_in(&write("/r/docs/adr/001_x/README.md", "create"), &e).is_some());
+        assert!(nudge_in(&write("/r/docs/adr/001_x.md", "create"), &e).is_some());
         assert_eq!(
-            run_in(&write("/r/docs/adr/001_x/textbook.md", "create"), &e),
+            nudge_in(&write("/r/docs/adr/README.md", "create"), &e),
+            None
+        );
+        assert_eq!(
+            nudge_in(&write("/r/docs/adr/001_x/textbook.md", "create"), &e),
             None
         );
         // 設計のタグのある cc-page だけ
@@ -374,22 +410,74 @@ mod tests {
             "{\"tags\": \"設計\"}",
         );
         let index = page.join("index.html").to_string_lossy().into_owned();
-        let c = context(run_in(&write(&index, "create"), &e));
+        let c = context(nudge_in(&write(&index, "create"), &e));
         assert!(c.contains(&page.to_string_lossy().into_owned()), "{c}");
         let other = t.path().join("p/cc-pages/sessions/s1/page-b/index.html");
-        assert_eq!(run_in(&write(&other.to_string_lossy(), "create"), &e), None);
+        assert_eq!(
+            nudge_in(&write(&other.to_string_lossy(), "create"), &e),
+            None
+        );
         // subagent・このセッションでは作らない印
         let mut sub = pr("Bash", "gh pr create", "https://github.com/o/r/pull/3");
         sub["agent_id"] = json!("a1");
-        assert_eq!(run_in(&sub, &e), None);
+        assert_eq!(nudge_in(&sub, &e), None);
         t.write("state/pjp-video-offer/off-s", "");
         assert_eq!(
-            run_in(
+            nudge_in(
                 &pr("Bash", "gh pr create", "https://github.com/o/r/pull/3"),
                 &e
             ),
             None
         );
+    }
+
+    #[test]
+    fn nudges_only_for_commands_that_create() {
+        let t = TempDir::new("video-offer-lines");
+        let e = env(&t);
+        for (runs, cmd) in CREATE_LINES {
+            let i = pr("Bash", cmd, "https://github.com/o/r/pull/3");
+            assert_eq!(nudge_in(&i, &e).is_some(), *runs, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn silent_in_child_conversations() {
+        let t = TempDir::new("video-offer-child");
+        let config = env(&t).config;
+        let i = pr("Bash", "gh pr create", "https://github.com/o/r/pull/3");
+        let says = |hc: Option<(i32, &str)>, terminal: &str| {
+            let answer = hc.map(|(code, text)| (code, text.to_string()));
+            let sys = FakeSys::new(move |c| {
+                assert_eq!(c.args, ["get", "t9", "--json"]);
+                let (code, text) = answer.clone().expect("hc は無い");
+                RunResult {
+                    exit: Exit::Code(code),
+                    output: vec![text],
+                }
+            })
+            .with_env("HOME", &t.path().join("home").to_string_lossy())
+            .with_env("USERPROFILE", &t.path().join("home").to_string_lossy())
+            .with_env("HC_TERMINAL_ID", terminal);
+            let sys = if hc.is_some() {
+                sys.with_program("hc", "/bin/hc")
+            } else {
+                sys
+            };
+            run_in(&i, &config, &sys).is_some()
+        };
+        assert!(!says(Some((0, r#"{"labels":{"pjp.role":"child"}}"#)), "t9"));
+        for answer in [
+            r#"{"labels":{"pjp.role":"hub"}}"#,
+            r#"{"parent":"t1","labels":{}}"#,
+            "{broken",
+        ] {
+            assert!(says(Some((0, answer)), "t9"), "{answer}");
+        }
+        assert!(says(Some((1, r#"{"labels":{"pjp.role":"child"}}"#)), "t9"));
+        assert!(says(None, "t9"));
+        // hc の端末の外では hc を起こさない
+        assert!(says(Some((9, "起こさない")), ""));
     }
 
     #[test]
@@ -401,18 +489,18 @@ mod tests {
             "home/.local/state/dotfiles/claude-video-offer.json",
             "{\"autoStart\": true}",
         );
-        assert!(context(run_in(&i, &e)).contains("短尺を裏で作り始めること"));
+        assert!(context(nudge_in(&i, &e)).contains("短尺を裏で作り始めること"));
         // 新しい名前が先
         t.write(
             "home/.local/state/dotfiles/video-offer.json",
             "{\"autoStart\": \"true\"}",
         );
-        assert!(context(run_in(&i, &e)).contains("作るかを聞くこと"));
+        assert!(context(nudge_in(&i, &e)).contains("作るかを聞くこと"));
         t.write(
             "home/.local/state/dotfiles/video-offer.json",
             "{\"autoStart\": true} x",
         );
-        assert!(context(run_in(&i, &e)).contains("作るかを聞くこと"));
+        assert!(context(nudge_in(&i, &e)).contains("作るかを聞くこと"));
     }
 
     #[test]
@@ -425,10 +513,10 @@ mod tests {
                 "claude/settings.json",
                 &format!("{{\"skillOverrides\": {{\"pjp-video-explainer-offer\": \"{v}\"}}}}"),
             );
-            assert_eq!(run_in(&i, &e), None, "{v}");
+            assert_eq!(nudge_in(&i, &e), None, "{v}");
         }
         t.write("claude/settings.json", "{broken");
-        assert!(run_in(&i, &e).is_some());
+        assert!(nudge_in(&i, &e).is_some());
         let t = TempDir::new("video-offer-noskill");
         let e = Env {
             config: t.path().join("claude"),
@@ -436,7 +524,7 @@ mod tests {
             state: t.path().join("state"),
             win: false,
         };
-        assert_eq!(run_in(&i, &e), None);
+        assert_eq!(nudge_in(&i, &e), None);
     }
 
     /// Windows だけの足し: PowerShell の tool の gh pr create と、`\` で区切った Write のパス
@@ -445,7 +533,7 @@ mod tests {
         let t = TempDir::new("video-offer-win");
         let mut e = env(&t);
         e.win = true;
-        let c = context(run_in(
+        let c = context(nudge_in(
             &pr(
                 "PowerShell",
                 "gh pr create -t x -b y",
@@ -455,10 +543,10 @@ mod tests {
         ));
         assert!(c.contains("(https://github.com/o/r/pull/7)"), "{c}");
         let spec = r"C:\Users\u\ghq\r\docs\superpowers\specs\2026-01-01-x-design.md";
-        assert!(context(run_in(&write(spec, "create"), &e)).contains(spec));
-        assert!(run_in(&write(r"C:\r\docs\adr\001_x\README.md", "create"), &e).is_some());
+        assert!(context(nudge_in(&write(spec, "create"), &e)).contains(spec));
+        assert!(nudge_in(&write(r"C:\r\docs\adr\001_x\README.md", "create"), &e).is_some());
         assert_eq!(
-            run_in(&write(r"C:\r\docs\adr\001_x\fig.svg", "create"), &e),
+            nudge_in(&write(r"C:\r\docs\adr\001_x\fig.svg", "create"), &e),
             None
         );
         // cc-page: dir は `\` のまま文に入れる
@@ -476,11 +564,11 @@ mod tests {
         let win_dir = dir.to_string_lossy().replace('/', "\\");
         let index = format!("{win_dir}\\index.html");
         if cfg!(windows) {
-            assert!(context(run_in(&write(&index, "create"), &e)).contains(&win_dir));
+            assert!(context(nudge_in(&write(&index, "create"), &e)).contains(&win_dir));
         }
         // bash の版と同じく、`\` の形は Linux の形では読まない
         e.win = false;
-        assert_eq!(run_in(&write(spec, "create"), &e), None);
+        assert_eq!(nudge_in(&write(spec, "create"), &e), None);
     }
 
     #[test]
@@ -531,6 +619,11 @@ mod tests {
         let mut sub = pr("Bash", "gh pr create", "https://github.com/o/r/pull/3");
         sub["agent_id"] = json!("a");
         cases.push(sub);
+        cases.extend(
+            CREATE_LINES
+                .iter()
+                .map(|(_, cmd)| pr("Bash", cmd, "https://github.com/o/r/pull/3")),
+        );
         let envs = |dir: &Path| {
             vec![
                 (
@@ -554,10 +647,12 @@ mod tests {
             for case in &cases {
                 let text = case.to_string();
                 let owned = envs(t.path());
-                let pairs: Vec<(&str, Option<&str>)> =
+                // 試験を流す会話が子でも、子の会話と読ませない
+                let mut pairs: Vec<(&str, Option<&str>)> =
                     owned.iter().map(|(k, v)| (*k, v.as_deref())).collect();
+                pairs.push(("HC_TERMINAL_ID", None));
                 let bash = parity::run_bash(&script, &text, &pairs, None);
-                let ours = run_in(case, &e).unwrap_or_default();
+                let ours = nudge_in(case, &e).unwrap_or_default();
                 assert_eq!(parity::parsed(&ours), parity::parsed(&bash), "入力: {text}");
             }
         }

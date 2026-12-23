@@ -43,6 +43,8 @@
       "{ gh pr create; }",
       "! gh pr new",
       "gh.exe pr create",
+      "GH pr create",
+      "Gh.EXE pr ready",
       "'C:\\Program Files\\GitHub CLI\\gh.exe' pr create",
       "echo `gh pr create`",
       "cat <<-EOF\n\t$(gh pr create)\n\tEOF",
@@ -83,6 +85,7 @@
   },
   "PowerShell": {
     "deny": [
+      "GH.exe pr create",
       "gh pr create --fill",
       "& gh pr create --title x",
       "$env:REF_REVIEW_SKIP=''; gh pr create",

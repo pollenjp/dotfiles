@@ -70,7 +70,8 @@
 #
 # ## 登録
 #
-# scripts/bootstrap-claude-hook.sh が settings.json の hooks の PreToolUse に 2 件 (matcher Bash と mcp__.*[Gg]ist.*) 足す。
+# Bash のコマンドは、入口 bash-hooks.sh が PreToolUse で流す。MCP の tool (matcher mcp__.*[Gg]ist.*) は、scripts/bootstrap-claude-hook.sh が
+# この script を直に登録する。
 #
 # Windows の Claude Code では、同じふるまいを Rust に写した win/runner/src/hooks/guard/gist.rs (lexer は guard/lex.rs) が動く (Git Bash に jq
 # が無いため。PowerShell の tool のコマンドも読み、Windows の runner が matcher Bash|PowerShell と mcp__.*[Gg]ist.* で登録する)。ここを直したら、
@@ -78,8 +79,8 @@
 
 set -u -o pipefail
 
-# 黙って抜ける場合も、先に stdin を読み切る (書き手の Claude Code を待たせない)
-input=$(cat) || exit 0
+# 黙って抜ける場合も、先に stdin を読み切る (書き手の Claude Code を待たせない)。入口 bash-hooks.sh から読まれたときは、入口が読んだ入力を使う
+input=${dotfiles_hook_input-$(cat)} || exit 0
 
 # ペースト共有のサービス: host がこの domain か、その sub-domain なら止める
 paste_hosts=(
@@ -104,8 +105,8 @@ done
 ((hit)) || exit 0
 command -v jq &>/dev/null || exit 0
 
-# 入力の 1 項目を取り出す。無い・壊れている → 空文字
-field() {
+# 入力の 1 項目を取り出す。無い・壊れている → 空文字 (入口 bash-hooks.sh から読まれたときは、入口の field を使う)
+declare -F field >/dev/null || field() {
   jq -r "$1 // empty" <<<"${input}" 2>/dev/null || true
 }
 
@@ -1737,14 +1738,15 @@ scan_command() {
 # 本文を Write の tool でファイルに書くか、コマンドを分ければ、中を読んで確かめられる
 long_command() {
   local hosts m nl=$'\n' push_re n=0
-  local -a hits=() gopts=()
+  local -a hits=() gopts=() url_arg=()
+  # url_re は、空白の無い長い字の並びで長さの 2 乗の時間がかかる (70 KB で 20 秒)。:// が無ければ当たらないので渡さない
+  [[ ${cmd} != *://* ]] || url_arg=(-e "${url_re}")
   long_kb=$1
   hosts=$(
     IFS='|'
     printf '%s' "${paste_hosts[*]//./\\.}"
   )
-  mapfile -t hits < <(LC_ALL=C grep -Eo \
-    -e "${url_re}" \
+  mapfile -t hits < <(LC_ALL=C grep -Eo "${url_arg[@]}" \
     -e '(^|[^[:alnum:]_.-])(gh|hub)(\.exe)?[[:space:]]+gist[[:space:]]+(create|new|edit|rename)' \
     -e '(^|[^[:alnum:]_.-])(gh|hub)(\.exe)?[[:space:]]+api[[:space:]][^;&|]*gists' \
     -e '(^|[^[:alnum:]_.-])glab(\.exe)?[[:space:]]+snippet[[:space:]]+(create|new)' \

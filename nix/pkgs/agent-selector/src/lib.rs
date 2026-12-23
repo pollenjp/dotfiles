@@ -10,7 +10,7 @@
 //! | `term` | 端末 (crossterm): raw mode・キーを読む・`Frame` を今の行から下に描く |
 //! | `quote` | 見せるコマンド行と、shell の history に入れて打たせる 1 行の引用 (unix は bash・fish、Windows は PowerShell) |
 //! | `launch` | 起こす (unix は exec、Windows は子 process を待って終了コードで終わる) |
-//! | `app` | CLI 引数 (`[--emit-line <FILE>] <claude\|agy\|codex> [EXTRA_ARGS...]`) の解釈と入口の流れ |
+//! | `app` | CLI 引数 (`[OPTIONS] [<claude\|agy\|codex>] [EXTRA_ARGS...]`) の解釈と入口の流れ |
 
 pub mod accounts;
 pub mod app;

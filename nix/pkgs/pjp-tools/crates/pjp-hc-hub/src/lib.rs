@@ -23,6 +23,7 @@ pub mod compact_guard;
 pub mod flavor;
 pub mod git;
 pub mod guard;
+pub mod handoff;
 pub mod hello;
 pub mod init;
 pub mod panel;

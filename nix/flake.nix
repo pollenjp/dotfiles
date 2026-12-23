@@ -157,7 +157,7 @@
       #   inputs.dotfiles.url = "path:<本体>/nix";
       #   outputs = { dotfiles, ... }: {
       #     homeConfigurations = dotfiles.homeConfigurations // {
-      #       tmp = dotfiles.lib.mkHome { username = "…"; system = "x86_64-linux"; claude.devTracker.enable = true; };
+      #       tmp = dotfiles.lib.mkHome { username = "…"; system = "x86_64-linux"; devTracker.enable = true; };
       #     };
       #   };
       #
@@ -428,6 +428,7 @@
           # これも scripts/ を丸ごと渡す (git_github() を持つ script を全部見る)
           git-github-helpers-test = scriptTest "git-github-helpers" ./scripts;
           check-winget-version-test = scriptTest "check-winget-version" ./scripts/check-winget-version.sh;
+          check-gcloud-version-test = scriptTest "check-gcloud-version" ./scripts/check-gcloud-version.sh;
           check-herdr-app-installers-test = scriptTest "check-herdr-app-installers" ./scripts/check-herdr-app-installers.sh;
           check-herdr-app-version-test = scriptTest "check-herdr-app-version" ./scripts/check-herdr-app-version.sh;
           check-codex-version-test = scriptTest "check-codex-version" ./scripts/check-codex-version.sh;
@@ -540,6 +541,8 @@
           # install-iac-guard.sh と public-vocab-guard.sh が xref-guard.sh から写した lexer の本文が同じか。hooks/ を丸ごと渡す
           hook-lexer-copy-test = scriptTest "hook-lexer-copy" ./files/claude/hooks;
           gist-guard-test = scriptTest "gist-guard" ./files/claude/hooks/gist-guard.sh;
+          # Bash の hook の入口。隣の hook を source するので、hooks/ を丸ごと渡す
+          bash-hooks-test = scriptTest "bash-hooks" ./files/claude/hooks;
           docs-guard-test = scriptTest "docs-guard" ./files/claude/hooks/docs-guard.sh;
           pr-assignee-nudge-test = scriptTest "pr-assignee-nudge" ./files/claude/hooks/pr-assignee-nudge.sh;
           lang-nudge-test = scriptTest "lang-nudge" ./files/claude/hooks/lang-nudge.sh;
@@ -1009,6 +1012,14 @@
               system
               ;
           };
+          claude-bash-hooks-state = import ./tests/claude-bash-hooks.nix {
+            inherit
+              lib
+              pkgs
+              mkHome
+              system
+              ;
+          };
           claude-xref-guard-state = import ./tests/claude-xref-guard.nix {
             inherit
               lib
@@ -1161,7 +1172,14 @@
               system
               ;
           };
-          agent-render-host-state = import ./tests/agent-render-host.nix { inherit lib pkgs; };
+          agent-render-host-state = import ./tests/agent-render-host.nix {
+            inherit
+              lib
+              pkgs
+              mkHome
+              system
+              ;
+          };
           one-password-state = import ./tests/one-password.nix {
             inherit
               lib

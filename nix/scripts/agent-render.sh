@@ -12,6 +12,7 @@
 #   agent-render.sh render-rule --agent <claude|agy> --stem <stem> [--host <条件>] [--visibility <v>] <file>
 #   agent-render.sh build-skill --agent <claude|agy|codex> --src <dir> --dest <dir> [--skill-dir <path>] [--host <条件>] [--visibility <v>]
 #   agent-render.sh host-features [<group.json>]
+#   agent-render.sh lint [--repo <dir>] [--over <表>] <見る dir かファイル>...
 #   agent-render.sh export-public --src <dir> --dest <dir> [--force]
 #   agent-render.sh which   使う pjp-render のパスを出す (下の探し方。見つからなければ 1)
 #

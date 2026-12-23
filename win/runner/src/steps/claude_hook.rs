@@ -8,6 +8,10 @@
 //! 見つからない Windows では PowerShell が command を読み、PreToolUse の hook の失敗が tool を止めうる。exec form は exe を直に起こすので、
 //! どちらの shell にも頼らない。
 //!
+//! 同じ event・matcher・if の hook は 1 件にまとめ、args に名前を並べる (`claude-hook xref-guard gist-guard …`。1 回の起動でまとめて流す。
+//! `crate::hooks::entry`。dotfiles-private の ADR 174)。まとめた登録を前の版の exe に渡すと、名前を 1 つしか受けず、どの守りも流れない。そこで
+//! 口の exe がこの runner と同じ中身のときだけまとめ、違えば (claude-files がまだ写していない・写せなかった) 1 本ずつ登録して知らせる。
+//!
 //! Linux と同じく、同じ event・matcher・if・command (と args) の組が既にあれば足さない。Linux と違い、この手順の口 (command の名前が
 //! `dotfiles-claude.exe`) の登録で、今は入れない組 (前の版で入れた hook・別の場所の exe) は外す (この手順が持つ口なので)。ほかの hook と
 //! キーの順は残す。
@@ -37,7 +41,8 @@ use crate::context::Ctx;
 use crate::ojson::OValue;
 use crate::report::Kind;
 
-/// 登録する組 (event・matcher (空なら付けない)・if (空なら付けない)・hook の名前)。Linux の bootstrap-claude-hook.sh の同じ hook の行と同じ形。
+/// 登録する組 (event・matcher (空なら付けない)・if (空なら付けない)・hook の名前)。Linux で同じ hook を流す組 (bootstrap-claude-hook.sh の `register` の
+/// 行と、入口 bash-hooks.sh の並び) と同じ形。settings.json には、同じ event・matcher・if の組を 1 件にまとめて書く (`wanted`)
 ///
 /// Windows では PowerShell の tool が主の shell になり、Bash だけの matcher の hook は走らない (Claude Code の hooks の docs)。そこでコマンドを読む
 /// hook は PowerShell も読む: Linux の matcher が Bash だけのもの (guard・lang-nudge・ntn-auth-nudge) は matcher を `Bash|PowerShell` にし、if で絞る hook は
@@ -156,9 +161,13 @@ impl Step for ClaudeHook {
                 want: ask_cmd.as_deref(),
             },
         };
-        let after = match with_hooks(
+        // 口の exe が前の版のままなら 1 本ずつ (この file の頭)。書かない check と dry-run は、同じ apply の中で claude-files が写した後に落ち着く、
+        // まとめた形と比べる
+        let current = exe_is_current(ctx, &exe);
+        let after = match with_entries(
             &before,
             &exe.to_string_lossy(),
+            &wanted(current || !mode.writes()),
             op_cmd.as_deref(),
             ask_hooks,
         ) {
@@ -183,6 +192,16 @@ impl Step for ClaudeHook {
         if !exe.is_file() {
             o = o.note(format!(
                 "hook の口 {} が無い。claude-files の手順が写す (dotfiles apply)",
+                exe.display()
+            ));
+        } else if !current {
+            let how = if mode.writes() {
+                "hook を 1 本ずつ登録した。claude-files の手順が写した後に流れ直して、1 件にまとめる"
+            } else {
+                "claude-files の手順が写した後に、hook を 1 件にまとめて登録する"
+            };
+            o = o.note(format!(
+                "hook の口 {} がこの runner と違う。{how}",
                 exe.display()
             ));
         }
@@ -212,6 +231,14 @@ impl Step for ClaudeHook {
     fn apply_after_steps(&self) -> &'static [&'static str] {
         &["ask-reason", "claude-files"]
     }
+}
+
+/// 口の exe が、この runner の exe と同じ中身か (claude-files が写した後か)
+fn exe_is_current(ctx: &Ctx, exe: &std::path::Path) -> bool {
+    let Some(own) = ctx.sys.current_exe() else {
+        return false;
+    };
+    matches!((std::fs::read(own), std::fs::read(exe)), (Ok(a), Ok(b)) if a == b)
 }
 
 /// op-reason の SSH の理由の hook の組の matcher (コマンドを読むほかの hook と同じく、PowerShell の tool も読む。Linux は Bash)
@@ -347,25 +374,68 @@ fn is_ours(command: &str) -> bool {
     name.eq_ignore_ascii_case(HOOK_EXE)
 }
 
-/// hook の口に渡す引数 (`claude-hook <名前>`)
-fn args_of(name: &str) -> OValue {
-    OValue::Array(vec![
-        OValue::String("claude-hook".to_string()),
-        OValue::String(name.to_string()),
-    ])
+/// まとめた登録の timeout (秒)。Claude Code の既定と同じ値を書いておく。検査 1 つの時間切れ (`hooks::entry::CHECK_LIMIT`) より長くする
+pub const ENTRY_TIMEOUT_SECS: u64 = 600;
+
+/// settings.json に書く登録の 1 件 (event・matcher・if と、1 回の起動で流す hook の名前)
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Entry {
+    event: &'static str,
+    matcher: &'static str,
+    cond: &'static str,
+    names: Vec<&'static str>,
 }
 
-/// 登録の 1 件 (`{type, command, args, if?}`)
-fn entry(exe: &str, cond: &str, name: &str) -> OValue {
-    let mut e = vec![
-        ("type".to_string(), OValue::String("command".to_string())),
-        ("command".to_string(), OValue::String(exe.to_string())),
-        ("args".to_string(), args_of(name)),
-    ];
-    if !cond.is_empty() {
-        e.push(("if".to_string(), OValue::String(cond.to_string())));
+/// 書く登録 (`REGISTRATIONS` の順)。`grouped` なら同じ event・matcher・if の hook を 1 件にまとめ、でなければ 1 本ずつ
+fn wanted(grouped: bool) -> Vec<Entry> {
+    let mut list: Vec<Entry> = Vec::new();
+    for &(event, matcher, cond, name) in REGISTRATIONS {
+        let same = list
+            .iter_mut()
+            .find(|e| grouped && (e.event, e.matcher, e.cond) == (event, matcher, cond));
+        match same {
+            Some(e) => e.names.push(name),
+            None => list.push(Entry {
+                event,
+                matcher,
+                cond,
+                names: vec![name],
+            }),
+        }
     }
-    OValue::Object(e)
+    list
+}
+
+impl Entry {
+    /// hook の口に渡す引数 (`claude-hook <名前>…`)
+    fn args(&self) -> OValue {
+        let words = std::iter::once("claude-hook").chain(self.names.iter().copied());
+        OValue::Array(words.map(|w| OValue::String(w.to_string())).collect())
+    }
+
+    /// 登録の 1 件 (`{type, command, args, if?, timeout?}`)
+    fn value(&self, exe: &str) -> OValue {
+        let mut e = vec![
+            ("type".to_string(), OValue::String("command".to_string())),
+            ("command".to_string(), OValue::String(exe.to_string())),
+            ("args".to_string(), self.args()),
+        ];
+        if !self.cond.is_empty() {
+            e.push(("if".to_string(), OValue::String(self.cond.to_string())));
+        }
+        if self.names.len() > 1 {
+            e.push((
+                "timeout".to_string(),
+                OValue::Number(ENTRY_TIMEOUT_SECS.into()),
+            ));
+        }
+        OValue::Object(e)
+    }
+
+    /// 組 (`event` の `matcher`) の hook `h` が、この登録そのものか
+    fn is(&self, event: &str, matcher: &str, h: &OValue, exe: &str) -> bool {
+        self.event == event && self.matcher == matcher && *h == self.value(exe)
+    }
 }
 
 fn str_of<'a>(v: &'a OValue, key: &str) -> &'a str {
@@ -375,32 +445,23 @@ fn str_of<'a>(v: &'a OValue, key: &str) -> &'a str {
     }
 }
 
-/// この組が登録済みか (同じ event・matcher・if・command・args)。
-fn registered(
-    hooks: &OValue,
-    event: &str,
-    matcher: &str,
-    cond: &str,
-    exe: &str,
-    name: &str,
-) -> bool {
-    let want_args = args_of(name);
-    let Some(OValue::Array(groups)) = hooks.get(event) else {
+/// この登録が済んでいるか
+fn registered(hooks: &OValue, want: &Entry, exe: &str) -> bool {
+    let Some(OValue::Array(groups)) = hooks.get(want.event) else {
         return false;
     };
     groups.iter().any(|g| {
-        str_of(g, "matcher") == matcher
-            && matches!(g.get("hooks"), Some(OValue::Array(hs)) if hs.iter().any(|h| {
-                str_of(h, "command") == exe && str_of(h, "if") == cond && h.get("args") == Some(&want_args)
-            }))
+        let matcher = str_of(g, "matcher");
+        matches!(g.get("hooks"), Some(OValue::Array(hs)) if hs.iter().any(|h| want.is(want.event, matcher, h, exe)))
     })
 }
 
-/// settings.json に、この手順の登録を入れたもの (ほかの hook とキーの順は残す)。`op` は置く op-reason の hook の op-reason.exe (None なら
+/// settings.json に、この手順の登録 `entries` を入れたもの (ほかの hook とキーの順は残す)。`op` は置く op-reason の hook の op-reason.exe (None なら
 /// 前に置いたものを外すだけ)、`ask` は ask-reason の hook の揃え方
-fn with_hooks(
+fn with_entries(
     settings: &OValue,
     exe: &str,
+    entries: &[Entry],
     op: Option<&str>,
     ask: AskHooks,
 ) -> Result<OValue, String> {
@@ -418,14 +479,7 @@ fn with_hooks(
         if is_ask_reason(h) && ask.manages(h) {
             return is_wanted_ask_reason(event, matcher, h, ask.want());
         }
-        !is_ours(str_of(h, "command"))
-            || REGISTRATIONS.iter().any(|(ev, m, cond, name)| {
-                *ev == event
-                    && *m == matcher
-                    && str_of(h, "if") == *cond
-                    && str_of(h, "command") == exe
-                    && h.get("args") == Some(&args_of(name))
-            })
+        !is_ours(str_of(h, "command")) || entries.iter().any(|e| e.is(event, matcher, h, exe))
     };
     if let OValue::Object(events) = &mut hooks {
         events.retain_mut(|(event, groups)| {
@@ -451,18 +505,19 @@ fn with_hooks(
         });
     }
     // 2. 無い組を足す (event の配列の末尾に、1 件だけの組として。Linux の bootstrap-claude-hook.sh と同じ形)
-    for (event, matcher, cond, name) in REGISTRATIONS {
-        if registered(&hooks, event, matcher, cond, exe, name) {
+    for want in entries {
+        if registered(&hooks, want, exe) {
             continue;
         }
+        let event = want.event;
         let mut group = Vec::new();
-        if !matcher.is_empty() {
-            group.push(("matcher".to_string(), OValue::String(matcher.to_string())));
+        if !want.matcher.is_empty() {
+            group.push((
+                "matcher".to_string(),
+                OValue::String(want.matcher.to_string()),
+            ));
         }
-        group.push((
-            "hooks".to_string(),
-            OValue::Array(vec![entry(exe, cond, name)]),
-        ));
+        group.push(("hooks".to_string(), OValue::Array(vec![want.value(exe)])));
         let mut list = match hooks.get(event) {
             Some(OValue::Array(a)) => a.clone(),
             None | Some(OValue::Null) => Vec::new(),
@@ -537,6 +592,9 @@ mod tests {
     //! ## 確かめること
     //!
     //! - 無ければ登録する組 (`REGISTRATIONS`) を exec form (command・args) で足し、2 回目は登録済み。ほかの hook・キーの順は残す
+    //! - 同じ event・matcher・if の hook は 1 件にまとめる (どの hook も落ちず、二重にもならない。timeout は検査 1 つの時間切れより長い)。
+    //!   1 本ずつの前の登録からも、まとめた登録に置き換わる
+    //! - 口の exe がこの runner と違う・無いときは 1 本ずつ登録して知らせ、同じになればまとめる。check と dry-run は、まとめた形との差を出す
     //! - 前の版の口の登録 (今は入れない hook・別の場所の exe) は外し、外して空になった組・event は消す (もとから空のものは残す)
     //! - hooks が object でない・event が配列でない settings.json は failed (書かない)
     //! - 登録する組 (event・matcher・if) は Linux の bootstrap-claude-hook.sh の同じ hook の行と同じ (matcher の Bash|PowerShell は Bash と読み、
@@ -565,6 +623,16 @@ mod tests {
 
     const EXE: &str = "C:\\Users\\u\\.claude\\hooks\\dotfiles-claude.exe";
     const OP: &str = "C:\\Users\\u\\AppData\\Local\\Programs\\op-reason\\op-reason.exe";
+
+    /// まとめた登録を入れる
+    fn with_hooks(
+        settings: &OValue,
+        exe: &str,
+        op: Option<&str>,
+        ask: AskHooks,
+    ) -> Result<OValue, String> {
+        with_entries(settings, exe, &wanted(true), op, ask)
+    }
 
     /// PreToolUse の op-reason の hook (command の名前が op-reason.exe で args が --hook claude) を、組の matcher と一緒に並べる
     fn op_hooks(v: &serde_json::Value) -> Vec<(String, serde_json::Value)> {
@@ -690,41 +758,33 @@ mod tests {
         assert!(text.find("\"hooks\"").unwrap() < text.find("\"env\"").unwrap());
         let v = after.to_value();
         let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(pre.len(), 11);
+        assert_eq!(pre.len(), 4);
         assert_eq!(pre[0]["hooks"][0]["command"], "pjp hub guard");
         assert_eq!(pre[1]["matcher"], "Write|Edit|MultiEdit|NotebookEdit");
+        assert_eq!(
+            pre[1]["hooks"],
+            serde_json::json!([{"type": "command", "command": EXE, "args": ["claude-hook", "docs-guard"]}])
+        );
         assert_eq!(pre[2]["matcher"], "Bash|PowerShell");
         assert_eq!(
-            pre[2]["hooks"][0]["args"],
-            serde_json::json!(["claude-hook", "xref-guard"])
+            pre[2]["hooks"],
+            serde_json::json!([{
+                "type": "command",
+                "command": EXE,
+                "args": [
+                    "claude-hook", "xref-guard", "gist-guard", "install-iac-guard", "public-vocab-guard", "lang-nudge",
+                    "ntn-auth-nudge", "ref-review-gate", "op-guard"
+                ],
+                "timeout": 600
+            }])
         );
-        assert_eq!(pre[4]["matcher"], "mcp__.*[Gg]ist.*");
-        assert_eq!(
-            pre[6]["hooks"][0]["args"],
-            serde_json::json!(["claude-hook", "public-vocab-guard"])
-        );
-        assert_eq!(
-            pre[8]["hooks"][0]["args"],
-            serde_json::json!(["claude-hook", "ntn-auth-nudge"])
-        );
-        assert_eq!(pre[9]["matcher"], "Bash|PowerShell");
-        assert_eq!(
-            pre[9]["hooks"][0]["args"],
-            serde_json::json!(["claude-hook", "ref-review-gate"])
-        );
-        assert_eq!(pre[10]["matcher"], "Bash|PowerShell");
-        assert_eq!(
-            pre[10]["hooks"][0]["args"],
-            serde_json::json!(["claude-hook", "op-guard"])
-        );
-        assert_eq!(pre[1]["hooks"][0]["command"], EXE);
-        assert_eq!(
-            pre[1]["hooks"][0]["args"],
-            serde_json::json!(["claude-hook", "docs-guard"])
-        );
-        assert!(pre[1]["hooks"][0].get("if").is_none());
+        assert_eq!(pre[3]["matcher"], "mcp__.*[Gg]ist.*");
         let post = v["hooks"]["PostToolUse"].as_array().unwrap();
         assert_eq!(post[1]["hooks"][0]["if"], "Bash(gh pr create *)");
+        assert_eq!(
+            post[1]["hooks"][0]["args"],
+            serde_json::json!(["claude-hook", "pr-assignee-nudge", "video-offer-nudge"])
+        );
         assert_eq!(
             v["hooks"]["PostToolUseFailure"][0]["hooks"][0]["args"][1],
             "pr-assignee-nudge"
@@ -734,6 +794,108 @@ mod tests {
             with_hooks(&after, EXE, None, ASK_OFF).unwrap().to_value(),
             v
         );
+    }
+
+    /// 登録を (event, matcher, if, hook の名前) に開いて並べる
+    fn rows(entries: &[Entry]) -> Vec<(&str, &str, &str, &str)> {
+        let mut all: Vec<_> = entries
+            .iter()
+            .flat_map(|e| e.names.iter().map(|n| (e.event, e.matcher, e.cond, *n)))
+            .collect();
+        all.sort_unstable();
+        all
+    }
+
+    #[test]
+    fn grouping_loses_no_hook() {
+        let mut table = REGISTRATIONS.to_vec();
+        table.sort_unstable();
+        for grouped in [true, false] {
+            assert_eq!(rows(&wanted(grouped)), table, "grouped: {grouped}");
+        }
+        let keys = |grouped| {
+            let mut k: Vec<_> = wanted(grouped)
+                .iter()
+                .map(|e| (e.event, e.matcher, e.cond))
+                .collect();
+            let all = k.len();
+            k.sort_unstable();
+            k.dedup();
+            (all, k.len())
+        };
+        let (all, kinds) = keys(true);
+        assert_eq!(all, kinds, "同じ event・matcher・if が 2 件に分かれている");
+        assert_eq!(keys(false).0, REGISTRATIONS.len());
+        assert!(ENTRY_TIMEOUT_SECS > hooks::entry::CHECK_LIMIT.as_secs());
+    }
+
+    #[test]
+    fn single_entries_turn_into_the_grouped_one_and_back() {
+        let empty = OValue::parse("{}").unwrap();
+        let form = |from: &OValue, grouped: bool| {
+            with_entries(from, EXE, &wanted(grouped), None, ASK_OFF).unwrap()
+        };
+        let (single, grouped) = (form(&empty, false), form(&empty, true));
+        // 前の版の形 (1 本ずつ・timeout なし) から
+        assert_eq!(
+            single.to_value()["hooks"]["PreToolUse"]
+                .as_array()
+                .unwrap()
+                .len(),
+            10
+        );
+        assert!(!single.to_pretty().contains("timeout"));
+        let sorted = |v: &OValue| {
+            let mut v = v.to_value();
+            for groups in v["hooks"].as_object_mut().unwrap().values_mut() {
+                groups
+                    .as_array_mut()
+                    .unwrap()
+                    .sort_by_key(|g| g.to_string());
+            }
+            v
+        };
+        assert_eq!(sorted(&form(&single, true)), sorted(&grouped));
+        assert_eq!(sorted(&form(&grouped, false)), sorted(&single));
+    }
+
+    #[test]
+    fn groups_only_when_the_hook_exe_is_current() {
+        let t = TempDir::new("claude-hook-exe");
+        let runner = t.write("runner.exe", "new");
+        let sys = FakeSys::new(|_| unreachable!()).with_exe(&runner);
+        let mut out = Vec::new();
+        let mut ctx = Ctx {
+            repo: t.path().join("dotfiles"),
+            roots: Roots::from_home(&t.path().join("home")),
+            state_dir: t.path().join("state"),
+            host: HostValues::missing(Path::new("h.toml"), Groups::embedded().unwrap()),
+            sys: &sys,
+            out: &mut out,
+        };
+        let place = "home/.claude/hooks/dotfiles-claude.exe";
+        for (have, grouped) in [("old", false), ("new", true), ("old", false)] {
+            t.write(place, have);
+            let o = ClaudeHook
+                .run(&mut ctx, Mode::Apply { force: false })
+                .remove(0);
+            assert_eq!(o.kind, Kind::Ok, "{o:?}");
+            assert_eq!(o.notes.is_empty(), grouped, "{o:?}");
+            // 知らせがあれば、claude-files の後にもう一度流す
+            let again = ClaudeHook.apply_decision(&ctx, false, std::slice::from_ref(&o));
+            assert_eq!(matches!(again, ApplyDecision::Run), !grouped);
+            let text =
+                std::fs::read_to_string(t.path().join("home/.claude/settings.json")).unwrap();
+            let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let count = v["hooks"]["PreToolUse"].as_array().unwrap().len();
+            assert_eq!(count, if grouped { 3 } else { 10 }, "{text}");
+            // 書かないときは、claude-files が写した後に変わることを出す (「登録した」とは言わない)
+            for mode in [Mode::Check, Mode::DryRun { force: false }] {
+                let o = ClaudeHook.run(&mut ctx, mode).remove(0);
+                assert_eq!(o.kind == Kind::Ok, grouped, "{o:?}");
+                assert!(!o.notes.iter().any(|n| n.contains("登録した")), "{o:?}");
+            }
+        }
     }
 
     #[test]
@@ -810,8 +972,9 @@ mod tests {
             .run(&mut ctx, Mode::Apply { force: false })
             .remove(0);
         assert_eq!(o.kind, Kind::Ok, "{o:?}");
+        // 口が無い間は 1 本ずつなので、まとまるまで check は差を出す
         let o = ClaudeHook.run(&mut ctx, Mode::Check).remove(0);
-        assert_eq!(o.kind, Kind::Ok, "{o:?}");
+        assert_eq!(o.kind, Kind::Fix, "{o:?}");
         // 中継を使わないホストには op-reason の hook を置かない
         let text = std::fs::read_to_string(t.path().join("home/.claude/settings.json")).unwrap();
         assert!(!text.contains("op-reason"), "{text}");
@@ -821,7 +984,9 @@ mod tests {
     #[test]
     fn step_places_op_reason_hook_on_relay_hosts() {
         let t = TempDir::new("claude-hook-op");
-        let sys = FakeSys::new(|_| unreachable!());
+        // 口の exe は写してある
+        let sys = FakeSys::new(|_| unreachable!()).with_exe(&t.write("runner.exe", "x"));
+        t.write("home/.claude/hooks/dotfiles-claude.exe", "x");
         let mut out = Vec::new();
         let host = crate::host::parse(
             "[tools]\nonePassword = true\nopReasonSshRelay = true\npjpPrivateRepos = true\nwindowsGh = true\n",
@@ -856,44 +1021,93 @@ mod tests {
         );
     }
 
-    /// Linux の bootstrap-claude-hook.sh の `register <event> <matcher> <if> "${…}"` の行と、同じ hook の組が同じ
+    /// Linux で流す組 (event・matcher・if・hook の名前): bootstrap-claude-hook.sh の `register <event> <matcher> <if> "${…}"` の行と、入口
+    /// bash-hooks.sh が event ごとに並べる hook (matcher は Bash・if なし)
+    fn linux_rows() -> Vec<(String, String, String, String)> {
+        // Windows の checkout は CRLF なので、LF に揃えて読む
+        let read = |rel: &str| {
+            std::fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../..")
+                    .join(rel),
+            )
+            .unwrap()
+            .replace("\r\n", "\n")
+        };
+        let script = read("nix/scripts/bootstrap-claude-hook.sh");
+        // hooks_dir の下の変数 (guard="${hooks_dir}/nix-managed-guard.sh" の形)
+        let name_of = |var: &str| -> String {
+            let head = format!("{var}=\"${{hooks_dir}}/");
+            script
+                .lines()
+                .find_map(|l| l.strip_prefix(&head)?.strip_suffix(".sh\""))
+                .unwrap_or_else(|| panic!("{var} の hook が分からない"))
+                .to_string()
+        };
+        assert!(
+            script.contains(&format!("\nentry_timeout={ENTRY_TIMEOUT_SECS}\n")),
+            "まとめた登録の timeout が Linux と違う"
+        );
+        let mut rows: Vec<_> = script
+            .lines()
+            .filter_map(|l| l.strip_prefix("register "))
+            .map(|l| {
+                let q: Vec<&str> = l.split('"').collect();
+                let var = q[5].trim_start_matches("${").trim_end_matches('}');
+                (
+                    q[0].trim().to_string(),
+                    q[1].to_string(),
+                    q[3].to_string(),
+                    name_of(var),
+                )
+            })
+            .collect();
+        let entry = read("nix/files/claude/hooks/bash-hooks.sh");
+        for (event, arm) in [
+            ("PreToolUse", "  PreToolUse)"),
+            ("PostToolUse", "  PostToolUse | PostToolUseFailure)"),
+            ("PostToolUseFailure", "  PostToolUse | PostToolUseFailure)"),
+        ] {
+            assert!(
+                script.contains(&format!("\nregister_entry {event}\n")),
+                "{event} の入口を登録していない"
+            );
+            let (_, rest) = entry.split_once(arm).expect(arm);
+            let (_, rest) = rest.split_once("dotfiles_hook_names=(").expect(arm);
+            let (names, _) = rest.split_once(')').expect(arm);
+            for name in names.split_whitespace() {
+                rows.push((
+                    event.to_string(),
+                    "Bash".to_string(),
+                    String::new(),
+                    name.to_string(),
+                ));
+            }
+        }
+        rows
+    }
+
     #[test]
     fn registrations_follow_linux() {
-        let text = std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../nix/scripts/bootstrap-claude-hook.sh"),
-        )
-        .unwrap();
-        let var_of = |name: &str| -> String {
-            // hooks_dir の下の変数 (guard="${hooks_dir}/nix-managed-guard.sh" の形)
-            text.lines()
-                .find_map(|l| {
-                    let (var, rest) = l.split_once("=\"${hooks_dir}/")?;
-                    (rest.trim_end_matches('"') == format!("{name}.sh")).then(|| var.to_string())
-                })
-                .unwrap_or_else(|| panic!("{name}.sh の変数が無い"))
-        };
+        let linux = linux_rows();
         for name in hooks::NAMES {
             if hooks::WINDOWS_ONLY.contains(&name) {
                 continue; // Linux に bash の版が無い (windows_only_hooks_are_registered_once)
             }
-            let var = var_of(name);
-            let linux: Vec<(String, String, String)> = text
-                .lines()
-                .filter_map(|l| l.strip_prefix("register "))
-                .filter(|l| l.contains(&format!("\"${{{var}}}\"")))
-                .map(|l| {
-                    let q: Vec<&str> = l.split('"').collect();
-                    (q[0].trim().to_string(), q[1].to_string(), q[3].to_string())
-                })
+            let mut theirs: Vec<(String, String, String)> = linux
+                .iter()
+                .filter(|r| r.3 == name)
+                .map(|(e, m, c, _)| (e.clone(), m.clone(), c.clone()))
                 .collect();
-            let ours: Vec<(String, String, String)> = REGISTRATIONS
+            let mut ours: Vec<(String, String, String)> = REGISTRATIONS
                 .iter()
                 .filter(|r| r.3 == name)
                 .filter_map(|(e, m, c, _)| linux_form(m, c).map(|(m, c)| (e.to_string(), m, c)))
                 .collect();
+            theirs.sort();
+            ours.sort();
             assert!(!ours.is_empty(), "{name} を登録していない");
-            assert_eq!(ours, linux, "{name}");
+            assert_eq!(ours, theirs, "{name}");
         }
     }
 
@@ -1155,8 +1369,11 @@ mod tests {
         let read = || -> serde_json::Value {
             serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap()
         };
-        let never = FakeSys::new(|_| unreachable!());
-        let answers = FakeSys::new(ask_reason_hook::test_support::answer);
+        // 口の exe は写してある
+        let runner = t.write("runner.exe", "x");
+        t.write("home/.claude/hooks/dotfiles-claude.exe", "x");
+        let never = FakeSys::new(|_| unreachable!()).with_exe(&runner);
+        let answers = FakeSys::new(ask_reason_hook::test_support::answer).with_exe(&runner);
         let run = |sys: &FakeSys, mode: Mode| {
             let mut out = Vec::new();
             let mut ctx = Ctx {

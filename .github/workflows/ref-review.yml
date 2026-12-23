@@ -10,6 +10,8 @@ name: ref-review
 # - 起点を github.event.pull_request.base.sha にしない。base.sha は PR を開いたときのまま残り、PR に main を取り込んだ後などに、base に
 #   後から入った変更 (NO_IFTTT= の commit も) を PR の変更として数え、検査ごと飛んだり片方だけの変更を通したりする
 # - 印は md・html・workflow を含むどのファイルにも置けるので、paths で絞らない。python3 (ubuntu の image にあるもの) と git だけで動く
+#
+# PR の関門の hook (3 つのエージェントの設定に登録した pr_gate.py) が、登録した形のまま止める・通すかも確かめる
 on:
   push:
     branches: [main]
@@ -51,3 +53,12 @@ jobs:
           else
             python3 .claude/skills/pjp-dotfiles-ref-review/scripts/check_ifchange.py
           fi
+
+      # 登録 (Claude Code・Antigravity・Codex の設定) の command を agent と同じく流し、PR を出すコマンドを打ち方を変えても止め、ほかを通し、
+      # ふつうのコマンドでは python3 を起こさないか (登録の頭の字だけの確かめが、止めるべきものを見落とさないか)
+      - name: pr_gate.py check-hook
+        run: |
+          gate=.claude/skills/pjp-dotfiles-ref-review/scripts/pr_gate.py
+          python3 "${gate}" check-hook --agent claude --settings .claude/settings.json
+          python3 "${gate}" check-hook --agent agy --settings .agents/hooks.json
+          python3 "${gate}" check-hook --agent codex --settings .codex/hooks.json

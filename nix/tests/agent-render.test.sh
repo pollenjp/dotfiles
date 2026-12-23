@@ -16,11 +16,11 @@
 #   - metadata.pjp-targets の省略・単一・複数・エラー (空・未知・重複) と metadata.pjp-public-export が正しく判定される
 #   - build-skill が SKILL.md・references/**・pjp-env.txt だけを実体出力し、scripts/ や assets/ をコピーしない
 #   - render-rule が claude では条件ブロック展開のみ、agy では条件ブロック展開後に Antigravity frontmatter 変換を行う
-#   - @host: が --host の値 (onePassword・privateSkills・devTracker を空白で) で出し分けられ (frontmatter の description の中・! の否定・
+#   - @host: が --host の値 (on の条件の名前を空白で) で出し分けられ (frontmatter の description の中・! の否定・
 #     build-skill・render-rule も)、--host が無い・未知の条件・@host の構文の誤りで落ちる。@private は --visibility で出し分け、無ければ落ちる。
 #     check が全部の組み合わせで確かめる
 #   - @include を今のファイルの dir からの相対パスで読み、skill の dir の外は落とす
-#   - host-features が group.json の tools の 3 条件から --host の字を出す (無い・読めないときは onePassword だけ)
+#   - host-features が group.json の tools と、隣の video-offer.json の autoStart から --host の字を出す (無い・読めないときは onePassword だけ)
 #   - export-public が private な skill から印つきで public な写しを作る (印が無ければ落ちる)
 #   - pjp-render の探し方: PJP_RENDER を先に使い (which で出す)、起こせなければ 1。PATH にも nix にも無ければ、入れ方を出して 1
 #   - source の pjp-render を PATH の pjp-render より先に使う (偽の nix で確かめる): dotfiles の checkout では、変更が無ければ HEAD の
@@ -289,10 +289,14 @@ assert_eq "render-rule --host onePassword" "$(bash "${script}" render-rule --age
 printf '{"group":"minimum","tools":{"claude":true,"onePassword":false},"version":2}\n' >"${work}/group_off.json"
 printf '{"group":"all","tools":{"claude":true,"onePassword":true,"privateSkills":true,"devTracker":true},"version":2}\n' >"${work}/group_on.json"
 assert_eq "host-features off" "$(bash "${script}" host-features "${work}/group_off.json")" ""
-assert_eq "host-features on (3 条件)" "$(bash "${script}" host-features "${work}/group_on.json")" "onePassword privateSkills devTracker"
+assert_eq "host-features on (tools の 3 条件)" "$(bash "${script}" host-features "${work}/group_on.json")" "onePassword privateSkills devTracker"
+mkdir -p "${work}/state"
+cp "${work}/group_off.json" "${work}/state/group.json"
+printf '{"autoStart":true}\n' >"${work}/state/video-offer.json"
+assert_eq "host-features の videoAutoStart は隣の video-offer.json" "$(bash "${script}" host-features "${work}/state/group.json")" "videoAutoStart"
 assert_eq "host-features 無いファイルは onePassword だけ" "$(bash "${script}" host-features "${work}/nope.json")" "onePassword"
 
-# 8. 入れ子・@private・@host の 3 条件・@include
+# 8. 入れ子・@private・@host・@include
 cat <<'EOF' >"${work}/nest.md"
 <!-- @agent: claude -->
 <!-- @private -->

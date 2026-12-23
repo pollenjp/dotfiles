@@ -22,7 +22,9 @@
 #
 #   - 指定して作り、作ったあとの段でも落ちていない
 #   - 既存の PR を返しただけ (出力に「a pull request for branch … already exists」)
-#   - 出力に PR の URL が無い (作れなかった・--web・--dry-run)・gh pr create でないコマンド
+#   - 出力に PR の URL が無い (作れなかった・--web・--dry-run)
+#   - gh pr create を打っていないコマンド (下の runs_create)。git grep 'gh pr create' や、この script を開いただけのコマンドの出力に、PR の URL と
+#     gh の文があっても黙る
 #   - skill を Claude が呼べないマシン: skill が無い・user の settings.json (${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json)
 #     の skillOverrides で pjp-gh-pr-create を off か user-invocable-only にした。付けたくないマシンは skill を止めれば
 #     この hook も黙る
@@ -74,8 +76,12 @@ case ${event} in
   *) exit 0 ;;
 esac
 [[ $(field '.tool_name') == Bash ]] || exit 0
-cmd=$(field '.tool_input.command')
-[[ ${cmd} == *gh*pr*create* ]] || exit 0
+# gh pr create (new) を打ったコマンドか。頭か ; & | ( ` 改行の後ろに、VAR=値・env・bash -lc・pwsh -Command を挟んで gh pr create があるかを見る
+# (引用符の中の字に当たることもあるが、余分な知らせが 1 回出るだけ)。登録の if だけに頼らない: if は $VAR や $( ) のあるコマンドでは字が
+# 合わなくても hook を起こし、Codex CLI と Antigravity の登録には if が無い。video-offer-nudge.sh も同じ式を持つ
+# shellcheck disable=SC2016 # jq に渡す正規表現 (\x27 は ')
+runs_create='(^|[;&|(`\n])\s*(env\s+|\w+=("[^"]*"|\x27[^\x27]*\x27|[^\s"\x27])*\s+|\S*(sh|powershell)(\.exe)?(\s+-\w+)+\s+["\x27]?)*gh(\.exe)?\s+pr\s+(create|new)(?![\w-])'
+jq -e --arg re "${runs_create}" '.tool_input.command | test($re)' <<<"${input}" &>/dev/null || exit 0
 
 # 出力。PostToolUse は tool_response の stdout・stderr、PostToolUseFailure は error に入る
 out=$(jq -r '[(.tool_response | objects | .stdout, .stderr), .error] | map(strings) | join("\n")' <<<"${input}" 2>/dev/null) || exit 0
@@ -119,7 +125,7 @@ def strip_quotes:
     if (.s1 == "@me" or .s2 == "@me") then "@me" else "Q" end);
 # \ の行の継ぎをつなぎ、; & | 改行で単純コマンドの並びに分ける (2>&1 の & でも切れるので、その後ろの語は読まない)
 def simple_commands: gsub("\\\\\n"; " ") | [splits("[;&|\n]")];
-def create_args: capture("(?:^|[\\s/(`])gh\\s+pr\\s+create(?<a>(?:\\s.*)?)$").a;
+def create_args: capture("(?:^|[\\s/(`])gh(?:\\.exe)?\\s+pr\\s+(?:create|new)(?<a>(?:\\s.*)?)$").a;
 def assignee_values:
   ([splits("\\s+")] | map(select(length > 0))) as $w
   | reduce range(0; $w | length) as $i ({vals: [], skip: false};
@@ -153,12 +159,12 @@ def cmd_status:
     end;
 .tool_input.command
 | strip_heredocs
-| if test("gh\\s+pr\\s+create") | not then "no_create"
+| if test("gh(?:\\.exe)?\\s+pr\\s+(?:create|new)") | not then "no_create"
   else
     [strip_quotes | simple_commands[] | create_args | cmd_status] as $found
     | if $found == [] then
         # 引用符の中にだけある (bash -c '…')。最初の gh pr create の後ろを、引用符を外して次の区切りまで読む
-        [capture("gh\\s+pr\\s+create(?<a>[^;&|\n]*)").a | gsub("['\"]"; "") | cmd_status]
+        [capture("gh(?:\\.exe)?\\s+pr\\s+(?:create|new)(?<a>[^;&|\n]*)").a | gsub("['\"]"; "") | cmd_status]
       else $found end
     | if any(.[]; . == "missing") then "missing"
       elif any(.[]; . == "only_at_me") then "only_at_me"

@@ -21,6 +21,8 @@
 #   - 0 以外で終わった Bash (PostToolUseFailure) は、入力の error に入った出力を読む
 #   - 既存の PR を返しただけ (a pull request for branch … already exists。stdout でも stderr でも)・PR の URL が無い
 #     (--web など)・gh pr create でないコマンド・Bash でない tool・知らない event では黙る
+#   - gh pr create を打っていないコマンド (git grep 'gh pr create'・コメント・この hook を開いた cat) では、出力に PR の URL や
+#     pull request update failed があっても黙る。"$(gh pr create …)" や、その後ろでもう 1 本作る形は知らせる
 #   - 引用符の中にだけ gh pr create があるコマンド (bash -c の中) は、引用符を外して読み直す。gh pr create が 2 つ
 #     あり、片方にだけ指定があるときも知らせる
 #   - skill が無いマシン・settings.json の skillOverrides で off・user-invocable-only なら黙る。on・壊れた
@@ -269,6 +271,29 @@ silent || s+="[gh pr view] $(cat "${work}/out") "
 run "${cfg}" "$(post $'cat <<\'EOF\' >notes.md\ngh pr create を打つ\nEOF\ngh pr view 7 --json url --jq .url' "${url}")"
 silent || s+="[heredoc] $(cat "${work}/out") "
 if [[ -z ${s} ]]; then ok "gh pr create でないコマンドでは黙る"; else ng "gh pr create でないコマンドでは黙る" "${s}"; fi
+
+# 14b. gh pr create を打っていないコマンド: 出力にこの hook の中身 (pull request update failed の字) と前の PR の URL があっても黙る
+s=""
+shown=$'pr-assignee-nudge.sh:9: gh pr create\npr-assignee-nudge.sh:178: pull request update failed\n'"${url}"
+for c in 'cat nix/files/claude/hooks/pr-assignee-nudge.sh' "git grep -n 'gh pr create' -- nix" 'rg -n "gh pr create" nix' 'git log -3 # gh pr create の前に見る'; do
+  run "${cfg}" "$(post "${c}" "${shown}")"
+  silent || s+="[${c}] $(cat "${work}/out") "
+done
+if [[ -z ${s} ]]; then ok "gh pr create を打っていないコマンドでは、出力に何があっても黙る"; else ng "gh pr create を打っていないコマンドでは、出力に何があっても黙る" "${s}"; fi
+
+# 14c. "$( )" の中で作る形と、その後ろに引用符や 2 本目の gh pr create が続く形 → 知らせる
+s=""
+while IFS= read -r c; do
+  run "${cfg}" "$(post "${c}" "${url}")"
+  nudged "${url}" || s+="[${c}] $(cat "${work}/out") "
+done <<'EOS'
+url="$(gh pr create --fill)"; echo "ok " && echo " --assignee @me "
+url="$( (gh pr create --fill) )"
+url="$(gh pr create -t "a b" -a @me)"; echo "$url" && gh pr create -t "second"
+msg="$(echo 'gh pr create')"; gh pr create -t "my title"
+REVIEW_SKIP='a b' gh.exe pr new -t x
+EOS
+if [[ -z ${s} ]]; then ok "\"\$( )\" の中や、その後ろで作った PR を知らせる"; else ng "\"\$( )\" の中や、その後ろで作った PR を知らせる" "${s}"; fi
 
 # 15. 引用符の中にだけ gh pr create がある (bash -c の中) → 引用符を外して読み直す
 run "${cfg}" "$(post "bash -c 'gh pr create --title t --body b'" "${url}")"

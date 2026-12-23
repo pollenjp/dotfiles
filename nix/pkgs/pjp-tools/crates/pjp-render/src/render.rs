@@ -54,7 +54,7 @@ pub(crate) enum Mode {
         host: Option<Host>,
         visibility: Option<Visibility>,
     },
-    /// export-public の部分 render。`@private` と `@host: privateSkills`・`@host: devTracker` を off として畳み、`@agent` 系と
+    /// export-public の部分 render。`@private` と、`onePassword` のほかの `@host` を off として畳み、`@agent` 系と
     /// `@host: onePassword` はディレクティブのまま残す
     Export,
 }
@@ -384,7 +384,7 @@ impl Engine {
                             };
                             known(h.get(name).unwrap_or(false) != negate)
                         }
-                        // onePassword は配るホストで決めるので残す。privateSkills・devTracker は public な写しでは off
+                        // onePassword は配るホストで決めるので残す。ほかの条件は public な写しでは off
                         Mode::Export if name == "onePassword" => State::Keep,
                         Mode::Export => known(negate),
                     };
@@ -596,7 +596,7 @@ mod tests {
     //! - `@agent:`・`@elif-agent:`・`@else`・`@end` が 3 agent それぞれに正しく展開され、3 行以上の連続空行が 1 行の空行に正規化される
     //!   (前の 3 実装と同じバイト列)
     //! - fenced code block (```` ``` ```` と `~~~`) の内側のディレクティブはリテラルとして素通しされ、`@SKILL_DIR@` は中も置き換わる
-    //! - `@host:` の 3 条件 (onePassword・privateSkills・devTracker) と `!` の否定、`@private` が値で出し分けられる。値を渡さずに
+    //! - `@host:` の条件と `!` の否定、`@private` が値で出し分けられる。値を渡さずに
     //!   `@host`・`@private` があれば誤り
     //! - `@agent`・`@host`・`@private` を自由に入れ子にでき、出ない外側の中の内側は出ない。`@elif-agent` は一番内側が `@agent` の
     //!   ときだけ。`@else` の重複・対応の無い `@else`/`@end`/`@elif-agent`・EOF の閉じ忘れは誤り
@@ -605,7 +605,7 @@ mod tests {
     //!   ファイルは誤り (一番上のファイルの閉じない fence は Markdown と同じく文末まで)
     //! - 既定の root は上へたどった skill の dir で、git の work tree の頭より上の `SKILL.md` はたどらない
     //! - 相対パスは `/`・`\\` の段ごとにつなぎ、`..` は字の上で上がる (Windows の `\\?\` の付いたパスでも)
-    //! - export の部分 render は `@private` と `@host: privateSkills`・`@host: devTracker` だけを畳み (否定は残す)、`@agent` 系と
+    //! - export の部分 render は `@private` と、`onePassword` のほかの `@host` を畳み (否定は残す)、`@agent` 系と
     //!   `@host: onePassword` はディレクティブのまま、入れ子の内側だけを畳む。`@SKILL_DIR@` は残す
 
     use super::*;
@@ -727,6 +727,9 @@ Dev Tracker なし
 <!-- @else -->
 Dev Tracker あり
 <!-- @end -->
+<!-- @host: videoAutoStart -->
+動画を作り始める
+<!-- @end -->
 <!-- @private -->
 private の文
 <!-- @else -->
@@ -737,7 +740,7 @@ public の文
             doc,
             &full(
                 Agent::Claude,
-                host("onePassword privateSkills devTracker"),
+                host("onePassword privateSkills devTracker videoAutoStart"),
                 Some(Visibility::Private),
             ),
             None,
@@ -745,7 +748,7 @@ public の文
         .unwrap();
         assert_eq!(
             on,
-            "---\nname: pjp-x\ndescription: >-\n  1Password で\n---\n\nprivate skill あり\nDev Tracker あり\nprivate の文\n"
+            "---\nname: pjp-x\ndescription: >-\n  1Password で\n---\n\nprivate skill あり\nDev Tracker あり\n動画を作り始める\nprivate の文\n"
         );
         let off = render_str(
             doc,

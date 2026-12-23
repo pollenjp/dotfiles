@@ -81,7 +81,9 @@
   `references/hub-setup.md` の「子を立てるマシンを足す (hc の machine)」。WSL の中の Linux のハブなら、足さずに `--on local`)
 - **既定を替える・確かめる:** `~/.config/pjp/hub.toml` の鍵 (`default_machine`、`[auto]` の order・exclude・last・下限、`[child]` と `[child.claude|agy|codex]`
   の既定の CLI・effort・上限 `max_effort`・model・account。`[child.<cli>]` が `[child]` より先に効く) は `pjp child --help` と、
-  `pjp child rules --init` が作るコメントの雛形で見る
+  `pjp child rules --init` が作るコメントの雛形で見る。ハブの handoff (話題を新しい会話へ切り離す) の既定も、同じファイルの `[handoff]`
+  (mode・default_cli・default_account・permission・effort・model) と `[handoff.claude|agy|codex]` (effort・model・permission) に書ける
+  (`pjp hub handoff-argv` が読む)
 - **子のマシンに CLI・アカウントの用意が無い:** 出た文の手 (下の「アカウント」) をしてから打ち直す。claude が見つからない (core の PATH に
   無い) なら、子のマシンの素の対話シェルで `hc server restart --fresh` を打つようユーザーに頼む。`agy` は、子のマシンに入っていてログイン済み
   (か `GEMINI_API_KEY`・`AGY_ADC_AUTH`) の所だけを使う。無ければ、案内のとおり `--on local` か `hub.toml` の `[auto] order` の `"local"` にする

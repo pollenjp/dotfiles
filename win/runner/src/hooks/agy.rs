@@ -128,8 +128,7 @@ fn nudge(name: &str, raw: &str, sys: &dyn Sys) {
         }
         "pr-assignee-nudge" => hooks::pr_assignee_nudge::run_in(&claude_input, &config, sys),
         "run-through-nudge" => hooks::run_through_nudge::run_for(&claude_input, Some("agy")),
-        "video-offer-nudge" => hooks::video_offer_nudge::env_for(config.clone(), sys)
-            .and_then(|env| hooks::video_offer_nudge::run_in(&claude_input, &env)),
+        "video-offer-nudge" => hooks::video_offer_nudge::run_in(&claude_input, &config, sys),
         _ => None,
     };
     let Some(answer) = answer else {
@@ -535,6 +534,8 @@ mod tests {
             r#"{"artifactDirectoryPath":"rel\\dir","toolCall":{"name":"run_command","args":{"CommandLine":"gh pr create"}},"result":"https://github.com/o/r/pull/1"}"#.to_string(),
             json!({ "artifactDirectoryPath": brain.to_string_lossy(), "toolCall": { "name": "view_file", "args": {} } }).to_string(),
             post_input(&brain, "gh pr create -a @me", "https://github.com/o/r/pull/1\n"),
+            // 調べただけのコマンドの出力に、gh の文と前の PR の URL がある
+            post_input(&brain, "git grep -n 'gh pr create'", "x.sh:1: pull request update failed\nhttps://github.com/o/r/pull/1\n"),
         ] {
             assert_eq!(run("pr-assignee-nudge", &input, &sys), EMPTY_JSON, "{input}");
             assert!(!pending.exists(), "{input}");

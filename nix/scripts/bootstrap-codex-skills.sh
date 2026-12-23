@@ -273,6 +273,17 @@ was_deployed_skill() {
     || in_list "$1" ${prev_base_skills[@]+"${prev_base_skills[@]}"}
 }
 
+# 描けなかった skill を、前に配っていれば配ったままにする。記録から外すと、後の掃除が、消えた skill とみなして消す (条件の名前を知らない
+# 古い render で流したときに、使えている skill を失わせない)
+keep_deployed() { # <名前> <priv か base>
+  was_deployed_skill "$1" || return 0
+  if [[ $2 == priv ]]; then
+    cur_priv_skills+=("$1")
+  else
+    cur_base_skills+=("$1")
+  fi
+}
+
 write_skills_deployed() {
   local priv_json base_json
   [[ ${dry_run} == 0 ]] || return 0
@@ -323,8 +334,9 @@ deploy_skill_one() {
     return 0
   fi
   if ! targets_str=$(bash "${agent_render}" targets "${src}/SKILL.md" 2>/dev/null); then
-    warn "skills/${name}: metadata.pjp-targets を読めません。飛ばします (${src}/SKILL.md)。"
+    warn "skills/${name}: metadata.pjp-targets を読めません。前に配ったものがあれば残します (${src}/SKILL.md)。"
     skipped=$((skipped + 1))
+    keep_deployed "${name}" "${kind_tag}"
     return 0
   fi
   if [[ " ${targets_str} " != *" codex "* ]]; then
@@ -367,8 +379,9 @@ deploy_skill_one() {
     printf '+ bash %s build-skill --agent codex --src %s --dest %s --host %q --visibility %s\n' "${agent_render}" "${src}" "${dest}" "${render_host}" "${vis}"
   else
     if ! bash "${agent_render}" build-skill --agent codex --src "${src}" --dest "${dest}" --host "${render_host}" --visibility "${vis}"; then
-      warn "skills/${name}: ビルド展開に失敗しました (${src})。飛ばします。"
+      warn "skills/${name}: ビルド展開に失敗しました (${src})。前に配ったものがあれば残します。"
       skipped=$((skipped + 1))
+      keep_deployed "${name}" "${kind_tag}"
       return 0
     fi
   fi
@@ -486,8 +499,8 @@ if [[ ! -f ${agent_render} ]]; then
   die "agent-render.sh が見つかりません: ${agent_render}"
 fi
 
-# skill と rule の <!-- @host: … --> を出し分けるホストの値 (home-manager が書く group.json の tools の onePassword・privateSkills・devTracker。
-# agent-render.sh host-features。読めなければ onePassword だけ on)
+# skill と rule の <!-- @host: … --> を出し分けるホストの値 (home-manager が書いた状態のファイルを
+# agent-render.sh host-features が読む。読めなければ onePassword だけ on)
 render_host=$(bash "${agent_render}" host-features 2>/dev/null || echo onePassword)
 
 if [[ ${private_enabled} == 0 ]]; then

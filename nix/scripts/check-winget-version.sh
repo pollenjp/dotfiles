@@ -21,6 +21,7 @@
 #   thorium                 thorium/Install-Thorium.ps1                              winget-pkgs に載った日
 #   orca                    orca/Install-Orca.ps1                                    winget-pkgs に載った日
 #   glab                    glab/Install-Glab.ps1                                    winget-pkgs に載った日
+#   aws-cli                 aws-cli/Install-AwsCli.ps1                               winget-pkgs に載った日
 #   git                     bootstrap/Install-Bootstrap.ps1 (-GitVersion)            GitHub (git-for-windows/git) の release
 #   gh                      bootstrap/Install-Bootstrap.ps1 (-GhVersion)             GitHub (cli/cli) の release
 #   pwsh                    bootstrap/Install-Bootstrap.ps1 (-PwshVersion)           winget-pkgs に載った日 (7.6 の線の版だけを読む)
@@ -181,7 +182,7 @@ Windows で winget の版を固定しているものが、winget の最新に追
   check-winget-version.sh --json [--dates] <名前> [<Install-*.ps1> [<skipped-versions.txt>]]
   check-winget-version.sh --json --offline <名前> [<Install-*.ps1> [<skipped-versions.txt>]]
 
-  名前: openssh・google-japanese-input・ntn・tailscale・ghq・fzf・starship・mise・agy・thorium・orca・glab・git・gh・pwsh・vs-buildtools・rustup
+  名前: openssh・google-japanese-input・ntn・tailscale・ghq・fzf・starship・mise・agy・thorium・orca・glab・aws-cli・git・gh・pwsh・vs-buildtools・rustup
   ps1 と見送りの一覧の既定は、repo の win/<名前>/ の Install-*.ps1 と skipped-versions.txt。git・gh・pwsh・vs-buildtools・rustup は
   win/bootstrap/Install-Bootstrap.ps1 と win/bootstrap/skipped-versions/<名前>.txt。
 
@@ -414,6 +415,18 @@ case ${name} in
     # glab の上流は GitLab.com (gitlab-org/cli) で GitHub の release が無いため、winget-pkgs に載った日から数える
     dates_from=winget
     ;;
+  aws-cli)
+    title='Windows の AWS CLI'
+    ps1_name=Install-AwsCli.ps1
+    version_re='^[0-9]+\.[0-9]+\.[0-9]+$'
+    version_example=2.44.1
+    readme_section='AWS CLI の新しい版が出たとき'
+    search_word=AWSCLI
+    upgrade_before='変更点を読み、'
+    upgrade_after=''
+    # aws/aws-cli は安定版の GitHub release を出さない (tag のみ) ため、winget-pkgs に載った日から数える
+    dates_from=winget
+    ;;
   git)
     title='Windows の Git for Windows'
     ps1_name=Install-Bootstrap.ps1
@@ -515,7 +528,7 @@ case ${name} in
     dates_from=winget
     ;;
   *)
-    echo "知らない名前です: ${name} (openssh・google-japanese-input・ntn・tailscale・ghq・fzf・starship・mise・agy・thorium・orca・glab・git・gh・pwsh・vs-buildtools・rustup のどれか)" >&2
+    echo "知らない名前です: ${name} (openssh・google-japanese-input・ntn・tailscale・ghq・fzf・starship・mise・agy・thorium・orca・glab・aws-cli・git・gh・pwsh・vs-buildtools・rustup のどれか)" >&2
     usage >&2
     exit 2
     ;;
