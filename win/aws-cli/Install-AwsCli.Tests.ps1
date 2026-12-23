@@ -61,16 +61,53 @@ Test-Case '$null なら空' '' { ConvertTo-AwsCliVersion -Text $null }
 # Get-WingetVersionList
 Test-Case 'winget show --versions の版の行だけを新しい順に拾う' @('2.44.7', '2.44.1', '2.43.7') { @(Get-WingetVersionList -Lines $show) }
 
-# Select-AwsCliUninstallEntry
+# ConvertTo-AwsCliUninstallEntry
+Test-Case 'UserData 相当の詰めた GUID の KeyName と InstallProperties から項目を作る' '21D171710EBE5AB49985618534297701|AWS Command Line Interface v2 (User)|2.44.1.0|' {
+    $e = ConvertTo-AwsCliUninstallEntry -KeyName '21D171710EBE5AB49985618534297701' -Props ([pscustomobject]@{
+            DisplayName     = 'AWS Command Line Interface v2 (User)'
+            DisplayVersion  = '2.44.1.0'
+            InstallLocation = ''
+        })
+    "$($e.KeyName)|$($e.DisplayName)|$($e.DisplayVersion)|$($e.InstallLocation)"
+}
+Test-Case 'Props が $null なら空' '' { ConvertTo-AwsCliUninstallEntry -KeyName 'x' -Props $null }
+
+# Select-AwsCliUserEntry / Select-AwsCliMachineEntry
 $userV2 = [pscustomobject]@{ KeyName = '{17171D12-EBE0-4BA5-9958-165843927710}'; DisplayName = 'AWS Command Line Interface v2 (User)'; DisplayVersion = '2.44.1.0'; InstallLocation = 'C:\Users\a\AppData\Local\Programs\Amazon\AWSCLIV2\' }
+$userV2Packed = [pscustomobject]@{ KeyName = '21D171710EBE5AB49985618534297701'; DisplayName = 'AWS Command Line Interface v2 (User)'; DisplayVersion = '2.44.1.0'; InstallLocation = '' }
 $machineV2 = [pscustomobject]@{ KeyName = '{0E5A1B8D-1746-4A5D-8D52-451EE5310D8C}'; DisplayName = 'AWS Command Line Interface v2'; DisplayVersion = '2.44.1.0'; InstallLocation = 'C:\Program Files\Amazon\AWSCLIV2\' }
 $legacyV1 = [pscustomobject]@{ KeyName = '{11111111-2222-3333-4444-555555555555}'; DisplayName = 'AWS Command Line Interface'; DisplayVersion = '1.30.0'; InstallLocation = $null }
 $otherApp = [pscustomobject]@{ KeyName = 'x1'; DisplayName = 'AWS Command Line Interface Helper'; DisplayVersion = '9.9.9'; InstallLocation = $null }
-Test-Case 'user スコープの DisplayName (User) を優先して選ぶ' '2.44.1.0' { (Select-AwsCliUninstallEntry -Entries @($otherApp, $machineV2, $userV2)).DisplayVersion }
-Test-Case 'machine スコープの AWS Command Line Interface v2 を選ぶ' '2.44.1.0' { (Select-AwsCliUninstallEntry -Entries @($otherApp, $machineV2)).DisplayVersion }
-Test-Case 'v1 の AWS Command Line Interface も検知対象として選ぶ' '1.30.0' { (Select-AwsCliUninstallEntry -Entries @($otherApp, $legacyV1)).DisplayVersion }
-Test-Case '別アプリ (Helper) は拾わない' '' { Select-AwsCliUninstallEntry -Entries @($otherApp) }
-Test-Case '項目が無ければ空' '' { Select-AwsCliUninstallEntry -Entries @() }
+$otherUserApp = [pscustomobject]@{ KeyName = 'x2'; DisplayName = 'AWS Command Line Interface v2 (User) Helper'; DisplayVersion = '9.9.9'; InstallLocation = $null }
+
+Test-Case 'user 用: (User) のみを選ぶ (machine v2 / v1 が混ざっていても (User) を選ぶ)' '2.44.1.0' { (Select-AwsCliUserEntry -Entries @($otherApp, $machineV2, $legacyV1, $userV2)).DisplayVersion }
+Test-Case 'user 用: UserData 相当の詰めた GUID の KeyName でも DisplayVersion を拾える' '2.44.1.0' { (Select-AwsCliUserEntry -Entries @($otherApp, $userV2Packed)).DisplayVersion }
+Test-Case 'user 用: machine スコープの v2 / v1 は拾わない' '' { Select-AwsCliUserEntry -Entries @($otherApp, $machineV2, $legacyV1, $otherUserApp) }
+Test-Case 'user 用: 項目が無ければ空' '' { Select-AwsCliUserEntry -Entries @() }
+
+Test-Case 'machine 用: HKLM 相当の一覧に (User) があっても machine スコープとして拾わない' '' { Select-AwsCliMachineEntry -Entries @($otherApp, $userV2, $userV2Packed) }
+Test-Case 'machine 用: AWS Command Line Interface v2 を選ぶ' '2.44.1.0' { (Select-AwsCliMachineEntry -Entries @($otherApp, $userV2, $machineV2)).DisplayVersion }
+Test-Case 'machine 用: v1 の AWS Command Line Interface も検知対象として選ぶ ((User) は拾わない)' '1.30.0' { (Select-AwsCliMachineEntry -Entries @($otherApp, $userV2, $legacyV1)).DisplayVersion }
+Test-Case 'machine 用: v2 と v1 が両方あるときは v2 を優先する' '2.44.1.0' { (Select-AwsCliMachineEntry -Entries @($legacyV1, $machineV2)).DisplayVersion }
+Test-Case 'machine 用: 別アプリ (Helper) は拾わない' '' { Select-AwsCliMachineEntry -Entries @($otherApp, $otherUserApp) }
+Test-Case 'machine 用: 項目が無ければ空' '' { Select-AwsCliMachineEntry -Entries @() }
+
+# Resolve-AwsCliUserEntry
+Test-Case 'user 解決: HKCU に (User) があればそれを返す' '2.44.1.0' {
+    (Resolve-AwsCliUserEntry -HkcuEntries @($userV2) -UserDataAvailable $false).DisplayVersion
+}
+Test-Case 'user 解決: HKCU が空でも現在ユーザー SID の UserData (詰めた GUID) から (User) を拾う' '2.44.1.0' {
+    (Resolve-AwsCliUserEntry -HkcuEntries @() -UserDataAvailable $true -UserDataEntries @($otherApp, $userV2Packed)).DisplayVersion
+}
+Test-Case 'user 解決: UserData が読めて空なら、HKLM に他ユーザーの (User) があってもフォールバックしない' '' {
+    Resolve-AwsCliUserEntry -HkcuEntries @() -UserDataAvailable $true -UserDataEntries @() -FallbackHklmEntries @($userV2) -UserBinaryExists $true
+}
+Test-Case 'user 解決: UserData が読めないときは、aws.exe があれば HKLM から (User) を拾う (machine v2 は拾わない)' '2.44.1.0' {
+    (Resolve-AwsCliUserEntry -HkcuEntries @() -UserDataAvailable $false -FallbackHklmEntries @($machineV2, $userV2) -UserBinaryExists $true).DisplayVersion
+}
+Test-Case 'user 解決: UserData が読めず aws.exe も無ければ、HKLM に (User) があっても拾わない' '' {
+    Resolve-AwsCliUserEntry -HkcuEntries @() -UserDataAvailable $false -FallbackHklmEntries @($userV2) -UserBinaryExists $false
+}
 
 # Get-AwsCliPlan
 $t = [version]$V
@@ -161,6 +198,39 @@ $missing = [pscustomobject]@{
 }
 Test-Case '状態の表: 入れるのに固定した版が無ければ ⚠ の行' $true {
     @((Format-AwsCliState -State $missing -Target $V) | Where-Object { $_.Warn -and $_.Text.Contains('winget show --versions に無い') }).Count -eq 1
+}
+
+# Invoke-InstallAwsCli: 導入後の winget pin add 前の存在確認に共通化した Get-AwsCliUserEntry を使う
+Test-Case '導入後の pin 追加: Get-AwsCliUserEntry が user 登録を返せば winget pin add を打つ' '0|install|pin add' {
+    $wingetCalls = [System.Collections.Generic.List[string]]::new()
+    $states = [System.Collections.Generic.Queue[object]]::new()
+    $states.Enqueue([pscustomobject]@{
+            MachineExists = $false; MachineVersion = $null; MachineLocation = $null
+            Exists = $false; Location = $null; Installed = $null
+            Plan = 'install'; Pinned = $false; Versions = @($V); Latest = $V; RunningCount = 0
+        })
+    $states.Enqueue([pscustomobject]@{
+            MachineExists = $false; MachineVersion = $null; MachineLocation = $null
+            Exists = $true; Location = ''; Installed = $t
+            Plan = 'none'; Pinned = $true; Versions = @($V); Latest = $V; RunningCount = 0
+        })
+    function Get-Command { param($Name, $ErrorAction) [pscustomobject]@{ Name = 'winget' } }
+    function Get-AwsCliState { param($PackageId, $Target) $states.Dequeue() }
+    function Get-AwsCliUserEntry { $userV2Packed }
+    function Invoke-Winget {
+        param([string[]]$Arguments)
+        if ($Arguments[0] -eq 'pin') {
+            $wingetCalls.Add("pin $($Arguments[1])")
+            return [pscustomobject]@{ ExitCode = 0; Lines = @('There are no pins configured.') }
+        }
+        $wingetCalls.Add($Arguments[0])
+        [pscustomobject]@{ ExitCode = 0; Lines = @() }
+    }
+    function Write-Host { param($Object, $ForegroundColor) }
+    $code = Invoke-InstallAwsCli -Version $V
+    $installCalled = @($wingetCalls | Where-Object { $_ -eq 'install' }) -join ','
+    $pinAddCalled = @($wingetCalls | Where-Object { $_ -eq 'pin add' }) -join ','
+    "$code|$installCalled|$pinAddCalled"
 }
 
 if ($script:Failures -gt 0) {

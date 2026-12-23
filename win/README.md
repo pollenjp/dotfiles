@@ -7540,9 +7540,16 @@ UAC の確認は出ない。常駐しない CLI ツールなので、runner は�
 
 - machine スコープ (`HKLM`、`%ProgramFiles%\Amazon\AWSCLIV2`) の AWS CLI が既に入っているときは二重インストールを避けるため手を出さず、
   `winget uninstall --id Amazon.AWSCLI --exact --scope machine` で外してから入れ直すよう案内する。また `aws.exe` が動いているときは入れ替えずに終わらせるよう案内する
-- `Amazon.AWSCLI` の WiX MSI は版ごとに `ProductCode` が変わり、`DisplayVersion` に末尾 `.0` が付く (`2.44.1.0`)。そのため Uninstall キーは
-  `DisplayName` (`AWS Command Line Interface v2 (User)`・`AWS Command Line Interface v2`・`AWS Command Line Interface`) で拾い、
-  `DisplayVersion` の末尾 `.0` を落として 3 桁 (`2.44.1`) に揃えて比べる
+- `Amazon.AWSCLI` の WiX MSI は版ごとに `ProductCode` が変わり、`DisplayVersion` に末尾 `.0` が付く (`2.44.1.0`)。また per-user MSI でも Windows Installer の仕様で
+  Uninstall キーが `HKCU` ではなく `HKLM` に出ることがあるため、探索元と `DisplayName` で user / machine スコープを厳格に判別する:
+  - user スコープ: `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall` と
+    `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\<現在ユーザーSID>\Products\*\InstallProperties` から
+    `DisplayName` が `AWS Command Line Interface v2 (User)` のものだけを拾う (現在ユーザーの SID が取れない・`UserData` が読めないときは、
+    `%LOCALAPPDATA%\Programs\Amazon\AWSCLIV2\aws.exe` の存在を確かめたうえで `HKLM` の `Uninstall` から `(User)` を拾うフォールバックを使う)
+  - machine スコープ: `HKLM` の `Uninstall` (`WOW6432Node` を含む) と
+    `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\Products\*\InstallProperties` から
+    `DisplayName` が `AWS Command Line Interface v2` または `AWS Command Line Interface` のものだけを拾う (`(User)` は除外する)
+  - 取得した `DisplayVersion` は末尾 `.0` を落として 3 桁 (`2.44.1`) に揃えて比べる
 
 ### AWS CLI を入れる
 
