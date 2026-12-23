@@ -5,9 +5,8 @@
 //! - prompt (Claude・Codex: UserPromptSubmit / Antigravity: PreInvocation): ユーザーの発言が届き、この端末に pjp.asking があれば
 //!   外し (`❓` が消える)、そのことを文脈 (Claude・Codex: `additionalContext`、Antigravity: `injectSteps` の `systemMessage`) で
 //!   1 文だけ知らせる (要旨つき。まだ待つ問いなら、会話が pjp mark asking で付け直す)。後始末はこれで終わりで、ターンの終わりには
-//!   確かめない。PreInvocation はモデルを呼ぶたびに流れる (`invocationNum` はターンの中の何回目か。0 から。`lastUserInput` はターンの間同じ) ので、
-//!   発言が届いた時とみるのは 0 回目だけ。1 回目からは、まだ控えていない子の報告だけを見て、ほかは hc も起こさずに抜ける (会話がこのターンで
-//!   付けた pjp.asking を外さない)
+//!   確かめない。PreInvocation はモデルを呼ぶたびに流れるので、発言が届いた時の呼び出しだけを見て、ほかは hc も起こさずに抜ける
+//!   ([`arrived`]。会話がこのターンで付けた pjp.asking を外さない)
 //! - stop (Stop): 下の 3 つの知らせのどれかがあれば、1 回目 (Claude・Codex: `stop_hook_active` が false / Antigravity:
 //!   `continuationActive` が false) に文脈を返してターンを続けさせる (Claude: `hookSpecificOutput.additionalContext`、Codex:
 //!   `decision: block` + `reason`、Antigravity: `decision: continue` + `reason`)。2 回目は続けさせない (回り続けない)。Antigravity で
@@ -30,7 +29,9 @@
 //! どんな失敗でも終了コード 0 で終え、失敗は stderr に 1 行出す。stdout は 1 行の ASCII だけの JSON (Claude で何もしないときは空、
 //! Codex は常に valid JSON `{}`、Antigravity は PreInvocation は `{}`、Stop は `{"decision":"allow"}`)。
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
+use std::path::Path;
 use std::time::Duration;
 
 use pjp_core::exit;
@@ -198,6 +199,39 @@ fn detect_format(input: &Value) -> Format {
     }
 }
 
+/// 前の呼び出しの `lastUserInput` の hash を控えるファイル (`<artifactDirectoryPath>/scratch/` の下。agy が会話ごとに作る dir)
+const LAST_INPUT: &str = "dotfiles-last-user-input";
+
+/// 発言が届いた時の呼び出しか。Claude Code・Codex の hook は、発言が届いた時にだけ流れる。Antigravity の PreInvocation はモデルを呼ぶたびに
+/// 流れるので、ターンの頭 (`invocationNum` が 0) か、前の呼び出しから `lastUserInput` が替わった時だけを、届いた時とみる (ターンの途中に送った発言は、
+/// 送り方によって、番号が続いたまま次の呼び出しに合流する。agy 1.6.3 で確かめた)。控えを読み書きできなければ、ターンの頭だけ。
+/// subagent の会話 (`rootConversationId` が違う) の発言は、ユーザーのものでない
+fn arrived(input: &Value, text: &str) -> bool {
+    let id = |key: &str| input[key].as_str().unwrap_or("");
+    let (root, conv) = (id("rootConversationId"), id("conversationId"));
+    if !root.is_empty() && !conv.is_empty() && root != conv {
+        return false;
+    }
+    let first = input["invocationNum"].as_u64().unwrap_or(0) == 0;
+    let Some(dir) = input["artifactDirectoryPath"]
+        .as_str()
+        .map(Path::new)
+        .filter(|d| d.is_dir())
+    else {
+        return first;
+    };
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    let now = format!("{:016x}", hasher.finish());
+    let scratch = dir.join("scratch");
+    let before = std::fs::read_to_string(scratch.join(LAST_INPUT)).ok();
+    if before.as_ref() != Some(&now) {
+        let _ = std::fs::create_dir_all(&scratch)
+            .and_then(|()| std::fs::write(scratch.join(LAST_INPUT), &now));
+    }
+    first || before.is_some_and(|b| b != now)
+}
+
 /// 発言が届いたとき: pjp.asking を外し、文脈を返す。
 fn prompt(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnMut(&str)) {
     let fmt = detect_format(input);
@@ -220,13 +254,16 @@ fn prompt(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnM
         noop(out);
         return;
     };
-    let turn_start = input["invocationNum"].as_u64().unwrap_or(0) == 0;
-    let user = turn_start && from_user(text);
+    if !arrived(input, text) {
+        noop(out);
+        return;
+    }
+    let user = from_user(text);
     // 子の報告の PR (控えて、panel の木に無ければ知らせる。mark/panel.rs)
     let report =
         !user && panel::hc_report(text).is_some_and(|(_, body)| !panel::pr_urls(body).is_empty());
     // panel を使えるハブ (開いていなければ、最初の発言で開くコマンドを知らせる。mark/panel_open.rs)
-    let open = turn_start && panel_open::usable(r);
+    let open = panel_open::usable(r);
     if !(user || report || open) {
         noop(out);
         return;
@@ -242,7 +279,7 @@ fn prompt(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnM
             Err(e) => note(&format!("{e}。答えを待つ印は今のまま")),
         }
     }
-    if report && let Some(ctx) = panel::on_report(r, &id, &term, text, !turn_start, note) {
+    if report && let Some(ctx) = panel::on_report(r, &id, &term, text, note) {
         parts.push(ctx);
     }
     if open

@@ -405,13 +405,12 @@ fn same_terminal(from: &str, terminal: &str) -> bool {
 }
 
 /// 子の報告が届いたとき (`prompt` の hook。ユーザーの発言でない文)。PR の URL を控えに残し、panel の木に無い PR があれば
-/// 差し込む文を返す (止めない)。`again` (ターンの途中の呼び出し。前の呼び出しと同じ文が来る) なら、もう控えた報告は知らせ直さない。
+/// 差し込む文を返す (止めない)。
 pub fn on_report(
     r: &dyn Runner,
     id: &str,
     term: &Value,
     text: &str,
-    again: bool,
     note: &mut dyn FnMut(&str),
 ) -> Option<String> {
     let (from, body) = hc_report(text)?;
@@ -440,11 +439,7 @@ pub fn on_report(
     for pr in &prs {
         log.add_pr(pr, &from, letter.as_deref());
     }
-    let known = !log.changed;
     log.save(note);
-    if again && known {
-        return None;
-    }
 
     let (path, tree) = panel_tree(term, note)?;
     let missing: Vec<&Pr> = prs.iter().filter(|pr| !tree.has_pr(pr)).collect();
