@@ -107,7 +107,7 @@ pub const REGISTRATIONS: &[(&str, &str, &str, &str)] = &[
         "",
         "ntn-auth-nudge",
     ),
-    // repo の ref-review の skill の pr_gate.py の写し (Linux は repo の .claude/settings.json が python3 で起こす。hooks::WINDOWS_ONLY)
+    // repo の ref-review の skill の pr_gate (Go) の写し (Linux は repo の .claude/settings.json が起こす。hooks::WINDOWS_ONLY)
     ("PreToolUse", "Bash|PowerShell", "", "ref-review-gate"),
     // op・op.exe の直打ちを止める Windows の guard (Linux の op-reason-guard.sh の「打つ前」に当たる。hooks::WINDOWS_ONLY)
     ("PreToolUse", "Bash|PowerShell", "", "op-guard"),

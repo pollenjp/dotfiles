@@ -1,14 +1,14 @@
 //! hook ref-review-gate (`claude-hook ref-review-gate`) と印の CLI (`ref-review mark|status`) を一時的な git の repo で流し、写した元
-//! (この repo の `.claude/skills/pjp-dotfiles-ref-review/scripts/pr_gate.py`。agent-skills の pjp-ref-review-builder の雛形の写し) と
+//! (この repo の `.claude/skills/pjp-dotfiles-ref-review/scripts/cmd/pr_gate/main.go`。agent-skills の pjp-ref-review-builder の雛形の写し) と
 //! 食い違わないかを見る (dotfiles-private の docs/adr/165_win_ref_review_gate_*)。
 //!
 //! ## 確かめること
 //!
-//! - 見本 (`tests/fixtures/ref-review-gate/cases.json`。元の試験 test_pr_gate.py の例と足した例) の止める・通すが、Bash と PowerShell の
-//!   tool で見本どおり
+//! - 見本 (`tests/fixtures/ref-review-gate/cases.json`。元の試験の例と足した例) の止める・通すが、Bash と PowerShell の tool で見本どおり
 //! - 元の試験の場面: ほかの repo・git の repo の外は通す。cd の先の repo で見る (`$(…)` はそこで効いている cwd、サブシェルの中の cd は外に
 //!   漏らさない)。`--head`・`gh pr ready <branch>` はその branch の commit。印を付けると通り、commit を足すとまた止める。印は worktree
 //!   どうしで共有する。SKILL.md が無い skill は見ない
+//! - 前の版 (scripts/pr_gate.py) の skill も見て、止める文に python3 の打ち方を書く。Go の版と両方あれば Go の版と読み、1 つと数える
 //! - 印の CLI: mark は commit していない変更があれば付けず (1)、追っていない新しいファイルは知らせて付け、90 日より古い印を消す。status は
 //!   あれば 0・無ければ 1。repo の外・skill が 2 つあって選ばない は 2
 //! - exe だけの所: CLAUDE_PROJECT_DIR の project の skill を使い (無ければ入力の cwd から上へ探す)、skill の無い project では止めない。
@@ -16,13 +16,12 @@
 //!   argv の並びのコマンドも読む。skill が 2 つなら、どちらの印も要る。Windows では入力の cwd・CLAUDE_PROJECT_DIR・cd の先が Git Bash の
 //!   形 (`/c/…`) でも読む
 //! - agy の `Cwd`・Codex の `workdir` が指す repo を見る (hook の入力の cwd が別の repo でも。無い dir なら入力の cwd の repo)
-//! - 元との突き合わせ (hook): python3 があれば (Linux の CI は DOTFILES_WIN_PY_PARITY=1 で必須。Windows は飛ばす)、上の hook の入力を全部、元の
-//!   `pr_gate.py hook --agent claude` にも流し、止める・通すと止める文の 1 文目が同じ。exe の mark が付けた印を元が読み、元の mark が付けた
-//!   印を exe が読む
+//! - 元との突き合わせ (hook): go があれば (Linux の CI は DOTFILES_WIN_GO_PARITY=1 で必須。Windows は cd の先の組み方が違うので飛ばす)、上の
+//!   hook の入力を全部、元の `pr_gate hook --agent claude` にも流し、止める・通すと止める文の 1 文目が同じ。exe の mark が付けた印を元が読み、
+//!   元の mark が付けた印を exe が読む
 //! - 元との突き合わせ (見分け): 見本と、断片を組み合わせて字を差し替えたコマンド (種を決めた乱数) を、Rust の scan_commands と元の
-//!   scan_commands に流し、止める候補 (cwd・rev)・通す印・読めない (例外) が同じ。python3 が無ければ飛ばす (環境変数 DOTFILES_WIN_PYTHON に
-//!   python3 を起こすコマンド (`wsl -d <distro> -- python3` など) を書けば、それで流す)
-//! - 元の sha256 が、写した版 (`PORTED_SHA256`) と同じ。定数 (WRAPPER_OPTIONS・SHELLS・印の置き場など) と、登録の matcher が元と同じ
+//!   scanCommands に流し、止める候補 (cwd・rev)・通す印が同じ
+//! - 元の sha256 が、写した版 (`PORTED_SHA256`) と同じ。定数 (WrapperOptions・shells・印の置き場など) と、登録の matcher が元と同じ
 //! - この repo の skill の SKILL.md が書く Windows の印の付け方 (Git Bash と PowerShell) が、配る exe の名前と CLI に合う
 
 mod common;
@@ -34,6 +33,7 @@ use serde_json::{Value, json};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::OnceLock;
 
 const SKILL: &str = "demo-ref-review";
 
@@ -46,13 +46,14 @@ fn repo_file(rel: &str) -> PathBuf {
     p
 }
 
+/// 写した元の置き場 (Go の module)
+const SCRIPTS: &str = ".claude/skills/pjp-dotfiles-ref-review/scripts";
+
 /// 写した元 (改行を LF にそろえる。Windows の checkout は CRLF になりうる)
 fn source() -> String {
-    std::fs::read_to_string(repo_file(
-        ".claude/skills/pjp-dotfiles-ref-review/scripts/pr_gate.py",
-    ))
-    .expect("pr_gate.py を読めない")
-    .replace("\r\n", "\n")
+    std::fs::read_to_string(repo_file(&format!("{SCRIPTS}/cmd/pr_gate/main.go")))
+        .expect("pr_gate の main.go を読めない")
+        .replace("\r\n", "\n")
 }
 
 /// 見本の fixture
@@ -72,24 +73,50 @@ fn strings(v: &Value) -> Vec<String> {
         .collect()
 }
 
-/// hook の元 (python3) を、この試験のマシンの git の repo で流せるか。Linux の CI は DOTFILES_WIN_PY_PARITY=1 で、無ければ落ちる
-fn native_python() -> bool {
-    let must = std::env::var("DOTFILES_WIN_PY_PARITY").is_ok_and(|v| v == "1");
-    let found = cfg!(unix) && which("python3").is_some();
+/// 元 (Go) を、この試験のマシンの git の repo で流せるか。Linux の CI は DOTFILES_WIN_GO_PARITY=1 で、無ければ落ちる
+fn native_go() -> bool {
+    let must = std::env::var("DOTFILES_WIN_GO_PARITY").is_ok_and(|v| v == "1");
+    let found = cfg!(unix) && which("go").is_some();
     if must && !found {
-        panic!("DOTFILES_WIN_PY_PARITY=1 なのに python3 が無い");
+        panic!("DOTFILES_WIN_GO_PARITY=1 なのに go が無い");
     }
     found
 }
 
-/// 見分けの突き合わせに使う python3 を起こすコマンド (DOTFILES_WIN_PYTHON があればそれ。無ければ hook と同じ)
-fn scan_python() -> Option<Vec<String>> {
-    if let Ok(v) = std::env::var("DOTFILES_WIN_PYTHON")
-        && !v.trim().is_empty()
-    {
-        return Some(v.split_whitespace().map(str::to_string).collect());
-    }
-    native_python().then(|| vec!["python3".to_string()])
+/// `dir` の module で package `pkg` を build した exe (`dir` の下に置く)
+fn go_build(dir: &Path, pkg: &str, name: &str) -> PathBuf {
+    let exe = dir.join(name);
+    let out = Command::new("go")
+        .args(["build", "-o"])
+        .arg(&exe)
+        .arg(pkg)
+        .current_dir(dir)
+        .env("CGO_ENABLED", "0")
+        .stdin(Stdio::null())
+        .output()
+        .expect("go を起こせない");
+    assert!(out.status.success(), "go build が落ちた: {}", text(&out));
+    exe
+}
+
+/// 元の pr_gate の exe。`go -C <scripts> tool pr_gate` と同じものを 1 回だけ作る (1 回ごとに go を起こすと遅い)。流すときの今の dir を
+/// `<scripts>` にすれば、`go -C` と同じく、そこの skill を自分の skill と読む
+fn original() -> &'static Path {
+    static EXE: OnceLock<(TempDir, PathBuf)> = OnceLock::new();
+    &EXE.get_or_init(|| {
+        let t = TempDir::new("rrg-original");
+        let dir = real(t.path());
+        std::fs::create_dir_all(dir.join("cmd/pr_gate")).unwrap();
+        std::fs::write(dir.join("go.mod"), go_mod()).unwrap();
+        std::fs::write(dir.join("cmd/pr_gate/main.go"), source()).unwrap();
+        let exe = go_build(&dir, "./cmd/pr_gate", "pr_gate");
+        (t, exe)
+    })
+    .1
+}
+
+fn go_mod() -> String {
+    std::fs::read_to_string(repo_file(&format!("{SCRIPTS}/go.mod"))).expect("go.mod を読めない")
 }
 
 /// 実体のパス (Windows の `\\?\` は外す)
@@ -136,14 +163,13 @@ fn first_sentence(reason: &str) -> &str {
         .map_or(reason, |i| &reason[..i + '。'.len_utf8()])
 }
 
-/// 一時的な repo (元の試験の helpers.py の RepoCase と同じ形): `.claude/skills/demo-ref-review/` に元の pr_gate.py と SKILL.md を置き、
-/// 1 つ commit する。git の設定は流す人の設定に左右されないように、一時的なものに替える
+/// 一時的な repo (元の試験の repoCase と同じ形): `.claude/skills/demo-ref-review/` に元の scripts/ と SKILL.md を置き、1 つ commit する。
+/// git の設定は流す人の設定に左右されないように、一時的なものに替える
 struct World {
     _t: TempDir,
     root: PathBuf,
     home: PathBuf,
     repo: PathBuf,
-    gate: PathBuf,
 }
 
 impl World {
@@ -164,7 +190,6 @@ impl World {
             root,
             home,
             repo: repo.clone(),
-            gate: repo.join(format!(".claude/skills/{SKILL}/scripts/pr_gate.py")),
         };
         w.git(&repo, &["init", "-q"]);
         w.add_skill(&repo, SKILL);
@@ -172,11 +197,18 @@ impl World {
         w
     }
 
-    /// skill を足す (scripts/pr_gate.py は元の写し)
+    /// demo の skill の scripts/
+    fn scripts(&self) -> PathBuf {
+        self.repo.join(format!(".claude/skills/{SKILL}/scripts"))
+    }
+
+    /// skill を足す (scripts/ は元の写し)
     fn add_skill(&self, repo: &Path, name: &str) {
         let dir = repo.join(".claude").join("skills").join(name);
-        std::fs::create_dir_all(dir.join("scripts")).unwrap();
-        std::fs::write(dir.join("scripts").join("pr_gate.py"), source()).unwrap();
+        let gate = dir.join("scripts/cmd/pr_gate");
+        std::fs::create_dir_all(&gate).unwrap();
+        std::fs::write(dir.join("scripts/go.mod"), go_mod()).unwrap();
+        std::fs::write(gate.join("main.go"), source()).unwrap();
         std::fs::write(
             dir.join("SKILL.md"),
             format!("---\nname: {name}\ndescription: test\n---\n"),
@@ -196,8 +228,7 @@ impl World {
             .env("USERPROFILE", &self.home)
             .env("XDG_CONFIG_HOME", self.home.join(".config"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", self.home.join(".gitconfig"))
-            .env("PYTHONDONTWRITEBYTECODE", "1");
+            .env("GIT_CONFIG_GLOBAL", self.home.join(".gitconfig"));
     }
 
     fn git(&self, cwd: &Path, args: &[&str]) -> String {
@@ -238,7 +269,7 @@ impl World {
         other
     }
 
-    /// exe か元を、stdin に `input` を渡して流す (cwd は repo の外にして、入力の cwd を読むことを確かめる)
+    /// exe か元を、stdin に `input` を渡して流す (`program` に cwd が無ければ repo の外にして、入力の cwd を読むことを確かめる)
     fn run(&self, program: &mut Command, input: &[u8], envs: &[(&str, Option<&str>)]) -> Output {
         self.env(program);
         for (k, v) in envs {
@@ -247,8 +278,10 @@ impl World {
                 None => program.env_remove(k),
             };
         }
+        if program.get_current_dir().is_none() {
+            program.current_dir(&self.root);
+        }
         let mut child = program
-            .current_dir(&self.root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -266,9 +299,15 @@ impl World {
         parse_exe(&out)
     }
 
-    fn py_hook(&self, input: &[u8], envs: &[(&str, Option<&str>)]) -> Decision {
-        let mut c = Command::new("python3");
-        c.arg(&self.gate).args(["hook", "--agent", "claude"]);
+    /// 元の `<args>` (今の dir は `go -C` と同じく scripts/。呼んだ所の今の dir は PWD で伝わる)
+    fn original(&self, cwd: &Path, args: &[&str]) -> Command {
+        let mut c = Command::new(original());
+        c.args(args).current_dir(self.scripts()).env("PWD", cwd);
+        c
+    }
+
+    fn go_hook(&self, input: &[u8], envs: &[(&str, Option<&str>)]) -> Decision {
+        let mut c = self.original(&self.root, &["hook", "--agent", "claude"]);
         let out = self.run(&mut c, input, envs);
         match out.status.code() {
             Some(0) => {
@@ -290,7 +329,7 @@ impl World {
         }
     }
 
-    /// hook を exe で流し、python3 があれば元にも流して、止める・通すと止める文の 1 文目が同じかを見る
+    /// hook を exe で流し、go があれば元にも流して、止める・通すと止める文の 1 文目が同じかを見る
     fn hook_with(&self, payload: &Value, envs: &[(&str, Option<&str>)]) -> Decision {
         let input = payload.to_string();
         let project = self.repo.to_string_lossy().into_owned();
@@ -298,8 +337,8 @@ impl World {
             vec![("CLAUDE_PROJECT_DIR", Some(project.as_str()))];
         all.extend_from_slice(envs);
         let got = self.exe_hook(input.as_bytes(), &all);
-        if native_python() {
-            let want = self.py_hook(input.as_bytes(), &all);
+        if native_go() {
+            let want = self.go_hook(input.as_bytes(), &all);
             assert_eq!(
                 got.kind(),
                 want.kind(),
@@ -634,6 +673,38 @@ fn missing_skill_md_is_not_gated() {
     assert_eq!(w.bash("ls").kind(), "allow");
 }
 
+/// 前の版 (scripts/pr_gate.py) の skill の repo でも門が効き、印を付けると通る
+#[test]
+fn python_layout_is_still_gated() {
+    let w = World::new("rrg-python");
+    let payload = json!({"tool_name": "Bash", "tool_input": {"command": "gh pr create"}, "cwd": w.repo.to_string_lossy()});
+    let hook = || w.exe_hook(payload.to_string().as_bytes(), &[]);
+    // Go の版と両方あれば Go の版と読み、skill は 1 つと数える (--skill 無しで mark が通る)
+    w.write(
+        &format!(".claude/skills/{SKILL}/scripts/pr_gate.py"),
+        "print('old')\n",
+    );
+    w.commit_all(&w.repo, "both");
+    let d = hook();
+    assert!(d.reason().contains("tool pr_gate mark"), "{d:?}");
+    w.mark(&w.repo);
+    assert_eq!(hook(), Decision::Allow);
+
+    std::fs::remove_dir_all(w.scripts().join("cmd")).unwrap();
+    std::fs::remove_file(w.scripts().join("go.mod")).unwrap();
+    w.commit_all(&w.repo, "python only");
+    let d = hook();
+    assert_eq!(d.kind(), "deny", "{d:?}");
+    assert!(
+        d.reason().contains(&format!(
+            "python3 .claude/skills/{SKILL}/scripts/pr_gate.py mark"
+        )),
+        "{d:?}"
+    );
+    w.mark(&w.repo);
+    assert_eq!(hook(), Decision::Allow);
+}
+
 #[test]
 fn broken_input_is_silent() {
     let w = World::new("rrg-broken");
@@ -736,7 +807,7 @@ fn deny_text_shows_the_mark_command_for_the_tool() {
     );
     assert!(
         bash.reason().contains(&format!(
-            "python3 .claude/skills/{SKILL}/scripts/pr_gate.py mark"
+            "go -C .claude/skills/{SKILL}/scripts tool pr_gate mark"
         )),
         "{bash:?}"
     );
@@ -812,21 +883,36 @@ fn two_skills_need_both_marks() {
 /// 元の mark が付けた印を exe が読む (exe の mark が付けた印を元が読むことは、hook_with の突き合わせが見る)
 #[test]
 fn marks_written_by_the_original_are_read() {
-    if !native_python() {
+    if !native_go() {
         return;
     }
-    let w = World::new("rrg-pymark");
-    let mut c = Command::new("python3");
-    w.env(&mut c);
-    let out = c
-        .arg(&w.gate)
-        .args(["mark", "--note", "by python"])
-        .current_dir(&w.repo)
-        .output()
-        .unwrap();
+    let w = World::new("rrg-gomark");
+    let run = |args: &[&str]| w.run(&mut w.original(&w.repo, args), b"", &[]);
+    assert_eq!(run(&["status"]).status.code(), Some(1));
+    let out = run(&["mark", "--note", "見た \"x\""]);
     assert!(out.status.success(), "{}", text(&out));
     assert_eq!(w.bash("gh pr create"), Decision::Allow);
     assert_eq!(w.exe_cli(&w.repo, &["status"]).status.code(), Some(0));
+    // 印のファイルは、確かめた時刻のほかは同じ字
+    let mark = w
+        .repo
+        .join(".git/ref-review")
+        .join(SKILL)
+        .join(format!("{}.json", w.head(&w.repo)));
+    let read = || -> Vec<String> {
+        std::fs::read_to_string(&mark)
+            .unwrap()
+            .lines()
+            .filter(|l| !l.contains("\"reviewed_at\": "))
+            .map(str::to_string)
+            .collect()
+    };
+    let theirs = read();
+    assert_eq!(theirs.len(), 5, "{theirs:?}");
+    let out = w.exe_cli(&w.repo, &["mark", "--note", "見た \"x\""]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(read(), theirs);
+    assert_eq!(run(&["status"]).status.code(), Some(0));
 }
 
 /// Windows: 入力の cwd・CLAUDE_PROJECT_DIR・cd の先が Git Bash の形 (`/c/…`) でも読む
@@ -897,19 +983,52 @@ fn ported_from_this_version() {
     assert_eq!(
         got,
         ref_review::PORTED_SHA256,
-        "pr_gate.py (.claude/skills/pjp-dotfiles-ref-review/scripts/pr_gate.py) が、Rust に写した版から変わった。差分を見て、見分け・印・止める文・\
+        "pr_gate ({SCRIPTS}/cmd/pr_gate/main.go) が、Rust に写した版から変わった。差分を見て、見分け・印・止める文・\
          落ちたときの扱いに関わる変更なら win/runner/src/hooks/ref_review/ を同じに直し (試験の見本も足す)、PORTED_SHA256 を {got} にする"
     );
 }
 
-/// `NAME = (…)` の中の文字列 (元の表は "…" だけで書く)
-fn py_tuple(src: &str, name: &str) -> Vec<String> {
-    let start = src
-        .find(&format!("\n{name} = ("))
-        .unwrap_or_else(|| panic!("{name} が無い"));
-    let rest = &src[start..];
-    let end = rest.find(")\n").unwrap();
-    quoted(&rest[..end])
+/// `<name> = <値>` の行からの字 (値から始まる。gofmt が `=` をそろえるので、間の空白は数えない)
+fn go_from<'a>(src: &'a str, name: &str) -> &'a str {
+    let mut rest = src;
+    loop {
+        let value = rest
+            .trim_start()
+            .strip_prefix(name)
+            .and_then(|r| r.trim_start().strip_prefix("= "));
+        if let Some(value) = value {
+            return value;
+        }
+        rest = rest
+            .split_once('\n')
+            .unwrap_or_else(|| panic!("{name} が無い"))
+            .1;
+    }
+}
+
+fn go_value<'a>(src: &'a str, name: &str) -> &'a str {
+    go_from(src, name).lines().next().unwrap()
+}
+
+/// `<name> = []string{…}` の中の文字列
+fn go_list(src: &str, name: &str) -> Vec<String> {
+    let v = go_value(src, name);
+    assert!(
+        v.starts_with("[]string{") && v.ends_with('}'),
+        "{name}: {v}"
+    );
+    quoted(v)
+}
+
+/// `<name> = map[string]…{` から閉じる `}` までの行 (1 行に 1 つ) の中の文字列
+fn go_map(src: &str, name: &str) -> Vec<Vec<String>> {
+    let mut lines = go_from(src, name).lines();
+    let head = lines.next().unwrap();
+    assert!(
+        head.starts_with("map[string]") && head.ends_with('{'),
+        "{name}: {head}"
+    );
+    lines.take_while(|l| l.trim() != "}").map(quoted).collect()
 }
 
 fn quoted(s: &str) -> Vec<String> {
@@ -920,57 +1039,42 @@ fn quoted(s: &str) -> Vec<String> {
         .collect()
 }
 
-fn py_value(src: &str, name: &str) -> String {
-    let line = src
-        .lines()
-        .find(|l| l.starts_with(&format!("{name} = ")))
-        .unwrap_or_else(|| panic!("{name} が無い"));
-    line[name.len() + 3..].trim().trim_matches('"').to_string()
-}
-
 #[test]
 fn constants_follow_the_original() {
     let src = source();
     let v = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    assert_eq!(py_tuple(&src, "GATED"), v(&scan::GATED));
-    assert_eq!(py_tuple(&src, "NOT_GATED_FLAGS"), v(&scan::NOT_GATED_FLAGS));
-    assert_eq!(py_tuple(&src, "SHELLS"), v(&scan::SHELLS));
-    assert_eq!(py_tuple(&src, "POWERSHELLS"), v(&scan::POWERSHELLS));
-    assert_eq!(py_tuple(&src, "KEYWORDS"), v(&scan::KEYWORDS));
-    assert_eq!(py_tuple(&src, "GIT_REPO_ENV"), v(&ref_review::GIT_REPO_ENV));
-    assert_eq!(py_value(&src, "SKIP_VAR"), scan::SKIP_VAR);
+    assert_eq!(go_list(&src, "gatedSubcommands"), v(&scan::GATED));
+    assert_eq!(go_list(&src, "NotGatedFlags"), v(&scan::NOT_GATED_FLAGS));
+    assert_eq!(go_list(&src, "shells"), v(&scan::SHELLS));
+    assert_eq!(go_list(&src, "powershells"), v(&scan::POWERSHELLS));
+    assert_eq!(go_list(&src, "keywords"), v(&scan::KEYWORDS));
     assert_eq!(
-        py_value(&src, "IGNORE_MARKS_VAR"),
-        ref_review::IGNORE_MARKS_VAR
+        go_map(&src, "gitRepoEnv").concat(),
+        v(&ref_review::GIT_REPO_ENV)
     );
-    assert_eq!(py_value(&src, "MARK_DIR"), ref_review::MARK_DIR);
+    let quote = |s: &str| format!("\"{s}\"");
+    assert_eq!(go_value(&src, "skipVar"), quote(scan::SKIP_VAR));
     assert_eq!(
-        py_value(&src, "KEEP_DAYS"),
+        go_value(&src, "ignoreMarksVar"),
+        quote(ref_review::IGNORE_MARKS_VAR)
+    );
+    assert_eq!(go_value(&src, "MarkDir"), quote(ref_review::MARK_DIR));
+    assert_eq!(
+        go_value(&src, "keepDays"),
         ref_review::KEEP_DAYS.to_string()
     );
-    assert_eq!(py_value(&src, "MAX_DEPTH"), scan::MAX_DEPTH.to_string());
-    // WRAPPER_OPTIONS: `"名前": ("…", …),` の行の並び
-    let start = src.find("\nWRAPPER_OPTIONS = {").unwrap();
-    let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
-    let table: Vec<(String, Vec<String>)> = body
-        .lines()
-        .skip(2)
-        .map(|l| {
-            let q = quoted(l);
-            (q[0].clone(), q[1..].to_vec())
-        })
-        .collect();
-    let ours: Vec<(String, Vec<String>)> = scan::WRAPPER_OPTIONS
+    assert_eq!(go_value(&src, "maxDepth"), scan::MAX_DEPTH.to_string());
+    let ours: Vec<Vec<String>> = scan::WRAPPER_OPTIONS
         .iter()
-        .map(|(n, o)| (n.to_string(), v(o)))
+        .map(|(n, o)| [vec![n.to_string()], v(o)].concat())
         .collect();
-    assert_eq!(table, ours);
-    // 登録の matcher は、元が Claude Code に登録する matcher (SHELL_TOOLS["claude"] を | でつないだもの) と同じ
-    let line = src
-        .lines()
-        .find(|l| l.trim_start().starts_with("\"claude\": ("))
-        .unwrap();
-    let tools = quoted(line)[1..].join("|");
+    assert_eq!(go_map(&src, "WrapperOptions"), ours);
+    // 登録の matcher は、元が Claude Code に登録する matcher (shellTools["claude"] を | でつないだもの) と同じ
+    let tools = go_map(&src, "shellTools")
+        .into_iter()
+        .find(|l| l[0] == "claude")
+        .unwrap()[1..]
+        .join("|");
     let ours: Vec<&str> = REGISTRATIONS
         .iter()
         .filter(|r| r.3 == ref_review::NAME)
@@ -979,7 +1083,7 @@ fn constants_follow_the_original() {
     assert_eq!(ours, vec![tools.as_str()]);
 }
 
-// ---- 見分けの突き合わせ (Rust の scan_commands と元の scan_commands)
+// ---- 見分けの突き合わせ (Rust の scan_commands と元の scanCommands)
 
 /// 種を決めた乱数 (xorshift64*)
 struct Rng(u64);
@@ -1215,8 +1319,9 @@ fn mutate(r: &mut Rng, s: &str) -> String {
     chars.into_iter().collect()
 }
 
-/// 字の数え方の違いが答えを変える所を狙った例 (乱数の差し替えではまず当たらない)。Python の isspace の U+001C〜U+001F (heredoc の終わりの
-/// 印の後ろ・コメントの前・わけの空白)、lower() の KELVIN SIGN、isdigit の ASCII の外の数字、オプションと名前の大文字小文字
+/// 字の数え方の違いが答えを変える所を狙った例 (乱数の差し替えではまず当たらない)。空白と数えない U+001C〜U+001F (heredoc の終わりの
+/// 印の後ろ・コメントの前・わけの空白)、小文字にすると k になる KELVIN SIGN、ASCII の外の数字、オプションと名前の大文字小文字、cd の先の
+/// `~\`・`//`、heredoc の本文の印に見える私用領域の字
 const EDGE: &[&str] = &[
     "cat <<'EOF'\u{1c}\nEOF\ngh pr create",
     "cat <<EOF\u{1f}\nEOF\n$(gh pr create)",
@@ -1240,6 +1345,13 @@ const EDGE: &[&str] = &[
     "nix-shell --RUN 'gh pr create'",
     "gh pr create -H\u{e9}topic",
     "gh pr create --head=\u{e9}:x",
+    "cd ~\\\\x && gh pr create",
+    "cd ~x && gh pr create",
+    "cd //srv//x/./.. && gh pr create",
+    "cd ../../../.. && gh pr create",
+    "echo \u{e000}0\u{e001} $(true) && gh pr create",
+    "cat <<EOF \u{e000}-0\u{e001} \u{e000}+0\u{e001} \u{e000}7\u{e001}\n$(gh pr create)\nEOF",
+    "gh pr new; echo \u{e000}0 ; gh pr create",
 ];
 
 fn corpus() -> Vec<String> {
@@ -1271,70 +1383,96 @@ fn rust_scan(command: &str, cwd: &str, home: &str) -> Value {
         home: Some(home.to_string()),
         windows: false,
     };
-    match scan::scan_commands(&[scan::Input::Text(command.to_string())], Some(cwd), &paths) {
-        Ok(s) => json!({
-            "gated": s.gated.iter().map(|g| json!([g.cwd, g.rev])).collect::<Vec<_>>(),
-            "skip": s.skip,
-        }),
-        Err(e) => json!({"error": e.0}),
-    }
+    let s = scan::scan_commands(&[scan::Input::Text(command.to_string())], Some(cwd), &paths);
+    json!({
+        "gated": s.gated.iter().map(|g| json!([g.cwd, g.rev])).collect::<Vec<_>>(),
+        "skip": s.skip,
+    })
 }
 
-const DRIVER: &str = r#"
-import json, os, sys
-os.environ["HOME"] = DATA["home"]
-ns = {"__name__": "pr_gate_under_test"}
-exec(compile(DATA["source"], "pr_gate.py", "exec"), ns)
-out = []
-for c in DATA["commands"]:
-    try:
-        s = ns["scan_commands"]([c], DATA["cwd"])
-        out.append({"gated": [[g.cwd, g.rev] for g in s.gated], "skip": s.skip})
-    except Exception as e:
-        out.append({"error": type(e).__name__ + ": " + str(e)})
-sys.stdout.write(json.dumps(out))
+/// 元の scanCommands を、stdin の JSON (`{"commands": […], "cwd": …}`) の並びに流す main (元の main は名前を替えて外す)
+const DRIVER: &str = r#"package main
+
+import (
+	"encoding/json"
+	"os"
+)
+
+func main() {
+	var in struct {
+		Commands []string `json:"commands"`
+		Cwd      string   `json:"cwd"`
+	}
+	if err := json.NewDecoder(os.Stdin).Decode(&in); err != nil {
+		panic(err)
+	}
+	out := []map[string]any{}
+	for _, c := range in.Commands {
+		s := scanCommands([]commandInput{{text: c}}, in.Cwd, true)
+		gated := [][]any{}
+		for _, g := range s.gated {
+			pair := []any{nil, nil}
+			if g.hasCwd {
+				pair[0] = g.cwd
+			}
+			if g.hasRev {
+				pair[1] = g.rev
+			}
+			gated = append(gated, pair)
+		}
+		out = append(out, map[string]any{"gated": gated, "skip": s.skip})
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(out); err != nil {
+		panic(err)
+	}
+}
 "#;
 
 #[test]
 fn scan_matches_the_original() {
-    let Some(python) = scan_python() else {
+    if !native_go() {
         return;
-    };
+    }
+    let t = TempDir::new("rrg-scan");
+    let dir = real(t.path());
+    let src = source();
+    assert_eq!(src.matches("\nfunc main() {\n").count(), 1);
+    std::fs::write(dir.join("go.mod"), "module scan\n\ngo 1.27.0\n").unwrap();
+    std::fs::write(
+        dir.join("gate.go"),
+        src.replace("\nfunc main() {\n", "\nfunc gateMain() {\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("driver.go"), DRIVER).unwrap();
+    let driver = go_build(&dir, ".", "scan");
+
     let commands = corpus();
     let (cwd, home) = ("/w/repo", "/home/u");
-    let data = json!({"source": source(), "commands": commands, "cwd": cwd, "home": home});
-    // データは python の文字列の literal (JSON の文字列の書き方は python でも読める) として、プログラムに埋め込む
-    let program = format!(
-        "import json\nDATA = json.loads({})\n{DRIVER}",
-        Value::String(data.to_string())
-    );
-    let mut child = Command::new(&python[0])
-        .args(&python[1..])
-        .arg("-")
+    let mut child = Command::new(driver)
+        .env("HOME", home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("python3 を起こせない");
+        .unwrap();
     child
         .stdin
         .take()
         .unwrap()
-        .write_all(program.as_bytes())
+        .write_all(
+            json!({"commands": commands, "cwd": cwd})
+                .to_string()
+                .as_bytes(),
+        )
         .unwrap();
     let out = child.wait_with_output().unwrap();
-    assert!(out.status.success(), "python3 が落ちた: {}", text(&out));
+    assert!(out.status.success(), "元が落ちた: {}", text(&out));
     let theirs: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(theirs.len(), commands.len());
     let mut diffs = Vec::new();
     for (command, want) in commands.iter().zip(&theirs) {
         let got = rust_scan(command, cwd, home);
-        let same = match (got.get("error"), want.get("error")) {
-            (Some(_), Some(_)) => true,
-            (None, None) => &got == want,
-            _ => false,
-        };
-        if !same {
+        if &got != want {
             diffs.push(format!("{command:?}\n  Rust: {got}\n  元:   {want}"));
         }
     }
@@ -1343,9 +1481,8 @@ fn scan_matches_the_original() {
         .filter(|v| v["gated"].as_array().is_some_and(|a| !a.is_empty()))
         .count();
     let skipped = theirs.iter().filter(|v| v["skip"] == true).count();
-    let errors = theirs.iter().filter(|v| v.get("error").is_some()).count();
     eprintln!(
-        "見分けの突き合わせ: {} 件 (止める候補あり {gated}・通す印あり {skipped}・読めない {errors})",
+        "見分けの突き合わせ: {} 件 (止める候補あり {gated}・通す印あり {skipped})",
         commands.len()
     );
     assert!(
@@ -1360,10 +1497,10 @@ fn scan_matches_the_original() {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    // 生成した例が、止める候補のあるもの・通す印のあるもの・読めないものを含む (偏っていない)
+    // 生成した例が、止める候補のあるもの・通す印のあるものを含む (偏っていない)
     assert!(
         gated > commands.len() / 5,
         "止める候補のある例が少ない: {gated}"
     );
-    assert!(theirs.iter().any(|v| v["skip"] == true));
+    assert!(skipped > 0);
 }
