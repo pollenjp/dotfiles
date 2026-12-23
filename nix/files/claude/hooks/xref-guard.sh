@@ -65,7 +65,7 @@
 #
 # ## 登録
 #
-# scripts/bootstrap-claude-hook.sh が settings.json の hooks の PreToolUse に 1 件 (matcher Bash) 足す。
+# Bash の hook の入口 bash-hooks.sh が PreToolUse で流す (入口の登録は scripts/bootstrap-claude-hook.sh)。
 #
 # Windows の Claude Code では、同じふるまいを Rust に写した win/runner/src/hooks/guard/xref.rs (lexer は guard/lex.rs) が動く (Git Bash に jq
 # が無いため。PowerShell の tool のコマンドも読み、Windows の runner が matcher Bash|PowerShell で登録する)。ここを直したら、そちらも同じに直す
@@ -73,15 +73,15 @@
 
 set -u -o pipefail
 
-# 黙って抜ける場合も、先に stdin を読み切る (書き手の Claude Code を待たせない)
-input=$(cat) || exit 0
+# 黙って抜ける場合も、先に stdin を読み切る (書き手の Claude Code を待たせない)。入口 bash-hooks.sh から読まれたときは、入口が読んだ入力を使う
+input=${dotfiles_hook_input-$(cat)} || exit 0
 
 # 安い前段: push も gh も無い入力は読まない (この hook は Bash のたびに走る)
 [[ ${input} == *push* || ${input} == *gh* ]] || exit 0
 command -v jq &>/dev/null || exit 0
 
-# 入力の 1 項目を取り出す。無い・壊れている → 空文字
-field() {
+# 入力の 1 項目を取り出す。無い・壊れている → 空文字 (入口 bash-hooks.sh から読まれたときは、入口の field を使う)
+declare -F field >/dev/null || field() {
   jq -r "$1 // empty" <<<"${input}" 2>/dev/null || true
 }
 

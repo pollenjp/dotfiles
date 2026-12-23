@@ -45,7 +45,7 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
   dotfiles --self-update [--dry-run] [<上の引数>…]        dotfiles・dotfiles-private・claude-skills の clone を fetch して fast-forward し、
                                                           上の引数があれば、その後にこの runner を流す (PowerShell の dotfiles 関数が
                                                           扱う。runner には来ない。win/README.md の「clone を進める」)
-  dotfiles-win claude-hook <名前>                         Claude Code の hook (stdin の JSON を読む。claude-files が写した
+  dotfiles-win claude-hook <名前>…                        Claude Code の hook (stdin の JSON を読む。claude-files が写した
                                                           %USERPROFILE%\\.claude\\hooks\\dotfiles-claude.exe を settings.json が呼ぶ口)
   dotfiles-win public-vocab check|mark [<引数>…]          public な repo へ出す前の検査の CLI (hook public-vocab-guard の 1 段目と印。
                                                           引数と出力は Linux の public-vocab-guard.sh check|mark と同じ。
@@ -370,13 +370,14 @@ pub fn main(args: Vec<String>) -> i32 {
     let hook_exe = exe_stem == "dotfiles-claude";
     let agy_exe = exe_stem == "dotfiles-agy";
     let codex_exe = exe_stem == "dotfiles-codex";
+    // 出す先の lock は握らない: 入口 (hooks::entry) は検査を thread で流し、検査が panic すると、その文を出す thread が stderr の lock を待つ
     if let Some(code) = claude_entry(
         &args,
         hook_exe,
         &mut std::io::stdin().lock(),
         &RealSys,
-        &mut stdout.lock(),
-        &mut stderr.lock(),
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
     ) {
         return code;
     }
@@ -403,7 +404,8 @@ pub fn main(args: Vec<String>) -> i32 {
     run(&args, &RealSys, &mut stdout.lock(), &mut stderr.lock())
 }
 
-/// Claude Code の hook と status line の口 (`claude-hook <名前>`・`claude-statusline`) と、hook public-vocab-guard の検査の CLI (`public-vocab`)・
+/// Claude Code の hook と status line の口 (`claude-hook <名前>…`。2 つ以上なら `hooks::entry` が並べて流し、答えを 1 つに合わせる。
+/// `claude-statusline`) と、hook public-vocab-guard の検査の CLI (`public-vocab`)・
 /// hook ref-review-gate の印の CLI (`ref-review`)。どれでもなければ None (runner のコマンド)。
 /// hook の口の写し (`hook_exe`) では、ほかのコマンドは何もせずに知らせるだけにする。どれも終了コードは 0 (止めるときは JSON の
 /// permissionDecision)。登録の args が欠けて写しが引数なしで呼ばれても、PreToolUse の tool を止めないように (2 は止める合図で、Git Bash の
@@ -412,7 +414,7 @@ pub fn claude_entry(
     args: &[String],
     hook_exe: bool,
     stdin: &mut dyn std::io::Read,
-    sys: &dyn Sys,
+    sys: &'static dyn Sys,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Option<i32> {
@@ -424,19 +426,16 @@ pub fn claude_entry(
     match args.first().map(String::as_str) {
         Some("claude-hook") => {
             let input = read_stdin();
-            match args.get(1) {
-                Some(name) if args.len() == 2 => {
-                    if let Some(answer) = crate::hooks::run(name, &input, sys) {
-                        let _ = out.write_all(answer.as_bytes());
-                    }
-                }
-                _ => {
-                    let _ = writeln!(
-                        err,
-                        "claude-hook: hook の名前を 1 つ渡してください ({})",
-                        crate::hooks::NAMES.join("・")
-                    );
-                }
+            if args.len() < 2 {
+                let _ = writeln!(
+                    err,
+                    "claude-hook: hook の名前を 1 つ以上渡してください ({})",
+                    crate::hooks::NAMES.join("・")
+                );
+                return Some(0);
+            }
+            if let Some(answer) = crate::hooks::entry::run(&args[1..], &input, sys) {
+                let _ = out.write_all(answer.as_bytes());
             }
             Some(0)
         }
@@ -1097,7 +1096,8 @@ mod tests {
     /// hook と status line の口: stdin を読んで答え、いつも 0。hook の口の写しは runner のコマンドを流さない (0)。ほかは runner へ (None)
     #[test]
     fn claude_entry_points() {
-        let sys = crate::testutil::FakeSys::new(|_| unreachable!());
+        let sys: &'static crate::testutil::FakeSys =
+            Box::leak(Box::new(crate::testutil::FakeSys::new(|_| unreachable!())));
         let call = |args: &[&str], hook_exe: bool, stdin: &str| {
             let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
             let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -1105,7 +1105,7 @@ mod tests {
                 &args,
                 hook_exe,
                 &mut stdin.as_bytes(),
-                &sys,
+                sys,
                 &mut out,
                 &mut err,
             );
@@ -1124,6 +1124,19 @@ mod tests {
         assert!(err.contains("docs-guard"), "{err}");
         let (code, out, _) = call(&["claude-hook", "nope"], false, "{}");
         assert_eq!((code, out.as_str()), (Some(0), ""));
+        // 2 つ以上の名前: まとめて流して答えを 1 つにする (知らない名前は黙る)
+        let gist =
+            "{\"tool_name\": \"Bash\", \"tool_input\": {\"command\": \"gh gist create a.txt\"}}";
+        let (code, out, err) = call(
+            &["claude-hook", "nope", "gist-guard", "lang-nudge"],
+            true,
+            gist,
+        );
+        assert_eq!((code, err.as_str()), (Some(0), ""));
+        assert!(
+            out.contains("[gist-guard]") && out.lines().count() == 1,
+            "{out}"
+        );
         let (code, out, _) = call(
             &["claude-statusline"],
             true,

@@ -11,6 +11,7 @@ use crate::check::check_file;
 use crate::export::{ExportOptions, export_public};
 use crate::frontmatter::{public_export, skill_targets};
 use crate::host::{Host, Visibility};
+use crate::lint;
 use crate::render::{RenderOptions, render_file, render_str};
 use crate::rule::render_rule;
 use crate::skill::{BuildOptions, build_public_skills, build_skill, compose_instructions_files};
@@ -32,10 +33,11 @@ pjp render — 3 エージェント (claude・agy・codex) 向けの skill と�
   pjp render host-features [<group.json>]
   pjp render host-features --all
   pjp render export-public --src <private な skill の dir> --dest <public な skill の dir> [--include-root <dir>] [--force]
+  pjp render lint [--repo <dir>] [--over <表>] <見る dir かファイル>...
   pjp render --version
 
   <a>: claude・agy・codex
-  --host: このホストで on の条件 (onePassword・privateSkills・devTracker) を空白か , で並べる。全部 off なら ''。省くと @host のブロックで落ちる
+  --host: このホストで on の条件 (onePassword・privateSkills・devTracker・videoAutoStart) を空白か , で並べる。全部 off なら ''。省くと @host のブロックで落ちる
   --visibility: private (private な正本から配る) か public (public な写し)。省くと @private のブロックで落ちる
   --include-root: @include の先が収まる dir。省くと skill の dir (上へたどって SKILL.md のある dir。git の work tree の頭より上はたどらない)
                   か、ファイルの dir (render-rule は rule の dir)。export-public は省くと --src で、広げても --src の外の先は誤り
@@ -43,12 +45,18 @@ pjp render — 3 エージェント (claude・agy・codex) 向けの skill と�
   targets        metadata.pjp-targets の対象を空白で並べて出す (省けば claude agy codex)
   public-export  metadata.pjp-public-export を true か false で出す
   check          3 エージェント × @host の全組み合わせ × private・public で展開し、構文・出る枝の @include・frontmatter を確かめる
-  host-features  group.json (省けば ~/.local/state/dotfiles/group.json) の tools から --host に渡す字を出す (無い値は onePassword だけ on)。
+  host-features  group.json (省けば ~/.local/state/dotfiles/group.json) の tools と、隣の video-offer.json の autoStart (videoAutoStart) から
+                 --host に渡す字を出す (無い値は onePassword だけ on)。
                  --all は、条件の on・off の組み合わせ全部の --host の字を 1 行ずつ出す (全部 off の空の行から)
-  export-public  private な skill から public な写しを作る (@private・@host: privateSkills・devTracker を畳み、@agent・@host: onePassword・
+  export-public  private な skill から public な写しを作る (@private と、onePassword のほかの @host を畳み、@agent・@host: onePassword・
                  @SKILL_DIR@ は残す。SKILL.md に metadata.pjp-public-export: true が要る。--force で無くても出す)。写す元は git の
                  work tree の中なら git が追うものと ignore に当たらない新しいもの。tests/・.pjp-export-ignore に当たるもの・dotenv は
                  写さない。dest の古いファイルは消す (tests/・dotenv・dest の git が ignore するものは残す)
+  lint           skill の太り直しと、切れた見出しの参照を見つける (誤りがあれば終了コード 1。警告だけなら 0)。--repo (省けば今の dir) は
+                 git の repo の頭。見るもの: description (450 字で警告・600 字で誤り。pjp-pack-* は 350 字で警告)・SKILL.md (12 KB で警告・
+                 20 KB で誤り。どちらも全部の条件で展開した中で一番大きいもの)・名前で指した見出しが、指した先にあるか
+                 (「SKILL.md の「<見出し>」」など。先が 1 つに決まるときだけ誤り)。
+                 --over は、誤りの境を超えたまま残すものの表 (1 行に「<skill> <SKILL.md か description> <大きさ>」。増えれば誤り)
 ";
 
 /// 引数 (サブコマンドから) を読んで流し、終了コードを返す。
@@ -464,9 +472,20 @@ fn dispatch(args: &[String], stdin: &mut dyn Read, out: &mut dyn Write) -> Resul
                     ));
                 }
             };
-            let host = file
-                .and_then(|f| std::fs::read_to_string(f).ok())
-                .map_or(Host::FALLBACK, |t| Host::from_group_json(&t));
+            let read = |f: PathBuf| std::fs::read_to_string(f).unwrap_or_default();
+            // 前の世代の home-manager が書いた、旧い名前の video-offer.json も読む (解説動画の hook と同じ)
+            let video_offer = |group: &Path| {
+                ["video-offer.json", "claude-video-offer.json"]
+                    .map(|name| group.with_file_name(name))
+                    .into_iter()
+                    .find(|f| f.is_file())
+                    .map(read)
+                    .unwrap_or_default()
+            };
+            let host = file.map_or(Host::FALLBACK, |f| {
+                let video_offer = video_offer(&f);
+                Host::from_state(&read(f), &video_offer)
+            });
             write_all(out, &format!("{}\n", host.to_list()))?;
             Ok(0)
         }
@@ -512,6 +531,47 @@ fn dispatch(args: &[String], stdin: &mut dyn Read, out: &mut dyn Write) -> Resul
             }
             write_all(out, &text)?;
             Ok(0)
+        }
+        "lint" => {
+            let Some(p) = parse(rest, &["--repo", "--over"], &[])? else {
+                return help(out);
+            };
+            if p.positional.is_empty() {
+                return Err(Failure::Usage(
+                    "見る dir かファイルを渡してください".to_string(),
+                ));
+            }
+            let repo = PathBuf::from(p.get("--repo").unwrap_or("."));
+            let paths = p
+                .positional
+                .iter()
+                .map(|x| lint::relative_to(&repo, Path::new(x)))
+                .collect::<Result<Vec<_>, _>>()?;
+            let report = lint::lint(&repo, &paths, p.get("--over").map(Path::new))?;
+            // 警告は CI を止めないので、ログだけでは誰も見ない。GitHub Actions では PR の画面にも出す
+            let on_actions = std::env::var_os("GITHUB_ACTIONS").is_some_and(|v| v == "true");
+            let mut text = String::new();
+            for f in &report.findings {
+                let (name, level) = if f.error {
+                    ("誤り", "error")
+                } else {
+                    ("警告", "warning")
+                };
+                text.push_str(&format!("{name}: {}: {}\n", f.file, f.message));
+                if on_actions {
+                    let message = f.message.replace('%', "%25");
+                    text.push_str(&format!("::{level} file={}::{message}\n", f.file));
+                }
+            }
+            let errors = report.findings.iter().filter(|f| f.error).count();
+            text.push_str(&format!(
+                "lint: skill {} 個・文書 {} 個を見た。誤り {errors}・警告 {}\n",
+                report.skills,
+                report.docs,
+                report.findings.len() - errors
+            ));
+            write_all(out, &text)?;
+            Ok(u8::from(errors > 0))
         }
         other => Err(Failure::Usage(format!("知らないサブコマンド: {other}"))),
     }

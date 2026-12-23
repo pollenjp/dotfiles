@@ -25,13 +25,12 @@
 #                   `~/dotfiles/setup --update` の手順 wsl-mtu-guard。中で sudo を呼ぶ)
 #   onePassword     onePassword.enable = true で 1Password を git の署名に使う (ADR 022)。
 #                   WSL ならホスト側 Windows の、それ以外はこのマシンの 1Password
-#   claude          Claude Code のマシン固有設定。claude.devTracker.enable = true で
-#                   Notion Dev Tracker (pjp-dev-tracker) を使うマシンにする (既定は使わない。ADR 027)。
-#                   claude.gitViaGh.enable = false で、Claude の git・fetch 系の abbr / alias・
+#   devTracker      devTracker.enable = true で Notion Dev Tracker (pjp-dev-tracker) を使うマシンにする (既定は使わない。ADR 027)
+#   notion          notion.profile で Notion へ書く skill が既定に使う宛先のプロファイルを選ぶ (既定は null)。notion.routes で、この
+#                   マシンだけの宛先の規則 (origin の owner/repo → プロファイル) を足せる
+#   claude          Claude Code のマシン固有設定。claude.gitViaGh.enable = false で、Claude の git・fetch 系の abbr / alias・
 #                   setup の取得を gh の資格情報 (HTTPS) ではなく ssh で GitHub へ通すマシンにする
 #                   (既定は gh。gh auth login が前提)。
-#                   claude.notion.profile で Notion へ書く skill が既定に使う宛先のプロファイルを選ぶ (既定は null)。
-#                   claude.notion.routes で、このマシンだけの宛先の規則 (origin の owner/repo → プロファイル) を足せる。
 #                   claude.videoOffer.autoStart.enable = true で、設計・PR のときに解説動画の短尺を答えを
 #                   待たずに作り始めるマシンにする (既定は作る前に聞く。token を大きく使うため。ADR 023)。
 #                   claude.heavyJobs.limitPercent で、重い処理 (動画の書き出し・推論など) が使ってよい CPU と

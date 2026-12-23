@@ -38,7 +38,7 @@ pjp child — hc と herdr-app で子のエージェント (Claude Code・Antigr
                 [--chrome | --no-chrome] [--session <会話の ID> | --fresh] [--brief <ファイル>] [--force]
                 [--account <名前>|default] [--ticket <TKT-n>]
   pjp child rules [--path] [--init] [--ticket <TKT-n>]
-                ハブ PC 上のローカルルール (~/.config/pjp/hub.toml の [child] と ~/.config/pjp/child-rules.md) を確認する・無ければ作る
+                ハブ PC 上のローカルルール (~/.config/pjp/hub.toml の [child]・[handoff] と ~/.config/pjp/child-rules.md) を確認する・無ければ作る
   pjp child rules sync [--check | --dry-run] [--force | --accept-local] [--source <既定の child-rules.md>]
                 dotfiles の既定の child-rules.md を、ローカルの変更を残して配る (dotfiles apply と ~/dotfiles/setup が打つ)
   pjp child ls [--all] [--ticket <TKT-n>]
@@ -82,7 +82,7 @@ restart  同じ worktree・英字で子を立て直す (claude・agy は --conti
          いれば止まる (--force で進む)。孫を探せなくても止めない。
          前の端末の見ていない解説動画の印 (🎬✅) は新しい端末へ引き継ぐ。作りかけの印 (🎬⏳) があり、前の端末の Claude が
          動いていれば止まる (前の端末を終えると作るのが止まる。--force なら引き継がずに立て直す)
-rules    ハブ PC 上のローカルルール (hub.toml の [child] と child-rules.md) を表示し、有効な child-rules.md の SHA-256 を確認済みとして
+rules    ハブ PC 上のローカルルール (hub.toml の [child]・[handoff] と child-rules.md) を表示し、有効な child-rules.md の SHA-256 を確認済みとして
          記録する。--path で 2 ファイルの絶対パスを表示し、--init で無いファイルだけを作る (hub.toml は全部コメントの雛形、child-rules.md は
          dotfiles の既定)。hc・Orca 共通
          rules sync は、前に配った版・dotfiles の既定・ローカルを比べて child-rules.md を配る。手で直していなければ既定で書き換え、ローカル

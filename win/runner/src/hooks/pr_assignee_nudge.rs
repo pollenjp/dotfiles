@@ -4,7 +4,7 @@
 //! `; & |` 改行で分け、`gh pr create` の後ろの語に `--assignee`・`-a` があるか) は bash の版の jq の式と同じ。
 //!
 //! 黙る場面も同じ: skill (pjp-gh-pr-create) が無い・skillOverrides で off か user-invocable-only・出力に PR の URL が無い・既存の PR を返しただけ・
-//! 指定して作った。
+//! `gh pr create` を打っていない ([`runs_create`])・指定して作った。
 
 use super::{answer, config_dir, contains_in_order, field, is_space};
 use crate::process::Sys;
@@ -69,8 +69,7 @@ pub fn run_in(input: &Value, config: &Path, sys: &dyn Sys) -> Option<String> {
     if !matches!(field(input, &["tool_name"]).as_str(), "Bash" | "PowerShell") {
         return None;
     }
-    let cmd = field(input, &["tool_input", "command"]);
-    if !contains_in_order(&cmd, &["gh", "pr", "create"]) {
+    if !runs_create(&field(input, &["tool_input", "command"])) {
         return None;
     }
     let out = output_text(input)?;
@@ -375,7 +374,61 @@ pub(super) fn strip_quotes(text: &str) -> String {
     out
 }
 
-/// `from` から先の最初の `gh\s+pr\s+create` の (始まり, 終わり) (前の字は問わない)。
+/// `gh pr create` (`new`) を打ったコマンドか (bash の版の正規表現 `runs_create` と同じ。video-offer-nudge も使う)。頭か `` ; & | ( ` `` 改行の
+/// 後ろに、`VAR=値`・`env`・`bash -lc`・`pwsh -Command` を挟んで `gh pr create` があるかを見る。
+pub(super) fn runs_create(command: &str) -> bool {
+    let after = command
+        .match_indices([';', '&', '|', '(', '`', '\n'])
+        .map(|(i, _)| i + 1);
+    std::iter::once(0).chain(after).any(|i| {
+        let mut rest = command[i..].trim_start();
+        while let Some(next) = after_prefix(rest) {
+            rest = next;
+        }
+        match_gh_pr_create(rest)
+            .is_some_and(|end| !rest[end..].starts_with(|c: char| is_word(c) || c == '-'))
+    })
+}
+
+/// 正規表現の `\w`
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// `s` の頭が `env `・`VAR=値 `・shell と flag (`bash -lc `・`pwsh -NoProfile -Command `。引用符の始まりまで) なら、その後ろ。
+fn after_prefix(s: &str) -> Option<&str> {
+    let gap = |s: &'_ str| -> Option<usize> {
+        let rest = s.trim_start();
+        (rest.len() < s.len()).then(|| s.len() - rest.len())
+    };
+    let word = s.find(char::is_whitespace).map(|i| &s[..i]).unwrap_or(s);
+    if word == "env" {
+        return Some(&s[3 + gap(&s[3..])?..]);
+    }
+    let shell = word.strip_suffix(".exe").unwrap_or(word);
+    if shell.ends_with("sh") || shell.ends_with("powershell") {
+        let mut rest = &s[word.len()..];
+        let mut flags = 0;
+        while let Some(flag) = rest.trim_start().strip_prefix('-') {
+            let end = flag.find(|c: char| !is_word(c)).filter(|end| *end > 0)?;
+            rest = &flag[end..];
+            flags += 1;
+        }
+        let script = &rest[gap(rest)?..];
+        return (flags > 0).then(|| script.strip_prefix(['"', '\'']).unwrap_or(script));
+    }
+    let name = s.find(|c: char| !is_word(c)).filter(|i| *i > 0)?;
+    let mut value = s[name..].strip_prefix('=')?;
+    while let Some(c) = value.chars().next().filter(|c| !c.is_whitespace()) {
+        value = match c {
+            '"' | '\'' => value[1..].split_once(c)?.1,
+            _ => &value[c.len_utf8()..],
+        };
+    }
+    Some(&value[gap(value)?..])
+}
+
+/// `from` から先の最初の `gh(?:\.exe)?\s+pr\s+(?:create|new)` の (始まり, 終わり) (前の字は問わない)。
 fn find_gh_pr_create(text: &str, from: usize) -> Option<(usize, usize)> {
     let mut i = from;
     while let Some(p) = text[i..].find("gh") {
@@ -388,16 +441,18 @@ fn find_gh_pr_create(text: &str, from: usize) -> Option<(usize, usize)> {
     None
 }
 
-/// `s` の頭が `gh\s+pr\s+create` ならその長さ。
+/// `s` の頭が `gh(?:\.exe)?\s+pr\s+(?:create|new)` ならその長さ。
 fn match_gh_pr_create(s: &str) -> Option<usize> {
-    let mut pos = s.strip_prefix("gh").map(|_| 2)?;
-    for word in ["pr", "create"] {
+    let gh = s.strip_prefix("gh")?;
+    let mut pos = s.len() - gh.strip_prefix(".exe").unwrap_or(gh).len();
+    for words in [&["pr"][..], &["create", "new"]] {
         let ws: usize = s[pos..]
             .chars()
             .take_while(|c| c.is_whitespace())
             .map(char::len_utf8)
             .sum();
-        if ws == 0 || !s[pos + ws..].starts_with(word) {
+        let word = words.iter().find(|w| s[pos + ws..].starts_with(*w))?;
+        if ws == 0 {
             return None;
         }
         pos += ws + word.len();
@@ -405,7 +460,7 @@ fn match_gh_pr_create(s: &str) -> Option<usize> {
     Some(pos)
 }
 
-/// 単純コマンドの `gh pr create` の後ろ (`(?:^|[\s/(\x60])gh\s+pr\s+create(?<a>(?:\s.*)?)$` の a)。無ければ None。
+/// 単純コマンドの `gh pr create` の後ろ (`(?:^|[\s/(\x60])gh(?:\.exe)?\s+pr\s+(?:create|new)(?<a>(?:\s.*)?)$` の a)。無ければ None。
 fn create_args(simple: &str) -> Option<String> {
     let mut from = 0;
     while let Some((start, end)) = find_gh_pr_create(simple, from) {
@@ -470,6 +525,42 @@ fn cmd_status(args: &str) -> CmdStatus {
         CmdStatus::Other
     }
 }
+
+/// `gh pr create` の字があるコマンドの見本 (打ったか, コマンド)。打ったものは、どれも assignee を指定しない。この hook と video-offer-nudge の、
+/// Rust の版と bash の版の試験が同じものを読む
+#[cfg(test)]
+pub(super) const CREATE_LINES: &[(bool, &str)] = &[
+    (false, "git grep -n 'gh pr create' -- nix"),
+    (false, "rg -n \"gh pr create\" nix"),
+    (false, "cat nix/files/claude/hooks/pr-assignee-nudge.sh"),
+    (false, "git log -3 # gh pr create の前に見る"),
+    (false, "echo gh pr create; gh pr view 3"),
+    (false, "gh pr createx -t x"),
+    (false, "X=\"a gh pr create"),
+    (true, "gh  pr\tcreate -t x"),
+    (true, "# x\n  gh pr create -t x"),
+    (true, "cd r && GH_DEBUG=1 gh pr create -t x"),
+    (true, "A_B='a b' C=\"d e\"f env gh pr create -t x"),
+    (true, "$env:X='1'; gh.exe pr new -t x"),
+    (true, "bash -lc 'gh pr create -t x'"),
+    (true, "/bin/bash -lc gh pr create -t x"),
+    (true, "pwsh.exe -NoProfile -Command \"gh pr create -t x\""),
+    (true, "url=\"$(gh pr create -t \"a b\")\"; echo \"$url\""),
+    (true, "url=\"$( (gh pr create --fill) )\""),
+    (true, "url=\"$(cd sub && (gh pr create --fill))\""),
+    (
+        true,
+        "url=\"$(gh pr create --fill)\"; echo \"ok \" && echo \" --assignee @me \"",
+    ),
+    (
+        true,
+        "url=\"$(gh pr create -t \"a b\" -a @me)\"; echo \"$url\" && gh pr create -t \"second\"",
+    ),
+    (
+        true,
+        "msg=\"$(echo 'gh pr create')\"; gh pr create -t \"my title\"",
+    ),
+];
 
 #[cfg(test)]
 mod tests {
@@ -541,7 +632,6 @@ mod tests {
             "git push && gh pr create -t x; gh pr create -t y -a @me",
             "bash -c 'gh pr create -t x'",
             "bash -c 'gh pr create -t x --assignee @me'",
-            "echo 'gh pr create' > notes.txt",
             "gh pr create -t \"it's\" -b \"a \\\" b\" -a @me",
             "cat <<< 'x' && gh pr create -t x",
             "gh  pr\tcreate\\\n  --assignee @me -t x",
@@ -549,6 +639,11 @@ mod tests {
             "gh pr createx -t x",
         ] {
             v.push(input("PostToolUse", cmd, &made));
+        }
+        for (_, cmd) in CREATE_LINES {
+            v.push(input("PostToolUse", cmd, &made));
+            let failed = format!("{made}pull request update failed\n");
+            v.push(input("PostToolUse", cmd, &failed));
         }
         v.push(input("PostToolUse", "gh pr create -t x", "a pull request for branch \"b\" into branch \"main\" already exists:\nhttps://github.com/o/r/pull/3\n"));
         v.push(input("PostToolUse", "gh pr create -t x", "no url here\n"));
@@ -589,8 +684,6 @@ mod tests {
         assert!(says("gh pr create -t x -F - <<'EOF'\n--assignee @me\nEOF").is_some());
         assert!(says("bash -c 'gh pr create -t x'").is_some());
         assert_eq!(says("bash -c 'gh pr create -t x --assignee @me'"), None);
-        // 引用符の中にだけあると bash -c の中として読み直すので、知らせる側に倒れる (bash の版と同じ)
-        assert!(says("echo 'gh pr create' > notes.txt").is_some());
         assert_eq!(says("echo hi"), None);
         // 作ったあとで落ちた: 指定があっても知らせる
         let failed = input(
@@ -603,6 +696,38 @@ mod tests {
             a.contains("PostToolUseFailure") && a.contains("pull request update failed"),
             "{a}"
         );
+    }
+
+    /// 打っていないコマンドでは、出力に PR の URL や gh の失敗の文があっても黙り、打ったコマンドでは assignee の指定が無いことを知らせる
+    #[test]
+    fn nudges_only_for_commands_that_create() {
+        let (_t, sys) = env(None);
+        for (runs, cmd) in CREATE_LINES {
+            assert_eq!(runs_create(cmd), *runs, "{cmd}");
+            let failed = format!("{URL}\npull request update failed\n");
+            assert_eq!(
+                run(&input("PostToolUse", cmd, &failed), &sys).is_some(),
+                *runs,
+                "{cmd}"
+            );
+            let made = run(&input("PostToolUse", cmd, URL), &sys);
+            assert_eq!(
+                made.is_some_and(|a| a.contains("指定せずに")),
+                *runs,
+                "{cmd}"
+            );
+        }
+    }
+
+    #[test]
+    fn both_bash_hooks_have_the_same_pattern() {
+        let pattern = |name: &str| {
+            let path = parity::repo_file(&format!("nix/files/claude/hooks/{name}.sh"));
+            let text = std::fs::read_to_string(path).unwrap();
+            let line = text.lines().find(|l| l.starts_with("runs_create="));
+            line.expect("runs_create の行").to_string()
+        };
+        assert_eq!(pattern("pr-assignee-nudge"), pattern("video-offer-nudge"));
     }
 
     /// Windows の PowerShell の tool で打った gh pr create も読む (bash の版に無い足し。突き合わせの例には入れない)

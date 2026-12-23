@@ -96,6 +96,8 @@ fn pinned_of(name: &str) -> &'static str {
         "thorium" => "3.5.1",
         "orca" => "1.4.286",
         "glab" => "1.140.0",
+        "aws-cli" => "2.44.1",
+        "gcloud" => "596.0.0",
         "cua-driver" => "0.73.7",
         "git" => "2.56.0.4",
         "gh" => "2.103.3",
@@ -122,6 +124,7 @@ fn id_of(name: &str) -> &'static str {
         "thorium" => "EDRLab.Thorium",
         "orca" => "StablyAI.Orca",
         "glab" => "GLab.GLab",
+        "aws-cli" => "Amazon.AWSCLI",
         "git" => "Git.Git",
         "gh" => "GitHub.cli",
         "pwsh" => "Microsoft.PowerShell",
@@ -232,6 +235,10 @@ fn write_repo(base: &Path) {
     write(
         cua_driver::PS1_REL,
         &ps1_text(&[("Version", pinned_of("cua-driver"))], &[]),
+    );
+    write(
+        gcloud::PS1_REL,
+        &ps1_text(&[("Version", pinned_of("gcloud"))], &[]),
     );
 }
 
@@ -447,6 +454,8 @@ struct Net {
     graphql: Option<Answer>,
     /// URL → HEAD の答え (無ければ 200 と 30 日前の Last-Modified)
     heads: BTreeMap<String, Answer>,
+    /// GCS JSON API の答え (無ければ空の items)
+    gcs: Option<Answer>,
 }
 
 impl Net {
@@ -614,6 +623,11 @@ impl Net {
                 .get(*url)
                 .cloned()
                 .unwrap_or_else(|| head(&["200"], ago(30))),
+            (CURL, ["-fsSL", "--max-time", "60", url]) if url.starts_with(gcloud::GCS_API_BASE) => {
+                self.gcs
+                    .clone()
+                    .unwrap_or_else(|| Answer::ok(&[r#"{"items":[]}"#]))
+            }
             (p, a) => panic!("知らないコマンド: {p} {a:?}"),
         }
     }
@@ -1379,7 +1393,7 @@ fn names_follow_the_host_switches() {
         "[tools]\nwindowsNtn = false\nwindowsClaudeCode = false\nwindowsHerdr = true\nwindowsOpenssh = true\n".to_string();
     assert_eq!(checked(&w), vec!["openssh", "google-japanese-input"]);
     assert!(!codex_asked(&w));
-    w.host = "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\nwindowsThorium = true\nwindowsOrca = true\nwindowsGlab = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\n"
+    w.host = "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\nwindowsThorium = true\nwindowsOrca = true\nwindowsGlab = true\nwindowsAwsCli = true\nwindowsGcloud = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\n"
         .to_string();
     w.bootstrapped();
     assert_eq!(
@@ -1423,6 +1437,8 @@ fn name_switches_match_the_install_steps() {
         ("thorium", "thorium"),
         ("orca", "orca"),
         ("glab", "glab"),
+        ("aws-cli", "aws-cli"),
+        ("gcloud", "gcloud"),
         ("herdr-app", "herdr-app"),
         ("herdr-core", "herdr-app"),
     ] {
@@ -3021,6 +3037,7 @@ fn far_newer(name: &str) -> &'static str {
     match name {
         "pwsh" => "7.6.99.0",
         "mise" => "2999.1.0",
+        "gcloud" => "999.0.0",
         _ => "99.0.0",
     }
 }
@@ -3074,6 +3091,16 @@ fn reads_the_real_repo_files() {
             rel_of(CUA_DRIVER, "0.0.1", ago(400)),
         ],
     );
+    let gcs_body = json!({
+        "items": [
+            {
+                "name": "google-cloud-sdk-999.0.0-windows-x86_64-bundled-python.zip",
+                "timeCreated": iso_utc(ago(30)),
+            }
+        ]
+    })
+    .to_string();
+    net.gcs = Some(Answer::ok(&[&gcs_body]));
     let sys = net.sys().with_program("gh", GH).with_program("curl", CURL);
     std::fs::create_dir_all(t.path().join("ghq/github.com/pollenjp/dotfiles/.git")).unwrap();
     let mut out = Vec::new();
@@ -3083,7 +3110,7 @@ fn reads_the_real_repo_files() {
             roots: Roots::from_home(t.path()),
             state_dir: t.path().join("state"),
             host: parse(
-                "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\nwindowsThorium = true\nwindowsOrca = true\nwindowsGlab = true\nwindowsCuaDriver = true\n",
+                "[tools]\nwindowsOpenssh = true\nwindowsTailscale = true\nwindowsCodex = true\nwindowsClaudeCode = true\nwindowsHerdr = true\nwindowsNtn = true\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\nwindowsThorium = true\nwindowsOrca = true\nwindowsGlab = true\nwindowsAwsCli = true\nwindowsGcloud = true\nwindowsCuaDriver = true\n",
                 Path::new("h.toml"),
                 groups,
             )
@@ -3120,6 +3147,14 @@ fn reads_the_real_repo_files() {
     assert!(
         out.lines()
             .any(|l| l.starts_with("   Cua Driver: ") && l.ends_with(" → 99.0.0")),
+        "{out}"
+    );
+    // gcloud は win/gcloud/Install-Gcloud.ps1 の版と、隣の見送りの一覧
+    assert!(
+        out.lines().any(
+            |l| l.starts_with("   Windows の Google Cloud CLI (gcloud): ")
+                && l.ends_with(" → 999.0.0")
+        ),
         "{out}"
     );
 }

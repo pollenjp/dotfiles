@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$(git rev-parse --show-toplevel 2>/dev/null)\"/.claude/skills/pjp-dotfiles-ref-review/scripts/pr_gate.py; [ -f \"$f\" ] || exit 0; python3 -c '' </dev/null >/dev/null 2>&1 || exit 0; python3 \"$f\" hook --agent codex || exit 0",
+            "command": "i=$(cat 2>/dev/null); case $i in *[gG][hH][!a-zA-Z0-9_]*) ;; *) exit 0 ;; esac; case $i in *create*|*new*|*ready*) ;; *) exit 0 ;; esac; f=\"$(git rev-parse --show-toplevel 2>/dev/null)\"/.claude/skills/pjp-dotfiles-ref-review/scripts/pr_gate.py; [ -f \"$f\" ] || exit 0; python3 -c '' </dev/null >/dev/null 2>&1 || exit 0; printf '%s' \"$i\" | python3 \"$f\" hook --agent codex || exit 0",
             "timeout": 30
           }
         ]

@@ -220,7 +220,11 @@ fn sync_rules(
                 w.copy_bytes(ctx, converted.as_bytes(), &dest, &label);
                 kept.insert(dest);
             }
-            Err(e) => w.fail(ctx, format!("{label} の展開に失敗 ({e})")),
+            Err(e) => {
+                w.fail(ctx, format!("{label} の展開に失敗 ({e})"));
+                // 描けなかっただけなので、前に配ったものは残す
+                kept.insert(dest_dir.join(&name));
+            }
         }
     }
     kept
@@ -302,6 +306,18 @@ mod tests {
         assert!(rust.contains("trigger: glob\nglobs: \"**/*.rs\""));
         assert!(rust.contains("AGY_RULE") && !rust.contains("OTHER_RULE"));
         assert!(!cfg.join("rules/README.md").exists());
+
+        // 描けないルールは失敗にして、前に配ったものを残す
+        t.write(
+            "g/claude-skills/rules/pjp-rust.md",
+            "<!-- @host: unknownCondition -->\nx\n<!-- @end -->\n",
+        );
+        let (o, out) = run(Mode::Apply { force: false }, host);
+        assert_eq!(o[0].kind, Kind::Failed, "{o:?}\n{out}");
+        assert_eq!(
+            std::fs::read_to_string(cfg.join("rules/pjp-rust.md")).unwrap(),
+            rust
+        );
 
         std::fs::remove_dir_all(t.path().join("g/claude-skills/skills/pjp-sample")).unwrap();
         std::fs::remove_file(t.path().join("g/claude-skills/rules/pjp-rust.md")).unwrap();

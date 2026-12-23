@@ -200,6 +200,7 @@ fn sync_claude_rules(ctx: &mut Ctx, w: &mut Linker, clone: &Path, claude: &Path)
                 Ok(s) => s,
                 Err(e) => {
                     w.fail(ctx, format!("{label} の展開に失敗 ({e})"));
+                    kept.insert(dest_dir.join(&name));
                     continue;
                 }
             };
@@ -456,6 +457,18 @@ mod tests {
 
         let (o, _) = e.run(Mode::Check);
         assert_eq!(kinds(&o), vec![Kind::Ok], "{o:?}");
+
+        // 描けないルールは失敗にして、前に配ったものを残す
+        e.t.write(
+            "g/claude-skills/rules/pjp-r.md",
+            "<!-- @host: unknownCondition -->\nx\n<!-- @end -->\n",
+        );
+        let (o, out) = e.run(Mode::Apply { force: false });
+        assert_eq!(kinds(&o), vec![Kind::Failed], "{o:?}\n{out}");
+        assert_eq!(
+            std::fs::read_to_string(e.claude("rules/pjp-r.md")).unwrap(),
+            "rule\n"
+        );
     }
 
     #[test]

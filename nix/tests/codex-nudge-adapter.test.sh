@@ -15,7 +15,8 @@
 #   - 対象外のツール・不正 JSON・nudge の失敗では何も出さずに exit 0
 #   - PostToolUse のシェルのコマンドが Codex の skill の置き場の <名前>/SKILL.md を読めば、名前ごとに Skill (success は exit_code が 0 か)
 #     も流す (~/.codex・$CODEX_HOME・展開した CODEX_HOME の字。ほかの置き場・PreToolUse では流さない)
-#   - 本物の pr-assignee-nudge.sh・video-offer-nudge.sh・lang-nudge.sh・run-through-nudge.sh・ntn-auth-nudge.sh と結合し、Codex の入力から念押しが返る
+#   - 本物の pr-assignee-nudge.sh・video-offer-nudge.sh・lang-nudge.sh・run-through-nudge.sh・ntn-auth-nudge.sh と結合し、Codex の入力から念押しが返る。
+#     調べただけのコマンド (git grep 'gh pr create') の出力に gh の文と PR の URL があっても、前の 2 つは黙る
 
 set -u -o pipefail
 
@@ -45,6 +46,8 @@ ng() {
 
 export HOME="${work}/home"
 mkdir -p "${HOME}"
+# 試験を流す会話が hc の端末の中でも、その端末を見に行かせない
+unset HC_TERMINAL_ID
 unset CODEX_HOME
 
 # 受け取った入力を 1 行ずつ足して記録し、file_path か command を含む文を返す偽 nudge
@@ -160,6 +163,13 @@ if [[ $(jq -r '.hookSpecificOutput.additionalContext' <<<"${out}") == "[assignee
   ok "本物の pr-assignee-nudge.sh の念押しが返る"
 else
   ng "pr-assignee-nudge.sh との結合" "${out}"
+fi
+in=$(jq -cn '{hook_event_name: "PostToolUse", session_id: "s", tool_name: "shell", tool_input: {command: ["bash", "-lc", "git grep -n \u0027gh pr create\u0027"]}, tool_response: "x.sh:178: pull request update failed\nhttps://github.com/o/r/pull/9\n"}')
+out=$(for n in pr-assignee video-offer; do bash "${adapter}" "${claude_hooks}/${n}-nudge.sh" <<<"${in}"; done)
+if [[ -z ${out} ]]; then
+  ok "gh pr create の字があるだけのコマンドでは、出力に何があっても黙る"
+else
+  ng "字があるだけのコマンド" "${out}"
 fi
 in=$(jq -cn --arg p $'*** Begin Patch\n*** Add File: docs/superpowers/specs/2026-12-09-x-design.md\n+x\n*** End Patch' '{hook_event_name: "PostToolUse", session_id: "s", cwd: "/repo", tool_name: "apply_patch", tool_input: {command: $p}, tool_response: "ok"}')
 out=$(bash "${adapter}" "${claude_hooks}/video-offer-nudge.sh" <<<"${in}")

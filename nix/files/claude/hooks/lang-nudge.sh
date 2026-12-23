@@ -40,7 +40,7 @@
 #
 # ## 登録
 #
-# scripts/bootstrap-claude-hook.sh が settings.json の hooks の PreToolUse に 1 件 (matcher Bash) 足す。
+# Bash の hook の入口 bash-hooks.sh が PreToolUse で流す (入口の登録は scripts/bootstrap-claude-hook.sh)。
 #
 # Codex CLI (PreToolUse。nix/files/codex/hooks/codex-nudge-adapter.sh) と Antigravity (PostToolUse と PreInvocation。
 # nix/files/agy/hooks/agy-nudge-adapter.sh) でも、アダプタが入力を直してこの script を流す。そのとき環境変数 PJP_HOOK_AGENT
@@ -52,8 +52,8 @@
 
 set -u -o pipefail
 
-# 黙って抜ける場合も、先に stdin を読み切る (書き手の Claude Code を待たせない)
-input=$(cat) || exit 0
+# 黙って抜ける場合も、先に stdin を読み切る (書き手の Claude Code を待たせない)。入口 bash-hooks.sh から読まれたときは、入口が読んだ入力を使う
+input=${dotfiles_hook_input-$(cat)} || exit 0
 
 # 当たる語を含まない入力は読まない (この hook は Bash のたびに走る)。cwd や transcript_path に当たらないよう、語の後ろの空白
 # まで見る (ubuntu の bun などに当てない)

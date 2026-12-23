@@ -17,7 +17,8 @@
 #   - PostToolUse の stdout はいつも {} で、文は <artifactDirectoryPath>/scratch/dotfiles-nudge.jsonl に足す
 #   - --inject は控えを injectSteps の systemMessage にして消し (同じ文は 1 回)、2 回目と控えの無いときは {}
 #   - artifactDirectoryPath が無い・相対パス・不正 JSON・nudge が落ちたときも {} で exit 0
-#   - 本物の pr-assignee-nudge.sh・lang-nudge.sh・run-through-nudge.sh・ntn-auth-nudge.sh と結合し、agy の入力から念押しが届く
+#   - 本物の pr-assignee-nudge.sh・lang-nudge.sh・run-through-nudge.sh・ntn-auth-nudge.sh と結合し、agy の入力から念押しが届く。調べた
+#     だけのコマンド (git grep 'gh pr create') の出力に gh の文と PR の URL があっても、pr-assignee-nudge.sh と video-offer-nudge.sh は黙る
 
 set -u -o pipefail
 
@@ -47,6 +48,8 @@ ng() {
 
 export HOME="${work}/home"
 mkdir -p "${HOME}"
+# 試験を流す会話が hc の端末の中でも、その端末を見に行かせない
+unset HC_TERMINAL_ID
 brain="${work}/brain/conv-1"
 mkdir -p "${brain}"
 pending="${brain}/scratch/dotfiles-nudge.jsonl"
@@ -236,6 +239,22 @@ if [[ ${text} == *"[assignee]"*"https://github.com/o/r/pull/7"* && ${text} == *"
   ok "本物の pr-assignee-nudge.sh・lang-nudge.sh の念押しが、Claude Code 固有の言い方なしで次の PreInvocation に届く"
 else
   ng "本物の nudge との結合" "${text}"
+fi
+
+# 8a. 調べただけのコマンドの出力に、hook の中身と前の PR の URL がある → 何も控えない
+mkdir -p "${HOME}/.gemini/config/skills/pjp-video-explainer-offer"
+echo x >"${HOME}/.gemini/config/skills/pjp-video-explainer-offer/SKILL.md"
+rm -f "${pending}"
+shown=$(jq -cn '{result: "x.sh:9: gh pr create\nx.sh:178: pull request update failed\nhttps://github.com/o/r/pull/7\n"}')
+for n in pr-assignee video-offer; do
+  agy_input run_command "{\"CommandLine\":\"git grep -n 'gh pr create'\"}" "${shown}" | bash "${adapter}" "${claude_hooks}/${n}-nudge.sh" >/dev/null
+done
+quiet=$([[ ! -e ${pending} ]] && echo yes)
+agy_input run_command '{"CommandLine":"gh pr create --fill"}' "${shown}" | bash "${adapter}" "${claude_hooks}/video-offer-nudge.sh" >/dev/null
+if [[ ${quiet} == yes && $(jq -r .message "${pending}" 2>/dev/null) == "[解説動画] PR を作った (https://github.com/o/r/pull/7)"* ]]; then
+  ok "gh pr create の字があるだけのコマンドでは、出力に何があっても念押しを控えない (流したときは控える)"
+else
+  ng "字があるだけのコマンド" "quiet=${quiet} pending=$(cat "${pending}" 2>/dev/null)"
 fi
 
 # 8b. 本物の ntn-auth-nudge.sh と結合: --event PreToolUse の登録は素の ntn を、出力を読む登録は error の認証の失敗を拾い、どちらも Skill tool の

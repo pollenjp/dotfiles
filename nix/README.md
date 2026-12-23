@@ -1719,12 +1719,10 @@ mkHome {
   username = "alice";
   system = "x86_64-linux";
   group = "minimum";
-  claude = {
-    enable = true;
-    privateSkills.enable = true;
-    devTracker.enable = true;
-    notion.profile = "work";
-  };
+  claude.enable = true;
+  privateSkills.enable = true;
+  devTracker.enable = true;
+  notion.profile = "work";
   modules = [
     {
       dotfiles.ccPages.enable = true;
@@ -3690,6 +3688,17 @@ store 上の read-only ファイルへの symlink なので、編集は実行ユ
 **スクリプト本体だけを Nix が配置し、登録はこのコマンドで行う。**
 冪等で、既存の設定は保持する。
 
+Bash のコマンドを見る hook（下の節の nix-managed-guard・ssh-agent-notice・xref-guard・op-reason-guard・gist-guard・install-iac-guard・
+lang-nudge・public-vocab-guard・ntn-auth-nudge）は 1 本ずつ登録せず、入口 `nix/files/claude/hooks/bash-hooks.sh` を `PreToolUse`・`PostToolUse`・
+`PostToolUseFailure` の `Bash` に 1 件ずつ登録する（0 以外で終わった Bash は `PostToolUseFailure` にだけ来る）。入口は入力を 1 回だけ読み、hook を
+並べて流して、答えを 1 つに合わせる（1 本ずつ登録すると、軽いコマンドでも Bash 1 回ごとに 60 回を超えるプログラムが起きる。dotfiles-private の
+ADR 174）。hook を足す・外すときは入口の並びと、Windows の `win/runner/src/steps/claude_hook.rs` の `REGISTRATIONS` を直す。
+
+- 1 本が落ちても（構文の誤り・壊れた出力・時間切れ）、ほかの hook の答えは返る。hook 1 本の時間切れ（540 秒）は、入口の登録の `timeout`
+  （600 秒）より短い。落ちた・切った hook は、会話の画面に「⚠ 答えずに終わった hook: <名前>」と出る
+- 止める答えが 2 つ以上あれば、わけを全部つないで返す。答えの合わせ方は `bash-hooks.sh` の頭
+- 前の版が 1 本ずつ登録した組は、このコマンドが外す。確かめるのは `jq '.hooks.PreToolUse' ~/.claude/settings.json`
+
 #### 解説動画を作る場面を知らせるフック
 
 `PostToolUse` フック（`nix/files/claude/hooks/video-offer-nudge.sh`）。設計を書き出した・
@@ -3708,6 +3717,8 @@ PR を作った瞬間に、「`pjp-video-explainer-offer` skill を読み、条�
 - 使うマシンは、dotfiles-private に登録したファイルか `~/dotfiles/flake.nix` に足したホストの `mkHome` に
   `agents.videoOffer.autoStart.enable = true;` を書く。反映は `home-manager switch`（`~/dotfiles/setup --update` でもよい）。
   settings.json は通らない
+- skill を配るときの条件 `<!-- @host: videoAutoStart -->`（`nix/files/claude/skills/README.md`）にもなり、false のホストには、答えを
+  待たずに作り始める手順の文を配らない。値を変えたら `~/dotfiles/setup --update` で skill も配り直す
 - `~/.claude/CLAUDE.md` の「解説動画を作るか聞く」の節は、値によらず同じ文（どちらにするかは skill が決める）
 - 名指しで頼んだ解説動画（`pjp-video-explainer-pictogram` / `pjp-video-explainer-dialogue`）は、値によらず作れる
 
@@ -3719,7 +3730,10 @@ PR を作った瞬間に、「`pjp-video-explainer-offer` skill を読み、条�
 
 subagent の中（入力に `agent_id` がある）・skill が無いマシン・ADR の dir の中の textbook や図・
 既存の PR を返しただけの `gh pr create`（stdout に `a pull request for branch … already exists`。`2>&1 | tail`
-でつなぐと exit code が隠れて成功として届く）では黙る。
+でつなぐと exit code が隠れて成功として届く）・`gh pr create` を打っていないコマンド（見分けは
+[Assignee の念押し](#pr-に-gh-の認証ユーザーを-assignee-で付けさせるフック)と同じ）では黙る。
+指揮役から依頼を受けた子の会話（hc の端末の label `pjp.role` が `child`。`pjp child new` が付ける）でも黙る（聞くのは指揮役の 1 か所。hc の端末の
+外・hc が答えないときは、子と分からないので知らせる）。
 user の `settings.json`（`${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json`）の `skillOverrides` で
 `pjp-video-explainer-offer` を `off` か `user-invocable-only`（Claude が skill を呼べない値）にしたときも黙る
 （dotfiles はこの key を書かない。聞くことも止めたいマシンが手で書く）。
@@ -3799,9 +3813,7 @@ ssh で入ったマシンの agent は手元の PC から転送された接続�
   接続（設定の一覧の道具・`nixos-rebuild` の `--target-host` など）は、説明を「理由 (Bash の説明から): <説明>」と出し、次から付けるよう
   Claude に足す 1 文は出さない（hook が付ける）
 - 64 KB（gawk・mawk の無いマシンでは 16 KB）を超えるコマンドは読まない（Bash を待たせないため）
-- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks` の `PreToolUse`・`PostToolUse`・`PostToolUseFailure`
-  に 1 件ずつ（`Bash`）足す。0 以外で終わった Bash には PostToolUse が来ず、PostToolUseFailure だけが来る
-  （Claude Code 2.1.306 で確かめた）
+- 入口 `bash-hooks.sh` が `PreToolUse`・`PostToolUse`・`PostToolUseFailure` で流す（[フックの登録](#フックの登録冪等更新時も毎回走る)）
 
 #### SSH の呼び出しに理由を付けるフック
 
@@ -3870,7 +3882,7 @@ pjp-dev-tracker の「repo に書くもの」）。判断は script がするの
   変数に入れたコマンド、`gh api` で書くコメント、`gh pr create --fill` は見えない。64 KB（gawk・mawk の無いマシンでは 16 KB）を
   超えるコマンドは中を読まず、参照か `git … push` があれば止めて、本文をファイルにするかコマンドを分けるよう返す
 - ユーザーが手で打つ push・PR は止めない（git の pre-push hook は使わない）
-- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 1 件（`Bash`）足す
+- 入口 `bash-hooks.sh` が `PreToolUse` で流す（[フックの登録](#フックの登録冪等更新時も毎回走る)）
 
 #### public な repo へ出す前に業務や private の語を確かめるフック
 
@@ -3923,7 +3935,7 @@ issue の文・release・`gh api` の書き込みを出そうとしたら、打�
   の mutation、`glab api`・`glab release`、`git subtree push`、annotated tag の message、ブラウザで上げる画像。引数の文の中の `$( )`
   （`cat` のほか）・値の分からない変数・`$'…'` の `\n`・`\t` のほかの escape は解けず、字のまま 1 段目にかける（`skip` のときは 1 段目
   しか残らないので、本文はファイルにして `--body-file` で渡す）。ユーザーが手で打つ push・PR は止めない
-- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 1 件（`Bash`）足す。Linux の agy・Codex にも、
+- 入口 `bash-hooks.sh` が `PreToolUse` で流す（[フックの登録](#フックの登録冪等更新時も毎回走る)）。Linux の agy・Codex にも、
   シェルの道具の PreToolUse にアダプタを挟んで置く（`bootstrap-agy-hooks.sh` のキー `dotfiles-public-vocab-guard`・`bootstrap-codex-hooks.sh`。
   [Antigravity の設定と導入](#antigravity-agy-の設定と導入)・[Codex CLI の設定と導入](#codex-cli-の設定と導入)）
 
@@ -3968,7 +3980,10 @@ skill が読まれなかったときの念押しが `PostToolUse`・`PostToolUse
 
 - 既存の PR を返しただけ（`a pull request for branch … already exists`）・PR の URL が無い（`--web` など）では黙る。subagent の
   中でも知らせる（subagent も PR を出す）
-- コマンドは近似で読む。heredoc の本文と引用符の中を外し、`;`・`&`・`|`・改行で分けて、`gh pr create` の後ろの語を見る（本文や
+- `gh pr create`（`gh pr new`）を打ったコマンドのときだけ見る。コマンドの頭か `;`・`&`・`|`・`(`・`` ` ``・改行の後ろに（`VAR=値`・`env`・
+  `bash -lc`・`pwsh -Command` を挟んでよい）あるかを 1 つの正規表現で見るので、`git grep 'gh pr create'` の出力に PR の URL や `pull request update failed` が
+  あっても黙る（登録の `if` は、`$VAR` や `$( )` のあるコマンドでは字が合わなくても hook を起こし、Codex CLI と Antigravity の登録には無い）
+- 指定は近似で読む。heredoc の本文と引用符の中を外し、`;`・`&`・`|`・改行で分けて、`gh pr create` の後ろの語を見る（本文や
   タイトルに `--assignee` と書いても指定と数えない）。引用符の中にだけ `gh pr create` があるとき（`bash -c '…'`）は、引用符の
   中を読み直す
 - 付けたくないマシンでは、user の `settings.json` の `skillOverrides` で `pjp-gh-pr-create` を `off` か `user-invocable-only` に
@@ -3995,8 +4010,7 @@ skill が読まれなかったときの念押しが `PostToolUse`・`PostToolUse
 - 拒否・時間切れは op の stderr の文言ではなく、op-reason の記録（`end` の `result`）で見る（op-reason は op の stderr を変えない）。
   `op-reason.exe` が動かず `launcher.ps1` に回った呼び出し（end の `fallback`）なら、問いの文にそれを添える（Smart App Control に
   止められたかの手がかり）。記録の形と断りの理由は op-reason の `docs/architecture/README.md`
-- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks` の `PreToolUse`・`PostToolUse`・`PostToolUseFailure` に
-  1 件ずつ（`Bash`）足す
+- 入口 `bash-hooks.sh` が `PreToolUse`・`PostToolUse`・`PostToolUseFailure` で流す（[フックの登録](#フックの登録冪等更新時も毎回走る)）
 
 #### gist やペースト共有のサービスへ上げさせないフック
 
@@ -4027,7 +4041,7 @@ dotfiles-private の [ADR 047](https://github.com/pollenjp/dotfiles-private/blob
   grep の引数・heredoc の本文に書いただけでは止めない。script のファイルの中（同じコマンドで書いたものを除く）・関数・alias・
   組み立てた URL・短縮 URL・一覧に無いサービスは見えない（手癖を止めるためのもので、回り込みを全部は塞げない）。64 KB（gawk・
   mawk の無いマシンでは 16 KB）を超えるコマンドは中を読まず、上げる形の文字があれば止めてコマンドを分けるよう返す
-- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 2 件（`Bash` と `mcp__.*[Gg]ist.*`）足す。
+- `Bash` は入口 `bash-hooks.sh` が `PreToolUse` で流し（[フックの登録](#フックの登録冪等更新時も毎回走る)）、MCP の tool（`mcp__.*[Gg]ist.*`）はこの script を直に登録する。
   MCP の tool の名前は `mcp__<server>__<tool>` なので、gist を名前に含む tool でだけ hook が走る
 
 #### venv の外への install と IaC の実物を変える操作を止めるフック
@@ -4058,7 +4072,7 @@ dotfiles-private の `docs/superpowers/plans/2026-11-13-lang-prefs-pack-dotfiles
 - IaC の分は host の option `dotfiles.agents.iacGuard.enable`（既定 `true`。旧 `dotfiles.claude.iacGuard.enable` も後方互換エイリアスあり）で外せる。外すのは、agent が sandbox で自分で
   プロジェクトを作って消すマシンだけ（止めると agent が進めない）。値は `~/.local/state/dotfiles/iac-guard.json`
   （`{"enable": <bool>}`）に落ち、hook が読む（無い・壊れているときは止める）。反映は `home-manager switch`。外しても install は止める
-- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 1 件（`Bash`）足す
+- 入口 `bash-hooks.sh` が `PreToolUse` で流す（[フックの登録](#フックの登録冪等更新時も毎回走る)）
 
 #### 作り始め・依存を足すコマンドで読む skill を知らせるフック
 
@@ -4078,7 +4092,7 @@ claude-skills の `docs/superpowers/specs/2026-11-13-lang-prefs-pack-design.md` 
   `mise exec --` も）を外した語を見る）。`bash -c '…'` の中と、オプションの値を前に置いたもの（`npm --prefix <dir> install …`）は
   読み落とす。32 KB を超える入力は読まない（作り始め・依存を足すコマンドは短く、jq の正規表現が長いコマンドで遅くなるため）
 - PreToolUse の `additionalContext` は tool の結果と一緒に Claude に届くので、PostToolUse と同じ時に読まれ、コマンドの成否によらない
-- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 1 件（`Bash`）足す
+- 入口 `bash-hooks.sh` が `PreToolUse` で流す（[フックの登録](#フックの登録冪等更新時も毎回走る)）
 - [Codex CLI](#codex-cli-の設定と導入) には PreToolUse に、[Antigravity](#antigravity-agy-の設定と導入) には PostToolUse に置く（agy の PreToolUse には文脈に文を差し込む口が無いので、
   agy ではコマンドを打った後の知らせになる）。どちらも文から Claude Code 固有の言い方（`Skill tool`・`CLAUDE.md`・`.claude/rules`）を外す
 
@@ -4103,8 +4117,7 @@ claude-skills の `docs/superpowers/specs/2026-11-13-lang-prefs-pack-design.md` 
 - コマンドは lang-nudge と同じ近似で読む（heredoc の本文と引用符の中を外し、単純コマンドの頭の代入と包みを外した語の頭が `ntn` か）。
   `pjp notion-profile ntn`・`exec` で包んだもの（頭の語が `pjp`）・`command -v ntn`・commit の message に書いただけのものでは知らせない。
   `bash -c '…'` の中は読み落とす。32 KB を超える入力は読まない
-- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse`・`hooks.PostToolUse`・`hooks.PostToolUseFailure` に
-  1 件ずつ（`Bash`）足す（0 以外で終わった Bash は `PostToolUseFailure` にだけ来る）
+- 入口 `bash-hooks.sh` が `PreToolUse`・`PostToolUse`・`PostToolUseFailure` で流す（[フックの登録](#フックの登録冪等更新時も毎回走る)）
 - Linux の Antigravity・Codex CLI にも、念押しのアダプタを挟んで置く（agy は PostToolUse の `run_command` に、打つ前の知らせ（`--event PreToolUse`。
   コマンドを打った後に届く）と出力を読むものの 2 件、Codex は PreToolUse と PostToolUse のシェル）。そのときは `CLAUDE_CONFIG_DIR` がその
   エージェントの設定の dir（skill の有る無しをそこで見る）になり、`PJP_HOOK_AGENT` で文から Skill tool の言い方を外す
@@ -5328,14 +5341,16 @@ claude-account audit: example-host (2026-11-28 21:00 JST・入れてから 330 �
 
 単一バイナリ `agent-selector`（実体は `nix/pkgs/agent-selector/`。Rust。`claude.enable`・`agy.enable`・`codex.enable` のいずれかが on のホストの PATH に `modules/agent-selector.nix` が入れる）は、組み立てるコマンド行をいつも見せ、その項目（コマンド / アカウントと option）を矢印キーで選んで Claude Code (`claude`)・Antigravity CLI (`agy`)・Codex CLI (`codex`) を起こす。
 Windows の PowerShell にも同じ短縮形・別名があり、CI が配った Release (無ければ cargo) から runner が置く（`win/README.md` の「[agent-selector (c / cs / a / x)](../win/README.md#agent-selector-c--cs--a--x)」）。
-設計は dotfiles-private の ADR 132（`docs/adr/132_agent_selector_*`）。前身は ADR 087・116・131。effort・model の既定を値にしたのは ADR 143（`docs/adr/143_*`）。選んだ行を shell の history に入れるのは ADR 137（下の「history に入れる」）。
+設計は dotfiles-private の ADR 132（`docs/adr/132_agent_selector_*`）。前身は ADR 087・116・131。effort・model の既定を値にしたのは ADR 143（`docs/adr/143_*`）。選んだ行を shell の history に入れるのは ADR 137（下の「history に入れる」）。サブコマンド省略時のエージェント選択モード・`--prompt`・`--yes`・初期値上書きオプションは ADR 173（`docs/adr/173_agent_selector_handoff_hub_toml_*`）。
 
 ```sh
-agent-selector <claude|agy|codex> [EXTRA_ARGS...]
+agent-selector [OPTIONS] [<claude|agy|codex>] [EXTRA_ARGS...]
+agent-selector [OPTIONS] -- [EXTRA_ARGS...]
+agent-selector  # サブコマンドを省略すると、先頭に「エージェント」項目 (claude / agy / codex) が出る
 c               # = agent-selector claude (cs・claude-selector も同じ)
 a               # = agent-selector agy (agy-selector も同じ。as は /usr/bin/as と衝突するため作らない)
 x               # = agent-selector codex (codex-selector も同じ)
-c -c            # 第 2 引数以降は一切パースせず、起動コマンドの末尾へそのまま透過する
+c -c            # サブコマンド (または --) より後ろは一切パースせず、起動コマンドの末尾へそのまま透過する
 # 対話の fish・bash では、選んだ行を shell が history に入れてから打つ (上矢印で同じ組を打ち直せる。下の「history に入れる」)
 ```
 
@@ -5358,11 +5373,16 @@ $ claude --effort high --model claude-opus-5-6 --dangerously-skip-permissions [-
 | `codex` (`x`・`codex-selector`) | `$ codex-git -c 'model_reasoning_effort="high"' -m gpt-6.3-astra --dangerously-bypass-approvals-and-sandbox --no-daemon [--search] [+ args]` (effort) | コマンド (**`codex-git`** / `codex`。PATH 不在は disabled)・effort (付けない (`~/.codex/config.toml` の既定を表示) / `-c model_reasoning_effort="<値>"` (low・medium・**high**・xhigh・max・ultra))・モデル (付けない (`~/.codex/config.toml` の既定を表示) / `-m` **`gpt-6.3-astra`** ほか主要 6 モデル / 手で打つ)・権限 / サンドボックス (**`--dangerously-bypass-approvals-and-sandbox`** / `--approve-for-me` / 付けない / workspace-write / read-only)・デーモン (**`--no-daemon`** / 付けない)・Web 検索 (**付けない** / `--search`)・追加引数 (**付けない** / 手で打つ) |
 
 - キー: ←→（h・l・Tab・Shift+Tab）で項目を移る（端で止まる）、↑↓（k・j・Ctrl+P・Ctrl+N・Home・End）で値を選ぶ（すぐコマンド行に出る）、`+` でどの項目からでも追加引数 (`[+ args]`) の自由入力へ一発で移る、Enter でどの項目からでも今のコマンド行のまま起こす（対話の fish・bash では shell が打つ。selector を直に呼んだとき (script など) は exec で置き換わる）。Esc・Ctrl+C でやめる（終了コード 130）。`agy` と `codex` は初期カーソルが `effort` なので、`↓` で即 effort、`→↓` で即モデル、`←` で `*-git` / 素のコマンドを切り替えられる
-- 選んでいる項目はコマンド行の中で反転表示になる（`NO_COLOR` なら色を付けず `{ }` で囲む）。付けない値は灰色の括弧（`[--effort]`・`[--model]`・`[+ args]` 等）で表示し、CLI には渡さない（既定が値の項目でも、「付けない」を選べば括弧に戻る）。第 2 引数以降の透過引数は `[+ args]` の直前に出る（項目ではない）。`-h`/`--help`・`-V`/`--version`・`--emit-line <FILE>` はサブコマンドより前のときだけ解釈する
+- 選んでいる項目はコマンド行の中で反転表示になる（`NO_COLOR` なら色を付けず `{ }` で囲む）。付けない値は灰色の括弧（`[--effort]`・`[--model]`・`[+ args]` 等）で表示し、CLI には渡さない（既定が値の項目でも、「付けない」を選べば括弧に戻る）。サブコマンドまたは `--` の後ろの透過引数は `[+ args]` の直前に、`--prompt <TEXT>` は `[+ args]` の直後に展開して出る。オプション（`--default-agent`・`--prompt`・`-y`/`--yes`・`--account`・`--permission`/`--skip-permissions`/`--no-skip-permissions`・`--effort`・`--model`・`--emit-line <FILE>`・`-h`/`--help`・`-V`/`--version`）はサブコマンドまたは `--` より前のときだけ解釈する
+- **エージェント選択モードと初期値上書き・`--prompt`・`--yes`**:
+  - `<claude|agy|codex>` を省略して開くと先頭に「エージェント」項目が表示され、上下キーでエージェントを切り替えると後続の項目とコマンド行プレビューがそのエージェントの仕様へ即座に切り替わる（各エージェントで選んだ状態は保持される。初期エージェントは `--default-agent <claude|agy|codex>` で指定でき、未指定時は `claude`）
+  - `--prompt <TEXT>` は選択中エージェントに合わせて起動引数の末尾へ初期プロンプトを付与する（`claude` と `codex` は `<TEXT>` で先頭が `-` なら `\n<TEXT>`、`agy` は `-i <TEXT>`。空文字列は終了コード 2）
+  - `--account <default|<名前>>`（`claude` のみ。`agy`・`codex` 固定時は `note:` を出して無視）・`--permission <skip|auto|default|accept-edits|plan|workspace-write|read-only>`（別名 `--skip-permissions` / `--no-skip-permissions`）・`--effort <none|low|medium|high|xhigh|max|ultra>`・`--model <none|<モデル名>>`（一覧外は「手で打つ」の確定値）は、TUI の初期カーソル位置と `--yes` の起動値の両方を上書きする（対象エージェント非対応の値は終了コード 2、TUI で非対応エージェントへ切り替えた先はそのエージェントの既定値）
+  - `--yes`（`-y`）を付けると TUI を開かず（端末チェックも不要）即座にコマンドを起動する（`--emit-line <FILE>` があれば 1 行を FILE に書いて 0 で終わり、選択コマンドが PATH に見つからなければ終了コード 127）
 - 字を打つ値（モデルの「手で打つ」・claude の Remote Control の「名前を付ける」・末尾の追加引数 `[+ args]` の「手で打つ」）は、その行で Enter を押すと入力を開始し、Enter で確定して一覧へ戻り、もう一度 Enter で起こす。プレースホルダ（`<モデル名>`・`<名前>`・`<追加引数>`）のまま Enter を押すと、起こさずにその項目の入力へ移る。追加引数は空白区切り・`'...'` / `"..."` 引用・`\` エスケープのシェル風分割で複数の引数へ分け、空のまま確定すると「付けない」へ戻る
 - herdr-app の prefix の mod（`Shift+G`）は画面を挟まず、`agent-selector claude` の既定と同じ引数（`claude --effort high --model claude-opus-5-6 --dangerously-skip-permissions`）で直に `claude` を起こす
 - `selector` は claude のアカウント名に使えない（`claude-account add selector` は断る。`claude-selector` の別名と重なるため）
-- 端末でなければ（パイプ・`hc exec` など）何もせずに終了コード 2 で止まる。選ばずに起こすなら `claude`・`agy-git`・`codex-git` 等を直に打つ
+- `--yes` が無く端末でなければ（パイプ・`hc exec` など）何もせずに終了コード 2 で止まる。選ばずに起こすなら `--yes` を付けるか、`claude`・`agy-git`・`codex-git` 等を直に打つ
 - **history に入れる**: 対話の fish・bash では、略語が呼ぶ `agent-selector` は shell の function（`nix/pkgs/agent-selector/shell/` の `agent-selector.fish`・`agent-selector.sh`。`modules/agent-selector.nix` が fish の functions と `~/.bashrc` に置く）で、selector に `--emit-line <一時ファイル>` を付けて呼ぶ。selector は起こさず、組み立てた 1 行（bash と fish のどちらで読んでも同じ引数になる形。画面の `$ …` と同じ字）を書いて 0 で終わり、function がそれを history に入れてから `eval` で打つ。上矢印で同じ組をそのまま打ち直せる（Windows の PowerShell も同じ。`win/README.md` の「[agent-selector (c / cs / a / x)](../win/README.md#agent-selector-c--cs--a--x)」）
   - fish は `history append` で入れる（改行・CR を含む行も 1 項目のまま読み戻せる）。呼んだ行（abbr を広げた `agent-selector claude`）も history に残る
   - bash は `history -s` で、呼んだ行（`c` など）を選んだ行に置き換える。改行を含む行は history に入れずに打つ（`HISTTIMEFORMAT` の無い bash は HISTFILE に書くときに行で割り、次の bash で別の項目になる）。そのときは呼んだ行が残る

@@ -20,6 +20,8 @@
 #     裏で作り始めることを言う。false・ファイルが無い・空・壊れている (後ろのゴミを含む)・文字列の "true" では聞く
 #   - それ以外 (失敗した PR・既存の PR を返しただけの gh pr create (already exists)・タグの無いページ・
 #     上書き・関係ないファイル・ADR の dir の中の textbook や図・ADR の一覧) では黙る
+#   - gh pr create を打っていないコマンド (git grep 'gh pr create'・コメント) では、出力に PR の URL があっても黙る
+#   - hc の端末の label pjp.role が child の会話 (指揮役の子) では黙る。hub・label なし・hc が落ちた・hc が無いときは知らせる
 #   - subagent の中・skill が無いマシン・壊れた入力・「このセッションでは作らない」の印が
 #     あるセッションでも黙り、いつも exit 0
 #   - settings.json の skillOverrides で skill を Claude が呼べない値 (off・user-invocable-only。
@@ -35,6 +37,9 @@ here=$(
 script=${1:-${here}/../files/claude/hooks/video-offer-nudge.sh}
 work=$(mktemp -d "${TMPDIR:-/tmp}/video-offer-nudge-test.XXXXXX")
 trap 'rm -rf "${work}"' EXIT
+
+# 試験を流す会話が hc の端末の中でも、その端末を見に行かせない
+unset HC_TERMINAL_ID
 
 pass=0
 fail=0
@@ -379,6 +384,45 @@ if [[ ${r1} == *"PR の URL を返すときに解説動画を作るかを聞く�
   ok "空の claude-video-offer.json・true の後ろにゴミがあるものでは作るかを聞く"
 else
   ng "空の claude-video-offer.json・true の後ろにゴミがあるものでは作るかを聞く" "r1=${r1} out=$(cat "${work}/out")"
+fi
+
+# 33. gh pr create を打っていないコマンド (出力に前の PR の URL がある) → 黙る。"$( )" の中や、その後ろで作る形 → 知らせる
+s=""
+for c in "git grep -n 'gh pr create' -- nix" 'gh pr view 3 # gh pr create の前' "bash -c \"rg 'gh pr create'\""; do
+  run "${with_skill}" "$(bash_input "${c}" 'https://github.com/o/r/pull/3')"
+  silent || s+="[${c}] $(cat "${work}/out") "
+done
+# shellcheck disable=SC2016 # hook に渡すコマンドの $( ) を文字のまま書く
+for c in "bash -lc 'cd r && gh pr create --fill'" 'url="$( (gh pr create --fill) )"' 'msg="$(echo x)"; gh pr create -t "my title"'; do
+  run "${with_skill}" "$(bash_input "${c}" 'https://github.com/o/r/pull/36')"
+  [[ $(context) == *"(https://github.com/o/r/pull/36)"* ]] || s+="[${c}] $(cat "${work}/out") "
+done
+if [[ -z ${s} ]]; then
+  ok "gh pr create を打っていないコマンドでは黙り、\"\$( )\" や bash -c の中で打てば知らせる"
+else
+  ng "gh pr create を打っていないコマンドでは黙り、\"\$( )\" や bash -c の中で打てば知らせる" "${s}"
+fi
+
+# 34. 指揮役の子の会話 (hc の端末の label pjp.role が child) → 黙る。子と分からないとき → 知らせる
+mkdir -p "${work}/bin"
+printf '#!%s\n[[ $* == "get t9 --json" ]] || exit 9\ncat "%s"\n' "${BASH}" "${work}/hc.json" >"${work}/bin/hc"
+chmod +x "${work}/bin/hc"
+as_terminal() { # <hc get の答え (空なら hc が落ちる)>: 端末 t9 の会話として gh pr create を流したあとの hook を流す
+  rm -f "${work}/hc.json"
+  [[ -z $1 ]] || printf '%s' "$1" >"${work}/hc.json"
+  HC_TERMINAL_ID=t9 PATH="${work}/bin:${PATH}" run "${with_skill}" "$(bash_input 'gh pr create --fill' 'https://github.com/o/r/pull/37')"
+}
+as_terminal '{"parent":"t1","labels":{"pjp.role":"child"}}'
+s=""
+silent || s+="[child] $(cat "${work}/out") "
+for a in '{"labels":{"pjp.role":"hub"}}' '{"parent":"t1","labels":{}}' '{broken' ''; do
+  as_terminal "${a}"
+  [[ $(context) == *"(https://github.com/o/r/pull/37)"* ]] || s+="[${a}] $(cat "${work}/out") "
+done
+if [[ -z ${s} ]]; then
+  ok "指揮役の子の会話では黙り、子と分からなければ知らせる"
+else
+  ng "指揮役の子の会話では黙り、子と分からなければ知らせる" "${s}"
 fi
 
 echo "== ${pass} passed, ${fail} failed"

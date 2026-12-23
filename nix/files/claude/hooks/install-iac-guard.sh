@@ -77,7 +77,7 @@
 #
 # ## 登録
 #
-# scripts/bootstrap-claude-hook.sh が settings.json の hooks の PreToolUse に 1 件 (matcher Bash) 足す。
+# Bash の hook の入口 bash-hooks.sh が PreToolUse で流す (入口の登録は scripts/bootstrap-claude-hook.sh)。
 #
 # Windows の Claude Code では、同じふるまいを Rust に写した win/runner/src/hooks/guard/iac.rs (lexer は guard/lex.rs) が動く (Git Bash に jq
 # が無いため。PowerShell の tool のコマンドも読み、Windows の runner が matcher Bash|PowerShell で登録する。Windows の runner は
@@ -86,8 +86,8 @@
 
 set -u -o pipefail
 
-# 黙って抜ける場合も、先に stdin を読み切る (書き手の Claude Code を待たせない)
-input=$(cat) || exit 0
+# 黙って抜ける場合も、先に stdin を読み切る (書き手の Claude Code を待たせない)。入口 bash-hooks.sh から読まれたときは、入口が読んだ入力を使う
+input=${dotfiles_hook_input-$(cat)} || exit 0
 
 # IaC の guard を外したマシンか (上の「IaC の guard を外す」)
 iac_on=1

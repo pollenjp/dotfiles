@@ -307,7 +307,7 @@ fn short(p: &Path) -> String {
     paths::contract_home_here(p)
 }
 
-/// ハブ PC 上のローカルルール (`~/.config/pjp/hub.toml` の `[child]` と `~/.config/pjp/child-rules.md`) の状態 1 行。
+/// ハブ PC 上のローカルルール (`~/.config/pjp/hub.toml` の `[child]`・`[handoff]` と `~/.config/pjp/child-rules.md`) の状態 1 行。
 pub fn local_rules_line(config_dir: &Path) -> Line {
     const LABEL: &str = "ローカルルール";
     let hub_path = config_dir.join("hub.toml");
@@ -316,14 +316,35 @@ pub fn local_rules_line(config_dir: &Path) -> Line {
     let mut warn = false;
     let hub_part: Option<String> = match std::fs::read_to_string(&hub_path) {
         Ok(text) => match toml::from_str::<toml::Table>(&text) {
-            Ok(table) => table
-                .get("child")
-                .and_then(toml::Value::as_table)
-                .filter(|c| !c.is_empty())
-                .map(|c| {
-                    let summary = summarize_child_table(c);
-                    format!("hub.toml [child] あり ({summary})")
-                }),
+            Ok(table) => {
+                if let Err(e) =
+                    pjp_core::hub_config::validate_top_keys(&table, &hub_path).and_then(|()| {
+                        pjp_core::hub_config::parse_handoff_rules(Some(&table), &hub_path)
+                            .map(|_| ())
+                    })
+                {
+                    warn = true;
+                    Some(format!("hub.toml の設定エラー ({e})"))
+                } else {
+                    let child_summary = table
+                        .get("child")
+                        .and_then(toml::Value::as_table)
+                        .filter(|c| !c.is_empty())
+                        .map(summarize_child_table);
+                    let handoff_summary =
+                        pjp_core::hub_config::parse_handoff_rules(Some(&table), &hub_path)
+                            .ok()
+                            .and_then(|h| h.inline_summary());
+                    match (child_summary, handoff_summary) {
+                        (Some(c), None) => Some(format!("hub.toml [child] あり ({c})")),
+                        (None, Some(h)) => Some(format!("hub.toml [handoff] あり ({h})")),
+                        (Some(c), Some(h)) => {
+                            Some(format!("hub.toml [child] あり ({c})・[handoff] あり ({h})"))
+                        }
+                        (None, None) => None,
+                    }
+                }
+            }
             Err(e) => {
                 warn = true;
                 Some(format!("hub.toml の読込エラー ({e})"))

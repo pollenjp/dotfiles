@@ -6,8 +6,8 @@
 //!    一番上の `tests/` の下・`.pjp-export-ignore` に当たるもの・`.pjp-export-ignore` そのもの・dotenv のファイル (`.env`・`.env.*`。
 //!    見本の `.env.example` は写す) は写さない
 //! 3. `SKILL.md` と `references/**/*.md` を部分 render する ([`crate::render`] の export の読み方): `@private` と
-//!    `@host: privateSkills`・`@host: devTracker` を off として畳み (`!` の否定は on)、`@agent` 系と `@host: onePassword` と
-//!    `@SKILL_DIR@` はそのまま残す。出る枝の `@include` は中身を入れ (中も部分 render)、出ない枝の `@include` は外す。中身を入れる
+//!    `onePassword` のほかの `@host` を off として畳み (`!` の否定は on)、`@agent` 系と `@host: onePassword` と
+//!    `@SKILL_DIR@` はそのまま残す。中身が全部消えた `references/**/*.md` は出さない。出る枝の `@include` は中身を入れ (中も部分 render)、出ない枝の `@include` は外す。中身を入れる
 //!    先は 2. の写す元 (`src` の中で、git が追うか ignore に当たらない新しいもの) のうち、写さないものでないファイルだけ。`src` の外
 //!    (`include_root` を広げても)・git が ignore するもの・`.pjp-export-ignore` に当たるものなどなら誤り
 //! 4. `SKILL.md` の frontmatter の `metadata:` から `pjp-public-export: true` の行を外す (ほかのキーが無ければ `metadata:` の行ごと)
@@ -208,6 +208,9 @@ pub fn export_public(
             .render_path(&path)
             .map_err(|e| format!("{rel}: {e}"))?;
         let rendered = finish(lines, None);
+        if rel != "SKILL.md" && rendered.is_empty() {
+            continue;
+        }
         let text = if rel == "SKILL.md" {
             insert_after_frontmatter(&frontmatter::strip_public_export(&rendered))
         } else {
@@ -429,7 +432,7 @@ fn kind_of(ty: std::fs::FileType) -> EntryKind {
 }
 
 /// `git -C <dir> ls-files -z <args>` の並び (`dir` からの相対パス。`/` 区切り)。
-fn git_ls_files(dir: &Path, args: &[&str]) -> Result<Vec<String>, String> {
+pub(crate) fn git_ls_files(dir: &Path, args: &[&str]) -> Result<Vec<String>, String> {
     let mut cmd = std::process::Command::new("git");
     cmd.arg("-C").arg(dir).args(["ls-files", "-z"]).args(args);
     for name in GIT_REPO_ENV {
@@ -661,6 +664,7 @@ mod tests {
     //! ## 確かめること
     //!
     //! - 印 (`metadata.pjp-public-export: true`) が無ければ誤り (`force` なら出す)。印の値が読めなければ `force` でも誤り
+    //! - onePassword のほかの `@host` は off として畳み、中身が全部消えた references の .md は出さない
     //! - SKILL.md・references の部分 render、印の行と空になった `metadata:` の削除、頭の印の挿入
     //! - 写すもの・写さないもの (tests/・.pjp-export-ignore・include の先・ignore の一覧そのもの・dotenv)、実行の権限を保つ
     //! - git の work tree の中では、git が ignore するもの (`scratch-*`・`__pycache__/`) を写さず、追っていない新しいファイルは写して
@@ -684,6 +688,10 @@ mod tests {
         );
         t.write("private/pjp-x/references/_shared.md", "shared <!-- note -->\n<!-- @host: !privateSkills -->\nno private skills\n<!-- @end -->\n");
         t.write("private/pjp-x/references/_secret.md", "secret\n");
+        t.write(
+            "private/pjp-x/references/auto-start.md",
+            "<!-- @host: videoAutoStart -->\nauto\n<!-- @end -->\n",
+        );
         t.write(
             "private/pjp-x/references/guide.md",
             "# guide\n<!-- @private -->\nhidden\n<!-- @end -->\n",

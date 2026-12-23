@@ -125,6 +125,22 @@ else
   ng "初回同期" "rc=${rc} ls=$(ls -la "${skills_dest}")"
 fi
 
+# 1b. 描けない skill (条件の名前を知らない古い render で流したときと同じ誤り) -> 知らせ、前に配ったものと記録を残す
+before=$(cat "${skills_dest}/pjp-sample/SKILL.md" "${skills_dest}/pjp-hc-child/SKILL.md")
+for f in "${clone_dir}/skills/pjp-sample/SKILL.md" "${store_dir}/${base_hash}-pjp-hc-child/SKILL.md"; do
+  printf '<!-- @host: unknownCondition -->\nx\n<!-- @end -->\n' >>"${f}"
+done
+err=$(HOME="${home_dir}" NIX_STORE_DIR="${store_dir}" AGENT_RENDER_SH="${agent_render}" \
+  bash "${script}" --dir "${clone_dir}" 2>&1 >/dev/null)
+rc=$?
+if [[ ${rc} == 0 && $(cat "${skills_dest}/pjp-sample/SKILL.md" "${skills_dest}/pjp-hc-child/SKILL.md") == "${before}" ]] \
+  && grep -q -F 'skills/pjp-sample: ビルド展開に失敗しました' <<<"${err}" \
+  && grep -q -F 'skills/pjp-hc-child: ビルド展開に失敗しました' <<<"${err}"; then
+  ok "描けなかった skill は知らせて、前に配ったものを残す"
+else
+  ng "描けない skill" "rc=${rc} err=${err} ls=$(ls -la "${skills_dest}")"
+fi
+
 # 2. 上流削除・土台削除 -> 掃除され外部 skill は残る
 rm -rf "${clone_dir}/skills/pjp-sample"
 : >"${state_dir}/codex-base-skills.tsv"

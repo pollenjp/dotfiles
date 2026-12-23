@@ -41,8 +41,7 @@
 #
 # ## 登録
 #
-# scripts/bootstrap-claude-hook.sh が settings.json の hooks の PreToolUse・PostToolUse・PostToolUseFailure に 1 件ずつ (matcher Bash) 足す。
-# 0 以外で終わった Bash は PostToolUseFailure にだけ来るので、Post は 2 つとも登録する (ssh-agent-notice.sh と同じ)。
+# Bash の hook の入口 bash-hooks.sh が PreToolUse・PostToolUse・PostToolUseFailure で流す (入口の登録は scripts/bootstrap-claude-hook.sh)。
 #
 # Codex CLI (PreToolUse・PostToolUse。nix/files/codex/hooks/codex-nudge-adapter.sh) と Antigravity (PostToolUse と PreInvocation。
 # nix/files/agy/hooks/agy-nudge-adapter.sh) でも、アダプタが入力を直してこの script を流す。そのとき CLAUDE_CONFIG_DIR はそのエージェントの
@@ -54,8 +53,8 @@
 
 set -u -o pipefail
 
-# 黙って抜ける場合も、先に stdin を読み切る (書き手の Claude Code を待たせない)
-input=$(cat) || exit 0
+# 黙って抜ける場合も、先に stdin を読み切る (書き手の Claude Code を待たせない)。入口 bash-hooks.sh から読まれたときは、入口が読んだ入力を使う
+input=${dotfiles_hook_input-$(cat)} || exit 0
 
 # 当たる語を含まない入力は読まない (この hook は Bash のたびに走る)
 case ${input} in

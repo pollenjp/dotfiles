@@ -1,28 +1,19 @@
 # 閉包スキャンの findings (dotfiles の `nix/`)
 
-flake.lock を上げる `update` (`nix/scripts/flake-lock-age.sh update "$PWD/nix"`) の最後に、閉包スキャン
-(`nix/scripts/closure-scan.sh`。ADR 006) が自動で挟まる。dotfiles の `nix/` には whitelist (`nix/vulnxscan-whitelist.csv`) が
-あるので、スキャンは `scan` モード = ゲートとして働き、whitelist に無い findings があると終了コード 1 で落ちる。ここが人の判断を
-要るゲートで、その扱いがこのファイルの中身。
+flake.lock を上げる `update` (`nix/scripts/flake-lock-age.sh update "$PWD/nix"`) の最後に、閉包スキャン (`nix/scripts/closure-scan.sh`) が
+ゲートとして挟まり、whitelist (`nix/vulnxscan-whitelist.csv`) に無い findings があると終了コード 1 で落ちる。数分〜十数分かかるので、裏で
+流して出力を追う。
 
 ## ゲートが落ちたときの状態
 
-| | 状態 |
-| --- | --- |
-| worktree の `nix/flake.lock` | すでに書き換わっている (作業ツリーが dirty) |
-| PR | まだ出していない。出すと CI の閉包スキャン (`nix` の `closure-scan`) も同じ findings で落ちる |
-
-- 素で打ち直しても同じところで止まる。lock はもう猶予を満たす直近を指していて、`update` は (その間に新しい公開が猶予を越えて
-  いなければ) 同じ revision を選び直し、同じ findings で同じゲートに当たる。findings を片付けるまで前へ進まない
-- `--no-scan` で飛ばすことは選択肢に入れない。この照合は「発覚済みの侵害バージョンを猶予のあいだ固定し続ける」という遅延に
-  固有のリスクを塞ぐために入れたもので (ADR 006)、飛ばすと遅延だけが残る
-- 閉包の build と grype の DB の取得があるので、数分〜十数分かかる。裏で流して出力を追う
+- worktree の `nix/flake.lock` はすでに書き換わっている。PR を出すと、CI の閉包スキャンも同じ findings で落ちる
+- 素で打ち直しても、その間に新しい公開が猶予を越えていなければ、同じ revision を選び直して同じ所で止まる。findings を片付けるまで前へ進まない
+- `--no-scan` で飛ばすことは選択肢に入れない (発覚済みの侵害バージョンを猶予のあいだ固定し続けるのを防ぐ照合なので、飛ばすと遅延だけが残る)
 
 ## スキャナ (sbomnix) を組めずに止まったとき
 
-`closure-scan` が「sbomnix を組めませんでした。試した pin:」で止まったら、findings ではなくスキャナの用意で落ちている (ADR 040)。
-新しい pin でも、git の履歴の前の pin (新しい順に 3 つまで) でも sbomnix を組めなかった。ゲートの判定に届いていないので、
-下の 2 択の話ではない。
+「sbomnix を組めませんでした。試した pin:」で止まったら、findings ではなくスキャナの用意で落ちている (新しい pin でも、git の履歴の前の
+pin でも組めなかった)。ゲートの判定に届いていないので、下の 2 択の話ではない。
 
 - 並んだ pin とわけ (最初に組めなかった derivation か、`flake.lock を読めない: …` の nix のエラー) を出す。前の pin がどれも
   「読めない」なら、pin ではなく script か nix の側の問題なので、そのわけを添えて報告する
@@ -38,18 +29,10 @@ flake.lock を上げる `update` (`nix/scripts/flake-lock-age.sh update "$PWD/ni
 
 ## findings を読む
 
-`closure-scan` は成果物のディレクトリを出力に出す。既定は `mktemp -d` なので毎回変わる。出力から拾う。
+出力の「成果物:」の行のディレクトリ (毎回変わる) を見る: `new-findings.txt` (whitelist に無い findings。`vuln_id<TAB>package`)・`vulns.csv`
+(全件。whitelist の列つき)・`report.txt` (findings の表)・`scanner.txt` (照らした sbomnix と、取った pin)・`sbom.csv`。
 
-```
-成果物: /tmp/tmp.XXXXXXXX
-  new-findings.txt   <- whitelist に無い findings ("vuln_id<TAB>package")
-  vulns.csv          <- 全件。whitelist / whitelist_comment 列つき
-  report.txt         <- 上に出した findings の表 (whitelist に無いものと受け入れた件数。vulns.csv から作る。CI の summary もこれ)
-  scanner.txt        <- 照らした sbomnix と、どの pin から取ったか (退いたなら組めなかった pin も)
-  sbom.csv / sbom.cdx.json / sbom.spdx.json
-```
-
-貼り直したり後から読み返したりするなら、場所を固定して単体で流す (ゲートせず表示だけの `report` を使う。`scan` は CI と同じで落ちる)。
+後から読み返すなら、場所を固定して単体で流す (`report` は表示だけでゲートしない)。
 
 ```sh
 ./nix/scripts/closure-scan.sh report --out-dir <scratchpad>/closure-scan-out
@@ -61,15 +44,9 @@ flake.lock を上げる `update` (`nix/scripts/flake-lock-age.sh update "$PWD/ni
 
 ### A. CPE の誤マッチ (実在しない)
 
-vulnix・Grype はパッケージ名から CPE を引くので、同名の別製品の CVE を拾う。導入の時点で 8 件見つかっており (ADR 006)、
-whitelist に実例が残っている。
-
-| findings | 実際 |
-| --- | --- |
-| `CVE-2007-1397` / `fish` | IRC の暗号化プラグイン FiSH の CVE。fish shell ではない |
-| `CVE-2021-21684` / `git` | Jenkins の Git Plugin の CVE。git 本体ではない |
-
-判定は advisory の本文の影響製品・CPE を読み、閉包に入っているパッケージと一致するかを見る。「名前が同じ」を一致の根拠にしない。
+vulnix・Grype はパッケージ名から CPE を引くので、同名の別製品の CVE を拾う (`CVE-2007-1397` / `fish` は IRC の暗号化プラグイン FiSH、
+`CVE-2021-21684` / `git` は Jenkins の Git Plugin のもの)。advisory の本文の影響製品・CPE を読み、閉包に入っているパッケージと一致するかを
+見る。「名前が同じ」を一致の根拠にしない。
 
 ### B. 実在する CVE
 
@@ -82,7 +59,7 @@ whitelist に実例が残っている。
 
 ## 2 択と、ユーザーに聞く線
 
-対応は 2 つしかない (ADR 006 §7。`closure-scan.sh` のエラーの文も同じ)。
+対応は 2 つしかない。
 
 1. **pin を動かす**: `flake-lock-age.sh resolve`・`update`。修正が猶予より新しい側にしか無いなら、`nix/release-age.nix` に期間付きの
    例外を足すか、`--min-age-days N` を下げる判断まで含む。例外は全体 (nixpkgs 全体を日付まで)・一部 nixpkgs (その package だけを
@@ -91,9 +68,8 @@ whitelist に実例が残っている。
 2. **意図して受け入れる**: `closure-scan.sh baseline` で whitelist へ追記し、comment に理由を書いて commit
 
 > ⚠️ **どちらも、実行する前にユーザーへ持っていく。**
-> whitelist は ADR 006 が明言しているとおり「安全と確かめた」印ではなく増分検知の基準線で、追記はリスク受容の意思表示。
-> `--min-age-days` を下げるのは ADR 005 の遅延を意図して外す判断で、例外を足すのはそれを日付と範囲で区切って外す判断。
-> どれも人が決めること。
+> whitelist は「安全と確かめた」印ではなく増分検知の基準線で、追記はリスク受容の意思表示。`--min-age-days` を下げるのは遅延を意図して
+> 外す判断で、例外を足すのはそれを日付と範囲で区切って外す判断。どれも人が決めること。
 
 ### Claude がすること
 
@@ -118,14 +94,8 @@ whitelist に実例が残っている。
 - `--no-scan`
 - `flake.lock` を手で戻す・`git checkout` で捨てる (更新を無かったことにするのも判断)
 
-承認が出たら実行する。`baseline` が書く comment は
-
-```
-"baseline (YYYY-MM-DD): この時点の既知として受け入れ。理由は棚卸しで追記"
-```
-
-という定型なので、**承認で出た理由に書き換えてから** commit する。定型のまま残すと基準線が読めなくなる (既存 67 件の棚卸しが
-宿題として残っているのと同じ状態を増やす)。
+承認が出たら実行する。`baseline` が書く comment は定型 (「baseline (YYYY-MM-DD): … 理由は棚卸しで追記」) なので、**承認で出た理由に
+書き換えてから** commit する (定型のままだと基準線が読めなくなる)。
 
 ## 片付けたら
 

@@ -5,7 +5,7 @@
 //! | --- | --- |
 //! | `CLAUDE.md` | `win/claude-code/CLAUDE.windows.md` (Windows の冒頭) + 空行 + `nix/files/agents/INSTRUCTIONS.md` (claude 向け展開) (+ ホストの値の道具 `devTracker` が true なら `nix/files/agents/INSTRUCTIONS.dev-tracker.md`、それ以外で `windowsCcPages` が true なら `nix/files/agents/INSTRUCTIONS.cc-pages-tracker.md`)。記録つきのコピー (Windows 側で変えたら衝突) |
 //! | `skills/`・`agents/`・`commands/` | `nix/files/claude/<種類>/` の中身を 1 つずつ。ディレクトリは junction、ファイルは記録つきのコピー (claude-skills の手順と同じ `linker`)。`win/claude-code/skip-skills.txt` の skill は張らない。skill の依存の表 (`groups.json` の skills。ハブと子の土台の skill) の skill は、表の道具 (herdrHub) が off のホストには張らず (前に張ったものは外す)、claude-skills の片付けの PR までは claude-skills の写しに譲る (下) |
-//! | `hooks\dotfiles-claude.exe` | この runner の exe の写し。hook と status line の口 (`claude-hook <名前>`・`claude-statusline`。中身は `crate::hooks`)。dotfiles が持つ生成物なので、違えば書き直す |
+//! | `hooks\dotfiles-claude.exe` | この runner の exe の写し。hook と status line の口 (`claude-hook <名前>…`・`claude-statusline`。中身は `crate::hooks`)。dotfiles が持つ生成物なので、違えば書き直す |
 //!
 //! 記録は `%LOCALAPPDATA%\dotfiles\state\claude-files.deployed.json`。clone を pull したら `dotfiles apply` で配り直す
 //! (dotfiles-private の docs/adr/065_win_claude_config_*)。
