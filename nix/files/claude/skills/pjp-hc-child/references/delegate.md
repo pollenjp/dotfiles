@@ -70,7 +70,7 @@ effort・子の使い回し・pack・答えてよい範囲・依頼の雛形は 
      「・last で後回し」が付く (`次点 <machine> (SSH 先・last で後回し)`)。hub.toml の exclude・last に `hc machine ls` に無い
      名前があれば、その行も出る (綴りの誤りかもしれない)。`マシン:` の行に「(自動で選んだ)」、`note 用:` の
      行の末尾に「マシンは自動で <machine> (…)」が付く。`--dry-run` でも測って選ぶ (測る・探るのは読むだけ)
-   - hub.toml で変えられる (無い鍵は既定。知らない鍵・形の違う値は、測る前に止まる):
+   - hub.toml で変えられる (無い鍵は既定。知らない鍵・形の違う値は止まる。`pjp child rules --init` でコメント付き雛形を作成でき、既存ファイルは上書きしない):
 
      ```toml
      default_machine = "auto"   # 省いても自動。machine の名前・local・wsl なら、それに決める
@@ -83,9 +83,24 @@ effort・子の使い回し・pack・答えてよい範囲・依頼の雛形は 
      min_free_cores = 1         # SSH 先の空きコアの下限
      min_free_mem_gib = 4       # SSH 先の空きメモリの下限 (GiB)
      min_free_disk_percent = 10 # SSH 先のディスクの空きの下限 (全体に対する %。0〜100)
+
+     [child]
+     default_cli = "inherit"      # inherit (親端末引き継ぎ) | claude | agy | codex
+     default_effort = "high"      # low | medium | high | xhigh | max
+     max_effort = "max"           # 明示 --effort・restart にも効く上限キャップ (--no-effort-cap で外せる)
+     default_account = "inherit"  # inherit | default | <アカウント名> (claude のみ。agy・codex では無視)
+
+     [child.claude]               # [child.agy]・[child.codex] も同じ 3 鍵 (CLI 別が [child] より優先)
+     default_effort = "high"
+     max_effort = "max"
+     model = "claude-opus-5-6"    # --model が最優先。claude は claude-args.toml の --model を差し替え、agy・codex は --model を追加
      ```
 
-   - `restart`・`cleanup` は控えのマシン (立てたときのマシン) を使い、選び直さない
+   - **ローカルルールの確認 (`pjp child rules`) と鮮度ガード:**
+     - `pjp child rules` で `hub.toml` の要約と `~/.config/pjp/child-rules.md` (自然言語の運用ルール) 全文を確認できる (`--path` で 2 ファイルの絶対パス、`--init` で未作成ファイルのみ雛形作成)
+     - `child-rules.md` に HTML コメント (`<!-- ... -->`) 以外の本文がある場合、確認済み SHA-256 を `<state_dir>/rules-seen/<scope>.sha256` へ記録する (`pjp child rules` と `pjp child new --dry-run` で記録)
+     - `pjp child new` の本実行時に未確認または更新されていれば、worktree・space を作らず最新全文と `[child]` 要約を表示しつつ最新 SHA-256 を記録し終了コード 1 で止まる。内容を確認して引数・方針を見直し、そのまま `pjp child new` を打ち直す (空・コメントのみ・ファイル無しでは発動しない)
+   - `restart`・`cleanup` は控えのマシン (立てたときのマシン) を使い、選び直さない (`restart` は同じ CLI なら控えの `model` を引き継ぎ、`--cli` で別 CLI へ切り替えたときは前の `model` を引き継がず新 CLI 向けの `[child.<cli>].model` か既定を使う。`--model` で上書き・`max_effort` キャップも `--no-effort-cap` 無しなら適用)
 2. 子のマシンを `hc exec` で 1 回だけ探り、HOME・claude・agy・`~/.gemini` とログイン済みの印・ghq・claude-account の場所・repo の checkout を読む (`--on local` の Windows ハブでは `sh` に頼らず PATH・ファイルシステム・`ghq list` で直接探る。claude-account は PATH か `%LOCALAPPDATA%\dotfiles\bin\claude-account.exe`)。
    - `claude` の子: claude が PATH に無ければ `~/.nix-profile/bin/claude`・`~/.local/state/nix/profiles/profile/bin/claude` (home-manager)、次に前の mise の `~/.local/share/mise/installs/claude/latest/claude` を使う (core を素の login の env で立てたマシンでは PATH に無いことがある)。名前のアカウントで立てるなら、続けて launcher `claude-<名前>` の場所とアカウントの用意 (子のマシンに `claude-account` があれば `claude-account check <名前>`) を確かめ、だめならここで止まる。素の claude で立てるなら、子のマシンに claude-account があれば `claude-account check default` を確かめる (下の「アカウント」)
    - `agy` の子: PATH・`~/.local/share/mise/shims/agy`・`~/.local/share/mise/installs/aqua-google-antigravity-antigravity-cli/latest/agy`・`~/.local/bin/agy` (Windows は PATH と `%USERPROFILE%\.local\bin\agy.exe`) から `agy` を探し、`~/.gemini/antigravity-cli/jetski_state.pbtxt` (空でないファイル) または環境変数 `GEMINI_API_KEY`・`AGY_ADC_AUTH` でログイン済みかも確かめる (dotfiles が初回ログイン前から `~/.gemini/` を配るホストでも未ログインのまま SSH OAuth 待ちで止まらないようにするため。probe ではブラウザや対話プロンプトを開くコマンドを叩かない)。未導入・未ログインのホストは止まる (`--on` 省略の自動選択ではそのホストを外す)。SSH/WSL にログイン済み `agy` が無く手元のローカルにログイン済み `agy` がある場合は、黙って OS の違うローカルに落とさず `--on local` と `hub.toml` の `[auto] order` に `"local"` を足す案内を出す

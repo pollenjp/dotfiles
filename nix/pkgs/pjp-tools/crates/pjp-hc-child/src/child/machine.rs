@@ -21,6 +21,7 @@ use pjp_core::{Error, Result};
 use serde_json::Value;
 
 use super::account::{self, Account, Ready};
+use super::rules::{read_hub_table, toml_text};
 use super::{Cli, Probe, has_local_agy, has_local_codex, probe, ready_agy, ready_codex};
 use crate::hc::{Hc, Runner, first_line, is_wsl_machine, is_wsl_target, strings};
 
@@ -157,7 +158,7 @@ pub(super) fn resolve(r: &dyn Runner, on: Option<&str>) -> Result<Target> {
         return Ok(named(m, || format!("--on {WSL}")));
     }
     let path = r.config_dir()?.join("hub.toml");
-    let table = read_hub(&path)?;
+    let table = read_hub_table(&path)?;
     let shown = path.display();
     let why = match (on, &table) {
         (Some(_), _) => format!("--on {AUTO}"),
@@ -195,18 +196,6 @@ fn named(m: &str, why: impl FnOnce() -> String) -> Target {
         "local" | "" => Target::Fixed(None),
         _ => Target::Fixed(Some(m.to_owned())),
     }
-}
-
-/// hub.toml を読む (無ければ None)。
-fn read_hub(path: &Path) -> Result<Option<toml::Table>> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(Error::io(format!("{} を読めません", path.display()), &e)),
-    };
-    toml::from_str(&text)
-        .map(Some)
-        .map_err(|e| Error::config(format!("{} を TOML として読めません: {e}", path.display())))
 }
 
 /// hub.toml の `[auto]` から選び方を作る (無い鍵は既定)。知らない鍵・形の違う値は止まる (綴りの誤りを黙って読み飛ばさない)。
@@ -315,21 +304,6 @@ fn auto_from(
         }
     }
     Ok(auto)
-}
-
-/// hub.toml の値を、止まるときの文に出す形に (toml の crate は display の feature を入れていない)。
-fn toml_text(v: &toml::Value) -> String {
-    match v {
-        toml::Value::String(s) => format!("\"{s}\""),
-        toml::Value::Integer(i) => i.to_string(),
-        toml::Value::Float(f) => f.to_string(),
-        toml::Value::Boolean(b) => b.to_string(),
-        toml::Value::Array(a) => format!(
-            "[{}]",
-            a.iter().map(toml_text).collect::<Vec<_>>().join(", ")
-        ),
-        other => other.type_str().to_owned(),
-    }
 }
 
 /// machine の種類を決める: target が手元の WSL ([`is_wsl_target`]。`--via` のコマンドが wsl.exe) なら WSL、ほかは SSH 先

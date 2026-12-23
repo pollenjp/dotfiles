@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use pjp_core::{Error, Result};
 
 /// 控えの列 (この順で tab 区切り)。列を足すときは末尾に足す (前の控えの行は、足りない列を空で読む)。
-const COLUMNS: [&str; 21] = [
+const COLUMNS: [&str; 22] = [
     "letter",
     "state",
     "terminal",
@@ -32,6 +32,7 @@ const COLUMNS: [&str; 21] = [
     "space_name",
     "cli",
     "mail",
+    "model",
 ];
 
 /// 子の状態。
@@ -87,13 +88,15 @@ pub struct Row {
     pub cli: String,
     /// Orca の子の、報告の宛先の dispatch の mail の id (子はこの id への reply で報告する。hc の子は空)。
     pub mail: String,
+    /// 最後に立てたときの model (`--model` か `hub.toml` の `[child.<cli>].model`。既存の 21 列以下は空 = 各 CLI 既定。同じ CLI の `restart` が引き継ぐ)。
+    pub model: String,
 }
 
 /// 同期された skill を pack の列に書くときの頭。
 pub const SYNCED_MARK: &str = "synced:";
 
 impl Row {
-    fn fields(&self) -> [&str; 21] {
+    fn fields(&self) -> [&str; 22] {
         [
             &self.letter,
             &self.state,
@@ -116,6 +119,7 @@ impl Row {
             &self.space_name,
             &self.cli,
             &self.mail,
+            &self.model,
         ]
     }
 
@@ -143,6 +147,7 @@ impl Row {
             space_name: get(18),
             cli: get(19),
             mail: get(20),
+            model: get(21),
         }
     }
 
@@ -548,7 +553,7 @@ mod tests {
             text.lines()
                 .next()
                 .unwrap()
-                .ends_with("\tspace_name\tcli\tmail"),
+                .ends_with("\tspace_name\tcli\tmail\tmodel"),
             "{text}"
         );
         // 既存の 19 列の控えの行は、空 (= claude) で読む
@@ -556,11 +561,28 @@ mod tests {
         assert_eq!(old.cli, "");
         // mail (Orca の子の報告の宛先の mail の id) は 20 列の控えでは空
         assert_eq!(Row::from_fields(&COLUMNS[..20]).mail, "");
+        // model は 21 列以下の控えでは空 (= 各 CLI の既定)
+        assert_eq!(Row::from_fields(&COLUMNS[..21]).model, "");
         let with_mail = Row {
             mail: "msg_1".into(),
+            model: "claude-sonnet-4-6".into(),
             ..Row::default()
         };
         assert_eq!(with_mail.fields()[20], "msg_1");
+        assert_eq!(with_mail.fields()[21], "claude-sonnet-4-6");
+    }
+
+    #[test]
+    fn model_column_roundtrip() {
+        let t = TempDir::new("ledger-model");
+        let l = Ledger::open(t.path(), "ABC-910").unwrap();
+        l.reserve(|_| Row {
+            cli: "claude".into(),
+            model: "claude-sonnet-4-6".into(),
+            ..Row::default()
+        })
+        .unwrap();
+        assert_eq!(l.find("A").unwrap().unwrap().model, "claude-sonnet-4-6");
     }
 
     #[test]

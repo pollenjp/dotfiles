@@ -77,6 +77,7 @@ Orca 同梱の skill は `orca skills get orca-cli`・`orca skills get orchestra
 pjp-hc-hub の 2.・3. と同じ (読むだけなら子を立てない・repo の中を変えるなら直す repo ごとに子に任せる・方針の承認・effort・
 `bundle`)。違いは子の立て方で、立てる・見る・問いに答える・merge の後の手を頼む手順は `references/children.md` を読む。
 
+- 子を立てる前 (方針の承認を取る案を出す前も含む) に `pjp child rules` でハブ PC 上のローカルルール (`~/.config/pjp/hub.toml` の `[child]` と `~/.config/pjp/child-rules.md`) を確認する (`pjp child rules` は hc・Orca 共通で動く)
 - 子は `pjp child new` で立てる (Orca の会話では、Orca の子 worktree と agent を `orca worktree create … --agent claude` で立てる。
   hc の子ではない)。別のマシンの子は pair したサーバー (Orca の environment。`--environment <名前>`) に立てる (SSH 先は控え)。
   子の worktree は Orca のサイドバーでこの会話の下に並ぶ。`pjp child ls`・`send`・`read` で見る・頼み足す・画面を読む。

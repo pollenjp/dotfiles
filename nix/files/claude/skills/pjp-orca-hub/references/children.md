@@ -78,9 +78,11 @@ pair したサーバーを使えない・ユーザーが SSH 先を選んだと�
 
 ## 3. 立てる
 
+立てる前に `pjp child rules` でハブ PC 上のローカルルール (`~/.config/pjp/hub.toml` の `[child]` と `~/.config/pjp/child-rules.md`) を確認する。`child-rules.md` に有効な本文があれば、未確認・更新時の `pjp child new` は worktree を作らずに最新全文を出して 1 回止まる (鮮度ガード)。
+
 ```text
-pjp child new --label '<repo>: <一言>' --brief <依頼のファイル> --repo id:<repoId> [--model <model の id> --effort <level>]
-pjp child new --label … --brief … --repo id:<repoId> --environment <environment> [--model … --effort …]
+pjp child new --label '<repo>: <一言>' --brief <依頼のファイル> --repo id:<repoId> [--model <model の id>] [--effort <level>] [--no-effort-cap]
+pjp child new --label … --brief … --repo id:<repoId> --environment <environment> [--model …] [--effort …] [--no-effort-cap]
 pjp child new --label … --brief … --chrome [--repo id:<repoId>]
 ```
 
@@ -102,8 +104,7 @@ pjp child new --label … --brief … --chrome [--repo id:<repoId>]
   `worktree ps` は 4. のとおり `--environment` が要る)
 - `--brief` の依頼文が子の最初の発言になる。このマシンの子には、依頼文のファイルを読ませる 1 行 (`'<依頼文の絶対パス> を読んで、その
   とおりに進める'`) を渡し、pair したサーバーの子は、そのファイルを読めないので依頼文の中身を渡す (道具が分ける。長すぎれば断る)
-- effort は `--model <model の id> --effort <low|medium|high|xhigh|max>` で渡す (`--effort` は `--model` と組む。道具は `--effort` だけ
-  では断る。決め方は pjp-hc-hub の 3.)
+- effort は `--model <model の id> --effort <low|medium|high|xhigh|max>` で渡す (`--effort` は `--model` または `hub.toml` の `[child.claude].model` と組む。`hub.toml` の `[child]` / `[child.claude]` の `default_effort`・`max_effort` (`--no-effort-cap` で外せる) も効く。決め方は pjp-hc-hub の 3.)
 - `--chrome`: Orca の CLI には claude に `--chrome` を渡す口が無いので、agent なしで worktree を作り (`--agent`・`--prompt` なし)、
   `orca terminal create --command` で `claude --chrome` を起こす。起動の行に Orca が `--plugin-dir` (orca-agent-view) を足し、新しい
   worktree の信頼の確認が出る (子の画面で答える。`pjp child read <英字>` で見る)。ブラウザだけの子 (repo を変えない) は `--repo` を

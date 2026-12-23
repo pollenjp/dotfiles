@@ -5,6 +5,8 @@
 
 ## effort を選ぶ
 
+**ローカルルール最優先:** ハブ PC 上のローカルルール (`~/.config/pjp/child-rules.md` と `~/.config/pjp/hub.toml` の `[child]`。`pjp child rules` で確認) に指示や上限 (`max_effort`) がある場合は、**下の表よりローカルルールを優先する** (`hub.toml` の `max_effort` は明示 `--effort` にも効く。例外的に外すときだけ `--no-effort-cap`)。
+
 **ユーザーの指示 (2026-11-27):** 子の effort の既定は high。ただし max もそこそこの頻度で選んでよく、深い思考が要るとき・ミスが
 致命的と考えられるときは特に max を選ぶ。直す中身を依頼文で言い切れる作業は medium に落とす (前の指示 (2026-11-10) は「既定は max の
 まま、簡単な作業だけ high か medium に落とす」だった)。

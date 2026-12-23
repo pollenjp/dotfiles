@@ -21,6 +21,7 @@ mod account;
 mod agy;
 mod auto;
 mod codex;
+mod rules;
 
 const HOME: &str = "/home/u";
 const CK: &str = "/home/u/ghq/github.com/pollenjp/claude-skills";

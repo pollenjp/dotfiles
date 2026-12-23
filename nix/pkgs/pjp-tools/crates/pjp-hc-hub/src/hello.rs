@@ -284,6 +284,10 @@ pub fn run() -> u8 {
             lines.extend(t3_lines(&SystemRunner, thread, &home, &cwd, now));
         }
     }
+    let config_dir = paths::xdg_config_home()
+        .map(|d| d.join("pjp"))
+        .unwrap_or_else(|_| PathBuf::from(".config/pjp"));
+    lines.push(local_rules_line(&config_dir));
     println!("pjp hub hello (ハブの会話の始めの点検)");
     for line in &lines {
         println!("  {line}");
@@ -301,6 +305,91 @@ pub fn run() -> u8 {
 
 fn short(p: &Path) -> String {
     paths::contract_home_here(p)
+}
+
+/// ハブ PC 上のローカルルール (`~/.config/pjp/hub.toml` の `[child]` と `~/.config/pjp/child-rules.md`) の状態 1 行。
+pub fn local_rules_line(config_dir: &Path) -> Line {
+    const LABEL: &str = "ローカルルール";
+    let hub_path = config_dir.join("hub.toml");
+    let md_path = config_dir.join("child-rules.md");
+
+    let mut warn = false;
+    let hub_part: Option<String> = match std::fs::read_to_string(&hub_path) {
+        Ok(text) => match toml::from_str::<toml::Table>(&text) {
+            Ok(table) => table
+                .get("child")
+                .and_then(toml::Value::as_table)
+                .filter(|c| !c.is_empty())
+                .map(|c| {
+                    let summary = summarize_child_table(c);
+                    format!("hub.toml [child] あり ({summary})")
+                }),
+            Err(e) => {
+                warn = true;
+                Some(format!("hub.toml の読込エラー ({e})"))
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            warn = true;
+            Some(format!("hub.toml を読めない ({e})"))
+        }
+    };
+
+    let md_part: Option<String> = match std::fs::read(&md_path) {
+        Ok(bytes) => {
+            let text = pjp_core::text::decode_text(&bytes).replace("\r\n", "\n");
+            let lines = text.lines().count();
+            if pjp_core::text::has_effective_markdown(&text) {
+                Some(format!(
+                    "child-rules.md あり ({lines} 行。pjp child rules で確認)"
+                ))
+            } else {
+                Some(format!(
+                    "child-rules.md あり ({lines} 行・コメントのみまたは空)"
+                ))
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            warn = true;
+            Some(format!("child-rules.md を読めない ({e})"))
+        }
+    };
+
+    let mark = if warn { Mark::Warn } else { Mark::Ok };
+    match (hub_part, md_part) {
+        (None, None) => Line::new(mark, LABEL, "未設定 (pjp child rules --init で雛形作成)"),
+        (Some(h), None) => Line::new(mark, LABEL, format!("{h}・child-rules.md なし")),
+        (None, Some(m)) => Line::new(mark, LABEL, format!("hub.toml [child] なし・{m}")),
+        (Some(h), Some(m)) => Line::new(mark, LABEL, format!("{h}・{m}")),
+    }
+}
+
+fn summarize_child_table(c: &toml::Table) -> String {
+    let mut parts = Vec::new();
+    for key in [
+        "default_cli",
+        "default_effort",
+        "max_effort",
+        "default_account",
+    ] {
+        if let Some(v) = c.get(key).and_then(toml::Value::as_str) {
+            parts.push(format!("{key}={v}"));
+        }
+    }
+    for cli in ["claude", "agy", "codex"] {
+        if let Some(sub) = c.get(cli).and_then(toml::Value::as_table)
+            && !sub.is_empty()
+        {
+            parts.push(format!("[child.{cli}]"));
+        }
+    }
+    if parts.is_empty() {
+        "設定あり".to_owned()
+    } else {
+        parts.join("・")
+    }
 }
 
 /// ハブの中か。ハブなら、その様子も返す。`form` は、会話の形に合うハブの場所 (ハブの外の文) と、main の checkout での会話の

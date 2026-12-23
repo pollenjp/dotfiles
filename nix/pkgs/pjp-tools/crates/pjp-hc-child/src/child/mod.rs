@@ -10,6 +10,7 @@ mod grand;
 mod machine;
 mod misc;
 mod new;
+pub(crate) mod rules;
 
 use std::io::Write;
 
@@ -30,11 +31,13 @@ pjp child — hc と herdr-app で子のエージェント (Claude Code・Antigr
   pjp child new --agent <名前> --label '<repo>: <一言>' --brief <依頼のファイル>
                 (--repo <owner/repo> | --checkout <子のマシンの repo> | --dir <子のマシンのディレクトリ>)
                 [--on <machine>|local|wsl|auto] [--base <branch>] [--effort low|medium|high|xhigh|max (既定 high)]
-                [--cli claude|agy|codex] [--pack <pack>]… [--synced <名前>]… [--chrome] [--account <名前>|default]
-                [--ticket <TKT-n>] [--dry-run]
-  pjp child restart <英字> [--effort …] [--cli claude|agy|codex] [--pack …]… [--synced …]… [--chrome | --no-chrome]
-                [--session <会話の ID> | --fresh] [--brief <ファイル>] [--force] [--account <名前>|default]
-                [--ticket <TKT-n>]
+                [--cli claude|agy|codex] [--model <id>] [--no-effort-cap] [--pack <pack>]… [--synced <名前>]… [--chrome]
+                [--account <名前>|default] [--ticket <TKT-n>] [--dry-run]
+  pjp child restart <英字> [--effort …] [--cli claude|agy|codex] [--model <id>] [--no-effort-cap] [--pack …]… [--synced …]…
+                [--chrome | --no-chrome] [--session <会話の ID> | --fresh] [--brief <ファイル>] [--force]
+                [--account <名前>|default] [--ticket <TKT-n>]
+  pjp child rules [--path] [--init] [--ticket <TKT-n>]
+                ハブ PC 上のローカルルール (~/.config/pjp/hub.toml の [child] と ~/.config/pjp/child-rules.md) を確認・雛形作成する
   pjp child ls [--all] [--ticket <TKT-n>]
   pjp child send <英字> (--file <ファイル> | <文>) [--no-agent-check] [--ticket <TKT-n>]
   pjp child read <英字> [--lines N] [--ticket <TKT-n>]
@@ -60,12 +63,17 @@ new      子のマシンで checkout を探し (無ければ ghq get)、fetch �
          GitHub へ出る fetch・ghq get は gh の資格情報で打つ (git gh があればそれ、無ければ同じ組を git -c・env で付ける)。
          cli=claude の子はハブと同じ Claude のアカウントで立てる: ハブの CLAUDE_CONFIG_DIR が空・~/.claude なら素の claude、
          ~/.claude-<名前> なら子のマシンの claude-<名前> (--account で替える。default は素の claude)。claude-<名前> が無い・
-         用意 (~/.claude-<名前>/.credentials.json か ~/.config/claude-accounts/<名前>.env) が無ければ、何も作らずに止まる
+         用意 (~/.claude-<名前>/.credentials.json か ~/.config/claude-accounts/<名前>.env) が無ければ、何も作らずに止まる。
+         ~/.config/pjp/hub.toml の [child] で既定の CLI・effort・上限 max_effort・model・account を制御でき (--no-effort-cap で
+         max_effort キャップを外せる)、~/.config/pjp/child-rules.md に有効な本文があれば未確認・更新時に 1 回止めて最新全文を出す
 restart  同じ worktree・英字で子を立て直す (claude・agy は --continue / --session なら --resume <ID>、codex は resume --last /
          --session なら resume <ID>)。effort を上げるときなど。
          --fresh は前の会話を続けずに新しい会話で立てる (前の作業の文脈を持ち越さない。--brief が要り、pjp.ticket は引き継がない)
-         cli・effort・pack・chrome・アカウントは、渡さなければ前の起動の値を引き継ぐ (--pack か --synced を渡すと pack は渡したものだけ。
-         effort は控えに前の値が無ければ high、cli は空なら claude)
+         cli・effort・model・pack・chrome・アカウントは、渡さなければ前の起動の値を引き継ぐ (--cli で別 CLI へ切り替えたときは前の CLI の
+         model を引き継がず、新 CLI 向けの hub.toml [child.<cli>].model があればそれを使う。--pack か --synced を渡すと pack は渡したものだけ。
+         effort は控えに前の値が無ければ high、cli は空なら claude。--no-effort-cap が無ければ hub.toml の max_effort で上限キャップする)
+rules    ハブ PC 上のローカルルール (hub.toml の [child] と child-rules.md) を表示し、有効な child-rules.md の SHA-256 を確認済みとして
+         記録する。--path で 2 ファイルの絶対パスを表示し、--init で存在しないファイルだけにコメント付き雛形を作成する (hc・Orca 共通)
          herdr-app の無いマシンでは、前の端末を消すのを新しい端末が space に入った後にし (space を空にしない。立てられなければ
          前の端末は終えたまま残す)、space の名前を前と同じにする
          前の端末を終える前に、その端末が立てた端末 (孫) を探して知らせる (残った孫の親は消えた端末のままになり、herdr-app の
@@ -120,6 +128,15 @@ note 用の行にも出る (--dry-run でも測って選ぶ)。WSL でしか動�
   min_free_cores = 1           # SSH 先の空きコアの下限
   min_free_mem_gib = 4         # SSH 先の空きメモリの下限 (GiB)
   min_free_disk_percent = 10   # SSH 先のディスクの空きの下限 (全体に対する %。0〜100)
+  [child]
+  default_cli = \"inherit\"      # inherit | claude | agy | codex
+  default_effort = \"high\"      # low | medium | high | xhigh | max
+  max_effort = \"max\"           # 明示 --effort にも効く上限キャップ (--no-effort-cap で外せる)
+  default_account = \"inherit\"  # inherit | default | <アカウント名> (claude のみ。agy・codex では無視)
+  [child.claude]               # [child.agy]・[child.codex] も同じ鍵 (default_effort・max_effort・model)
+  default_effort = \"high\"
+  max_effort = \"max\"
+  model = \"claude-opus-5-6\"
 ";
 
 /// `pjp child …` (args は道具の名前を除いたもの)。終了コードを返す。
@@ -149,6 +166,7 @@ fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
         }
         "new" => new::new(r, rest, out, err),
         "restart" => new::restart(r, rest, out, err),
+        "rules" => rules::cmd(r, rest, out, err),
         "ls" => misc::ls(r, rest, out),
         "send" => misc::send(r, rest, out),
         "read" => misc::read(r, rest, out),
@@ -157,7 +175,7 @@ fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
         "env" => env_exec(rest, out),
         "rm-worktree" => crate::orca::rm::run(r, rest, out),
         _ => Err(Error::config(format!(
-            "知らないサブコマンドです: {sub} (new・restart・ls・send・read・report・cleanup・env・rm-worktree。pjp child --help)"
+            "知らないサブコマンドです: {sub} (new・restart・rules・ls・send・read・report・cleanup・env・rm-worktree。pjp child --help)"
         ))),
     }
 }
