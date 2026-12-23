@@ -84,6 +84,9 @@ Test-Case 'Install-Pjpd.ps1 は PowerShell AST で構文エラーが無い' 0 {
 Test-Case '0.1.0 の Msi は Release の pjpd-windows-x86_64.msi の SHA-256' '27e1df512ab8f492033beff08ab92d46934f77b6b6ae107d8335e81b550e80de' { (Get-PjpdReleases)['0.1.0'].Msi }
 Test-Case '0.1.0 の Zip は Release の pjpd-windows-x86_64.zip の SHA-256' '7f1e90fe57461622e1c17010cf2b756548a82a547e82c2720092d80d0baf2b5c' { (Get-PjpdReleases)['0.1.0'].Zip }
 Test-Case '0.1.0 の Tree は Release の展開中身 30 ファイルの Tree SHA-256' 'a0e3db333467c2363aabb5c2648e155438244bc9276fe2446963c4931d1192c5' { (Get-PjpdReleases)['0.1.0'].Tree }
+Test-Case '0.1.1 の Msi は Release の pjpd-windows-x86_64.msi の SHA-256' '7f114944704097adf76dc6568dbb88ad6093e8b1ed9f975fffbaa7252c2afb6e' { (Get-PjpdReleases)['0.1.1'].Msi }
+Test-Case '0.1.1 の Zip は Release の pjpd-windows-x86_64.zip の SHA-256' '22a1a229f19229dcb448fa7cf74d920c13beac06b836fa2a89f485d7203de594' { (Get-PjpdReleases)['0.1.1'].Zip }
+Test-Case '0.1.1 の Tree は Release の展開中身 30 ファイルの Tree SHA-256' 'c5eb775d2db2b7d53ce9c4ead0af57b1957988681ba5f667959e6bdd1587e66f' { (Get-PjpdReleases)['0.1.1'].Tree }
 Test-Case '表のどの版にも Msi・Zip・Tree がある' 0 { @((Get-PjpdReleases).Values | Where-Object { -not ($_.Msi -and $_.Zip -and $_.Tree) }).Count }
 Test-Case '表の値はどれも 64 桁の小文字の 16 進' 0 { @((Get-PjpdReleases).Values | ForEach-Object { $_.Msi; $_.Zip; $_.Tree } | Where-Object { "$_" -cnotmatch '^[0-9a-f]{64}$' }).Count }
 Test-Case '表の版はどれも X.Y.Z' 0 { @((Get-PjpdReleases).Keys | Where-Object { "$_" -notmatch '^\d+\.\d+\.\d+$' }).Count }
@@ -95,7 +98,7 @@ function Get-ParamDefault {
     $param = $ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq $Name }
     $param.DefaultValue.Extent.Text
 }
-Test-Case '-Version の既定値は 0.1.0 で表にある' "True '0.1.0'" {
+Test-Case '-Version の既定値は 0.1.1 で表にある' "True '0.1.1'" {
     $raw = Get-ParamDefault 'Version'
     $val = $raw.Trim("'")
     (Get-PjpdReleases).Contains($val)

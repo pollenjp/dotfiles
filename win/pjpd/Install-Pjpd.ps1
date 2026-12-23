@@ -59,7 +59,7 @@ zip 方式でスタートメニューショートカット (pJPD.lnk) を置く�
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '0.1.0',
+    [string]$Version = '0.1.1',
     [switch]$Check,
     [switch]$IfMissing,
     [string]$InstallDir = '',
@@ -84,6 +84,11 @@ function Get-PjpdReleases {
             Msi  = '27e1df512ab8f492033beff08ab92d46934f77b6b6ae107d8335e81b550e80de'
             Zip  = '7f1e90fe57461622e1c17010cf2b756548a82a547e82c2720092d80d0baf2b5c'
             Tree = 'a0e3db333467c2363aabb5c2648e155438244bc9276fe2446963c4931d1192c5'
+        }
+        '0.1.1' = @{
+            Msi  = '7f114944704097adf76dc6568dbb88ad6093e8b1ed9f975fffbaa7252c2afb6e'
+            Zip  = '22a1a229f19229dcb448fa7cf74d920c13beac06b836fa2a89f485d7203de594'
+            Tree = 'c5eb775d2db2b7d53ce9c4ead0af57b1957988681ba5f667959e6bdd1587e66f'
         }
     }
 }
