@@ -17,12 +17,13 @@
 //! - 追加引数のシェル風分割 (`choice::split_args`): 空白区切り・`'...'`・`"..."`・`\` エスケープ・空・引用符閉じ忘れ / 末尾 `\` エラー
 
 use agent_selector::accounts::Found;
-use agent_selector::app::{Command, parse_args};
+use agent_selector::app::{Command, RunOptions, parse_args, validate_target_overrides};
 use agent_selector::choice::{
     self, AGY_DEFAULT_MODEL, AGY_EFFORTS, AGY_MODELS, Agent, CLAUDE_DEFAULT_ARGS,
     CLAUDE_DEFAULT_EFFORT, CLAUDE_DEFAULT_MODEL, CLAUDE_EFFORTS, CLAUDE_MODELS,
-    CODEX_DEFAULT_EFFORT, CODEX_DEFAULT_MODEL, CODEX_EFFORTS, CODEX_MODELS, OptionKind, agy_spec,
-    claude_spec, codex_spec,
+    CODEX_DEFAULT_EFFORT, CODEX_DEFAULT_MODEL, CODEX_EFFORTS, CODEX_MODELS, EffortOverride,
+    ModelOverride, OptionKind, Overrides, Permission, agy_spec, claude_spec, codex_spec,
+    prompt_args,
 };
 use std::path::PathBuf;
 
@@ -169,37 +170,56 @@ fn codex_defaults_and_options() {
 }
 
 #[test]
-fn parse_args_interprets_only_first_arg() {
+fn parse_args_interprets_only_options_before_subcommand_or_double_dash() {
     assert_eq!(parse_args(["-h"]), Ok(Command::Help));
     assert_eq!(parse_args(["--help"]), Ok(Command::Help));
     assert_eq!(parse_args(["-V"]), Ok(Command::Version));
     assert_eq!(parse_args(["--version"]), Ok(Command::Version));
-    assert!(parse_args::<_, &str>([]).is_err());
+    assert_eq!(
+        parse_args::<_, &str>([]),
+        Ok(Command::Run(RunOptions::default()))
+    );
     assert!(parse_args(["unknown"]).is_err());
+    assert!(parse_args(["--unknown-flag"]).is_err());
 
     assert_eq!(
         parse_args(["claude", "--help", "-V", "-c", "質問"]),
-        Ok(Command::Run {
-            agent: Agent::Claude,
+        Ok(Command::Run(RunOptions {
+            agent: Some(Agent::Claude),
             extra: vec!["--help".into(), "-V".into(), "-c".into(), "質問".into()],
-            emit_line: None,
-        })
+            ..RunOptions::default()
+        }))
     );
     assert_eq!(
-        parse_args(["agy", "-p", "hello"]),
-        Ok(Command::Run {
-            agent: Agent::Agy,
-            extra: vec!["-p".into(), "hello".into()],
-            emit_line: None,
-        })
+        parse_args(["agy", "-p", "hello", "--yes", "--prompt", "ignored"]),
+        Ok(Command::Run(RunOptions {
+            agent: Some(Agent::Agy),
+            extra: vec![
+                "-p".into(),
+                "hello".into(),
+                "--yes".into(),
+                "--prompt".into(),
+                "ignored".into(),
+            ],
+            ..RunOptions::default()
+        }))
     );
     assert_eq!(
         parse_args(["codex", "-m", "o3"]),
-        Ok(Command::Run {
-            agent: Agent::Codex,
+        Ok(Command::Run(RunOptions {
+            agent: Some(Agent::Codex),
             extra: vec!["-m".into(), "o3".into()],
-            emit_line: None,
-        })
+            ..RunOptions::default()
+        }))
+    );
+    assert_eq!(
+        parse_args(["--default-agent", "agy", "--", "--help", "-y", "claude"]),
+        Ok(Command::Run(RunOptions {
+            agent: None,
+            default_agent: Some(Agent::Agy),
+            extra: vec!["--help".into(), "-y".into(), "claude".into()],
+            ..RunOptions::default()
+        }))
     );
 }
 
@@ -207,11 +227,19 @@ fn parse_args_interprets_only_first_arg() {
 fn parse_args_emit_line_before_the_agent() {
     assert_eq!(
         parse_args(["--emit-line", "/tmp/x", "claude", "-c"]),
-        Ok(Command::Run {
-            agent: Agent::Claude,
+        Ok(Command::Run(RunOptions {
+            agent: Some(Agent::Claude),
             extra: vec!["-c".into()],
             emit_line: Some(PathBuf::from("/tmp/x")),
-        })
+            ..RunOptions::default()
+        }))
+    );
+    assert_eq!(
+        parse_args(["--emit-line", "/tmp/x"]),
+        Ok(Command::Run(RunOptions {
+            emit_line: Some(PathBuf::from("/tmp/x")),
+            ..RunOptions::default()
+        }))
     );
     // サブコマンドより前の -h・-V は、--emit-line の後ろでも読む (何も書かずに 0 で終わる)
     assert_eq!(
@@ -225,21 +253,183 @@ fn parse_args_emit_line_before_the_agent() {
     // サブコマンドの後ろの --emit-line は読まずに透過する
     assert_eq!(
         parse_args(["codex", "--emit-line", "/tmp/x"]),
-        Ok(Command::Run {
-            agent: Agent::Codex,
+        Ok(Command::Run(RunOptions {
+            agent: Some(Agent::Codex),
             extra: vec!["--emit-line".into(), "/tmp/x".into()],
-            emit_line: None,
-        })
+            ..RunOptions::default()
+        }))
     );
     for bad in [
         &["--emit-line"][..],
         &["--emit-line", ""],
-        &["--emit-line", "/tmp/x"],
         &["--emit-line", "/tmp/x", "--emit-line", "/tmp/y", "agy"],
         &["--emit-line=/tmp/x", "agy"],
     ] {
         assert!(parse_args(bad.iter().copied()).is_err(), "{bad:?}");
     }
+}
+
+#[test]
+fn parse_args_new_options_and_errors() {
+    assert_eq!(
+        parse_args([
+            "-y",
+            "--account",
+            "work",
+            "--permission",
+            "accept-edits",
+            "--effort",
+            "max",
+            "--model",
+            "opus",
+            "--prompt",
+            "- 先頭ハイフン",
+            "claude",
+            "-c",
+        ]),
+        Ok(Command::Run(RunOptions {
+            agent: Some(Agent::Claude),
+            default_agent: None,
+            prompt: Some("- 先頭ハイフン".to_string()),
+            yes: true,
+            overrides: Overrides {
+                account: Some("work".to_string()),
+                permission: Some(Permission::AcceptEdits),
+                effort: Some(EffortOverride::Max),
+                model: Some(ModelOverride::Named("opus".to_string())),
+            },
+            extra: vec!["-c".into()],
+            emit_line: None,
+        }))
+    );
+
+    assert_eq!(
+        parse_args([
+            "--yes",
+            "--default-agent=codex",
+            "--no-skip-permissions",
+            "--effort=none",
+            "--model=none",
+            "--prompt=hello",
+        ]),
+        Ok(Command::Run(RunOptions {
+            agent: None,
+            default_agent: Some(Agent::Codex),
+            prompt: Some("hello".to_string()),
+            yes: true,
+            overrides: Overrides {
+                account: None,
+                permission: Some(Permission::Default),
+                effort: Some(EffortOverride::None),
+                model: Some(ModelOverride::None),
+            },
+            extra: Vec::new(),
+            emit_line: None,
+        }))
+    );
+
+    assert_eq!(
+        parse_args(["--skip-permissions", "agy"]),
+        Ok(Command::Run(RunOptions {
+            agent: Some(Agent::Agy),
+            overrides: Overrides {
+                permission: Some(Permission::Skip),
+                ..Overrides::default()
+            },
+            ..RunOptions::default()
+        }))
+    );
+
+    for bad in [
+        &["--default-agent"][..],
+        &["--default-agent", "cursor"],
+        &["--default-agent", "claude", "--default-agent", "agy"],
+        &["--default-agent", "agy", "claude"],
+        &["--default-agent", "claude", "claude"],
+        &["--prompt"],
+        &["--prompt", ""],
+        &["--prompt="],
+        &["--prompt", "a", "--prompt", "b"],
+        &["--account"],
+        &["--account", ""],
+        &["--account", "claude-work"],
+        &["--account", "a", "--account", "b"],
+        &["--permission"],
+        &["--permission", "bogus"],
+        &["--permission", "skip", "--no-skip-permissions"],
+        &["--skip-permissions", "--no-skip-permissions"],
+        &["--effort"],
+        &["--effort", "extreme"],
+        &["--effort", "low", "--effort", "high"],
+        &["--model"],
+        &["--model", ""],
+        &["--model", "-bad"],
+        &["--model", "has space"],
+        &["--model", "opus", "--model", "sonnet"],
+    ] {
+        assert!(parse_args(bad.iter().copied()).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn permission_effort_and_prompt_mapping_per_agent() {
+    assert_eq!(prompt_args(Agent::Claude, "hello"), ["hello"]);
+    assert_eq!(prompt_args(Agent::Claude, "---\ntitle"), ["\n---\ntitle"]);
+    assert_eq!(prompt_args(Agent::Codex, "- item"), ["\n- item"]);
+    assert_eq!(prompt_args(Agent::Agy, "hello"), ["-i", "hello"]);
+    assert_eq!(prompt_args(Agent::Agy, "- item"), ["-i", "- item"]);
+
+    assert!(
+        validate_target_overrides(
+            Agent::Claude,
+            &Overrides {
+                effort: Some(EffortOverride::Ultra),
+                ..Overrides::default()
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        validate_target_overrides(
+            Agent::Agy,
+            &Overrides {
+                effort: Some(EffortOverride::Max),
+                ..Overrides::default()
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        validate_target_overrides(
+            Agent::Codex,
+            &Overrides {
+                permission: Some(Permission::AcceptEdits),
+                ..Overrides::default()
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        validate_target_overrides(
+            Agent::Claude,
+            &Overrides {
+                permission: Some(Permission::WorkspaceWrite),
+                ..Overrides::default()
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        validate_target_overrides(
+            Agent::Codex,
+            &Overrides {
+                effort: Some(EffortOverride::Ultra),
+                permission: Some(Permission::ReadOnly),
+                ..Overrides::default()
+            }
+        )
+        .is_ok()
+    );
 }
 
 #[cfg(unix)]
@@ -250,11 +440,11 @@ fn emit_line_file_may_be_non_utf8() {
     let file = OsString::from_vec(vec![0x2f, 0x74, 0xff]);
     assert_eq!(
         parse_args([OsString::from("--emit-line"), file.clone(), "agy".into()]),
-        Ok(Command::Run {
-            agent: Agent::Agy,
-            extra: Vec::new(),
+        Ok(Command::Run(RunOptions {
+            agent: Some(Agent::Agy),
             emit_line: Some(PathBuf::from(file)),
-        })
+            ..RunOptions::default()
+        }))
     );
 }
 
@@ -267,11 +457,11 @@ fn non_utf8_extra_args_pass_through() {
     let cmd = parse_args([OsString::from("codex"), raw.clone()]).unwrap();
     assert_eq!(
         cmd,
-        Command::Run {
-            agent: Agent::Codex,
+        Command::Run(RunOptions {
+            agent: Some(Agent::Codex),
             extra: vec![raw],
-            emit_line: None,
-        }
+            ..RunOptions::default()
+        })
     );
 }
 

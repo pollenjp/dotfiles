@@ -1,7 +1,8 @@
-//! ハブ PC 上のローカルルール (`~/.config/pjp/hub.toml` の `[child]` 拡張と `~/.config/pjp/child-rules.md`)。
+//! ハブ PC 上のローカルルール (`~/.config/pjp/hub.toml` の `[child]`・`[handoff]` と `~/.config/pjp/child-rules.md`)。
 //!
-//! - `hub.toml`: トップレベルは `default_machine`・`auto`・`child` のみ許可。`[child]` と `[child.claude]` / `[child.agy]` /
-//!   `[child.codex]` で CLI・effort (既定と `max_effort` 上限キャップ)・model・account の構造化ルールを定義する
+//! - `hub.toml`: トップレベルは `default_machine`・`auto`・`child`・`handoff` のみ許可。`[child]` と `[child.claude]` / `[child.agy]` /
+//!   `[child.codex]` で子エージェントの CLI・effort (既定と `max_effort` 上限キャップ)・model・account の構造化ルールを定義し、
+//!   `[handoff]` と `[handoff.<cli>]` でハブの handoff 起動の既定を定義する
 //! - `child-rules.md`: 自然言語の運用ルール。HTML コメント (`<!-- ... -->`) と前後空白を除いた本文が非空のときのみ有効とみなし、
 //!   `<state_dir>/rules-seen/<scope>.sha256` で鮮度ガードを行う
 //! - `pjp child rules [--path] [--init] [--ticket <TKT-n>]`: 2 ファイルの要約・全文確認と、無いファイルの作成 (hc・Orca 共通)
@@ -10,6 +11,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use pjp_core::hub_config;
 use pjp_core::text::{has_effective_markdown, sha256_hex, write_atomic};
 use pjp_core::{Error, Result, exit};
 
@@ -27,9 +29,6 @@ pub const CHILD_RULES_MD: &str = "child-rules.md";
 
 /// 受ける effort (強さ順: `low < medium < high < xhigh < max`)。
 pub(crate) const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
-
-/// `hub.toml` のトップレベルで許可する鍵。
-const TOP_KEYS: [&str; 3] = ["default_machine", "auto", "child"];
 
 /// `[child]` に書ける鍵。
 const CHILD_KEYS: [&str; 7] = [
@@ -79,6 +78,29 @@ const HUB_TOML_TEMPLATE: &str = r#"# ハブ PC ローカルの子エージェン
 # default_effort = "high"
 # max_effort = "xhigh"
 # model = ""
+
+# [handoff]
+# mode = "auto"                 # auto (--yes で即起動) | selector (agent-selector TUI を開いて待機)
+# default_cli = "inherit"       # inherit | claude | agy | codex
+# default_account = "inherit"   # inherit | default | <アカウント名> (claude のみ)
+# permission = "skip"           # skip | auto | default | accept-edits | plan | workspace-write | read-only
+# effort = "high"               # none | low | medium | high | xhigh | max | ultra
+# model = "none"                # none | <モデル名>
+
+# [handoff.claude]
+# effort = "high"
+# model = "claude-opus-5-6"
+# permission = "skip"
+
+# [handoff.agy]
+# effort = "none"
+# model = "gemini-4-neon-high"
+# permission = "skip"
+
+# [handoff.codex]
+# effort = "high"
+# model = "gpt-6.3-astra"
+# permission = "skip"
 "#;
 
 /// `[child].default_account` の値。
@@ -249,36 +271,12 @@ pub(crate) fn validate_model<'a>(v: &'a str, where_: &str) -> Result<&'a str> {
 
 /// hub.toml の値を、止まるときの文に出す形に (toml の crate は display の feature を入れていない)。
 pub(super) fn toml_text(v: &toml::Value) -> String {
-    match v {
-        toml::Value::String(s) => format!("\"{s}\""),
-        toml::Value::Integer(i) => i.to_string(),
-        toml::Value::Float(f) => f.to_string(),
-        toml::Value::Boolean(b) => b.to_string(),
-        toml::Value::Array(a) => format!(
-            "[{}]",
-            a.iter().map(toml_text).collect::<Vec<_>>().join(", ")
-        ),
-        other => other.type_str().to_owned(),
-    }
+    hub_config::toml_text(v)
 }
 
-/// `hub.toml` を読み込み、トップレベルの許可キー (`default_machine`・`auto`・`child`) を検証する。無ければ `Ok(None)`。
+/// `hub.toml` を読み込み、トップレベルの許可キー (`default_machine`・`auto`・`child`・`handoff`) を検証する。無ければ `Ok(None)`。
 pub(crate) fn read_hub_table(path: &Path) -> Result<Option<toml::Table>> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(Error::io(format!("{} を読めません", path.display()), &e)),
-    };
-    let table: toml::Table = toml::from_str(&text)
-        .map_err(|e| Error::config(format!("{} を TOML として読めません: {e}", path.display())))?;
-    if let Some(key) = table.keys().find(|k| !TOP_KEYS.contains(&k.as_str())) {
-        return Err(Error::config(format!(
-            "{} の {key} は知らない鍵です (トップレベルに書ける鍵は {}。pjp child --help)",
-            path.display(),
-            TOP_KEYS.join("・")
-        )));
-    }
-    Ok(Some(table))
+    hub_config::read_hub_table(path)
 }
 
 /// `hub.toml` の `[child]` を検証して読む (無ければ空の [`ChildRules`])。
@@ -429,11 +427,12 @@ fn parse_cli_child_rules(v: &toml::Value, path: &Path, cli: &str) -> Result<CliC
     Ok(out)
 }
 
-/// `hub.toml` の `[child]` を読む。ファイルが無ければ空の [`ChildRules`]。
+/// `hub.toml` の `[child]` を読む (`[handoff]` がある場合はその構文も検証する)。ファイルが無ければ空の [`ChildRules`]。
 pub(crate) fn load_hub_child(r: &dyn Runner) -> Result<(PathBuf, Option<toml::Table>, ChildRules)> {
     let path = r.config_dir()?.join(HUB_TOML);
     let table = read_hub_table(&path)?;
     let rules = parse_child_rules(table.as_ref(), &path)?;
+    let _ = hub_config::parse_handoff_rules(table.as_ref(), &path)?;
     Ok((path, table, rules))
 }
 
@@ -684,6 +683,7 @@ pub fn cmd(
     // 通常実行: hub.toml の要約 + child-rules.md 全文表示 + 有効本文ならハッシュ記録
     let table = read_hub_table(&hub_path)?;
     let child_rules = parse_child_rules(table.as_ref(), &hub_path)?;
+    let handoff_rules = hub_config::parse_handoff_rules(table.as_ref(), &hub_path)?;
     let _ = writeln!(out, "hub.toml: {}", hub_path.display());
     match &table {
         None => {
@@ -698,6 +698,15 @@ pub fn cmd(
             } else {
                 let _ = writeln!(out, "  [child]:");
                 for l in &child_lines {
+                    let _ = writeln!(out, "    {l}");
+                }
+            }
+            let handoff_lines = handoff_rules.summary_lines();
+            if handoff_lines.is_empty() {
+                let _ = writeln!(out, "  [handoff]: 未設定");
+            } else {
+                let _ = writeln!(out, "  [handoff]:");
+                for l in &handoff_lines {
                     let _ = writeln!(out, "    {l}");
                 }
             }

@@ -20,7 +20,10 @@
 //!   起動コマンド行が直前画面のコマンド行から括弧と `{}` を外したものと一致・枠が端末高に収まる) を満たす
 
 use agent_selector::accounts::{Account, Found, Mode};
-use agent_selector::choice::{AgentSpec, agy_spec, claude_note, claude_spec, codex_spec};
+use agent_selector::choice::{
+    Agent, EffortOverride, ModelOverride, Overrides, Permission, agy_spec, claude_note,
+    claude_spec, codex_spec,
+};
 use agent_selector::launch::Plan;
 use agent_selector::ui::{Frame, Key, Line, Outcome, Style, Ui};
 use std::ffi::OsString;
@@ -756,26 +759,60 @@ fn claude_note_prefers_env_var() {
     );
 }
 
-/// 決まった種の乱数でキーを並べて流しても、3 エージェントすべてで不変条件が成り立つ
+/// 決まった種の乱数でキーを並べて流しても、固定モード 3 エージェントと選択モードすべてで不変条件が成り立つ
 #[test]
 fn random_keys_preserve_invariants_for_all_agents() {
-    let specs: Vec<fn() -> AgentSpec> = vec![
-        || claude_spec(&claude_found(), "~/.claude"),
-        || {
-            agy_spec(
-                Some(PathBuf::from("/bin/agy-git")),
-                Some(PathBuf::from("/bin/agy")),
-                Some("gemini-4-neon-high"),
+    let builders: Vec<Box<dyn Fn() -> Ui>> = vec![
+        Box::new(|| {
+            Ui::new(
+                claude_spec(&claude_found(), "~/.claude"),
+                vec!["extra".into()],
             )
-        },
-        || {
-            codex_spec(
-                Some(PathBuf::from("/bin/codex-git")),
-                Some(PathBuf::from("/bin/codex")),
-                Some("gpt-5.4"),
-                Some("high"),
+        }),
+        Box::new(|| {
+            Ui::new(
+                agy_spec(
+                    Some(PathBuf::from("/bin/agy-git")),
+                    Some(PathBuf::from("/bin/agy")),
+                    Some("gemini-4-neon-high"),
+                ),
+                vec!["extra".into()],
             )
-        },
+        }),
+        Box::new(|| {
+            Ui::new(
+                codex_spec(
+                    Some(PathBuf::from("/bin/codex-git")),
+                    Some(PathBuf::from("/bin/codex")),
+                    Some("gpt-5.4"),
+                    Some("high"),
+                ),
+                vec!["extra".into()],
+            )
+        }),
+        Box::new(|| {
+            Ui::new_multi(
+                [
+                    claude_spec(&claude_found(), "~/.claude"),
+                    agy_spec(
+                        Some(PathBuf::from("/bin/agy-git")),
+                        Some(PathBuf::from("/bin/agy")),
+                        Some("gemini-4-neon-high"),
+                    ),
+                    codex_spec(
+                        Some(PathBuf::from("/bin/codex-git")),
+                        Some(PathBuf::from("/bin/codex")),
+                        Some("gpt-5.4"),
+                        Some("high"),
+                    ),
+                ],
+                Agent::Claude,
+                &Overrides::default(),
+                vec!["extra".into()],
+                Some("初期プロンプト".to_string()),
+            )
+            .unwrap()
+        }),
     ];
 
     let pool = [
@@ -809,12 +846,12 @@ fn random_keys_preserve_invariants_for_all_agents() {
         seed
     };
 
-    for make_spec in specs {
+    for build_ui in &builders {
         for trial in 0..40 {
             let color = trial % 2 == 0;
             let cols = 20 + (next_u64() as usize % 120);
             let rows = 6 + (next_u64() as usize % 30);
-            let mut ui = Ui::new(make_spec(), vec!["extra".into()]).with_color(color);
+            let mut ui = build_ui().with_color(color);
             for _ in 0..80 {
                 let before = ui.frame(cols, rows);
                 // 折り返したコマンド行の各行は cols 以内に収まる
@@ -841,4 +878,156 @@ fn random_keys_preserve_invariants_for_all_agents() {
             }
         }
     }
+}
+
+#[test]
+fn multi_agent_mode_switches_specs_prompt_and_preserves_per_agent_state() {
+    let make_specs = || {
+        [
+            claude_spec(&claude_found(), "~/.claude"),
+            agy_spec(
+                Some(PathBuf::from("/bin/agy-git")),
+                Some(PathBuf::from("/bin/agy")),
+                Some("gemini-4-neon-high"),
+            ),
+            codex_spec(
+                Some(PathBuf::from("/bin/codex-git")),
+                Some(PathBuf::from("/bin/codex")),
+                Some("gpt-6.3-astra"),
+                Some("high"),
+            ),
+        ]
+    };
+
+    // --default-agent agy + --prompt "- 引き継ぎ内容"
+    let mut ui = Ui::new_multi(
+        make_specs(),
+        Agent::Agy,
+        &Overrides {
+            account: Some("personal".to_string()),
+            permission: Some(Permission::Plan),
+            ..Overrides::default()
+        },
+        vec!["--extra".into()],
+        Some("- 引き継ぎ内容".to_string()),
+    )
+    .unwrap();
+
+    // 初期状態: 先頭「エージェント」項目・agy が選択中・見出しは agent-selector
+    assert_eq!(ui.current_agent(), Agent::Agy);
+    let f_agy = ui.frame(COLS, ROWS);
+    assert!(f_agy.lines[0].text().starts_with("agent-selector   "));
+    assert!(f_agy.text().contains("  エージェント"));
+    assert_eq!(
+        command_text(&f_agy),
+        "agy-git [--effort] --model gemini-4-neon-high --mode plan [--remote-control] --extra [+ args] -i '- 引き継ぎ内容'"
+    );
+    assert_eq!(selected_text(&f_agy), "agy-git");
+    let h_agy = f_agy.lines.len();
+
+    // ↑ で claude に切り替え -> --account personal と --permission plan と `\n- 引き継ぎ内容` が反映される
+    assert_eq!(ui.handle(Key::Up), Outcome::Continue);
+    assert_eq!(ui.current_agent(), Agent::Claude);
+    let f_claude = ui.frame(COLS, ROWS);
+    assert_eq!(f_claude.lines.len(), h_agy);
+    assert!(
+        command_text(&f_claude).starts_with(
+            "claude-personal --effort high --model claude-opus-5-6 --permission-mode plan [--remote-control] --extra [+ args] "
+        ),
+        "{}",
+        command_text(&f_claude)
+    );
+
+    // claude で + キーを押して追加引数を設定
+    assert_eq!(ui.handle(Key::Char('+')), Outcome::Continue);
+    typed(&mut ui, "--verbose");
+    press(&mut ui, &[Key::Enter]);
+    // エージェント項目 (左端) へ戻って codex (End) へ切り替え -> plan 非対応なので codex 既定の skip になる
+    press(
+        &mut ui,
+        &[
+            Key::Left,
+            Key::Left,
+            Key::Left,
+            Key::Left,
+            Key::Left,
+            Key::Left,
+        ],
+    );
+    assert_eq!(ui.handle(Key::End), Outcome::Continue);
+    assert_eq!(ui.current_agent(), Agent::Codex);
+    let f_codex = ui.frame(COLS, ROWS);
+    assert_eq!(f_codex.lines.len(), h_agy);
+    assert!(
+        command_text(&f_codex).contains("--dangerously-bypass-approvals-and-sandbox"),
+        "{}",
+        command_text(&f_codex)
+    );
+    assert!(!command_text(&f_codex).contains("--verbose"));
+
+    // Home で再び claude に戻すと、先ほど入力した --verbose と claude-personal が保持されている
+    assert_eq!(ui.handle(Key::Home), Outcome::Continue);
+    let plan = launched(ui.handle(Key::Enter));
+    assert_eq!(plan.program, PathBuf::from("/bin/claude-personal"));
+    assert_eq!(
+        strs(&plan.args),
+        [
+            "--effort",
+            "high",
+            "--model",
+            "claude-opus-5-6",
+            "--permission-mode",
+            "plan",
+            "--extra",
+            "--verbose",
+            "\n- 引き継ぎ内容"
+        ]
+    );
+}
+
+#[test]
+fn overrides_for_model_effort_permission_and_disabled_account() {
+    // 1) 一覧に無いモデルは「手で打つ」の確定値になり、--effort none・--permission default は「付けない」になる
+    let ui = Ui::with_options(
+        claude_spec(&claude_found(), "~/.claude"),
+        &Overrides {
+            account: Some("token1".to_string()),
+            permission: Some(Permission::Default),
+            effort: Some(EffortOverride::None),
+            model: Some(ModelOverride::Named("opus".to_string())),
+        },
+        Vec::new(),
+        Some("hello".to_string()),
+    )
+    .unwrap();
+    let plan = ui.non_interactive_plan().unwrap();
+    assert_eq!(plan.program, PathBuf::from("/bin/claude-token1"));
+    assert_eq!(strs(&plan.args), ["--model", "opus", "hello"]);
+
+    // 2) PATH に launcher が無いアカウント (work) を --account で明示したときは、素の claude に落ちずエラー / 拒否になる
+    let mut ui_missing = Ui::with_options(
+        claude_spec(&claude_found(), "~/.claude"),
+        &Overrides {
+            account: Some("work".to_string()),
+            ..Overrides::default()
+        },
+        Vec::new(),
+        None,
+    )
+    .unwrap();
+    assert!(ui_missing.non_interactive_plan().is_err());
+    assert_eq!(ui_missing.handle(Key::Enter), Outcome::Continue);
+    assert!(ui_missing.frame(COLS, ROWS).text().contains("選べません"));
+
+    // 3) 一覧に無いアカウント名はエラー
+    let err = Ui::with_options(
+        claude_spec(&claude_found(), "~/.claude"),
+        &Overrides {
+            account: Some("no-such-acc".to_string()),
+            ..Overrides::default()
+        },
+        Vec::new(),
+        None,
+    );
+    assert!(err.is_err());
 }

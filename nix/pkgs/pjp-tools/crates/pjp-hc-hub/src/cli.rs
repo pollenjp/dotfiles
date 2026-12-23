@@ -9,7 +9,7 @@ use pjp_core::exit;
 use crate::compact_guard::{self, dispatch};
 use crate::flavor::Flavor;
 use crate::guard::{self, Decision};
-use crate::{bake, hello, init, panel, panel_check, panel_marks, panel_push};
+use crate::{bake, handoff, hello, init, panel, panel_check, panel_marks, panel_push};
 
 const USAGE: &str = "\
 pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-hub)・T3 Code のハブ (pjp-t3-hub) の道具
@@ -25,6 +25,12 @@ pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-h
   pjp hub hello                        ハブの会話の始めの点検 (ハブの中か・雛形・この端末・hc の machine。
                                        Orca の会話では Orca の worktree・Orca・Orca の repo の登録。T3 Code の会話では T3 のスレッド・
                                        T3 のリンク・T3 の設定)
+  pjp hub handoff-argv [--selector | --yes] [--cli claude|agy|codex]
+                       [--account default|<名前>] [--permission <値>]
+                       [--effort <値>] [--model <値>] [--prompt <TEXT>]
+                                       ハブから新しい集約会話へ話題を切り離す (handoff) ときの agent-selector 起動引数を、
+                                       明示引数 > ~/.config/pjp/hub.toml の [handoff.<cli>] > [handoff] > 親ハブ環境の順で解決し、
+                                       1 行の JSON ({\"mode\":\"auto\"|\"selector\",\"cli\":...,\"argv\":[...]}) で出す
   pjp hub bake PANEL ID... --out DIR [--home HOME]
                                        panel.json (PANEL) の image の節 ID の図に marks の動きを焼いた写しを DIR に書き、
                                        図のキャプションを出す (panel の外にも図を上げる・見せるため)。ID にミニ絵の
@@ -108,6 +114,7 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
         Some("check") => init_command("pjp hub check", &rest, true),
         Some("guard") => guard_command(&rest),
         Some("hello") => hello_command(&rest),
+        Some("handoff-argv") => handoff_argv_command(&rest),
         Some("bake") => bake_command(&rest),
         Some("panel") => panel_command(&rest),
         Some("compact-guard") => compact_guard_command(&rest),
@@ -462,6 +469,137 @@ fn hello_command(args: &[OsString]) -> ExitCode {
     }
 }
 
+/// `handoff-argv` の引数を読む。`None` は `-h` / `--help` を出したとき。
+fn parse_handoff_argv(args: &[OsString]) -> Result<Option<handoff::Options>, String> {
+    use pjp_core::hub_config::{
+        HandoffMode, HubCli, parse_account_spec, validate_handoff_effort, validate_handoff_model,
+        validate_permission,
+    };
+
+    let mut opts = handoff::Options::default();
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        let Some(raw) = a.to_str() else {
+            return Err(format!(
+                "有効な UTF-8 でない引数です: {}",
+                a.to_string_lossy()
+            ));
+        };
+        if matches!(raw, "-h" | "--help") {
+            return Ok(None);
+        }
+        if raw == "--selector" {
+            if opts.mode.is_some() {
+                return Err("--selector と --yes は同時に指定できません".to_owned());
+            }
+            opts.mode = Some(HandoffMode::Selector);
+            i += 1;
+            continue;
+        }
+        if matches!(raw, "--yes" | "-y") {
+            if opts.mode.is_some() {
+                return Err("--selector と --yes は同時に指定できません".to_owned());
+            }
+            opts.mode = Some(HandoffMode::Auto);
+            i += 1;
+            continue;
+        }
+        if raw == "--skip-permissions" {
+            if opts.permission.replace("skip".to_owned()).is_some() {
+                return Err("権限オプションが複数指定されています".to_owned());
+            }
+            i += 1;
+            continue;
+        }
+        if raw == "--no-skip-permissions" {
+            if opts.permission.replace("default".to_owned()).is_some() {
+                return Err("権限オプションが複数指定されています".to_owned());
+            }
+            i += 1;
+            continue;
+        }
+
+        let (flag, inline) = match raw.strip_prefix("--").and_then(|rest| rest.split_once('=')) {
+            Some((name, val)) => (format!("--{name}"), Some(val.to_owned())),
+            None => (raw.to_owned(), None),
+        };
+        let mut take_val = |missing: &str| -> Result<String, String> {
+            if let Some(v) = inline.clone() {
+                return Ok(v);
+            }
+            i += 1;
+            let next = args.get(i).ok_or_else(|| missing.to_owned())?;
+            next.to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| format!("{flag} の値が有効な UTF-8 ではありません"))
+        };
+
+        match flag.as_str() {
+            "--cli" => {
+                let v = take_val("--cli に claude・agy・codex のどれかを渡す")?;
+                let cli = HubCli::parse(&v).ok_or_else(|| {
+                    format!("--cli は claude・agy・codex のどれかにする ({v} は受けない)")
+                })?;
+                if opts.cli.replace(cli).is_some() {
+                    return Err("--cli が 2 つあります".to_owned());
+                }
+            }
+            "--account" => {
+                let v = take_val("--account に default かアカウント名を渡す")?;
+                let acc = parse_account_spec(&v, false, "--account").map_err(|e| e.to_string())?;
+                if opts.account.replace(acc).is_some() {
+                    return Err("--account が 2 つあります".to_owned());
+                }
+            }
+            "--permission" => {
+                let v = take_val("--permission に権限値を渡す")?;
+                validate_permission(&v, "--permission").map_err(|e| e.to_string())?;
+                if opts.permission.replace(v).is_some() {
+                    return Err("権限オプションが複数指定されています".to_owned());
+                }
+            }
+            "--effort" => {
+                let v = take_val("--effort に値を渡す")?;
+                validate_handoff_effort(&v, "--effort").map_err(|e| e.to_string())?;
+                if opts.effort.replace(v).is_some() {
+                    return Err("--effort が 2 つあります".to_owned());
+                }
+            }
+            "--model" => {
+                let v = take_val("--model に none かモデル名を渡す")?;
+                validate_handoff_model(&v, "--model").map_err(|e| e.to_string())?;
+                if opts.model.replace(v).is_some() {
+                    return Err("--model が 2 つあります".to_owned());
+                }
+            }
+            "--prompt" => {
+                let v = take_val("--prompt に初期プロンプトを渡す")?;
+                if v.is_empty() {
+                    return Err("--prompt は空にできません".to_owned());
+                }
+                if opts.prompt.replace(v).is_some() {
+                    return Err("--prompt が 2 つあります".to_owned());
+                }
+            }
+            _ => return Err(format!("知らない引数: {raw}")),
+        }
+        i += 1;
+    }
+    Ok(Some(opts))
+}
+
+fn handoff_argv_command(args: &[OsString]) -> ExitCode {
+    match parse_handoff_argv(args) {
+        Ok(Some(opts)) => exit::finish("pjp hub handoff-argv", handoff::run(&opts)),
+        Ok(None) => {
+            print!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        Err(message) => usage_error("pjp hub handoff-argv", &message),
+    }
+}
+
 /// `pjp hub compact-guard pre-invocation|stop|auto-compact …`。
 /// `pre-invocation` と `stop` は agy の hook から呼ばれるため常に fail-open (終了コード 0 + 妥当な JSON)。
 fn compact_guard_command(args: &[OsString]) -> ExitCode {
@@ -788,6 +926,85 @@ mod tests {
             &["p.json", "r1", "--out", "o", "--bogus"],
         ] {
             assert!(parse_bake(&argv(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn parse_handoff_argv_options_and_errors() {
+        use pjp_core::hub_config::{HandoffAccount, HandoffMode, HubCli};
+
+        assert_eq!(
+            parse_handoff_argv(&argv(&[])).unwrap(),
+            Some(handoff::Options::default())
+        );
+        assert_eq!(parse_handoff_argv(&argv(&["--help"])).unwrap(), None);
+        assert_eq!(
+            parse_handoff_argv(&argv(&[
+                "--selector",
+                "--cli",
+                "claude",
+                "--account",
+                "work",
+                "--permission",
+                "plan",
+                "--effort",
+                "max",
+                "--model",
+                "opus",
+                "--prompt",
+                "- 引き継ぎ",
+            ]))
+            .unwrap(),
+            Some(handoff::Options {
+                mode: Some(HandoffMode::Selector),
+                cli: Some(HubCli::Claude),
+                account: Some(HandoffAccount::Named("work".to_owned())),
+                permission: Some("plan".to_owned()),
+                effort: Some("max".to_owned()),
+                model: Some("opus".to_owned()),
+                prompt: Some("- 引き継ぎ".to_owned()),
+            })
+        );
+        assert_eq!(
+            parse_handoff_argv(&argv(&[
+                "--yes",
+                "--cli=codex",
+                "--no-skip-permissions",
+                "--effort=ultra",
+                "--model=none",
+                "--prompt=hello",
+            ]))
+            .unwrap(),
+            Some(handoff::Options {
+                mode: Some(HandoffMode::Auto),
+                cli: Some(HubCli::Codex),
+                account: None,
+                permission: Some("default".to_owned()),
+                effort: Some("ultra".to_owned()),
+                model: Some("none".to_owned()),
+                prompt: Some("hello".to_owned()),
+            })
+        );
+
+        for bad in [
+            &["--selector", "--yes"][..],
+            &["--yes", "--selector"],
+            &["--cli"],
+            &["--cli", "cursor"],
+            &["--account", "inherit"],
+            &["--account", "claude-work"],
+            &["--account", "selector"],
+            &["--permission", "bogus"],
+            &["--skip-permissions", "--permission", "auto"],
+            &["--effort", "bogus"],
+            &["--model", ""],
+            &["--model", "-bad"],
+            &["--prompt", ""],
+            &["--prompt"],
+            &["extra"],
+            &["--unknown"],
+        ] {
+            assert!(parse_handoff_argv(&argv(bad)).is_err(), "{bad:?}");
         }
     }
 }

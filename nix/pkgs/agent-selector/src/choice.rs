@@ -43,13 +43,181 @@ impl Agent {
         }
     }
 
-    /// 画面の見出し
+    /// 画面の見出し (固定エージェント時)
     pub fn title(self) -> &'static str {
         match self {
             Agent::Claude => "agent-selector claude",
             Agent::Agy => "agent-selector agy",
             Agent::Codex => "agent-selector codex",
         }
+    }
+
+    /// エージェント選択一覧に添える説明
+    pub fn description(self) -> &'static str {
+        match self {
+            Agent::Claude => "Claude Code",
+            Agent::Agy => "Antigravity CLI",
+            Agent::Codex => "Codex CLI",
+        }
+    }
+
+    /// `Agent::ALL` 内の位置
+    pub fn index(self) -> usize {
+        match self {
+            Agent::Claude => 0,
+            Agent::Agy => 1,
+            Agent::Codex => 2,
+        }
+    }
+}
+
+/// `--permission` (および `--skip-permissions` / `--no-skip-permissions`) の権限指定。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permission {
+    Skip,
+    Auto,
+    Default,
+    AcceptEdits,
+    Plan,
+    WorkspaceWrite,
+    ReadOnly,
+}
+
+impl Permission {
+    pub fn parse(arg: &str) -> Option<Permission> {
+        match arg {
+            "skip" => Some(Self::Skip),
+            "auto" => Some(Self::Auto),
+            "default" => Some(Self::Default),
+            "accept-edits" => Some(Self::AcceptEdits),
+            "plan" => Some(Self::Plan),
+            "workspace-write" => Some(Self::WorkspaceWrite),
+            "read-only" => Some(Self::ReadOnly),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Skip => "skip",
+            Self::Auto => "auto",
+            Self::Default => "default",
+            Self::AcceptEdits => "accept-edits",
+            Self::Plan => "plan",
+            Self::WorkspaceWrite => "workspace-write",
+            Self::ReadOnly => "read-only",
+        }
+    }
+
+    /// 指定エージェントの「権限」項目における選択肢 index (非対応なら `None`)
+    pub fn index_for(self, agent: Agent) -> Option<usize> {
+        match (self, agent) {
+            (Self::Skip, _) => Some(0),
+            (Self::Auto, _) => Some(1),
+            (Self::Default, _) => Some(2),
+            (Self::AcceptEdits, Agent::Claude | Agent::Agy) => Some(3),
+            (Self::Plan, Agent::Claude | Agent::Agy) => Some(4),
+            (Self::WorkspaceWrite, Agent::Codex) => Some(3),
+            (Self::ReadOnly, Agent::Codex) => Some(4),
+            _ => None,
+        }
+    }
+}
+
+/// `--effort` の初期値上書き指定。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EffortOverride {
+    None,
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+    Ultra,
+}
+
+impl EffortOverride {
+    pub fn parse(arg: &str) -> Option<EffortOverride> {
+        match arg {
+            "none" => Some(Self::None),
+            "low" => Some(Self::Low),
+            "medium" => Some(Self::Medium),
+            "high" => Some(Self::High),
+            "xhigh" => Some(Self::Xhigh),
+            "max" => Some(Self::Max),
+            "ultra" => Some(Self::Ultra),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Xhigh => "xhigh",
+            Self::Max => "max",
+            Self::Ultra => "ultra",
+        }
+    }
+
+    /// 指定エージェントの `effort` 項目における選択肢 index (非対応なら `None`)
+    pub fn index_for(self, agent: Agent) -> Option<usize> {
+        if self == Self::None {
+            return Some(0);
+        }
+        let values: &[&str] = match agent {
+            Agent::Claude => &CLAUDE_EFFORTS,
+            Agent::Agy => &AGY_EFFORTS,
+            Agent::Codex => &CODEX_EFFORTS,
+        };
+        values.iter().position(|v| *v == self.name()).map(|i| 1 + i)
+    }
+}
+
+/// `--model` の初期値上書き指定。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModelOverride {
+    /// `none` (「付けない」)
+    None,
+    /// 具体的なモデル名 (`model_ok` 検証済み)
+    Named(String),
+}
+
+impl ModelOverride {
+    pub fn parse(arg: &str) -> Result<ModelOverride, &'static str> {
+        if arg == "none" {
+            return Ok(Self::None);
+        }
+        model_ok(arg)?;
+        Ok(Self::Named(arg.to_string()))
+    }
+}
+
+/// CLI オプションによる初期値上書き。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Overrides {
+    pub account: Option<String>,
+    pub permission: Option<Permission>,
+    pub effort: Option<EffortOverride>,
+    pub model: Option<ModelOverride>,
+}
+
+/// `--prompt <TEXT>` を指定エージェント向けの起動引数末尾へ展開する。
+///
+/// - `claude` / `codex`: `<TEXT>` (先頭が `-` ならオプション誤認を防ぐため `\n<TEXT>`)
+/// - `agy`: `-i`, `<TEXT>`
+pub fn prompt_args(agent: Agent, prompt: &str) -> Vec<String> {
+    match agent {
+        Agent::Claude | Agent::Codex => {
+            if prompt.starts_with('-') {
+                vec![format!("\n{prompt}")]
+            } else {
+                vec![prompt.to_string()]
+            }
+        }
+        Agent::Agy => vec!["-i".to_string(), prompt.to_string()],
     }
 }
 
@@ -696,6 +864,19 @@ pub fn spec_for(
             )
         }
     }
+}
+
+/// 実行環境の `home`・`PATH`・`CLAUDE_CONFIG_DIR` から、3 エージェントすべての `AgentSpec` を `Agent::ALL` の順に組み立てる
+pub fn specs_for_all(
+    home: &Path,
+    path: Option<&OsStr>,
+    claude_config_dir: Option<OsString>,
+) -> [AgentSpec; 3] {
+    [
+        spec_for(Agent::Claude, home, path, claude_config_dir),
+        spec_for(Agent::Agy, home, path, None),
+        spec_for(Agent::Codex, home, path, None),
+    ]
 }
 
 /// 手で打ったモデルの名前を確かめる。だめならわけ。名前の中身 (あるモデルか) は各 CLI が確かめる
