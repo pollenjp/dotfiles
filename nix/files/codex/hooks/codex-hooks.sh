@@ -120,11 +120,14 @@ dotfiles_codex_jq='
     end
 '
 
-# 引数は、前の版の登録の形のときだけ来る: <hook のパス> (前のアダプタは、event を入力から読んだ)
+# 引数は、前の版の登録の形のときだけ来る: <hook のパス> (打つ前の口は guard。打った後の口は念押しで、打つ前にも登録していたので event を入力から読む)
 dotfiles_agent_prepare() {
   local code all dotfiles_codex_shell_dir="" dotfiles_codex_shell_in=""
-  if (($# > 0)) && [[ ${dotfiles_hook_input} =~ \"hook_event_name\"[[:space:]]*:[[:space:]]*\"(PreToolUse|PostToolUse)\" ]]; then
-    dotfiles_hook_event=${BASH_REMATCH[1]}
+  if (($# > 0)) && [[ ${dotfiles_hook_event} == PreToolUse ]]; then
+    dotfiles_hook_kind=guard
+  elif (($# > 0)); then
+    dotfiles_hook_kind=nudge
+    [[ ! ${dotfiles_hook_input} =~ \"hook_event_name\"[[:space:]]*:[[:space:]]*\"(PreToolUse|PostToolUse)\" ]] || dotfiles_hook_event=${BASH_REMATCH[1]}
   fi
   code=$(jq -r --arg ev "${dotfiles_hook_event}" --arg home "${dotfiles_agent_config%/}" "${dotfiles_codex_jq}" <<<"${dotfiles_hook_input}" 2>/dev/null) || exit 0
   eval "${code}"
@@ -137,7 +140,7 @@ dotfiles_agent_prepare() {
   if (($# > 0)); then
     [[ -f $1 ]] || exit 0
     # 打つ前の念押しが見るのはシェルのコマンドだけ
-    [[ ${dotfiles_hook_event} != PreToolUse || $1 != *-nudge.sh || ${dotfiles_in_tool[0]} == Bash ]] || exit 0
+    [[ ${dotfiles_hook_event}:${dotfiles_hook_kind} != PreToolUse:nudge || ${dotfiles_in_tool[0]} == Bash ]] || exit 0
     dotfiles_hook_names=("$1")
     dotfiles_hook_of=("${all}")
     return
@@ -167,13 +170,13 @@ dotfiles_agent_prepare() {
 dotfiles_agent_enough() { return 1; }
 
 dotfiles_agent_answer() {
-  local answer valid=""
+  local answer out valid=""
   # 読めない答えは除く (1 つの壊れた答えで、ほかの「止める」を落とさない)
   for answer in "${answers[@]}"; do
     valid+=$(jq -c 'objects' <<<"${answer}" 2>/dev/null)$'\n' || true
   done
   [[ -n ${valid//$'\n'/}${notice} ]] || return 0
-  jq -sc --arg event "${dotfiles_hook_event}" --arg notice "${notice}" '
+  out=$(jq -sc --arg event "${dotfiles_hook_event}" --arg notice "${notice}" '
     [.[].hookSpecificOutput | objects] as $all
     | [$all[] | select(.permissionDecision == "deny") | (.permissionDecisionReason // "") | tostring | sub("\n+$"; "")] as $deny
     | ([$all[] | .additionalContext | strings | sub("\n+$"; "") | select(. != "")] | join("\n")) as $context
@@ -181,5 +184,15 @@ dotfiles_agent_answer() {
     | (if $context != "" then {additionalContext: $context} else {} end) as $more
     | (if $notice != "" then {systemMessage: $notice} else {} end)
       + (if $decision + $more != {} then {hookSpecificOutput: ({hookEventName: $event} + $decision + $more)} else {} end)
-    | select(. != {})' <<<"${valid}" || true
+    | select(. != {})' <<<"${valid}" 2>/dev/null) || {
+    # 合わせられなくても、最初の「止める」は落とさない
+    out=""
+    while IFS= read -r answer; do
+      [[ ${answer} != *'"permissionDecision":"deny"'* ]] || {
+        out=${answer}
+        break
+      }
+    done <<<"${valid}"
+  }
+  [[ -z ${out} ]] || printf '%s\n' "${out}"
 }

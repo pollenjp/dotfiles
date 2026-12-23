@@ -5962,7 +5962,7 @@ Google の Antigravity CLI（`agy`）は、リリースの頻度が `flake.lock`
   | 念押し | agy での置き方 | 差がある所 |
   | --- | --- | --- |
   | pr-assignee（assignee なしで PR を作った） | PostToolUse（`run_command`） | なし |
-  | video-offer（PR を作った・設計を書き出した） | PostToolUse（`run_command`・`write_to_file`） | `write_to_file` は `Overwrite`・`Append` の無い書き込みを「新しく作った」と読む |
+  | video-offer（PR を作った・設計を書き出した） | PostToolUse（`run_command`・`write_file`・`write_to_file`） | `write_file`・`write_to_file` は `Overwrite`・`Append` の無い書き込みを「新しく作った」と読む |
   | lang（作り始め・依存を足すコマンド） | PostToolUse（`run_command`。打つ前の入力に直して流す） | agy の PreToolUse にも差し込む口が無いので、**コマンドを打った後**の知らせになる |
   | ntn-auth（素の `ntn` を打つ前・出力に ntn の認証の失敗） | PostToolUse（`run_command` で 2 回。1 回は打つ前の入力に直して流す） | 打つ前の知らせは lang と同じく**コマンドを打った後**になる。agy は 0 以外で終わったコマンドも PostToolUse に渡し、失敗は `error` に来るので、Claude Code の PostToolUseFailure に当たるものは要らない |
   | run-through（superpowers の skill を読んだ直後） | PostToolUse（`read_file`・`view_file`） | agy に Skill tool は無く、skill の `SKILL.md` を `read_file`（agy 1.5.27 で確かめた）か `view_file` で読む。入口は `~/.gemini/config/skills/<名前>/SKILL.md` を頭から（`StartLine` が無いか 1 以下）読んだものを Skill に直す。人が `/<名前>` で呼んだ skill は本文が直に入り道具の呼び出しが無いので、知らせない（Claude Code で人が `/superpowers:…` と打ったときと同じ） |

@@ -122,7 +122,7 @@ shell_cmd() {
 cmd_entry=$(shell_cmd "${entry}")
 # 入口が流す道具 (agy-hooks.sh の表と同じ) と、登録の timeout (秒。scripts/bootstrap-claude-hook.sh の entry_timeout と同じ)
 pre_matcher='run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|mcp_.*[Gg]ist.*|.*gist.*'
-post_matcher='run_command|write_to_file|read_file|view_file'
+post_matcher='run_command|write_file|write_to_file|read_file|view_file'
 entry_timeout=600
 
 # op-reason の hook (SSH の中継を使うマシンだけ。op-reason.json の hook)。空なら置かない

@@ -82,7 +82,7 @@ hd="${h1}/.gemini/antigravity-cli/hooks"
 want_hooks=$(jq -cn --arg e "${hd}/bash-hooks.sh" '{
   PreToolUse: [{matcher: "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|mcp_.*[Gg]ist.*|.*gist.*",
     hooks: [{type: "command", command: ($e + " PreToolUse agy"), timeout: 600}]}],
-  PostToolUse: [{matcher: "run_command|write_to_file|read_file|view_file", hooks: [{type: "command", command: ($e + " PostToolUse agy"), timeout: 600}]}],
+  PostToolUse: [{matcher: "run_command|write_file|write_to_file|read_file|view_file", hooks: [{type: "command", command: ($e + " PostToolUse agy"), timeout: 600}]}],
   PreInvocation: [{type: "command", command: ($e + " PreInvocation agy")}]
 }')
 got_hooks=$(jq -c '.["dotfiles-hooks"]' "${hooks1}")

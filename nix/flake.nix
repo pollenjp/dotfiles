@@ -550,6 +550,7 @@
                 nativeBuildInputs = [
                   pkgs.jq
                   pkgs.git
+                  pkgs.procps # 切った hook の下のプロセスが残っていないことを ps で見る
                 ];
               }
               ''

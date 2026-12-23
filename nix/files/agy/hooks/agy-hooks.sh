@@ -9,9 +9,10 @@
 #                                     それを cwd にする (git push の押す先を読む guard が、その dir の repo を見る)。文字列でない・在る dir で
 #                                     なければ cwd のまま (無い dir を渡すと、guard は自分の PWD の repo を見て判定が緩む)。打った後は result
 #                                     (道具の出力の文) を tool_response.stdout、error を error へ
-#   write_file・edit_file             Write・Edit。args.Path (相対なら cwd から) を file_path へ。打つ前だけ
-#   write_to_file                     Write。args.TargetFile を file_path へ。打った後は、Overwrite も Append も true でなく error が空なら、新しく
-#                                     作ったとみて tool_response.type を create にする (agy は、Overwrite が無ければ既にあるファイルに書けない)
+#   write_file・write_to_file         Write。args.Path・args.TargetFile (相対なら cwd から) を file_path へ。打った後は、Overwrite も Append も true で
+#                                     なく error が空なら、新しく作ったとみて tool_response.type を create にする (agy は、Overwrite が無ければ
+#                                     既にあるファイルに書けない)
+#   edit_file                         Edit。同じく args.Path。打つ前だけ
 #   replace_file_content・multi_…     Edit。同じく args.TargetFile。打つ前だけ
 #   read_file・view_file              Skill。打った後だけ。args.Path (AbsolutePath も見る) が ~/.gemini/config/skills/<名前>/SKILL.md で、頭から
 #                                     読んだとき (StartLine が無いか 1 以下) だけ、tool_input.skill を <名前> にする。agy には Skill tool が無く、
@@ -89,8 +90,9 @@ dotfiles_agy_jq='
     | if $name == "run_command" then
         .tool_name = "Bash" | .tool_input = {command: ($args.CommandLine | strings // "")} | .tool_response = {stdout: .result}
         | if $err != "" then .error = $err else . end
-      elif $name == "write_to_file" and $err == "" and $args.Overwrite != true and $args.Append != true then
-        .tool_name = "Write" | .tool_input = {file_path: ($args.TargetFile | resolve($cwd))} | .tool_response = {type: "create"}
+      elif ($name == "write_file" or $name == "write_to_file") and $err == "" and $args.Overwrite != true and $args.Append != true then
+        .tool_name = "Write" | .tool_response = {type: "create"}
+        | .tool_input = {file_path: ((if $name == "write_file" then $args.Path else $args.TargetFile end) | resolve($cwd))}
       elif ($name == "read_file" or $name == "view_file") and (((($args.StartLine // 1) | tonumber?) // 1) <= 1) then
         ([($args.Path // $args.AbsolutePath // "") | strings | select(startswith($skills)) | ltrimstr($skills)
           | capture("^(?<n>[A-Za-z0-9._-]+)/SKILL\\.md$")? | .n][0]) as $skill
@@ -139,7 +141,7 @@ dotfiles_agy_inject() {
   exit 0
 }
 
-# 引数は、前の版の登録の形のときだけ来る: <hook のパス> [--event PreToolUse]
+# 引数は、前の版の登録の形のときだけ来る: <hook のパス> [--event PreToolUse] (打つ前の口は guard、打った後の口は念押し)
 dotfiles_agent_prepare() {
   local code of=0 dotfiles_agy_shell_dir="" dotfiles_agy_shell_in=""
   local after='"hook_event_name":"PostToolUse"' before='"hook_event_name":"PreToolUse"'
@@ -168,6 +170,8 @@ dotfiles_agent_prepare() {
   fi
   if (($# > 0)); then
     [[ -f $1 ]] || dotfiles_agy_quit
+    dotfiles_hook_kind=guard
+    [[ ${dotfiles_hook_event} == PreToolUse ]] || dotfiles_hook_kind=nudge
     [[ ${2-} != --event || ${3-} != PreToolUse || ${dotfiles_hook_event} == PreToolUse ]] || of=1
     dotfiles_hook_names=("$1")
     dotfiles_hook_of=("${of}")
@@ -194,7 +198,11 @@ dotfiles_agent_enough() {
   local deny
   [[ ${dotfiles_hook_event} == PreToolUse ]] || return 1
   deny=$(jq -c 'select(.hookSpecificOutput.permissionDecision == "deny")
-    | {decision: "deny", reason: ((.hookSpecificOutput.permissionDecisionReason // "") | tostring | sub("\n+$"; ""))}' <<<"$1" 2>/dev/null) || return 1
+    | {decision: "deny", reason: ((.hookSpecificOutput.permissionDecisionReason // "") | tostring | sub("\n+$"; ""))}' <<<"$1" 2>/dev/null) || {
+    # 直せなくても、「止める」と書いてある答えは止める
+    [[ $1 =~ \"permissionDecision\"[[:space:]]*:[[:space:]]*\"deny\" ]] || return 1
+    deny='{"decision":"deny","reason":"blocked by guard"}'
+  }
   [[ -n ${deny} ]] || return 1
   dotfiles_agy_answer=${deny}
 }
@@ -215,7 +223,9 @@ dotfiles_agent_answer() {
     done
   fi
   if [[ -n ${notice} && ${dotfiles_agy_answer} == '{"decision":"deny"'* ]]; then
-    dotfiles_agy_answer=$(jq -c --arg m "${notice}" '.reason += "\n\n" + $m' <<<"${dotfiles_agy_answer}")
+    # 知らせを足せなくても、「止める」は落とさない
+    message=$(jq -c --arg m "${notice}" '.reason += "\n\n" + $m' <<<"${dotfiles_agy_answer}" 2>/dev/null) || message=""
+    dotfiles_agy_answer=${message:-${dotfiles_agy_answer}}
   elif [[ -n ${notice} ]]; then
     dotfiles_agy_keep bash-hooks "${notice}"
   fi

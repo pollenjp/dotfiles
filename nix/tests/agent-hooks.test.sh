@@ -7,20 +7,24 @@
 #
 #   bash nix/tests/agent-hooks.test.sh [<nix/files のパス>]
 #
-# flake の checks (agent-hooks-test) が Nix のサンドボックスで流す。使うのは bash・jq・git・coreutils だけ。
+# flake の checks (agent-hooks-test) が Nix のサンドボックスで流す。使うのは bash・jq・git・coreutils と、あれば ps。
 #
 # ## 確かめること
 #
 #   - 道具ごとに、決まった hook だけが決まった event の入力で流れる (下の表)。表の道具は、登録の matcher (scripts/bootstrap-{agy,codex}-hooks.sh)
 #     に全部入っている (登録の script が隣にあるときだけ)
 #   - agy の打つ前: 並びで最初の「止める」のわけだけを返し、後ろの遅い hook を待たない。止めるものが無ければ allow
+#   - 切った hook が起こしたプロセス (孫) がパイプを握って残らない: エージェントと同じく stdout と stderr の両方をパイプで受けても、答えが決まった
+#     ときも時間切れのときも、入口はすぐ返り、孫も止まっている
 #   - agy の打った後: stdout は {} で、出た文を決まった順で控えに足す。次の PreInvocation が同じ文を 1 回にまとめて差し込み、控えを消す
 #   - Codex: 最初の「止める」のわけと、全部の文脈を 1 つの答えにする。何も無ければ無出力。1 つの patch が触るファイルのどれかを止める hook が
-#     あれば止める
+#     あれば止める (前のファイルで「止める」以外の答えや壊れた答えが出ても)
 #   - 落ちた hook・壊れた答えが混ざっても、ほかの hook の「止める」が返る。答えずに終わった hook の名前は、agy では止めるわけの後ろか控えに、
 #     Codex では systemMessage に出す
 #   - 本物の hook: まとめて流した答えが、1 本ずつ流した答えを合わせたものと同じ
 #   - 何もしないコマンドでは、打つ前も打った後も jq は 1 回。控えの無い PreInvocation では 0 回
+#   - 「止める」と答えた hook がある後で jq が落ちても、「止める」を返す
+#   - 前の版の登録が呼ぶ口 (アダプタ): 念押しかどうかは、hook の名前でなく口で決まる
 #   - 知らない event・エージェントでは黙って 0 で終わる
 #
 # 時間で決まる所には余裕を持たせる (混んだ機械でも同じ結果になるように)。
@@ -89,8 +93,8 @@ codex() {
   jq -cn --arg ev "$1" --arg name "$2" --argjson ti "$3" --argjson more "${4:-{\}}" --arg cwd "${repo}" \
     '{hook_event_name: $ev, session_id: "s1", cwd: $cwd, tool_name: $name, tool_input: $ti} + $more'
 }
-# entry <dir> <event> <エージェント> <入力>
-entry() { bash "$1/bash-hooks.sh" "$2" "$3" <<<"$4" 2>/dev/null; }
+# entry <dir> <event> <エージェント> <入力>: エージェントと同じく、stdout と stderr の両方を (呼ぶ側の $(…) の) パイプで受ける
+entry() { bash "$1/bash-hooks.sh" "$2" "$3" <<<"$4" 2>&1; }
 
 # fakes <dir> [<hook の名前=中身>…]: 入口と、中身を渡した hook を置く (ほかは黙る hook)
 hooks=(docs-guard gist-guard install-iac-guard nix-managed-guard op-reason-guard public-vocab-guard xref-guard
@@ -107,6 +111,18 @@ fakes() {
 # 答えを出す hook の中身: deny <わけ>・say <文>
 deny() { printf 'jq -cn %q' "{hookSpecificOutput: {hookEventName: \"PreToolUse\", permissionDecision: \"deny\", permissionDecisionReason: \"$1\"}}"; }
 say() { printf 'jq -cn %q' "{hookSpecificOutput: {hookEventName: \"x\", additionalContext: \"$1\"}}"; }
+# jq を使わずに止める hook の中身
+printf -v plain_deny 'echo %q' '{"hookSpecificOutput": {"permissionDecision": "deny", "permissionDecisionReason": "plain"}}'
+# 遅い外のコマンドを $(…) の中で待つ hook の中身 (hook の下の subshell の、さらに下に sleep が残る)。秒数の端数 (この試験の PID) で見分ける
+slow="x=\$(sleep 120.$$ || true)"
+# 残っている、上の sleep の数 (入口が下のプロセスをたどる ps が無ければ、止められないので見ない)
+leftover() {
+  if command -v ps >/dev/null; then
+    pgrep -f "^sleep 120[.]$$\$" | wc -l | tr -d ' '
+  else
+    echo 0
+  fi
+}
 
 echo "== 道具ごとに流れる hook"
 
@@ -143,6 +159,7 @@ runs agy PreToolUse mcp_x_create_gist "$(agy PreToolUse mcp_x_create_gist '{}')"
 runs agy PostToolUse run_command "$(agy PostToolUse run_command "${cmd}")" \
   {lang-nudge,ntn-auth-nudge}:PreToolUse:Bash {ntn-auth-nudge,pr-assignee-nudge,video-offer-nudge}:PostToolUse:Bash
 runs agy PostToolUse write_to_file "$(agy PostToolUse write_to_file '{"TargetFile":"a.md"}')" video-offer-nudge:PostToolUse:Write
+runs agy PostToolUse write_file "$(agy PostToolUse write_file '{"Path":"a.md"}')" video-offer-nudge:PostToolUse:Write
 for t in read_file:Path view_file:AbsolutePath; do
   runs agy PostToolUse "${t%:*}" "$(agy PostToolUse "${t%:*}" "{\"${t#*:}\":\"${HOME}/.gemini/config/skills/brainstorming/SKILL.md\"}")" run-through-nudge:PostToolUse:Skill
 done
@@ -184,9 +201,17 @@ fakes "${work}/f"
 is "止めるものが無ければ allow" "$(entry "${work}/f" PreToolUse agy "${in}")" '{"decision":"allow"}'
 fakes "${work}/f" "install-iac-guard=$(deny first)" "xref-guard=$(deny second)"
 is "最初の「止める」のわけだけを返す" "$(entry "${work}/f" PreToolUse agy "${in}")" '{"decision":"deny","reason":"first"}'
-fakes "${work}/f" "gist-guard=$(deny quick)" "xref-guard=sleep 120"
+fakes "${work}/f" "gist-guard=sleep 1; $(deny quick)" "public-vocab-guard=${slow}" "xref-guard=${slow}"
 t0=${SECONDS}
 is "止めると決まれば、後ろの遅い hook を待たない" "$(entry "${work}/f" PreToolUse agy "${in}") $((SECONDS - t0 < 60))" '{"decision":"deny","reason":"quick"} 1'
+is "切った hook が起こしたプロセスも止まっている" "$(leftover)" 0
+fakes "${work}/f" "gist-guard=${slow}" "xref-guard=${plain_deny}"
+sed -i.bak 's/^dotfiles_hook_limit=.*/dotfiles_hook_limit=8/' "${work}/f/bash-hooks.sh"
+t0=${SECONDS}
+is "時間切れの hook があっても「止める」を返し、残ったプロセスを待たない" \
+  "$(entry "${work}/f" PreToolUse agy "${in}" | jq -r '.decision, .reason') $((SECONDS - t0 < 60))" \
+  $'deny\nplain\n\n⚠ 答えずに終わった hook: gist-guard (この検査は流れていない。ほかの hook は流れた) 1'
+is "時間切れの hook が起こしたプロセスも止まっている" "$(leftover)" 0
 rm -rf "${art:?}/scratch"
 fakes "${work}/f" "gist-guard=exit 3" "nix-managed-guard=echo '{broken'" "xref-guard=$(deny stop)"
 is "落ちた hook・壊れた答えが前にあっても止め、名前をわけの後ろに書く" "$(entry "${work}/f" PreToolUse agy "${in}" | jq -r '.decision, .reason')" \
@@ -206,6 +231,21 @@ inv=$(jq -cn --arg dir "${art}" '{hookEventName: "PreInvocation", artifactDirect
 is "PreInvocation が、同じ文を 1 回にまとめて差し込む" "$(entry "${work}/f" PreInvocation agy "${inv}")" '{"injectSteps":[{"systemMessage":{"systemMessage":"l\nn\np\nv"}}]}'
 is "差し込んだ控えは消え、次は {}" "$(entry "${work}/f" PreInvocation agy "${inv}") $(ls "${art}/scratch")" '{} '
 
+# 頭の何回かだけ本物を起こし、その後は落ちる jq
+mkdir -p "${work}/fail"
+# shellcheck disable=SC2016 # 式は、書き出した script の中で展開する
+printf '#!%s\necho x >>%q\n(($(wc -l <%q) <= JQ_WORKS)) || exit 5\nexec %q "$@"\n' \
+  "$(command -v bash)" "${work}/fail/calls" "${work}/fail/calls" "$(command -v jq)" >"${work}/fail/jq"
+chmod +x "${work}/fail/jq"
+# broken_jq <動く回数> <event> <エージェント> <入力>
+broken_jq() {
+  : >"${work}/fail/calls"
+  JQ_WORKS=$1 PATH="${work}/fail:${PATH}" entry "${work}/f" "$2" "$3" "$4"
+}
+fakes "${work}/f" "gist-guard=exit 3" "xref-guard=${plain_deny}"
+is "名前を足す jq が落ちても、「止める」を返す" "$(broken_jq 2 PreToolUse agy "${in}")" '{"decision":"deny","reason":"plain"}'
+is "答えを直す jq が落ちても、「止める」を返す" "$(broken_jq 1 PreToolUse agy "${in}")" '{"decision":"deny","reason":"blocked by guard"}'
+
 echo "== Codex の答え"
 
 in=$(codex PreToolUse Bash '{"command":"ls"}')
@@ -221,6 +261,17 @@ is "打った後は文脈だけ" "$(entry "${work}/f" PostToolUse codex "$(codex
 # shellcheck disable=SC2016 # 式は、書き出した hook の中で展開する
 fakes "${work}/f" "nix-managed-guard=[[ \$(field '.tool_input.file_path // .tool_input.notebook_path') != */b.md ]] || $(deny b)"
 is "patch の 2 つ目のファイルだけを止める hook でも止める" "$(entry "${work}/f" PreToolUse codex "$(codex PreToolUse apply_patch "${patch}")" | jq -r .hookSpecificOutput.permissionDecisionReason)" b
+# 1 つ目のファイルに「止める」以外の答えを出しても、2 つ目のファイルを見る
+for first in '{"hookSpecificOutput":{"permissionDecision":"allow"}}' '{"systemMessage":"x"}' '{broken' '[1]'; do
+  # shellcheck disable=SC2016 # 式は、書き出した hook の中で展開する
+  printf -v body 'case $(field ".tool_input.file_path // .tool_input.notebook_path") in */a.md) echo %q ;; *) %s ;; esac' "${first}" "${plain_deny}"
+  fakes "${work}/f" "docs-guard=${body}"
+  is "1 つ目のファイルの答えが ${first} でも、2 つ目を止める" \
+    "$(entry "${work}/f" PreToolUse codex "$(codex PreToolUse apply_patch "${patch}")" | jq -r .hookSpecificOutput.permissionDecisionReason)" plain
+done
+fakes "${work}/f" "gist-guard=exit 3" "xref-guard=${plain_deny}"
+is "答えを合わせる jq が落ちても、「止める」を返す" "$(broken_jq 2 PreToolUse codex "${in}")" \
+  '{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"plain"}}'
 
 echo "== 1 本ずつ流した答えとの突き合わせ (本物の hook)"
 
@@ -278,6 +329,25 @@ is "agy の打った後" "$(jq_calls PostToolUse agy "$(agy PostToolUse run_comm
 is "agy の控えの無い PreInvocation" "$(jq_calls PreInvocation agy "${inv}")" 0
 is "Codex の打つ前" "$(jq_calls PreToolUse codex "$(codex PreToolUse Bash '{"command":"ls -la"}')")" 1
 is "Codex の打った後" "$(jq_calls PostToolUse codex "$(codex PostToolUse Bash '{"command":"ls -la"}' '{"tool_response":"a b c"}')")" 1
+
+echo "== 前の版の登録が呼ぶ口"
+
+# 念押しでない名前の hook (渡された設定の dir・エージェントの名前・ファイルを文にする) と、念押しの名前の guard
+# shellcheck disable=SC2016 # 式は、書き出した hook の中で展開する
+printf 'jq -cn --arg c "${CLAUDE_CONFIG_DIR-} ${PJP_HOOK_AGENT-} $(field .tool_input.file_path)" %q\n' \
+  '{hookSpecificOutput: {hookEventName: "x", additionalContext: $c}}' >"${work}/plain.sh"
+# shellcheck disable=SC2016
+printf 'jq -cn --arg c "${CLAUDE_CONFIG_DIR-none}" %q\n' \
+  '{hookSpecificOutput: {permissionDecision: "deny", permissionDecisionReason: $c}}' >"${work}/plain-nudge.sh"
+rm -rf "${art:?}/scratch"
+bash "${real}/agy-nudge-adapter.sh" "${work}/plain.sh" <<<"$(agy PostToolUse run_command "${cmd}")" >/dev/null
+is "agy の念押しの口は、名前によらず設定の dir を渡す" "$(jq -r .message "${pending}")" "${HOME}/.gemini/config agy "
+two='{"command":"*** Begin Patch\n*** Add File: /a.md\n+x\n*** Add File: /b.md\n+x\n*** End Patch"}'
+is "Codex の念押しの口は、名前によらず設定の dir を渡し、全部のファイルに流す" \
+  "$(bash "${real}/codex-nudge-adapter.sh" "${work}/plain.sh" <<<"$(codex PostToolUse apply_patch "${two}")" | jq -r .hookSpecificOutput.additionalContext)" \
+  "${HOME}/.codex codex /a.md"$'\n'"${HOME}/.codex codex /b.md"
+is "guard の口は、名前によらず設定の dir を渡さない" \
+  "$(bash "${real}/agy-pretool-adapter.sh" "${work}/plain-nudge.sh" <<<"$(agy PreToolUse run_command "${cmd}")" | jq -r .reason)" none
 
 echo "== 呼び方"
 

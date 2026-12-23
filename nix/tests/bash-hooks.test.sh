@@ -13,7 +13,8 @@
 #     permissionDecision と、その答えのわけ・additionalContext・systemMessage が 1 つも落ちない)
 #   - 偽の hook: 遅い (時間切れ)・落ちる (構文の誤り・未定義の変数・自分を kill)・壊れた JSON・大きい出力の hook が混ざっても、ほかの hook の
 #     「止める」が返る。どの並びでも同じ。落ちた・切った hook の名前を画面に出し、0 で終わった hook の名前は出さない。遅い hook が何本あっても、
-#     待つのは時間切れ 1 回分
+#     待つのは時間切れ 1 回分。遅いのは hook が起こした外のコマンドで (hook の下の subshell の、さらに下のプロセス)、入口は切るときにそれも止める。
+#     stdout と stderr は、Claude Code と同じくどちらもパイプで受ける (残ったプロセスが握ると、入口が終わっても閉じない)
 #   - 大きい入力 (2 MB)・壊れた入力・event の違う呼び方でも 0 で終わる
 #   - 合わせ方: deny > defer > ask > allow。わけは勝った答えの分だけ。updatedInput は先の答えのもの
 #   - 軽いコマンドでは、打つ前に jq を 1 回、打った後は 0 回しか起こさない (hook ごとの早く抜ける条件が jq より前にある)
@@ -92,7 +93,7 @@ fakes() {
 # answer <decision> <reason> [<ほかの欄>]: 答えを出す hook の中身
 # shellcheck disable=SC2016 # 式は、書き出した hook の中で展開する
 answer() { printf 'input=${dotfiles_hook_input-$(cat)}\njq -cn %q\nexit 0' "{hookSpecificOutput: ({hookEventName: \"PreToolUse\", permissionDecision: \"$1\", permissionDecisionReason: \"$2\"} + ${3:-{\}})}"; }
-run_fakes() { bash "$1/bash-hooks.sh" PreToolUse <<<"${2:-$(input PreToolUse 'ls')}" 2>/dev/null; }
+run_fakes() { bash "$1/bash-hooks.sh" PreToolUse <<<"${2:-$(input PreToolUse 'ls')}" 2>&1; }
 decision() { jq -r '"\(.hookSpecificOutput.permissionDecision // "-") \(.hookSpecificOutput.permissionDecisionReason // "-")"' <<<"$1" 2>/dev/null; }
 
 deny=$(answer deny guard-stop)
@@ -100,15 +101,17 @@ deny=$(answer deny guard-stop)
 # 遅い hook の場面。15 秒で切る (ふつうに答える hook には十分長く、遅い hook の 120 秒よりずっと短い)。待つ間にほかの場面を流せるよう裏で
 # 流し、答えは最後に見る
 slow_limit=15
-slow='sleep 120; echo late'
+slow="x=\$(sleep 120.$$ || true); echo late" # 秒数の端数 (この試験の PID) で見分ける
 # slow_scene <場面> <hook の名前=中身>…: 答えを <dir>/answer に、終了コードとかかった秒数を <dir>/end に書く
 slow_scene() {
-  local dir=${work}/slow-$1 t0=${SECONDS}
+  local dir=${work}/slow-$1 t0=${SECONDS} got rc
   shift
   fake_limit=${slow_limit}
   fakes "${dir}" "$@"
-  run_fakes "${dir}" >"${dir}/answer"
-  echo "$? $((SECONDS - t0))" >"${dir}/end"
+  got=$(run_fakes "${dir}")
+  rc=$?
+  printf '%s\n' "${got}" >"${dir}/answer"
+  echo "${rc} $((SECONDS - t0))" >"${dir}/end"
 }
 slow_scene before "nix-managed-guard=${slow}" "gist-guard=${deny}" &
 slow_scene after "ntn-auth-nudge=${slow}" "gist-guard=${deny}" &
@@ -297,6 +300,9 @@ slow_result() {
 slow_result before "遅い hook が前にあっても、" nix-managed-guard
 slow_result after "遅い hook が後ろにあっても、" ntn-auth-nudge
 slow_result three "遅い hook が 3 本あっても、" nix-managed-guard・ssh-agent-notice・xref-guard
+if command -v ps >/dev/null; then
+  is "切った hook が起こしたプロセスも止まっている" "$(pgrep -f "^sleep 120[.]$$\$" | wc -l | tr -d ' ')" 0
+fi
 
 echo
 # CI の画面には log の末尾しか出ないので、落ちた項目の名前をもう一度並べる
