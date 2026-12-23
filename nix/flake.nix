@@ -203,6 +203,7 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           googleIme = pkgs.callPackage ./pkgs/pjp-google-ime { };
+          whoIsAsking = pkgs.callPackage ./pkgs/pjp-who-is-asking { };
           ghqPull = pkgs.callPackage ./pkgs/pjp-ghq-pull { };
           agentSelector = pkgs.callPackage ./pkgs/agent-selector { };
           # ハブと子の道具 (pjp hub・child・mark・pack・render) と入口 pjp (pkgs/pjp-tools。dotfiles-private の ADR 124)
@@ -306,7 +307,8 @@
         }
         // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           pjp-exe-exec-trace-unittest = unittest "pjp-exe-exec-trace";
-          pjp-who-is-asking-unittest = unittest "pjp-who-is-asking";
+          # package を doCheck = true に戻したもの。build の中で go test を流す
+          pjp-who-is-asking-unittest = whoIsAsking.overrideAttrs { doCheck = true; };
           pjp-wsl-mtu-guard-test = scriptTest "pjp-wsl-mtu-guard" ./pkgs/pjp-wsl-mtu-guard/pjp-wsl-mtu-guard.sh;
           # 見張りは iproute2 (Linux だけ) を使うので、unit を作る評価も Linux でだけ確かめる
           wsl-mtu-guard-state = import ./tests/wsl-mtu-guard.nix {
