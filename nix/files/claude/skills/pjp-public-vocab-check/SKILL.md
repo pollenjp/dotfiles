@@ -99,7 +99,7 @@ check|mark [--dir <repo>] [--text <文>]… [--text-file <f>]… [--file <f>]…
    ```bash
    todo=$(bash "$g" check "${items[@]}" "${revs[@]}" | awk '$1 == "未" && $2 == "commit" { print $3 }')
    for sha in ${todo}; do git show --name-only --diff-filter=AMR --format= "${sha}"; done \
-     | grep -iE '\.(png|jpe?g|gif|webp|svg|bmp|ico|tiff?|avif|heic|heif|pdf)"?$'
+     | grep -iE '\.(png|jpe?g|gif|webp|svg|bmp|ico|tiff?|avif|heic|heif|pdf)"?$' || true   # 何も出なければ画像は無い
    ```
 
    画像が 1 つでも出たら、`references/images.md` を読んで全部を取り出し、下の依頼の「画像」に並べる。PR の本文が画像を載せるなら、
