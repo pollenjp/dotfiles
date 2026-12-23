@@ -21,7 +21,8 @@
 #        agy     ~/.gemini/config/skills/<名前>/   無効 skill は ~/.local/state/dotfiles/agy-skills.json の disabledSkills (home/modules/agy.nix)
 #        codex   ~/.codex/skills/<名前>/           無効 skill は ~/.local/state/dotfiles/codex-skills.json の disabledSkills (home/modules/codex.nix)
 #      @SKILL_DIR@ は clone の skill のディレクトリ (scripts/・assets/ は写さず、clone を指す)。metadata.pjp-targets にそのエージェントを
-#      含まない skill は出さない
+#      含まない skill は出さない。agy では、置き場に pack の入口 (pjp-pack-<pack>) がある pack の skill を一覧から外す
+#      (bootstrap-agy-skills.sh と同じ)
 #   4. 前に出した記録 (~/.local/state/dotfiles/<エージェント>-agent-skills.deployed.json) にあって、今回は出さないものを消す
 #
 # ## 出さないもの (警告で知らせる)
@@ -423,6 +424,7 @@ collect_skills() {
 cur_skills=()
 prev_skills=()
 disabled_skills=()
+entry_packs=""
 linked=0
 removed=0
 skipped=0
@@ -485,8 +487,8 @@ deploy_one() {
     run mkdir -p "${dest_dir}"
   fi
   if [[ ${dry_run} == 1 ]]; then
-    printf '+ bash %s build-skill --agent %s --src %s --dest %s --host %q --visibility public\n' "${agent_render}" "${agent}" "${src}" "${dest}" "${render_host}"
-  elif ! bash "${agent_render}" build-skill --agent "${agent}" --src "${src}" --dest "${dest}" --host "${render_host}" --visibility public; then
+    printf '+ bash %s build-skill --agent %s --src %s --dest %s --host %q --visibility public --entries %q\n' "${agent_render}" "${agent}" "${src}" "${dest}" "${render_host}" "${entry_packs}"
+  elif ! bash "${agent_render}" build-skill --agent "${agent}" --src "${src}" --dest "${dest}" --host "${render_host}" --visibility public --entries "${entry_packs}"; then
     warn "${agent}: skills/${name}: ビルド展開に失敗しました (${src})。前に配ったものがあれば残します。"
     skipped=$((skipped + 1))
     keep_deployed "${name}"
@@ -503,6 +505,7 @@ deploy_agent() {
   cur_skills=()
   prev_skills=()
   disabled_skills=()
+  entry_packs=""
   linked=0
   removed=0
   skipped=0
@@ -526,6 +529,13 @@ deploy_agent() {
     fi
   fi
 
+  if [[ ${agent} == agy ]]; then
+    for item in "${dest_dir}"/pjp-pack-*/SKILL.md; do
+      item=${item%/SKILL.md}
+      [[ ! -f ${item}/SKILL.md ]] || entry_packs+=" ${item##*/pjp-pack-}"
+    done
+  fi
+
   for name in ${skill_names[@]+"${skill_names[@]}"}; do
     if in_list "${name}" ${disabled_skills[@]+"${disabled_skills[@]}"}; then
       continue
@@ -541,6 +551,10 @@ deploy_agent() {
     dest="${dest_dir}/${name}"
     if [[ -d ${dest} && ! -L ${dest} ]] && ! dest_is_nix_managed "${dest}"; then
       run rm -rf "${dest}"
+      # agy の入口の中の、一覧に戻すための写し
+      for item in "${dest_dir}"/pjp-pack-*/.agents/skills/"${name}"; do
+        [[ ! -d ${item} ]] || run rm -rf "${item}"
+      done
       removed=$((removed + 1))
     fi
   done

@@ -8,7 +8,7 @@ ADR 124 (`docs/adr/124_*`) と spec (`docs/superpowers/specs/2026-11-28-hub-tool
 | `crates/pjp` | `pjp` | 入口。`pjp hub|child|mark|pack|render …` は同じディレクトリの `pjp-<道具>` を起こし、ほかの `pjp …` は private な claude-skills の shim (`pjp-skills`) へそのまま渡す |
 | `crates/pjp-hc-hub` | `pjp-hub` | `pjp hub init|check|guard|hello|handoff-argv|bake|panel|compact-guard` (ハブを作る・守る・会話の始めに点検する・ハブの handoff 用の `agent-selector` 起動引数を解決する・panel の図を焼く・panel のまとめを開く・Q&A とメモを足す・正本を出す・印を読む)。`pjp hub panel push` は同じディレクトリの `pjp-mark` を打つ |
 | `crates/pjp-hc-child` | `pjp-child`・`pjp-mark`・`pjp-pack` | `pjp child …` (子を立てる・読む・送る・片付ける。`pjp child rules sync` は、子の運用ルールの既定 `assets/child-rules.md` を手元の変更を残して配る)・`pjp mark …` (space の名前と印。`pjp mark panel` は panel の正本を herdr-app の panel の写しと cc-pages に出す)・`pjp pack …` (pack の JSON) |
-| `crates/pjp-render` | `pjp-render` | `pjp render …` (skill と共通指示の条件ブロックの render・`check`・private な skill から public な写しを作る `export-public`)。std だけの crate で、Windows の runner (`win/runner`) も path で直に読む (runner の Release の key にこの dir と、値を継ぐ workspace の `Cargo.toml` も入る) |
+| `crates/pjp-render` | `pjp-render` | `pjp render …` (skill と共通指示の条件ブロックの render・`check`・private な skill から public な写しを作る `export-public`・agy の skill の一覧の大きさを見る `agy-list`)。std だけの crate で、Windows の runner (`win/runner`) も path で直に読む (runner の Release の key にこの dir と、値を継ぐ workspace の `Cargo.toml` も入る) |
 | `crates/pjp-panel-schema` | — | ハブの panel (herdr-app の mod `pjp-hub-panel`) の panel.json の欄の決まり (`panel.schema.json`。mod の `panel-schema.js` はその写し) と、それに照らす検査・図の参照 (image の src とミニ絵の行) の読み書き・ユーザーが付けた印 (× と押した段) の当て方。`pjp hub panel` の `check`・`marks`・`qa`・`memo` と `pjp mark panel`・`pjp mark hook stop`・`pjp hub bake` が読む。mod の `panel-check.js` と同じ行を出すかは、両方の試験が `tests/cases.json` で見る (merge の段の answer は、mod の `merge-step.js` と `tests/merge-answer.json` で見る) |
 | `crates/pjp-core` | — | 土台 (OS の違い・終了コード・置き場所・外のコマンド・hc と herdr-app の起こし方と panel の写しの置き場所・`hub.toml` の共通検証と `[handoff]` 規則・時刻・private な足し分があるか) |
 
@@ -22,7 +22,7 @@ claude-skills (private) の `skills/pjp-hc-hub/rust`・`skills/pjp-hc-child/rust
 「spec §n」は、移す前の設計 (claude-skills の `docs/superpowers/specs/2026-11-15-windows-herdr-app-hc-design.md`) を指す。
 
 private な足し分 (Dev Tracker・Notion・解説動画) は claude-skills に残る。公開の道具は足し分を前提にせず、足し分があるとき
-(`pjp-skills` が PATH か `<CARGO_HOME か ~/.cargo>/bin/` にある・`~/.claude/skills/pjp-hc-hub-private/` がある) だけ、その案内を出す。
+(`pjp-skills` が PATH か `<CARGO_HOME か ~/.cargo>/bin/` にある) だけ、その案内を出す。
 
 ## 配り方
 

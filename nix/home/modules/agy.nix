@@ -92,19 +92,24 @@ let
       && !(builtins.elem name gatedSkills)
     ) (builtins.readDir skillsDir)
   );
+  # 話題ごとの skill (metadata の pjp-pack) は、privateSkills が on のとき、土台の skill と同じく bootstrap-agy-skills.sh に任せる。agy の一覧から
+  # 外すかは pack の入口を配るかで決まり、入口の多くは評価では見えない agent-skills-private にあるため
+  skillMd = name: builtins.readFile (skillsDir + "/${name}/SKILL.md");
+  inPack = name: lib.hasInfix "\n  pjp-pack: " (skillMd name);
   publicSkillEntries = agentRender.buildPublicSkills {
     host = renderHost;
     target = "agy";
     destPrefix = ".gemini/config/skills";
     inherit skillsDir;
-    names = publicSkillNames;
+    names = builtins.filter (
+      name: !config.dotfiles.privateSkills.enable || !(inPack name)
+    ) publicSkillNames;
   };
 
-  agyBaseSkills = builtins.filter (
-    name:
-    !(builtins.elem name disabledSkills)
-    && agentRender.supportsTarget "agy" (builtins.readFile (skillsDir + "/${name}/SKILL.md"))
-  ) baseSkills;
+  forAgy = builtins.filter (
+    name: !(builtins.elem name disabledSkills) && agentRender.supportsTarget "agy" (skillMd name)
+  );
+  agyBaseSkills = forAgy baseSkills;
 
   hcSkill = pkgs.callPackage ../../pkgs/herdr-core/claude-skill.nix {
     herdr-core = pkgs.callPackage ../../pkgs/herdr-core { };
@@ -223,7 +228,7 @@ lib.mkIf cfg.enable {
 
     superpowersSkillEntries
 
-    # ハブと子の土台の skill (groups.skills)。claude.nix と同じく、privateSkills が on のときは TSV に書き出して
+    # ハブと子の土台の skill (groups.skills)。claude.nix と同じく、privateSkills が on のときは (話題ごとの skill も) TSV に書き出して
     # bootstrap-agy-skills.sh に任せる
     (lib.mkIf (!config.dotfiles.privateSkills.enable) (
       agentRender.buildPublicSkills {
@@ -237,7 +242,7 @@ lib.mkIf cfg.enable {
     (lib.mkIf config.dotfiles.privateSkills.enable {
       ".local/state/dotfiles/agy-base-skills.tsv".text = lib.concatMapStrings (
         name: "${name}\t${skillsDir + "/${name}"}\n"
-      ) agyBaseSkills;
+      ) (agyBaseSkills ++ forAgy (builtins.filter inPack publicSkillNames));
     })
   ];
 }

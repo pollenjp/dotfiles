@@ -9,6 +9,7 @@
 //! - `host-features` が group.json の tools と隣の video-offer.json から `--host` の字を出し、無い・読めないファイルは `onePassword`。`--all` は 16 通りの組み合わせ
 //! - `build-skill`・`build-public-skills`・`compose-instructions`・`render-rule` が出力を書き、`export-public` が写しを作って
 //!   したことを並べる (印が無ければ 1)
+//! - `build-skill --entries` が話題ごとの skill を agy の一覧から外し、`agy-list` が一覧の大きさ (上限に近ければ知らせる文も) を出す
 //! - `--help` と引数なしは使い方、`--version` は版を出して 0
 
 use std::io::Write;
@@ -381,6 +382,40 @@ fn builds_composes_and_exports() {
     ]);
     assert_eq!(o.status.code(), Some(1));
     assert!(stderr(&o).contains("--force"), "{}", stderr(&o));
+}
+
+#[test]
+fn keeps_the_agy_list_small() {
+    let t = Tmp::new("agy");
+    let write = |rel: &str, description: &str| {
+        t.write(
+            rel,
+            &format!(
+                "---\nname: pjp-x\ndescription: {description}\nmetadata:\n  pjp-pack: docs\n---\n"
+            ),
+        )
+    };
+    write("src/pjp-x/SKILL.md", &"字".repeat(16_000));
+    let skills = t.path("skills");
+    let build = |entries: &[&str]| {
+        let (src, dest) = (t.path("src/pjp-x"), skills.join("pjp-x"));
+        let mut args = vec!["build-skill", "--agent", "agy", "--src"];
+        args.extend([src.to_str().unwrap(), "--dest", dest.to_str().unwrap()]);
+        args.extend(entries);
+        let o = run(&args);
+        assert!(o.status.success(), "{}", stderr(&o));
+        stdout(&run(&["agy-list", skills.to_str().unwrap()]))
+    };
+    let near = build(&[]);
+    assert!(near.starts_with("agy の skill の一覧: 1 本・16"), "{near}");
+    assert_eq!(near.lines().count(), 2, "{near}");
+    let hidden = build(&["--entries", "docs notion"]);
+    assert!(hidden.contains(": 0 本・0 token"), "{hidden}");
+    assert_eq!(hidden.lines().count(), 1, "{hidden}");
+    assert!(
+        t.path("skills/pjp-pack-docs/.agents/skills/pjp-x/SKILL.md")
+            .is_file()
+    );
 }
 
 #[test]

@@ -1,9 +1,11 @@
 //! skill の dir を 1 つのエージェント向けに出す (`build-skill`・`build-public-skills`) と、共通指示を組み立てる
 //! (`compose-instructions`)。
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::agent::Agent;
+use crate::agy;
 use crate::frontmatter;
 use crate::host::{Host, Visibility};
 use crate::render::{
@@ -20,6 +22,8 @@ pub struct BuildOptions<'a> {
     pub skill_dir: Option<&'a str>,
     /// `@include` の root。None なら `src`
     pub include_root: Option<&'a Path>,
+    /// agy 向けだけ: このホストの agy に入口を配る pack の名前 ([`agy::topic`])。None なら、話題ごとの skill も一覧に出す
+    pub entries: Option<&'a BTreeSet<String>>,
 }
 
 impl<'a> BuildOptions<'a> {
@@ -30,6 +34,7 @@ impl<'a> BuildOptions<'a> {
             visibility: None,
             skill_dir: None,
             include_root: None,
+            entries: None,
         }
     }
 }
@@ -48,7 +53,8 @@ pub const CODEX_NO_IMPLICIT_YAML: &str = "policy:\n  allow_implicit_invocation: 
 /// ファイルと `pjp-env.txt` は写す。条件ブロックで中身が全部消えた `references/**/*.md` は出さず、`dest` の `references/` に残っている、
 /// 今回出さないファイルは消す (前に出した、今は要らない文を残さない)。`scripts/`・`assets/` などは写さない (`@SKILL_DIR@` が `src` を指す)。Codex 向けで、`SKILL.md` の
 /// frontmatter に `disable-model-invocation: true` があれば、`agents/openai.yaml` ([`CODEX_NO_IMPLICIT_YAML`]) も書く。全部を render
-/// してから書くので、render の誤りで `dest` を半端にしない。
+/// してから書くので、render の誤りで `dest` を半端にしない。agy 向けで `opts.entries` があれば、`dest` の親を skill の置き場とみて、
+/// [`agy::topic`] の形で出す (入口の dir の中の、この skill の古いものは消す)。
 pub fn build_skill(src: &Path, dest: &Path, opts: &BuildOptions) -> Result<(), String> {
     if !src.is_dir() {
         return Err(format!(
@@ -107,8 +113,36 @@ pub fn build_skill(src: &Path, dest: &Path, opts: &BuildOptions) -> Result<(), S
             }
         }
     }
+    if let (Agent::Agy, Some(entries)) = (opts.agent, opts.entries) {
+        hide_topic_skill(dest, entries, &mut outputs)?;
+    }
     remove_stale_references(dest, &outputs)?;
     write_outputs(dest, outputs)
+}
+
+/// `outputs` の `SKILL.md` を [`agy::topic`] の形にし、一覧に戻すための `SKILL.md` を skill の置き場 (`dest` の親) の入口の中に書く。
+fn hide_topic_skill(
+    dest: &Path,
+    entries: &BTreeSet<String>,
+    outputs: &mut [(String, Output)],
+) -> Result<(), String> {
+    let (Some(skills_dir), Some(name)) = (dest.parent(), dest.file_name()) else {
+        return Err(format!("skill の置き場が分かりません: {}", dest.display()));
+    };
+    let name = name.to_string_lossy();
+    let Some((_, Output::Text(text))) = outputs.iter_mut().find(|(rel, _)| rel == "SKILL.md")
+    else {
+        return Ok(());
+    };
+    let topic = agy::topic(&name, text, skills_dir, entries);
+    *text = topic.skill_md;
+    agy::remove_listed(skills_dir, &name)?;
+    let listed = topic
+        .listed
+        .into_iter()
+        .map(|(rel, text)| (rel, Output::Text(text)))
+        .collect();
+    write_outputs(skills_dir, listed)
 }
 
 /// `dest/references/` の、`outputs` に無いファイル (と、空になった dir) を消す。`references` が symlink なら、先の中身には触らない。
@@ -298,6 +332,8 @@ mod tests {
     //!   空になった dir も残さない。references の外と、symlink の references の先には触らない
     //! - Codex 向けにだけ、`disable-model-invocation: true` の skill に `agents/openai.yaml` (暗黙に呼ばない) を書く
     //! - build-public-skills が pjp-targets にエージェントを含まない skill を出さず、`@SKILL_DIR@` に渡した dir を入れる
+    //! - agy 向けに入口のある pack を渡すと、話題ごとの skill に印を足し、入口の dir の中に一覧に戻すための SKILL.md を書く (入口が変われば
+    //!   前のものを消す)。渡さなければ・ほかのエージェント向けなら、そのまま出す
     //! - compose-instructions (字・ファイル) が冒頭・共通・Dev Tracker の節を空行 1 つでつなぎ、ホストの値で出し分ける。ファイルの
     //!   ときは各ファイルの `@include` を読む
 
@@ -362,6 +398,50 @@ mod tests {
         // @host があるのにホストの値が無ければ誤り
         let e = build_skill(&src, &dest, &BuildOptions::new(Agent::Agy)).unwrap_err();
         assert!(e.contains("ホストの値"), "{e}");
+    }
+
+    #[test]
+    fn hides_topic_skills_from_the_agy_list() {
+        let t = TempDir::new("build-topic");
+        t.write(
+            "src/SKILL.md",
+            "---\nname: pjp-x\ndescription: d\nmetadata:\n  pjp-pack: notion docs\n---\nbody\n",
+        );
+        let build = |agent: Agent, entries: &[&str]| {
+            let entries: BTreeSet<String> = entries.iter().map(|s| s.to_string()).collect();
+            let opts = BuildOptions {
+                entries: Some(&entries),
+                ..BuildOptions::new(agent)
+            };
+            let dir = t.path().join(agent.as_str());
+            for entry in ["pjp-pack-notion", "pjp-pack-docs"] {
+                std::fs::create_dir_all(dir.join(entry)).unwrap();
+            }
+            build_skill(&t.path().join("src"), &dir.join("pjp-x"), &opts).unwrap();
+            let md = std::fs::read_to_string(dir.join("pjp-x/SKILL.md")).unwrap();
+            (
+                frontmatter::disables_model_invocation(&md),
+                walk_files(&dir).unwrap(),
+            )
+        };
+        let own = "pjp-x/SKILL.md";
+        let listed = |pack: &str| format!("pjp-pack-{pack}/.agents/skills/pjp-x/SKILL.md");
+        assert_eq!(
+            build(Agent::Agy, &["notion", "docs"]),
+            (
+                true,
+                vec![listed("docs"), listed("notion"), own.to_string()]
+            )
+        );
+        assert_eq!(
+            build(Agent::Agy, &["docs"]),
+            (true, vec![listed("docs"), own.to_string()])
+        );
+        assert_eq!(build(Agent::Agy, &[]), (false, vec![own.to_string()]));
+        assert_eq!(
+            build(Agent::Claude, &["docs"]),
+            (false, vec![own.to_string()])
+        );
     }
 
     #[test]

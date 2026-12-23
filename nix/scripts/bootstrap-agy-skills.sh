@@ -11,6 +11,10 @@
 #   skills 実体と Antigravity 向け rules を配置する。
 #   dotfiles.agy.enable が off のホストでは setup.sh がこの手順を飛ばす。
 #
+# 話題ごとの skill (metadata の pjp-pack) は、その pack の入口 (pjp-pack-<pack>) を配るなら、印 (disable-model-invocation: true) を足して
+# agy の一覧から外す (agent-render.sh build-skill の --entries)。agy は一覧に載せる名前・場所・説明に上限があり、超えると大きい skill から
+# 説明が落ちるため。最後に一覧の大きさを見て、上限に近ければ知らせる。
+#
 # 冪等。private repo が手元に無いマシン (未取得・アクセス権なし) でもエラーにせず警告を出して
 # exit 0 する。macOS の /bin/bash (3.2) でも動くよう、連想配列・mapfile・名前参照は使わない。
 
@@ -328,6 +332,36 @@ dest_is_nix_managed() {
   return 1
 }
 
+# 入口 (pjp-pack-<pack>) を agy に配る pack の名前 (空白区切り)。配る元と、home-manager が置いた入口から決める
+entry_packs=""
+
+add_entry() { # <skill の名前> <その dir>
+  local targets
+  [[ -f $2/SKILL.md ]] || return 0
+  if is_disabled "$1"; then
+    return 0
+  fi
+  targets=$(bash "${agent_render}" targets "$2/SKILL.md" 2>/dev/null) || return 0
+  if [[ " ${targets} " == *" agy "* ]]; then
+    entry_packs+=" ${1#pjp-pack-}"
+  fi
+}
+
+find_entries() { # <private の clone を配るか (1 か 0)>
+  local path name
+  if [[ $1 == 1 ]]; then
+    for path in "${dir}"/skills/pjp-pack-*; do
+      add_entry "$(basename "${path}")" "${path}"
+    done
+  fi
+  for name in ${base_names[@]+"${base_names[@]}"}; do
+    [[ ${name} != pjp-pack-* ]] || add_entry "${name}" "$(base_path_of "${name}")"
+  done
+  for path in "${skills_dest_dir}"/pjp-pack-*; do
+    ! dest_is_nix_managed "${path}" || add_entry "$(basename "${path}")" "${path}"
+  done
+}
+
 linked=0
 skipped=0
 removed=0
@@ -380,7 +414,8 @@ deploy_skill_one() {
       skipped=$((skipped + 1))
       return 0
     fi
-    if ! was_deployed_skill "${name}"; then
+    # SKILL.md の無い dir は、入口の中の、一覧に戻すための写しだけがあるもの (入口より先に配った・入口だけが消えた)
+    if ! was_deployed_skill "${name}" && [[ ! -d ${dest} || -e ${dest}/SKILL.md ]]; then
       warn "skills/${name}: 実体が既にあります。飛ばします。"
       skipped=$((skipped + 1))
       return 0
@@ -391,9 +426,9 @@ deploy_skill_one() {
     run mkdir -p "${skills_dest_dir}"
   fi
   if [[ ${dry_run} == 1 ]]; then
-    printf '+ bash %s build-skill --agent agy --src %s --dest %s --host %q --visibility %s\n' "${agent_render}" "${src}" "${dest}" "${render_host}" "${vis}"
+    printf '+ bash %s build-skill --agent agy --src %s --dest %s --host %q --visibility %s --entries %q\n' "${agent_render}" "${src}" "${dest}" "${render_host}" "${vis}" "${entry_packs}"
   else
-    if ! bash "${agent_render}" build-skill --agent agy --src "${src}" --dest "${dest}" --host "${render_host}" --visibility "${vis}"; then
+    if ! bash "${agent_render}" build-skill --agent agy --src "${src}" --dest "${dest}" --host "${render_host}" --visibility "${vis}" --entries "${entry_packs}"; then
       warn "skills/${name}: ビルド展開に失敗しました (${src})。前に配ったものがあれば残します。"
       skipped=$((skipped + 1))
       keep_deployed "${name}" "${kind_tag}"
@@ -432,6 +467,16 @@ sync_base_skills() {
   done < <(printf '%s\n' ${base_names[@]+"${base_names[@]}"} | LC_ALL=C sort)
 }
 
+# 配った skill と、入口の中の、一覧に戻すための写しを消す
+remove_deployed() { # <skill の名前>
+  local copy
+  for copy in "${skills_dest_dir}/$1" "${skills_dest_dir}"/pjp-pack-*/.agents/skills/"$1"; do
+    if [[ -d ${copy} && ! -L ${copy} ]]; then
+      run rm -rf "${copy}"
+    fi
+  done
+}
+
 prune_skills() {
   local prune_priv=$1 name dest target
   [[ -d ${skills_dest_dir} ]] || return 0
@@ -442,9 +487,8 @@ prune_skills() {
         || in_list "${name}" ${cur_base_skills[@]+"${cur_base_skills[@]}"}; then
         continue
       fi
-      dest="${skills_dest_dir}/${name}"
-      if [[ -d ${dest} && ! -L ${dest} ]]; then
-        run rm -rf "${dest}"
+      if [[ -d ${skills_dest_dir}/${name} && ! -L ${skills_dest_dir}/${name} ]]; then
+        remove_deployed "${name}"
         removed=$((removed + 1))
       fi
     done
@@ -455,9 +499,8 @@ prune_skills() {
       || in_list "${name}" ${cur_base_skills[@]+"${cur_base_skills[@]}"}; then
       continue
     fi
-    dest="${skills_dest_dir}/${name}"
-    if [[ -d ${dest} && ! -L ${dest} ]]; then
-      run rm -rf "${dest}"
+    if [[ -d ${skills_dest_dir}/${name} && ! -L ${skills_dest_dir}/${name} ]]; then
+      remove_deployed "${name}"
       removed=$((removed + 1))
     fi
   done
@@ -567,6 +610,17 @@ prune_all_private_rules() {
   fi
 }
 
+# agy の一覧の大きさを見て、上限に近ければ知らせる (見られなくても止めない)
+check_list_size() {
+  local size
+  [[ ${dry_run} == 0 && -d ${skills_dest_dir} ]] || return 0
+  size=$(bash "${agent_render}" agy-list "${skills_dest_dir}" 2>/dev/null) || return 0
+  note "${size%%$'\n'*}"
+  if [[ ${size} == *$'\n'* ]]; then
+    warn "${size#*$'\n'}"
+  fi
+}
+
 show_status() {
   local item r found=0
   printf '==> agent-skills-private / claude-skills\n'
@@ -619,6 +673,7 @@ render_host=$(bash "${agent_render}" host-features 2>/dev/null || echo onePasswo
 
 if [[ ${private_enabled} == 0 ]]; then
   echo "==> private skills/rules は無効 (privateSkills = false)"
+  find_entries 0
   sync_base_skills 0
   prune_skills 1
   prune_all_private_rules
@@ -627,6 +682,7 @@ if [[ ${private_enabled} == 0 ]]; then
   note "rules: 書き込み ${rules_written} / 削除 ${rules_removed} / 飛ばした ${rules_skipped}"
 elif [[ -d ${dir} ]]; then
   echo "==> ~/.gemini/config/ へ skills と rules を同期 (${dir})"
+  find_entries 1
   sync_private_skills
   sync_base_skills 1
   prune_skills 1
@@ -645,11 +701,14 @@ else
   warn "agent-skills-private / claude-skills が見つかりません (${dir})。private な skills / rules は同期せず続けます。" \
     "公開 skill は Nix が配置します。private repo を取得したあとに再実行してください。"
   cur_priv_skills=(${prev_priv_skills[@]+"${prev_priv_skills[@]}"})
+  find_entries 0
   sync_base_skills 0
   prune_skills 0
   write_skills_deployed
   note "skills (土台): 追加/更新 ${linked} / 削除 ${removed} / 飛ばした ${skipped}"
 fi
+
+check_list_size
 
 if ((skipped > 0 || rules_skipped > 0)); then
   warn "衝突のため飛ばした項目があります (上の !! を参照)。"

@@ -2,6 +2,7 @@
 //! 実装) で、ここは Windows のホストの値 (`HostValues`) から pjp-render の値を作る薄い口だけを持つ。書き方 (ディレクティブ) は
 //! pjp-render の crate の頭と `nix/files/claude/skills/README.md`。
 
+pub use pjp_render::agy;
 pub use pjp_render::{
     Agent, Host, RenderOptions, Visibility, compose_instructions, compose_instructions_files,
     convert_rule_to_agy, normalize_skill_dir, public_export, render_file, render_markdown,
