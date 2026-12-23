@@ -5,7 +5,9 @@
 //! - prompt (Claude・Codex: UserPromptSubmit / Antigravity: PreInvocation): ユーザーの発言が届き、この端末に pjp.asking があれば
 //!   外し (`❓` が消える)、そのことを文脈 (Claude・Codex: `additionalContext`、Antigravity: `injectSteps` の `systemMessage`) で
 //!   1 文だけ知らせる (要旨つき。まだ待つ問いなら、会話が pjp mark asking で付け直す)。後始末はこれで終わりで、ターンの終わりには
-//!   確かめない。PreInvocation は同一ターン内で複数回呼ばれうるが、初回で `pjp.asking` を外すため 2 回目以降は自然に何もしない
+//!   確かめない。PreInvocation はモデルを呼ぶたびに流れる (`invocationNum` はターンの中の何回目か。0 から。`lastUserInput` はターンの間同じ) ので、
+//!   発言が届いた時とみるのは 0 回目だけ。1 回目からは、まだ控えていない子の報告だけを見て、ほかは hc も起こさずに抜ける (会話がこのターンで
+//!   付けた pjp.asking を外さない)
 //! - stop (Stop): 下の 3 つの知らせのどれかがあれば、1 回目 (Claude・Codex: `stop_hook_active` が false / Antigravity:
 //!   `continuationActive` が false) に文脈を返してターンを続けさせる (Claude: `hookSpecificOutput.additionalContext`、Codex:
 //!   `decision: block` + `reason`、Antigravity: `decision: continue` + `reason`)。2 回目は続けさせない (回り続けない)。Antigravity で
@@ -218,12 +220,13 @@ fn prompt(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnM
         noop(out);
         return;
     };
-    let user = from_user(text);
+    let turn_start = input["invocationNum"].as_u64().unwrap_or(0) == 0;
+    let user = turn_start && from_user(text);
     // 子の報告の PR (控えて、panel の木に無ければ知らせる。mark/panel.rs)
     let report =
         !user && panel::hc_report(text).is_some_and(|(_, body)| !panel::pr_urls(body).is_empty());
     // panel を使えるハブ (開いていなければ、最初の発言で開くコマンドを知らせる。mark/panel_open.rs)
-    let open = panel_open::usable(r);
+    let open = turn_start && panel_open::usable(r);
     if !(user || report || open) {
         noop(out);
         return;
@@ -239,7 +242,7 @@ fn prompt(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnM
             Err(e) => note(&format!("{e}。答えを待つ印は今のまま")),
         }
     }
-    if report && let Some(ctx) = panel::on_report(r, &id, &term, text, note) {
+    if report && let Some(ctx) = panel::on_report(r, &id, &term, text, !turn_start, note) {
         parts.push(ctx);
     }
     if open

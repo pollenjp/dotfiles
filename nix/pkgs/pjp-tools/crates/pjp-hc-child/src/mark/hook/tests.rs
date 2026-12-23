@@ -509,6 +509,30 @@ fn antigravity_pre_invocation_clears_asking_and_emits_json() {
 }
 
 #[test]
+fn antigravity_later_invocations_leave_the_mark_of_this_turn() {
+    // ターンの途中 (道具の結果を返した後) の呼び出し: 会話がこのターンで付けた pjp.asking を外さず、hc も起こさない
+    let mut input: Value = serde_json::from_slice(&agy_pre_invocation("案 A で進めて")).unwrap();
+    input["invocationNum"] = json!(3);
+    let f = fake(
+        with_labels(json!({"pjp.asking": "方針", "pjp.role": "hub"})),
+        Some(input.to_string().as_bytes()),
+    );
+    let (code, out, err) = hook(&f, &["prompt"]);
+    assert_eq!((code, out.trim(), err.as_str()), (OK, "{}", ""));
+    assert!(f.calls().is_empty(), "{:?}", f.calls());
+
+    // ターンの頭 (0 回目) は発言が届いた時
+    input["invocationNum"] = json!(0);
+    let f = fake(
+        with_labels(json!({"pjp.asking": "方針"})),
+        Some(input.to_string().as_bytes()),
+    );
+    let (_, out, _) = hook(&f, &["prompt"]);
+    assert!(out.contains("injectSteps"), "{out}");
+    assert_eq!(label_calls(&f).len(), 1);
+}
+
+#[test]
 fn antigravity_stop_continues_once_then_allows_and_respects_termination_reason() {
     // 木に無い子がいる会話 (続けさせるわけがある)
     let stop = |input: Vec<u8>| {
@@ -807,9 +831,10 @@ fn prompt_without_panel_only_records_prs() {
 #[test]
 fn prompt_codex_and_antigravity_shapes_for_report_prs() {
     let report = "<hc from=\"host-a/t13\">PR https://github.com/o/dotfiles/pull/5</hc>";
-    let agy = json!({"hookEventName": "PreInvocation", "lastUserInput": report})
-        .to_string()
-        .into_bytes();
+    let agy =
+        json!({"hookEventName": "PreInvocation", "invocationNum": 0, "lastUserInput": report})
+            .to_string()
+            .into_bytes();
     let f = hub_with_panel(&agy, vec![], hub_row(json!([])));
     let (code, out, err) = hook(&f, &["prompt"]);
     assert_eq!(code, OK, "{err}");
@@ -822,6 +847,19 @@ fn prompt_codex_and_antigravity_shapes_for_report_prs() {
         msg.contains("host-a/t13 から"),
         "控えに無い送り手は住所で: {msg}"
     );
+
+    // ターンの途中の呼び出し: 前の呼び出しで知らせた報告は知らせ直さず、新しく届いた報告は控えて知らせる
+    let later = |text: &str| {
+        json!({"hookEventName": "PreInvocation", "invocationNum": 2, "lastUserInput": text})
+            .to_string()
+            .into_bytes()
+    };
+    let f = f.stdin(&later(report));
+    assert_eq!(hook(&f, &["prompt"]).1.trim(), "{}");
+    let f = f.stdin(&later(&report.replace("pull/5", "pull/6")));
+    let (_, out, _) = hook(&f, &["prompt"]);
+    assert!(out.contains("pull/6") && !out.contains("pull/5"), "{out}");
+    assert_eq!(panel_log(&f)["prs"].as_array().unwrap().len(), 2);
 }
 
 #[test]
