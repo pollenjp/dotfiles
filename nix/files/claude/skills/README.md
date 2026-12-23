@@ -142,9 +142,10 @@ description: >-
 
 `pjp render lint <見る dir>…` が、太ったものと、切れた見出しの参照（「`SKILL.md` の「<見出し>」」などと書いた先に、その見出しが無い。
 先が 1 つに決まらなければ警告まで）を見つける。`description` は 450 字を超えると警告・600 字で誤り（pack の入口 `pjp-pack-*` は 350 字で警告）、`SKILL.md` は 12 KB で警告・
-20 KB で誤り（どちらも、全部のエージェントと条件で展開した中で一番大きいもの）。警告だけなら終了コードは 0。CI の `lint` ジョブでも流れる
-（見る所は `.github/workflows/nix.yml`）。誤りの境を超えたまま残すなら、`<skill> <SKILL.md か description> <大きさ>` を 1 行に 1 つ書いた
-表を作って `--over <表>` で渡し、わけを PR に書く（今は残しているものが無いので、表は無い）。
+20 KB で誤り（どちらも、全部のエージェントと条件で展開した中で一番大きいもの）。警告だけなら終了コードは 0。この repo で
+見る所は `nix/scripts/check-skill-docs.sh` に並べてあり、CI の `lint` ジョブもそれを流す。誤りの境を超えたまま残すなら、
+`<skill> <SKILL.md か description> <大きさ>` を 1 行に 1 つ書いた表を作り、その script で `--over <表>` を渡して、わけを PR に書く
+（今は残しているものが無いので、表は無い）。
 
 ### host で要る文だけを配る
 
@@ -174,7 +175,7 @@ skill と共通指示は、その host で要る文だけを配る。host の状
 ```sh
 ./nix/scripts/check-claude-frontmatter.sh   # repo の root で。yq が無ければ nix/ の devShell に入り直す
 ./nix/scripts/check-skill-dir-refs.sh       # 写さないディレクトリを相対パスで指していないか (bash と grep だけ)
-./nix/scripts/agent-render.sh lint nix/files/claude/skills .claude/skills   # 太り直しと、切れた見出しの参照
+./nix/scripts/check-skill-docs.sh           # 太り直していないか・名前で指した見出しが切れていないか
 home-manager switch --flake ~/dotfiles#<host>
 ```
 

@@ -220,13 +220,10 @@ jobs:
       - name: skill の写さないディレクトリへの参照 (@SKILL_DIR@)
         run: ./nix/scripts/check-skill-dir-refs.sh
 
-      # skill の太り直し (SKILL.md と description の大きさ) と、名前で指した見出しの切れ。境と、超えたまま残すときの書き方は
-      # nix/files/claude/skills/README.md の「太らせない」。誤りがあれば落ち、警告だけなら通る。
+      # skill の太り直し (SKILL.md と description の大きさ) と、名前で指した見出しの切れ。見る所は script の中の 1 か所、境と、超えたまま
+      # 残すときの書き方は nix/files/claude/skills/README.md の「太らせない」。誤りがあれば落ち、警告だけなら通る。
       - name: skill の大きさと見出しの参照 (pjp render lint)
-        run: >-
-          ./nix/scripts/agent-render.sh lint
-          nix/files/claude/skills .claude/skills nix/files/agents
-          win/claude-code win/agy win/codex nix/README.md win/README.md
+        run: ./nix/scripts/check-skill-docs.sh
 
       # 設計の文書 (spec・実装計画・ADR など) は、この repo (public) ではなく private な dotfiles-private の docs/ に
       # 置く (CLAUDE.md)。push した時点で公開されるので、止める役は CLAUDE.md と hook (nix/files/claude/hooks/
