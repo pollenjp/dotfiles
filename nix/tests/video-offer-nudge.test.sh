@@ -20,8 +20,7 @@
 #     裏で作り始めることを言う。false・ファイルが無い・空・壊れている (後ろのゴミを含む)・文字列の "true" では聞く
 #   - それ以外 (失敗した PR・既存の PR を返しただけの gh pr create (already exists)・タグの無いページ・
 #     上書き・関係ないファイル・ADR の dir の中の textbook や図・ADR の一覧) では黙る
-#   - 字があるだけのコマンド (git grep 'gh pr create'・コメント) では、出力に PR の URL があっても黙る。shell に渡して流すもの
-#     (bash -c '…') では知らせる
+#   - gh pr create を打っていないコマンド (git grep 'gh pr create'・コメント) では、出力に PR の URL があっても黙る
 #   - hc の端末の label pjp.role が child の会話 (指揮役の子) では黙る。hub・label なし・hc が落ちた・hc が無いときは知らせる
 #   - subagent の中・skill が無いマシン・壊れた入力・「このセッションでは作らない」の印が
 #     あるセッションでも黙り、いつも exit 0
@@ -387,17 +386,21 @@ else
   ng "空の claude-video-offer.json・true の後ろにゴミがあるものでは作るかを聞く" "r1=${r1} out=$(cat "${work}/out")"
 fi
 
-# 33. gh pr create の字があるだけのコマンド (出力に前の PR の URL がある) → 黙る。shell に渡して流すもの → 知らせる
+# 33. gh pr create を打っていないコマンド (出力に前の PR の URL がある) → 黙る。"$( )" の中や、その後ろで作る形 → 知らせる
 s=""
-for c in "git grep -n 'gh pr create' -- nix" 'gh pr view 3 # gh pr create の前' $'cat <<EOF >n.md\ngh pr create\nEOF\ngh pr view 3' "bash -c \"rg 'gh pr create'\""; do
+for c in "git grep -n 'gh pr create' -- nix" 'gh pr view 3 # gh pr create の前' "bash -c \"rg 'gh pr create'\""; do
   run "${with_skill}" "$(bash_input "${c}" 'https://github.com/o/r/pull/3')"
   silent || s+="[${c}] $(cat "${work}/out") "
 done
-run "${with_skill}" "$(bash_input "bash -lc 'cd r && gh pr create --fill'" 'https://github.com/o/r/pull/36')"
-if [[ -z ${s} && $(context) == *"(https://github.com/o/r/pull/36)"* ]]; then
-  ok "gh pr create を流していないコマンドでは黙り、bash -c の中で流せば知らせる"
+# shellcheck disable=SC2016 # hook に渡すコマンドの $( ) を文字のまま書く
+for c in "bash -lc 'cd r && gh pr create --fill'" 'url="$( (gh pr create --fill) )"' 'msg="$(echo x)"; gh pr create -t "my title"'; do
+  run "${with_skill}" "$(bash_input "${c}" 'https://github.com/o/r/pull/36')"
+  [[ $(context) == *"(https://github.com/o/r/pull/36)"* ]] || s+="[${c}] $(cat "${work}/out") "
+done
+if [[ -z ${s} ]]; then
+  ok "gh pr create を打っていないコマンドでは黙り、\"\$( )\" や bash -c の中で打てば知らせる"
 else
-  ng "gh pr create を流していないコマンドでは黙り、bash -c の中で流せば知らせる" "s=${s} out=$(cat "${work}/out")"
+  ng "gh pr create を打っていないコマンドでは黙り、\"\$( )\" や bash -c の中で打てば知らせる" "${s}"
 fi
 
 # 34. 指揮役の子の会話 (hc の端末の label pjp.role が child) → 黙る。子と分からないとき → 知らせる

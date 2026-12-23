@@ -15,7 +15,7 @@
 #   @me のみ     ホストの既定 Assignee (PJP_PR_ASSIGNEE → ~/.local/state/dotfiles/pr-assignee.json の .assignee → 既定 @me) が
 #                @me 以外のときに、gh pr create が --assignee @me (-a @me 等) だけを指定して作った
 #   作ったあとで落ちた
-#                gh pr create の出力に「pull request update failed」がある。PR は出来ていて、assignee などを付ける段で
+#                出力に gh の「pull request update failed」がある。PR は出来ていて、assignee などを付ける段で
 #                落ちた (gh は URL を出してから exit 1)。指定があっても、作り直さずに確かめるよう知らせる
 #
 # ## 黙る場面
@@ -23,9 +23,8 @@
 #   - 指定して作り、作ったあとの段でも落ちていない
 #   - 既存の PR を返しただけ (出力に「a pull request for branch … already exists」)
 #   - 出力に PR の URL が無い (作れなかった・--web・--dry-run)
-#   - gh pr create を流していないコマンド。引数・コメント・heredoc の本文に字があるだけのもの (git grep 'gh pr create') や、出力に
-#     字があるだけのもの (この script を開いた) も。登録の if (下の「登録」) だけに頼らない: if は $( )・` `・$VAR のあるコマンドでは
-#     字が合わなくても hook を起こし、Codex CLI と Antigravity の登録には if が無い
+#   - gh pr create を打っていないコマンド (下の runs_create)。git grep 'gh pr create' や、この script を開いただけのコマンドの出力に、PR の URL と
+#     gh の文があっても黙る
 #   - skill を Claude が呼べないマシン: skill が無い・user の settings.json (${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json)
 #     の skillOverrides で pjp-gh-pr-create を off か user-invocable-only にした。付けたくないマシンは skill を止めれば
 #     この hook も黙る
@@ -35,12 +34,10 @@
 #
 # ## コマンドの読み方
 #
-# 近似で読む (xref-guard.sh・ssh-agent-notice.sh の lexer ほど細かく読まない)。heredoc の本文とコメントを外し、'…'・"…" を
-# 中身ごと外し、\ の行の継ぎをつなぎ、; & | 改行で分けて、流れる gh pr create の後ろの語に指定があるかを見る。本文や
-# タイトルに --assignee・-a と書いても指定と数えない。引用符の中は、流れるものだけを読む: shell に渡すもの (bash -lc '…'・
-# pwsh -Command '…'・cmd /c "…"・eval "…"・ssh <host> '…') は中を同じ読み方で読み直し、"…" の中の $( )・` ` は外にあるのと同じに読む。
-# echo・printf の引数は流れないものとする。video-offer-nudge.sh も同じ式 (strip_heredocs と created) を持つ (win/runner の試験が、
-# 2 本の式が同じことと、Rust の写しと同じ答えになることを確かめる)。
+# 近似で読む (xref-guard.sh・ssh-agent-notice.sh の lexer ほど細かく読まない)。heredoc の本文を外し、'…'・"…" を
+# 中身ごと外し、\ の行の継ぎをつなぎ、; & | 改行で分けて、gh pr create の後ろの語に指定があるかを見る。本文や
+# タイトルに --assignee・-a と書いても指定と数えない。引用符の中にだけ gh pr create があるとき (bash -c '…') は、
+# 外した引用符の中を読み直す。読み違えたときは知らせる側に倒れることが多い (余分な知らせは gh pr view 1 回で済む)。
 #
 # ## 登録
 #
@@ -79,8 +76,12 @@ case ${event} in
   *) exit 0 ;;
 esac
 [[ $(field '.tool_name') == Bash ]] || exit 0
-cmd=$(field '.tool_input.command')
-[[ ${cmd} == *gh*pr*create* ]] || exit 0
+# gh pr create (new) を打ったコマンドか。頭か ; & | ( ` 改行の後ろに、VAR=値・env・bash -lc・pwsh -Command を挟んで gh pr create があるかを見る
+# (引用符の中の字に当たることもあるが、余分な知らせが 1 回出るだけ)。登録の if だけに頼らない: if は $VAR や $( ) のあるコマンドでは字が
+# 合わなくても hook を起こし、Codex CLI と Antigravity の登録には if が無い。video-offer-nudge.sh も同じ式を持つ
+# shellcheck disable=SC2016 # jq に渡す正規表現 (\x27 は ')
+runs_create='(^|[;&|(`\n])\s*(env\s+|\w+=("[^"]*"|\x27[^\x27]*\x27|[^\s"\x27])*\s+|\S*(sh|powershell)(\.exe)?(\s+-\w+)+\s+["\x27]?)*gh(\.exe)?\s+pr\s+(create|new)(?![\w-])'
+jq -e --arg re "${runs_create}" '.tool_input.command | test($re)' <<<"${input}" &>/dev/null || exit 0
 
 # 出力。PostToolUse は tool_response の stdout・stderr、PostToolUseFailure は error に入る
 out=$(jq -r '[(.tool_response | objects | .stdout, .stderr), .error] | map(strings) | join("\n")' <<<"${input}" 2>/dev/null) || exit 0
@@ -100,7 +101,7 @@ fi
 [[ -n ${expected} ]] || expected='@me'
 
 # gh pr create の assignee の指定を見る (上の「コマンドの読み方」):
-#   no_create  = 流れる gh pr create が無い (引数・コメント・heredoc の本文に字があるだけのものなど)
+#   no_create  = gh pr create が無い (heredoc の本文にだけ書いたものなど)
 #   missing    = assignee の指定が無い gh pr create がある
 #   only_at_me = どの gh pr create にも指定があり、@me だけを指定したものがある
 #   ok         = どの gh pr create にも @me 以外の指定がある
@@ -117,30 +118,14 @@ def strip_heredocs:
       | if $m == null then . else .end = $m.captures[2].string | .tabs = ($m.captures[0].string == "-") end
     end)
   | .out | join("\n");
-# 流れる gh pr create の後ろの語を、1 つにつき 1 つ出す (上の「コマンドの読み方」)
-def created:
-  "gh\\s+pr\\s+create" as $create
-  | strip_heredocs
-  | select(test($create))
-  # '…' の中に ' を書く形 ('\'' と '"'"') は、' を落としてつなぐ
-  | gsub("'\\\\''"; "") | gsub("'\"'\"'"; "")
-  # コメント (c)・"… の中で gh pr create を流す $( か ` まで (o)・'…' (s)・"…" (d)。左から先に始まる方を取るので、"it's" や
-  # コメントの中の ' では切れない。gh pr create を含む引用符は、中身を base64 で持ち歩く
-  | gsub("(?<c>(?:^|(?<=[\\s;&|(]))#[^\n]*)|\"(?:[^\"\\\\]|\\\\[\\s\\S])*?(?<o>\\$\\(|`)(?=(?:[^()`]|\\([^()`]*\\))*\($create))|'(?<s>[^']*)'|\"(?<d>(?:[^\"\\\\]|\\\\[\\s\\S])*)\"";
-      if .c then "" elif .o then "Q\(.o)"
-      elif (.s // .d) == "@me" then "@me"
-      elif (.s // .d | test($create)) then
-        "\u0002\(.s // (.d | gsub("\\\\(?<e>[\"\\\\$`])"; .e)) | @base64)\u0003"
-      else "Q" end)
-  # \ の行の継ぎをつなぎ、; & | 改行で単純コマンドに分ける (2>&1 の & でも切れるので、その後ろの語は読まない)
-  | gsub("\\\\\n"; " ") | splits("[;&|\n]") as $simple
-  | ($simple | select(test("^\\s*(?:echo|printf)\\s[^(`]*$") | not)
-      | capture("(?:^|[\\s/(`])\($create)(?<a>(?:[\\s)`].*)?)$").a),
-    # shell に渡して流す引用符の中
-    ($simple | match("\u0002([^\u0003]*)\u0003"; "g")
-      | select($simple[:.offset]
-          | test("(?i)(?:^|[\\s/\\\\(`])(?:(?:(?:ba|z|da|k|fi|pw)?sh|powershell)(?:\\.exe)?\\s(?:.*\\s)?-[a-z]*c(?:ommand)?|cmd(?:\\.exe)?\\s(?:.*\\s)?/c|eval|ssh(?:\\.exe)?\\s.*)\\s*\\$?$"))
-      | .captures[0].string | @base64d | created);
+# '…'・"…" を中身ごと 1 語 (Q) にする。ただし中身がちょうど "@me" の引用符は @me として残す。
+# 左から先に始まる方を取るので、"it's" の ' では切れない
+def strip_quotes:
+  gsub("'(?<s1>[^']*)'|\"(?<s2>(?:[^\"\\\\]|\\\\[\\s\\S])*)\"";
+    if (.s1 == "@me" or .s2 == "@me") then "@me" else "Q" end);
+# \ の行の継ぎをつなぎ、; & | 改行で単純コマンドの並びに分ける (2>&1 の & でも切れるので、その後ろの語は読まない)
+def simple_commands: gsub("\\\\\n"; " ") | [splits("[;&|\n]")];
+def create_args: capture("(?:^|[\\s/(`])gh(?:\\.exe)?\\s+pr\\s+(?:create|new)(?<a>(?:\\s.*)?)$").a;
 def assignee_values:
   ([splits("\\s+")] | map(select(length > 0))) as $w
   | reduce range(0; $w | length) as $i ({vals: [], skip: false};
@@ -172,16 +157,23 @@ def cmd_status:
     elif ($v | all(.[]; . == "@me")) then "only_at_me"
     else "other"
     end;
-[.tool_input.command | created | cmd_status]
-| if length == 0 then "no_create"
-  elif any(.[]; . == "missing") then "missing"
-  elif any(.[]; . == "only_at_me") then "only_at_me"
-  else "ok"
+.tool_input.command
+| strip_heredocs
+| if test("gh(?:\\.exe)?\\s+pr\\s+(?:create|new)") | not then "no_create"
+  else
+    [strip_quotes | simple_commands[] | create_args | cmd_status] as $found
+    | if $found == [] then
+        # 引用符の中にだけある (bash -c '…')。最初の gh pr create の後ろを、引用符を外して次の区切りまで読む
+        [capture("gh(?:\\.exe)?\\s+pr\\s+(?:create|new)(?<a>[^;&|\n]*)").a | gsub("['\"]"; "") | cmd_status]
+      else $found end
+    | if any(.[]; . == "missing") then "missing"
+      elif any(.[]; . == "only_at_me") then "only_at_me"
+      else "ok"
+      end
   end
 JQ
 # コマンドは入力の JSON から読む (--arg で渡すと、128 KB を超える 1 つの引数で exec が落ちる)
 state=$(jq -r "${parse}" <<<"${input}" 2>/dev/null) || exit 0
-[[ ${state} != no_create ]] || exit 0
 
 if [[ ${out} == *"pull request update failed"* ]]; then
   msg="[assignee] gh pr create は PR を作ったあとの段で落ちた (pull request update failed) が、PR は出来ている (${pr_url})。作り直さず、pjp-gh-pr-create skill を読み、gh pr view ${pr_url} で Assignees を確かめ、空なら gh pr edit ${pr_url} --add-assignee ${expected} で付けること。"

@@ -7,7 +7,7 @@
 //! (`docs/adr/<名前>.md`・`docs/adr/<名前>/README.md`) を新しく作った。
 //!
 //! 黙る場面も同じ: skill が無い・skillOverrides で off か user-invocable-only・subagent の中 (`agent_id`)・指揮役から依頼を受けた子の会話
-//! ([`in_child_conversation`])・`gh pr create` を流していない (字があるだけのもの)・「このセッションでは作らない」の印
+//! ([`in_child_conversation`])・`gh pr create` を打っていない ([`runs_create`])・「このセッションでは作らない」の印
 //! (`${XDG_STATE_HOME:-~/.local/state}/pjp-video-offer/off-<session_id>`)・新しく作ったのではない書き込み・ADR の dir の中の textbook や図と一覧。
 //!
 //! 聞くか作り始めるかは `~/.local/state/dotfiles/video-offer.json` (無ければ旧名 `claude-video-offer.json`) の `autoStart` が真偽値の true か
@@ -16,7 +16,7 @@
 //! Windows だけの足し (bash の版に無い。突き合わせの例には入れない): PowerShell の tool で打った `gh pr create` も読む (登録は matcher
 //! PowerShell・if `PowerShell(gh pr create *)`)。Write のパスの `\` を `/` と読む (Windows の Claude Code は `C:\…` の形で渡す)。
 
-use super::pr_assignee_nudge::{created, pr_urls};
+use super::pr_assignee_nudge::{pr_urls, runs_create};
 use super::{answer, config_dir, contains_in_order, field, home};
 use crate::process::{CommandSpec, Sys};
 use serde_json::Value;
@@ -123,7 +123,7 @@ fn nudge_in(input: &Value, env: &Env) -> Option<String> {
     let (kind, target) = match field(input, &["tool_name"]).as_str() {
         // PowerShell は Windows だけの足し
         "Bash" | "PowerShell" => {
-            if created(&field(input, &["tool_input", "command"])).is_empty() {
+            if !runs_create(&field(input, &["tool_input", "command"])) {
                 return None;
             }
             let stdout = field(input, &["tool_response", "stdout"]);
@@ -274,7 +274,7 @@ mod tests {
     //!
     //! - PR の作成・タグ「設計」の cc-page・spec と ADR の新規作成で知らせ、上書き・タグの無いページ・ADR の textbook や一覧では黙る
     //!   (Linux の bash の版の試験 `nix/tests/video-offer-nudge.test.sh` は `tests/nudge_suites.rs` が Rust の口に流す)
-    //! - `gh pr create` の字があるだけのコマンドでは黙る (pr-assignee-nudge と同じ見本)
+    //! - `gh pr create` を打っていないコマンドでは黙る (pr-assignee-nudge と同じ見本)
     //! - hc の端末の label `pjp.role` が `child` の会話では黙り、hub・label なし・hc が無い・hc が落ちたときは知らせる
     //! - Windows だけの足し: PowerShell の tool の `gh pr create`・`\` で区切った Write のパス (cc-page の dir も `\` のまま文に入れる)
     //! - glob と dirname が bash と同じ
@@ -432,7 +432,7 @@ mod tests {
     }
 
     #[test]
-    fn nudges_only_when_the_pr_is_really_created() {
+    fn nudges_only_for_commands_that_create() {
         let t = TempDir::new("video-offer-lines");
         let e = env(&t);
         for (runs, cmd) in CREATE_LINES {
