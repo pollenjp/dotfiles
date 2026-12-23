@@ -23,6 +23,8 @@
 # ## 黙る場面
 #
 #   - subagent の中 (入力に agent_id がある)。subagent の中では作らない (受け取る人がいない)
+#   - 指揮役から依頼を受けた子の会話 (hc の端末の label pjp.role が child。pjp child new が付ける)。聞くのは指揮役の 1 か所。
+#     hc の端末の外・hc が無い・2 秒で答えないときは、子と分からないので知らせる
 #   - skill が入っていないマシン (claude-skills を取れない、public な dotfiles だけの環境)
 #   - skill を Claude が呼べないマシン。settings.json の skillOverrides で pjp-video-explainer-offer を
 #     off か user-invocable-only にしたとき (dotfiles はこの key を書かない。聞くことも止めたいマシンが
@@ -31,6 +33,7 @@
 #   - ユーザーが「このセッションでは聞かない・作らない」を選んだセッション。skill がそのとき
 #     ${XDG_STATE_HOME:-~/.local/state}/pjp-video-offer/off-<session_id> を置く。
 #     会話の圧縮で選んだことが消えても、ここで黙らせる
+#   - gh pr create を打っていないコマンド (下の runs_create)
 #   - 既存の PR を返しただけの gh pr create (stdout に「a pull request for branch … already exists」)。
 #     gh は exit 1 で終わるが、2>&1 | tail でつなぐと exit code が tail の 0 になり、成功として届く
 #   - 新しく作ったのではない書き込み (type が create でない)。版を直すたびに知らせない
@@ -78,11 +81,17 @@ if [[ ${session_id} =~ ^[A-Za-z0-9_-]+$ && -e "${XDG_STATE_HOME:-${HOME}/.local/
   exit 0
 fi
 
+# gh pr create (new) を打ったコマンドか。頭か ; & | ( ` 改行の後ろに、VAR=値・env・bash -lc・pwsh -Command を挟んで gh pr create があるかを見る
+# (引用符の中の字に当たることもあるが、余分な知らせが 1 回出るだけ)。登録の if だけに頼らない: if は $VAR や $( ) のあるコマンドでは字が
+# 合わなくても hook を起こし、Codex CLI と Antigravity の登録には if が無い。pr-assignee-nudge.sh も同じ式を持つ
+# shellcheck disable=SC2016 # jq に渡す正規表現 (\x27 は ')
+runs_create='(^|[;&|(`\n])\s*(env\s+|\w+=("[^"]*"|\x27[^\x27]*\x27|[^\s"\x27])*\s+|\S*(sh|powershell)(\.exe)?(\s+-\w+)+\s+["\x27]?)*gh(\.exe)?\s+pr\s+(create|new)(?![\w-])'
+
 kind=""
 target=""
 case $(field '.tool_name') in
   Bash)
-    if [[ $(field '.tool_input.command') == *"gh pr create"* ]]; then
+    if jq -e --arg re "${runs_create}" '.tool_input.command | test($re)' <<<"${input}" &>/dev/null; then
       stdout=$(field '.tool_response.stdout')
       # 既存の PR を返しただけなら、作ったのではない (gh の文: a pull request for branch "x" into branch "y" already exists:)
       [[ ${stdout} != *"a pull request for branch"*"already exists"* ]] || exit 0
@@ -122,6 +131,11 @@ case $(field '.tool_name') in
 esac
 
 [[ -n ${kind} ]] || exit 0
+
+if [[ -n ${HC_TERMINAL_ID:-} ]] \
+  && timeout 2 hc get "${HC_TERMINAL_ID}" --json </dev/null 2>/dev/null | jq -e '.labels["pjp.role"] == "child"' &>/dev/null; then
+  exit 0
+fi
 
 # 真偽値の true のときだけ作り始める。jq -e の終了コードで決めるので、false・読めない・空・壊れている
 # (true の後ろのゴミを含む)・別の型はどれも 0 以外になり、聞く側になる

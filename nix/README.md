@@ -3721,7 +3721,10 @@ PR を作った瞬間に、「`pjp-video-explainer-offer` skill を読み、条�
 
 subagent の中（入力に `agent_id` がある）・skill が無いマシン・ADR の dir の中の textbook や図・
 既存の PR を返しただけの `gh pr create`（stdout に `a pull request for branch … already exists`。`2>&1 | tail`
-でつなぐと exit code が隠れて成功として届く）では黙る。
+でつなぐと exit code が隠れて成功として届く）・`gh pr create` を打っていないコマンド（見分けは
+[Assignee の念押し](#pr-に-gh-の認証ユーザーを-assignee-で付けさせるフック)と同じ）では黙る。
+指揮役から依頼を受けた子の会話（hc の端末の label `pjp.role` が `child`。`pjp child new` が付ける）でも黙る（聞くのは指揮役の 1 か所。hc の端末の
+外・hc が答えないときは、子と分からないので知らせる）。
 user の `settings.json`（`${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json`）の `skillOverrides` で
 `pjp-video-explainer-offer` を `off` か `user-invocable-only`（Claude が skill を呼べない値）にしたときも黙る
 （dotfiles はこの key を書かない。聞くことも止めたいマシンが手で書く）。
@@ -3970,7 +3973,10 @@ skill が読まれなかったときの念押しが `PostToolUse`・`PostToolUse
 
 - 既存の PR を返しただけ（`a pull request for branch … already exists`）・PR の URL が無い（`--web` など）では黙る。subagent の
   中でも知らせる（subagent も PR を出す）
-- コマンドは近似で読む。heredoc の本文と引用符の中を外し、`;`・`&`・`|`・改行で分けて、`gh pr create` の後ろの語を見る（本文や
+- `gh pr create`（`gh pr new`）を打ったコマンドのときだけ見る。コマンドの頭か `;`・`&`・`|`・`(`・`` ` ``・改行の後ろに（`VAR=値`・`env`・
+  `bash -lc`・`pwsh -Command` を挟んでよい）あるかを 1 つの正規表現で見るので、`git grep 'gh pr create'` の出力に PR の URL や `pull request update failed` が
+  あっても黙る（登録の `if` は、`$VAR` や `$( )` のあるコマンドでは字が合わなくても hook を起こし、Codex CLI と Antigravity の登録には無い）
+- 指定は近似で読む。heredoc の本文と引用符の中を外し、`;`・`&`・`|`・改行で分けて、`gh pr create` の後ろの語を見る（本文や
   タイトルに `--assignee` と書いても指定と数えない）。引用符の中にだけ `gh pr create` があるとき（`bash -c '…'`）は、引用符の
   中を読み直す
 - 付けたくないマシンでは、user の `settings.json` の `skillOverrides` で `pjp-gh-pr-create` を `off` か `user-invocable-only` に
