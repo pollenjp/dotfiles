@@ -13,7 +13,12 @@
 
 ## Unreleased
 
-## 1.21.0 — 2026-12-23
+## 1.21.0 — 2026-12-24
+
+- **Windows に AWS CLI (`aws`) と Google Cloud CLI (`gcloud`) を導入・更新監視する設定を追加しました (#594)。**
+  - **AWS CLI (`aws-cli`)**: `win/aws-cli/Install-AwsCli.ps1` (PowerShell では `Install-AwsCli`) が winget の `Amazon.AWSCLI` を `--scope user --silent` (UAC なし) で固定した版 (`2.44.1`) に揃えます (`Policy::Sync`)。machine スコープ (`HKLM`) が既に入っているときは二重導入を避けて外し方を案内し、MSI の 4 桁 `DisplayVersion` (`2.44.1.0`) を 3 桁に正規化して比較します。`pin-updates`・`winget-versions`・`windows-pin-updates.sh` へも組み込みました。
+  - **Google Cloud CLI (`gcloud`)**: `win/gcloud/Install-Gcloud.ps1` (PowerShell では `Install-Gcloud`) が GCS の bundled-python 同梱版 zip (`google-cloud-sdk-596.0.0-windows-x86_64-bundled-python.zip`、ホストの Python 不要) を `curl.exe` で取得し、dotfiles 側の固定 SHA-256 と厳格に照合したうえで Path Traversal を検査してから `%LOCALAPPDATA%\Programs\google-cloud-sdk` へ展開し、`bin` をユーザー PATH に追加します (UAC なし・`Policy::Sync`)。GCS JSON API (`timeCreated`) ベースの 7 日猶予更新監視 (`nix/scripts/check-gcloud-version.sh`・`.github/workflows/gcloud-version.yml`・`pin-updates`・`windows-pin-updates.sh`) も追加しました。
+  - **グループ既定**: 新しい switch `windowsAwsCli`・`windowsGcloud` は `almost`・`all` で既定 on、`minimum` で既定 off です (`nix/groups.md`・`win/runner/groups.json`)。反映は Windows で `dotfiles --self-update apply` (`--steps aws-cli,gcloud` で絞れる) です。
 
 - **Windows 向けの `git-gh.exe`・PowerShell の git fetch 系略語・状態ファイル `git-via-gh.json` を追加しました。** `win/runner` の multi-call binary に `git-gh` (`git-gh.exe`) と runner 手順 `git-gh` (order 50・いつも on) を足し、Linux の `nix/pkgs/git-gh` と同じく `gh` の存在と `gh auth token --hostname github.com` を確かめた上で 4 組の `-c` と `GCM_INTERACTIVE=never` 付きで `git` を起動するようにしました (`~/.gitconfig` と `origin` URL は変えません)。手順 `git-gh` は `%LOCALAPPDATA%\dotfiles\bin\git-gh.exe` の配置・ユーザー PATH への追加と `%USERPROFILE%\.local\state\dotfiles\git-via-gh.json` の書き出しを行い、ホストの値の `[agents] gitViaGh` (未指定時は `tools.windowsGh` に従う) で切り替えられます。あわせて PowerShell (`win/powershell/dotfiles.ps1`) に `gcl`・`gf`・`gfp`・`gfp-base`・`gfp-gh`・`gpul`・`gpull` の略語を足し (`git-via-gh.json` の `enable` に応じて `git gh` / `git` を切り替え、`gfp-base` は `git` 固定・`gfp-gh` は `git gh` 固定)、`pjp-ghq-pull` の案内文と `win/README.md` を更新しました。反映は Windows で `dotfiles --self-update apply` を実行し、新しい PowerShell を開きます (#592)。
 
