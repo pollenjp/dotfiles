@@ -21,7 +21,7 @@
 #   PreToolUse・PostToolUse・PostToolUseFailure  Bash  bash-hooks.sh <event> (exec form・timeout 600)
 #                Bash の hook の入口。入力を 1 回だけ読んで、隣の hook (nix-managed-guard・ssh-agent-notice・xref-guard・op-reason-guard・
 #                gist-guard・install-iac-guard・lang-nudge・public-vocab-guard・ntn-auth-nudge) を並べて流し、答えを 1 つに合わせる (dotfiles-private の
-#                ADR 172)。どの hook をどの event で流すかは入口が持つ。0 以外で終わった Bash は PostToolUseFailure にだけ来るので、Post は
+#                ADR 174)。どの hook をどの event で流すかは入口が持つ。0 以外で終わった Bash は PostToolUseFailure にだけ来るので、Post は
 #                2 つとも登録する。前の版が 1 本ずつ登録した組は、下の drop_single_entries が外す
 #   PreToolUse   Edit|Write|NotebookEdit         nix-managed-guard.sh
 #                Nix 管理パスを編集しようとしたら止めて、正しい手順を返す

@@ -5,7 +5,7 @@
 #
 #   bash-hooks.sh PreToolUse | PostToolUse | PostToolUseFailure
 #
-# hook を 1 本ずつ登録すると、Bash を 1 回打つたびに hook の数だけ bash・cat・jq が起きる (dotfiles-private の ADR 172)。
+# hook を 1 本ずつ登録すると、Bash を 1 回打つたびに hook の数だけ bash・cat・jq が起きる (dotfiles-private の ADR 174)。
 # 判定は隣の hook (<名前>.sh) が持ち、ここには書かない。hook は 1 本でも動く (Codex と Antigravity のアダプタと試験は 1 本ずつ流す)。
 #
 # ## hook との約束
@@ -23,7 +23,7 @@
 # Claude Code は時間切れになった hook の出力を捨ててコマンドを通す。入口が時間切れになると全部の守りが一緒に外れるので、hook ごとに
 # dotfiles_hook_limit 秒で切り、答えの出たものだけを返す。hook は並べて流すので、入口は dotfiles_hook_limit 秒と少しで返る
 #
-# ## 答えの合わせ方 (Claude Code が別々の hook の答えを合わせるのと同じ。ADR 172)
+# ## 答えの合わせ方 (Claude Code が別々の hook の答えを合わせるのと同じ。ADR 174)
 #
 #   permissionDecision   deny > defer > ask > allow で、一番強いもの。わけは、その答えを出した hook の分だけを空行でつなぐ
 #   additionalContext    全部を改行でつなぐ

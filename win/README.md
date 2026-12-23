@@ -1449,7 +1449,7 @@ dotfiles apply                                                                  
   で写し直す
 - hook の登録は、同じ event・matcher・if のものを 1 件にまとめる (`claude-hook xref-guard gist-guard …`)。shell の tool を打つたびに起きる exe は、
   PreToolUse なら 8 回でなく 1 回で、検査は thread で並べて流し、答えを 1 つに合わせる (`runner/src/hooks/entry.rs`。Linux の入口 `bash-hooks.sh` と
-  同じ決まり。dotfiles-private の ADR 172)。検査ごとに panic と時間切れ (540 秒。登録の `timeout` の 600 秒より短い) を受けるので、1 つが落ちても・
+  同じ決まり。dotfiles-private の ADR 174)。検査ごとに panic と時間切れ (540 秒。登録の `timeout` の 600 秒より短い) を受けるので、1 つが落ちても・
   遅くても、ほかの検査の「止める」は返る。前の版の exe は名前を 1 つしか受けないので、`hooks\dotfiles-claude.exe` が runner と違う間は 1 本ずつ
   登録して知らせる (`claude-files` が写した後の `dotfiles apply` でまとまる)
 

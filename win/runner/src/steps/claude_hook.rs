@@ -9,7 +9,7 @@
 //! どちらの shell にも頼らない。
 //!
 //! 同じ event・matcher・if の hook は 1 件にまとめ、args に名前を並べる (`claude-hook xref-guard gist-guard …`。1 回の起動でまとめて流す。
-//! `crate::hooks::entry`。dotfiles-private の ADR 172)。まとめた登録を前の版の exe に渡すと、名前を 1 つしか受けず、どの守りも流れない。そこで
+//! `crate::hooks::entry`。dotfiles-private の ADR 174)。まとめた登録を前の版の exe に渡すと、名前を 1 つしか受けず、どの守りも流れない。そこで
 //! 口の exe がこの runner と同じ中身のときだけまとめ、違えば (claude-files がまだ写していない・写せなかった) 1 本ずつ登録して知らせる。
 //!
 //! Linux と同じく、同じ event・matcher・if・command (と args) の組が既にあれば足さない。Linux と違い、この手順の口 (command の名前が

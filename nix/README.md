@@ -3694,7 +3694,7 @@ Bash のコマンドを見る hook（下の節の nix-managed-guard・ssh-agent-
 lang-nudge・public-vocab-guard・ntn-auth-nudge）は 1 本ずつ登録せず、入口 `nix/files/claude/hooks/bash-hooks.sh` を `PreToolUse`・`PostToolUse`・
 `PostToolUseFailure` の `Bash` に 1 件ずつ登録する（0 以外で終わった Bash は `PostToolUseFailure` にだけ来る）。入口は入力を 1 回だけ読み、hook を
 並べて流して、答えを 1 つに合わせる（1 本ずつ登録すると、軽いコマンドでも Bash 1 回ごとに 60 回を超えるプログラムが起きる。dotfiles-private の
-ADR 172）。hook を足す・外すときは入口の並びと、Windows の `win/runner/src/steps/claude_hook.rs` の `REGISTRATIONS` を直す。
+ADR 174）。hook を足す・外すときは入口の並びと、Windows の `win/runner/src/steps/claude_hook.rs` の `REGISTRATIONS` を直す。
 
 - 1 本が落ちても（構文の誤り・壊れた出力・時間切れ）、ほかの hook の答えは返る。hook 1 本の時間切れ（540 秒）は、入口の登録の `timeout`
   （600 秒）より短い。落ちた・切った hook は、会話の画面に「⚠ 答えずに終わった hook: <名前>」と出る

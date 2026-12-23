@@ -1,7 +1,7 @@
 //! 1 回の起動で複数の hook を流す入口 (`claude-hook <名前> <名前>…`)。
 //!
 //! hook を 1 本ずつ登録すると、shell の tool を 1 回打つたびに hook の数だけ exe が起きる。同じ event・matcher の hook を 1 件の登録にまとめ、
-//! ここで並べて流して答えを 1 つに合わせる (dotfiles-private の ADR 172。Linux は `nix/files/claude/hooks/bash-hooks.sh`)。
+//! ここで並べて流して答えを 1 つに合わせる (dotfiles-private の ADR 174。Linux は `nix/files/claude/hooks/bash-hooks.sh`)。
 //!
 //! 1 つの検査の失敗をほかへ広げない:
 //!
