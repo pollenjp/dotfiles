@@ -30,8 +30,8 @@ toml = { version = "1.2.1", default-features = false, features = ["std", "parse"
 pjp-render = { path = "../../nix/pkgs/pjp-tools/crates/pjp-render" }
 
 [lints.rust]
-# OS の API は外のコマンド (pwsh・git・cmd) で呼ぶ。unsafe を書く所を作らない (例外は src/console_ctrl.rs の、コンソールの Ctrl+C などの
-# 知らせを受ける handler の登録だけ。自分のプロセスの handler は外のコマンドでは登録できない)
+# OS の API は外のコマンド (pwsh・git・cmd) で呼ぶ。unsafe を書く所を作らない (例外は、自分のプロセスのことで外のコマンドではできない 2 つだけ:
+# src/console_ctrl.rs の、コンソールの Ctrl+C などの知らせを受ける handler の登録と、src/std_handles.rs の、標準の入出力を子に継がせない印)
 unsafe_code = "deny"
 
 # 配る exe は CI (.github/workflows/win-runner-release.yml) がこの profile で作る。dotfiles 関数 (win/powershell/Invoke-DotfilesRunner.ps1) は、

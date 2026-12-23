@@ -8,7 +8,7 @@
 //! 流れない。そこで口の exe がこの runner と同じ中身のときだけまとめ、違えば (agy-files がまだ写していない・写せなかった) 1 本ずつ登録して知らせる。
 //!
 //! 念押しは Windows の Claude Code に写したもののうち agy に場面のあるもの (`NUDGE_REGISTRATIONS`): PostToolUse に `agy-hook <名前>`
-//! (pr-assignee-nudge・lang-nudge は matcher `run_command`、video-offer-nudge は `run_command|write_to_file`、run-through-nudge は
+//! (pr-assignee-nudge・lang-nudge は matcher `run_command`、video-offer-nudge は `run_command|write_file|write_to_file`、run-through-nudge は
 //! `read_file|view_file`。agy に Skill tool は無く、skill の SKILL.md をこの道具で読む。どれも文を会話ごとの控えに書く) を、PreInvocation に
 //! `agy-hook nudge-inject` (控えを次のモデルの呼び出しの前に injectSteps で差し込む) を置く (agy の PostToolUse・PreToolUse には文脈に文を
 //! 差し込む口が無い。`crate::hooks::agy`)。superpowers の skill は手順 agy-superpowers が配る。
@@ -85,7 +85,7 @@ pub const NUDGE_REGISTRATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "dotfiles-video-offer-nudge",
-        "run_command|write_to_file",
+        "run_command|write_file|write_to_file",
         "video-offer-nudge",
     ),
     ("dotfiles-lang-nudge", "run_command", "lang-nudge"),
@@ -674,7 +674,7 @@ mod tests {
                 "PostToolUse": [
                     {"matcher": "run_command", "hooks": [many("lang-nudge pr-assignee-nudge video-offer-nudge")]},
                     {"matcher": "read_file|view_file", "hooks": [hook("run-through-nudge")]},
-                    {"matcher": "write_to_file", "hooks": [hook("video-offer-nudge")]}
+                    {"matcher": "write_file|write_to_file", "hooks": [hook("video-offer-nudge")]}
                 ],
                 "PreInvocation": [hook("nudge-inject")]
             })
@@ -717,6 +717,7 @@ mod tests {
             ),
             ("PreToolUse:*", ".*gist.*", REGISTRATIONS),
             ("PostToolUse:Bash", "run_command", NUDGE_REGISTRATIONS),
+            ("PostToolUse:Write", "write_file", NUDGE_REGISTRATIONS),
             ("PostToolUse:Write", "write_to_file", NUDGE_REGISTRATIONS),
             ("PostToolUse:Skill", "read_file", NUDGE_REGISTRATIONS),
         ] {

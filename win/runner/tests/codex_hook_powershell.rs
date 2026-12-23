@@ -21,7 +21,7 @@
 
 mod common;
 
-use common::{TempDir, which};
+use common::{TempDir, build_exe, which};
 use dotfiles_win::steps::codex_hooks::{REGISTRATIONS, hook_command, hook_command_all};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -105,26 +105,6 @@ fn run_shell(
     child.wait_with_output().unwrap()
 }
 
-/// 偽の exe を rustc で `dir` に作る
-fn build_argv_echo(dir: &Path) -> PathBuf {
-    let src = dir.join("argv_echo.rs");
-    std::fs::write(&src, ARGV_ECHO).unwrap();
-    let exe = dir.join("argv_echo.exe");
-    let out = Command::new("rustc")
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args(["--edition", "2024", "-o"])
-        .arg(&exe)
-        .arg(&src)
-        .output()
-        .expect("rustc を起こせない");
-    assert!(
-        out.status.success(),
-        "偽の exe を作れない: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    exe
-}
-
 /// `<tmp>\<profile>\.codex\hooks\dotfiles-codex.exe` のパス (ディレクトリまで作る)
 fn hook_path(t: &TempDir, profile: &str) -> PathBuf {
     let dir = t.path().join(profile).join(".codex").join("hooks");
@@ -150,7 +130,7 @@ fn place_decoy(t: &TempDir, decoy: Option<&str>) {
 #[test]
 fn powershell_passes_argv_stdin_and_exit_code_to_the_hook_exe() {
     let t = TempDir::new("codex-ps-argv");
-    let fake = build_argv_echo(t.path());
+    let fake = build_exe(t.path(), "argv_echo", ARGV_ECHO);
     let input = r#"{"tool_name":"Bash","tool_input":{"command":"echo 'é' $HOME %PATH%"}}"#;
     let stdin_hex: String = input.bytes().map(|b| format!("{b:02x}")).collect();
     let shells = shells();

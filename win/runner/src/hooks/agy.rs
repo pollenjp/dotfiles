@@ -12,7 +12,7 @@
 //! 念押しの hook (nudge) は PostToolUse に、`agy-hook nudge-inject` は PreInvocation に登録する。agy の PostToolUse には文脈に文を差し込む口が
 //! 無い (出力は overwriteResult だけ) ので、PostToolUse では入力を Claude Code の形へ直して nudge (`crate::hooks::pr_assignee_nudge`) を流し、出た文を会話ごとの控え
 //! (`<artifactDirectoryPath>\scratch\dotfiles-nudge.jsonl`) に 1 行足すだけにする (stdout は `{}`)。video-offer-nudge も PostToolUse
-//! (run_command と、新しく作る write_to_file) に、lang-nudge も PostToolUse (run_command) に置き、lang-nudge は PreToolUse の入力として流す
+//! (run_command と、新しく作る write_file・write_to_file) に、lang-nudge も PostToolUse (run_command) に置き、lang-nudge は PreToolUse の入力として流す
 //! (agy の PreToolUse にも差し込む口が無い)。PreInvocation (モデルを呼ぶ直前。道具の結果を返したあとにも毎回走る) が控えを取り出して消し、同じ文を 1 回にまとめて injectSteps の systemMessage で差し込む
 //! (控えが無ければ `{}`)。控えの形・取り出し方は bash の版と同じ。
 //!
@@ -255,10 +255,10 @@ fn inject(raw: &str) -> String {
 }
 
 /// Antigravity の PostToolUse 入力を、念押しの hook が読む Claude Code の入力へ変換する (Linux の agy-hooks.sh と同じ)。
-/// run_command と、新しく作る write_to_file と、skill の置き場 `skills` (`~/.gemini/config/skills`) の `<名前>/SKILL.md` を頭から読む
+/// run_command と、新しく作る write_file・write_to_file と、skill の置き場 `skills` (`~/.gemini/config/skills`) の `<名前>/SKILL.md` を頭から読む
 /// read_file・view_file だけ。run_command はシェルのコマンド (`tool_name` は `hooks::AGENT_SHELL_TOOL`) にし、`result` (agy が渡す道具の
-/// 出力の文) を `tool_response.stdout`、`error` を `error` へ。write_to_file は Overwrite も Append も true でなく error が空なら、新しく
-/// 作ったとみて Write (`tool_response.type` は create。agy の write_to_file は、Overwrite が無ければ既にあるファイルに書けない)。
+/// 出力の文) を `tool_response.stdout`、`error` を `error` へ。write_file (`Path`)・write_to_file (`TargetFile`) は Overwrite も Append も true でなく
+/// error が空なら、新しく作ったとみて Write (`tool_response.type` は create。agy は、Overwrite が無ければ既にあるファイルに書けない)。
 /// read_file・view_file は Skill (`tool_input.skill` は <名前>、`tool_response.success` は error が空か)。session_id に conversationId、
 /// subagent の中 (rootConversationId が違う) なら agent_id も渡す。`event` は hook_event_name (lang-nudge は PreToolUse)。
 pub fn to_claude_post_input(input: &Value, event: &str, skills: &Path) -> Option<Value> {
@@ -283,14 +283,19 @@ pub fn to_claude_post_input(input: &Value, event: &str, skills: &Path) -> Option
                 v["error"] = Value::String(err);
             }
         }
-        "write_to_file"
+        "write_file" | "write_to_file"
             if err.is_empty()
                 && args.get("Overwrite") != Some(&Value::Bool(true))
                 && args.get("Append") != Some(&Value::Bool(true)) =>
         {
+            let key = if name == "write_file" {
+                "Path"
+            } else {
+                "TargetFile"
+            };
             v["tool_name"] = json!("Write");
             v["tool_input"] = json!({
-                "file_path": resolve_path(&field(&args, &["TargetFile"]), &field(input, &["cwd"]))
+                "file_path": resolve_path(&field(&args, &[key]), &field(input, &["cwd"]))
             });
             v["tool_response"] = json!({ "type": "create" });
         }
@@ -463,7 +468,7 @@ mod tests {
     //! - run_command の `Cwd` (絶対パスか、cwd からの相対パス) が在る dir なら guard の cwd にし、無い・ファイル・文字列でない・cwd の無い
     //!   相対パスなら入力の cwd のまま
     //! - lang-nudge: PostToolUse の run_command を PreToolUse の入力として流し、agy の言い方 (Skill tool と書かない) の文を控えに書く
-    //! - video-offer-nudge: 新しく作る write_to_file (Overwrite・Append が無い) の設計の文書で文を控えに書き、上書きでは書かない
+    //! - video-offer-nudge: 新しく作る write_file・write_to_file (Overwrite・Append が無い) の設計の文書で文を控えに書き、上書きでは書かない
 
     use super::*;
     use crate::testutil::{FakeSys, TempDir};
@@ -1072,7 +1077,7 @@ mod tests {
         assert!(!brain.join("scratch").join(PENDING_NAME).exists());
     }
 
-    /// video-offer-nudge は新しく作る write_to_file (Overwrite・Append が無い) を Write の create として流す
+    /// video-offer-nudge は新しく作る write_file・write_to_file (Overwrite・Append が無い) を Write の create として流す
     #[test]
     fn video_offer_records_new_design_docs() {
         let (t, brain) = nudge_home();
@@ -1082,41 +1087,43 @@ mod tests {
         );
         let home = t.path().join("home");
         let sys = FakeSys::new(|_| unreachable!()).with_env(home_env(), &home.to_string_lossy());
-        let write = |args: Value| {
-            json!({
-                "conversationId": "conv-1", "rootConversationId": "conv-1",
-                "artifactDirectoryPath": brain.to_string_lossy(), "cwd": "/repo",
-                "toolCall": { "id": "c", "name": "write_to_file", "args": args }, "error": ""
-            })
-            .to_string()
-        };
         let pending = brain.join("scratch").join(PENDING_NAME);
-        let _ = run(
-            "video-offer-nudge",
-            &write(
-                json!({ "TargetFile": "docs/superpowers/specs/2026-01-01-x-design.md", "Overwrite": true }),
-            ),
-            &sys,
-        );
-        assert!(!pending.exists(), "上書きは新しく作ったのではない");
-        assert_eq!(
-            run(
+        for (session, tool, key) in [
+            ("conv-1", "write_file", "Path"),
+            ("conv-2", "write_to_file", "TargetFile"),
+        ] {
+            let write = |more: Value| {
+                let mut args = more;
+                args[key] = json!("docs/superpowers/specs/2026-01-01-x-design.md");
+                json!({
+                    "conversationId": session, "rootConversationId": session,
+                    "artifactDirectoryPath": brain.to_string_lossy(), "cwd": "/repo",
+                    "toolCall": { "id": "c", "name": tool, "args": args }, "error": ""
+                })
+                .to_string()
+            };
+            let _ = run(
                 "video-offer-nudge",
-                &write(json!({ "TargetFile": "docs/superpowers/specs/2026-01-01-x-design.md" })),
-                &sys
-            ),
-            EMPTY_JSON
-        );
-        let inject_input = json!({ "artifactDirectoryPath": brain.to_string_lossy() }).to_string();
-        let v: Value = serde_json::from_str(run(INJECT, &inject_input, &sys).trim()).unwrap();
-        let text = v["injectSteps"][0]["systemMessage"]["systemMessage"]
-            .as_str()
-            .unwrap();
-        assert!(text.starts_with("[解説動画] 設計の文書を作った"), "{text}");
-        assert!(
-            text.contains("/repo/docs/superpowers/specs/2026-01-01-x-design.md"),
-            "{text}"
-        );
+                &write(json!({"Overwrite": true})),
+                &sys,
+            );
+            assert!(!pending.exists(), "上書きは新しく作ったのではない: {tool}");
+            assert_eq!(
+                run("video-offer-nudge", &write(json!({})), &sys),
+                EMPTY_JSON
+            );
+            let inject_input =
+                json!({ "artifactDirectoryPath": brain.to_string_lossy() }).to_string();
+            let v: Value = serde_json::from_str(run(INJECT, &inject_input, &sys).trim()).unwrap();
+            let text = v["injectSteps"][0]["systemMessage"]["systemMessage"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{tool}: {v}"));
+            assert!(text.starts_with("[解説動画] 設計の文書を作った"), "{text}");
+            assert!(
+                text.contains("/repo/docs/superpowers/specs/2026-01-01-x-design.md"),
+                "{text}"
+            );
+        }
     }
 
     #[test]

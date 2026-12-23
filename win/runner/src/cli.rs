@@ -370,7 +370,14 @@ pub fn main(args: Vec<String>) -> i32 {
     let hook_exe = exe_stem == "dotfiles-claude";
     let agy_exe = exe_stem == "dotfiles-agy";
     let codex_exe = exe_stem == "dotfiles-codex";
-    // 出す先の lock は握らない: 入口 (hooks::entry) は検査を thread で流し、検査が panic すると、その文を出す thread が stderr の lock を待つ
+    if matches!(
+        args.first().map(String::as_str),
+        Some("claude-hook" | "agy-hook" | "codex-hook")
+    ) {
+        crate::std_handles::keep_from_children();
+    }
+    // hook の口には、出す先の lock を握らずに渡す: 入口 (hooks::entry) は検査を thread で流し、検査が panic すると、その文を出す thread が
+    // stderr の lock を待つ
     if let Some(code) = claude_entry(
         &args,
         hook_exe,
@@ -386,8 +393,8 @@ pub fn main(args: Vec<String>) -> i32 {
         agy_exe,
         &mut std::io::stdin().lock(),
         &RealSys,
-        &mut stdout.lock(),
-        &mut stderr.lock(),
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
     ) {
         return code;
     }
@@ -396,8 +403,8 @@ pub fn main(args: Vec<String>) -> i32 {
         codex_exe,
         &mut std::io::stdin().lock(),
         &RealSys,
-        &mut stdout.lock(),
-        &mut stderr.lock(),
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
     ) {
         return code;
     }
