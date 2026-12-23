@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """PR を出す前に、repo の review の skill が今の HEAD を確かめ終えたかを見る門。
 
+雛形 (agent-skills の pjp-ref-review-builder) は Go に替わり、この Python の版は dotfiles だけが持つ。雛形の直しは、写し直さずに、同じ働きを
+ここへ書く (win/runner/src/hooks/ref_review/ の写しも合わせる)。
+
 python3 (3.8 以降) の標準ライブラリだけで動く。repo の skill のディレクトリ (<skills>/<skill>/scripts/pr_gate.py) に置く。
 skill の名前は置き場所から決まる (この script の 2 つ上のディレクトリの名前。そこに SKILL.md が要る)。
 
@@ -1138,12 +1141,28 @@ def _run_registered(command: str, project: Path, env: dict, payload: dict) -> su
     )
 
 
+def _silent_allow(agent: str, proc: subprocess.CompletedProcess) -> bool:
+    """登録の command が黙って通したか (終了コード 0・エラーの出力なし。Claude Code・Codex は何も出さず、agy は allow の答えだけを出す)"""
+    out = proc.stdout.decode("utf-8", "replace").strip()
+    if proc.returncode != 0 or proc.stderr.strip():
+        return False
+    if agent != "agy":
+        return out == ""
+    try:
+        return json.loads(out) == {"decision": "allow"}
+    except ValueError:
+        return False
+
+
+def _outcome(proc: subprocess.CompletedProcess) -> str:
+    out, err = (b.decode("utf-8", "replace").strip() for b in (proc.stdout, proc.stderr))
+    return f"終了コード {proc.returncode}・出力 {out!r}・エラー {err!r}"
+
+
 def _check_without_python(agent: str, command: str, project: Path, env: dict) -> bool:
     """python3 が動かないホスト (Windows の WindowsApps の stub の形: 何もしない呼び出しも 0 でない値で終わる) で、登録の command が
-    黙って通し (Claude Code・Codex は終了コード 0 で何も出さない。agy は allow だけを出す)、PR を出すコマンドのほかでは python3 を
-    起こさないか (_early_exit)。頭で落ちた登録も python3 を起こさないので、終了コードと出力も見る。PATH の頭に、その形で、呼ばれたら
+    黙って通し (_silent_allow)、PR を出すコマンドのほかでは python3 を起こさないか (_early_exit)。頭で落ちた登録も python3 を起こさないので、終了コードと出力も見る。PATH の頭に、その形で、呼ばれたら
     印のファイルを作る python3 を置いて流す。入力の cwd には、gh で始まる字 (ghq・github) が入る"""
-    want = '{"decision":"allow"}' if agent == "agy" else ""
     good = True
     with tempfile.TemporaryDirectory() as tmp:
         called = Path(tmp) / "called"
@@ -1156,13 +1175,11 @@ def _check_without_python(agent: str, command: str, project: Path, env: dict) ->
         for line in ("ls", "cat ~/ghq/github.com/o/new.md", "gh pr view 1", "gh pr create"):
             payload = dict(_payload(agent, line, project), cwd="/home/u/ghq/github.com/o/r")
             proc = _run_registered(command, project, env, payload)
-            out = proc.stdout.decode("utf-8", "replace").strip()
-            err = proc.stderr.decode("utf-8", "replace").strip()
             started = called.exists()
             called.unlink(missing_ok=True)
-            ok = (proc.returncode, out, err, started) == (0, want, "", line == "gh pr create")
-            got = f"終了コード {proc.returncode}・出力 {out!r}・エラー {err!r}・python3 を起こした: {started}"
-            print(f"{'ok' if ok else 'NG'}  python3 が動かないホストで {line} -> {'黙って通す' if ok else got}")
+            ok = _silent_allow(agent, proc) and started == (line == "gh pr create")
+            got = "黙って通す" if ok else f"{_outcome(proc)}・python3 を起こした: {started}"
+            print(f"{'ok' if ok else 'NG'}  python3 が動かないホストで {line} -> {got}")
             good = good and ok
     return good
 
@@ -1206,13 +1223,12 @@ def check_hook(agent: str, settings: Path) -> int:
             print(f"ok  matcher {matcher!r} が {', '.join(MATCHED_TOOLS[agent])} に当たる")
         for line, want in cases:
             proc = _run_registered(command, project, env, _payload(agent, line, project))
-            out = proc.stdout.decode("utf-8", "replace").strip()
-            if '"deny"' in out:
+            if proc.returncode == 0 and b'"deny"' in proc.stdout:
                 got = "deny"
-            elif proc.returncode == 0 and (out == "" or '"allow"' in out):
+            elif _silent_allow(agent, proc):
                 got = "allow"
             else:
-                got = f"落ちた (終了コード {proc.returncode}: {proc.stderr.decode('utf-8', 'replace').strip()})"
+                got = f"止めも通しもしない ({_outcome(proc)})"
             ok = got == want
             failed += not ok
             print(f"{'ok' if ok else 'NG'}  {line!r} -> {got}" + ("" if ok else f" (ほしいのは {want})"))
