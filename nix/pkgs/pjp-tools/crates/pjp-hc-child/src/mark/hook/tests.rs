@@ -183,38 +183,29 @@ fn from_user_accepts_user_text() {
 }
 
 #[test]
-fn prompt_moves_asking_to_asked() {
+fn prompt_clears_asking_and_tells_it_in_one_line() {
     let f = fake(
         with_labels(json!({"pjp.role": "hub", "pjp.asking": "案 A と B のどちらで進めるか"})),
         Some(&prompt_input("A で")),
     );
     let (code, out, err) = hook(&f, &["prompt"]);
     assert_eq!(code, OK, "{err}");
+    // 印を外すだけで、控えの label は残さない
     assert_eq!(
         label_calls(&f),
-        [[
-            "hc",
-            "label",
-            "t8",
-            "pjp.asked=案 A と B のどちらで進めるか",
-            "pjp.asking=",
-            "--json"
-        ]]
+        [["hc", "label", "t8", "pjp.asking=", "--json"]]
     );
     let v = output_json(&out);
     assert_eq!(v["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit");
     let ctx = v["hookSpecificOutput"]["additionalContext"]
         .as_str()
         .unwrap();
-    for want in [
-        "案 A と B のどちらで進めるか",
-        "pjp.asked",
-        "pjp mark answered",
-        "pjp mark asking",
-        "pjp mark hook stop",
-    ] {
+    // 要旨は、まだ待つ問いを同じ字で付け直すのに使う
+    for want in ["案 A と B のどちらで進めるか", "pjp mark asking"] {
         assert!(ctx.contains(want), "{want}: {ctx}");
     }
+    // 印は外れているので、後始末のコマンドは頼まない
+    assert!(!ctx.contains("answered"), "{ctx}");
     assert!(v.get("decision").is_none(), "{v}");
     assert_eq!(err, "");
 }
@@ -270,126 +261,51 @@ fn prompt_reads_bom_input() {
     );
 }
 
+/// 答えの後始末でターンを続けさせない。前の版の道具が残した label `pjp.asked` があっても、何もしない
 #[test]
-fn stop_continues_once_with_context() {
-    let f = fake(
-        with_labels(json!({"pjp.role": "hub", "pjp.asked": "どちらにするか"})),
-        Some(&stop_input(false)),
-    );
-    let (code, out, err) = hook(&f, &["stop"]);
-    assert_eq!(code, OK, "{err}");
-    assert!(label_calls(&f).is_empty());
-    let v = output_json(&out);
-    assert_eq!(v["hookSpecificOutput"]["hookEventName"], "Stop");
-    let ctx = v["hookSpecificOutput"]["additionalContext"]
-        .as_str()
-        .unwrap();
-    for want in ["どちらにするか", "pjp mark answered", "pjp mark asking"] {
-        assert!(ctx.contains(want), "{want}: {ctx}");
-    }
-    // private な足し分 (pjp-skills) が無ければ、チケットの待ちの済ませ方 (pjp ticket wait) は添えない
-    assert!(!ctx.contains("pjp ticket"), "{ctx}");
-    // block (hook のエラーとして出る) は使わない (spec §4.3・§14)
-    assert!(v.get("decision").is_none(), "{v}");
-    assert_eq!(err, "");
-}
-
-/// 足し分があるときだけ、prompt と stop の文にチケットの待ちの済ませ方 (pjp ticket wait … --done) を添える
-#[test]
-fn ticket_wait_is_added_only_with_extras() {
-    for (labels, input, args) in [
-        (
-            json!({"pjp.role": "hub", "pjp.asking": "どちらにするか"}),
-            prompt_input("A で"),
-            "prompt",
-        ),
-        (
-            json!({"pjp.role": "hub", "pjp.asked": "どちらにするか"}),
-            stop_input(false),
-            "stop",
-        ),
+fn stop_never_continues_for_a_question() {
+    for labels in [
+        json!({"pjp.role": "hub", "pjp.asking": "まだ待つ問い"}),
+        json!({"pjp.role": "hub", "pjp.asked": "前の版が残した控え"}),
     ] {
-        for extras in [false, true] {
+        for (input, want) in [
+            (stop_input(false), ""),
+            (stop_input(true), ""),
+            // stop_hook_active の欄が無い
+            (b"{}".to_vec(), ""),
+            (
+                agy_stop_input(false, "END_TURN"),
+                "{\"decision\":\"allow\"}\n",
+            ),
+            (codex_stop_input(false), "{}\n"),
+        ] {
             let f = fake(with_labels(labels.clone()), Some(&input));
-            let f = if extras { f.with_extras() } else { f };
-            let (code, out, err) = hook(&f, &[args]);
-            assert_eq!(code, OK, "{err}");
-            let v = output_json(&out);
-            let ctx = v["hookSpecificOutput"]["additionalContext"]
-                .as_str()
-                .unwrap();
+            let (code, out, err) = hook(&f, &["stop"]);
             assert_eq!(
-                ctx.contains("pjp ticket wait TKT-n --done"),
-                extras,
-                "{args} extras={extras}: {ctx}"
+                (code, out.as_str(), err.as_str()),
+                (OK, want, ""),
+                "{labels}"
             );
+            assert!(label_calls(&f).is_empty(), "{labels}: {:?}", f.calls());
         }
     }
 }
 
+/// 差し込む文は、することだけの 1 文にする (会話の終わりまで残り、往復のたびに読み直されるため)。字数は問いの要旨を除いたもの
 #[test]
-fn stop_context_does_not_claim_the_answer_came_this_turn() {
-    // pjp.asked は、Esc で止めた・API のエラーで終わったターンから持ち越されうる (Stop が動かない)。その次のターンが子の報告で
-    // 始まっても、子の報告を答えと取り違えないよう「このターンに届いた」とは書かない (spec §4.3 の 3)
-    let f = fake(
-        with_labels(json!({"pjp.asked": "どちらにするか"})),
-        Some(&stop_input(false)),
-    );
-    let (code, out, err) = hook(&f, &["stop"]);
-    assert_eq!(code, OK, "{err}");
-    let v = output_json(&out);
-    let ctx = v["hookSpecificOutput"]["additionalContext"]
-        .as_str()
-        .unwrap();
-    assert!(!ctx.contains("このターン"), "{ctx}");
-    assert!(ctx.contains("ユーザーの発言が届いたときに"), "{ctx}");
-}
-
-#[test]
-fn stop_second_time_clears_asked() {
-    let f = fake(
-        with_labels(json!({"pjp.role": "hub", "pjp.asked": "どちらにするか"})),
-        Some(&stop_input(true)),
-    );
-    let (code, out, err) = hook(&f, &["stop"]);
-    assert_eq!((code, out.as_str()), (OK, ""), "{err}");
-    assert_eq!(
-        label_calls(&f),
-        [["hc", "label", "t8", "pjp.asked=", "--json"]]
-    );
-}
-
-#[test]
-fn stop_without_asked_is_quiet() {
-    for active in [false, true] {
-        let f = fake(
-            with_labels(json!({"pjp.role": "hub", "pjp.asking": "まだ待つ問い"})),
-            Some(&stop_input(active)),
-        );
-        let (code, out, err) = hook(&f, &["stop"]);
-        assert_eq!((code, out.as_str(), err.as_str()), (OK, "", ""));
-        assert!(label_calls(&f).is_empty());
+fn injected_context_stays_short() {
+    let summary = "どちらにするか";
+    let t = super::prompt_context(summary);
+    let n = t.chars().count() - summary.chars().count();
+    assert!(n <= 90, "{n} 字: {t}");
+    for want in [summary, "pjp mark asking"] {
+        assert!(t.contains(want), "{want}: {t}");
     }
 }
 
 #[test]
-fn stop_without_active_field_counts_as_first() {
-    let f = fake(
-        with_labels(json!({"pjp.asked": "どちらにするか"})),
-        Some(b"{}"),
-    );
-    let (code, out, _) = hook(&f, &["stop"]);
-    assert_eq!(code, OK);
-    assert_eq!(
-        output_json(&out)["hookSpecificOutput"]["hookEventName"],
-        "Stop"
-    );
-    assert!(label_calls(&f).is_empty());
-}
-
-#[test]
 fn hooks_never_fail() {
-    let labels = json!({"pjp.role": "hub", "pjp.asking": "x", "pjp.asked": "y"});
+    let labels = json!({"pjp.role": "hub", "pjp.asking": "x"});
     for event in ["prompt", "stop"] {
         let good = if event == "prompt" {
             prompt_input("答え")
@@ -433,6 +349,10 @@ fn hooks_never_fail() {
             ),
         ];
         for (name, f) in cases {
+            if event == "stop" && name == "hc label が落ちる" {
+                // stop は label を書かない
+                continue;
+            }
             let (code, out, err) = hook(&f, &[event]);
             assert_eq!(code, OK, "{event} {name}: {err}");
             assert_eq!(out, "", "{event} {name}");
@@ -502,7 +422,7 @@ fn usage_lists_hooks() {
         for want in [
             "pjp mark hook prompt",
             "pjp mark hook stop",
-            "pjp.asked",
+            "pjp.asking を外し",
             "; exit 0",
         ] {
             assert!(out.contains(want), "{args:?} {want}: {out}");
@@ -536,8 +456,8 @@ fn agy_stop_input(continuation_active: bool, reason: &str) -> Vec<u8> {
 }
 
 #[test]
-fn antigravity_pre_invocation_moves_asking_to_asked_and_emits_json() {
-    // 初回: pjp.asking あり + ユーザー発言 → pjp.asked へ移して injectSteps を返す (ASCII のみ)
+fn antigravity_pre_invocation_clears_asking_and_emits_json() {
+    // 初回: pjp.asking あり + ユーザー発言 → 外して injectSteps を返す (ASCII のみ)
     let f = fake(
         with_labels(json!({"pjp.asking": "PR の方針を確認したい"})),
         Some(&agy_pre_invocation("案 A で進めて")),
@@ -551,18 +471,15 @@ fn antigravity_pre_invocation_moves_asking_to_asked_and_emits_json() {
         .as_str()
         .unwrap();
     assert!(msg.contains("PR の方針を確認したい"), "{msg}");
-    assert!(
-        f.lines()
-            .iter()
-            .any(|l| l.contains("pjp.asked=PR の方針を確認したい") && l.contains("pjp.asking=")),
-        "{:?}",
-        f.lines()
+    assert_eq!(
+        label_calls(&f),
+        [["hc", "label", "t8", "pjp.asking=", "--json"]]
     );
 
     // 2 回目 (pjp.asking なし)・子報告・hc 失敗・lastUserInput なしはすべて {} を返して exit 0
     for (h, input) in [
         (
-            with_labels(json!({"pjp.asked": "PR の方針を確認したい"})),
+            with_labels(json!({"pjp.role": "hub"})),
             agy_pre_invocation("案 A で進めて"),
         ),
         (
@@ -593,62 +510,40 @@ fn antigravity_pre_invocation_moves_asking_to_asked_and_emits_json() {
 
 #[test]
 fn antigravity_stop_continues_once_then_allows_and_respects_termination_reason() {
-    // 1 回目 (continuationActive=false) + pjp.asked あり → decision: continue
+    // 木に無い子がいる会話 (続けさせるわけがある)
+    let stop = |input: Vec<u8>| {
+        let f = hub_with_panel(&input, vec![], hub_row(json!([])));
+        add_child(&f, "live", "nope/t13", "a");
+        let (code, out, err) = hook(&f, &["stop"]);
+        assert_eq!(code, OK, "{err}");
+        assert!(out.is_ascii(), "{out}");
+        serde_json::from_str::<Value>(out.trim()).unwrap()
+    };
+    let v = stop(agy_stop_input(false, "END_TURN"));
+    assert_eq!(v["decision"], "continue");
+    assert!(v["reason"].as_str().unwrap().contains("子 A"), "{v}");
+    // 続けさせた回・ユーザーが止めた・エラーは通す
+    for (active, reason) in [
+        (true, "END_TURN"),
+        (false, "USER_CANCELED"),
+        (false, "ERROR"),
+    ] {
+        assert_eq!(
+            stop(agy_stop_input(active, reason)),
+            json!({"decision": "allow"}),
+            "{active} {reason}"
+        );
+    }
+    // hc 失敗も通す
     let f = fake(
-        with_labels(json!({"pjp.asked": "設計の選択"})),
+        Hcs {
+            get_fails: true,
+            ..Hcs::default()
+        },
         Some(&agy_stop_input(false, "END_TURN")),
     );
-    let (code, out, err) = hook(&f, &["stop"]);
-    assert_eq!(code, OK, "{err}");
-    assert!(err.is_empty(), "{err}");
-    assert!(out.is_ascii(), "{out}");
-    let v: Value = serde_json::from_str(out.trim()).unwrap();
-    assert_eq!(v["decision"], "continue");
-    assert!(v["reason"].as_str().unwrap().contains("設計の選択"));
-
-    // 2 回目 (continuationActive=true) → pjp.asked を外して decision: allow
-    let f2 = fake(
-        with_labels(json!({"pjp.asked": "設計の選択"})),
-        Some(&agy_stop_input(true, "END_TURN")),
-    );
-    let (code, out, err) = hook(&f2, &["stop"]);
-    assert_eq!(code, OK, "{err}");
-    assert!(err.is_empty(), "{err}");
-    assert_eq!(out.trim(), r#"{"decision":"allow"}"#);
-    assert!(
-        f2.lines().iter().any(|l| l.contains("pjp.asked=")),
-        "{:?}",
-        f2.lines()
-    );
-
-    // USER_CANCELED・ERROR・pjp.asked なし・hc 失敗 → decision: allow (pjp.asked を外さない・止めない)
-    for (h, input) in [
-        (
-            with_labels(json!({"pjp.asked": "設計の選択"})),
-            agy_stop_input(false, "USER_CANCELED"),
-        ),
-        (
-            with_labels(json!({"pjp.asked": "設計の選択"})),
-            agy_stop_input(false, "ERROR"),
-        ),
-        (
-            with_labels(json!({"pjp.role": "hub"})),
-            agy_stop_input(false, "END_TURN"),
-        ),
-        (
-            Hcs {
-                labels: json!({"pjp.asked": "設計の選択"}),
-                get_fails: true,
-                ..Hcs::default()
-            },
-            agy_stop_input(false, "END_TURN"),
-        ),
-    ] {
-        let f = fake(h, Some(&input));
-        let (code, out, _) = hook(&f, &["stop"]);
-        assert_eq!(code, OK);
-        assert_eq!(out.trim(), r#"{"decision":"allow"}"#);
-    }
+    let (code, out, _) = hook(&f, &["stop"]);
+    assert_eq!((code, out.trim()), (OK, r#"{"decision":"allow"}"#));
 }
 
 fn codex_prompt_input(prompt: &str) -> Vec<u8> {
@@ -681,8 +576,8 @@ fn codex_stop_input(active: bool) -> Vec<u8> {
 }
 
 #[test]
-fn codex_prompt_moves_asking_to_asked_and_emits_valid_json() {
-    // ユーザー発言 + pjp.asking あり → pjp.asked へ移し hookSpecificOutput を返す
+fn codex_prompt_clears_asking_and_emits_valid_json() {
+    // ユーザー発言 + pjp.asking あり → 外して hookSpecificOutput を返す
     let f = fake(
         with_labels(json!({"pjp.asking": "Codex の方針確認"})),
         Some(&codex_prompt_input("案 A で進めて")),
@@ -733,48 +628,18 @@ fn codex_prompt_moves_asking_to_asked_and_emits_valid_json() {
 }
 
 #[test]
-fn codex_stop_blocks_once_then_emits_empty_json_object() {
-    // 1 回目 (stop_hook_active=false) + pjp.asked あり → decision: block + reason (hookSpecificOutput は出さない)
-    let f = fake(
-        with_labels(json!({"pjp.asked": "設計の選択"})),
-        Some(&codex_stop_input(false)),
-    );
-    let (code, out, err) = hook(&f, &["stop"]);
-    assert_eq!(code, OK, "{err}");
-    assert!(err.is_empty(), "{err}");
-    let v = output_json(&out);
-    assert_eq!(v["decision"], "block");
-    assert!(v["reason"].as_str().unwrap().contains("設計の選択"));
-    assert!(v.get("hookSpecificOutput").is_none(), "{v}");
-
-    // 2 回目 (stop_hook_active=true) → pjp.asked を外して `{}`
-    let f2 = fake(
-        with_labels(json!({"pjp.asked": "設計の選択"})),
-        Some(&codex_stop_input(true)),
-    );
-    let (code, out, err) = hook(&f2, &["stop"]);
-    assert_eq!(code, OK, "{err}");
-    assert!(err.is_empty(), "{err}");
-    assert_eq!(out.trim(), "{}");
-    assert!(
-        f2.lines().iter().any(|l| l.contains("pjp.asked=")),
-        "{:?}",
-        f2.lines()
-    );
-
-    // pjp.asked なし・hc 失敗 → `{}` で exit 0
+fn codex_stop_emits_empty_json_object_when_there_is_nothing_to_say() {
+    // 続けさせる形 (decision: block) は stop_codex_blocks_once_for_panel_gaps が見る
     for h in [
         with_labels(json!({"pjp.role": "hub"})),
         Hcs {
-            labels: json!({"pjp.asked": "設計の選択"}),
             get_fails: true,
             ..Hcs::default()
         },
     ] {
         let f = fake(h, Some(&codex_stop_input(false)));
         let (code, out, _) = hook(&f, &["stop"]);
-        assert_eq!(code, OK);
-        assert_eq!(out.trim(), "{}");
+        assert_eq!((code, out.trim()), (OK, "{}"));
     }
 }
 
@@ -1043,57 +908,6 @@ fn stop_with_everything_on_the_panel_lets_the_turn_end() {
 }
 
 #[test]
-fn stop_merges_the_asked_check_and_the_panel_check() {
-    let cell = std::rc::Rc::new(std::cell::RefCell::new(
-        json!({"pjp.role": "hub", "pjp.ticket": "ABC-1", "pjp.asked": "案 A か B か"}),
-    ));
-    let c = cell.clone();
-    let f = Fake::new(move |argv| {
-        respond(
-            &Hcs {
-                labels: c.borrow().clone(),
-                ..Hcs::default()
-            },
-            argv,
-        )
-    })
-    .env("HC_TERMINAL_ID", "t8")
-    .stdin(&stop_input(false));
-    let path = write_panel(&f, hub_row(json!([])));
-    cell.borrow_mut()["pjp.panel"] = json!(path);
-    add_child(&f, "live", "nope/t13", "a");
-    let (code, out, err) = hook(&f, &["stop"]);
-    assert_eq!(code, OK, "{err}");
-    let v = output_json(&out);
-    let ctx = v["hookSpecificOutput"]["additionalContext"]
-        .as_str()
-        .unwrap();
-    assert!(ctx.contains("案 A か B か"), "{ctx}");
-    assert!(ctx.contains("panel (") && ctx.contains("子 A"), "{ctx}");
-
-    // 続けさせた回は panel の木を比べず、pjp.asked を外して終える
-    let g = Fake::new({
-        let c = cell.clone();
-        move |argv| {
-            respond(
-                &Hcs {
-                    labels: c.borrow().clone(),
-                    ..Hcs::default()
-                },
-                argv,
-            )
-        }
-    })
-    .env("HC_TERMINAL_ID", "t8")
-    .stdin(&stop_input(true));
-    add_child(&g, "live", "nope/t13", "a");
-    let (code, out, err) = hook(&g, &["stop"]);
-    assert_eq!(code, OK, "{err}");
-    assert!(out.is_empty(), "{out}");
-    assert_eq!(get_calls(&g, "nope/t13"), 0);
-}
-
-#[test]
 fn stop_skips_children_on_a_machine_that_does_not_answer() {
     let f = hub_with_panel(&stop_input(false), vec![], hub_row(json!([])));
     add_child(&f, "live", "down/t1", "a");
@@ -1179,7 +993,7 @@ fn stop_points_out_panel_field_problems_once_per_line() {
         ctx.contains("- 警告 sections[memo].items[m1].text: 知らない欄 (メモの項目の欄は "),
         "{ctx}"
     );
-    assert!(ctx.contains("pjp hub panel check '"), "{ctx}");
+    assert!(ctx.contains("pjp hub panel push"), "{ctx}");
     assert!(
         panel_log(&f)["nudged"]
             .as_array()
@@ -1364,7 +1178,7 @@ fn prompt_points_a_hub_without_panel_to_the_open_command_once() {
     assert_eq!(code, OK, "{err}");
     let ctx = context_of(&out);
     assert!(
-        ctx.starts_with("pjp mark hook prompt: この会話は panel"),
+        ctx.starts_with("pjp mark hook prompt: panel のまとめをまだ開いていない"),
         "{ctx}"
     );
     assert!(ctx.contains(OPEN_COMMAND), "{ctx}");
@@ -1395,10 +1209,7 @@ fn prompt_merges_the_answer_and_the_panel_contexts() {
     let ctx = context_of(&out);
     let parts: Vec<&str> = ctx.split("\n\n").collect();
     assert_eq!(parts.len(), 2, "{ctx}");
-    assert!(
-        parts[0].contains("答え待ちの印 (❓。label pjp.asking) を外し"),
-        "{ctx}"
-    );
+    assert!(parts[0].contains("答えを待つ印 (❓) を外した"), "{ctx}");
     assert!(parts[1].contains(OPEN_COMMAND), "{ctx}");
 }
 
@@ -1502,7 +1313,7 @@ fn stop_continues_once_to_open_the_panel() {
         .as_str()
         .unwrap();
     assert!(
-        ctx.starts_with("pjp mark hook stop: この会話は panel"),
+        ctx.starts_with("pjp mark hook stop: panel のまとめを開かないまま"),
         "{ctx}"
     );
     assert!(ctx.contains(OPEN_COMMAND), "{ctx}");

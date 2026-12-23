@@ -453,9 +453,9 @@ pub fn on_report(
         .collect::<Vec<_>>()
         .join("・");
     Some(format!(
-        "pjp mark hook prompt: {who}届いた報告の PR が panel ({path}) の進み具合の木に無い: {list}。pjp-hc-hub の \
-         references/panel.md の「チケット・進み具合・PR」のとおり、状態を gh で引いて、その子の行の下に PR の行を足し、段を進めて \
-         panel.json を書き直す (ユーザーが × で外した行・関係の無い PR なら足さなくてよい)。"
+        "pjp mark hook prompt: {who}届いた報告の PR が panel ({path}) の進み具合の木に無い: {list}。その子の行の下に PR の行を足し (状態は \
+         gh で引く)、段を進めて panel を書き直す (pjp-hc-hub の references/panel.md の「行を足す・状態を進める」。ユーザーが × で外した行・\
+         その子のものでない PR なら足さない)。"
     ))
 }
 
@@ -670,9 +670,9 @@ pub fn on_stop(
         .collect::<Vec<_>>()
         .join("・");
     Some(format!(
-        "pjp mark hook stop: panel ({path}) の進み具合の木 (work の節) に無い: {list}。ターンを終える前に、pjp-hc-hub の \
-         references/panel.md の「チケット・進み具合・PR」のとおり、子の行・チケット・PR の行を足して (PR の状態は gh で引く) \
-         panel.json を書き直す。ユーザーが × で外した節・行なら足さずに終えてよい。同じ漏れでは、この hook はもう続けさせない。"
+        "pjp mark hook stop: panel ({path}) の進み具合の木に無い: {list}。行を足して (PR の状態は gh で引く) panel を書き直す \
+         (pjp-hc-hub の references/panel.md の「行を足す・状態を進める」)。ユーザーが × で外したものなら、足さずに終えてよい (同じ漏れでは、\
+         もう続けさせない)。"
     ))
 }
 
@@ -732,10 +732,8 @@ pub fn on_stop_check(
         list.push(format!("- ほか {} 件", lines.len() - CHECK_LINES));
     }
     Some(format!(
-        "pjp mark hook stop: panel ({path}) の欄が決まり (mod pjp-hub-panel が読む欄) と合わない (pjp hub panel check と同じ検査。\
-         誤りは mod がその節・項目を出せない、警告は mod が読まずに捨てる欄):\n{}\nターンを終える前に、pjp-hc-hub の \
-         references/panel.md の「panel.json を壊さない」のとおり直し、pjp hub panel check '{path}' で確かめる (欄の意味は mod の \
-         main.js の頭のコメント)。同じ行では、この hook はもう続けさせない。",
+        "pjp mark hook stop: panel.json ({path}) の欄の誤りと警告 (誤りがある間は、どこにも出ない。警告の欄は mod が捨てる):\n{}\n直して \
+         pjp hub panel push で出す (pjp-hc-hub の references/panel.md の「欄」と「panel.json を壊さない」)。同じ行では、もう続けさせない。",
         list.join("\n")
     ))
 }

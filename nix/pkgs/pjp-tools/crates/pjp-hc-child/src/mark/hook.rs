@@ -2,18 +2,18 @@
 //! (UserPromptSubmit / Stop) の hook (spec `docs/superpowers/specs/2026-11-19-hub-asking-hook-design.md`)。ハブの雛形は
 //! `.claude/settings.json`・`.agents/hooks.json`・`.codex/hooks.json` にこのコマンドを登録する。
 //!
-//! - prompt (Claude・Codex: UserPromptSubmit / Antigravity: PreInvocation): ユーザーの発言が届き、この端末に pjp.asking があれば、
-//!   1 回の hc label で要旨を pjp.asked に移して pjp.asking を外し (`❓` が消える)、そのことを文脈 (Claude・Codex: `additionalContext`、
-//!   Antigravity: `injectSteps` の `systemMessage`) で知らせる。PreInvocation は同一ターン内で複数回呼ばれうるが、初回で
-//!   `pjp.asking` を外すため 2 回目以降は自然に何もしない
-//! - stop (Stop): pjp.asked が残っていれば、1 回目 (Claude・Codex: `stop_hook_active` が false / Antigravity: `continuationActive` が
-//!   false) は文脈を返してターンを続けさせ (Claude: `hookSpecificOutput.additionalContext`、Codex: `decision: block` + `reason`、
-//!   Antigravity: `decision: continue` + `reason`)、後始末 (`answered` か `asking`) を打たせる。2 回目は pjp.asked を外して終える
-//!   (回り続けない)。Antigravity で `terminationReason` が `USER_CANCELED`・`ERROR` のときは続けさせずに通す
+//! - prompt (Claude・Codex: UserPromptSubmit / Antigravity: PreInvocation): ユーザーの発言が届き、この端末に pjp.asking があれば
+//!   外し (`❓` が消える)、そのことを文脈 (Claude・Codex: `additionalContext`、Antigravity: `injectSteps` の `systemMessage`) で
+//!   1 文だけ知らせる (要旨つき。まだ待つ問いなら、会話が pjp mark asking で付け直す)。後始末はこれで終わりで、ターンの終わりには
+//!   確かめない。PreInvocation は同一ターン内で複数回呼ばれうるが、初回で `pjp.asking` を外すため 2 回目以降は自然に何もしない
+//! - stop (Stop): 下の 3 つの知らせのどれかがあれば、1 回目 (Claude・Codex: `stop_hook_active` が false / Antigravity:
+//!   `continuationActive` が false) に文脈を返してターンを続けさせる (Claude: `hookSpecificOutput.additionalContext`、Codex:
+//!   `decision: block` + `reason`、Antigravity: `decision: continue` + `reason`)。2 回目は続けさせない (回り続けない)。Antigravity で
+//!   `terminationReason` が `USER_CANCELED`・`ERROR` のときは続けさせずに通す
 //!
 //! - panel の木の漏れ (mark/panel.rs): prompt は子の報告 (`<hc from=…>`) の PR の URL を控え、panel.json (label `pjp.panel`) の
 //!   進み具合の木に無ければ文脈で知らせる (止めない)。stop は子・子のチケット・控えた PR と木を比べ、まだ知らせていない漏れが
-//!   あれば 1 回だけ続けさせる (答え待ちの文脈と 1 つにまとめる。続けさせた回 (`stop_hook_active`) は比べない)
+//!   あれば 1 回だけ続けさせる (ほかの文脈と 1 つにまとめる。続けさせた回 (`stop_hook_active`) は比べない)
 //! - panel の欄の検査 (mark/panel.rs の `on_stop_check`): stop は panel.json を欄の決まり (crate `pjp-panel-schema`。
 //!   `pjp hub panel check` と同じ) に照らし、まだ知らせていない誤り・警告があれば 1 回だけ続けさせる (木の漏れと同じ作り)
 //! - panel を開いていない会話 (mark/panel_open.rs): panel を使えるハブで label `pjp.panel` が無ければ、prompt は最初の発言で
@@ -35,7 +35,7 @@ use pjp_core::exit;
 use pjp_core::text::{decode_text, json_ascii};
 use serde_json::{Value, json};
 
-use super::{LABEL_ASKED, LABEL_ASKING, USAGE, panel, panel_open};
+use super::{LABEL_ASKING, USAGE, panel, panel_open};
 use crate::hc::{Hc, Runner, label_of};
 
 /// hook の hc の待ち (1 回ごと)。UserPromptSubmit の hook の既定の打ち切り (30 秒) より前に終える。
@@ -196,7 +196,7 @@ fn detect_format(input: &Value) -> Format {
     }
 }
 
-/// 答えが届いたとき: pjp.asking を外して要旨を pjp.asked に移し、文脈を返す。
+/// 発言が届いたとき: pjp.asking を外し、文脈を返す。
 fn prompt(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnMut(&str)) {
     let fmt = detect_format(input);
     let noop = |out: &mut dyn Write| {
@@ -234,13 +234,9 @@ fn prompt(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnM
     };
     let mut parts = Vec::new();
     if user && let Some(summary) = value_of(&term, LABEL_ASKING) {
-        let pairs = [
-            format!("{LABEL_ASKED}={summary}"),
-            format!("{LABEL_ASKING}="),
-        ];
-        match hc.label(&id, &pairs) {
-            Ok(_) => parts.push(prompt_context(summary, r.extras())),
-            Err(e) => note(&format!("{e}。答え待ちの印は今のまま")),
+        match hc.label(&id, &[format!("{LABEL_ASKING}=")]) {
+            Ok(_) => parts.push(prompt_context(summary)),
+            Err(e) => note(&format!("{e}。答えを待つ印は今のまま")),
         }
     }
     if report && let Some(ctx) = panel::on_report(r, &id, &term, text, note) {
@@ -278,7 +274,7 @@ fn emit_prompt(out: &mut dyn Write, fmt: Format, ctx: &str) {
     }
 }
 
-/// ターンの終わり: pjp.asked が残っていれば、1 回目は文脈を返して続けさせ、2 回目は外して終える。
+/// ターンの終わり: panel の木の漏れ・欄の誤り・開いていない panel があれば、1 回目だけ文脈を返して続けさせる。panel の正本は毎回出し直す。
 fn stop(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnMut(&str)) {
     let fmt = detect_format(input);
     let allow = |out: &mut dyn Write| match fmt {
@@ -303,26 +299,17 @@ fn stop(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnMut
         allow(out);
         return;
     };
-    let asked = value_of(&term, LABEL_ASKED);
     // panel の正本を出し直すときの cc-pages の session id (Claude Code の会話だけ。cc-pages の会話のトップは Claude Code の session で決まる)
     let session = (fmt == Format::Claude)
         .then(|| input["session_id"].as_str())
         .flatten();
     if again {
-        // 続けさせた回: 答え待ちの控えを外して終える。panel の木の漏れも、もう続けさせない
-        if asked.is_some()
-            && let Err(e) = hc.label(&id, &[format!("{LABEL_ASKED}=")])
-        {
-            note(&format!("{e}。{LABEL_ASKED} は今のまま"));
-        }
+        // 続けさせた回: もう続けさせない
         crate::push::hook_hc(r, &id, &term, session, note);
         allow(out);
         return;
     }
     let mut parts = Vec::new();
-    if let Some(summary) = asked {
-        parts.push(stop_context(summary, r.extras()));
-    }
     if let Some(ctx) = panel::on_stop(r, &id, &term, note) {
         parts.push(ctx);
     }
@@ -362,35 +349,11 @@ fn stop(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnMut
     }
 }
 
-/// private な足し分 (Dev Tracker) があるときに添える、チケットの待ちの済ませ方 (頭の「。」は前の文との区切り)。
-const TICKET_WAIT: &str = "。チケットに 👤 回答 を出していれば pjp ticket wait TKT-n --done も";
-
-fn prompt_context(summary: &str, extras: bool) -> String {
-    let ticket = if extras { TICKET_WAIT } else { "" };
+/// 発言が届いたときに差し込む文。会話の終わりまで残り、答えのたびに届くので、することだけの 1 文にする (字数は試験が見る)。要旨は、まだ
+/// 待つ問いを同じ字で付け直すため。
+fn prompt_context(summary: &str) -> String {
     format!(
-        "pjp mark hook prompt: ユーザーの発言が届いたので、答え待ちの印 (❓。label {LABEL_ASKING}) を外し、問いの要旨を label \
-         {LABEL_ASKED} に移した。問い: {summary}。この問いが済んだら pjp mark answered を、まだ答えを待つ問い (答えていない問い・\
-         新しい問い) を出してターンを終えるなら pjp mark asking '<その要旨>' を打つ (どちらも {LABEL_ASKED} を外す{ticket})。\
-         どちらも打たずにターンを終えると、Stop の hook (pjp mark hook stop) が 1 回だけターンを続けさせて確かめさせる。"
-    )
-}
-
-fn stop_context(summary: &str, extras: bool) -> String {
-    let ticket = if extras {
-        TICKET_WAIT.trim_start_matches('。')
-    } else {
-        ""
-    };
-    let ticket = if ticket.is_empty() {
-        String::new()
-    } else {
-        format!(" ({ticket})")
-    };
-    format!(
-        "pjp mark hook stop: ユーザーの発言が届いたときに答え待ちの印 (❓) を外し、問いの要旨を label {LABEL_ASKED} に残して\
-         いる。問い: {summary}。ターンを終える前に、問いが済んだなら pjp mark answered を、まだ答えを待つ問い (答えていない問い・\
-         新しい問い) があるなら pjp mark asking '<その要旨>' を打つ{ticket}。どちらも打たずに終えれば、この hook は \
-         {LABEL_ASKED} を外し、もう続けさせない。"
+        "pjp mark hook prompt: 答えを待つ印 (❓) を外した (問い: {summary})。まだ待つ問いがあれば pjp mark asking '<要旨>' を打つ。"
     )
 }
 

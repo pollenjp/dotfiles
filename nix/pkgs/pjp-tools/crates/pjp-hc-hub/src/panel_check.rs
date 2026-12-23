@@ -45,7 +45,7 @@ pub fn report(problems: &[Problem], out: &mut dyn Write) -> u8 {
     } else {
         writeln!(
             out,
-            "誤り {errors} 件・警告 {warnings} 件 (欄の意味は mod の main.js の頭のコメント。直したら打ち直す)"
+            "誤り {errors} 件・警告 {warnings} 件 (欄は pjp-hc-hub の references/panel.md の「欄」。直したら打ち直す)"
         )
     };
     if errors > 0 { exit::FAILURE } else { exit::OK }
@@ -86,7 +86,7 @@ mod tests {
             out.starts_with("警告 sections[memo].items[m1].text: 知らない欄 (メモの項目の欄は "),
             "{out}"
         );
-        assert!(out.ends_with("誤り 0 件・警告 1 件 (欄の意味は mod の main.js の頭のコメント。直したら打ち直す)\n"), "{out}");
+        assert!(out.ends_with("誤り 0 件・警告 1 件 (欄は pjp-hc-hub の references/panel.md の「欄」。直したら打ち直す)\n"), "{out}");
     }
 
     #[test]
