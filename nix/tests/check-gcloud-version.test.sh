@@ -52,8 +52,10 @@ EOF
   if [[ $3 != - ]]; then
     printf '%s\n' "$3" >"${d}/skipped-versions.txt"
   fi
-  cat >"${d}/bin/curl" <<'EOF'
-#!/usr/bin/env bash
+  # 偽の curl の shebang は $BASH から作る (Nix サンドボックスに /usr/bin/env が無い)
+  {
+    printf '#!%s\n' "${BASH}"
+    cat <<'EOF'
 printf '%s\n' "$*" >>"${FAKE_DIR}/calls"
 if [[ -f ${FAKE_DIR}/curl.rc ]]; then
   cat "${FAKE_DIR}/curl.err" >&2 2>/dev/null || true
@@ -66,6 +68,7 @@ else
   cat "${FAKE_DIR}/page1.json"
 fi
 EOF
+  } >"${d}/bin/curl"
   chmod +x "${d}/bin/curl"
   echo "${d}"
 }
@@ -74,7 +77,7 @@ run_script() {
   local d=$1 rc=0
   shift
   FAKE_DIR="${d}" CHECK_GCLOUD_NOW="${NOW}" PATH="${d}/bin:${PATH}" \
-    bash "${script}" "$@" >"${d}/out" 2>"${d}/err" || rc=$?
+    "${BASH}" "${script}" "$@" >"${d}/out" 2>"${d}/err" || rc=$?
   echo "${rc}" >"${d}/rc"
 }
 
