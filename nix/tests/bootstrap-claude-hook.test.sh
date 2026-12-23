@@ -17,6 +17,7 @@
 #   - 他の道具の hook (matcher Skill のもの・Stop のものも) と settings.json の他のキーを残す
 #   - 前の版が Bash に 1 本ずつ登録した hook は、23 件のどの途中の形からでも外れ、登録は新しい HOME と同じ 12 件になる。同じ組に
 #     手で足した hook と、手で if や別の matcher を付けて足した同じ script の登録は残す
+#   - 入口が今の形でない (timeout が違う・if が付いた・別の matcher にある・2 件ある) なら、今の形の 1 件に置き直す。同じ組のほかの hook は残す
 #   - hook が配置されていない (前の世代で入口 bash-hooks.sh だけが無いときも)・settings.json が壊れているときは止まり、ファイルを変えない
 #   - op-reason の SSH の理由の hook: ~/.local/state/dotfiles/op-reason.json の hook.enable が true なら、PreToolUse の matcher Bash に
 #     exec form の {type: command, command: <hook.command>, args: [--hook, claude], timeout: 10} を 1 件足す (2 回目は無変更)。
@@ -191,6 +192,24 @@ if [[ $(cat "${h}/rc") == 0 && $(entries "${h}") == "$(sort <<<"${want}"$'\n'"${
   ok "手で足した hook (同じ組・if や別の matcher・別の場所) は残す"
 else
   ng "手で足した hook (同じ組・if や別の matcher・別の場所) は残す" "$(diff <(sort <<<"${want}"$'\n'"${mine}") <(entries "${h}"))"
+fi
+
+# 4c. 入口が今の形でない (timeout が違う・if が付いた 2 件目・別の matcher) → 今の形の 1 件に置き直し、同じ組のほかの hook は残す
+h=$(new_home t4c '' yes)
+jq -n --arg c "${h}/.claude/hooks/bash-hooks.sh" '
+  def e($ev; $t): {type: "command", command: $c, args: [$ev], timeout: $t};
+  {hooks: {
+    PreToolUse: [{matcher: "Bash", hooks: [e("PreToolUse"; 60), {type: "command", command: "mine.sh"}]}, {matcher: "Bash", hooks: [e("PreToolUse"; 600) + {"if": "Bash(git *)"}]}],
+    PostToolUse: [{matcher: "*", hooks: [e("PostToolUse"; 600)]}],
+    PostToolUseFailure: [{matcher: "Bash", hooks: [e("PostToolUseFailure"; 600)]}]}}
+' >"${h}/.claude/settings.json"
+run "${h}"
+mine='PreToolUse | Bash | - | mine.sh | - | -'
+if [[ $(cat "${h}/rc") == 0 && $(entries "${h}") == "$(sort <<<"${want}"$'\n'"${mine}")" ]] \
+  && grep -qF '登録済みです: PostToolUseFailure Bash' "${h}/out"; then
+  ok "入口が今の形でなければ 1 件に置き直し、同じ組のほかの hook は残す"
+else
+  ng "入口が今の形でなければ 1 件に置き直し、同じ組のほかの hook は残す" "$(diff <(sort <<<"${want}"$'\n'"${mine}") <(entries "${h}")) $(cat "${h}/out")"
 fi
 
 # 5. hook が配置されていない → 止まり、settings.json を変えない

@@ -1451,7 +1451,8 @@ dotfiles apply                                                                  
   PreToolUse なら 8 回でなく 1 回で、検査は thread で並べて流し、答えを 1 つに合わせる (`runner/src/hooks/entry.rs`。Linux の入口 `bash-hooks.sh` と
   同じ決まり。dotfiles-private の ADR 174)。検査ごとに panic と時間切れ (540 秒。登録の `timeout` の 600 秒より短い) を受けるので、1 つが落ちても・
   遅くても、ほかの検査の「止める」は返る。前の版の exe は名前を 1 つしか受けないので、`hooks\dotfiles-claude.exe` が runner と違う間は 1 本ずつ
-  登録して知らせる (`claude-files` が写した後の `dotfiles apply` でまとまる)
+  登録して知らせる (`claude-files` が写した後に手順が流れ直し、同じ `dotfiles apply` の中でまとまる。`--steps claude-hook` だけなら 1 本ずつのまま。
+  `dotfiles check` は、まとめた形との差を出す)
 
 Windows に入れる hook と status line (Linux の `nix/files/claude/hooks/` の hook と `statusline-command.sh`、repo の ref-review の skill の PR の
 関門 `pr_gate.py`)。Windows の Git Bash には jq が無く

@@ -161,12 +161,13 @@ impl Step for ClaudeHook {
                 want: ask_cmd.as_deref(),
             },
         };
-        // 口の exe が前の版のままなら 1 本ずつ (この file の頭)
+        // 口の exe が前の版のままなら 1 本ずつ (この file の頭)。書かない check と dry-run は、同じ apply の中で claude-files が写した後に落ち着く、
+        // まとめた形と比べる
         let current = exe_is_current(ctx, &exe);
         let after = match with_entries(
             &before,
             &exe.to_string_lossy(),
-            &wanted(current),
+            &wanted(current || !mode.writes()),
             op_cmd.as_deref(),
             ask_hooks,
         ) {
@@ -194,8 +195,13 @@ impl Step for ClaudeHook {
                 exe.display()
             ));
         } else if !current {
+            let how = if mode.writes() {
+                "hook を 1 本ずつ登録した。claude-files の手順が写した後に流れ直して、1 件にまとめる"
+            } else {
+                "claude-files の手順が写した後に、hook を 1 件にまとめて登録する"
+            };
             o = o.note(format!(
-                "hook の口 {} がこの runner と違うので、hook を 1 本ずつ登録した。claude-files の手順が写した後の dotfiles apply で 1 件にまとめる",
+                "hook の口 {} がこの runner と違う。{how}",
                 exe.display()
             ));
         }
@@ -588,7 +594,7 @@ mod tests {
     //! - 無ければ登録する組 (`REGISTRATIONS`) を exec form (command・args) で足し、2 回目は登録済み。ほかの hook・キーの順は残す
     //! - 同じ event・matcher・if の hook は 1 件にまとめる (どの hook も落ちず、二重にもならない。timeout は検査 1 つの時間切れより長い)。
     //!   1 本ずつの前の登録からも、まとめた登録に置き換わる
-    //! - 口の exe がこの runner と違う・無いときは 1 本ずつ登録して知らせ、同じになればまとめる
+    //! - 口の exe がこの runner と違う・無いときは 1 本ずつ登録して知らせ、同じになればまとめる。check と dry-run は、まとめた形との差を出す
     //! - 前の版の口の登録 (今は入れない hook・別の場所の exe) は外し、外して空になった組・event は消す (もとから空のものは残す)
     //! - hooks が object でない・event が配列でない settings.json は failed (書かない)
     //! - 登録する組 (event・matcher・if) は Linux の bootstrap-claude-hook.sh の同じ hook の行と同じ (matcher の Bash|PowerShell は Bash と読み、
@@ -883,6 +889,12 @@ mod tests {
             let v: serde_json::Value = serde_json::from_str(&text).unwrap();
             let count = v["hooks"]["PreToolUse"].as_array().unwrap().len();
             assert_eq!(count, if grouped { 3 } else { 10 }, "{text}");
+            // 書かないときは、claude-files が写した後に変わることを出す (「登録した」とは言わない)
+            for mode in [Mode::Check, Mode::DryRun { force: false }] {
+                let o = ClaudeHook.run(&mut ctx, mode).remove(0);
+                assert_eq!(o.kind == Kind::Ok, grouped, "{o:?}");
+                assert!(!o.notes.iter().any(|n| n.contains("登録した")), "{o:?}");
+            }
         }
     }
 
@@ -960,8 +972,9 @@ mod tests {
             .run(&mut ctx, Mode::Apply { force: false })
             .remove(0);
         assert_eq!(o.kind, Kind::Ok, "{o:?}");
+        // 口が無い間は 1 本ずつなので、まとまるまで check は差を出す
         let o = ClaudeHook.run(&mut ctx, Mode::Check).remove(0);
-        assert_eq!(o.kind, Kind::Ok, "{o:?}");
+        assert_eq!(o.kind, Kind::Fix, "{o:?}");
         // 中継を使わないホストには op-reason の hook を置かない
         let text = std::fs::read_to_string(t.path().join("home/.claude/settings.json")).unwrap();
         assert!(!text.contains("op-reason"), "{text}");
@@ -971,7 +984,9 @@ mod tests {
     #[test]
     fn step_places_op_reason_hook_on_relay_hosts() {
         let t = TempDir::new("claude-hook-op");
-        let sys = FakeSys::new(|_| unreachable!());
+        // 口の exe は写してある
+        let sys = FakeSys::new(|_| unreachable!()).with_exe(&t.write("runner.exe", "x"));
+        t.write("home/.claude/hooks/dotfiles-claude.exe", "x");
         let mut out = Vec::new();
         let host = crate::host::parse(
             "[tools]\nonePassword = true\nopReasonSshRelay = true\npjpPrivateRepos = true\nwindowsGh = true\n",
@@ -1354,8 +1369,11 @@ mod tests {
         let read = || -> serde_json::Value {
             serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap()
         };
-        let never = FakeSys::new(|_| unreachable!());
-        let answers = FakeSys::new(ask_reason_hook::test_support::answer);
+        // 口の exe は写してある
+        let runner = t.write("runner.exe", "x");
+        t.write("home/.claude/hooks/dotfiles-claude.exe", "x");
+        let never = FakeSys::new(|_| unreachable!()).with_exe(&runner);
+        let answers = FakeSys::new(ask_reason_hook::test_support::answer).with_exe(&runner);
         let run = |sys: &FakeSys, mode: Mode| {
             let mut out = Vec::new();
             let mut ctx = Ctx {

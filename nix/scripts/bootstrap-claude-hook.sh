@@ -140,20 +140,30 @@ register() {
   changed=1
 }
 
-# register_entry <event>: 入口を matcher Bash に exec form (shell を挟まない) で 1 件だけ置く
+# register_entry <event>: 入口を matcher Bash に exec form (shell を挟まない) で 1 件だけ置く。前に置いた入口 (同じ command と args) が今の形で
+# なければ (timeout が違う・if が付いた・別の matcher にある・2 件ある)、1 回の書き換えで置き直す (間に守りの無い settings.json を作らない)
 register_entry() {
   local event=$1 tmp
-  if jq -e --arg ev "${event}" --arg c "${bash_hooks}" '
-      any(.hooks[$ev] // [] | .[] | select(.matcher == "Bash") | .hooks // [] | .[]; .command == $c and .args == [$ev])
+  # shellcheck disable=SC2016 # jq の式の $ は jq の変数
+  local filter='
+    def entry: {type: "command", command: $c, args: [$ev], timeout: $timeout};
+    def is_entry: .command == $c and .args == [$ev];'
+  local -a args=(--arg ev "${event}" --arg c "${bash_hooks}" --argjson timeout "${entry_timeout}")
+  if jq -e "${args[@]}" "${filter}"'
+      [.hooks[$ev] // [] | .[] | .matcher as $m | .hooks // [] | .[] | select(is_entry) | [$m, .]] == [["Bash", entry]]
     ' "${settings}" >/dev/null; then
     echo "登録済みです: ${event} Bash -> ${bash_hooks} ${event}"
     return 0
   fi
   tmp=$(mktemp "${settings}.XXXXXX")
-  jq --arg ev "${event}" --arg c "${bash_hooks}" --argjson timeout "${entry_timeout}" '
+  jq "${args[@]}" "${filter}"'
     .hooks //= {}
-    | .hooks[$ev] //= []
-    | .hooks[$ev] += [{matcher: "Bash", hooks: [{type: "command", command: $c, args: [$ev], timeout: $timeout}]}]
+    | .hooks[$ev] = [
+        .hooks[$ev] // [] | .[]
+        | if (.hooks | type) == "array" and any(.hooks[]; is_entry) then
+            .hooks |= map(select(is_entry | not)) | select((.hooks | length) > 0)
+          else . end
+      ] + [{matcher: "Bash", hooks: [entry]}]
   ' "${settings}" >"${tmp}"
   mv "${tmp}" "${settings}"
   echo "登録しました: ${event} Bash -> ${bash_hooks} ${event} (exec form・timeout ${entry_timeout})"
