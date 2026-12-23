@@ -42,8 +42,6 @@ pjp hub panel open --scratchpad '<この会話の scratchpad の絶対パス>'
 
 - 出た「返答の 1 行目に書く: panel: <URL>」のとおり、返答の 1 行目に「panel: <URL>」と書く (ユーザーがタブを閉じても開き直せる)
 - `!!  タブを開けない (…)` (Orca が古い・タブを開けない) なら、返答に URL を書いてユーザーに開いてもらう
-- 道具が `知らない panel の command` と出したら (pjp-tools が古い)、前の手: 正本を Write で書き、`pjp mark panel '<正本の絶対パス>'` で出し、
-  出た URL を `orca tab create --url '<URL>' --split right --json` で開く
 
 `/clear` などで session id が替わったら、会話のトップも替わる。新しい session で 1. から開き直す (前のタブは前の会話のまま残る)。
 
@@ -66,12 +64,10 @@ pjp-hc-hub の `references/panel.md` の次の節を、そのまま使う (欄�
 
 | 節 | Orca での違い |
 | --- | --- |
-| 「書き方」 | 問い (questions) は描くだけで、選んで送る仕組みは無い。問いは返答の文で聞き、答えは端末で受ける。`herdr-app status` は見ない |
-| 「済んだものを残す (小さく畳む)」 | そのまま (済んだ節は `done` と `collapsed` を付けて下へ移し、消さない) |
-| 「Q&A (ユーザーの問いへの答え)」 | 項目の書き方はそのまま。PowerShell の雛形の消す印の処理は飛ばす |
-| 「メモ (会話中のふとした情報)」 | そのまま |
-| 「図」・「ミニ絵 (箇条書きの項目の下の小さな図)」 | そのまま (図は `<scratchpad>\hub-panel\fig\` に置き、src は `fig/<名前>.svg`。push が cc-pages に正本のフォルダを図の基準として渡す) |
+| 「書き方」と「panel.json を壊さない (書き換えるたびに読む)」 | 問い (questions) は描くだけで、選んで送る仕組みは無い。問いは返答の文で聞き、答えは端末で受ける。`herdr-app status` は見ない |
+| 「Q&A (ユーザーの問いへの答え)」・「メモ (会話中のふとした情報)」 | 項目の書き方と `panel-scripts.md` の手はそのまま (× の印は無いので、消す印は何も出ない) |
 | 「チケット・進み具合・PR」 | 下の「進み具合の木 (type `work`)」 |
+| 図とミニ絵 (`panel-figures.md`) | そのまま (push が cc-pages に正本のフォルダを図の基準として渡す)。shot は使わず、見た目はタブを見る |
 
 ### 進み具合の木 (type `work`)
 
@@ -93,7 +89,7 @@ pjp-hc-hub の panel の手のうち、次は herdr-app のペインと mod の�
 
 - ペインを開く・閉じる・入れ替える (`pjp hub panel questions`・`pjp hub panel refocus`・`herdr-app do`)。`pjp hub panel open` は Orca では
   タブを開く (上の「開く」)
-- 押した印と消す印 (`panel.steps.json`・`panel.dismiss.json`。`pjp hub panel marks`)・開け閉めの覚え (`panel.view.json`)・段の answer と choices を
+- 押した印と消す印 (`panel.steps.json`・`panel.dismiss.json`。雛形が打つ `pjp hub panel marks` は空を返す)・開け閉めの覚え (`panel.view.json`)・段の answer と choices を
   押して送る手。cc-pages は描くだけで、押しても会話へは返らない (段の answer・× の印は描かれても届かない)
 - 木の漏れの hook と、開いていない会話の hook (Orca の Stop の hook は正本を出し直すだけで、ターンを続けさせない)
 - `pjp hub bake`・`herdr-app shot` での見た目の確かめ (見た目はタブを見る)

@@ -1990,7 +1990,7 @@ cc-pages の会話のトップに出す (出し忘れはターンの終わりの
 # 会話の scratchpad に panel.json を書き、まとめのペインを開く。split は right と down だけなので、ハブの端末を right に split してまとめの
 # ペインを開き、pane.swap でハブの端末の左へ移す ([まとめ 1/2 | ハブの端末 1/2])。出力の pane (まとめのペインの ID) を控える
 # (PowerShell 7.3 以降。Windows PowerShell 5.1 は外のコマンドに渡す引数の中の " を落とす)。ユーザーが見ている tab では split がキーボードを
-# 新しいペインへ移すので、split のたびに pane.focus で前のペインへ戻す (戻し方は references/panel.md。下の箇条)
+# 新しいペインへ移すので、split のたびに pane.focus で前のペインへ戻す (下の箇条)
 herdr-app do pane.split '{"direction":"right","pane":"<ハブの端末のペイン>","mod":"pjp-hub-panel","props":{"file":"<panel.json の絶対パス>","terminal":"<答えを送る端末>","role":"summary"}}' | Out-String
 herdr-app do pane.swap '{"pane":"<まとめのペイン>","target":"<ハブの端末のペイン>"}' | Out-String
 # 問いを出すとき: panel.json に questions を書き、ハブの端末を right に split して問いのペインを開く ([まとめ 1/2 | ハブの端末 1/4 | 問い 1/4])。
@@ -2004,7 +2004,7 @@ herdr-app do pane.close --pane '<問いのペイン>' | Out-String
   閉じると、その幅は左隣のハブの端末へ戻って 1:1 に戻る。herdr-app (0.1.15) は閉じたペインの幅を左隣のペインへ渡すので、問いのペインを
   端末の左に置くと (split してから swap)、閉じた幅がまとめへ行き [まとめ 3/4 | ハブの端末 1/4] になる (2026-11-18 にハブの tab で試した)
 - `pane.swap` は 2 つのペインの場所だけを替え、キーボードは動かさない (mod のペインでも `{ "ok": true }` で返る)。`pane.split` は、ユーザーが
-  見ている tab ではキーボードを新しいペインへ移すので、ハブは split の後に `pane.focus` でハブの端末へ戻す (手順は `references/panel.md`)
+  見ている tab ではキーボードを新しいペインへ移すので、道具は split の後に `pane.focus` でハブの端末へ戻す
 - `role` は `summary` (まとめ: title・updated・sections だけ)・`questions` (問い: questions だけ。空なら「問いはありません」) のどちらか。省くと
   role を足す前と同じく、問いと状況を 1 つのペインに出す。どの role のペインも、開いたときに自分からはキーボードを取らない
 - 問いがあるときの答えの欄は、上の行 (題・更新の時刻 | 文字の大きさの組) のすぐ下に出す。欄の 1 行目がわけの字と、右寄せの「全部推奨」「入力欄に入れる」
@@ -2214,7 +2214,7 @@ foreach ($s in $panel.sections) {
   送った (<answer>)」と出す。`choices` のある段は `answer` を見ない (merge の段の `answer` も作らない)。押した印には `choices` (選択肢の `answer` の
   並び) を足し、`answer` は送れたときだけ選んだもの (ほかは空の字。ハブは選ばずに離れた印を拾わない)。ハブは dotfiles を当てる段に
   `apply-all`・`apply-single`・`apply済み` を書く。`/` で始まる `answer` (`/pjp-dotfiles-apply-all`) は札の無い発言として届き、slash command として流れる。
-  欄の意味の正本は `main.js` の頭のコメントの「段の選択肢」、ハブの決まりは pjp-hc-hub の `references/panel.md` の「段の選択肢 (選んで送る)」
+  欄の意味の正本は `main.js` の頭のコメントの「段の選択肢」、ハブの決まりは pjp-hc-hub の `references/panel-steps.md` の「段の選択肢 (選んで送る)」
 - 段を押すと、panel は props の file (写し) の隣の `<名前>.steps.json` (名前の `.json` を `.steps.json` に替えたもの。`panel.json` なら
   `panel.steps.json`) に押した印を書く (ハブは `pjp hub panel marks` の `pressed` で読む)。`送る` を押さずに置いた印もハブが拾えるように、押した時に書く:
   `{ "file": "panel.json", "pressed": [{ "section": "<work の節の id>", "row": "<行の id。id の無い行は @ と木の中の位置 (例 @0.2)>", "label": "<段の label>", "answer": "<押したときの answer>", "at": "<時刻 (UTC)>", "sent": false }] }`。
@@ -2223,8 +2223,8 @@ foreach ($s in $panel.sections) {
 - ハブは panel.json を書く前に (消す印を読むのと同じ時に) 押した印のファイルを読み、`sent` が false の印を「ユーザーがその `answer` を送った」とみなして、
   端末で `answer` が届いたときと同じに扱う (`sent` が true の印は端末に届いているので数えない)。数えるのは、今の panel.json の、印の `section` と同じ id の
   work の節の木 (深さを問わず) に、`label` と `answer` の同じ段がある印だけ (無い印は、もう扱って `answer` を外した段のもの。まとめのペインが閉じている
-  間は、panel が印を外せずに残る)。扱ったら、その段の `answer` を外し、`state` を `done` にして書く (panel が印を外す)。手順の正本は claude-skills の
-  pjp-hc-hub の `references/panel.md`:
+  間は、panel が印を外せずに残る)。扱ったら、その段の `answer` を外し、`state` を `done` にして書く (panel が印を外す)。手順の正本は skill
+  pjp-hc-hub の `references/panel-steps.md`・`panel-scripts.md`:
 
 <!-- dotfiles-ref.LINT.IfChange(merge-answer) -->
 ```powershell

@@ -323,7 +323,7 @@
 //   数える PR が 1 本も無ければ answer を作らず、段は押せないまま。ハブが押せる answer を書いた段は、書いた answer をそのまま使う。計算は隣の
 //   merge-step.js。作った answer は panel.json に無いだけで、上の「段の answer」の段と同じに扱う (札・確かめ・送り方・押した印の answer に
 //   作った字を書く・印を外すときも作った字で比べる)。PR が増えた・merge した・draft に戻したなどで作る字が替わると、押した印は外れる。
-//   ハブが押した印を拾うときは、answer の無い merge の段にも同じ決まりで answer を作って比べる (pjp-hc-hub の references/panel.md の
+//   ハブが押した印を拾うときは、answer の無い merge の段にも同じ決まりで answer を作って比べる (pjp-hc-hub の references/panel-steps.md の
 //   「段を押した印 (panel.steps.json)」)。選択肢 (下の「段の選択肢」) のある merge の段には作らない。
 // 段の選択肢: 木の行の段に choices ([{ label, answer }]) があれば、その段を押せる札にし、押すと選択肢のボタンが並び、選んだものの answer を
 //   ハブの端末へ送れる (ユーザーの番の段で、ユーザーが選ぶもののある段。例: dotfiles を当てる段の「apply-all」「apply-single」「apply済み」。
