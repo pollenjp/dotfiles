@@ -982,10 +982,24 @@ def _hook_main(args: list[str]) -> int:
 PYTHON_PROBE = "python3 -c '' </dev/null >/dev/null 2>&1"
 
 
+def _early_exit(passes: str) -> str:
+    """登録の command の頭。hook の入力を i に読み、字だけで gh pr create・new・ready でありえないコマンドは、python3 を起こさずに
+    passes で通す。hook はコマンドを流すたびに起きるので、ふつうのコマンドに python3 の起動 2 回 (約 150 ms) を払わせない。
+
+    止めるかは decide が決めるので、ここは広めに拾う (gh の後ろが英数字でない所と、サブコマンドの字があれば渡す)。入力の cwd に入る
+    ghq・github は、gh の後ろが英数字なので当たらない。字だけを見るので、g"h" pr create のように引用符で割った綴りは通る。* を 3 つ以上
+    書いた型は長い入力で遅くなるので、1 つずつ見る"""
+    words = "|".join(f"*{sub}*" for sub in GATED)
+    return (
+        f"i=$(cat 2>/dev/null); case $i in *gh[!a-zA-Z0-9_]*) ;; *) {passes} ;; esac;"
+        f" case $i in {words}) ;; *) {passes} ;; esac; "
+    )
+
+
 def hook_config(agent: str, settings: Path | None = None) -> dict:
     """agent の設定のファイルに足す hook の JSON。script が無い (古い commit に戻った)・python3 が動かない・python が落ちたときも
     止めない形にする。python3 が動かないときは何も出さない (agy は allow だけ)。python が落ちたときは、Claude Code には 1
-    (止めない失敗。画面に注意が出る)、Codex には 0、agy には allow を返す。
+    (止めない失敗。画面に注意が出る)、Codex には 0、agy には allow を返す。頭で字だけを見て、ふつうのコマンドを先に通す (_early_exit)。
 
     パスは、Claude Code は project の root (.claude/settings.json の 2 つ上。settings が無ければ git の root)、agy は hook を
     流すディレクトリ (.agents/hooks.json の 1 つ上。settings が無ければ git の root の .agents)、Codex は git の root から数える
@@ -993,23 +1007,24 @@ def hook_config(agent: str, settings: Path | None = None) -> dict:
     skill = _skill_name()
     script = Path(__file__).resolve()
     allow = shlex.quote('{"decision":"allow"}')
+    head = _early_exit(f"echo {allow}; exit 0" if agent == "agy" else "exit 0")
     if agent == "claude":
         base = settings.resolve().parent.parent if settings else _toplevel()
         command = (
-            f'f="$CLAUDE_PROJECT_DIR"/{shlex.quote(_relative(script, base))}; [ -f "$f" ] || exit 0;'
-            f' {PYTHON_PROBE} || exit 0; python3 "$f" hook --agent claude || exit 1'
+            f'{head}f="$CLAUDE_PROJECT_DIR"/{shlex.quote(_relative(script, base))}; [ -f "$f" ] || exit 0;'
+            f""" {PYTHON_PROBE} || exit 0; printf '%s' "$i" | python3 "$f" hook --agent claude || exit 1"""
         )
     elif agent == "codex":
         command = (
-            f'f="$(git rev-parse --show-toplevel 2>/dev/null)"/{shlex.quote(_relative(script, _toplevel()))};'
-            f' [ -f "$f" ] || exit 0; {PYTHON_PROBE} || exit 0; python3 "$f" hook --agent codex || exit 0'
+            f'{head}f="$(git rev-parse --show-toplevel 2>/dev/null)"/{shlex.quote(_relative(script, _toplevel()))};'
+            f""" [ -f "$f" ] || exit 0; {PYTHON_PROBE} || exit 0; printf '%s' "$i" | python3 "$f" hook --agent codex || exit 0"""
         )
     else:
         base = settings.resolve().parent if settings else _toplevel() / ".agents"
         command = (
-            f"f={shlex.quote(_relative(script, base))}; [ -f \"$f\" ] || {{ echo {allow}; exit 0; }};"
+            f"{head}f={shlex.quote(_relative(script, base))}; [ -f \"$f\" ] || {{ echo {allow}; exit 0; }};"
             f" {PYTHON_PROBE} || {{ echo {allow}; exit 0; }};"
-            f' python3 "$f" hook --agent agy || echo {allow}'
+            f""" printf '%s' "$i" | python3 "$f" hook --agent agy || echo {allow}"""
         )
     entry = {"matcher": "|".join(SHELL_TOOLS[agent]), "hooks": [{"type": "command", "command": command, "timeout": 30}]}
     if agent == "agy":
@@ -1145,9 +1160,29 @@ def _check_without_python(agent: str, command: str, project: Path, env: dict, pa
     return ok
 
 
+def _check_light(agent: str, command: str, project: Path, env: dict) -> bool:
+    """ふつうのコマンドで python3 を起こさず、PR を出すコマンドでは起こすか (登録の頭の _early_exit)。PATH の頭に、呼ばれたら印の
+    ファイルを作る python3 を置いて流す。入力の cwd には、gh で始まる字 (ghq・github) が入る"""
+    with tempfile.TemporaryDirectory() as tmp:
+        called = Path(tmp) / "called"
+        stub = Path(tmp) / "python3"
+        stub.write_text(f"#!/bin/sh\n: >{shlex.quote(str(called))}\nexit 49\n", encoding="utf-8")
+        stub.chmod(0o755)
+        env = dict(env, PATH=tmp + os.pathsep + env.get("PATH", os.defpath))
+        started = {}
+        for line in ("ls", "cat ~/ghq/github.com/o/new.md", "gh pr view 1", "gh pr create"):
+            payload = dict(_payload(agent, line, project), cwd="/home/u/ghq/github.com/o/r")
+            _run_registered(command, project, env, payload)
+            started[line] = called.exists()
+            called.unlink(missing_ok=True)
+    ok = started == {line: line == "gh pr create" for line in started}
+    print(f"{'ok' if ok else 'NG'}  ls などでは python3 を起こさない" + ("" if ok else f" (起こしたか: {started})"))
+    return ok
+
+
 def check_hook(agent: str, settings: Path) -> int:
     """登録の matcher がコマンドを流すツールに当たるかを見て、登録した command を流し、止めるべきものを止め、通すべき
-    ものを通すかを確かめる。python3 が動かないホストで黙って通すかも確かめる"""
+    ものを通すかを確かめる。python3 が動かないホストで黙って通すか・ふつうのコマンドで python3 を起こさないかも確かめる"""
     skill = _skill_name()
     commands = _registered(_load_settings(settings), skill, agent)
     if not commands:
@@ -1155,7 +1190,22 @@ def check_hook(agent: str, settings: Path) -> int:
         return 1
     project = settings.resolve().parent if agent == "agy" else settings.resolve().parent.parent
     env = dict(os.environ, CLAUDE_PROJECT_DIR=str(project), **{IGNORE_MARKS_VAR: "1"})
-    cases = (("gh pr create", "deny"), (f"{SKIP_VAR}='確かめ' gh pr create", "allow"), ("ls", "allow"))
+    # 止める側は、登録の頭の字だけの確かめ (_early_exit) が見落とさないように、打ち方を変えて並べる
+    cases = (
+        ("gh pr create", "deny"),
+        ("gh pr new --title x", "deny"),
+        ("gh pr ready", "deny"),
+        ("GH_DEBUG=1 gh  -R o/r  pr  create", "deny"),
+        ("git status && gh pr create", "deny"),
+        ("git status; '/usr/bin/gh' pr ready", "deny"),
+        ("gh \\\n  pr create", "deny"),
+        ("echo x\n\tgh\tpr\tcreate", "deny"),
+        ("bash -c 'gh pr create'", "deny"),
+        ("$env:GH_DEBUG='1'; gh.exe pr create", "deny"),
+        (f"{SKIP_VAR}='確かめ' gh pr create", "allow"),
+        ("gh pr view 1", "allow"),
+        ("ls", "allow"),
+    )
     failed = 0
     for matcher, command in commands:
         missed = [tool for tool in MATCHED_TOOLS[agent] if not _matches(matcher, tool)]
@@ -1178,8 +1228,9 @@ def check_hook(agent: str, settings: Path) -> int:
                 got = f"落ちた (終了コード {proc.returncode}: {proc.stderr.decode('utf-8', 'replace').strip()})"
             ok = got == want
             failed += not ok
-            print(f"{'ok' if ok else 'NG'}  {line} -> {got}" + ("" if ok else f" (ほしいのは {want})"))
+            print(f"{'ok' if ok else 'NG'}  {line!r} -> {got}" + ("" if ok else f" (ほしいのは {want})"))
         failed += not _check_without_python(agent, command, project, env, _payload(agent, "gh pr create", project))
+        failed += not _check_light(agent, command, project, env)
     if failed:
         print(f"{skill}: hook が狙いどおりに動きません。登録のパス・python3 を確かめ、hook-config --write で書き直す")
         return 1
