@@ -9,14 +9,12 @@ description: >-
 
 # pjp-dotfiles-ref-review
 
-PR の diff が、参照元 (呼ぶ側) と文字で結ばれた所を置き去りにしていないかを確かめる。参照元はコメントの一覧に頼らず
-(この repo は一覧を書かない)、その都度 rg と LSP で引く。決まりの正本は AGENTS.md の「変える前に参照元を洗う」「コメント」
-「review」の段で、この skill は review のときの手順を持つ。
+PR の diff が、参照元 (呼ぶ側) と文字で結ばれた所を置き去りにしていないかを確かめる。参照元はコメントの一覧に頼らず、その都度 rg と
+LSP で引く。決まりの正本は AGENTS.md の「変える前に参照元を洗う」「コメント」「review」の段で、この skill は review のときの手順を持つ。
 
 ## どこを探すか
 
-この repo の、文字で結ばれた所と探し方の表は、AGENTS.md の「変える前に参照元を洗う」の段にある (ここには写さない)。3. と 6. で
-その表を開いて引く。
+文字で結ばれた所と探し方の表は、AGENTS.md の「変える前に参照元を洗う」の段にある。3. と 6. でその表を開いて引く。
 
 ## 手順
 
@@ -37,8 +35,7 @@ repo の root で流す。比べる起点は、毎回 `origin/main` と書く (s
    - 消したものと、同じ名前のまま意味 (単位・既定値・順序・空の扱い) を変えたものも入れる
    - 足しただけのものは 3. と 4. を飛ばし、6. (新しい結合) だけを見る
 3. **参照元を洗う。** 名前ごとに、次の 3 つで引く (どれか 1 つで済ませない)
-   - rg: `rg -n --hidden -g '!.git' -F '<名前>' .` (語の一部に当たりすぎるなら `-w`)。末尾のパス `.` を省かない
-     (省くと、agent の shell では rg が標準入力を待って止まる)
+   - rg: `rg -n --hidden -g '!.git' -F '<名前>' .` (語の一部に当たりすぎるなら `-w`。末尾の `.` を省くと、標準入力を待って止まる)
    - LSP の参照 (find references・呼び出し階層): Rust の 4 つの workspace (`nix/pkgs/pjp-tools`・`win/runner`・
      `nix/pkgs/agent-selector`・`nix/pkgs/pjp-ghq-pull`) は、LSP の道具があれば rust-analyzer の参照で引く (Claude Code は
      code intelligence の plugin の findReferences・incomingCalls)。Nix・PowerShell・shell・JS・Python は、この repo に LSP の
@@ -111,16 +108,13 @@ repo の root で流す。比べる起点は、毎回 `origin/main` と書く (s
 - 印は `pr_gate.py mark` が、git の中 (`git rev-parse --git-common-dir` の下の `ref-review/pjp-dotfiles-ref-review/`) に HEAD の
   SHA ごとに書く。repo には入らない。今の HEAD に印があるかは `pr_gate.py status` で見る
 - 印の無い HEAD で `gh pr create`・`gh pr new`・`gh pr ready` を打つと、hook が止める (`--head <branch>`・`gh pr ready <branch>`
-  は、その branch の commit の印を見る)。hook は Claude Code (`.claude/settings.json`)・Antigravity (`.agents/hooks.json`)・
-  Codex CLI (`.codex/hooks.json`) に登録してある (Claude Code の matcher は `Bash|PowerShell`)。登録の command は POSIX の shell で
-  python3 を起こすので、python3 の動かない Windows (WindowsApps の stub だけ) では効かない (`python3 -c ''` が 0 で終わらなければ、
-  `pr_gate.py` を起こさずに黙って通す)。Windows の Claude Code では、dotfiles の runner が配る hook の exe
-  (`dotfiles-claude.exe` の `ref-review-gate`。`~/.claude/settings.json` に登録) が、同じ見分けと同じ印で止める (Windows の agy・Codex も、
-  その写しの `dotfiles-agy.exe`・`dotfiles-codex.exe` の `ref-review-gate` が全体の hooks.json から止める)
+  は、その branch の commit の印を見る)。hook は Claude Code・Antigravity・Codex CLI に登録してあり (`.claude/settings.json`・
+  `.agents/hooks.json`・`.codex/hooks.json`)、python3 の動かない Windows では dotfiles の runner が配る hook の exe が同じ印で止める
 <!-- dotfiles-ref.LINT.IfChange(skip) -->
 - 確かめの要らない PR (名前も、印の塊の中も、ほかの program が読む文も変えないもの。誤字の直しだけなど) は、コマンドの頭に
   `REF_REVIEW_SKIP='<わけ>'` (PowerShell では `$env:REF_REVIEW_SKIP='<わけ>';`) を付けて打ち、わけを PR の本文にも書く。版を
   上げるだけの PR は、版を写した所 (README の表・workflow など) があるので流す
 <!-- dotfiles-ref.LINT.ThenChange(AGENTS.md:skip) -->
-- `scripts/pr_gate.py`・`scripts/check_ifchange.py` は、公開の skill 置き場 agent-skills の `pjp-ref-review-builder` の雛形の写し。
-  直すときは雛形を直して写し直す (ここだけ直すと、次に写すときに消える)
+- `scripts/pr_gate.py`・`scripts/check_ifchange.py` は、公開の skill 置き場 agent-skills の `pjp-ref-review-builder` の、前の Python 版の雛形の
+  写し。今の雛形は Go なので、雛形の直しは同じ働きをここへ手で写す。`pr_gate.py` を直したら、Windows の写し (`win/runner/src/hooks/ref_review/`) も
+  見て `PORTED_SHA256` を新しくする

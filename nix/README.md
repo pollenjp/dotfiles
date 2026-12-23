@@ -1719,12 +1719,10 @@ mkHome {
   username = "alice";
   system = "x86_64-linux";
   group = "minimum";
-  claude = {
-    enable = true;
-    privateSkills.enable = true;
-    devTracker.enable = true;
-    notion.profile = "work";
-  };
+  claude.enable = true;
+  privateSkills.enable = true;
+  devTracker.enable = true;
+  notion.profile = "work";
   modules = [
     {
       dotfiles.ccPages.enable = true;

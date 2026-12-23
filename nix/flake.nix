@@ -157,7 +157,7 @@
       #   inputs.dotfiles.url = "path:<本体>/nix";
       #   outputs = { dotfiles, ... }: {
       #     homeConfigurations = dotfiles.homeConfigurations // {
-      #       tmp = dotfiles.lib.mkHome { username = "…"; system = "x86_64-linux"; claude.devTracker.enable = true; };
+      #       tmp = dotfiles.lib.mkHome { username = "…"; system = "x86_64-linux"; devTracker.enable = true; };
       #     };
       #   };
       #
