@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """PR を出す前に、repo の review の skill が今の HEAD を確かめ終えたかを見る門。
 
+雛形 (agent-skills の pjp-ref-review-builder) は Go に替わり、この Python の版は dotfiles だけが持つ。雛形の直しは、写し直さずに、同じ働きを
+ここへ書く (win/runner/src/hooks/ref_review/ の写しも合わせる)。
+
 python3 (3.8 以降) の標準ライブラリだけで動く。repo の skill のディレクトリ (<skills>/<skill>/scripts/pr_gate.py) に置く。
 skill の名前は置き場所から決まる (この script の 2 つ上のディレクトリの名前。そこに SKILL.md が要る)。
 
@@ -784,7 +787,7 @@ def _scan_argv(argv: list[str], scan: Scan, depth: int, cwd: str | None) -> str 
         return None
     inner: list[str] | None = None
     script: str | None = None
-    if program == "gh":
+    if program.lower() == "gh":  # Windows は実行ファイルの名前の大文字と小文字を分けない (GH・Gh.exe)
         _scan_gh(args, scan, cwd)
     elif program in WRAPPER_OPTIONS:
         inner = _wrapped(program, args)
@@ -982,10 +985,24 @@ def _hook_main(args: list[str]) -> int:
 PYTHON_PROBE = "python3 -c '' </dev/null >/dev/null 2>&1"
 
 
+def _early_exit(passes: str) -> str:
+    """登録の command の頭。hook の入力を i に読み、字だけで gh pr create・new・ready でありえないコマンドは、python3 を起こさずに
+    passes で通す。hook はコマンドを流すたびに起きるので、ふつうのコマンドに python3 の起動 2 回 (約 150 ms) を払わせない。
+
+    止めるかは decide が決めるので、ここは広めに拾う (gh の後ろが英数字でない所と、サブコマンドの字があれば渡す)。入力の cwd に入る
+    ghq・github は、gh の後ろが英数字なので当たらない。字だけを見るので、g"h" pr create のように引用符で割った綴りは通る。* を 3 つ以上
+    書いた型は長い入力で遅くなるので、1 つずつ見る"""
+    words = "|".join(f"*{sub}*" for sub in GATED)
+    return (
+        f"i=$(cat 2>/dev/null); case $i in *[gG][hH][!a-zA-Z0-9_]*) ;; *) {passes} ;; esac;"
+        f" case $i in {words}) ;; *) {passes} ;; esac; "
+    )
+
+
 def hook_config(agent: str, settings: Path | None = None) -> dict:
     """agent の設定のファイルに足す hook の JSON。script が無い (古い commit に戻った)・python3 が動かない・python が落ちたときも
     止めない形にする。python3 が動かないときは何も出さない (agy は allow だけ)。python が落ちたときは、Claude Code には 1
-    (止めない失敗。画面に注意が出る)、Codex には 0、agy には allow を返す。
+    (止めない失敗。画面に注意が出る)、Codex には 0、agy には allow を返す。頭で字だけを見て、ふつうのコマンドを先に通す (_early_exit)。
 
     パスは、Claude Code は project の root (.claude/settings.json の 2 つ上。settings が無ければ git の root)、agy は hook を
     流すディレクトリ (.agents/hooks.json の 1 つ上。settings が無ければ git の root の .agents)、Codex は git の root から数える
@@ -993,23 +1010,24 @@ def hook_config(agent: str, settings: Path | None = None) -> dict:
     skill = _skill_name()
     script = Path(__file__).resolve()
     allow = shlex.quote('{"decision":"allow"}')
+    head = _early_exit(f"echo {allow}; exit 0" if agent == "agy" else "exit 0")
     if agent == "claude":
         base = settings.resolve().parent.parent if settings else _toplevel()
         command = (
-            f'f="$CLAUDE_PROJECT_DIR"/{shlex.quote(_relative(script, base))}; [ -f "$f" ] || exit 0;'
-            f' {PYTHON_PROBE} || exit 0; python3 "$f" hook --agent claude || exit 1'
+            f'{head}f="$CLAUDE_PROJECT_DIR"/{shlex.quote(_relative(script, base))}; [ -f "$f" ] || exit 0;'
+            f""" {PYTHON_PROBE} || exit 0; printf '%s' "$i" | python3 "$f" hook --agent claude || exit 1"""
         )
     elif agent == "codex":
         command = (
-            f'f="$(git rev-parse --show-toplevel 2>/dev/null)"/{shlex.quote(_relative(script, _toplevel()))};'
-            f' [ -f "$f" ] || exit 0; {PYTHON_PROBE} || exit 0; python3 "$f" hook --agent codex || exit 0'
+            f'{head}f="$(git rev-parse --show-toplevel 2>/dev/null)"/{shlex.quote(_relative(script, _toplevel()))};'
+            f""" [ -f "$f" ] || exit 0; {PYTHON_PROBE} || exit 0; printf '%s' "$i" | python3 "$f" hook --agent codex || exit 0"""
         )
     else:
         base = settings.resolve().parent if settings else _toplevel() / ".agents"
         command = (
-            f"f={shlex.quote(_relative(script, base))}; [ -f \"$f\" ] || {{ echo {allow}; exit 0; }};"
+            f"{head}f={shlex.quote(_relative(script, base))}; [ -f \"$f\" ] || {{ echo {allow}; exit 0; }};"
             f" {PYTHON_PROBE} || {{ echo {allow}; exit 0; }};"
-            f' python3 "$f" hook --agent agy || echo {allow}'
+            f""" printf '%s' "$i" | python3 "$f" hook --agent agy || echo {allow}"""
         )
     entry = {"matcher": "|".join(SHELL_TOOLS[agent]), "hooks": [{"type": "command", "command": command, "timeout": 30}]}
     if agent == "agy":
@@ -1123,31 +1141,52 @@ def _run_registered(command: str, project: Path, env: dict, payload: dict) -> su
     )
 
 
-def _check_without_python(agent: str, command: str, project: Path, env: dict, payload: dict) -> bool:
-    """python3 が動かないホスト (Windows の WindowsApps の stub の形: 何もしない呼び出しも 0 でない値で終わる) で、登録の
-    command が gh pr create を黙って通すか (Claude Code・Codex は終了コード 0 で何も出さない。agy は allow だけを出す)。
-    PATH の頭に、その形の python3 を置いて流す"""
-    with tempfile.TemporaryDirectory() as tmp:
-        stub = Path(tmp) / "python3"
-        stub.write_text("#!/bin/sh\necho 'python3 stub' >&2\nexit 49\n", encoding="utf-8")
-        stub.chmod(0o755)
-        path = tmp + os.pathsep + env.get("PATH", os.defpath)
-        proc = _run_registered(command, project, dict(env, PATH=path), payload)
+def _silent_allow(agent: str, proc: subprocess.CompletedProcess) -> bool:
+    """登録の command が黙って通したか (終了コード 0・エラーの出力なし。Claude Code・Codex は何も出さず、agy は allow の答えだけを出す)"""
     out = proc.stdout.decode("utf-8", "replace").strip()
-    err = proc.stderr.decode("utf-8", "replace").strip()
-    want = '{"decision":"allow"}' if agent == "agy" else ""
-    ok = proc.returncode == 0 and out == want and err == ""
-    got = "黙って通す" if ok else f"終了コード {proc.returncode}・出力 {out!r}・エラー {err!r}"
-    print(
-        f"{'ok' if ok else 'NG'}  python3 が動かないホストで gh pr create -> {got}"
-        + ("" if ok else " (ほしいのは、python3 を起こさずに黙って通すこと)")
-    )
-    return ok
+    if proc.returncode != 0 or proc.stderr.strip():
+        return False
+    if agent != "agy":
+        return out == ""
+    try:
+        return json.loads(out) == {"decision": "allow"}
+    except ValueError:
+        return False
+
+
+def _outcome(proc: subprocess.CompletedProcess) -> str:
+    out, err = (b.decode("utf-8", "replace").strip() for b in (proc.stdout, proc.stderr))
+    return f"終了コード {proc.returncode}・出力 {out!r}・エラー {err!r}"
+
+
+def _check_without_python(agent: str, command: str, project: Path, env: dict) -> bool:
+    """python3 が動かないホスト (Windows の WindowsApps の stub の形: 何もしない呼び出しも 0 でない値で終わる) で、登録の command が
+    黙って通し (_silent_allow)、PR を出すコマンドのほかでは python3 を起こさないか (_early_exit)。頭で落ちた登録も python3 を起こさないので、終了コードと出力も見る。PATH の頭に、その形で、呼ばれたら
+    印のファイルを作る python3 を置いて流す。入力の cwd には、gh で始まる字 (ghq・github) が入る"""
+    good = True
+    with tempfile.TemporaryDirectory() as tmp:
+        called = Path(tmp) / "called"
+        stub = Path(tmp) / "python3"
+        stub.write_text(
+            f"#!/bin/sh\n: >{shlex.quote(str(called))}\necho 'python3 stub' >&2\nexit 49\n", encoding="utf-8"
+        )
+        stub.chmod(0o755)
+        env = dict(env, PATH=tmp + os.pathsep + env.get("PATH", os.defpath))
+        for line in ("ls", "cat ~/ghq/github.com/o/new.md", "gh pr view 1", "gh pr create"):
+            payload = dict(_payload(agent, line, project), cwd="/home/u/ghq/github.com/o/r")
+            proc = _run_registered(command, project, env, payload)
+            started = called.exists()
+            called.unlink(missing_ok=True)
+            ok = _silent_allow(agent, proc) and started == (line == "gh pr create")
+            got = "黙って通す" if ok else f"{_outcome(proc)}・python3 を起こした: {started}"
+            print(f"{'ok' if ok else 'NG'}  python3 が動かないホストで {line} -> {got}")
+            good = good and ok
+    return good
 
 
 def check_hook(agent: str, settings: Path) -> int:
     """登録の matcher がコマンドを流すツールに当たるかを見て、登録した command を流し、止めるべきものを止め、通すべき
-    ものを通すかを確かめる。python3 が動かないホストで黙って通すかも確かめる"""
+    ものを通すかを確かめる。python3 が動かないホストで黙って通すか・ふつうのコマンドで python3 を起こさないかも確かめる"""
     skill = _skill_name()
     commands = _registered(_load_settings(settings), skill, agent)
     if not commands:
@@ -1155,7 +1194,22 @@ def check_hook(agent: str, settings: Path) -> int:
         return 1
     project = settings.resolve().parent if agent == "agy" else settings.resolve().parent.parent
     env = dict(os.environ, CLAUDE_PROJECT_DIR=str(project), **{IGNORE_MARKS_VAR: "1"})
-    cases = (("gh pr create", "deny"), (f"{SKIP_VAR}='確かめ' gh pr create", "allow"), ("ls", "allow"))
+    # 止める側は、登録の頭の字だけの確かめ (_early_exit) が見落とさないように、打ち方を変えて並べる
+    cases = (
+        ("gh pr create", "deny"),
+        ("gh pr new --title x", "deny"),
+        ("gh pr ready", "deny"),
+        ("GH_DEBUG=1 gh  -R o/r  pr  create", "deny"),
+        ("git status && gh pr create", "deny"),
+        ("git status; '/usr/bin/gh' pr ready", "deny"),
+        ("gh \\\n  pr create", "deny"),
+        ("echo x\n\tgh\tpr\tcreate", "deny"),
+        ("bash -c 'gh pr create'", "deny"),
+        ("$env:GH_DEBUG='1'; Gh.exe pr create", "deny"),
+        (f"{SKIP_VAR}='確かめ' gh pr create", "allow"),
+        ("gh pr view 1", "allow"),
+        ("ls", "allow"),
+    )
     failed = 0
     for matcher, command in commands:
         missed = [tool for tool in MATCHED_TOOLS[agent] if not _matches(matcher, tool)]
@@ -1169,17 +1223,16 @@ def check_hook(agent: str, settings: Path) -> int:
             print(f"ok  matcher {matcher!r} が {', '.join(MATCHED_TOOLS[agent])} に当たる")
         for line, want in cases:
             proc = _run_registered(command, project, env, _payload(agent, line, project))
-            out = proc.stdout.decode("utf-8", "replace").strip()
-            if '"deny"' in out:
+            if proc.returncode == 0 and b'"deny"' in proc.stdout:
                 got = "deny"
-            elif proc.returncode == 0 and (out == "" or '"allow"' in out):
+            elif _silent_allow(agent, proc):
                 got = "allow"
             else:
-                got = f"落ちた (終了コード {proc.returncode}: {proc.stderr.decode('utf-8', 'replace').strip()})"
+                got = f"止めも通しもしない ({_outcome(proc)})"
             ok = got == want
             failed += not ok
-            print(f"{'ok' if ok else 'NG'}  {line} -> {got}" + ("" if ok else f" (ほしいのは {want})"))
-        failed += not _check_without_python(agent, command, project, env, _payload(agent, "gh pr create", project))
+            print(f"{'ok' if ok else 'NG'}  {line!r} -> {got}" + ("" if ok else f" (ほしいのは {want})"))
+        failed += not _check_without_python(agent, command, project, env)
     if failed:
         print(f"{skill}: hook が狙いどおりに動きません。登録のパス・python3 を確かめ、hook-config --write で書き直す")
         return 1
