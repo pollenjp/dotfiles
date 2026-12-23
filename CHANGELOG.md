@@ -13,6 +13,14 @@
 
 ## Unreleased
 
+## 1.21.0 — 2026-12-23
+
+- **Windows 向けの `git-gh.exe`・PowerShell の git fetch 系略語・状態ファイル `git-via-gh.json` を追加しました。** `win/runner` の multi-call binary に `git-gh` (`git-gh.exe`) と runner 手順 `git-gh` (order 50・いつも on) を足し、Linux の `nix/pkgs/git-gh` と同じく `gh` の存在と `gh auth token --hostname github.com` を確かめた上で 4 組の `-c` と `GCM_INTERACTIVE=never` 付きで `git` を起動するようにしました (`~/.gitconfig` と `origin` URL は変えません)。手順 `git-gh` は `%LOCALAPPDATA%\dotfiles\bin\git-gh.exe` の配置・ユーザー PATH への追加と `%USERPROFILE%\.local\state\dotfiles\git-via-gh.json` の書き出しを行い、ホストの値の `[agents] gitViaGh` (未指定時は `tools.windowsGh` に従う) で切り替えられます。あわせて PowerShell (`win/powershell/dotfiles.ps1`) に `gcl`・`gf`・`gfp`・`gfp-base`・`gfp-gh`・`gpul`・`gpull` の略語を足し (`git-via-gh.json` の `enable` に応じて `git gh` / `git` を切り替え、`gfp-base` は `git` 固定・`gfp-gh` は `git gh` 固定)、`pjp-ghq-pull` の案内文と `win/README.md` を更新しました。反映は Windows で `dotfiles --self-update apply` を実行し、新しい PowerShell を開きます (#592)。
+
+- **Windows の runner の手順 `pjpd` が入れる pJPD の固定版を `0.1.0` から `0.1.1` へ更新しました。** `win/pjpd/Install-Pjpd.ps1` の表 (`Get-PjpdReleases`) に `0.1.1` の行 (`Msi`・`Zip`・`Tree`) を追加して `-Version` の既定値を `0.1.1` に上げ (`0.1.0` の行は入っている版を名前で出すため維持)、あわせて `win/pjpd/Install-Pjpd.Tests.ps1` と `win/README.md` の固定版表記を更新しました。反映は Windows で `dotfiles --self-update apply` (または `dotfiles --self-update apply --steps pjpd`。`pjpd-app.exe`・`pjpd-open.exe` が起動中で入れ替えられない場合は窓を閉じてから再実行) です (#591)。
+
+- **閉包の脆弱性スキャン (`closure-scan`) で検知された `libgit2` `1.9.7` の新規 CVE 3 件 (`CVE-2026-154428`・`CVE-2026-154429`・`CVE-2026-154462`) を、`nix/vulnxscan-whitelist.csv` へ外す条件つきで受け入れました。** 閉包で直接依存する 4 ELF (`.bat-wrapped`・`delta`・`eza`・`libnixfetchers.so`) に到達経路が無いことを確認し、pin の `libgit2` が `1.9.8` 以上になったら削除する条件を明記しています。CI の閉包スキャン基準線の更新のみのため、各マシンへの反映作業は不要です (#593)。
+
 ## 1.20.0 — 2026-12-23
 
 - **子の CLI・effort・モデル・アカウントを、ハブ PC の `~/.config/pjp/hub.toml` の `[child]` と `~/.config/pjp/child-rules.md` で切り替えられるようにしました。** `hub.toml` の `[child]` (CLI ごとは `[child.claude]`・`[child.agy]`・`[child.codex]`) には既定の CLI・effort・モデル・アカウントと effort の上限 (`max_effort`) を書き、`pjp child new`・`pjp child restart` が次の子から使います。両方のコマンドに `--model <id>` と、上限を外す `--no-effort-cap` を足しました。`child-rules.md` には指揮役が読む運用ルールを文で書きます。読んでいない版があると、`pjp child new` は 1 回止まってルールを見せます。今のルールは `pjp child rules` で読めて、`pjp hub hello` にも出ます (#586)。
