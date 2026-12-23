@@ -15,9 +15,14 @@ AWS CLI は常駐しない CLI ツールなので、runner (手順 aws-cli。ホ
 ただし machine スコープ (HKLM) の AWS CLI が既に入っているときは二重インストールを避けるため手を出さず、
 machine スコープを外す手順を案内する。また aws.exe が実行中のときは入れ替えずに終わらせるよう案内する。
 
-Amazon.AWSCLI の MSI は版ごとに ProductCode が変わるため、入っている版は Uninstall キーの DisplayName
-(AWS Command Line Interface v2 (User) / AWS Command Line Interface v2 / AWS Command Line Interface) の
+Amazon.AWSCLI の MSI は版ごとに ProductCode が変わるため、入っている版は Uninstall / Windows Installer 情報の DisplayName
+(user スコープ: AWS Command Line Interface v2 (User)、machine スコープ: AWS Command Line Interface v2 / AWS Command Line Interface) の
 DisplayVersion で読む (winget list の表は表示言語で列が変わるので読まない)。
+per-user MSI は Windows Installer の仕様で Uninstall キーが HKCU ではなく HKLM の Uninstall と
+HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\<現在ユーザーSID>\Products\*\InstallProperties
+に登録されることがある。そのため user スコープと machine スコープで DisplayName の一致条件を厳格に分け、
+user スコープは HKCU と現在ユーザー SID の UserData から (User) のみを拾い、
+machine スコープは HKLM の Uninstall と S-1-5-18 の UserData から (User) を除いた v2 / v1 のみを拾う。
 MSI の DisplayVersion は末尾に .0 が付く 4 桁 (例: 2.44.1.0) だが、winget の版は 3 桁 (例: 2.44.1) のため、
 ConvertTo-AwsCliVersion で末尾の .0 を落として 3 桁の [version] に揃えて比べる。
 
@@ -64,19 +69,71 @@ function Get-WingetVersionList {
     }
 }
 
-# Uninstall の項目 (KeyName・DisplayName・DisplayVersion・InstallLocation の組) から AWS CLI のものを 1 つ選ぶ。
-# WiX MSI は版ごとに ProductCode が変わるため DisplayName で探す:
-#   1. AWS Command Line Interface v2 (User)
-#   2. AWS Command Line Interface v2 / AWS Command Line Interface (v1 を含む machine 導入も検知する)
-# 別アプリ (AWS CLI Helper 等) は拾わない。無ければ $null
-function Select-AwsCliUninstallEntry {
+# レジストリのプロパティから Uninstall 項目 (KeyName・DisplayName・DisplayVersion・InstallLocation) を組み立てる。
+# Props が $null なら $null
+function ConvertTo-AwsCliUninstallEntry {
+    param([string]$KeyName, $Props)
+    if ($null -eq $Props) { return $null }
+    $names = @($Props.PSObject.Properties.Name)
+    [pscustomobject]@{
+        KeyName         = $KeyName
+        DisplayName     = if ($names -contains 'DisplayName') { [string]$Props.DisplayName } else { $null }
+        DisplayVersion  = if ($names -contains 'DisplayVersion') { [string]$Props.DisplayVersion } else { $null }
+        InstallLocation = if ($names -contains 'InstallLocation') { [string]$Props.InstallLocation } else { $null }
+    }
+}
+
+# user スコープの項目一覧から AWS CLI v2 (User) のみを 1 つ選ぶ。
+# WiX MSI は版ごとに ProductCode が変わるため DisplayName で探す。
+# machine スコープ (AWS Command Line Interface v2 / AWS Command Line Interface) や別アプリは拾わない。無ければ $null
+function Select-AwsCliUserEntry {
     param([object[]]$Entries)
     $entries = @($Entries | Where-Object { $_ })
     foreach ($e in $entries) {
-        if ("$($e.DisplayName)" -match '^AWS Command Line Interface v2 \(User\)$') { return $e }
+        $dn = if ($e.PSObject.Properties['DisplayName']) { "$($e.DisplayName)" } else { '' }
+        if ($dn -match '^AWS Command Line Interface v2 \(User\)$') { return $e }
+    }
+    $null
+}
+
+# machine スコープの項目一覧から AWS CLI (v2 / v1) のみを 1 つ選ぶ。
+# user スコープ (AWS Command Line Interface v2 (User)) や別アプリは絶対に拾わない。
+# v2 と v1 が両方あれば v2 を優先する。無ければ $null
+function Select-AwsCliMachineEntry {
+    param([object[]]$Entries)
+    $entries = @($Entries | Where-Object { $_ })
+    foreach ($e in $entries) {
+        $dn = if ($e.PSObject.Properties['DisplayName']) { "$($e.DisplayName)" } else { '' }
+        if ($dn -match '^AWS Command Line Interface\s+v2$') { return $e }
     }
     foreach ($e in $entries) {
-        if ("$($e.DisplayName)" -match '^AWS Command Line Interface(\s+v2)?$') { return $e }
+        $dn = if ($e.PSObject.Properties['DisplayName']) { "$($e.DisplayName)" } else { '' }
+        if ($dn -match '^AWS Command Line Interface$') { return $e }
+    }
+    $null
+}
+
+# user スコープの登録を、探索元の優先順で 1 つ決める:
+#   1. HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall
+#   2. HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\<現在ユーザーSID>\Products\*\InstallProperties
+#   3. フォールバック: SID が取れない・UserData が読めない (UserDataAvailable = $false) ときに限り、
+#      現在ユーザーの aws.exe が存在する (UserBinaryExists = $true) 場合のみ HKLM の Uninstall から (User) を拾う
+#      (UserData が読めて見つからないときは他ユーザーの per-user 導入と混ぜないためフォールバックしない)
+function Resolve-AwsCliUserEntry {
+    param(
+        [object[]]$HkcuEntries = @(),
+        [bool]$UserDataAvailable = $false,
+        [object[]]$UserDataEntries = @(),
+        [object[]]$FallbackHklmEntries = @(),
+        [bool]$UserBinaryExists = $false
+    )
+    $entry = Select-AwsCliUserEntry -Entries $HkcuEntries
+    if ($null -ne $entry) { return $entry }
+    if ($UserDataAvailable) {
+        return (Select-AwsCliUserEntry -Entries $UserDataEntries)
+    }
+    if ($UserBinaryExists) {
+        return (Select-AwsCliUserEntry -Entries $FallbackHklmEntries)
     }
     $null
 }
@@ -282,16 +339,86 @@ function Get-AwsCliUninstallEntries {
         if (-not (Test-Path -LiteralPath $root)) { continue }
         foreach ($key in @(Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue)) {
             $p = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction SilentlyContinue
-            if (-not $p) { continue }
-            $names = @($p.PSObject.Properties.Name)
-            [pscustomobject]@{
-                KeyName         = $key.PSChildName
-                DisplayName     = if ($names -contains 'DisplayName') { [string]$p.DisplayName } else { $null }
-                DisplayVersion  = if ($names -contains 'DisplayVersion') { [string]$p.DisplayVersion } else { $null }
-                InstallLocation = if ($names -contains 'InstallLocation') { [string]$p.InstallLocation } else { $null }
-            }
+            $entry = ConvertTo-AwsCliUninstallEntry -KeyName $key.PSChildName -Props $p
+            if ($null -ne $entry) { $entry }
         }
     }
+}
+
+# 現在ユーザーの SID を読む。取れなければ $null
+function Get-AwsCliCurrentUserSid {
+    try {
+        $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+        if ($id -and $id.User) { return [string]$id.User.Value }
+    } catch {
+        return $null
+    }
+    $null
+}
+
+# Windows Installer の Installer\UserData\<SID>\Products\*\InstallProperties を読む。
+# Available: SID が空でなく対象キーが読めた (per-user MSI 未導入で Products キーが無い場合も含む) なら $true。
+#            SID が空・権限不足や IO エラーで読めなかったなら $false
+function Get-AwsCliInstallerUserData {
+    param([string]$Sid)
+    if (-not $Sid) {
+        return [pscustomobject]@{ Available = $false; Entries = @() }
+    }
+    $products = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\$Sid\Products"
+    try {
+        $keys = @(Get-ChildItem -LiteralPath $products -ErrorAction Stop)
+    } catch [System.Management.Automation.ItemNotFoundException] {
+        return [pscustomobject]@{ Available = $true; Entries = @() }
+    } catch {
+        return [pscustomobject]@{ Available = $false; Entries = @() }
+    }
+    $entries = @(foreach ($key in $keys) {
+            $propsKey = Join-Path $key.PSPath 'InstallProperties'
+            if (-not (Test-Path -LiteralPath $propsKey)) { continue }
+            $p = Get-ItemProperty -LiteralPath $propsKey -ErrorAction SilentlyContinue
+            $entry = ConvertTo-AwsCliUninstallEntry -KeyName $key.PSChildName -Props $p
+            if ($null -ne $entry) { $entry }
+        })
+    [pscustomobject]@{ Available = $true; Entries = $entries }
+}
+
+# 現在ユーザーの user スコープ導入先 (%LOCALAPPDATA%\Programs\Amazon\AWSCLIV2\aws.exe) があるか
+function Test-AwsCliUserBinaryExists {
+    if (-not $env:LOCALAPPDATA) { return $false }
+    Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Programs\Amazon\AWSCLIV2\aws.exe') -PathType Leaf
+}
+
+# user スコープの AWS CLI 登録を検出する (HKCU Uninstall → Installer\UserData\<現在ユーザーSID> → フォールバック)
+function Get-AwsCliUserEntry {
+    $hkcuEntries = @(Get-AwsCliUninstallEntries -Roots @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'))
+    $fromHkcu = Select-AwsCliUserEntry -Entries $hkcuEntries
+    if ($null -ne $fromHkcu) { return $fromHkcu }
+    $sid = Get-AwsCliCurrentUserSid
+    $userData = Get-AwsCliInstallerUserData -Sid $sid
+    $fallbackEntries = @()
+    $userBinaryExists = $false
+    if (-not $userData.Available) {
+        $userBinaryExists = Test-AwsCliUserBinaryExists
+        if ($userBinaryExists) {
+            $fallbackEntries = @(Get-AwsCliUninstallEntries -Roots @(
+                    'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+                    'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+                ))
+        }
+    }
+    Resolve-AwsCliUserEntry -HkcuEntries $hkcuEntries -UserDataAvailable $userData.Available -UserDataEntries $userData.Entries -FallbackHklmEntries $fallbackEntries -UserBinaryExists $userBinaryExists
+}
+
+# machine スコープの AWS CLI 登録を検出する (HKLM Uninstall / WOW6432Node → Installer\UserData\S-1-5-18。(User) は除外)
+function Get-AwsCliMachineEntry {
+    $machineRoots = @(
+        'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+        'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+    )
+    $entry = Select-AwsCliMachineEntry -Entries @(Get-AwsCliUninstallEntries -Roots $machineRoots)
+    if ($null -ne $entry) { return $entry }
+    $systemUserData = Get-AwsCliInstallerUserData -Sid 'S-1-5-18'
+    Select-AwsCliMachineEntry -Entries $systemUserData.Entries
 }
 
 # 動いている aws.exe の数
@@ -302,13 +429,8 @@ function Get-AwsCliRunningCount {
 # 今の状態を読む (何も変えない)
 function Get-AwsCliState {
     param([string]$PackageId, [version]$Target)
-    $machineRoots = @(
-        'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
-        'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
-    )
-    $userRoots = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall')
-    $machineEntry = Select-AwsCliUninstallEntry -Entries @(Get-AwsCliUninstallEntries -Roots $machineRoots)
-    $userEntry = Select-AwsCliUninstallEntry -Entries @(Get-AwsCliUninstallEntries -Roots $userRoots)
+    $machineEntry = Get-AwsCliMachineEntry
+    $userEntry = Get-AwsCliUserEntry
     $pins = Invoke-Winget -Arguments @('pin', 'list', '--id', $PackageId, '--exact', '--accept-source-agreements', '--disable-interactivity')
     $show = Invoke-Winget -Arguments @('show', '--id', $PackageId, '--exact', '--versions', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')
     # @() で包む。関数が返す空の配列は呼び出し側で $null にほどける
@@ -427,7 +549,7 @@ function Invoke-InstallAwsCli {
     }
     # 入っていれば pin を足す (入れ替えた後は、上で外したので足し直しになる)
     $pins = Invoke-Winget -Arguments @('pin', 'list', '--id', $packageId, '--exact', '--accept-source-agreements', '--disable-interactivity')
-    $installedNow = $null -ne (Select-AwsCliUninstallEntry -Entries @(Get-AwsCliUninstallEntries -Roots @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall')))
+    $installedNow = $null -ne (Get-AwsCliUserEntry)
     if ($installedNow -and -not (Test-WingetPinned -Lines $pins.Lines -PackageId $packageId)) {
         $pin = Invoke-Winget -Arguments @('pin', 'add', '--id', $packageId, '--exact', '--accept-source-agreements', '--disable-interactivity')
         if ($pin.ExitCode -eq 0) { Write-Host 'winget pin を足した (winget upgrade --all から外れる)' }
