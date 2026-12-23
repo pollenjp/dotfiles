@@ -1,12 +1,11 @@
 ---
 name: pjp-dotfiles-deps
 description: >-
-  dotfiles (この repo) の依存の更新の、repo 固有の手順と設定 (repo の拡張)。依存の更新の skill (repo の手入れの pack) が、この repo を流すときに
-  見つけて段ごとに読む。「dotfiles を更新して」「dotfiles の依存を上げて」「dotfiles に package update して」「Windows に固定した版を上げて」と
-  言われてこの skill を先に開いたら、ここから始めず、依存の更新の skill の流れで進め、その段でここの節を読む。閉包スキャンが whitelist に無い
-  findings で止めたとき、Windows に固定した版 (OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・mise・Codex CLI・
-  Antigravity (agy)・Thorium Reader・Orca・GitLab CLI (glab)・AWS CLI・Google Cloud CLI (gcloud)・herdr-app・herdr-core と、bootstrap の
-  Git for Windows・gh・PowerShell 7・Visual Studio Build Tools・rustup) の上げ先を聞くとき、merge の後の反映 (setup・mise の go と node・Windows のアプリ) を案内するときに読む。
+  dotfiles (この repo) の依存の更新の、repo 固有の手順と設定。依存の更新の skill (repo の手入れの pack) が、この repo を流すときに段ごとに読む。
+  「dotfiles を更新して」「dotfiles の依存を上げて」「dotfiles に package update して」「Windows に固定した版を上げて」と言われてこの skill を
+  先に開いたら、ここから始めず、依存の更新の skill の流れで進める。閉包スキャンが whitelist に無い findings で止めたとき、Windows に固定した
+  版 (win/ で入れる OpenSSH・Claude Code・herdr-app などの道具と、bootstrap の Git for Windows・gh・PowerShell 7・Visual Studio Build Tools・
+  rustup) の上げ先を聞くとき、merge の後の反映 (setup・mise の go と node・Windows のアプリ) を案内するときに読む。
 metadata:
   pjp-extends: deps
 ---
@@ -55,7 +54,7 @@ flake.lock を上げる `update` の最後に、閉包スキャンがゲート�
   意図して受け入れる) をユーザーに聞く。承認を得るまでしないことも、そこにある
 - 定期実行: 聞かない。切り分けの表を PR の本文とチケットに書いて終わる。whitelist には足さない (PR は CI の閉包スキャンで赤いまま残り、
   人が決める)
-- スキャナ (sbomnix) を組めずに止まったときは、findings の話ではない (同じファイルの「スキャナ (sbomnix) を組めずに止まったとき」)
+- スキャナ (sbomnix) を組めずに止まったときは、findings の話ではない (`references/closure-scan.md` の「スキャナ (sbomnix) を組めずに止まったとき」)
 
 ### Windows に固定した版
 

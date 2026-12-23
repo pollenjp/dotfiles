@@ -12,12 +12,15 @@
 #   - 本物の hook: 同じ入力を 1 本ずつ流した答えと、入口の答えが合う (答えが 1 つならそのまま。2 つ以上なら、一番強い
 #     permissionDecision と、その答えのわけ・additionalContext・systemMessage が 1 つも落ちない)
 #   - 偽の hook: 遅い (時間切れ)・落ちる (構文の誤り・未定義の変数・自分を kill)・壊れた JSON・大きい出力の hook が混ざっても、ほかの hook の
-#     「止める」が返る。どの並びでも同じ。落ちた・切った hook の名前を画面に出し、0 で終わった hook の名前は出さない
+#     「止める」が返る。どの並びでも同じ。落ちた・切った hook の名前を画面に出し、0 で終わった hook の名前は出さない。遅い hook が何本あっても、
+#     待つのは時間切れ 1 回分
 #   - 大きい入力 (2 MB)・壊れた入力・event の違う呼び方でも 0 で終わる
 #   - 合わせ方: deny > defer > ask > allow。わけは勝った答えの分だけ。updatedInput は先の答えのもの
 #   - 軽いコマンドでは、打つ前に jq を 1 回、打った後は 0 回しか起こさない (hook ごとの早く抜ける条件が jq より前にある)
 #   - 入口が並べる hook は全部 hooks/ にあり、終了コード 2 を使わない (入口は終了コードを見ない)
 #   - hook 1 本の時間切れは、登録の timeout (scripts/bootstrap-claude-hook.sh) より短い (登録の script が隣にあるときだけ)
+#
+# 混んだ機械でも同じ結果になるよう、時間で決まる所には余裕を持たせる。時間切れを短くするのは、時間切れを見る場面だけにする
 
 set -u -o pipefail
 
@@ -31,12 +34,14 @@ trap 'rm -rf "${work}"' EXIT
 
 pass=0
 fail=0
+failed=()
 ok() {
   pass=$((pass + 1))
   echo "  ok   $1"
 }
 ng() {
   fail=$((fail + 1))
+  failed+=("$1")
   echo "  FAIL $1"
   if [[ -n ${2:-} ]]; then
     echo "       ${2//$'\n'/$'\n'       }"
@@ -72,12 +77,49 @@ in_home() {
   env -u HC_TERMINAL_ID -u CLAUDE_CONFIG_DIR -u SSH_AUTH_SOCK HOME="${home}" XDG_STATE_HOME="${home}/state" GIT_CONFIG_GLOBAL=/dev/null "$@"
 }
 
+# 偽の hook を流す入口の、hook 1 本の時間切れ (秒)。答えればすぐ返るので、混んだ機械でも切られない長さにする
+fake_limit=300
+# fakes <dir> <hook の名前=中身>…: 入口と、中身を渡した hook を置く (ほかは黙る hook)
+fakes() {
+  local dir=$1 h pair
+  shift
+  rm -rf "${dir}"
+  mkdir -p "${dir}"
+  sed "s/^dotfiles_hook_limit=.*/dotfiles_hook_limit=${fake_limit}/" "${hooks}/bash-hooks.sh" >"${dir}/bash-hooks.sh"
+  for h in "${pre[@]}"; do echo 'exit 0' >"${dir}/${h}.sh"; done
+  for pair in "$@"; do printf '%s\n' "${pair#*=}" >"${dir}/${pair%%=*}.sh"; done
+}
+# answer <decision> <reason> [<ほかの欄>]: 答えを出す hook の中身
+# shellcheck disable=SC2016 # 式は、書き出した hook の中で展開する
+answer() { printf 'input=${dotfiles_hook_input-$(cat)}\njq -cn %q\nexit 0' "{hookSpecificOutput: ({hookEventName: \"PreToolUse\", permissionDecision: \"$1\", permissionDecisionReason: \"$2\"} + ${3:-{\}})}"; }
+run_fakes() { bash "$1/bash-hooks.sh" PreToolUse <<<"${2:-$(input PreToolUse 'ls')}" 2>/dev/null; }
+decision() { jq -r '"\(.hookSpecificOutput.permissionDecision // "-") \(.hookSpecificOutput.permissionDecisionReason // "-")"' <<<"$1" 2>/dev/null; }
+
+deny=$(answer deny guard-stop)
+
+# 遅い hook の場面。15 秒で切る (ふつうに答える hook には十分長く、遅い hook の 120 秒よりずっと短い)。待つ間にほかの場面を流せるよう裏で
+# 流し、答えは最後に見る
+slow_limit=15
+slow='sleep 120; echo late'
+# slow_scene <場面> <hook の名前=中身>…: 答えを <dir>/answer に、終了コードとかかった秒数を <dir>/end に書く
+slow_scene() {
+  local dir=${work}/slow-$1 t0=${SECONDS}
+  shift
+  fake_limit=${slow_limit}
+  fakes "${dir}" "$@"
+  run_fakes "${dir}" >"${dir}/answer"
+  echo "$? $((SECONDS - t0))" >"${dir}/end"
+}
+slow_scene before "nix-managed-guard=${slow}" "gist-guard=${deny}" &
+slow_scene after "ntn-auth-nudge=${slow}" "gist-guard=${deny}" &
+slow_scene three "nix-managed-guard=${slow}" "ssh-agent-notice=${slow}" "xref-guard=${slow}" "gist-guard=${deny}" &
+
 echo "== 1 本ずつ流した答えとの突き合わせ"
 
 # parity <名前> <event> <コマンド> [<出力>]
 parity() {
   local name=$1 ev=$2 in one got want h
-  local -a list=("${pre[@]}") singles=()
+  local -a list=("${pre[@]}") singles=() pids=()
   [[ ${ev} == PreToolUse ]] || list=("${post[@]}")
   in=$(input "${ev}" "$3" "${4-}")
   # 1 本ずつは互いに独立なので並べて流す (印の置き場は hook ごとに名前が違う)
@@ -85,8 +127,9 @@ parity() {
   rm -f "${work}"/one.*
   for h in "${list[@]}"; do
     in_home bash "${hooks}/${h}.sh" <<<"${in}" >"${work}/one.${h}" 2>/dev/null &
+    pids+=("$!")
   done
-  wait
+  wait "${pids[@]}"
   for h in "${list[@]}"; do
     one=$(<"${work}/one.${h}")
     [[ -z ${one} ]] || singles+=("${one}")
@@ -134,33 +177,14 @@ parity "打った後: 知らせが 2 つ" PostToolUseFailure 'git fetch; ntn api
 
 echo "== 偽の hook を混ぜる"
 
-# fakes <dir> <hook の名前=中身>…: 入口と、中身を渡した hook を置く (ほかは黙る hook)
-fakes() {
-  local dir=$1 h pair
-  shift
-  rm -rf "${dir}"
-  mkdir -p "${dir}"
-  sed 's/^dotfiles_hook_limit=.*/dotfiles_hook_limit=2/' "${hooks}/bash-hooks.sh" >"${dir}/bash-hooks.sh"
-  for h in "${pre[@]}"; do echo 'exit 0' >"${dir}/${h}.sh"; done
-  for pair in "$@"; do printf '%s\n' "${pair#*=}" >"${dir}/${pair%%=*}.sh"; done
-}
-# answer <decision> <reason> [<ほかの欄>]: 答えを出す hook の中身
 # shellcheck disable=SC2016 # 式は、書き出した hook の中で展開する
-answer() { printf 'input=${dotfiles_hook_input-$(cat)}\njq -cn %q\nexit 0' "{hookSpecificOutput: ({hookEventName: \"PreToolUse\", permissionDecision: \"$1\", permissionDecisionReason: \"$2\"} + ${3:-{\}})}"; }
-run_fakes() { bash "$1/bash-hooks.sh" PreToolUse <<<"${2:-$(input PreToolUse 'ls')}" 2>"${work}/err"; }
-decision() { jq -r '"\(.hookSpecificOutput.permissionDecision // "-") \(.hookSpecificOutput.permissionDecisionReason // "-")"' <<<"$1" 2>/dev/null; }
-
-deny=$(answer deny guard-stop)
-slow='sleep 30; echo late'
-# shellcheck disable=SC2016 # 同じく hook の中で展開する
 declare -A bad=(
-  ['遅い']=${slow}
   ['構文の誤り']='if then ((('
   ['未定義の変数']='set -u; echo "${no_such_variable_x}"'
   ['自分を kill']='kill -9 "${BASHPID}"'
   ['壊れた JSON']='echo "{not json"'
   ['JSON だが object でない']='echo "[1,2]"'
-  ['大きい出力']='head -c 300000 /dev/zero | tr "\\0" x'
+  ['大きい出力']='head -c 100000 /dev/zero | tr "\\0" x' # pipe に収まらない (64 KB を超える)
   ['0 でない終了コード']='exit 1'
   ['set -e で落ちる']='set -eu; false; echo never'
 )
@@ -169,22 +193,15 @@ for kind in "${!bad[@]}"; do
   for order in "nix-managed-guard gist-guard" "ntn-auth-nudge gist-guard"; do
     read -r bad_at deny_at <<<"${order}"
     fakes "${work}/f" "${bad_at}=${bad[${kind}]}" "${deny_at}=${deny}"
-    t0=${SECONDS}
     got=$(run_fakes "${work}/f")
     rc=$?
     is "${kind}の hook が ${bad_at} にあっても止める" "${rc} $(decision "${got}")" "0 deny guard-stop"
     want="⚠ 答えずに終わった hook: ${bad_at} (この検査は流れていない。ほかの hook は流れた)"
     case ${kind} in '壊れた JSON' | 'JSON だが object でない' | '大きい出力') want="" ;; esac
     is "${kind}の hook の名前を画面に出す (0 で終わったものは出さない)" "$(jq -r '.systemMessage // ""' <<<"${got}")" "${want}"
-    ((SECONDS - t0 < 10)) || ng "${kind}: 時間切れの後にすぐ返る" "$((SECONDS - t0)) 秒"
   done
 done
 
-fakes "${work}/f" "nix-managed-guard=${slow}" "ssh-agent-notice=${slow}" "xref-guard=${slow}" "gist-guard=${deny}"
-t0=${SECONDS}
-got=$(run_fakes "${work}/f")
-is "遅い hook が 3 本あっても、まとめて 1 回分の時間切れで止める" "$(decision "${got}") $((SECONDS - t0 < 10))" "deny guard-stop 1"
-is "切った hook の名前を並べる" "$(jq -r .systemMessage <<<"${got}" | grep -o '[a-z-]*-[a-z]*' | tr '\n' ' ')" "nix-managed-guard ssh-agent-notice xref-guard "
 fakes "${work}/f" "xref-guard=exit 3"
 is "落ちた hook だけなら、止めずに名前だけを出す" "$(run_fakes "${work}/f")" \
   '{"systemMessage":"⚠ 答えずに終わった hook: xref-guard (この検査は流れていない。ほかの hook は流れた)"}'
@@ -263,6 +280,26 @@ if [[ -f ${bootstrap} ]]; then
   if ((limit + ${#pre[@]} < outer)); then ok "hook 1 本の時間切れ (${limit}) は登録の timeout (${outer}) より短い"; else ng "hook 1 本の時間切れは登録の timeout より短い" "${limit} / ${outer}"; fi
 fi
 
+echo "== 遅い hook (時間切れ)"
+
+wait
+# slow_result <場面> <名前> <切った hook の名前>
+slow_result() {
+  local dir=${work}/slow-$1 rc sec got
+  read -r rc sec <"${dir}/end"
+  got=$(<"${dir}/answer")
+  is "$2止める" "${rc} $(decision "${got}")" "0 deny guard-stop"
+  is "$2切った hook の名前を画面に出す" "$(jq -r '.systemMessage // ""' <<<"${got}")" \
+    "⚠ 答えずに終わった hook: $3 (この検査は流れていない。ほかの hook は流れた)"
+  # 1 本ずつ切ると 3 本で 45 秒、切らずに待つと 120 秒かかる
+  if ((sec < 40)); then ok "$2時間切れ 1 回分で返る"; else ng "$2時間切れ 1 回分で返る" "${sec} 秒 (時間切れは ${slow_limit} 秒)"; fi
+}
+slow_result before "遅い hook が前にあっても、" nix-managed-guard
+slow_result after "遅い hook が後ろにあっても、" ntn-auth-nudge
+slow_result three "遅い hook が 3 本あっても、" nix-managed-guard・ssh-agent-notice・xref-guard
+
 echo
+# CI の画面には log の末尾しか出ないので、落ちた項目の名前をもう一度並べる
+((fail == 0)) || printf '  FAIL %s\n' "${failed[@]}"
 echo "pass=${pass} fail=${fail}"
 ((fail == 0))

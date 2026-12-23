@@ -1,5 +1,5 @@
-# home/options.nix の dotfiles.claude.videoOffer.autoStart.enable から作られる
-# ~/.local/state/dotfiles/claude-video-offer.json と、~/.claude/CLAUDE.md の解説動画の節を確かめる。CLAUDE.md は pjp-render が build の
+# home/options.nix の dotfiles.agents.videoOffer.autoStart.enable から作られる ~/.local/state/dotfiles/video-offer.json と、共通指示
+# (~/.claude/CLAUDE.md・~/.gemini/AGENTS.md・~/.codex/AGENTS.md) の解説動画の節を確かめる。共通指示は pjp-render が build の
 # ときに作るので、中身はこの check の build で確かめる (下の built)。ほかは評価時に確かめる。
 #
 # 合わなければ assert で評価が止まり、外れた項目の名前が出る。評価で止まるので、
@@ -9,9 +9,10 @@
 # ## 確かめること
 #
 #   - videoOffer.autoStart.enable の既定は false で、mkHome の claude 引数で true を渡せる
-#   - claude-video-offer.json は {"autoStart": <option の値>} で、改行で終わる。hook (video-offer-nudge.sh) と
-#     claude-skills の pjp-video-explainer-offer がこれを読み、true のときだけ答えを待たずに作り始める
-#   - CLAUDE.md の「解説動画を作るか聞く」の節は option によらず同じで、いつもある (作るかを聞く文を持つ)
+#   - video-offer.json は {"autoStart": <option の値>} で、改行で終わる。hook (video-offer-nudge.sh) がこれを読み、true のときだけ、
+#     答えを待たずに作り始めるよう知らせる
+#   - 共通指示の「解説動画を作るか聞く」の節はいつもある (作るかを聞く文を持つ)。答えを待たずに作り始める 1 行は、option が true の
+#     ホストにだけあり (3 エージェントとも)、ほかの行は同じ
 #   - claude-skill-overrides.json は pjp-cc-pages-tracker・pjp-dev-tracker・pjp-t3-hub だけを持ち、解説動画の skill を隠さない。
 #     pjp-dev-tracker は既定 (devTracker.enable が false) で "off"、true で "on"。pjp-cc-pages-tracker は devTracker.enable = false かつ
 #     ccPages.enable = true のときだけ "on"、それ以外は "off"。pjp-t3-hub はいつも "off" (Windows の T3 Code の会話だけが
@@ -38,8 +39,13 @@ let
       // args
     )).config;
 
-  # render した CLAUDE.md (build の結果。中身は built で確かめる)
+  # render した共通指示 (build の結果。中身は built で確かめる)
   md = cfg: cfg.home.file.".claude/CLAUDE.md".source;
+  instructionFiles = [
+    ".claude/CLAUDE.md"
+    ".gemini/AGENTS.md"
+    ".codex/AGENTS.md"
+  ];
   state = cfg: cfg.home.file.".local/state/dotfiles/video-offer.json".text;
   overrides = cfg: cfg.home.file.".local/state/dotfiles/claude-skill-overrides.json".text;
 
@@ -48,8 +54,17 @@ let
     h: file:
     "awk -v h=${lib.escapeShellArg h} 'prev == \"\" && $0 == h { f = 1 } { prev = $0 } END { exit !f }' ${file}";
 
-  byDefault = configWith { };
-  auto = configWith { agents.videoOffer.autoStart.enable = true; };
+  # 共通指示を 3 エージェントとも見るので、agy と Codex も入れる
+  threeAgents = {
+    modules = [
+      {
+        dotfiles.agy.enable = true;
+        dotfiles.codex.enable = true;
+      }
+    ];
+  };
+  byDefault = configWith threeAgents;
+  auto = configWith (threeAgents // { agents.videoOffer.autoStart.enable = true; });
   autoLegacy =
     (mkHome {
       username = "tester";
@@ -126,8 +141,15 @@ let
   # render した CLAUDE.md (build の結果) の確かめ。script が 0 で終われば通る
   built = [
     {
-      name = "CLAUDE.md は autoStart.enable によらず同じ";
-      script = "cmp ${md byDefault} ${md auto}";
+      name = "3 エージェントの共通指示は、答えを待たずに作り始める 1 行を autoStart.enable = true のホストにだけ持ち、ほかの行は同じ";
+      script = lib.concatMapStringsSep " && " (
+        file:
+        let
+          off = byDefault.home.file.${file}.source;
+          on = auto.home.file.${file}.source;
+        in
+        ''! grep -qF 答えを待たずに ${off} && test "$(grep -cF 答えを待たずに短尺を作り始める ${on})" = 1 && cmp ${off} <(grep -vF 答えを待たずに ${on})''
+      ) instructionFiles;
     }
     {
       name = "どの組み合わせでも CLAUDE.md に「解説動画を作るか聞く」の節があり、作るかを聞く文を持つ";
