@@ -1,4 +1,4 @@
-//! 1 回の起動で複数の hook を流す入口 (`claude-hook <名前> <名前>…`)。
+//! 1 回の起動で複数の hook を流す入口 (`claude-hook <名前> <名前>…`。`agy-hook`・`codex-hook` も、流す所 (`gather`) を使う)。
 //!
 //! hook を 1 本ずつ登録すると、shell の tool を 1 回打つたびに hook の数だけ exe が起きる。同じ event・matcher の hook を 1 件の登録にまとめ、
 //! ここで並べて流して答えを 1 つに合わせる (dotfiles-private の ADR 174。Linux は `nix/files/claude/hooks/bash-hooks.sh`)。
@@ -10,7 +10,8 @@
 //!   検査の「止める」は必ず返る (外側の時間切れは出力を全部捨てる)。切った thread は、答えを出した後の process の終わりで消える
 //! - 答えずに終わった検査 (時間切れ・ここまで届いた panic) は、名前を会話の画面に出す (`systemMessage`。文は Linux の入口と同じ)
 //!
-//! 答えの合わせ方は Claude Code が別々の hook の答えを合わせるのと同じで、Linux の入口と揃える (下の試験が同じ答えを両方に渡す):
+//! 答えの合わせ方 (`merge`) は Claude Code が別々の hook の答えを合わせるのと同じで、Linux の入口と揃える (下の試験が同じ答えを両方に渡す。
+//! Antigravity と Codex CLI の合わせ方は `hooks::agy`・`hooks::codex`):
 //! `permissionDecision` は deny > defer > ask > allow の一番強いもの (わけはその答えを出した hook の分だけを空行でつなぐ)、
 //! `additionalContext` と `systemMessage` は全部を改行でつなぎ、ほかの欄は登録の順で先のもの。
 
@@ -40,58 +41,100 @@ pub fn run(names: &[String], raw: &str, sys: &'static dyn Sys) -> Option<String>
         let check: Check = (name.clone(), Arc::new(move || super::run(&n, &raw, sys)));
         check
     });
-    merge(&gather(checks.collect(), CHECK_LIMIT))
+    merged(gather(checks.collect(), CHECK_LIMIT, false))
+}
+
+/// 集めた答えを 1 つに合わせる。答えずに終わった検査があれば、知らせる文を末尾に足す
+fn merged(got: Gathered) -> Option<String> {
+    let mut answers: Vec<String> = got.answers.into_iter().map(|(_, a)| a).collect();
+    if !got.failed.is_empty() {
+        answers.push(format!(
+            "{}\n",
+            serde_json::json!({ "systemMessage": failed_notice(&got.failed) })
+        ));
+    }
+    merge(&answers)
 }
 
 /// 答えずに終わった検査を知らせる文
-fn failed_notice(names: &[String]) -> String {
+pub fn failed_notice(names: &[String]) -> String {
     format!(
         "⚠ 答えずに終わった hook: {} (この検査は流れていない。ほかの hook は流れた)",
         names.join("・")
     )
 }
 
-/// 検査を並べて流し、答えを渡した順に集める。`limit` までに答えなかった検査は待たない。答えずに終わった検査があれば、知らせる答えを末尾に足す
-fn gather(checks: Vec<Check>, limit: Duration) -> Vec<String> {
+/// 検査 1 つの今
+#[derive(Clone)]
+enum State {
+    Running,
+    Panicked,
+    Answered(Option<String>),
+}
+
+/// 並べて流した検査の結果
+pub struct Gathered {
+    /// 検査の名前と答え (渡した順。黙った検査は無い)
+    pub answers: Vec<(String, String)>,
+    /// 答えずに終わった検査の名前 (渡した順)
+    pub failed: Vec<String>,
+}
+
+/// 検査を並べて流し、答えを渡した順に集める。`limit` までに答えなかった検査は待たない。`first_only` なら、渡した順で最初の答えだけが要るので、
+/// それが決まれば後ろの検査を待たない (答えはその 1 つだけになり、後ろの検査は答えずに終わったとも数えない)
+pub fn gather(checks: Vec<Check>, limit: Duration, first_only: bool) -> Gathered {
     let deadline = Instant::now() + limit;
     let (tx, rx) = mpsc::channel();
-    let mut done: Vec<Option<Option<String>>> = vec![None; checks.len()];
+    let mut done = vec![State::Running; checks.len()];
     for (i, (_, check)) in checks.iter().enumerate() {
+        let run = |check: &Arc<dyn Fn() -> Option<String> + Send + Sync>| {
+            catch_unwind(AssertUnwindSafe(|| check())).map_or(State::Panicked, State::Answered)
+        };
         let (tx, in_thread) = (tx.clone(), Arc::clone(check));
         let spawned = std::thread::Builder::new()
             .stack_size(STACK)
             .spawn(move || {
-                // panic したら何も送らない (tx が落ちて、答えずに終わったと分かる)
-                if let Ok(answer) = catch_unwind(AssertUnwindSafe(|| in_thread())) {
-                    let _ = tx.send((i, answer));
-                }
+                let _ = tx.send((i, run(&in_thread)));
             });
         if spawned.is_err() {
             // thread を作れなくても、検査は飛ばさない
-            done[i] = catch_unwind(AssertUnwindSafe(|| check())).ok();
+            done[i] = run(check);
         }
     }
     drop(tx);
-    while done.iter().any(Option::is_none) {
+    // 前から見て、答えより先に、まだ流れている検査に当たれば待つ
+    let undecided = |done: &[State]| {
+        done.iter()
+            .find(|s| match s {
+                State::Running => true,
+                State::Panicked => false,
+                State::Answered(answer) => first_only && answer.is_some(),
+            })
+            .is_some_and(|s| matches!(s, State::Running))
+    };
+    while undecided(&done) {
         match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-            Ok((i, answer)) => done[i] = Some(answer),
+            Ok((i, state)) => done[i] = state,
             Err(_) => break,
         }
     }
-    let failed: Vec<String> = checks
-        .iter()
-        .zip(&done)
-        .filter(|(_, d)| d.is_none())
-        .map(|((name, _), _)| name.clone())
-        .collect();
-    let mut answers: Vec<String> = done.into_iter().flatten().flatten().collect();
-    if !failed.is_empty() {
-        answers.push(format!(
-            "{}\n",
-            serde_json::json!({ "systemMessage": failed_notice(&failed) })
-        ));
+    let mut got = Gathered {
+        answers: Vec::new(),
+        failed: Vec::new(),
+    };
+    for ((name, _), state) in checks.into_iter().zip(done) {
+        match state {
+            State::Running | State::Panicked => got.failed.push(name),
+            State::Answered(None) => {}
+            State::Answered(Some(answer)) => {
+                got.answers.push((name, answer));
+                if first_only {
+                    break;
+                }
+            }
+        }
     }
-    answers
+    got
 }
 
 /// 答えを 1 つに合わせる (上の「答えの合わせ方」)。1 つならそのまま返す。JSON の object でない答えは、2 つ以上のときは除く
@@ -177,6 +220,7 @@ mod tests {
     //!
     //! - 遅い (時間切れ)・panic する・壊れた JSON・object でない JSON・大きい出力の検査が混ざっても、ほかの検査の「止める」が返る。どの並びでも同じで、
     //!   時間切れの分より長く待たない。答えずに終わった検査の名前を画面に出し (文は Linux の入口と同じ)、黙った検査の名前は出さない
+    //! - 最初の答えだけを集めるとき: 渡した順で最初の答えが決まれば、後ろの遅い検査を待たず、名前も出さない。前の検査が答えずに終われば名前が残る
     //! - 答えが 1 つなら 1 字も変えない。0 なら None
     //! - 合わせた答えが、同じ答えを出す偽の hook を並べた Linux の入口 (bash-hooks.sh) と同じ
     //! - 検査の時間切れは Linux の入口と同じ
@@ -223,13 +267,13 @@ mod tests {
                 let mut checks = vec![says("guard", deny("止める"))];
                 checks.insert(usize::from(!bad_first), check("bad", f));
                 let start = Instant::now();
-                let answers = gather(checks, Duration::from_millis(400));
+                let got = gather(checks, Duration::from_millis(400), false);
                 assert!(start.elapsed() < Duration::from_secs(10), "{kind}");
                 let mut want = deny("止める");
                 if ["遅い", "panic する"].contains(&kind) {
                     want["systemMessage"] = json!(failed_notice(&["bad".to_string()]));
                 }
-                assert_eq!(parsed(merge(&answers)), want, "{kind} (先: {bad_first})");
+                assert_eq!(parsed(merged(got)), want, "{kind} (先: {bad_first})");
             }
         }
     }
@@ -249,9 +293,9 @@ mod tests {
             slow("c"),
         ];
         let start = Instant::now();
-        let answers = gather(checks, Duration::from_millis(500));
+        let got = gather(checks, Duration::from_millis(500), false);
         assert!(start.elapsed() < Duration::from_secs(10));
-        let v = parsed(merge(&answers));
+        let v = parsed(merged(got));
         assert_eq!(
             v["hookSpecificOutput"],
             deny("止める")["hookSpecificOutput"]
@@ -271,6 +315,47 @@ mod tests {
             entry.contains(&format!("{head}${{names%・}}{tail}")),
             "{head} … {tail}"
         );
+    }
+
+    #[test]
+    fn the_first_answer_ends_the_wait() {
+        let slow = |n: &str| {
+            check(n, || {
+                std::thread::sleep(Duration::from_secs(20));
+                Some("late".to_string())
+            })
+        };
+        let quiet = check("quiet", || None);
+        let bad = check("bad", || panic!("わざと"));
+        let start = Instant::now();
+        let got = gather(
+            vec![
+                quiet,
+                bad,
+                says("first", deny("1")),
+                says("second", deny("2")),
+                slow("slow"),
+            ],
+            Duration::from_secs(15),
+            true,
+        );
+        assert!(start.elapsed() < Duration::from_secs(10));
+        assert_eq!(got.failed, ["bad"]);
+        assert_eq!(
+            got.answers,
+            [("first".to_string(), format!("{}\n", deny("1")))]
+        );
+        // 前の検査がまだ答えていなければ、後ろの答えが先に来ても待つ
+        let late = check("late", || {
+            std::thread::sleep(Duration::from_millis(300));
+            Some("late".to_string())
+        });
+        let got = gather(
+            vec![late, says("second", deny("2"))],
+            Duration::from_secs(15),
+            true,
+        );
+        assert_eq!(got.answers, [("late".to_string(), "late".to_string())]);
     }
 
     #[test]
@@ -333,31 +418,13 @@ mod tests {
             if !parity::available() {
                 continue;
             }
-            let t = TempDir::new("hook-entry");
-            let entry = parity::repo_file("nix/files/claude/hooks/bash-hooks.sh");
-            let script = t.write("bash-hooks.sh", &std::fs::read_to_string(entry).unwrap());
-            for name in [
-                "gist-guard",
-                "install-iac-guard",
-                "lang-nudge",
-                "public-vocab-guard",
-                "ntn-auth-nudge",
-            ]
-            .iter()
-            .chain(&slots)
-            {
-                t.write(&format!("{name}.sh"), "exit 0\n");
-            }
-            for (slot, line) in slots.iter().zip(&lines) {
-                t.write(&format!("{slot}.answer"), line);
-                t.write(
-                    &format!("{slot}.sh"),
-                    &format!(
-                        "cat -- '{}'\n",
-                        t.path().join(format!("{slot}.answer")).display()
-                    ),
-                );
-            }
+            let bodies: Vec<String> = answers.iter().map(parity::says).collect();
+            let hooks: Vec<(&str, &str)> = slots
+                .into_iter()
+                .zip(bodies.iter().map(String::as_str))
+                .collect();
+            let t = parity::deployed_with(&hooks);
+            let script = t.path().join("bash-hooks.sh");
             let input = json!({"tool_name": "Bash", "tool_input": {"command": "ls"}}).to_string();
             let linux = parity::run_bash_args(&script, &["PreToolUse"], &input, &[]);
             assert_eq!(parity::parsed(&linux), Some(want), "{answers:?}");

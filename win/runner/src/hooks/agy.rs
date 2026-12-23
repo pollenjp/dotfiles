@@ -1,19 +1,19 @@
-//! Windows の Antigravity (`agy`) の PreToolUse フック用アダプタ (`dotfiles-agy.exe agy-hook <名前>`)。
+//! Windows の Antigravity (`agy`) の hook の口 (`dotfiles-agy.exe agy-hook <名前>…`)。
 //!
-//! Linux の `nix/files/agy/hooks/agy-pretool-adapter.sh` に当たる。Antigravity が stdin に渡す camelCase の
-//! PreToolUse JSON を Claude Code 形式 (snake_case) へ変換して既存の Rust guard (`crate::hooks::run`) へ渡し、
+//! Linux の `nix/files/agy/hooks/agy-hooks.sh` (入口 `bash-hooks.sh` が読む) に当たる。名前が 2 つ以上なら、1 回の起動で並べて流し、答えを 1 つに
+//! する (`run_all`。agy は合う hook を 1 本ずつ順に起こすので、1 本ずつ登録すると、待ちが hook の数だけ延びる)。
+//!
+//! Antigravity が stdin に渡す camelCase の PreToolUse JSON を Claude Code 形式 (snake_case) へ変換して既存の Rust guard (`crate::hooks::run`) へ渡し、
 //! `permissionDecision == "deny"` のときだけ `{"decision":"deny","reason":"..."}\n` を返す。
 //! それ以外 (許可・沈黙・対象外ツール・不正 JSON・未知の guard 名) は常に `{"decision":"allow"}\n` を返す。
 //! Windows の agy は run_command を PowerShell で流すので、シェルのコマンドは `tool_name` を `hooks::AGENT_SHELL_TOOL` (Windows では
 //! `PowerShell`) にして渡し、guard に PowerShell の書き方で読ませる (Linux のアダプタは Bash)。
 //!
-//! 念押しの hook (nudge。`agy-hook pr-assignee-nudge` を PostToolUse、`agy-hook nudge-inject` を PreInvocation に登録する) は、Linux の
-//! `nix/files/agy/hooks/agy-nudge-adapter.sh` に当たる。agy の PostToolUse には文脈に文を差し込む口が無い (出力は overwriteResult だけ) ので、
-//! PostToolUse では入力を Claude Code の形へ直して nudge (`crate::hooks::pr_assignee_nudge`) を流し、出た文を会話ごとの控え
+//! 念押しの hook (nudge) は PostToolUse に、`agy-hook nudge-inject` は PreInvocation に登録する。agy の PostToolUse には文脈に文を差し込む口が
+//! 無い (出力は overwriteResult だけ) ので、PostToolUse では入力を Claude Code の形へ直して nudge (`crate::hooks::pr_assignee_nudge`) を流し、出た文を会話ごとの控え
 //! (`<artifactDirectoryPath>\scratch\dotfiles-nudge.jsonl`) に 1 行足すだけにする (stdout は `{}`)。video-offer-nudge も PostToolUse
 //! (run_command と、新しく作る write_to_file) に、lang-nudge も PostToolUse (run_command) に置き、lang-nudge は PreToolUse の入力として流す
-//! (agy の PreToolUse にも差し込む口が無い。Linux の agy-nudge-adapter.sh の `--event PreToolUse`)。PreInvocation (モデルを呼ぶ直前。
-//! 道具の結果を返したあとにも毎回走る) が控えを取り出して消し、同じ文を 1 回にまとめて injectSteps の systemMessage で差し込む
+//! (agy の PreToolUse にも差し込む口が無い)。PreInvocation (モデルを呼ぶ直前。道具の結果を返したあとにも毎回走る) が控えを取り出して消し、同じ文を 1 回にまとめて injectSteps の systemMessage で差し込む
 //! (控えが無ければ `{}`)。控えの形・取り出し方は bash の版と同じ。
 //!
 //! run-through-nudge (`agy-hook run-through-nudge` を PostToolUse の read_file・view_file に登録する) は、agy に Skill tool が無いので、
@@ -24,6 +24,7 @@ use crate::hooks::{self, field};
 use crate::process::Sys;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Windows の Antigravity の PreToolUse に登録する guard 名 (7 件。ref-review-gate は repo の ref-review の skill の PR の関門の写しで、cwd から
 /// 上の repo の `.claude/skills/*/scripts/pr_gate.py` を見る)
@@ -39,8 +40,7 @@ pub const NAMES: [&str; 7] = [
 
 /// Windows の Antigravity の PostToolUse に登録する念押しの hook の名前 (Windows の Claude Code に写したもののうち、agy に場面のあるもの。
 /// run-through-nudge は、runner の手順 agy-superpowers が配る superpowers の skill を読んだとき。lang-nudge は Claude Code では PreToolUse だが、
-/// agy の PreToolUse には文を差し込む口が無いので PostToolUse に置き、PreToolUse の入力として流す (Linux の agy-nudge-adapter.sh の
-/// `--event PreToolUse`。コマンドを打った後の知らせになる))
+/// agy の PreToolUse には文を差し込む口が無いので PostToolUse に置き、PreToolUse の入力として流す (コマンドを打った後の知らせになる))
 pub const NUDGES: [&str; 4] = [
     "lang-nudge",
     "pr-assignee-nudge",
@@ -57,7 +57,7 @@ pub const ALLOW_JSON: &str = "{\"decision\":\"allow\"}\n";
 /// PostToolUse・PreInvocation で何もしないときの JSON 1 行
 pub const EMPTY_JSON: &str = "{}\n";
 
-/// 念押しの控えのファイルの名前 (`<artifactDirectoryPath>\scratch\` の下。Linux の agy-nudge-adapter.sh と同じ)
+/// 念押しの控えのファイルの名前 (`<artifactDirectoryPath>\scratch\` の下。Linux の agy-hooks.sh と同じ)
 pub const PENDING_NAME: &str = "dotfiles-nudge.jsonl";
 
 /// Antigravity の hook を実行し、stdout へ出す JSON 1 行 (改行付き) を返す。guard の名前は PreToolUse、念押しの名前は PostToolUse、
@@ -76,23 +76,71 @@ pub fn run(name: &str, raw: &str, sys: &dyn Sys) -> String {
     let Ok(input) = serde_json::from_str::<Value>(raw) else {
         return ALLOW_JSON.to_string();
     };
-    let Some(claude_input) = to_claude_input(&input) else {
-        return ALLOW_JSON.to_string();
-    };
-    let Ok(claude_raw) = serde_json::to_string(&claude_input) else {
-        return ALLOW_JSON.to_string();
-    };
-    let Some(answer) = hooks::run(name, &claude_raw, sys) else {
-        return ALLOW_JSON.to_string();
-    };
-    let Ok(parsed) = serde_json::from_str::<Value>(answer.trim()) else {
-        return ALLOW_JSON.to_string();
-    };
-    if field(&parsed, &["hookSpecificOutput", "permissionDecision"]) == "deny" {
-        let reason = field(&parsed, &["hookSpecificOutput", "permissionDecisionReason"]);
-        return format!("{}\n", json!({ "decision": "deny", "reason": reason }));
+    match deny_reason(name, &input, sys) {
+        Some(reason) => deny_json(&reason),
+        None => ALLOW_JSON.to_string(),
     }
-    ALLOW_JSON.to_string()
+}
+
+/// `names` の hook を 1 回で流し、stdout へ出す JSON 1 行を返す (`agy-hook <名前> <名前>…`)。guard (PreToolUse) は `names` の順で最初の「止める」の
+/// わけだけを返す (agy は止めた hook の後ろを流さないので、1 本ずつ登録したときと同じ)。念押し (PostToolUse) は出た文を `names` の順で控えに足す。
+/// 答えずに終わった hook の名前は、止めるときはわけの後ろに、ほかは控えに書く (どちらの出力にも画面に出す口が無い)
+pub fn run_all(names: &[String], raw: &str, sys: &'static dyn Sys) -> String {
+    if let [name] = names {
+        return run(name, raw, sys);
+    }
+    let nudges = names.iter().all(|n| NUDGES.contains(&n.as_str()));
+    let Ok(input) = serde_json::from_str::<Value>(raw).map(Arc::new) else {
+        return if nudges { EMPTY_JSON } else { ALLOW_JSON }.to_string();
+    };
+    let checks = names.iter().map(|name| {
+        let (n, input) = (name.clone(), Arc::clone(&input));
+        let check: hooks::entry::Check = (
+            name.clone(),
+            Arc::new(move || {
+                if nudges {
+                    nudge_message(&n, &input, sys)
+                } else if NAMES.contains(&n.as_str()) {
+                    deny_reason(&n, &input, sys)
+                } else {
+                    None
+                }
+            }),
+        );
+        check
+    });
+    let got = hooks::entry::gather(checks.collect(), hooks::entry::CHECK_LIMIT, !nudges);
+    finish(nudges, &input, got)
+}
+
+/// 集めた答え (guard は止めるわけ、念押しは文) から stdout へ出す JSON を作り、控えに書くものを書く
+fn finish(nudges: bool, input: &Value, got: hooks::entry::Gathered) -> String {
+    let notice = (!got.failed.is_empty()).then(|| hooks::entry::failed_notice(&got.failed));
+    if !nudges && let Some((_, reason)) = got.answers.first() {
+        return deny_json(&match notice {
+            Some(notice) => format!("{reason}\n\n{notice}"),
+            None => reason.clone(),
+        });
+    }
+    let mut messages = got.answers;
+    messages.extend(notice.map(|notice| ("agy-hook".to_string(), notice)));
+    if let Some(dir) = artifact_dir(input) {
+        keep(&dir, input, &messages);
+    }
+    if nudges { EMPTY_JSON } else { ALLOW_JSON }.to_string()
+}
+
+fn deny_json(reason: &str) -> String {
+    format!("{}\n", json!({ "decision": "deny", "reason": reason }))
+}
+
+/// guard を流し、止めるならそのわけを返す
+fn deny_reason(name: &str, input: &Value, sys: &dyn Sys) -> Option<String> {
+    let claude_raw = to_claude_input(input)?.to_string();
+    let answer = hooks::run(name, &claude_raw, sys)?;
+    let parsed = serde_json::from_str::<Value>(answer.trim()).ok()?;
+    (field(&parsed, &["hookSpecificOutput", "permissionDecision"]) == "deny")
+        .then(|| field(&parsed, &["hookSpecificOutput", "permissionDecisionReason"]))
 }
 
 /// 入力の artifactDirectoryPath (agy が会話ごとに作る dir)。絶対パスの dir でなければ None
@@ -106,21 +154,22 @@ fn nudge(name: &str, raw: &str, sys: &dyn Sys) {
     let Ok(input) = serde_json::from_str::<Value>(raw) else {
         return;
     };
-    let Some(dir) = artifact_dir(&input) else {
-        return;
-    };
-    let Some(home) = hooks::home(sys) else {
-        return;
-    };
-    let config = home.join(".gemini").join("config");
+    if let Some(dir) = artifact_dir(&input)
+        && let Some(message) = nudge_message(name, &input, sys)
+    {
+        keep(&dir, &input, &[(name.to_string(), message)]);
+    }
+}
+
+/// 念押しの hook を流し、文脈に差し込む文を返す
+fn nudge_message(name: &str, input: &Value, sys: &dyn Sys) -> Option<String> {
+    let config = hooks::home(sys)?.join(".gemini").join("config");
     let event = if name == "lang-nudge" {
         "PreToolUse"
     } else {
         "PostToolUse"
     };
-    let Some(claude_input) = to_claude_post_input(&input, event, &config.join("skills")) else {
-        return;
-    };
+    let claude_input = to_claude_post_input(input, event, &config.join("skills"))?;
     let answer = match name {
         "lang-nudge" => {
             let raw = claude_input.to_string();
@@ -130,33 +179,36 @@ fn nudge(name: &str, raw: &str, sys: &dyn Sys) {
         "run-through-nudge" => hooks::run_through_nudge::run_for(&claude_input, Some("agy")),
         "video-offer-nudge" => hooks::video_offer_nudge::run_in(&claude_input, &config, sys),
         _ => None,
-    };
-    let Some(answer) = answer else {
-        return;
-    };
-    let Ok(parsed) = serde_json::from_str::<Value>(answer.trim()) else {
-        return;
-    };
+    }?;
+    let parsed = serde_json::from_str::<Value>(answer.trim()).ok()?;
     let message = field(&parsed, &["hookSpecificOutput", "additionalContext"]);
-    if message.is_empty() {
-        return;
-    }
+    (!message.is_empty()).then_some(message)
+}
+
+/// 文 (hook の名前と文) を、渡した順で会話の控えに足す (失敗はどれも黙って捨てる)
+fn keep(dir: &Path, input: &Value, messages: &[(String, String)]) {
     let scratch = dir.join("scratch");
-    if std::fs::create_dir_all(&scratch).is_err() {
+    if messages.is_empty() || std::fs::create_dir_all(&scratch).is_err() {
         return;
     }
-    let line = json!({
-        "nudge": name,
-        "toolCallId": field(&input, &["toolCall", "id"]),
-        "message": message,
-    });
+    let lines: String = messages
+        .iter()
+        .map(|(name, message)| {
+            let line = json!({
+                "nudge": name,
+                "toolCallId": field(input, &["toolCall", "id"]),
+                "message": message,
+            });
+            format!("{line}\n")
+        })
+        .collect();
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(scratch.join(PENDING_NAME))
     {
-        let _ = writeln!(f, "{line}");
+        let _ = f.write_all(lines.as_bytes());
     }
 }
 
@@ -202,7 +254,7 @@ fn inject(raw: &str) -> String {
     )
 }
 
-/// Antigravity の PostToolUse 入力を、念押しの hook が読む Claude Code の入力へ変換する (Linux の agy-nudge-adapter.sh と同じ)。
+/// Antigravity の PostToolUse 入力を、念押しの hook が読む Claude Code の入力へ変換する (Linux の agy-hooks.sh と同じ)。
 /// run_command と、新しく作る write_to_file と、skill の置き場 `skills` (`~/.gemini/config/skills`) の `<名前>/SKILL.md` を頭から読む
 /// read_file・view_file だけ。run_command はシェルのコマンド (`tool_name` は `hooks::AGENT_SHELL_TOOL`) にし、`result` (agy が渡す道具の
 /// 出力の文) を `tool_response.stdout`、`error` を `error` へ。write_to_file は Overwrite も Append も true でなく error が空なら、新しく
@@ -394,6 +446,9 @@ mod tests {
     //! - MCP の gist ツール名 (mcp_github_create_gist 等) が mcp__ に正規化されて gist-guard で deny になる
     //! - 対象外ツール・壊れた JSON・未知の guard 名は {"decision":"allow"} を返す
     //! - Linux の agy-pretool-adapter.sh + gist-guard.sh と同じ判定を返す (DOTFILES_WIN_BASH_PARITY=1)
+    //! - 名前を 2 つ以上渡す: guard は渡した順で最初に止めるものの答え、念押しは 1 本ずつ流したときと同じ控えになる。壊れた入力でも allow・`{}`
+    //! - 答えのまとめ方 (最初の「止める」のわけ・答えずに終わった hook の名前の書き場所・控えの順) が、同じ答えを出す偽の hook を並べた Linux の
+    //!   入口と同じ (DOTFILES_WIN_BASH_PARITY=1)
     //! - 念押し: PostToolUse の run_command を Bash (result → tool_response.stdout・error・session_id・subagent の agent_id) に直し、
     //!   pr-assignee-nudge の文を `<artifactDirectoryPath>/scratch/dotfiles-nudge.jsonl` に足して `{}` を返す。skill は
     //!   `~/.gemini/config/skills` で見る。nudge-inject は控えを injectSteps の systemMessage にして消し (同じ文は 1 回)、2 回目は `{}`
@@ -690,8 +745,9 @@ mod tests {
         if !hooks::parity::available() {
             return;
         }
-        let adapter = hooks::parity::repo_file("nix/files/agy/hooks/agy-nudge-adapter.sh");
-        let nudge_sh = hooks::parity::repo_file("nix/files/claude/hooks/run-through-nudge.sh");
+        let linux_hooks = hooks::parity::deployed();
+        let adapter = linux_hooks.path().join("agy-nudge-adapter.sh");
+        let nudge_sh = linux_hooks.path().join("run-through-nudge.sh");
         let nudge_arg = nudge_sh.to_string_lossy().into_owned();
         let cases: [(&str, &str, Value, Value); 6] = [
             (
@@ -778,8 +834,9 @@ mod tests {
         if !hooks::parity::available() {
             return;
         }
-        let adapter = hooks::parity::repo_file("nix/files/agy/hooks/agy-nudge-adapter.sh");
-        let nudge_sh = hooks::parity::repo_file("nix/files/claude/hooks/pr-assignee-nudge.sh");
+        let linux_hooks = hooks::parity::deployed();
+        let adapter = linux_hooks.path().join("agy-nudge-adapter.sh");
+        let nudge_sh = linux_hooks.path().join("pr-assignee-nudge.sh");
         let nudge_arg = nudge_sh.to_string_lossy().into_owned();
         for (cmd, result) in [
             ("gh pr create -t x -b y", "https://github.com/o/r/pull/3\n"),
@@ -797,7 +854,7 @@ mod tests {
             // Linux の版
             let (t, brain) = nudge_home();
             let home = t.path().join("home").to_string_lossy().into_owned();
-            let envs = [("HOME", Some(home.as_str()))];
+            let envs = [("HOME", Some(home.as_str())), ("PJP_PR_ASSIGNEE", None)];
             let out =
                 hooks::parity::run_bash_args(&adapter, &[&nudge_arg], &input_for(&brain), &envs);
             assert_eq!(out.trim(), "{}");
@@ -1077,14 +1134,170 @@ mod tests {
         );
     }
 
+    /// 控えの行 (hook の名前と文)
+    fn pending(brain: &Path) -> Vec<(String, String)> {
+        std::fs::read_to_string(brain.join("scratch").join(PENDING_NAME))
+            .unwrap_or_default()
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .map(|v| (field(&v, &["nudge"]), field(&v, &["message"])))
+            .collect()
+    }
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|n| (*n).to_string()).collect()
+    }
+
+    #[test]
+    fn many_names_answer_like_one_by_one() {
+        let (t, brain) = nudge_home();
+        t.write(
+            "home/.gemini/config/skills/pjp-dep-release-age/SKILL.md",
+            "x",
+        );
+        let sys: &'static FakeSys = Box::leak(Box::new(
+            FakeSys::new(|_| crate::process::RunResult {
+                exit: crate::process::Exit::Code(0),
+                output: Vec::new(),
+            })
+            .with_env(home_env(), &t.path().join("home").to_string_lossy()),
+        ));
+        let mut denied = 0;
+        for command in [
+            "ls -la",
+            "gh gist create a.txt",
+            "pip install foo",
+            "op read op://a/b/c",
+            "op read x; gh gist create a.txt; pip install foo",
+        ] {
+            let input = json!({"cwd": brain.to_string_lossy(), "toolCall": {"name": "run_command", "args": {"CommandLine": command}}}).to_string();
+            let want = NAMES
+                .iter()
+                .map(|n| run(n, &input, sys))
+                .find(|a| a != ALLOW_JSON);
+            denied += usize::from(want.is_some());
+            assert_eq!(
+                run_all(&names(&NAMES), &input, sys),
+                want.unwrap_or_else(|| ALLOW_JSON.to_string()),
+                "{command}"
+            );
+        }
+        assert_eq!(denied, 4);
+
+        let input = post_input(
+            &brain,
+            "npm install x; gh pr create -t x",
+            "https://github.com/o/r/pull/3",
+        );
+        for name in NUDGES {
+            assert_eq!(run(name, &input, sys), EMPTY_JSON);
+        }
+        let want = pending(&brain);
+        assert!(want.len() >= 2, "{want:?}");
+        std::fs::remove_dir_all(brain.join("scratch")).unwrap();
+        assert_eq!(run_all(&names(&NUDGES), &input, sys), EMPTY_JSON);
+        assert_eq!(pending(&brain), want);
+
+        for broken in ["", "{broken", "[]", "{}"] {
+            assert_eq!(run_all(&names(&NAMES), broken, sys), ALLOW_JSON, "{broken}");
+            assert_eq!(
+                run_all(&names(&NUDGES), broken, sys),
+                EMPTY_JSON,
+                "{broken}"
+            );
+        }
+    }
+
+    #[test]
+    fn gathers_answers_like_the_linux_entry() {
+        if !hooks::parity::available() {
+            return;
+        }
+        let got = |answers: &[(&str, &str)], failed: &[&str]| hooks::entry::Gathered {
+            answers: answers
+                .iter()
+                .map(|(n, a)| ((*n).to_string(), (*a).to_string()))
+                .collect(),
+            failed: names(failed),
+        };
+        let deny = |reason: &str| {
+            hooks::parity::says(
+                &json!({"hookSpecificOutput": {"permissionDecision": "deny", "permissionDecisionReason": reason}}),
+            )
+        };
+        let say = |text: &str| {
+            hooks::parity::says(&json!({"hookSpecificOutput": {"additionalContext": text}}))
+        };
+        let (_t, brain) = nudge_home();
+        let scratch = brain.join("scratch");
+        let input = post_input(&brain, "ls", "x");
+        let v: Value = serde_json::from_str(&input).unwrap();
+        let linux = |event: &str, bodies: &[(&str, &str)]| {
+            let _ = std::fs::remove_dir_all(&scratch);
+            let t = hooks::parity::deployed_with(bodies);
+            let entry = t.path().join("bash-hooks.sh");
+            let out = hooks::parity::run_bash_args(&entry, &[event, "agy"], &input, &[]);
+            let kept: Vec<String> = pending(&brain).into_iter().map(|(_, m)| m).collect();
+            let _ = std::fs::remove_dir_all(&scratch);
+            (hooks::parity::parsed(&out), kept)
+        };
+        let ours = |nudges: bool, g: hooks::entry::Gathered| {
+            let out = finish(nudges, &v, g);
+            let kept: Vec<String> = pending(&brain).into_iter().map(|(_, m)| m).collect();
+            (hooks::parity::parsed(&out), kept)
+        };
+        // 止めるとき: 最初のわけの後ろに、答えずに終わった hook の名前
+        assert_eq!(
+            ours(
+                false,
+                got(&[("install-iac-guard", "1 つ目")], &["gist-guard"])
+            ),
+            linux(
+                "PreToolUse",
+                &[
+                    ("gist-guard", "exit 3\n"),
+                    ("install-iac-guard", &deny("1 つ目")),
+                    ("xref-guard", &deny("2 つ目")),
+                ]
+            )
+        );
+        // 止めないとき: 名前は控えに
+        assert_eq!(
+            ours(false, got(&[], &["gist-guard", "xref-guard"])),
+            linux(
+                "PreToolUse",
+                &[("gist-guard", "exit 3\n"), ("xref-guard", "exit 3\n")]
+            )
+        );
+        let _ = std::fs::remove_dir_all(&scratch);
+        assert_eq!(
+            ours(
+                true,
+                got(
+                    &[("lang-nudge", "l"), ("pr-assignee-nudge", "p")],
+                    &["video-offer-nudge"]
+                )
+            ),
+            linux(
+                "PostToolUse",
+                &[
+                    ("lang-nudge", &say("l")),
+                    ("pr-assignee-nudge", &say("p")),
+                    ("video-offer-nudge", "exit 3\n"),
+                ]
+            )
+        );
+    }
+
     /// Linux の agy-pretool-adapter.sh + gist-guard.sh と判定 (decision) が一致する
     #[test]
     fn parity_with_linux_adapter() {
         if !hooks::parity::available() {
             return;
         }
-        let adapter = hooks::parity::repo_file("nix/files/agy/hooks/agy-pretool-adapter.sh");
-        let gist = hooks::parity::repo_file("nix/files/claude/hooks/gist-guard.sh");
+        let linux_hooks = hooks::parity::deployed();
+        let adapter = linux_hooks.path().join("agy-pretool-adapter.sh");
+        let gist = linux_hooks.path().join("gist-guard.sh");
         let sys = FakeSys::new(|_| unreachable!());
 
         for input in [

@@ -236,6 +236,45 @@ pub(crate) mod parity {
         p
     }
 
+    /// 配った形 (入口 bash-hooks.sh・エージェントごとの直し方・hook が 1 つの dir に並ぶ) に写した dir
+    pub fn deployed() -> crate::testutil::TempDir {
+        let t = crate::testutil::TempDir::new("hooks-deployed");
+        for agent in ["claude", "agy", "codex"] {
+            let dir = repo_file(&format!("nix/files/{agent}/hooks"));
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.extension().is_some_and(|e| e == "sh") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    t.write(&path.file_name().unwrap().to_string_lossy(), &text);
+                }
+            }
+        }
+        t
+    }
+
+    /// `deployed` の、hook を偽物に替えたもの。`bodies` (hook の名前と中身) のほかは黙る
+    pub fn deployed_with(bodies: &[(&str, &str)]) -> crate::testutil::TempDir {
+        let t = deployed();
+        for entry in std::fs::read_dir(t.path()).unwrap() {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            if !name.ends_with("-hooks.sh") {
+                t.write(&name, "exit 0\n");
+            }
+        }
+        for (name, body) in bodies {
+            t.write(&format!("{name}.sh"), body);
+        }
+        t
+    }
+
+    /// 答え `answer` を出す偽の hook の中身
+    pub fn says(answer: &serde_json::Value) -> String {
+        format!(
+            "printf '%s\\n' '{}'\n",
+            answer.to_string().replace('\'', r"'\''")
+        )
+    }
+
     /// bash の script を、stdin に `input` を渡して流し、stdout を返す。`envs` は足す環境変数 (`None` は外す)。
     pub fn run_bash(
         script: &Path,

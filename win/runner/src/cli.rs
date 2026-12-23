@@ -52,13 +52,13 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
                                                           dotfiles-claude.exe の写しでも受ける)
   dotfiles-win claude-statusline [--cc-pages-port <port>] Claude Code の status line (同じ口。📄top の cc-pages の port は既定 7777。
                                                           ホストの値の [ccPages] port を書いたホストだけ claude-statusline が足す)
-  dotfiles-win agy-hook <名前>                            Antigravity (agy) の hook (guard は PreToolUse、pr-assignee-nudge は PostToolUse、
+  dotfiles-win agy-hook <名前>…                           Antigravity (agy) の hook (guard は PreToolUse、念押しは PostToolUse、
                                                           nudge-inject は PreInvocation。stdin の camelCase JSON を読む。
                                                           agy-files が写した %USERPROFILE%\\.gemini\\config\\hooks\\dotfiles-agy.exe を hooks.json が呼ぶ口)
   dotfiles-win agy-statusline [--cc-pages-port <port>]    Antigravity (agy) の status line (同じ口。port は claude-statusline と同じ)
   agy-git.exe [引数…]                                     この exe の写し (agy-files が %LOCALAPPDATA%\\dotfiles\\bin に置く)。
                                                           git の設定 (GIT_CONFIG_*・GCM_INTERACTIVE=never) を渡して agy.exe を起こす
-  dotfiles-win codex-hook <名前>                          Codex CLI の hook (guard は PreToolUse、pr-assignee-nudge は PostToolUse。
+  dotfiles-win codex-hook <名前>…                         Codex CLI の hook (guard は PreToolUse、念押しは PreToolUse と PostToolUse。
                                                           stdin の JSON を読む。codex-files が写した
                                                           %USERPROFILE%\\.codex\\hooks\\dotfiles-codex.exe を hooks.json が呼ぶ口)
   codex-git.exe [引数…]                                   この exe の写し (codex-files が %LOCALAPPDATA%\\dotfiles\\bin に置く)。
@@ -458,13 +458,13 @@ pub fn claude_entry(
     }
 }
 
-/// Antigravity (agy) の hook と status line の口 (`agy-hook <名前>`・`agy-statusline`)。
+/// Antigravity (agy) の hook と status line の口 (`agy-hook <名前>…`・`agy-statusline`)。
 /// `agy_exe` (`dotfiles-agy.exe`) では他のコマンドを流さない。終了コードは常に 0。
 pub fn agy_entry(
     args: &[String],
     agy_exe: bool,
     stdin: &mut dyn std::io::Read,
-    sys: &dyn Sys,
+    sys: &'static dyn Sys,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Option<i32> {
@@ -476,20 +476,17 @@ pub fn agy_entry(
     match args.first().map(String::as_str) {
         Some("agy-hook") => {
             let input = read_stdin();
-            match args.get(1) {
-                Some(name) if args.len() == 2 => {
-                    let answer = crate::hooks::agy::run(name, &input, sys);
-                    let _ = out.write_all(answer.as_bytes());
-                }
-                _ => {
-                    let _ = writeln!(
-                        err,
-                        "agy-hook: hook の名前を 1 つ渡してください ({})",
-                        crate::hooks::agy::NAMES.join("・")
-                    );
-                    let _ = out.write_all(crate::hooks::agy::ALLOW_JSON.as_bytes());
-                }
-            }
+            let answer = if args.len() > 1 {
+                crate::hooks::agy::run_all(&args[1..], &input, sys)
+            } else {
+                let _ = writeln!(
+                    err,
+                    "agy-hook: hook の名前を 1 つ以上渡してください ({})",
+                    crate::hooks::agy::NAMES.join("・")
+                );
+                crate::hooks::agy::ALLOW_JSON.to_string()
+            };
+            let _ = out.write_all(answer.as_bytes());
             Some(0)
         }
         Some("agy-statusline") => {
@@ -510,13 +507,13 @@ pub fn agy_entry(
     }
 }
 
-/// Codex CLI の hook の口 (`codex-hook <名前>`)。
+/// Codex CLI の hook の口 (`codex-hook <名前>…`)。
 /// `codex_exe` (`dotfiles-codex.exe`) では他のコマンドを流さない。終了コードは常に 0。
 pub fn codex_entry(
     args: &[String],
     codex_exe: bool,
     stdin: &mut dyn std::io::Read,
-    sys: &dyn Sys,
+    sys: &'static dyn Sys,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Option<i32> {
@@ -528,19 +525,14 @@ pub fn codex_entry(
     match args.first().map(String::as_str) {
         Some("codex-hook") => {
             let input = read_stdin();
-            match args.get(1) {
-                Some(name) if args.len() == 2 => {
-                    if let Some(answer) = crate::hooks::codex::run(name, &input, sys) {
-                        let _ = out.write_all(answer.as_bytes());
-                    }
-                }
-                _ => {
-                    let _ = writeln!(
-                        err,
-                        "codex-hook: hook の名前を 1 つ渡してください ({})",
-                        crate::hooks::codex::NAMES.join("・")
-                    );
-                }
+            if args.len() < 2 {
+                let _ = writeln!(
+                    err,
+                    "codex-hook: hook の名前を 1 つ以上渡してください ({})",
+                    crate::hooks::codex::NAMES.join("・")
+                );
+            } else if let Some(answer) = crate::hooks::codex::run_all(&args[1..], &input, sys) {
+                let _ = out.write_all(answer.as_bytes());
             }
             Some(0)
         }
@@ -1164,7 +1156,8 @@ mod tests {
     /// Antigravity (agy) の hook と status line の口: 常に終了コード 0、hook は JSON を返し、dotfiles-agy.exe では runner を流さない
     #[test]
     fn agy_entry_points() {
-        let sys = crate::testutil::FakeSys::new(|_| unreachable!());
+        let sys: &'static crate::testutil::FakeSys =
+            Box::leak(Box::new(crate::testutil::FakeSys::new(|_| unreachable!())));
         let call = |args: &[&str], agy_exe: bool, stdin: &str| {
             let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
             let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -1172,7 +1165,7 @@ mod tests {
                 &args,
                 agy_exe,
                 &mut stdin.as_bytes(),
-                &sys,
+                sys,
                 &mut out,
                 &mut err,
             );
@@ -1186,6 +1179,8 @@ mod tests {
         let (code, out, _) = call(&["agy-hook", "gist-guard"], true, gist);
         assert_eq!(code, Some(0));
         assert!(out.contains("\"deny\""), "{out}");
+        let many = ["agy-hook", "docs-guard", "gist-guard", "xref-guard"];
+        assert_eq!(call(&many, true, gist).1, out);
         let (code, out, err) = call(&["agy-hook"], true, gist);
         assert_eq!(code, Some(0));
         assert_eq!(out, crate::hooks::agy::ALLOW_JSON);
@@ -1206,7 +1201,8 @@ mod tests {
     /// Codex CLI の hook の口: 常に終了コード 0、止めるときだけ JSON を返し、dotfiles-codex.exe では runner を流さない
     #[test]
     fn codex_entry_points() {
-        let sys = crate::testutil::FakeSys::new(|_| unreachable!());
+        let sys: &'static crate::testutil::FakeSys =
+            Box::leak(Box::new(crate::testutil::FakeSys::new(|_| unreachable!())));
         let call = |args: &[&str], codex_exe: bool, stdin: &str| {
             let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
             let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -1214,7 +1210,7 @@ mod tests {
                 &args,
                 codex_exe,
                 &mut stdin.as_bytes(),
-                &sys,
+                sys,
                 &mut out,
                 &mut err,
             );
@@ -1228,6 +1224,8 @@ mod tests {
         let (code, out, _) = call(&["codex-hook", "gist-guard"], true, gist);
         assert_eq!(code, Some(0));
         assert!(out.contains("\"deny\""), "{out}");
+        let many = ["codex-hook", "docs-guard", "gist-guard", "xref-guard"];
+        assert!(call(&many, true, gist).1.contains("\"deny\""));
         let (code, out, err) = call(&["codex-hook"], true, gist);
         assert_eq!((code, out.as_str()), (Some(0), ""));
         assert!(err.contains("docs-guard"), "{err}");

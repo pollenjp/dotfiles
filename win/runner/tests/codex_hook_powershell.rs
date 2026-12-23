@@ -1,4 +1,4 @@
-//! codex-hooks の手順が hooks.json に書く hook の command (`hook_command`) を、Windows の Codex CLI と同じ形で本物の PowerShell に
+//! codex-hooks の手順が hooks.json に書く hook の command (`hook_command`・`hook_command_all`) を、Windows の Codex CLI と同じ形で本物の PowerShell に
 //! 渡して起こす。Codex はユーザーの shell (pwsh。無ければ Windows PowerShell 5.1) を `<shell> -NoProfile -Command <command>` で起こす
 //! (Codex の `codex-rs/core/src/shell.rs` の `derive_exec_args`)。2026-11-25 より後の Codex は、command の後ろに終了コードを
 //! 保つ行 (`if ($?) { exit 0 }` …) を自分で足すので、足さない形と足した形の両方で起こす (`codex-rs/hooks/src/engine/command_runner.rs`)。
@@ -6,7 +6,7 @@
 //! ## 確かめること
 //!
 //! - 空白・`$ % & ( ) ^ @ !`・バッククォート・`'`・`; , = + # { } ~`・`[ ]`・ASCII でない字を含むプロファイルのパス (と `[`・`]`・`[a]`
-//!   だけのパス) に置いた偽の exe に、引数が `codex-hook <guard>` のとおりに届き、stdin のバイトもそのまま届き、exe の終了コード
+//!   だけのパス) に置いた偽の exe に、引数が `codex-hook <名前>…` のとおりに (1 つでも、まとめても) 届き、stdin のバイトもそのまま届き、exe の終了コード
 //!   (0・2・7) が PowerShell の終了コードになる (pwsh と Windows PowerShell 5.1 の両方)。`[a]` は、ワイルドカードとして読むと合う
 //!   `a` にも別の exe を置き、そちらが起きないことも見る
 //! - exe が無い (起きない) ときは、終了コード 1 で返る (0 で返ると、Codex は hook が通ったと読む)。`a` に別の exe があっても `[a]` の
@@ -22,7 +22,7 @@
 mod common;
 
 use common::{TempDir, which};
-use dotfiles_win::steps::codex_hooks::{REGISTRATIONS, hook_command};
+use dotfiles_win::steps::codex_hooks::{REGISTRATIONS, hook_command, hook_command_all};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -160,9 +160,11 @@ fn powershell_passes_argv_stdin_and_exit_code_to_the_hook_exe() {
         let exe = place_hook(&t, profile, &fake);
         place_decoy(&t, *decoy);
         for shell in &shells {
-            for (_, guard) in REGISTRATIONS {
-                let command = hook_command(&exe, guard).unwrap();
-                let want = format!("arg:\"codex-hook\"\narg:\"{guard}\"\nstdin:{stdin_hex}\n");
+            let all: Vec<&str> = REGISTRATIONS.iter().map(|(_, guard)| *guard).collect();
+            for names in [&all[..1], &all[..]] {
+                let command = hook_command_all(&exe, names).unwrap();
+                let args: String = names.iter().map(|n| format!("arg:\"{n}\"\n")).collect();
+                let want = format!("arg:\"codex-hook\"\n{args}stdin:{stdin_hex}\n");
                 for script in codex_scripts(&command) {
                     for code in [0, 2, 7] {
                         let out = run_shell(

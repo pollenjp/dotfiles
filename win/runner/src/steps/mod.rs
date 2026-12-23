@@ -48,6 +48,7 @@ pub mod hc_hub;
 pub mod herdr_app_keys;
 pub mod herdr_app_mods;
 pub mod herdr_app_pjp_spaces;
+mod hook_groups;
 pub mod import_pr;
 pub mod international;
 #[cfg(test)]

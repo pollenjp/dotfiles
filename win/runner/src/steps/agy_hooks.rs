@@ -1,12 +1,17 @@
 //! agy-hooks (order 50): Windows の Antigravity (`agy`) の `%USERPROFILE%\.gemini\config\hooks.json` に、
-//! runner が写した `dotfiles-agy.exe` (`agy-hook <guard>`) の guard (`REGISTRATIONS`) と念押しの hook (nudge) を `dotfiles-*` トップレベルキーで
+//! runner が写した `dotfiles-agy.exe` (`agy-hook <名前>…`) の guard (`REGISTRATIONS`) と念押しの hook (nudge) を `dotfiles-*` トップレベルキーで
 //! 部分管理する。Linux の `nix/scripts/bootstrap-agy-hooks.sh` に当たる。
 //!
-//! 念押しは Windows の Claude Code に写したもののうち agy に場面のあるもの (`NUDGE_REGISTRATIONS`): キー `dotfiles-<名前>` の PostToolUse に
-//! `agy-hook <名前>` (pr-assignee-nudge・lang-nudge は matcher `run_command`、video-offer-nudge は `run_command|write_to_file`、run-through-nudge は
-//! `read_file|view_file`。agy に Skill tool は無く、skill の SKILL.md をこの道具で読む。どれも文を会話ごとの控えに書く) を、キー
-//! `dotfiles-nudge-inject` の PreInvocation に `agy-hook nudge-inject` (控えを次のモデルの呼び出しの前に injectSteps で差し込む) を置く
-//! (agy の PostToolUse・PreToolUse には文脈に文を差し込む口が無い。`crate::hooks::agy`)。superpowers の skill は手順 agy-superpowers が配る。
+//! agy は合う hook を 1 本ずつ順に起こすので、キー `dotfiles-hooks` 1 つにまとめ、tool を 1 回使うたびに exe が 1 回だけ起きる形で登録する
+//! (`super::hook_groups`。dotfiles-private の ADR 176)。キーの名前の順で dotfiles-ask-reason の後ろ、dotfiles-op-reason の前に流れる (guard は、
+//! op-reason の hook が頭に理由を足す前のコマンドを見る。Linux と同じ)。まとめた登録を前の版の exe に渡すと、名前を 1 つしか受けず、どの守りも
+//! 流れない。そこで口の exe がこの runner と同じ中身のときだけまとめ、違えば (agy-files がまだ写していない・写せなかった) 1 本ずつ登録して知らせる。
+//!
+//! 念押しは Windows の Claude Code に写したもののうち agy に場面のあるもの (`NUDGE_REGISTRATIONS`): PostToolUse に `agy-hook <名前>`
+//! (pr-assignee-nudge・lang-nudge は matcher `run_command`、video-offer-nudge は `run_command|write_to_file`、run-through-nudge は
+//! `read_file|view_file`。agy に Skill tool は無く、skill の SKILL.md をこの道具で読む。どれも文を会話ごとの控えに書く) を、PreInvocation に
+//! `agy-hook nudge-inject` (控えを次のモデルの呼び出しの前に injectSteps で差し込む) を置く (agy の PostToolUse・PreToolUse には文脈に文を
+//! 差し込む口が無い。`crate::hooks::agy`)。superpowers の skill は手順 agy-superpowers が配る。
 //!
 //! 既存のユーザー定義キーと順序は `ojson` で保持し、古い `dotfiles-*` キーは掃除する。
 //! 変更があるときだけ前の中身を `%LOCALAPPDATA%\dotfiles\state\agy-hooks\backup\` へ退避してから原子的に書き換える。
@@ -28,6 +33,8 @@
 use super::agy_files::{hook_exe, is_safe_unquoted_cmd_path, resolve_hook_exe};
 use super::ask_reason_hook;
 use super::claude_accounts::BIN_DIR_REL;
+use super::claude_hook::{ENTRY_TIMEOUT_SECS, exe_is_current};
+use super::hook_groups;
 use super::op_reason_hook;
 use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::{Ctx, join_segments};
@@ -39,8 +46,10 @@ use std::path::{Path, PathBuf};
 /// バックアップの保持数
 const BACKUPS: usize = 10;
 
-/// 登録する guard: `(トップレベルキー, matcher, guard 名)`。キーは `dotfiles-<guard 名>` (Linux の bootstrap-agy-hooks.sh と同じ形。Windows
-/// だけの op-guard・ref-review-gate も)
+/// まとめた登録のキー (Linux の bootstrap-agy-hooks.sh と同じ)
+pub const HOOKS_KEY: &str = "dotfiles-hooks";
+
+/// 登録する guard: `(1 本ずつ登録するときのキー, matcher, guard 名)`。キーは `dotfiles-<guard 名>`
 pub const REGISTRATIONS: &[(&str, &str, &str)] = &[
     (
         "dotfiles-docs-guard",
@@ -67,7 +76,7 @@ pub const REGISTRATIONS: &[(&str, &str, &str)] = &[
     ("dotfiles-ref-review-gate", "run_command", "ref-review-gate"),
 ];
 
-/// 念押しの hook: `(トップレベルキー, PostToolUse の matcher, hook 名)`。キーと matcher は Linux の bootstrap-agy-hooks.sh と同じ
+/// 念押しの hook: `(1 本ずつ登録するときのキー, PostToolUse の matcher, hook 名)`
 pub const NUDGE_REGISTRATIONS: &[(&str, &str, &str)] = &[
     (
         "dotfiles-pr-assignee-nudge",
@@ -87,7 +96,7 @@ pub const NUDGE_REGISTRATIONS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// 念押しの控えを差し込む PreInvocation の hook のキー
+/// 念押しの控えを差し込む PreInvocation の hook の、1 本ずつ登録するときのキー
 pub const INJECT_KEY: &str = "dotfiles-nudge-inject";
 
 // dotfiles-ref.LINT.IfChange(compact-guard-key)
@@ -113,7 +122,7 @@ pub fn compact_guard_command(exe: &Path, sub: &str) -> Result<String, String> {
     Ok(format!("{} compact-guard {sub}", exe.display()))
 }
 
-/// op-reason の SSH の理由の hook のキー (dotfiles-* の名前空間。キーの名前の順で dotfiles-public-vocab-guard・dotfiles-xref-guard より前に流れる)
+/// op-reason の SSH の理由の hook のキー (dotfiles-* の名前空間。キーの名前の順で dotfiles-hooks の後ろに流れる)
 pub const OP_REASON_KEY: &str = "dotfiles-op-reason";
 
 /// op-reason の SSH の理由の hook の command (`<op-reason.exe> --hook agy`。`hook_command` と同じく引用符を付けない)。空白や cmd の特殊な
@@ -158,7 +167,7 @@ pub fn path(ctx: &Ctx) -> PathBuf {
 
 /// Go 製 `agy` の `exec.Command("cmd", "/c", command)` で安全に実行できる hook コマンド文字列を組み立てる。
 /// Go の `syscall.EscapeArg` は `"` を `\"` へエスケープして `cmd.exe` がコマンドを認識できなくなるため、
-/// 二重引用符を付けずに組み立てる。空白や cmd 特殊文字を含むパスはそのまま書かず `Err` を返す。
+/// 二重引用符を付けずに組み立てる。空白や cmd 特殊文字を含むパスはそのまま書かず `Err` を返す。`guard` は hook の名前 (2 つ以上なら空白で並べる)
 pub fn hook_command(exe: &Path, guard: &str) -> Result<String, String> {
     if !is_safe_unquoted_cmd_path(exe) {
         return Err(format!(
@@ -190,13 +199,14 @@ fn load(p: &Path) -> Result<(OValue, bool), String> {
 /// `dotfiles-*` 以外のキーと順序を保持し、guard と念押しの `dotfiles-*` エントリ (と、`op` があれば op-reason の hook、`ask` が
 /// あれば ask-reason の hook) を反映した JSON を返す。
 /// `op` は置く op-reason の hook の op-reason.exe、`ask` は置く ask-reason の hook の ask-reason.exe (どちらも引用符なしで書けるパス。None
-/// なら置かない)
+/// なら置かない)。`grouped` なら guard と念押しをキー `HOOKS_KEY` 1 つにまとめ、でなければ 1 本ずつのキーにする
 pub fn with_hooks(
     before: &OValue,
     exe: &Path,
     pjp_hub: &Path,
     op: Option<&Path>,
     ask: Option<&Path>,
+    grouped: bool,
 ) -> Result<OValue, String> {
     let OValue::Object(entries) = before else {
         return Err("object でない (中身が {…} でない)".to_string());
@@ -206,7 +216,8 @@ pub fn with_hooks(
         .filter(|(k, _)| !k.starts_with("dotfiles-"))
         .cloned()
         .collect();
-    for (key, matcher, guard) in REGISTRATIONS {
+    let one_by_one = |list: &'static [(&str, &str, &str)]| if grouped { &[] } else { list };
+    for (key, matcher, guard) in one_by_one(REGISTRATIONS) {
         let cmd = hook_command(exe, guard)?;
         let hook = OValue::Object(vec![
             ("type".to_string(), OValue::String("command".to_string())),
@@ -222,7 +233,7 @@ pub fn with_hooks(
         let body = OValue::Object(vec![("PreToolUse".to_string(), OValue::Array(vec![group]))]);
         out.push(((*key).to_string(), body));
     }
-    for (key, matcher, nudge) in NUDGE_REGISTRATIONS {
+    for (key, matcher, nudge) in one_by_one(NUDGE_REGISTRATIONS) {
         let hook = OValue::Object(vec![
             ("type".to_string(), OValue::String("command".to_string())),
             (
@@ -251,13 +262,19 @@ pub fn with_hooks(
             OValue::String(hook_command(exe, crate::hooks::agy::INJECT)?),
         ),
     ]);
-    out.push((
-        INJECT_KEY.to_string(),
-        OValue::Object(vec![(
-            "PreInvocation".to_string(),
-            OValue::Array(vec![inject]),
-        )]),
-    ));
+    let inject = ("PreInvocation".to_string(), OValue::Array(vec![inject]));
+    if grouped {
+        out.push((
+            HOOKS_KEY.to_string(),
+            OValue::Object(vec![
+                ("PreToolUse".to_string(), groups(exe, REGISTRATIONS)?),
+                ("PostToolUse".to_string(), groups(exe, NUDGE_REGISTRATIONS)?),
+                inject,
+            ]),
+        ));
+    } else {
+        out.push((INJECT_KEY.to_string(), OValue::Object(vec![inject])));
+    }
     // compact-guard: PreInvocation (全会話警告・反復ブレーキ) と Stop (ハブ自動 /compact)
     let compact_pre = OValue::Object(vec![
         ("type".to_string(), OValue::String("command".to_string())),
@@ -348,6 +365,42 @@ pub fn with_hooks(
     Ok(OValue::Object(out))
 }
 
+/// 登録の表 `list` の matcher と hook の名前を、1 本ずつ登録したときに agy が流す順 (キーの名前の順) に並べる (止めるわけは最初の 1 つが返るので、
+/// 順が変わると返す文が変わる)
+fn by_name(list: &[(&str, &'static str, &'static str)]) -> Vec<(&'static str, &'static str)> {
+    let mut rows: Vec<_> = list.iter().map(|(_, m, name)| (*m, *name)).collect();
+    rows.sort_by_key(|(_, name)| *name);
+    rows
+}
+
+/// `list` をまとめた登録の組の並び。2 つ以上を流す組には、検査 1 つの時間切れより長い timeout を付ける (agy の既定は 30 秒で、切れると
+/// guard が全部外れて通る)
+fn groups(exe: &Path, list: &[(&str, &'static str, &'static str)]) -> Result<OValue, String> {
+    let groups = hook_groups::grouped(&by_name(list)).into_iter().map(|g| {
+        let mut hook = vec![
+            ("type".to_string(), OValue::String("command".to_string())),
+            (
+                "command".to_string(),
+                OValue::String(hook_command(exe, &g.names.join(" "))?),
+            ),
+        ];
+        if g.names.len() > 1 {
+            hook.push((
+                "timeout".to_string(),
+                OValue::Number(ENTRY_TIMEOUT_SECS.into()),
+            ));
+        }
+        Ok(OValue::Object(vec![
+            ("matcher".to_string(), OValue::String(g.matcher)),
+            (
+                "hooks".to_string(),
+                OValue::Array(vec![OValue::Object(hook)]),
+            ),
+        ]))
+    });
+    Ok(OValue::Array(groups.collect::<Result<_, String>>()?))
+}
+
 pub struct AgyHooks;
 
 impl Step for AgyHooks {
@@ -412,12 +465,16 @@ impl Step for AgyHooks {
         // 空白入りホームかつ 8.3 短縮不可時は PATH 上の pjp-hub.exe (pjp-tools がユーザー PATH へ追加) へフォールバック
         let resolved_pjp_hub = resolve_hook_exe(hooks_dir, &pjp_hub, ctx.sys)
             .unwrap_or_else(|_| PathBuf::from("pjp-hub.exe"));
+        // 口の exe が前の版のままなら 1 本ずつ (この file の頭)。書かない check と dry-run は、同じ apply の中で agy-files が写した後に落ち着く、
+        // まとめた形と比べる
+        let current = exe_is_current(ctx, &exe);
         let after = match with_hooks(
             &before,
             &resolved_exe,
             &resolved_pjp_hub,
             resolved_op.as_deref(),
             resolved_ask.as_deref(),
+            current || !mode.writes(),
         ) {
             Ok(v) => v,
             Err(why) => {
@@ -459,14 +516,7 @@ impl Step for AgyHooks {
                     }
                     match fsutil::write_atomic(&p, after.to_pretty().as_bytes()) {
                         Ok(()) => {
-                            let count = REGISTRATIONS.len()
-                                + NUDGE_REGISTRATIONS.len()
-                                + 2
-                                + usize::from(resolved_op.is_some())
-                                + usize::from(resolved_ask.is_some());
-                            ctx.say(format!(
-                                "登録しました: {shown} の dotfiles-* フック ({count} 件)"
-                            ));
+                            ctx.say(format!("登録しました: {shown} の dotfiles-* フック"));
                             Outcome::new(Kind::Ok, "hooks.json の dotfiles-* フックを書いた")
                         }
                         Err(e) => Outcome::new(Kind::Failed, format!("{shown} を書けない ({e})")),
@@ -477,6 +527,16 @@ impl Step for AgyHooks {
         if !exe.is_file() {
             o = o.note(format!(
                 "hook の口 {} が無い。agy-files の手順が写す (dotfiles apply)",
+                exe.display()
+            ));
+        } else if !current {
+            let how = if mode.writes() {
+                "hook を 1 本ずつ登録した。agy-files の手順が写した後に流れ直して、1 つにまとめる"
+            } else {
+                "agy-files の手順が写した後に、hook を 1 つにまとめて登録する"
+            };
+            o = o.note(format!(
+                "hook の口 {} がこの runner と違う。{how}",
                 exe.display()
             ));
         }
@@ -521,11 +581,11 @@ impl Step for AgyHooks {
 mod tests {
     //! ## 確かめること
     //!
-    //! - 登録する guard と念押しの名前は口 (hooks::agy) が受ける名前と同じで、キーは dotfiles-<名前>
-    //! - 新規作成で guard の dotfiles-* キーが二重引用符なし形式で書かれ、2 回目は登録済みでバックアップを作らない
-    //! - 念押し: dotfiles-pr-assignee-nudge の PostToolUse (matcher run_command) に `agy-hook pr-assignee-nudge`、dotfiles-nudge-inject の
-    //!   PreInvocation (組なし) に `agy-hook nudge-inject` を置く。dotfiles-run-through-nudge の PostToolUse (matcher read_file|view_file) に
-    //!   `agy-hook run-through-nudge` を置く
+    //! - 登録する guard と念押しの名前は口 (hooks::agy) が受ける名前と同じで、1 本ずつのキーは dotfiles-<名前>
+    //! - まとめた形: キー dotfiles-hooks 1 つに、PreToolUse・PostToolUse の tool ごとに 1 件だけが当たる組 (hook の名前はキーの名前の順。2 つ以上なら
+    //!   timeout 付き) と、PreInvocation の `agy-hook nudge-inject` を、二重引用符なしで書く。2 回目は登録済みでバックアップを作らない
+    //! - 道具ごとに流す hook とその順は、Linux の入口の表 (agy-hooks.sh) と同じ
+    //! - 口の exe がこの runner と同じ中身のときだけまとめ、違えば 1 本ずつ登録して知らせ、流し直させる。どちらの形からも、もう一方の形へ移れる
     //! - ユーザー定義キーと順序を維持し、古い dotfiles-* キーや旧引用符付き形式を差し替え、変更時にバックアップを作成する
     //! - 空白入りホームでは 8.3 短縮パスを使い、8.3 取得不可時は hooks\dotfiles-agy.exe 相対パスへフォールバックする
     //! - 壊れた JSON は上書きせず Failed になる
@@ -543,6 +603,17 @@ mod tests {
     use crate::manifest::Roots;
     use crate::process::{Exit, RunResult};
     use crate::testutil::{FakeSys, TempDir};
+
+    /// まとめた形の `super::with_hooks`
+    fn with_hooks(
+        before: &OValue,
+        exe: &Path,
+        pjp_hub: &Path,
+        op: Option<&Path>,
+        ask: Option<&Path>,
+    ) -> Result<OValue, String> {
+        super::with_hooks(before, exe, pjp_hub, op, ask, true)
+    }
 
     /// 登録する名前と、口 (`hooks::agy`) が受ける名前が同じ (口は知らない名前を黙って通すので、食い違うと guard が効かない)。キーは
     /// `dotfiles-<名前>`
@@ -579,19 +650,35 @@ mod tests {
         let after = with_hooks(&before, exe, pjp_hub, None, None).unwrap();
         let pretty = after.to_pretty();
         assert!(pretty.find("\"z-user\"").unwrap() < pretty.find("\"a-user\"").unwrap());
-        assert!(
-            pretty.find("\"a-user\"").unwrap() < pretty.find("\"dotfiles-docs-guard\"").unwrap()
-        );
+        assert!(pretty.find("\"a-user\"").unwrap() < pretty.find("\"dotfiles-hooks\"").unwrap());
         let v = after.to_value();
-        assert!(v.get("dotfiles-obsolete").is_none());
-        let cmd = v["dotfiles-docs-guard"]["PreToolUse"][0]["hooks"][0]["command"]
-            .as_str()
-            .unwrap();
+        let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["a-user", COMPACT_GUARD_KEY, HOOKS_KEY, "z-user"]);
+        let hook = |names: &str| {
+            serde_json::json!({"type": "command", "command":
+                format!(r"C:\Users\alice\.gemini\config\hooks\dotfiles-agy.exe agy-hook {names}")})
+        };
+        let many = |names: &str| {
+            let mut h = hook(names);
+            h["timeout"] = serde_json::json!(ENTRY_TIMEOUT_SECS);
+            h
+        };
         assert_eq!(
-            cmd,
-            r"C:\Users\alice\.gemini\config\hooks\dotfiles-agy.exe agy-hook docs-guard"
+            v[HOOKS_KEY],
+            serde_json::json!({
+                "PreToolUse": [
+                    {"matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content", "hooks": [hook("docs-guard")]},
+                    {"matcher": "run_command", "hooks": [many("gist-guard install-iac-guard op-guard public-vocab-guard ref-review-gate xref-guard")]},
+                    {"matcher": "mcp_.*[Gg]ist.*|.*gist.*", "hooks": [hook("gist-guard")]}
+                ],
+                "PostToolUse": [
+                    {"matcher": "run_command", "hooks": [many("lang-nudge pr-assignee-nudge video-offer-nudge")]},
+                    {"matcher": "read_file|view_file", "hooks": [hook("run-through-nudge")]},
+                    {"matcher": "write_to_file", "hooks": [hook("video-offer-nudge")]}
+                ],
+                "PreInvocation": [hook("nudge-inject")]
+            })
         );
-        assert!(!cmd.contains('"'));
         assert_eq!(
             with_hooks(&after, exe, pjp_hub, None, None)
                 .unwrap()
@@ -599,28 +686,12 @@ mod tests {
             v
         );
 
-        // 念押しの hook と compact-guard
         assert_eq!(
             v[COMPACT_GUARD_KEY],
             serde_json::json!({
                 "PreInvocation": [{"type": "command", "command": r"C:\Users\alice\AppData\Local\dotfiles\bin\pjp-hub.exe compact-guard pre-invocation", "timeout": 10}],
                 "Stop": [{"type": "command", "command": r"C:\Users\alice\AppData\Local\dotfiles\bin\pjp-hub.exe compact-guard stop", "timeout": 10}]
             })
-        );
-        assert_eq!(
-            v["dotfiles-pr-assignee-nudge"],
-            serde_json::json!({"PostToolUse": [{"matcher": "run_command", "hooks": [{"type": "command",
-                "command": r"C:\Users\alice\.gemini\config\hooks\dotfiles-agy.exe agy-hook pr-assignee-nudge"}]}]})
-        );
-        assert_eq!(
-            v["dotfiles-nudge-inject"],
-            serde_json::json!({"PreInvocation": [{"type": "command",
-                "command": r"C:\Users\alice\.gemini\config\hooks\dotfiles-agy.exe agy-hook nudge-inject"}]})
-        );
-        assert_eq!(
-            v["dotfiles-run-through-nudge"],
-            serde_json::json!({"PostToolUse": [{"matcher": "read_file|view_file", "hooks": [{"type": "command",
-                "command": r"C:\Users\alice\.gemini\config\hooks\dotfiles-agy.exe agy-hook run-through-nudge"}]}]})
         );
 
         // 空白や cmd 特殊文字を含むパスはそのまま書けない
@@ -632,6 +703,99 @@ mod tests {
             .is_err()
         );
         assert!(hook_command(Path::new(r"C:\Users\a&b\dotfiles-agy.exe"), "docs-guard").is_err());
+    }
+
+    /// 道具ごとに流す hook とその順が、Linux の入口の表と同じ (片方の OS にしか無い hook を除く)
+    #[test]
+    fn groups_follow_linux() {
+        for (arm, tool, list) in [
+            ("PreToolUse:Bash", "run_command", REGISTRATIONS),
+            (
+                "PreToolUse:Write | PreToolUse:Edit",
+                "write_to_file",
+                REGISTRATIONS,
+            ),
+            ("PreToolUse:*", ".*gist.*", REGISTRATIONS),
+            ("PostToolUse:Bash", "run_command", NUDGE_REGISTRATIONS),
+            ("PostToolUse:Write", "write_to_file", NUDGE_REGISTRATIONS),
+            ("PostToolUse:Skill", "read_file", NUDGE_REGISTRATIONS),
+        ] {
+            assert_eq!(
+                hook_groups::linux::ours(&by_name(list), tool),
+                hook_groups::linux::names("agy", arm),
+                "{arm}"
+            );
+        }
+    }
+
+    #[test]
+    fn single_keys_turn_into_the_grouped_one_and_back() {
+        let exe = Path::new(r"C:\h\dotfiles-agy.exe");
+        let hub = Path::new(r"C:\b\pjp-hub.exe");
+        let form = |from: &OValue, grouped: bool| {
+            super::with_hooks(from, exe, hub, None, None, grouped).unwrap()
+        };
+        let empty = OValue::parse("{}").unwrap();
+        let (single, grouped) = (form(&empty, false), form(&empty, true));
+        let v = single.to_value();
+        for (key, matcher, name) in REGISTRATIONS {
+            assert_eq!(
+                v[key],
+                serde_json::json!({"PreToolUse": [{"matcher": matcher, "hooks": [{"type": "command", "command": hook_command(exe, name).unwrap()}]}]})
+            );
+        }
+        for (key, matcher, name) in NUDGE_REGISTRATIONS {
+            assert_eq!(
+                v[key],
+                serde_json::json!({"PostToolUse": [{"matcher": matcher, "hooks": [{"type": "command", "command": hook_command(exe, name).unwrap()}]}]})
+            );
+        }
+        assert_eq!(
+            v[INJECT_KEY],
+            serde_json::json!({"PreInvocation": [{"type": "command", "command": hook_command(exe, "nudge-inject").unwrap()}]})
+        );
+        assert!(v.get(HOOKS_KEY).is_none(), "{v}");
+        assert_eq!(form(&single, true).to_value(), grouped.to_value());
+        assert_eq!(form(&grouped, false).to_value(), v);
+    }
+
+    #[test]
+    fn groups_only_when_the_hook_exe_is_current() {
+        let t = TempDir::new("agy-hooks-exe");
+        let runner = t.write("runner.exe", "new");
+        t.write("home/AppData/Local/dotfiles/bin/pjp-hub.exe", "x");
+        let sys = FakeSys::new(|_| unreachable!()).with_exe(&runner);
+        let mut out = Vec::new();
+        let mut ctx = Ctx {
+            repo: t.path().join("dotfiles"),
+            roots: Roots::from_home(&t.path().join("home")),
+            state_dir: t.path().join("state"),
+            host: HostValues::missing(Path::new("h.toml"), Groups::embedded().unwrap()),
+            sys: &sys,
+            out: &mut out,
+        };
+        for (have, grouped) in [("old", false), ("new", true), ("old", false)] {
+            t.write("home/.gemini/config/hooks/dotfiles-agy.exe", have);
+            let o = AgyHooks
+                .run(&mut ctx, Mode::Apply { force: false })
+                .remove(0);
+            assert_eq!(o.kind, Kind::Ok, "{o:?}");
+            assert_eq!(o.notes.is_empty(), grouped, "{o:?}");
+            // 知らせがあれば、agy-files の後にもう一度流す
+            let again = AgyHooks.apply_decision(&ctx, false, std::slice::from_ref(&o));
+            assert_eq!(matches!(again, ApplyDecision::Run), !grouped);
+            let text =
+                std::fs::read_to_string(t.path().join("home/.gemini/config/hooks.json")).unwrap();
+            let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(v.get(HOOKS_KEY).is_some(), grouped, "{text}");
+            assert_eq!(v.get("dotfiles-docs-guard").is_some(), !grouped, "{text}");
+            // 書かないときは、agy-files が写した後に変わることを出す (「登録した」とは言わない)
+            for mode in [Mode::Check, Mode::DryRun { force: false }] {
+                let o = AgyHooks.run(&mut ctx, mode).remove(0);
+                assert_eq!(o.kind == Kind::Ok, grouped, "{o:?}");
+                assert!(!o.notes.iter().any(|n| n.contains("登録した")), "{o:?}");
+            }
+        }
     }
 
     #[test]
@@ -756,8 +920,10 @@ mod tests {
     #[test]
     fn step_backs_up_and_rejects_broken_json() {
         let t = TempDir::new("agy-hooks");
+        let runner = t.write("runner.exe", "x");
+        t.write("home/.gemini/config/hooks/dotfiles-agy.exe", "x");
         let run = |mode: Mode| {
-            let sys = FakeSys::new(|_| unreachable!());
+            let sys = FakeSys::new(|_| unreachable!()).with_exe(&runner);
             let mut out = Vec::new();
             let mut ctx = Ctx {
                 repo: t.path().join("dotfiles"),
@@ -774,7 +940,7 @@ mod tests {
         assert_eq!(run(Mode::Check).kind, Kind::Ok);
         assert!(!t.path().join("state/agy-hooks/backup").exists());
 
-        // 旧形式 (二重引用符付き) は Check で Fix になり、Apply で引用符なしへ差し替えられバックアップされる
+        // 旧形式 (1 本ずつ・二重引用符付き) は Check で Fix になり、Apply で引用符なしのまとめた形へ差し替えられバックアップされる
         let hooks_path = t.path().join("home/.gemini/config/hooks.json");
         std::fs::write(
             &hooks_path,
@@ -785,7 +951,8 @@ mod tests {
         assert_eq!(run(Mode::Apply { force: false }).kind, Kind::Ok);
         let upgraded: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&hooks_path).unwrap()).unwrap();
-        let cmd = upgraded["dotfiles-docs-guard"]["PreToolUse"][0]["hooks"][0]["command"]
+        assert!(upgraded.get("dotfiles-docs-guard").is_none(), "{upgraded}");
+        let cmd = upgraded[HOOKS_KEY]["PreToolUse"][0]["hooks"][0]["command"]
             .as_str()
             .unwrap();
         assert!(
@@ -948,7 +1115,7 @@ mod tests {
             })
         );
         assert!(v.get(OP_REASON_KEY).is_some(), "{v}");
-        // agy はキーの名前の順に流す: dotfiles-ask-reason は dotfiles の guard と dotfiles-op-reason より前
+        // agy はキーの名前の順に流す: ask-reason → guard と念押し → op-reason
         let OValue::Object(entries) = &after else {
             panic!("object でない")
         };
@@ -958,8 +1125,10 @@ mod tests {
             .filter(|k| k.starts_with("dotfiles-"))
             .collect();
         names.sort_unstable();
-        assert_eq!(names.first(), Some(&ASK_REASON_KEY), "{names:?}");
-        assert!(ASK_REASON_KEY < OP_REASON_KEY);
+        assert_eq!(
+            names,
+            [ASK_REASON_KEY, COMPACT_GUARD_KEY, HOOKS_KEY, OP_REASON_KEY]
+        );
         assert_eq!(
             with_hooks(&after, exe, pjp_hub, Some(op), Some(ask))
                 .unwrap()
