@@ -6215,7 +6215,7 @@ ADR 124。中身は [`nix/pkgs/pjp-tools/README.md`](pkgs/pjp-tools/README.md))�
   道具で、このホストには入っていません」と出して終了コード 127。`pjp-<道具>` が無いときも 127 (入口は自分で終えるときに 2 を使わない。
   Claude Code の hook は 2 を「止める」と読み、ハブの guard の hook は入口から打つ)
 - 公開の道具は private な足し分を前提にしない。足し分 (`pjp-skills`・`~/.claude/skills/pjp-hc-hub-private/`) があるときだけ、その案内
-  (`pjp hub hello` の label の行のチケットの ID の案内・`pjp mark hook` の `pjp ticket wait` の添え書きなど) を出す
+  (`pjp hub hello` の label の行のチケットの ID の案内など) を出す
 - 確かめる: `pjp --version` (版・Release の key (Linux の Nix の build は空)・`pjp-skills` の場所の 3 行)。試験は flake の checks の
   `pjp-tools-test` (試験を外した package を `doCheck = true` に戻した build の中で cargo test)・`pjp-tools-lint` (fmt と clippy)。直すときは `nix develop ./nix#pjp-tools`
 

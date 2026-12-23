@@ -18,7 +18,7 @@ Orca の内部ブラウザのタブ (/s/<session id>/) <── panel が変わ�
 - `pjp hub panel push` (`pjp mark panel '<正本>'` も同じ) は正本を確かめ (誤りがあれば出さずに終了コード 1)、進み具合の木に道具が引いた子と
   PR のうち木に無い行を足し、`updated` を今にして `cc-pages panel` に渡す。正本のパスは控え (`pjp` の state の `orca-panel\`) に残り、
   Orca のハブの雛形の Stop の hook (`pjp mark hook stop`) がターンの終わりに木を引き直し、変わっていれば出し直す (子の状態と PR を追いつかせる)
-- 道具は正本を書き換えない。足すのは出す中身の木の行だけ
+- push は、出す中身の木に行を足すだけで、正本は書き換えない (正本に項目を書くのは、ハブが打つ `pjp hub panel qa`・`memo`)
 - cc-pages が PATH に無い・cc-pages に `panel` のサブコマンドが無い (古い cc-pages)・session id が無い (Claude Code 以外の CLI) ときは、
   道具が `note:` を出して何も出さない (`pjp hub panel open` は「panel は使わない」)。そのときは panel を使わず、返答の文だけで進める
 
@@ -65,7 +65,7 @@ pjp-hc-hub の `references/panel.md` の次の節を、そのまま使う (欄�
 | 節 | Orca での違い |
 | --- | --- |
 | 「書き方」と「panel.json を壊さない (書き換えるたびに読む)」 | 問い (questions) は描くだけで、選んで送る仕組みは無い。問いは返答の文で聞き、答えは端末で受ける。`herdr-app status` は見ない |
-| 「Q&A (ユーザーの問いへの答え)」・「メモ (会話中のふとした情報)」 | 項目の書き方と `panel-scripts.md` の手はそのまま (× の印は無いので、消す印は何も出ない) |
+| 「Q&A (ユーザーの問いへの答え)」・「メモ (会話中のふとした情報)」 | 項目の書き方と手 (`pjp hub panel qa`・`memo`) はそのまま |
 | 「チケット・進み具合・PR」 | 下の「進み具合の木 (type `work`)」 |
 | 図とミニ絵 (`panel-figures.md`) | そのまま (push が cc-pages に正本のフォルダを図の基準として渡す)。shot は使わず、見た目はタブを見る |
 
@@ -89,7 +89,7 @@ pjp-hc-hub の panel の手のうち、次は herdr-app のペインと mod の�
 
 - ペインを開く・閉じる・入れ替える (`pjp hub panel questions`・`pjp hub panel refocus`・`herdr-app do`)。`pjp hub panel open` は Orca では
   タブを開く (上の「開く」)
-- 押した印と消す印 (`panel.steps.json`・`panel.dismiss.json`。雛形が打つ `pjp hub panel marks` は空を返す)・開け閉めの覚え (`panel.view.json`)・段の answer と choices を
+- 押した印と消す印 (`panel.steps.json`・`panel.dismiss.json`。`pjp hub panel marks` は空を返す)・開け閉めの覚え (`panel.view.json`)・段の answer と choices を
   押して送る手。cc-pages は描くだけで、押しても会話へは返らない (段の answer・× の印は描かれても届かない)
 - 木の漏れの hook と、開いていない会話の hook (Orca の Stop の hook は正本を出し直すだけで、ターンを続けさせない)
-- `pjp hub bake`・`herdr-app shot` での見た目の確かめ (見た目はタブを見る)
+- `herdr-app shot` での見た目の確かめ (見た目はタブを見る。marks と図のずれを見る `pjp hub bake` は使う)

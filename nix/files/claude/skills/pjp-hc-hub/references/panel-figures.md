@@ -85,8 +85,8 @@ panel で動くのは marks だけ (SVG の中の CSS・SMIL・JS は動かな�
 - **pulse** (点滅する枠): ユーザーがする所の箱の rect と同じ `x`・`y`・`w`・`h`・`radius` (rx) と枠の色。1 枚に 2 つまで、今の番の手順の
   図だけに付け、済んだら外す。主役や推す案には付けない
 - **dot** (行って戻る点): 問い合わせと返事のような行き来 (`x1`,`y1` ↔ `x2`,`y2`、点の大きさは `size`)。向きのある流れは flow
-- **period はミリ秒** (pulse・dot の 1 往復。雛形は 1600)。秒で `1.6` と書かない (100〜86400000 の外は mod が端の値にし、`pjp hub bake` が
-  `!!` で知らせる)
+- **period はミリ秒** (pulse・dot の 1 往復。雛形は 1600)。秒で `1.6` と書かない (短すぎる・長すぎる値は mod が端の値にし、
+  `pjp hub bake` が `!!` で知らせる)
 - **label** (字): SVG を描き直さずに替えたい字。背景の無い字を重ねるだけで、下の SVG の字は隠れないので、替える字は初めから SVG に
   描かずに label で置く。`text` は字、`size` は字の大きさ、`x`,`y` は字の左上 (SVG の text の y は字の下の線)
 
@@ -121,8 +121,9 @@ SVG の根の width・height は、表に出る大きさ (viewBox) の **4 倍**
 3. 書いた SVG が XML として読めるかを見る: `[xml](Get-Content -Raw '<SVG>') | Out-Null` (文の中の `<`・`&` は `&lt;`・`&amp;`)
 
 panel の外 (HTML・ほかの文書) で図を動かして見せるなら、`pjp hub bake '<正本>' <節の id>… --out '<scratchpad>\baked'` で、marks を CSS の
-動きに焼いた写しを作る (ミニ絵の図のパス `fig/mini-<名前>.svg` を渡すと、焼かずに写す)。`!!` の行 (焼けない mark・色・period・縦横の比・
-粗い図・小さい字・形の多いミニ絵) は panel の図のずれでもあるので、正本か SVG を直す。`note:` は知らせだけ。写しは panel に載せない。
+動きに焼いた写しを作る (ミニ絵の図のパス `fig/mini-<名前>.svg` を渡すと、焼かずに写す)。`!!` の行 (焼けない mark・図の箱と線からずれた mark・色・
+period・縦横の比・粗い図・小さい字・形の多いミニ絵) は panel の図のずれでもあるので、正本か SVG を直す。`note:` は知らせだけ
+(「見た目で確かめる」と付いた行は、下の「見た目を確かめる」で見る)。写しは panel に載せない。
 
 ## 雛形
 
@@ -183,63 +184,9 @@ Remove-Item -Recurse -Force $ud -ErrorAction SilentlyContinue
 ## 確かめる
 
 1. XML として読めるか (上の「図を載せる」の 3.)。JSON は push が見る
-2. marks が図の箱と線に合っているか (下の script の `ずれ` の行を、出たわけのとおりに直す)
+2. `pjp hub bake '<正本>' <節の id> --out '<scratchpad>\bake-check'` の `!!` の行を、出たわけのとおりに直す (marks が図の箱と線に合って
+   いるか・細かさ・小さい字・marks の色と period)。直したら打ち直す。marks の無い図も流す
 3. shot で見る (下の「見た目を確かめる」)。点が線に沿って動くか、点滅の枠が箱に重なるか、字が箱からはみ出さないか
-
-```powershell
-# 埋めるもの: <SVG の絶対パス>・<panel.json の絶対パス>・<節の id>
-$fine = 4   # 根の width・height は viewBox の何倍か (「細かさ」)
-$svg = [xml](Get-Content -Raw '<SVG の絶対パス>')
-$sec = @((Get-Content -Raw '<panel.json の絶対パス>' | ConvertFrom-Json).sections | Where-Object { $_.id -eq '<節の id>' })[0]
-$rects = @($svg.SelectNodes("//*[local-name()='rect']"))
-$lines = @($svg.SelectNodes("//*[local-name()='line']"))
-$root = $svg.DocumentElement
-$w = $root.width; $h = $root.height
-$vb = @("$($root.viewBox)".Trim() -split '[\s,]+')
-if (-not $sec) { "ずれ  節 '<節の id>' が panel.json に無い" }
-elseif ($vb.Count -ne 4 -or "$($vb[2])" -ne "$($sec.width)" -or "$($vb[3])" -ne "$($sec.height)") {
-  "ずれ  viewBox: SVG '$($root.viewBox)' / 節 $($sec.width)x$($sec.height) (viewBox は 0 0 <節の width> <節の height>)" }
-elseif ("$w" -ne "$($fine * $sec.width)" -or "$h" -ne "$($fine * $sec.height)") {
-  "ずれ  細かさ: 根 ${w}x$h / 節の $fine 倍 $($fine * $sec.width)x$($fine * $sec.height) (「細かさ」)" }
-else { "ok    大きさ 節 $($sec.width)x$($sec.height)・根 ${w}x$h" }
-$on = { param($l, $px, $py)   # 点 (px, py) が線 l の上 (0.5 px まで) にあるか
-  $ax = [double]$l.x1; $ay = [double]$l.y1; $dx = [double]$l.x2 - $ax; $dy = [double]$l.y2 - $ay
-  $dd = $dx * $dx + $dy * $dy
-  if ($dd -eq 0) { return $false }
-  $t = (($px - $ax) * $dx + ($py - $ay) * $dy) / $dd
-  ($t -ge -0.001) -and ($t -le 1.001) -and ([math]::Abs($dx * ($py - $ay) - $dy * ($px - $ax)) / [math]::Sqrt($dd) -le 0.5) }
-foreach ($m in $sec.marks) {
-  # dotfiles-ref.LINT.IfChange(marks-period)
-  if (($m.kind -in @('pulse', 'dot')) -and ($null -ne $m.period)) {   # period はミリ秒で 100〜86400000 (「動きの置き方」)
-    $p = $m.period -as [double]
-    if ($null -eq $p -or $p -lt 100 -or $p -gt 86400000) { "ずれ  $($m.kind) の period $($m.period): ミリ秒で 100〜86400000 にする (秒で書いていないか)" }
-  }
-  if (($m.kind -eq 'flow') -and ($null -ne $m.speed)) {   # speed は 0 より大きい px/s
-    $s = $m.speed -as [double]
-    if ($null -eq $s -or $s -le 0) { "ずれ  flow の speed $($m.speed): 0 より大きい px/s にする (手本は 32)" }
-  }
-  # dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-hub-panel/main.js:marks-period, nix/pkgs/pjp-tools/crates/pjp-hc-hub/src/bake.rs:marks-period)
-  # dotfiles-ref.LINT.IfChange(marks-color)
-  if (($null -ne $m.color) -and (($m.color -isnot [string]) -or ($m.color -match '^#' -and $m.color -notmatch '^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$'))) {
-    "ずれ  $($m.kind) の color $($m.color): #rrggbb で書く" }
-  # dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-hub-panel/main.js:marks-color, nix/pkgs/pjp-tools/crates/pjp-hc-hub/src/bake.rs:marks-color)
-  if ($m.kind -eq 'pulse') {
-    $hit = @($rects | Where-Object { [double]$_.x -eq $m.x -and [double]$_.y -eq $m.y -and [double]$_.width -eq $m.w -and [double]$_.height -eq $m.h })
-    $r = if ($null -ne $m.radius) { [double]$m.radius } else { 8 }   # mod は radius が無ければ 8
-    $why = if (-not $hit) { '同じ x・y・幅・高さの rect が無い' }
-           elseif ([double]$hit[0].rx -ne $r) { "radius ($r) が rect の rx ($($hit[0].rx)) と違う" }
-           elseif ($hit[0].stroke -ne $m.color) { "color ($($m.color)) が rect の枠の色 ($($hit[0].stroke)) と違う" }
-    if ($why) { "ずれ  pulse $($m.x),$($m.y) $($m.w)x$($m.h): $why" } else { "ok    pulse $($m.x),$($m.y) $($m.w)x$($m.h)" }
-  } elseif ($m.kind -eq 'flow') {
-    $len = [math]::Round([math]::Sqrt([math]::Pow($m.x2 - $m.x1, 2) + [math]::Pow($m.y2 - $m.y1, 2)))
-    $why = if (-not ($lines | Where-Object { (& $on $_ $m.x1 $m.y1) -and (& $on $_ $m.x2 $m.y2) })) { '線の上に無い' }
-           elseif ($m.x1 -ne $m.x2 -and $m.y1 -ne $m.y2) { '斜め (横と縦の線に分ける)' }
-           elseif ($len -gt 60) { "$len px (60 px までに割って並べる)" }
-           elseif ($len -lt 40) { "$len px (箱の間を 40 px 以上にする)" }
-    if ($why) { "ずれ  flow $($m.x1),$($m.y1) -> $($m.x2),$($m.y2): $why" } else { "ok    flow $($m.x1),$($m.y1) -> $($m.x2),$($m.y2)" }
-  }
-}
-```
 
 ## 見た目を確かめる
 

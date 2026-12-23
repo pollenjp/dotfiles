@@ -48,6 +48,7 @@ nix develop ../..#pjp-tools --command cargo fmt --all
   core に、道具の今のフォルダ (ハブや子の worktree) を受け継がせない (受け継ぐと Windows ではその worktree を消せなくなる。win/README.md の
   「hc の core の今のフォルダ」)。フォルダに頼る hc は、絶対パスの `--cwd` か `--on` を付ける (hc は `--on` も `--cwd` も無い `hc run`・`hc exec`・
   `hc file` に、自分の今のフォルダを既定の cwd として送る)
+- 本物の hc で試すときの守り (ユーザーの core と herdr-app に触らない) は、nix/README.md の「ハブと子の道具 (pjp-tools)」
 - 依存を足す・上げるときは、公開から 7 日以上たった版にする (`Cargo.toml` の冒頭)
 - 個人の値 (ユーザー名・ホスト名・機器名・tailnet の IP・公開鍵・メール) と、Dev Tracker のチケットの ID・URL を書かない (公開の repo)。
   試験の値は作った名前 (`host-a`・`wsl1`・`user`・`ABC-1` など) にする
