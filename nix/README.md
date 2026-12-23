@@ -6218,6 +6218,9 @@ ADR 124。中身は [`nix/pkgs/pjp-tools/README.md`](pkgs/pjp-tools/README.md))�
   (`pjp hub hello` の label の行のチケットの ID の案内・`pjp mark hook` の `pjp ticket wait` の添え書きなど) を出す
 - 確かめる: `pjp --version` (版・Release の key (Linux の Nix の build は空)・`pjp-skills` の場所の 3 行)。試験は flake の checks の
   `pjp-tools-test` (試験を外した package を `doCheck = true` に戻した build の中で cargo test)・`pjp-tools-lint` (fmt と clippy)。直すときは `nix develop ./nix#pjp-tools`
+- 本物の hc で試すときは、ユーザーの core と herdr-app に触らない: `HC_TERMINAL_ID`・`HC_SCOPE`・`HC_TERMINAL_SOCKET` を外し、自分専用の `HC_SESSION` と
+  一時の `HOME`・`XDG_*` で `hc server start` した core に、偽の claude (引数を控えて sleep する script) を PATH の先頭に置いて試す
+  (`XDG_RUNTIME_DIR` は socket のために短いパス)。終わったら `hc server stop`
 
 ```sh
 nix run ./nix#pjp-tools -- --version      # switch せずに試す
