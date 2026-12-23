@@ -541,6 +541,8 @@
           # install-iac-guard.sh と public-vocab-guard.sh が xref-guard.sh から写した lexer の本文が同じか。hooks/ を丸ごと渡す
           hook-lexer-copy-test = scriptTest "hook-lexer-copy" ./files/claude/hooks;
           gist-guard-test = scriptTest "gist-guard" ./files/claude/hooks/gist-guard.sh;
+          # Bash の hook の入口。隣の hook を source するので、hooks/ を丸ごと渡す
+          bash-hooks-test = scriptTest "bash-hooks" ./files/claude/hooks;
           docs-guard-test = scriptTest "docs-guard" ./files/claude/hooks/docs-guard.sh;
           pr-assignee-nudge-test = scriptTest "pr-assignee-nudge" ./files/claude/hooks/pr-assignee-nudge.sh;
           lang-nudge-test = scriptTest "lang-nudge" ./files/claude/hooks/lang-nudge.sh;
@@ -1003,6 +1005,14 @@
               ;
           };
           claude-ssh-agent-notice-state = import ./tests/claude-ssh-agent-notice.nix {
+            inherit
+              lib
+              pkgs
+              mkHome
+              system
+              ;
+          };
+          claude-bash-hooks-state = import ./tests/claude-bash-hooks.nix {
             inherit
               lib
               pkgs

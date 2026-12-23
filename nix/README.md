@@ -3688,6 +3688,17 @@ store 上の read-only ファイルへの symlink なので、編集は実行ユ
 **スクリプト本体だけを Nix が配置し、登録はこのコマンドで行う。**
 冪等で、既存の設定は保持する。
 
+Bash のコマンドを見る hook（下の節の nix-managed-guard・ssh-agent-notice・xref-guard・op-reason-guard・gist-guard・install-iac-guard・
+lang-nudge・public-vocab-guard・ntn-auth-nudge）は 1 本ずつ登録せず、入口 `nix/files/claude/hooks/bash-hooks.sh` を `PreToolUse`・`PostToolUse`・
+`PostToolUseFailure` の `Bash` に 1 件ずつ登録する（0 以外で終わった Bash は `PostToolUseFailure` にだけ来る）。入口は入力を 1 回だけ読み、hook を
+並べて流して、答えを 1 つに合わせる（1 本ずつ登録すると、軽いコマンドでも Bash 1 回ごとに 60 回を超えるプログラムが起きる。dotfiles-private の
+ADR 174）。hook を足す・外すときは入口の並びと、Windows の `win/runner/src/steps/claude_hook.rs` の `REGISTRATIONS` を直す。
+
+- 1 本が落ちても（構文の誤り・壊れた出力・時間切れ）、ほかの hook の答えは返る。hook 1 本の時間切れ（540 秒）は、入口の登録の `timeout`
+  （600 秒）より短い。落ちた・切った hook は、会話の画面に「⚠ 答えずに終わった hook: <名前>」と出る
+- 止める答えが 2 つ以上あれば、わけを全部つないで返す。答えの合わせ方は `bash-hooks.sh` の頭
+- 前の版が 1 本ずつ登録した組は、このコマンドが外す。確かめるのは `jq '.hooks.PreToolUse' ~/.claude/settings.json`
+
 #### 解説動画を作る場面を知らせるフック
 
 `PostToolUse` フック（`nix/files/claude/hooks/video-offer-nudge.sh`）。設計を書き出した・
@@ -3802,9 +3813,7 @@ ssh で入ったマシンの agent は手元の PC から転送された接続�
   接続（設定の一覧の道具・`nixos-rebuild` の `--target-host` など）は、説明を「理由 (Bash の説明から): <説明>」と出し、次から付けるよう
   Claude に足す 1 文は出さない（hook が付ける）
 - 64 KB（gawk・mawk の無いマシンでは 16 KB）を超えるコマンドは読まない（Bash を待たせないため）
-- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks` の `PreToolUse`・`PostToolUse`・`PostToolUseFailure`
-  に 1 件ずつ（`Bash`）足す。0 以外で終わった Bash には PostToolUse が来ず、PostToolUseFailure だけが来る
-  （Claude Code 2.1.306 で確かめた）
+- 入口 `bash-hooks.sh` が `PreToolUse`・`PostToolUse`・`PostToolUseFailure` で流す（[フックの登録](#フックの登録冪等更新時も毎回走る)）
 
 #### SSH の呼び出しに理由を付けるフック
 
@@ -3873,7 +3882,7 @@ pjp-dev-tracker の「repo に書くもの」）。判断は script がするの
   変数に入れたコマンド、`gh api` で書くコメント、`gh pr create --fill` は見えない。64 KB（gawk・mawk の無いマシンでは 16 KB）を
   超えるコマンドは中を読まず、参照か `git … push` があれば止めて、本文をファイルにするかコマンドを分けるよう返す
 - ユーザーが手で打つ push・PR は止めない（git の pre-push hook は使わない）
-- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 1 件（`Bash`）足す
+- 入口 `bash-hooks.sh` が `PreToolUse` で流す（[フックの登録](#フックの登録冪等更新時も毎回走る)）
 
 #### public な repo へ出す前に業務や private の語を確かめるフック
 
@@ -3926,7 +3935,7 @@ issue の文・release・`gh api` の書き込みを出そうとしたら、打�
   の mutation、`glab api`・`glab release`、`git subtree push`、annotated tag の message、ブラウザで上げる画像。引数の文の中の `$( )`
   （`cat` のほか）・値の分からない変数・`$'…'` の `\n`・`\t` のほかの escape は解けず、字のまま 1 段目にかける（`skip` のときは 1 段目
   しか残らないので、本文はファイルにして `--body-file` で渡す）。ユーザーが手で打つ push・PR は止めない
-- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 1 件（`Bash`）足す。Linux の agy・Codex にも、
+- 入口 `bash-hooks.sh` が `PreToolUse` で流す（[フックの登録](#フックの登録冪等更新時も毎回走る)）。Linux の agy・Codex にも、
   シェルの道具の PreToolUse にアダプタを挟んで置く（`bootstrap-agy-hooks.sh` のキー `dotfiles-public-vocab-guard`・`bootstrap-codex-hooks.sh`。
   [Antigravity の設定と導入](#antigravity-agy-の設定と導入)・[Codex CLI の設定と導入](#codex-cli-の設定と導入)）
 
@@ -4001,8 +4010,7 @@ skill が読まれなかったときの念押しが `PostToolUse`・`PostToolUse
 - 拒否・時間切れは op の stderr の文言ではなく、op-reason の記録（`end` の `result`）で見る（op-reason は op の stderr を変えない）。
   `op-reason.exe` が動かず `launcher.ps1` に回った呼び出し（end の `fallback`）なら、問いの文にそれを添える（Smart App Control に
   止められたかの手がかり）。記録の形と断りの理由は op-reason の `docs/architecture/README.md`
-- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks` の `PreToolUse`・`PostToolUse`・`PostToolUseFailure` に
-  1 件ずつ（`Bash`）足す
+- 入口 `bash-hooks.sh` が `PreToolUse`・`PostToolUse`・`PostToolUseFailure` で流す（[フックの登録](#フックの登録冪等更新時も毎回走る)）
 
 #### gist やペースト共有のサービスへ上げさせないフック
 
@@ -4033,7 +4041,7 @@ dotfiles-private の [ADR 047](https://github.com/pollenjp/dotfiles-private/blob
   grep の引数・heredoc の本文に書いただけでは止めない。script のファイルの中（同じコマンドで書いたものを除く）・関数・alias・
   組み立てた URL・短縮 URL・一覧に無いサービスは見えない（手癖を止めるためのもので、回り込みを全部は塞げない）。64 KB（gawk・
   mawk の無いマシンでは 16 KB）を超えるコマンドは中を読まず、上げる形の文字があれば止めてコマンドを分けるよう返す
-- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 2 件（`Bash` と `mcp__.*[Gg]ist.*`）足す。
+- `Bash` は入口 `bash-hooks.sh` が `PreToolUse` で流し（[フックの登録](#フックの登録冪等更新時も毎回走る)）、MCP の tool（`mcp__.*[Gg]ist.*`）はこの script を直に登録する。
   MCP の tool の名前は `mcp__<server>__<tool>` なので、gist を名前に含む tool でだけ hook が走る
 
 #### venv の外への install と IaC の実物を変える操作を止めるフック
@@ -4064,7 +4072,7 @@ dotfiles-private の `docs/superpowers/plans/2026-11-13-lang-prefs-pack-dotfiles
 - IaC の分は host の option `dotfiles.agents.iacGuard.enable`（既定 `true`。旧 `dotfiles.claude.iacGuard.enable` も後方互換エイリアスあり）で外せる。外すのは、agent が sandbox で自分で
   プロジェクトを作って消すマシンだけ（止めると agent が進めない）。値は `~/.local/state/dotfiles/iac-guard.json`
   （`{"enable": <bool>}`）に落ち、hook が読む（無い・壊れているときは止める）。反映は `home-manager switch`。外しても install は止める
-- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 1 件（`Bash`）足す
+- 入口 `bash-hooks.sh` が `PreToolUse` で流す（[フックの登録](#フックの登録冪等更新時も毎回走る)）
 
 #### 作り始め・依存を足すコマンドで読む skill を知らせるフック
 
@@ -4084,7 +4092,7 @@ claude-skills の `docs/superpowers/specs/2026-11-13-lang-prefs-pack-design.md` 
   `mise exec --` も）を外した語を見る）。`bash -c '…'` の中と、オプションの値を前に置いたもの（`npm --prefix <dir> install …`）は
   読み落とす。32 KB を超える入力は読まない（作り始め・依存を足すコマンドは短く、jq の正規表現が長いコマンドで遅くなるため）
 - PreToolUse の `additionalContext` は tool の結果と一緒に Claude に届くので、PostToolUse と同じ時に読まれ、コマンドの成否によらない
-- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse` に 1 件（`Bash`）足す
+- 入口 `bash-hooks.sh` が `PreToolUse` で流す（[フックの登録](#フックの登録冪等更新時も毎回走る)）
 - [Codex CLI](#codex-cli-の設定と導入) には PreToolUse に、[Antigravity](#antigravity-agy-の設定と導入) には PostToolUse に置く（agy の PreToolUse には文脈に文を差し込む口が無いので、
   agy ではコマンドを打った後の知らせになる）。どちらも文から Claude Code 固有の言い方（`Skill tool`・`CLAUDE.md`・`.claude/rules`）を外す
 
@@ -4109,8 +4117,7 @@ claude-skills の `docs/superpowers/specs/2026-11-13-lang-prefs-pack-design.md` 
 - コマンドは lang-nudge と同じ近似で読む（heredoc の本文と引用符の中を外し、単純コマンドの頭の代入と包みを外した語の頭が `ntn` か）。
   `pjp notion-profile ntn`・`exec` で包んだもの（頭の語が `pjp`）・`command -v ntn`・commit の message に書いただけのものでは知らせない。
   `bash -c '…'` の中は読み落とす。32 KB を超える入力は読まない
-- 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PreToolUse`・`hooks.PostToolUse`・`hooks.PostToolUseFailure` に
-  1 件ずつ（`Bash`）足す（0 以外で終わった Bash は `PostToolUseFailure` にだけ来る）
+- 入口 `bash-hooks.sh` が `PreToolUse`・`PostToolUse`・`PostToolUseFailure` で流す（[フックの登録](#フックの登録冪等更新時も毎回走る)）
 - Linux の Antigravity・Codex CLI にも、念押しのアダプタを挟んで置く（agy は PostToolUse の `run_command` に、打つ前の知らせ（`--event PreToolUse`。
   コマンドを打った後に届く）と出力を読むものの 2 件、Codex は PreToolUse と PostToolUse のシェル）。そのときは `CLAUDE_CONFIG_DIR` がその
   エージェントの設定の dir（skill の有る無しをそこで見る）になり、`PJP_HOOK_AGENT` で文から Skill tool の言い方を外す
