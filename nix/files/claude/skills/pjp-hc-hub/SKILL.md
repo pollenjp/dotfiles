@@ -112,7 +112,7 @@ herdr-app の mod `pjp-hub-panel` のあるハブでは、まとめ (進み具�
 - 作業が済んだら、`pjp mark show` で答えを待つ印 (`pjp.asking`) が残っていないかを見て (残っていて済んでいれば `pjp mark answered`)、
   `pjp mark finished` を打つ。子が 0 人で止まっていて、`❓`・`👀` (裏の作業)・作っている解説動画 (`🎬⏳`) も無ければ、space の行に 🗑️ が
   出て、ユーザーがそれを見て worktree を消す
-- 印の意味は `pjp-hc-child` の「印 (label) と表示」。mod pjp-spaces (space の行の印) を直す・確かめる・herdr-app を上げて取り込むのは
+- 印の意味は `pjp-hc-child` の `references/delegate.md` の「印 (label) と表示」。mod pjp-spaces (space の行の印) を直す・確かめる・herdr-app を上げて取り込むのは
   `references/spaces.md`
 - 子の PR が merge 待ちなら、子は残し、英字・端末 (`<machine>/t13`)・space・worktree・PR を返答に書き、「merge したら、この worktree で
   `claude -c` して知らせる (子の「merge の後にすること」と片付けをこの会話がする)」と書く
