@@ -122,7 +122,6 @@ fn nudge(name: &str, raw: &str, sys: &dyn Sys) -> Option<String> {
             hooks::pr_assignee_nudge::run_in(&to_claude_post_input(&input)?, &config, sys)
         }
         "video-offer-nudge" => {
-            let env = hooks::video_offer_nudge::env_for(config, sys)?;
             let inputs: Vec<Value> = match to_claude_post_input(&input) {
                 Some(v) => vec![v],
                 None => created_files(&input),
@@ -131,7 +130,7 @@ fn nudge(name: &str, raw: &str, sys: &dyn Sys) -> Option<String> {
                 "PostToolUse",
                 inputs
                     .iter()
-                    .map(|v| hooks::video_offer_nudge::run_in(v, &env)),
+                    .map(|v| hooks::video_offer_nudge::run_in(v, &config, sys)),
             )
         }
         "run-through-nudge" => {
@@ -950,6 +949,9 @@ mod tests {
         let s = r#"{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"gh pr create -t x"},"tool_response":"https://github.com/o/r/pull/6\n"}"#;
         assert!(run("pr-assignee-nudge", s, &sys).is_some());
         let with_a = r#"{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"gh pr create -a @me"},"tool_response":"https://github.com/o/r/pull/6\n"}"#;
+        // 調べただけのコマンドの出力に、gh の文と前の PR の URL がある
+        let grep = r#"{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"git grep -n 'gh pr create'"},"tool_response":"x.sh:1: pull request update failed\nhttps://github.com/o/r/pull/1\n"}"#;
+        assert_eq!(run("pr-assignee-nudge", grep, &sys), None);
         assert_eq!(run("pr-assignee-nudge", with_a, &sys), None);
         let pre = r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"gh pr create -t x"}}"#;
         assert_eq!(run("pr-assignee-nudge", pre, &sys), None);

@@ -23,6 +23,8 @@
 # ## 黙る場面
 #
 #   - subagent の中 (入力に agent_id がある)。subagent の中では作らない (受け取る人がいない)
+#   - 指揮役から依頼を受けた子の会話 (hc の端末の label pjp.role が child。pjp child new が付ける)。聞くのは指揮役の 1 か所。
+#     hc の端末の外・hc が無い・2 秒で答えないときは、子と分からないので知らせる
 #   - skill が入っていないマシン (claude-skills を取れない、public な dotfiles だけの環境)
 #   - skill を Claude が呼べないマシン。settings.json の skillOverrides で pjp-video-explainer-offer を
 #     off か user-invocable-only にしたとき (dotfiles はこの key を書かない。聞くことも止めたいマシンが
@@ -31,6 +33,8 @@
 #   - ユーザーが「このセッションでは聞かない・作らない」を選んだセッション。skill がそのとき
 #     ${XDG_STATE_HOME:-~/.local/state}/pjp-video-offer/off-<session_id> を置く。
 #     会話の圧縮で選んだことが消えても、ここで黙らせる
+#   - gh pr create を流していないコマンド。引数・コメント・heredoc の本文に字があるだけのもの (git grep 'gh pr create') も
+#     (コマンドの読み方と、登録の if だけに頼らないわけは pr-assignee-nudge.sh)
 #   - 既存の PR を返しただけの gh pr create (stdout に「a pull request for branch … already exists」)。
 #     gh は exit 1 で終わるが、2>&1 | tail でつなぐと exit code が tail の 0 になり、成功として届く
 #   - 新しく作ったのではない書き込み (type が create でない)。版を直すたびに知らせない
@@ -78,11 +82,52 @@ if [[ ${session_id} =~ ^[A-Za-z0-9_-]+$ && -e "${XDG_STATE_HOME:-${HOME}/.local/
   exit 0
 fi
 
+# gh pr create を流すコマンドか。strip_heredocs と created は pr-assignee-nudge.sh と同じ式 (読み方とわけもそこ)
+read -r -d '' parse <<'JQ' || true
+# heredoc の本文 (<<EOF・<<'EOF'・<<"EOF"・<<-EOF の次の行から、終わりの印の行まで) を外す。1 行に heredoc が
+# 2 つあれば前の 1 つだけ。<<< (here-string) は heredoc と読まない
+def strip_heredocs:
+  reduce (split("\n")[]) as $line ({out: [], end: null, tabs: false};
+    if .end != null then
+      if (if .tabs then ($line | sub("^\t+"; "")) else $line end) == .end then .end = null else . end
+    else
+      .out += [$line]
+      | (first($line | match("(?:^|[^<])<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\\2")) // null) as $m
+      | if $m == null then . else .end = $m.captures[2].string | .tabs = ($m.captures[0].string == "-") end
+    end)
+  | .out | join("\n");
+# 流れる gh pr create の後ろの語を、1 つにつき 1 つ出す (上の「コマンドの読み方」)
+def created:
+  "gh\\s+pr\\s+create" as $create
+  | strip_heredocs
+  | select(test($create))
+  # '…' の中に ' を書く形 ('\'' と '"'"') は、' を落としてつなぐ
+  | gsub("'\\\\''"; "") | gsub("'\"'\"'"; "")
+  # コメント (c)・"… の中で gh pr create を流す $( か ` まで (o)・'…' (s)・"…" (d)。左から先に始まる方を取るので、"it's" や
+  # コメントの中の ' では切れない。gh pr create を含む引用符は、中身を base64 で持ち歩く
+  | gsub("(?<c>(?:^|(?<=[\\s;&|(]))#[^\n]*)|\"(?:[^\"\\\\]|\\\\[\\s\\S])*?(?<o>\\$\\(|`)(?=(?:[^()`]|\\([^()`]*\\))*\($create))|'(?<s>[^']*)'|\"(?<d>(?:[^\"\\\\]|\\\\[\\s\\S])*)\"";
+      if .c then "" elif .o then "Q\(.o)"
+      elif (.s // .d) == "@me" then "@me"
+      elif (.s // .d | test($create)) then
+        "\u0002\(.s // (.d | gsub("\\\\(?<e>[\"\\\\$`])"; .e)) | @base64)\u0003"
+      else "Q" end)
+  # \ の行の継ぎをつなぎ、; & | 改行で単純コマンドに分ける (2>&1 の & でも切れるので、その後ろの語は読まない)
+  | gsub("\\\\\n"; " ") | splits("[;&|\n]") as $simple
+  | ($simple | select(test("^\\s*(?:echo|printf)\\s[^(`]*$") | not)
+      | capture("(?:^|[\\s/(`])\($create)(?<a>(?:[\\s)`].*)?)$").a),
+    # shell に渡して流す引用符の中
+    ($simple | match("\u0002([^\u0003]*)\u0003"; "g")
+      | select($simple[:.offset]
+          | test("(?i)(?:^|[\\s/\\\\(`])(?:(?:(?:ba|z|da|k|fi|pw)?sh|powershell)(?:\\.exe)?\\s(?:.*\\s)?-[a-z]*c(?:ommand)?|cmd(?:\\.exe)?\\s(?:.*\\s)?/c|eval|ssh(?:\\.exe)?\\s.*)\\s*\\$?$"))
+      | .captures[0].string | @base64d | created);
+any(.tool_input.command | created; true)
+JQ
+
 kind=""
 target=""
 case $(field '.tool_name') in
   Bash)
-    if [[ $(field '.tool_input.command') == *"gh pr create"* ]]; then
+    if [[ $(field '.tool_input.command') == *gh*pr*create* ]] && jq -e "${parse}" <<<"${input}" &>/dev/null; then
       stdout=$(field '.tool_response.stdout')
       # 既存の PR を返しただけなら、作ったのではない (gh の文: a pull request for branch "x" into branch "y" already exists:)
       [[ ${stdout} != *"a pull request for branch"*"already exists"* ]] || exit 0
@@ -122,6 +167,11 @@ case $(field '.tool_name') in
 esac
 
 [[ -n ${kind} ]] || exit 0
+
+if [[ -n ${HC_TERMINAL_ID:-} ]] \
+  && timeout 2 hc get "${HC_TERMINAL_ID}" --json </dev/null 2>/dev/null | jq -e '.labels["pjp.role"] == "child"' &>/dev/null; then
+  exit 0
+fi
 
 # 真偽値の true のときだけ作り始める。jq -e の終了コードで決めるので、false・読めない・空・壊れている
 # (true の後ろのゴミを含む)・別の型はどれも 0 以外になり、聞く側になる
