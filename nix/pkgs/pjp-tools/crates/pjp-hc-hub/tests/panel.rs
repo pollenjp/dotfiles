@@ -6,9 +6,10 @@
 
 mod common;
 
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use common::{Sandbox, stderr, stdout};
 
@@ -114,6 +115,10 @@ fn hub_worktree(sb: &Sandbox) -> (PathBuf, PathBuf) {
 }
 
 fn panel(sb: &Sandbox, cwd: &Path, args: &[&str]) -> Output {
+    command(sb, cwd, args).output().unwrap()
+}
+
+fn command(sb: &Sandbox, cwd: &Path, args: &[&str]) -> Command {
     let mut c: Command = sb.hub(&["panel"]);
     c.args(args)
         .current_dir(cwd)
@@ -122,7 +127,48 @@ fn panel(sb: &Sandbox, cwd: &Path, args: &[&str]) -> Output {
         .env("HERDR_APP_HOME", app_home(sb))
         .env("PJP_MARK_EXE", bin(sb).join("pjp-mark"))
         .env("PANEL_LOG", sb.root.join("calls.log"));
-    c.output().unwrap()
+    c
+}
+
+/// 標準入力に `input` を渡して打つ。
+fn panel_stdin(sb: &Sandbox, cwd: &Path, args: &[&str], input: &str) -> Output {
+    let mut child = command(sb, cwd, args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+/// 中身が `body` の正本を置き、(scratchpad, 正本) を返す。
+fn write_source(sb: &Sandbox, body: &[u8]) -> (String, PathBuf) {
+    let scratch = sb.root.join("scratch");
+    let source = scratch.join("hub-panel").join("panel.json");
+    std::fs::create_dir_all(source.parent().unwrap().join("herdr-app")).unwrap();
+    std::fs::write(&source, body).unwrap();
+    (scratch.to_string_lossy().into_owned(), source)
+}
+
+fn read(source: &Path) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(source).unwrap()).unwrap()
+}
+
+/// 節 `kind` の項目。
+fn items(v: &serde_json::Value, kind: &str) -> Vec<serde_json::Value> {
+    v["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["type"] == kind)
+        .flat_map(|s| s["items"].as_array().unwrap().clone())
+        .collect()
 }
 
 fn calls(sb: &Sandbox) -> Vec<String> {
@@ -262,5 +308,314 @@ fn outside_a_hub_the_panel_is_not_used() {
         calls(&sb).iter().all(|l| !l.starts_with("herdr-app")),
         "{:?}",
         calls(&sb)
+    );
+}
+
+/// `qa`・`memo` は、× の印を当ててから項目を足し、正本を書き直して出す。
+#[test]
+fn qa_and_memo_edit_the_source_and_push_it() {
+    let sb = Sandbox::new("panel-edit");
+    let (_, wt) = hub_worktree(&sb);
+    let scratch = sb.root.join("scratch");
+    let source = scratch.join("hub-panel").join("panel.json");
+    std::fs::create_dir_all(source.parent().unwrap().join("herdr-app")).unwrap();
+    std::fs::write(
+        &source,
+        r#"{"version":1,"title":"t","sections":[{"type":"work","id":"work","rows":[]},{"type":"markdown","id":"now","title":"いま","text":"x"}]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        source
+            .parent()
+            .unwrap()
+            .join("herdr-app")
+            .join("panel.dismiss.json"),
+        r#"{"dismissed":[{"id":"now"}]}"#,
+    )
+    .unwrap();
+    let answer = sb.root.join("a.md");
+    std::fs::write(&answer, "- **答え**\r\n  - `pjp` の $x\r\n").unwrap();
+    let s = scratch.to_string_lossy().into_owned();
+    let out = panel(
+        &sb,
+        &wt,
+        &[
+            "qa",
+            "--scratchpad",
+            &s,
+            "--q",
+            "問い",
+            "--a-file",
+            &answer.to_string_lossy(),
+        ],
+    );
+    let o = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{o}{}", stderr(&out));
+    assert!(o.starts_with("× で外した: now\n足した: qa-"), "{o}");
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&source).unwrap()).unwrap();
+    assert_eq!(v["sections"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        v["sections"][0]["items"][0]["a"],
+        "- **答え**\n  - `pjp` の $x"
+    );
+    let id = v["sections"][0]["items"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        calls(&sb).iter().any(|l| l.starts_with("pjp-mark panel ")),
+        "{:?}",
+        calls(&sb)
+    );
+
+    let out = panel(
+        &sb,
+        &wt,
+        &[
+            "memo",
+            "--scratchpad",
+            &s,
+            "--label",
+            "保存先",
+            "--value",
+            "/x/y.png",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    let out = panel(
+        &sb,
+        &wt,
+        &[
+            "qa",
+            "--scratchpad",
+            &s,
+            "--append",
+            &id,
+            "--q",
+            "追い",
+            "--checking",
+            "ログ",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&source).unwrap()).unwrap();
+    let kinds: Vec<&str> = v["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["qa", "work", "memo"]);
+
+    // 無い項目・無い正本には書かず、出しもしない
+    let before = calls(&sb).len();
+    let out = panel(
+        &sb,
+        &wt,
+        &[
+            "qa",
+            "--scratchpad",
+            &s,
+            "--id",
+            "qa-none",
+            "--checking",
+            "x",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(stderr(&out).contains("qa-none が無い"), "{}", stderr(&out));
+    assert_eq!(
+        std::fs::read_to_string(&source).unwrap(),
+        serde_json::to_string_pretty(&v).unwrap() + "\n"
+    );
+    assert_eq!(calls(&sb).len(), before);
+}
+
+/// 並べて打った `qa`・`memo` は、どれも残る (正本を書き換えるのは 1 つずつ。同じ分に足した項目の id も重ならない)。
+#[test]
+fn edits_run_side_by_side_all_stay() {
+    let sb = Sandbox::new("panel-parallel");
+    let (_, wt) = hub_worktree(&sb);
+    let (s, source) = write_source(
+        &sb,
+        br#"{"version":1,"title":"t","sections":[{"type":"work","id":"work","rows":[]}]}"#,
+    );
+    let mut commands: Vec<Command> = (0..8)
+        .map(|i| {
+            command(
+                &sb,
+                &wt,
+                &["memo", "--scratchpad", &s, "--label", &format!("m{i}")],
+            )
+        })
+        .collect();
+    commands.extend((0..4).map(|i| {
+        let q = format!("q{i}");
+        command(
+            &sb,
+            &wt,
+            &["qa", "--scratchpad", &s, "--q", &q, "--checking", "x"],
+        )
+    }));
+    let running: Vec<_> = commands
+        .iter_mut()
+        .map(|c| {
+            c.stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for child in running {
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    }
+    let v = read(&source);
+    let (memo, qa) = (items(&v, "memo"), items(&v, "qa"));
+    assert_eq!((memo.len(), qa.len()), (8, 4), "{v:#}");
+    let ids: std::collections::BTreeSet<String> = memo
+        .iter()
+        .chain(&qa)
+        .map(|it| it["id"].to_string())
+        .collect();
+    assert_eq!(ids.len(), 12, "{v:#}");
+}
+
+/// 無い・壊れた・欄の誤りがある・UTF-8 でない正本には、何も書かず、出しもしない。
+#[test]
+fn edits_leave_a_broken_source_alone() {
+    let sb = Sandbox::new("panel-broken");
+    let (_, wt) = hub_worktree(&sb);
+    // 「いま」の CP932
+    let mut cp932 = br#"{"version":1,"sections":[{"type":"markdown","id":"now","text":""#.to_vec();
+    cp932.extend([0x82, 0xA2, 0x82, 0xDC]);
+    cp932.extend(br#""}]}"#);
+    for (name, body) in [
+        (
+            "JSON が途中で切れている",
+            br#"{"version":1,"sections":["#.to_vec(),
+        ),
+        (
+            "節が 1 つで配列がほどけた",
+            br#"{"version":1,"sections":{"type":"qa","id":"qa","items":[]}}"#.to_vec(),
+        ),
+        (
+            "項目が 1 つで配列がほどけた",
+            br#"{"version":1,"sections":[{"type":"qa","id":"qa","items":{"id":"qa-1","q":"x"}}]}"#
+                .to_vec(),
+        ),
+        ("CP932", cp932),
+    ] {
+        let (s, source) = write_source(&sb, &body);
+        for args in [
+            &["qa", "--scratchpad", &s, "--q", "問い", "--checking", "x"][..],
+            &["memo", "--scratchpad", &s, "--label", "x"],
+        ] {
+            let out = panel(&sb, &wt, args);
+            assert_eq!(out.status.code(), Some(1), "{name}: {}", stderr(&out));
+            assert!(
+                stderr(&out).contains("何も書いていない"),
+                "{name}: {}",
+                stderr(&out)
+            );
+            assert_eq!(std::fs::read(&source).unwrap(), body, "{name}");
+        }
+    }
+    let (s, source) = write_source(&sb, b"");
+    std::fs::remove_file(&source).unwrap();
+    let out = panel(&sb, &wt, &["memo", "--scratchpad", &s, "--label", "x"]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("pjp hub panel open"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!source.exists());
+    assert!(calls(&sb).iter().all(|l| !l.starts_with("pjp-mark")));
+}
+
+/// 答えは標準入力からも読み、答えを書き換えても、書き足した追いの問いは残る。
+#[test]
+fn an_answer_from_stdin_keeps_the_follow_ups() {
+    let sb = Sandbox::new("panel-stdin");
+    let (_, wt) = hub_worktree(&sb);
+    let (s, source) = write_source(&sb, br#"{"version":1,"sections":[]}"#);
+    let run = |args: &[&str], input: &str| {
+        let mut full = vec!["qa", "--scratchpad", &s];
+        full.extend(args);
+        let out = panel_stdin(&sb, &wt, &full, input);
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    };
+    run(&["--q", "問い", "--checking", "ログ"], "");
+    let id = items(&read(&source), "qa")[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    run(
+        &["--append", &id, "--q", "追い", "--a-file", "-"],
+        "- 追いの答え\n",
+    );
+    run(&["--id", &id, "--a-file", "-"], "- **答え** `$x` \\n\n");
+    let a = items(&read(&source), "qa")[0]["a"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (head, tail) = a.split_once("\n- **追いの問い (").expect(&a);
+    assert_eq!(head, "- **答え** `$x` \\n");
+    assert!(tail.ends_with("): 追い**\n  - 追いの答え"), "{a}");
+    // UTF-8 でない・空の本文は、書く前に断る
+    let before = std::fs::read(&source).unwrap();
+    let out = panel_stdin(
+        &sb,
+        &wt,
+        &["qa", "--scratchpad", &s, "--q", "x", "--a-file", "-"],
+        " \n",
+    );
+    assert_ne!(out.status.code(), Some(0), "{}", stdout(&out));
+    assert_eq!(std::fs::read(&source).unwrap(), before);
+}
+
+/// 木に × が付いて外れる往復で、押しただけの段の answer を先に知らせる (木が残る往復は、続く push が知らせる)。
+#[test]
+fn edits_tell_pressed_steps_that_go_with_the_tree() {
+    let sb = Sandbox::new("panel-pressed");
+    let (_, wt) = hub_worktree(&sb);
+    let (s, source) = write_source(
+        &sb,
+        r#"{"version":1,"sections":[{"type":"work","id":"work","rows":[{"id":"E","title":"x","steps":[{"label":"確かめ","state":"active","answer":"子 E -> 確かめた"}]}]}]}"#.as_bytes(),
+    );
+    let marks = source.parent().unwrap().join("herdr-app");
+    std::fs::write(
+        marks.join("panel.steps.json"),
+        r#"{"pressed":[{"section":"work","label":"確かめ","answer":"子 E -> 確かめた","sent":false}]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        marks.join("panel.dismiss.json"),
+        r#"{"dismissed":[{"id":"work"}]}"#,
+    )
+    .unwrap();
+    let out = panel(&sb, &wt, &["memo", "--scratchpad", &s, "--label", "x"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(
+        stdout(&out).starts_with(
+            "押したが送っていない段: 子 E -> 確かめた\n× で外した: work\n足した: memo-"
+        ),
+        "{}",
+        stdout(&out)
     );
 }
