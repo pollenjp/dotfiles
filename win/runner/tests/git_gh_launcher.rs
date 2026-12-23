@@ -128,8 +128,7 @@ fn git_gh_rewrites_urls_resolves_credentials_and_handles_errors() {
     } else {
         None
     };
-    let path_with_gh =
-        std::env::join_paths([bin, git_dir.clone()].into_iter().chain(system32)).unwrap();
+    let path_with_gh = std::env::join_paths([bin, git_dir].into_iter().chain(system32)).unwrap();
 
     // 1. `git gh ls-remote --get-url` で ssh URL が https へ読み替わり、GitHub 以外は読み替わらない
     let out = clean_git_cmd(&real_git, &path_with_gh, &home)
@@ -265,9 +264,10 @@ fn git_gh_rewrites_urls_resolves_credentials_and_handles_errors() {
     assert!(stderr.contains("gfp-base"), "{stderr}");
 
     // 5. gh が PATH に無い: git を呼ばず exit 127 で止まる
+    //    (Linux では git_dir (/usr/bin) に本物の gh が同居しうるため、PATH には nogh_bin だけを渡す)
     let nogh_bin = t.join("nogh-bin");
     place_git_gh(&nogh_bin);
-    let path_without_gh = std::env::join_paths([&nogh_bin, &git_dir]).unwrap();
+    let path_without_gh = std::env::join_paths([&nogh_bin]).unwrap();
     let uninit2 = t.join("should-not-create-2");
     let out = clean_git_cmd(&real_git, &path_without_gh, &home)
         .args(["gh", "init", "-q"])
