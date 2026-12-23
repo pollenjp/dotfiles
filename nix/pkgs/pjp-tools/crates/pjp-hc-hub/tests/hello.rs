@@ -569,13 +569,50 @@ fn local_rules_line_reports_hub_toml_and_child_rules_md() {
         "{l}"
     );
 
-    // 3. child-rules.md に有効な本文を追加
+    // 3. child-rules.md に有効な本文を追加 + [handoff] も追加
+    sb.write(
+        &cfg.join("hub.toml"),
+        "[child]\ndefault_cli = \"codex\"\nmax_effort = \"high\"\n[handoff]\nmode = \"selector\"\ndefault_cli = \"agy\"\n",
+    );
     sb.write(&cfg.join("child-rules.md"), "# ルール\n- 調査は codex\n");
     let o = stdout(&hello(&sb, &wt));
     let l = line(&o, "ok  ローカルルール:");
     assert!(
-        l.contains("child-rules.md あり (2 行。pjp child rules で確認)"),
+        l.contains("hub.toml [child] あり (default_cli=codex・max_effort=high)・[handoff] あり (mode=selector・default_cli=agy)")
+            && l.contains("child-rules.md あり (2 行。pjp child rules で確認)"),
         "{l}"
+    );
+
+    // 3b. pjp hub handoff-argv 結合テスト (hub.toml [handoff] と明示引数の統合)
+    let out_sel = sb
+        .hub(&["handoff-argv", "--prompt", "話題を切り離す"])
+        .output()
+        .unwrap();
+    assert_eq!(out_sel.status.code(), Some(0), "{}", stderr(&out_sel));
+    assert_eq!(
+        stdout(&out_sel).trim(),
+        r#"{"mode":"selector","cli":"agy","argv":["agent-selector","--default-agent","agy","--prompt","話題を切り離す"]}"#
+    );
+
+    let out_yes = sb
+        .hub(&[
+            "handoff-argv",
+            "--yes",
+            "--cli",
+            "claude",
+            "--account",
+            "work",
+            "--effort",
+            "high",
+            "--prompt",
+            "即起動",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out_yes.status.code(), Some(0), "{}", stderr(&out_yes));
+    assert_eq!(
+        stdout(&out_yes).trim(),
+        r#"{"mode":"auto","cli":"claude","argv":["agent-selector","--yes","--account","work","--effort","high","--prompt","即起動","claude"]}"#
     );
 
     // 4. hub.toml が壊れているときは !! (Warn)

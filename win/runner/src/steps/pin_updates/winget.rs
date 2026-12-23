@@ -1,4 +1,4 @@
-//! winget で入れるもの (openssh・google-japanese-input・ntn・tailscale・ghq・fzf・starship・mise・agy・thorium・orca・glab と、bootstrap の
+//! winget で入れるもの (openssh・google-japanese-input・ntn・tailscale・ghq・fzf・starship・mise・agy・thorium・orca・glab・aws-cli と、bootstrap の
 //! git・gh・pwsh・vs-buildtools・rustup) の、固定した版より新しい版。WSL の `nix/scripts/check-winget-version.sh --json` の読み方を写した: ps1 から
 //! 固定した版とパッケージ ID を、隣の見送りの一覧から見送った版を読み (`read_local`)、winget-pkgs の manifest のディレクトリの中の版のうち固定した版
 //! より新しいものを、古い順に出す (`newer`)。ディレクトリの一覧と出た日は、呼ぶ側が GitHub の GraphQL でまとめて引いて渡す (`github.rs`)。
@@ -277,6 +277,20 @@ pub const SPECS: &[WingetSpec] = &[
         version_parts: PARTS_3,
         pinned_parts: None,
         version_example: "1.140.0",
+        nested_dirs: &[],
+        series: None,
+        dates: Dates::Winget,
+    },
+    WingetSpec {
+        name: "aws-cli",
+        title: "Windows の AWS CLI",
+        ps1: "win/aws-cli/Install-AwsCli.ps1",
+        skipped: "win/aws-cli/skipped-versions.txt",
+        version_param: "Version",
+        id_var: "packageId",
+        version_parts: PARTS_3,
+        pinned_parts: None,
+        version_example: "2.44.1",
         nested_dirs: &[],
         series: None,
         dates: Dates::Winget,

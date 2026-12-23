@@ -77,6 +77,11 @@ fn hub_toml_rejects_unknown_keys_and_bad_values() {
         ("[child.agy]\nmodel = \"   \"\n", "空にできません"),
         ("[child.codex]\nmodel = \"o3\\nmini\"\n", "制御文字"),
         ("[child.claude]\nmax_effort = \"bad\"\n", "max_effort"),
+        ("handoff = \"x\"\n", "表 ([handoff])"),
+        ("[handoff]\nunknown_key = \"x\"\n", "知らない鍵"),
+        ("[handoff]\nmode = \"bad\"\n", "mode"),
+        ("[handoff.agy]\neffort = \"max\"\n", "使えません"),
+        ("[handoff.codex]\npermission = \"plan\"\n", "使えません"),
     ];
     for (toml_src, want) in cases {
         let w = world(Sc::default());
@@ -611,8 +616,30 @@ fn rules_cmd_and_dry_run_record_seen_so_first_new_passes() {
 fn empty_or_comment_only_child_rules_passes_through() {
     for body in ["", "  \n\t\n", "<!-- コメントだけ\n複数行 -->\n"] {
         let w = world(Sc::default());
+        write_cfg(
+            &w,
+            "hub.toml",
+            "[handoff]\nmode = \"selector\"\ndefault_cli = \"agy\"\n",
+        );
         write_cfg(&w, "child-rules.md", body);
         let r = run(&w, &new_args(&w, &[]));
         assert_eq!(r.code, OK, "{body:?}: {}\n{}", r.out, r.err);
     }
+
+    // pjp child rules でも [handoff] 設定の要約が出る
+    let w = world(Sc::default());
+    write_cfg(
+        &w,
+        "hub.toml",
+        "[handoff]\nmode = \"selector\"\ndefault_cli = \"agy\"\n[handoff.claude]\neffort = \"max\"\n",
+    );
+    let r = run(&w, &["rules"]);
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    assert!(r.out.contains("  [handoff]:"), "{}", r.out);
+    assert!(r.out.contains("mode = \"selector\""), "{}", r.out);
+    assert!(
+        r.out.contains("[handoff.claude] effort = \"max\""),
+        "{}",
+        r.out
+    );
 }

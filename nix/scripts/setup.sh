@@ -2029,8 +2029,8 @@ step_switch() {
 }
 
 # この PC のホストの要約 (dotfiles-private の docs/hosts/nix/<ホスト>.md と HTML 版 docs/hosts/nix/html/<ホスト>.html。ADR 057・093)
-# が今の設定と同じかを見て、違えば・無ければ警告する (止めない)。dotfiles-private には CI が無く、ホストのファイルの直し忘れのほか、
-# 本体の変更 (グループの表・既定・図の作り) でもページは古くなるので、switch のたびに setup が見る。行に skill の名前を書き、
+# が今の設定と同じかを見て、違えば・無ければ警告する (止めない)。dotfiles-private の CI は PR の分しか出し直さず、本体の変更 (グループの
+# 表・既定・図の作り) でもページは古くなるので、switch のたびに setup が見る。行に skill の名前を書き、
 # Claude Code が拾って出し直せるようにする (固定した版より新しい版の知らせと同じ形)。
 #
 # 見るのは、対象ホストが dotfiles-private に登録したホストで、ローカル flake が clone の nix/ を読むときだけ。比べるファイルは、

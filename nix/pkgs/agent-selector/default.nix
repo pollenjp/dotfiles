@@ -6,9 +6,12 @@
 #
 # 呼び出し:
 #
-#   agent-selector [--emit-line <FILE>] <claude|agy|codex> [EXTRA_ARGS...]
+#   agent-selector [OPTIONS] [<claude|agy|codex>] [EXTRA_ARGS...]
+#   agent-selector [OPTIONS] -- [EXTRA_ARGS...]
 #
-# サブコマンド (<agent>) とその前の option だけを解釈し、サブコマンドの後ろは一切パースせずそのまま起動コマンドの末尾に付ける。
+# サブコマンド (<agent>) または -- とその前の option だけを解釈し、後ろは一切パースせずそのまま起動コマンドの末尾に付ける。
+# サブコマンドを省略すると先頭に「エージェント」項目を出し、--yes で TUI を挟まない即起動、--prompt で初期プロンプトの差異吸収、
+# --account / --permission / --effort / --model で初期値上書きもできる (dotfiles-private の ADR 173)。
 # effort・model の既定は値を明示する (claude は --effort high --model claude-opus-5-6、codex は -c model_reasoning_effort="high"
 # -m gpt-6.3-astra、agy は --model gemini-4-neon-high だけ。dotfiles-private の ADR 143)。「付けない」も選べ、選ぶと灰色の括弧
 # ([--effort]・[--model] など) で出る。選択肢のモデルの一覧は repo skill pjp-agent-models-check で月 1 回点検する。

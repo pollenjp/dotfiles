@@ -1078,7 +1078,7 @@ fn scan_argv(
         }
         let mut inner: Option<Vec<String>> = None;
         let mut script: Option<String> = None;
-        if program == "gh" {
+        if program.eq_ignore_ascii_case("gh") {
             scan_gh(args, scan, cwd.as_deref());
         } else if let Some(value_options) = wrapper_options(&program) {
             inner = Some(wrapped(&program, args, value_options));
