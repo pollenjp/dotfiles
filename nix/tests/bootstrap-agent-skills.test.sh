@@ -17,6 +17,8 @@
 #     ⚠ (stderr・まとめ) を出さずに stdout に 1 行知らせる (印が無ければ従来どおり ⚠)
 #   - 2 回目は fetch して fast-forward し (clone の未追跡のファイルは数えない)、増えた skill を出し、clone から消えた skill を片付ける。記録に無いもの
 #     (手で置いた skill) には触らない
+#   - agy の置き場に入口 (pjp-pack-<pack>) がある pack の skill は、agy でだけ印を足して一覧から外し、入口の中に一覧に戻すための SKILL.md を
+#     置く。clone から消えたら、入口の中のものも消す。配った後に、手で置いたものも入れた一覧の大きさを出し、上限に近ければ知らせる
 #   - group.json で off のエージェントの置き場所 (~/.gemini・~/.codex) は作らない
 #   - 置き先が空のディレクトリなら使い、記録に無い中身のある実体・別の symlink・Nix 管理 (store を指す SKILL.md) は飛ばして知らせる。
 #     記録にある名前でも、Nix 管理になっていれば片付けない。手で張った clone への symlink は、出さない名前なら外す
@@ -222,6 +224,37 @@ if [[ $(rc "${h}") == 0 && $(git -C "${clone}" rev-parse HEAD) == $(git -C "${ba
   ok "2 回目は fetch して進め、増えた skill を出し、消えた skill だけを片付ける"
 else
   ng "2 回目" "$(detail "${h}")"
+fi
+
+# 2b. 話題ごとの skill: agy の置き場に入口がある pack の skill は、agy の一覧から外す
+mkdir -p "${g}/pjp-pack-hc"
+printf -- '---\nname: pjp-pack-hc\ndescription: e\n---\n' >"${g}/pjp-pack-hc/SKILL.md"
+skill pjp-topic $'metadata:\n  pjp-pack: repo hc'
+push topic
+run "${h}"
+listed="${g}/pjp-pack-hc/.agents/skills/pjp-topic"
+if grep -q '^disable-model-invocation: true # ' "${g}/pjp-topic/SKILL.md" && [[ -f ${listed}/SKILL.md ]] \
+  && ! grep -q '^disable-model-invocation' "${c}/pjp-topic/SKILL.md" "${x}/pjp-topic/SKILL.md"; then
+  ok "入口のある pack の skill は、agy の一覧からだけ外し、入口の中に一覧に戻すための SKILL.md を置く"
+else
+  ng "話題ごとの skill" "$(detail "${h}")"
+fi
+mkdir -p "${g}/big-hand"
+printf -- '---\nname: big-hand\ndescription: %s\n---\n' "$(printf 'x%.0s' {1..50000})" >"${g}/big-hand/SKILL.md"
+run "${h}"
+near="agy の skill の一覧が .* token で、上限 20000 に近い"
+if grep -q '^  agy の skill の一覧: [0-9]* 本・[0-9]* token' "${h}/out" && grep -q "${near}.*big-hand" "${h}/err"; then
+  ok "agy に配った後の一覧の大きさを出し、上限に近ければ知らせる"
+else
+  ng "一覧の大きさ" "$(detail "${h}")"
+fi
+rm -rf "${g}/big-hand" "${author}/skills/pjp-topic"
+push untopic
+run "${h}"
+if [[ ! -e ${g}/pjp-topic && ! -e ${listed} && -f ${g}/pjp-pack-hc/SKILL.md ]]; then
+  ok "clone から消えた話題ごとの skill は、入口の中のものも消す"
+else
+  ng "話題ごとの skill の掃除" "$(detail "${h}")"
 fi
 
 # 3. off のエージェントの置き場所は作らない

@@ -21,7 +21,8 @@
 #       privateSkills が off なら、土台 skill (pjp-hc-hub) も @SKILL_DIR@ を展開して張られる (Linux だけ)
 #     - superpowers の skill (pkgs/superpowers/release.json の skills) が ~/.gemini/config/skills/<名前> に、pkgs/superpowers の skills/<名前> として張られる
 #     - herdrCore.enable に応じて ~/.gemini/config/skills/hc が張られる (旧 herdr の skill ~/.gemini/config/skills/herdr はどの組でも張らない)
-#     - privateSkills.enable = true のときは土台 skill を ~/.gemini/config/skills/ に張らず agy-base-skills.tsv に書く
+#     - privateSkills.enable = true のときは土台 skill と話題ごとの skill (metadata の pjp-pack) を ~/.gemini/config/skills/ に張らず
+#       agy-base-skills.tsv に書く (off なら張る)
 {
   lib,
   pkgs,
@@ -209,13 +210,20 @@ let
         ];
     }
     {
-      name = "公開 skill (pjp-secrets) は SKILL.md 実体配置され (@SKILL_DIR@ 展開済み)、pjp-pack-hc (claude 専用)・無効 skill (pjp-t3-hub) は入らない";
+      name = "公開 skill (pjp-secrets・話題ごとの pjp-dotfiles-register-host) は SKILL.md 実体配置され (@SKILL_DIR@ 展開済み)、hc の無いホストの pjp-pack-hc・無効 skill (pjp-t3-hub) は入らない";
       ok =
         hasFile agyOnly ".gemini/config/skills/pjp-secrets/SKILL.md"
+        && hasFile agyOnly ".gemini/config/skills/pjp-dotfiles-register-host/SKILL.md"
         && !(hasFile agyOnly ".gemini/config/skills/pjp-pack-hc/SKILL.md")
         && !(hasFile agyOnly ".gemini/config/skills/pjp-t3-hub/SKILL.md")
         && !(hasFile agyOnly ".gemini/config/skills/README.md")
-        && (!isLinux || hasFile agyHub ".gemini/config/skills/pjp-hc-hub/SKILL.md");
+        && (
+          !isLinux
+          || builtins.all (n: hasFile agyHub ".gemini/config/skills/${n}/SKILL.md") [
+            "pjp-hc-hub"
+            "pjp-pack-hc"
+          ]
+        );
     }
     {
       name = "superpowers の skill (release.json の skills) が ~/.gemini/config/skills/<名前> に pkgs/superpowers の skills/<名前> として張られる";
@@ -241,12 +249,26 @@ let
         && (!isLinux || hasFile agyDevTracker ".gemini/config/skills/hc");
     }
     {
-      name = "privateSkills.enable = true のときは土台 skill を配置せず agy-base-skills.tsv に書く (pjp-pack-hc は除外)";
+      name = "privateSkills.enable = true のときは土台 skill と話題ごとの skill を配置せず agy-base-skills.tsv に書く (ほかの公開 skill は張る)";
       ok =
-        !(builtins.any (n: hasFile agyPrivate ".gemini/config/skills/${n}/SKILL.md") gatedSkills)
-        && hasFile agyPrivate ".local/state/dotfiles/agy-base-skills.tsv"
-        && !(lib.hasInfix "pjp-pack-hc" (files agyPrivate).".local/state/dotfiles/agy-base-skills.tsv".text)
-        && (!isLinux || (files agyPrivate).".local/state/dotfiles/agy-base-skills.tsv".text != "");
+        let
+          tsv = (files agyPrivate).".local/state/dotfiles/agy-base-skills.tsv".text;
+          inTsv = n: lib.hasInfix "${n}\t${builtins.storeDir}/" tsv;
+          topics = [ "pjp-dotfiles-register-host" ];
+        in
+        !(builtins.any (n: hasFile agyPrivate ".gemini/config/skills/${n}/SKILL.md") (
+          gatedSkills ++ topics
+        ))
+        && builtins.all inTsv topics
+        && !(inTsv "pjp-secrets")
+        && hasFile agyPrivate ".gemini/config/skills/pjp-secrets/SKILL.md"
+        && (
+          !isLinux
+          || builtins.all inTsv [
+            "pjp-hc-hub"
+            "pjp-pack-hc"
+          ]
+        );
     }
   ];
 

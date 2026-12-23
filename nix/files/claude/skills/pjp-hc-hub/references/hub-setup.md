@@ -16,10 +16,7 @@ pjp hub init --dir '<一時ディレクトリ>'               雛形を試す
   merge の後にユーザーが runner を打つと `~/h` に写る。作り済みの worktree の決まりのファイルは古いまま残り (`pjp hub hello` が !! で出す)、
   雛形に足した hook はその後に切った worktree から効く。hook の道具は PATH の `pjp` なので、新しくすれば作り済みの worktree でも効く
 - 雛形を直す PR の前に試すなら、dotfiles の worktree の `nix/pkgs/pjp-tools` で `cargo run --bin pjp-hub -- init --dir '<一時ディレクトリ>'`
-- 公開の雛形の `settings.json` は hook の登録だけを持つ。足し分の skill `pjp-hc-hub-private` に雛形の重ね (`assets/hub/settings.overlay.json` の
-  `skillOverrides`) があれば重なる (壊れていれば、何も書かずにパスとわけを出して終了コード 2)
-- ハブで `/skills` を開いて Esc で閉じると、その場の値が `.claude/settings.local.json` に残り、雛形の on より強くなる。pack の skill の説明が
-  ハブで消えたら、まずそこを見る
+- 雛形の `settings.json` は hook の登録だけを持つ。話題ごとの skill は、ハブでも名前だけで、入口 `pjp-pack-<話題>` から呼ぶ
 
 ## 子を立てるマシンを足す (hc の machine)
 

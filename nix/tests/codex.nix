@@ -20,7 +20,7 @@
 #         - devTracker = false, ccPages = true -> cc-pages-tracker 節あり、disabledSkills に pjp-t3-hub・pjp-dev-tracker
 #         - devTracker = true -> dev-tracker 節あり、disabledSkills に pjp-t3-hub・pjp-cc-pages-tracker
 #     - 公開 skill (pjp-secrets) は SKILL.md 実体配置され、hc が入り privateSkills が off なら土台 skill (pjp-hc-hub) も
-#       @SKILL_DIR@ を展開して配置される (Linux だけ)。pjp-pack-hc (claude 専用)・無効 skill (pjp-t3-hub) は入らない
+#       @SKILL_DIR@ を展開して配置される (Linux だけ)。pjp-pack-hc (Codex に配らない入口)・無効 skill (pjp-t3-hub) は入らない
 #     - frontmatter に disable-model-invocation: true がある公開 skill (pjp-dotfiles-apply-all) にだけ agents/openai.yaml が張られ、
 #       中身 (build) は暗黙に呼ばない policy (policy.allow_implicit_invocation: false)
 #     - superpowers の skill (pkgs/superpowers/release.json の skills) が ~/.codex/skills/<名前> に、pkgs/superpowers の skills/<名前> として張られる

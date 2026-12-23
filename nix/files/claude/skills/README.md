@@ -126,13 +126,12 @@ description: >-
    出さずに private の正本を配る（意図した両持ち）。
 
 5. **自分では呼ばない skill (`disable-model-invocation: true`)**:
-   frontmatter の一番上の段の `disable-model-invocation: true` は Claude Code だけが読む（ユーザーが `/<名前>` と打ったときだけ動く）。
+   frontmatter の一番上の段の `disable-model-invocation: true` の skill は、ユーザーが `/<名前>` と打ったときだけ動く。
    Codex CLI 向けには、`pjp render` が skill の `agents/openai.yaml`（`policy.allow_implicit_invocation: false`。暗黙には呼ばず、
    `$<名前>` で名指ししたときだけ使う）を書く（Linux の home-manager と setup。条件ブロックを展開する前の正本の行で読むので、この行は
-   条件ブロックの中に書かない）。agy には同じ働きの項目が無いので、agy にも配るなら description と本文の頭に
-   `<!-- @agent: agy -->` の枝で、ユーザーが名指ししたときだけ使うと書き足す（`pjp-dotfiles-apply-all` が例）。agy に要らなければ
-   `pjp-targets` から agy を外す。`nix/scripts/check-claude-frontmatter.sh` が、agy の枝の無いものを落とす（agent-skills-private の
-   `scripts/lint.sh` と同じ観点）。
+   条件ブロックの中に書かない）。agy も一覧に出さず、`/<名前>` で打ったときだけ展開する（1.6.3 で確かめた）。ただし、どちらの CLI も
+   ファイルとしては読めるので、勝手に進められて困る手順なら、本文の頭に「ユーザーが名指ししたときだけ動く」と書く
+   （`pjp-dotfiles-apply-all` が例）。
 ### 太らせない
 
 - 経緯（いつ・誰が・前はどうだったか・確かめた記録）は commit・チケット・ADR に残し、skill に書かない
@@ -190,7 +189,8 @@ CI の `lint` ジョブでも流れ、壊れた frontmatter・`name` とディ�
 話題に入ったときだけ使う skill は、話題ごとの組（pack）に入れる。pack の skill は Claude の skill の一覧で名前だけになり
 （`setup --update` の `bootstrap-claude-skill-overrides` が `~/.claude/settings.json` の `skillOverrides` に `"name-only"` を
 書く）、その pack の入口の skill（`pjp-pack-<pack>`。`claude-skills` にある目録）を読んだ Claude が、名前を指して呼ぶ。
-一覧の枠（context の 1%）を、どの会話でも要る skill に残すため（`nix/README.md` の「skill の一覧を枠に収める」）。
+一覧の枠（context の 1%）を、どの会話でも要る skill に残すため（`nix/README.md` の「skill の一覧を枠に収める」）。agy では一覧から
+消え、入口を読んだ agy が `SKILL.md` をファイルとして読む（ユーザーは `/<名前>` で打てる。同じ節の「agy (Antigravity) の一覧」）。
 
 ```markdown
 ---
@@ -216,8 +216,8 @@ metadata:
 - 書く形は上の 1 通り（`metadata:` の下に字下げした `pjp-pack: <pack> [<pack>…]` の 1 行）。列（`[notion, docs]`）にせず、
   同じ名前を 2 度書かない。bootstrap は yq の無いマシンでも動くよう、この形だけを読む。`check-claude-frontmatter.sh` が、
   ほかの形と pack の名前でない値・重なりを落とす
-- 書いた pack のどれかに入口があれば、一覧で名前だけになる。どの pack にも入口が無い skill は説明つきのまま残る（bootstrap が
-  警告する）
+- 書いた pack のどれかに入口があれば、一覧で名前だけになる（agy では消える）。どの pack にも入口が無い skill は説明つきのまま残る
+  （bootstrap が警告する）
 - どの会話でも要る skill と、入口を通らずに効く必要がある skill（依存を入れる前に読む `pjp-dep-release-age`、PR を作る前に
   読む `pjp-gh-pr-create` など）には書かない
 - pack に skill を足したら、書いた pack の入口すべての目録（`claude-skills` の `pjp-pack-<pack>`）に載せる。主の pack の入口には

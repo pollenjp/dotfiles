@@ -2,15 +2,7 @@
 name: pjp-dotfiles-apply-all
 description: >-
   この PC と hc でつながっている全マシンに、dotfiles の最新化 (--self-update) と適用を
-  まとめて並列実行する。全マシンに setup と Windows の runner を流す重い操作なので、自動起動しない。
-  <!-- @agent: claude agy -->
-  `/pjp-dotfiles-apply-all` と明示的に呼ばれたときだけ読む。
-  <!-- @elif-agent: codex -->
-  `$pjp-dotfiles-apply-all` と明示的に呼ばれたときだけ読む。
-  <!-- @end -->
-  <!-- @agent: agy -->
-  自分の判断では使わず、ユーザーが名指ししたときだけ使う。
-  <!-- @end -->
+  まとめて並列実行する。全マシンに setup と Windows の runner を流す重い操作なので、ユーザーが名指ししたときだけ使う
 disable-model-invocation: true
 metadata:
   pjp-pack: machine
@@ -21,9 +13,7 @@ metadata:
 この PC (ローカル) と `hc machine ls` で `state == "connected"` の全マシンに、dotfiles の最新化 (`--self-update`) と適用を並列に流し、
 最後に結果の表を報告する。
 
-<!-- @agent: agy -->
-- ユーザーが `/pjp-dotfiles-apply-all` と名指ししたときだけ動く (agy には自分では呼ばない設定が無いので、自分の判断では使わない)
-<!-- @end -->
+- ユーザーが名指ししたとき (`/pjp-dotfiles-apply-all`。Codex は `$pjp-dotfiles-apply-all`) だけ動く。自分の判断では使わない
 - 呼ばれたら**事前確認なしで実行する** (打ったことが実行の指示)
 - ハブの通常ルール（「ハブから dotfiles runner は打たない」）の例外として、ローカルの Windows runner も実行してよい
 - 1 台だけに流すのは `/pjp-dotfiles-apply-single <machine>` (これも明示呼び出し専用。自分からは呼ばず、ユーザーに打ってもらう)

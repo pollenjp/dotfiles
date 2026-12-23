@@ -187,7 +187,7 @@ fn in_an_old_herdr_hub() {
 
 #[test]
 fn old_worktree_files_are_flagged() {
-    // 雛形が変わる前に切った worktree は、hook と skillOverrides が古いまま
+    // 雛形が変わる前に切った worktree は、hook が古いまま
     let sb = Sandbox::new("hello-old-wt");
     let (_, wt) = hub_and_worktree(&sb);
     std::fs::write(wt.join(".claude").join("settings.json"), "{}\n").unwrap();

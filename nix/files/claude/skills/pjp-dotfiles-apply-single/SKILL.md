@@ -2,15 +2,8 @@
 name: pjp-dotfiles-apply-single
 description: >-
   dotfiles の最新化 (--self-update) と適用を 1 台のマシン (この PC か hc でつながっているマシンの 1 つ。
-  立てたばかりのマシンなど) にだけ流す。setup や Windows の runner を流す重い操作なので、自動起動しない。
-  <!-- @agent: claude agy -->
-  `/pjp-dotfiles-apply-single` と明示的に呼ばれたときだけ読む。全マシンにまとめて流すのは pjp-dotfiles-apply-all。
-  <!-- @elif-agent: codex -->
-  `$pjp-dotfiles-apply-single` と明示的に呼ばれたときだけ読む。全マシンにまとめて流すのは pjp-dotfiles-apply-all。
-  <!-- @end -->
-  <!-- @agent: agy -->
-  自分の判断では使わず、ユーザーが名指ししたときだけ使う。
-  <!-- @end -->
+  立てたばかりのマシンなど) にだけ流す。setup や Windows の runner を流す重い操作なので、ユーザーが名指ししたときだけ使う。全マシンにまとめて流すのは
+  pjp-dotfiles-apply-all
 disable-model-invocation: true
 metadata:
   pjp-pack: machine
@@ -21,9 +14,7 @@ metadata:
 この PC (`local`) か、`hc machine ls` のマシンのうち 1 台に、dotfiles の最新化 (`--self-update`) と適用を流し、結果を
 1 行の表で報告する。全マシンに並列で流すのは `/pjp-dotfiles-apply-all` (これも明示呼び出し専用)。
 
-<!-- @agent: agy -->
-- ユーザーが `/pjp-dotfiles-apply-single` と名指ししたときだけ動く (agy には自分では呼ばない設定が無いので、自分の判断では使わない)
-<!-- @end -->
+- ユーザーが名指ししたとき (`/pjp-dotfiles-apply-single`。Codex は `$pjp-dotfiles-apply-single`) だけ動く。自分の判断では使わない
 - 呼ばれたら**事前確認なしで流す** (打ったことが実行の指示。対象を聞くのは、引数で渡されなかったときだけ)
 - ハブの通常ルール (「ハブから dotfiles runner は打たない」) の例外として、ローカルの Windows runner も打ってよい
 - 1 台ぶんの手順は、この skill の配り先の隣にある `pjp-dotfiles-apply-all` の `references/run-one.md`。適用の後にローカル flake が古い

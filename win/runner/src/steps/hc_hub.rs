@@ -5,18 +5,13 @@
 //! 道具は公開の dotfiles の `nix/pkgs/pjp-tools` の `pjp-hub` (入口 `pjp` が `pjp hub …` で起こすもの) で、手順 pjp-tools (order 54) が
 //! `%LOCALAPPDATA%\dotfiles\bin\pjp-hub.exe` に置く。runner はそれを絶対パスで打ち (PATH に足すのは pjp-tools。今の端末の PATH に頼らない)、
 //! claude-skills の clone も shim も使わない (pjpPrivateRepos・privateSkills が off のハブのホストでも動く。dotfiles-private の ADR 124)。
-//! 雛形の settings.json に重ねる skillOverrides (`~/.claude/skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`。足し分の skill は
-//! claude-skills の手順 (order 50) が張る) は `pjp-hub` が自分で読む (無ければ重ねない)。runner の決め方:
+//! runner の決め方:
 //!
 //! - `pjp-hub.exe` が無い → 手順 pjp-tools が置いていない (apply は ⚠ で止まり、ほかの手順は進む。check と dry-run は「無い」)
 //! - `pjp-hub.exe check` で差を見て、差があれば apply で `pjp-hub.exe init` を引数なしで打つ (既定の `~/h`)。既にあるものを壊さない決まりは
 //!   `pjp-hub init` が持つ (まだハブでない場所に雛形の外のものがあれば、何も書かずに止まる。ほかの skill のハブ・別の repo の中も止まる)。
 //!   runner は止まったわけを出し、init を打たない
-//! - 終了コード 2 (雛形の重ねのファイルが壊れている・git が無いなど設定の誤り) は、道具の文を添えて止まる
-//! - claudePrivateSkills のホストで雛形の重ねのファイルが無く (claude-skills の clone が足し分を持つ版に進んでいない)、作り済みのハブの
-//!   `.claude\settings.json` に skillOverrides があれば、`pjp-hub.exe` を打たずに ※ で claude-skills を進めるよう知らせる (init すると重ねの
-//!   無い雛形で書き直し、skillOverrides が消えて commit される。check・dry-run も同じ行)。claudePrivateSkills が off のホストは、重ねが無いのが
-//!   正しいので見ない
+//! - 終了コード 2 (git が無いなど設定の誤り) は、道具の文を添えて止まる
 //!
 //! 決め方の本体 ([`run_hub`]) は、ハブの場所と `pjp-hub.exe` に渡す `--flavor` ([`HubSpec`]) を引数に取る (ほかの種類のハブも同じ
 //! 決め方で作る)。
@@ -37,10 +32,6 @@ use std::time::Duration;
 const HUB_SECS: u64 = 300;
 /// pjp hub init が止まる差の印 (pjp-hc-hub の init.rs の diffs が書く)
 const STOPS: &str = "このままでは pjp hub init は止まる";
-/// 足し分の skill の雛形の重ねのファイル (agent-skills-private クローン直下からの相対。pjp-hc-hub の clone_overlay_path と同じ)
-const OVERLAY_CLONE_REL: &str = "skills/pjp-hc-hub-private/assets/hub/settings.overlay.json";
-/// 重ねの無い agent-skills-private では init を打たない行の文 (check・dry-run・apply とも)
-const NO_OVERLAY: &str = "agent-skills-private (旧 claude-skills) が足し分 (pjp-hc-hub-private) を持つ版になっていない。dotfiles --self-update で agent-skills-private を進めてから apply する (このままだとハブの skillOverrides が消える)";
 
 pub struct HcHub;
 
@@ -69,45 +60,6 @@ fn hub_exe(ctx: &Ctx) -> PathBuf {
 /// ハブ (`%USERPROFILE%` の下の `spec.dir_name`)。
 fn hub_dir(ctx: &Ctx, spec: &HubSpec) -> PathBuf {
     ctx.roots.user_profile.join(spec.dir_name)
-}
-
-/// settings.json の中身 `text` に、空でない skillOverrides (object) があるか。JSON として読めなければ無いとみる (Claude Code も読めないので、
-/// init で消えるものが無い)
-fn has_skill_overrides(text: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}'))
-        .ok()
-        .and_then(|v| {
-            v.get("skillOverrides")
-                .and_then(serde_json::Value::as_object)
-                .map(|m| !m.is_empty())
-        })
-        .unwrap_or(false)
-}
-
-/// privateSkills のホストで雛形の重ねのファイルが無いのに、作り済みのハブの `.claude\settings.json` に skillOverrides があるとき、init を
-/// 打たない行 (init すると重ねの無い雛形で settings.json を書き直し、skillOverrides が消えて commit される)。ほかは None (privateSkills が
-/// off のホストは、重ねが無いのが正しい)
-fn overrides_at_risk(ctx: &Ctx, spec: &HubSpec) -> Option<Outcome> {
-    if !ctx.host.tool("privateSkills") {
-        return None;
-    }
-    let overlay = join_segments(&super::claude_skills::clone_dir(ctx), OVERLAY_CLONE_REL);
-    if overlay.exists() {
-        return None;
-    }
-    let settings = hub_dir(ctx, spec).join(".claude").join("settings.json");
-    let text = std::fs::read_to_string(&settings).ok()?;
-    has_skill_overrides(&text).then(|| {
-        Outcome::new(Kind::Manual, NO_OVERLAY)
-            .note(format!(
-                "雛形の重ねのファイルが無い: {} (agent-skills-private クローン直下の足し分の skill pjp-hc-hub-private にある)",
-                overlay.display()
-            ))
-            .note(format!(
-                "ハブの {} に skillOverrides がある。runner は pjp-hub.exe init を打たない (足し分を使わないなら、その skillOverrides を消してから apply する)",
-                settings.display()
-            ))
-    })
 }
 
 /// `pjp-hub.exe check` の答えの読み方。
@@ -226,11 +178,9 @@ fn classify(exit: &Exit, lines: &[String]) -> State {
         ),
         Exit::Code(1) if diffs.iter().any(|d| hub_absent(d)) => State::Missing,
         Exit::Code(1) => State::Differs,
-        Exit::Code(2) if lines.iter().any(|l| refuses_flavor(l)) => {
-            State::Outdated(reason(lines))
-        }
+        Exit::Code(2) if lines.iter().any(|l| refuses_flavor(l)) => State::Outdated(reason(lines)),
         Exit::Code(2) => State::Failed(
-            "pjp-hub.exe check が動けない (設定の誤り。雛形の重ねのファイルが壊れている・git が無いなど。※ の文を直す)".to_string(),
+            "pjp-hub.exe check が動けない (設定の誤り。git が無いなど。※ の文を直す)".to_string(),
             reason(lines),
         ),
         Exit::TimedOut => State::Failed(
@@ -264,7 +214,7 @@ impl Step for HcHub {
             id: "hc-hub",
             order: 60,
             title: "herdr-app と hc のハブ ~/h を公開の pjp-hub.exe init で作る (作り済みなら雛形との差だけ直す)",
-            // pjp-hub.exe を置く pjp-tools (54) と、雛形の重ねのファイルのある足し分の skill を張る claude-skills (50) の後
+            // pjp-hub.exe を置く pjp-tools (54) の後
             gate: Gate::Tool("herdrHub"),
             ported: true,
         }
@@ -284,7 +234,7 @@ impl Step for HcHub {
     }
 
     fn apply_after_steps(&self) -> &'static [&'static str] {
-        &["claude-skills", "pjp-tools"]
+        &["pjp-tools"]
     }
 }
 
@@ -294,19 +244,6 @@ pub(super) fn run_hub(ctx: &mut Ctx, mode: Mode, spec: &HubSpec) -> Vec<Outcome>
     let dir = hub_dir(ctx, spec);
     let args = hub_args(ctx, spec);
     let label = spec.label;
-    // 重ねの無い claude-skills のまま init すると、ハブの skillOverrides が消える。pjp-hub.exe を打たず、check・dry-run・apply とも同じ行
-    if let Some(o) = overrides_at_risk(ctx, spec) {
-        ctx.say(format!("!! {NO_OVERLAY}"));
-        let o = if exe.is_file() {
-            o
-        } else {
-            o.note(format!(
-                "pjp-hub.exe が無い ({}。手順 pjp-tools が置く: dotfiles apply --steps pjp-tools)",
-                exe.display()
-            ))
-        };
-        return vec![o];
-    }
     if !exe.is_file() {
         return vec![match mode {
             Mode::Apply { .. } => Outcome::new(
@@ -397,7 +334,7 @@ pub(super) fn run_hub(ctx: &mut Ctx, mode: Mode, spec: &HubSpec) -> Vec<Outcome>
                 Exit::Code(2) => with_notes(
                     Outcome::new(
                         Kind::Failed,
-                        "pjp-hub.exe init が動けない (設定の誤り。雛形の重ねのファイルが壊れている・git が無いなど。※ の文を直す)",
+                        "pjp-hub.exe init が動けない (設定の誤り。git が無いなど。※ の文を直す)",
                     ),
                     reason(&r.output),
                 ),
@@ -418,12 +355,9 @@ mod tests {
     //!   渡さない。pjpPrivateRepos・privateSkills が off で claude-skills の clone が無いハブのホストでも打つ
     //! - pjp-hub.exe が無い → check と dry-run は missing (手順 pjp-tools が置いた後に)、apply は failed (「手順 pjp-tools が置いていない」)
     //! - pjp-hub.exe check が 0 → ok。ハブが無い・git repo でない → missing、ほかの差 → fix (apply で pjp-hub.exe init)。init が止まる差・差の
-    //!   行の無い 1 で道具の行がある → manual で init を打たない。終了コード 2 (雛形の重ねのファイルが壊れているなど) → failed で道具の文を添え、
+    //!   行の無い 1 で道具の行がある → manual で init を打たない。終了コード 2 (設定の誤り) → failed で道具の文を添え、
     //!   init を打たない。道具の行も差の行も無い 1 → failed。init が 1 → manual、2 → failed で道具の文を添える
-    //! - claudePrivateSkills のホストで雛形の重ねのファイルが無く、作り済みのハブの settings.json に空でない skillOverrides がある → pjp-hub.exe
-    //!   check も init も打たずに manual (claude-skills を進めてから。check・dry-run・apply とも同じ行。pjp-hub.exe が無ければ、それも添える)。
-    //!   重ねが張られたら init する。ハブが無い・skillOverrides が無い・空・JSON として読めない・claudePrivateSkills が off なら今までどおり
-    //! - 手順の並び: claude-skills (足し分の skill の雛形の重ねを張る)・pjp-tools (pjp-hub.exe を置く) の後に流れる
+    //! - 手順の並び: pjp-tools (pjp-hub.exe を置く) の後に流れる
 
     use super::*;
     use crate::host::{Groups, HostValues, parse};
@@ -459,19 +393,6 @@ mod tests {
                 .join("dotfiles")
                 .join("bin")
                 .join(format!("pjp-hub{}", std::env::consts::EXE_SUFFIX))
-        }
-
-        /// 作り済みのハブ (`%USERPROFILE%\h`) の `.claude\settings.json` を書く
-        fn hub_settings(&self, text: &str) {
-            self.t.write("home/h/.claude/settings.json", text);
-        }
-
-        /// 足し分の skill の雛形の重ね (agent-skills-private クローン直下の `skills/pjp-hc-hub-private/assets/hub/settings.overlay.json`) を書く
-        fn overlay(&self, text: &str) {
-            self.t.write(
-                "g/agent-skills-private/skills/pjp-hc-hub-private/assets/hub/settings.overlay.json",
-                text,
-            );
         }
 
         /// `pjp-hub.exe check` と `pjp-hub.exe init` の答え (`check`・`init` の終了コードと行)
@@ -522,7 +443,7 @@ mod tests {
         sys.call_args().iter().filter(|a| *a == "init").count()
     }
 
-    /// herdrHub だけのホスト (pjpPrivateRepos・privateSkills が off。claude-skills を使わないので、雛形の重ねは無いのが正しい)
+    /// herdrHub だけのホスト (pjpPrivateRepos・privateSkills が off)
     fn hub_only_host() -> HostValues {
         parse(
             "[tools]\nwindowsClaudeCode = true\nwindowsHerdr = true\nherdrHub = true\n",
@@ -531,23 +452,6 @@ mod tests {
         )
         .unwrap()
     }
-
-    /// privateSkills も on のハブのホスト (足し分の skill が雛形の重ねを持つはず)
-    fn private_skills_host() -> HostValues {
-        parse(
-            "[tools]\nwindowsClaudeCode = true\nwindowsHerdr = true\nherdrHub = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\n",
-            Path::new("h.toml"),
-            Groups::embedded().unwrap(),
-        )
-        .unwrap()
-    }
-
-    /// 前に重ねて作ったハブの settings.json (skillOverrides がある)
-    const WITH_OVERRIDES: &str =
-        "{\n  \"hooks\": {},\n  \"skillOverrides\": {\n    \"pjp-x\": \"on\"\n  }\n}\n";
-
-    /// 止める行の文 (指揮する側の決めた字)
-    const NO_OVERLAY: &str = "agent-skills-private (旧 claude-skills) が足し分 (pjp-hc-hub-private) を持つ版になっていない。dotfiles --self-update で agent-skills-private を進めてから apply する (このままだとハブの skillOverrides が消える)";
 
     #[test]
     fn ok_when_the_hub_matches() {
@@ -643,11 +547,11 @@ mod tests {
         );
     }
 
-    /// 終了コード 2 (雛形の重ねのファイルが壊れている・git が無いなど) は、道具の文を添えて止まる (init を打たない)
+    /// 終了コード 2 (設定の誤り) は、道具の文を添えて止まる (init を打たない)
     #[test]
     fn exit_2_shows_the_reason() {
         let w = World::new();
-        let why = "pjp hub check: C:\\Users\\user\\.claude\\skills\\pjp-hc-hub-private\\assets\\hub\\settings.overlay.json が JSON として読めません (expected value at line 1 column 1)";
+        let why = "pjp hub check: 知らないハブの種類: x";
         let sys = w.sys((2, vec![why]), (0, vec![]));
         for mode in [Mode::Check, Mode::DryRun { force: false }, APPLY] {
             let o = w.run(&sys, mode);
@@ -706,108 +610,11 @@ mod tests {
         assert!(sys.calls().is_empty());
     }
 
-    /// claudePrivateSkills のホストで雛形の重ねのファイルが無く、作り済みのハブの settings.json に skillOverrides があれば、pjp-hub.exe init を
-    /// 打たずに manual で claude-skills を進めるよう知らせる (init すると重ねの無い雛形で書き直し、skillOverrides が消えて commit される)。check・
-    /// dry-run も同じ行。pjp-hub.exe がまだ無い (手順 pjp-tools の前) ときも同じ行で、無いことを添える。重ねが張られたら init する
+    /// pjp-hub.exe は手順 pjp-tools (54) が置くので、その後に流れる
     #[test]
-    fn keeps_the_hubs_skill_overrides_without_the_overlay() {
-        for settings in [
-            WITH_OVERRIDES.to_string(),
-            format!("\u{feff}{WITH_OVERRIDES}"),
-        ] {
-            let w = World::new();
-            w.hub_settings(&settings);
-            let sys = w.sys(
-                (1, vec!["差: .claude/settings.json が雛形と違う"]),
-                (0, vec![]),
-            );
-            for mode in [Mode::Check, Mode::DryRun { force: false }, APPLY] {
-                let o = w.run_on(&sys, mode, private_skills_host());
-                assert_eq!(o.kind, Kind::Manual, "{mode:?} {o:?}");
-                assert_eq!(o.text, NO_OVERLAY, "{mode:?}");
-                assert!(
-                    o.notes
-                        .iter()
-                        .any(|n| n.contains("pjp-hc-hub-private")
-                            && n.contains("settings.overlay.json")),
-                    "{mode:?} {o:?}"
-                );
-                assert!(
-                    o.notes.iter().any(|n| n.contains("skillOverrides")
-                        && n.contains(&*w.t.path().join("home").join("h").to_string_lossy())),
-                    "{mode:?} {o:?}"
-                );
-            }
-            assert_eq!(inits(&sys), 0, "{:?}", sys.call_args());
-
-            // pjp-hub.exe がまだ無い: 同じ行で、無いことも添える
-            let exe = std::fs::read(w.hub_exe()).unwrap();
-            std::fs::remove_file(w.hub_exe()).unwrap();
-            for mode in [Mode::Check, Mode::DryRun { force: false }, APPLY] {
-                let o = w.run_on(&sys, mode, private_skills_host());
-                assert_eq!(o.kind, Kind::Manual, "{mode:?} {o:?}");
-                assert_eq!(o.text, NO_OVERLAY, "{mode:?}");
-                assert!(
-                    o.notes
-                        .iter()
-                        .any(|n| n.contains("pjp-hub.exe が無い") && n.contains("pjp-tools")),
-                    "{mode:?} {o:?}"
-                );
-            }
-            assert!(sys.calls().is_empty(), "{:?}", sys.call_args());
-            std::fs::write(w.hub_exe(), exe).unwrap();
-
-            // 重ねのファイルが張られたら (claude-skills を進めた後)、差を見て init する
-            w.overlay("{\"skillOverrides\": {\"pjp-x\": \"on\"}}\n");
-            let o = w.run_on(&sys, APPLY, private_skills_host());
-            assert_eq!(o.kind, Kind::Ok, "{o:?}");
-            assert_eq!(sys.call_args(), ["check", "init"]);
-        }
-    }
-
-    /// 重ねが無くても、消える skillOverrides が無い (ハブが無い・settings.json に skillOverrides が無い・空・JSON として読めない) なら、今までどおり
-    /// 差を見て init する。claudePrivateSkills が off のホスト (重ねは無いのが正しい) も、skillOverrides の有無によらず今までどおり
-    #[test]
-    fn inits_when_no_skill_overrides_are_at_risk() {
-        for settings in [
-            None,
-            Some("{\n  \"hooks\": {}\n}\n"),
-            Some("{\n  \"hooks\": {},\n  \"skillOverrides\": {}\n}\n"),
-            Some("not json"),
-        ] {
-            let w = World::new();
-            if let Some(s) = settings {
-                w.hub_settings(s);
-            }
-            let sys = w.sys((1, vec!["差: CLAUDE.md が雛形と違う"]), (0, vec![]));
-            let o = w.run_on(&sys, APPLY, private_skills_host());
-            assert_eq!(o.kind, Kind::Ok, "{settings:?} {o:?}");
-            assert_eq!(sys.call_args(), ["check", "init"], "{settings:?}");
-        }
-        let w = World::new();
-        w.hub_settings(WITH_OVERRIDES);
-        for host in [
-            hub_only_host(),
-            HostValues::missing(Path::new("h.toml"), Groups::embedded().unwrap()),
-        ] {
-            assert!(!host.tool("privateSkills"));
-            let sys = w.sys(
-                (1, vec!["差: .claude/settings.json が雛形と違う"]),
-                (0, vec![]),
-            );
-            assert_eq!(w.run_on(&sys, Mode::Check, host.clone()).kind, Kind::Fix);
-            let o = w.run_on(&sys, APPLY, host);
-            assert_eq!(o.kind, Kind::Ok, "{o:?}");
-            assert_eq!(inits(&sys), 1);
-        }
-    }
-
-    /// pjp-hub.exe は手順 pjp-tools (54) が置き、雛形の重ねのファイルは claude-skills の手順 (50) が張る足し分の skill にあるので、その後に流れる
-    #[test]
-    fn runs_after_pjp_tools_and_claude_skills() {
+    fn runs_after_pjp_tools() {
         let ids: Vec<&str> = crate::steps::all().iter().map(|s| s.info().id).collect();
         let at = |id: &str| ids.iter().position(|x| *x == id).unwrap();
-        assert!(at("claude-skills") < at("hc-hub"), "{ids:?}");
         assert!(at("pjp-tools") < at("hc-hub"), "{ids:?}");
     }
 

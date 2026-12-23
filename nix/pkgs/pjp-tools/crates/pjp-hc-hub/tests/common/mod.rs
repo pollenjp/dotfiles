@@ -176,9 +176,9 @@ pub fn stderr(o: &Output) -> String {
     String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
-/// 偽のホーム `home` で描いた雛形 (`assets/hub/<source>`) の中身 (改行は LF。重ねのファイルがあれば重ねる)。
+/// 偽のホーム `home` で描いた雛形 (`assets/hub/<source>`) の中身 (改行は LF)。
 pub fn template_at(home: &Path, source: &str) -> Vec<u8> {
-    let ctx = pjp_hc_hub::templates::Context::at(home, cfg!(windows)).unwrap();
+    let ctx = pjp_hc_hub::templates::Context::at(home, cfg!(windows));
     pjp_hc_hub::templates::files(&ctx)
         .into_iter()
         .find(|t| t.source == source)
@@ -189,11 +189,10 @@ pub fn template_at(home: &Path, source: &str) -> Vec<u8> {
 }
 
 /// 偽のホーム `home` で描いた、種類 `flavor` の既定の場所 (`home` の下の h・o) のハブの雛形のうち、ハブの中のパス `rel` の中身
-/// (改行は LF。重ねのファイルがあれば重ねる)。
+/// (改行は LF)。
 pub fn template_of(home: &Path, flavor: pjp_hc_hub::flavor::Flavor, rel: &str) -> Vec<u8> {
     let hub = home.join(flavor.dir_name());
-    let ctx =
-        pjp_hc_hub::templates::Context::for_hub(flavor, &hub, home, cfg!(windows), None).unwrap();
+    let ctx = pjp_hc_hub::templates::Context::for_hub(flavor, &hub, home, cfg!(windows));
     pjp_hc_hub::templates::files(&ctx)
         .into_iter()
         .find(|t| t.rel == rel)

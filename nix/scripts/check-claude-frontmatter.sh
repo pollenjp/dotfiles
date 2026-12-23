@@ -56,9 +56,6 @@
 # 真偽値でない・その形でない・pjp render public-export が YAML の値と違う値に読む、のどれでも落とす。repo の .claude/skills/ の skill には
 # 書かない (落とす)。
 #
-# disable-model-invocation: true の skill を agy にも配る (pjp-targets を省く・agy を含む) なら、description に agy の枝 (<!-- @agent: … agy … -->・
-# <!-- @elif-agent: … agy … -->) が要る (agy には自分では呼ばない設定が無いので、名指ししたときだけ使うと書く)。無ければ落とす。
-#
 # 条件ブロック (<!-- @agent: … -->・<!-- @host: … -->・<!-- @private --> など) は pjp render (nix/scripts/agent-render.sh。pjp-render を
 # 起こす) で確かめる: 構文と出る枝の @include は check、展開した後の frontmatter は、対象のエージェントごとに、ホストの値の組み合わせ全部
 # (pjp render host-features --all) と公開範囲 (private・public) の全部で展開して、上と同じ決まりで見る。
@@ -473,23 +470,6 @@ check_skill_targets() {
   fi
 }
 
-# disable-model-invocation: true の skill を agy にも配る (pjp-targets を省く・agy を含む) なら、frontmatter (description) に agy の枝
-# (<!-- @agent: … agy … -->・<!-- @elif-agent: … agy … -->) があるかを見る。agy には自分では呼ばない設定が無いので、ユーザーが名指し
-# したときだけ使うと description に書いて代わりにする (Codex は pjp-render が agents/openai.yaml を作る)。agent-skills-private の
-# scripts/lint.sh の check_dmi_agy と同じ観点。条件ブロックを展開する前の正本を行で読む。$1: ラベル、$2: frontmatter
-check_dmi_agy() {
-  local label=$1 fm=$2 targets
-  grep -qiE '^disable-model-invocation[[:space:]]*:[[:space:]]*["'"'"']?true["'"'"']?[[:space:]]*(#.*)?$' <<<"${fm}" || return 0
-  targets=$(fm_yq '.metadata["pjp-targets"] // ""' "${fm}" 2>/dev/null) || targets=""
-  if [[ -n ${targets} && " ${targets} " != *" agy "* ]]; then
-    return 0
-  fi
-  if grep -qE '<!--[[:space:]]*@(elif-)?agent:[^>]*[^a-z]agy([^a-z]|$)' <<<"${fm}"; then
-    return 0
-  fi
-  problems+=("${label}: disable-model-invocation: true の skill を agy にも配るなら、description に <!-- @agent: agy --> の枝を置き、ユーザーが名指ししたときだけ使うと書いてください (agy には自分では呼ばない設定が無い)。agy に要らなければ metadata の pjp-targets から agy を外す")
-}
-
 # skill の metadata の pjp-public-export (public な写しを作る印) を見る。$1: ファイル、$2: ラベル、$3: frontmatter
 check_public_export() {
   local file=$1 label=$2 fm=$3 export_type want got
@@ -575,7 +555,6 @@ check_skill_metadata() {
   [[ -z $(awk 'index($0, "---") { print; exit }' <<<"${fm}") ]] || return 0
   [[ $(fm_yq 'type' "${fm}" 2>/dev/null) == '!!map' ]] || return 0
 
-  [[ ${where} == repo ]] || check_dmi_agy "${label}" "${fm}"
   meta_type=$(fm_yq '.metadata | type' "${fm}")
   case ${meta_type} in
     '!!null') return 0 ;; # 無い (空の metadata: も)

@@ -238,6 +238,7 @@ mod tests {
     //! - skills は実体展開 (@SKILL_DIR@・条件ブロック展開)、rules は条件ブロック展開後に変換コピーされ、
     //!   README.md・pjp-t3-hub・!devTracker 時の pjp-dev-tracker・claude 専用 skill は入らない
     //! - 上流から消えた skill・変換済みルールが掃除され、ユーザー手動の外部ルールは残る
+    //! - 入口を配る pack の skill は一覧から外れ、入口の中に一覧に戻すための SKILL.md が置かれる。入口が agy の対象から外れると一覧に戻る
 
     use super::*;
     use crate::host::{Groups, parse};
@@ -290,6 +291,19 @@ mod tests {
             (o, String::from_utf8(out).unwrap())
         };
 
+        t.write(
+            "g/claude-skills/skills/pjp-topic/SKILL.md",
+            "---\nname: pjp-topic\ndescription: topic\nmetadata:\n  pjp-pack: notion video\n---\n",
+        );
+        t.write(
+            "g/claude-skills/skills/pjp-pack-notion/SKILL.md",
+            "---\nname: pjp-pack-notion\ndescription: n\nmetadata:\n  pjp-targets: claude agy\n---\n",
+        );
+        t.write(
+            "g/claude-skills/skills/pjp-pack-video/SKILL.md",
+            "---\nname: pjp-pack-video\ndescription: l\nmetadata:\n  pjp-targets: claude\n---\n",
+        );
+
         let host = "[tools]\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\n";
         let (o, out) = run(Mode::Apply { force: false }, host);
         assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
@@ -306,6 +320,25 @@ mod tests {
         assert!(rust.contains("trigger: glob\nglobs: \"**/*.rs\""));
         assert!(rust.contains("AGY_RULE") && !rust.contains("OTHER_RULE"));
         assert!(!cfg.join("rules/README.md").exists());
+
+        let hidden = |name: &str| {
+            std::fs::read_to_string(cfg.join("skills").join(name).join("SKILL.md"))
+                .unwrap()
+                .contains("\ndisable-model-invocation: true # ")
+        };
+        let listed = cfg.join("skills/pjp-pack-notion/.agents/skills/pjp-topic/SKILL.md");
+        assert!(hidden("pjp-topic") && listed.is_file());
+        assert!(!hidden("pjp-sample") && !hidden("pjp-pack-notion"));
+        assert!(!cfg.join("skills/pjp-pack-video").exists());
+
+        // 入口が agy の対象から外れると、話題ごとの skill は一覧に戻る
+        t.write(
+            "g/claude-skills/skills/pjp-pack-notion/SKILL.md",
+            "---\nname: pjp-pack-notion\ndescription: n\nmetadata:\n  pjp-targets: claude\n---\n",
+        );
+        let (o, out) = run(Mode::Apply { force: false }, host);
+        assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
+        assert!(!hidden("pjp-topic") && !cfg.join("skills/pjp-pack-notion").exists());
 
         // 描けないルールは失敗にして、前に配ったものを残す
         t.write(

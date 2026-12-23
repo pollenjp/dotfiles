@@ -13,8 +13,8 @@
 //!      ファイルがある (並べて出す。黙って上書きしない)
 //! 2. DIR が無ければ作り、git repo でなければ `git init -b main`
 //! 3. 種類の雛形を写す (中身が同じなら触らない。CRLF と LF の違いは見ない): `AGENTS.md`・`CLAUDE.md`・`.claude/settings.json` (hook の
-//!    `pjp hub guard` を PreToolUse に登録する。private な足し分の雛形の重ねがあれば skillOverrides も。[`crate::templates`])・
-//!    `.agents/hooks.json` (Antigravity 用の hook)・`.codex/hooks.json` (Codex CLI 用の hook)・`.gitignore`。重ねのファイルが壊れていれば、何も書かずにパスとわけを出して止まる (終了コード 2)
+//!    `pjp hub guard` などを登録する。[`crate::templates`])・`.agents/hooks.json` (Antigravity 用の hook)・`.codex/hooks.json` (Codex CLI
+//!    用の hook)・`.gitignore`
 //! 4. `git config pjp.devtracker.repo <行の名前>` (DIR の頭のホームを `~` にしたもの。`~/h`・`~/o`・`~/t3-hub`。別の値が付いていれば変えない。ハブの
 //!    印で、private な足し分の Dev Tracker が Repositories の行の名前として読む) と `git config pjp.hub.skill <種類の skill>`
 //!    (`pjp-hc-hub`・`pjp-orca-hub`・`pjp-t3-hub`)
@@ -108,13 +108,7 @@ pub fn run(opts: &Options) -> Result<u8> {
         &home.to_string_lossy(),
         cfg!(windows),
     );
-    let files = templates::files(&Context::for_hub(
-        opts.flavor,
-        &hub,
-        &home,
-        cfg!(windows),
-        std::env::var_os(pjp_core::extras::SKILLS_ENV).as_deref(),
-    )?);
+    let files = templates::files(&Context::for_hub(opts.flavor, &hub, &home, cfg!(windows)));
     let survey = survey(&git, opts.flavor, hub, row, files)?;
     if opts.check {
         let diffs = diffs(&git, &survey);
@@ -604,7 +598,6 @@ mod tests {
             let ctx = Context {
                 flavor,
                 windows_hub: String::new(),
-                overlay: None,
             };
             let files = templates::files(&ctx);
             let rels: Vec<&str> = files.iter().map(|t| t.rel).collect();

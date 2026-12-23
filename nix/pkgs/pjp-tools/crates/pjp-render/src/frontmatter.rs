@@ -1,5 +1,5 @@
-//! skill の `SKILL.md` の frontmatter: `metadata.pjp-targets` (対象のエージェント)・`metadata.pjp-public-export` (public な写しを
-//! 作る印) を読み、export-public の写しから印の行を外す。
+//! skill の `SKILL.md` の frontmatter: `metadata.pjp-targets` (対象のエージェント)・`metadata.pjp-pack` (話題の pack)・
+//! `metadata.pjp-public-export` (public な写しを作る印) を読み、export-public の写しから印の行を外す。
 //!
 //! metadata の欄は「`metadata:`」の下に字下げした「`<key>: <値>`」の 1 行の形だけを読む (yq の無いマシンでも同じに読む。形は
 //! `nix/scripts/check-claude-frontmatter.sh` が yq で確かめる)。
@@ -188,6 +188,13 @@ pub fn public_export(skill_md: &str) -> Result<bool, String> {
     }
 }
 
+/// `metadata.pjp-pack` の pack の名前 (書いた順)。省けば空。名前の形と入口の有る無しは見ない (`pjp pack check` が見る)。
+pub fn packs(skill_md: &str) -> Vec<String> {
+    metadata_raw(skill_md, "pjp-pack")
+        .map(|(_, raw)| raw.split_whitespace().map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
 /// export-public の写しの frontmatter から `pjp-public-export:` の行を外す。`metadata:` の下に他のキーが残らなければ `metadata:` の
 /// 行 (と下の空行・コメントの行) も外す。frontmatter が無い・閉じていなければ、そのまま返す。
 pub(crate) fn strip_public_export(text: &str) -> String {
@@ -255,6 +262,7 @@ mod tests {
     //!   なら真。字下げした行・本文・frontmatter の無いファイル・ほかの値は偽
     //! - `metadata.pjp-public-export` は省けば false、`true`・`false` を読み、引用符つき・ほかの値は誤り。metadata の外・別の段の
     //!   同じ名前は読まない
+    //! - `metadata.pjp-pack` は書いた順の名前。省けば空
     //! - 印の行を外すと、metadata に他のキーがあれば `metadata:` は残り、無ければ `metadata:` の行ごと外れる。本文の同じ字は触らない
 
     use super::*;
@@ -335,6 +343,13 @@ mod tests {
             let doc = format!("---\nmetadata:\n  pjp-public-export: {bad}\n---\n");
             assert!(public_export(&doc).is_err(), "誤りになるべき: {bad:?}");
         }
+    }
+
+    #[test]
+    fn reads_packs() {
+        let md = "---\nname: x\nmetadata:\n  pjp-pack: repo hc # 話題\n---\n";
+        assert_eq!(packs(md), ["repo", "hc"]);
+        assert!(packs("---\nname: x\n---\nmetadata:\n  pjp-pack: repo\n").is_empty());
     }
 
     #[test]

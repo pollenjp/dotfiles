@@ -35,8 +35,6 @@
 #       1 行目のわけが重なれば全部言い、--- の後ろが文字なら空白のせいにしない)・skills の直下のファイル・SKILL.md の無い
 #       ディレクトリ・command のサブディレクトリの README.md (配置されて command になると言う)。frontmatter の無い agent には、
 #       説明の文書なら README.md という名前にするよう添える (skill・command には添えない)
-#   - disable-model-invocation: true (大文字小文字・後ろのコメントも) の skill を agy にも配る (pjp-targets を省く・agy を含む) のに、
-#     description に <!-- @agent: … agy … --> か <!-- @elif-agent: … agy … --> の枝が無ければ落とす (agy に配らないものは通る)
 #   - skill の metadata: pjp-pack が pack の名前 (diagram・machine・lang・docs など) か、空白で区切ったその並び
 #     (notion docs。引用符と後ろのコメントも) なら通り、pjp-pack の無い metadata・空の metadata: も通る。metadata が map で
 #     ない・pjp-pack が文字列でない (flow と block の列は、空白で区切って 1 行に書くよう添える)・pack の名前でない (複数なら
@@ -997,74 +995,6 @@ if [[ $(rc "${c}") == 1 ]] \
   ok "metadata の pjp-targets (未知・重複・列) と SKILL.md・references・files/agents の条件ブロック構文エラーを検出して exit 1"
 else
   ng "pjp-targets と条件ブロック" "rc=$(rc "${c}") err=$(err "${c}")"
-fi
-
-# 7e. disable-model-invocation: true の skill を agy にも配るなら、description に @agent: agy の枝が要る (agy に配らない・枝がある・
-#     @elif-agent で agy を挙げた形は通る)
-n=$(new_nix t7e)
-cl=${n}/files/claude
-c=$(dirname "${n}")
-put "${cl}/skills/pjp-dmi-noagy/SKILL.md" <<'EOF'
----
-name: pjp-dmi-noagy
-description: 手で呼ぶだけ。agy に配らない
-disable-model-invocation: true
-metadata:
-  pjp-targets: claude codex
----
-EOF
-put "${cl}/skills/pjp-dmi-branch/SKILL.md" <<'EOF'
----
-name: pjp-dmi-branch
-description: >-
-  手で呼ぶ skill。
-  <!-- @agent: agy -->
-  ユーザーが名指ししたときだけ使う
-  <!-- @end -->
-disable-model-invocation: true
----
-EOF
-put "${cl}/skills/pjp-dmi-elif/SKILL.md" <<'EOF'
----
-name: pjp-dmi-elif
-description: >-
-  手で呼ぶ skill。
-  <!-- @agent: claude -->
-  Claude は自分では呼ばない
-  <!-- @elif-agent: agy codex -->
-  名指ししたときだけ使う
-  <!-- @end -->
-disable-model-invocation: True # 手で呼ぶ
----
-EOF
-put "${cl}/skills/pjp-dmi-missing/SKILL.md" <<'EOF'
----
-name: pjp-dmi-missing
-description: 書き分けが無い (pjp-targets を省くと agy も対象)
-disable-model-invocation: true
----
-EOF
-put "${cl}/skills/pjp-dmi-withagy/SKILL.md" <<'EOF'
----
-name: pjp-dmi-withagy
-description: >-
-  書き分けが無い。
-  <!-- @agent: claude -->
-  Claude は自分では呼ばない
-  <!-- @end -->
-disable-model-invocation: true
-metadata:
-  pjp-targets: claude agy
----
-EOF
-run "${n}"
-if [[ $(rc "${c}") == 1 ]] \
-  && seen_err "${c}" -F "   nix/files/claude/skills/pjp-dmi-missing/SKILL.md: disable-model-invocation: true の skill を agy にも配るなら" \
-  && seen_err "${c}" -F "   nix/files/claude/skills/pjp-dmi-withagy/SKILL.md: disable-model-invocation: true の skill を agy にも配るなら" \
-  && ! seen_err "${c}" -F 'pjp-dmi-noagy' && ! seen_err "${c}" -F 'pjp-dmi-branch' && ! seen_err "${c}" -F 'pjp-dmi-elif'; then
-  ok "disable-model-invocation: true の skill を agy にも配るのに description に agy の枝が無いものを出して exit 1 (agy に配らない・枝がある形は通る)"
-else
-  ng "disable-model-invocation と agy" "rc=$(rc "${c}") err=$(err "${c}")"
 fi
 
 # 8. frontmatter が無い・閉じていない・skills の直下のファイル・SKILL.md の無いディレクトリ・command のサブディレクトリの

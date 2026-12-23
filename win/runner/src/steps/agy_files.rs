@@ -15,13 +15,14 @@ use super::cua_driver;
 use super::linker::{Linker, Source};
 use super::skill_deploy;
 use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_all_ok_with_record};
-use crate::agent_render::{self, Agent, Visibility};
+use crate::agent_render::{self, Agent, Visibility, agy};
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::link::{is_under, link_target};
 use crate::process::{CommandSpec, Sys};
 use crate::record::Records;
 use crate::report::Kind;
+use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -236,6 +237,33 @@ pub fn disabled_skills(ctx: &Ctx) -> Result<Vec<String>, String> {
         list.push("pjp-cc-pages-tracker".to_string());
     }
     Ok(list)
+}
+
+/// このホストの agy に入口 (`pjp-pack-<pack>`) を配る pack の名前。その pack の skill は agy の一覧から外す (pjp-render の `agy::topic`)。
+/// 手順の順によらず同じになるよう、置き先でなく、配る元 (dotfiles と、`privateSkills` なら agent-skills-private) を見る。
+pub(crate) fn entry_packs(ctx: &Ctx) -> BTreeSet<String> {
+    let mut sources = vec![ctx.repo_path("nix/files/claude").join("skills")];
+    if ctx.host.tool("privateSkills") {
+        sources.push(clone_dir(ctx).join("skills"));
+    }
+    let mut packs = BTreeSet::new();
+    for dir in sources {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.filter_map(|e| e.ok()) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(pack) = name.strip_prefix(agy::ENTRY_PREFIX) else {
+                continue;
+            };
+            let for_agy = std::fs::read_to_string(entry.path().join("SKILL.md"))
+                .is_ok_and(|md| agent_render::skill_supports_target(&md, Agent::Agy) == Ok(true));
+            if for_agy && ctx.host.skill_off_tools(&name).is_empty() {
+                packs.insert(pack.to_string());
+            }
+        }
+    }
+    packs
 }
 
 pub struct AgyFiles;
@@ -465,6 +493,8 @@ mod tests {
     //! - AGENTS.md は Windows 冒頭 + 共通 INSTRUCTIONS.md (+ devTracker / windowsCcPages の 3 択タスク管理節) を agy 向け展開して組み立て、24,000 bytes 上限を検査する
     //! - 本物の repo の AGENTS.windows.md + INSTRUCTIONS.md (+ INSTRUCTIONS.dev-tracker.md / INSTRUCTIONS.cc-pages-tracker.md) が 24,000 bytes 以下で組み立てられる
     //! - 公開 skill は ~/.gemini/config/skills/ へ実体ファイルとして展開され (@SKILL_DIR@ 置換)、README.md・skip-skills.txt・pjp-t3-hub・claude 専用 skill は入らない
+    //! - 話題ごとの skill は、入口を配る pack のものだけ一覧から外す。入口は、別の手順が配る agent-skills-private のもの (privateSkills が on の
+    //!   ときだけ) も数え、agy を対象にしない入口・表の道具が off の入口は数えない
     //! - dotfiles-agy.exe と agy-git.exe が写され、%LOCALAPPDATA%\dotfiles\bin がユーザー PATH に追加される
     //! - cmd /c 向けの exe パス解決は通常パスをそのまま返し、空白や cmd 特殊文字を含む場合は 8.3 短縮パス (hooks はさらに相対パス) へフォールバックする
 
@@ -562,6 +592,46 @@ mod tests {
             };
             (o, String::from_utf8(out).unwrap())
         }
+    }
+
+    #[test]
+    fn hides_topic_skills_only_when_their_entry_is_deployed() {
+        let e = Env::new();
+        let entry = |root: &str, pack: &str, targets: &str| {
+            e.t.write(
+                &format!("g/{root}/skills/pjp-pack-{pack}/SKILL.md"),
+                &format!("---\nname: pjp-pack-{pack}\ndescription: e\nmetadata:\n  pjp-targets: {targets}\n---\n"),
+            );
+        };
+        let dotfiles = "dotfiles/nix/files/claude";
+        entry("agent-skills-private", "machine", "claude agy");
+        entry("agent-skills-private", "repo", "claude");
+        entry(dotfiles, "hc", "claude agy");
+        for (name, pack) in [("pjp-m", "machine"), ("pjp-r", "repo"), ("pjp-h", "hc")] {
+            e.t.write(
+                &format!("g/{dotfiles}/skills/{name}/SKILL.md"),
+                &format!("---\nname: {name}\ndescription: d\nmetadata:\n  pjp-pack: {pack}\n---\n"),
+            );
+        }
+        let hidden = |tools: &str| -> Vec<&str> {
+            let (o, out) = e.run(Mode::Apply { force: false }, tools);
+            assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
+            let skills = e.home().join(".gemini").join("config").join("skills");
+            ["pjp-m", "pjp-r", "pjp-h"]
+                .into_iter()
+                .filter(|n| {
+                    std::fs::read_to_string(skills.join(n).join("SKILL.md"))
+                        .unwrap()
+                        .contains("disable-model-invocation: true")
+                })
+                .collect()
+        };
+        let agy = "[tools]\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\n";
+        let private = "pjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\n";
+        let hub = "windowsClaudeCode = true\nwindowsHerdr = true\nherdrHub = true\n";
+        assert!(hidden(agy).is_empty());
+        assert_eq!(hidden(&format!("{agy}{private}")), ["pjp-m"]);
+        assert_eq!(hidden(&format!("{agy}{private}{hub}")), ["pjp-m", "pjp-h"]);
     }
 
     #[test]

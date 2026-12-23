@@ -4785,6 +4785,23 @@ jq .keys ~/.local/state/dotfiles/claude-skill-overrides.applied.json   # この 
 ~/dotfiles/setup --steps bootstrap-claude-skill-overrides        # この手順だけ流し直す
 ```
 
+#### agy (Antigravity) の一覧
+
+agy も、置き場（`~/.gemini/config/skills/`）の skill の名前・場所・説明をどの会話の一覧にも入れる。上限は 20,000 token（1 本ごとに
+名前・`SKILL.md` のパス・説明のバイト数の和 ÷ 3 を切り上げて足す。agy 1.6.3 で確かめた）で、超えると大きい skill から場所と説明が落ち、
+選ばれなくなる。agy に `skillOverrides` は無いので、配るときに減らす。
+
+- 入口（`pjp-pack-<pack>`）を配る pack の skill には、frontmatter に `disable-model-invocation: true` を足して配る（`pjp render
+  build-skill --entries`。どの pack にも入口が無い skill はそのまま）。一覧から消えるが、ユーザーは `/<名前>` で打てる。agy は入口の目録で
+  選び、隣の `../<名前>/SKILL.md` を読む。名前だけで指された skill の場所は `~/.gemini/AGENTS.md` に書いてある
+- 一部の pack の skill を一覧に戻して起こすなら `agy --add-dir ~/.gemini/config/skills/pjp-pack-<pack>`（`pjp child new --cli agy --pack
+  <pack>` はこれを渡す）。入口の dir の中の `.agents/skills/` に、説明だけの小さな `SKILL.md` を置いてある
+- 配った後に一覧の大きさを出し、上限の 8 割（16,000 token）を超えたら知らせる（setup の `bootstrap-agy-skills` と、その後に agent-skills の
+  skill を配る `bootstrap-agent-skills`、Windows の runner の `agy-skill-list`）。手で見るなら `pjp render agy-list ~/.gemini/config/skills`
+- この鍵は agy の公式の文書に無い（同梱の skill の `/swarm` などが使っている）。効かなくなっても、一覧が前の大きさに戻るだけ
+
+Codex CLI は一覧に名前と場所だけを入れる（0.176.0 から）ので、減らさない。
+
 経緯と、Claude Code で確かめた振る舞いは dotfiles-private の `docs/superpowers/specs/2026-11-03-skill-listing-packs-design.md`。
 1 つの skill に pack を複数書く形は、同じ所の `2026-11-15-skill-multi-pack-design.md`。
 

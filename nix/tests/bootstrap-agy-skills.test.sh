@@ -13,6 +13,9 @@
 #   - ユーザーが手動で置いた外部 skill や外部ルールファイルは消されず上書きもされない
 #   - private rules/*.md を agy 向けに条件ブロック展開しつつ Antigravity 形式へ変換して配置し、上流から消えたものを掃除する
 #   - 公開の土台 skill (agy-base-skills.tsv) はクローンに同名が無いときだけ実体展開され、表から外れると掃除される
+#   - 入口 (pjp-pack-<pack>) を配る pack の skill は、印 (disable-model-invocation: true) を足して一覧から外し、入口の中に一覧に戻すための
+#     SKILL.md を置く (土台 skill も。入口が base の表・home-manager の置いたものでも)。入口が無くなれば一覧に戻り、skill が消えれば入口の
+#     中の写しも消える。一覧の大きさを出し、上限に近ければ知らせる
 #   - group.json の claudePrivateSkills == false のときは private skills/rules を掃除し、クローン未取得でも exit 0 する
 
 set -u -o pipefail
@@ -211,6 +214,54 @@ if [[ ! -e ${skills_dest}/pjp-sample ]] \
 else
   ng "削除掃除" "skills=$(ls -la "${skills_dest}") rules=$(ls -la "${rules_dest}")"
 fi
+
+# 3b. 話題ごとの skill: 入口を配る pack の skill を一覧から外す
+hidden() { grep -q '^disable-model-invocation: true # ' "${skills_dest}/$1/SKILL.md"; }
+listed_copy() { [[ -f ${skills_dest}/pjp-pack-$1/.agents/skills/$2/SKILL.md ]]; }
+topic() { # <dir> <名前> <metadata の行>
+  mkdir -p "$1"
+  printf -- '---\nname: %s\ndescription: %s\nmetadata:\n  %s\n---\n' "$2" "$2" "$3" >"$1/SKILL.md"
+}
+sync_topics() {
+  HOME="${home_dir}" NIX_STORE_DIR="${store_dir}" AGENT_RENDER_SH="${agent_render}" \
+    bash "${script}" --dir "${clone_dir}" 2>&1
+}
+topic "${clone_dir}/skills/pjp-pack-notion" pjp-pack-notion 'pjp-targets: claude agy'
+topic "${clone_dir}/skills/pjp-pack-video" pjp-pack-video 'pjp-targets: claude'
+topic "${clone_dir}/skills/pjp-docs" pjp-docs 'pjp-pack: notion hc'
+topic "${clone_dir}/skills/pjp-go" pjp-go 'pjp-pack: video'
+topic "${store_dir}/${base_hash}-pjp-host" pjp-host 'pjp-pack: notion'
+topic "${store_dir}/${base_hash}-pjp-pack-hc" pjp-pack-hc 'pjp-targets: claude agy'
+printf '%s\t%s\n' pjp-host "${store_dir}/${base_hash}-pjp-host" pjp-pack-hc "${store_dir}/${base_hash}-pjp-pack-hc" >"${state_dir}/agy-base-skills.tsv"
+out=$(sync_topics)
+if hidden pjp-docs && listed_copy notion pjp-docs && listed_copy hc pjp-docs \
+  && hidden pjp-host && listed_copy notion pjp-host \
+  && ! hidden pjp-go && [[ ! -e ${skills_dest}/pjp-pack-video ]] && ! hidden pjp-pack-notion \
+  && grep -qF 'agy の skill の一覧: 4 本' <<<"${out}" && ! grep -qF 'に近い' <<<"${out}"; then
+  ok "入口を配る pack の skill だけを一覧から外し、入口の中に一覧に戻すための SKILL.md を置く"
+else
+  ng "話題ごとの skill" "${out} $(find "${skills_dest}" -name SKILL.md -exec grep -H disable {} +)"
+fi
+
+# 入口の 1 つが無くなり、skill の 1 つが消え、ほかの説明が上限に近い
+rm -rf "${clone_dir}/skills/pjp-docs"
+printf 'pjp-host\t%s\n' "${store_dir}/${base_hash}-pjp-host" >"${state_dir}/agy-base-skills.tsv"
+topic "${clone_dir}/skills/pjp-go" "$(printf '字%.0s' {1..16000})" 'pjp-pack: video'
+out=$(sync_topics)
+if [[ ! -e ${skills_dest}/pjp-docs && ! -e ${skills_dest}/pjp-pack-hc ]] && ! listed_copy notion pjp-docs \
+  && hidden pjp-host && grep -qF '!! agy の skill の一覧が 16' <<<"${out}"; then
+  ok "消えた skill と入口は、入口の中の写しごと消え、一覧が上限に近ければ知らせる"
+else
+  ng "話題ごとの skill の掃除" "${out} $(ls -R "${skills_dest}")"
+fi
+rm -rf "${clone_dir}"/skills/pjp-pack-* "${clone_dir}/skills/pjp-go"
+out=$(sync_topics)
+if ! hidden pjp-host && [[ ! -e ${skills_dest}/pjp-pack-notion ]]; then
+  ok "入口が無くなれば、話題ごとの skill は一覧に戻る"
+else
+  ng "入口の無い pack" "${out}"
+fi
+: >"${state_dir}/agy-base-skills.tsv"
 
 # 4. claudePrivateSkills = false になったとき、管理対象ルールを掃除し外部は残す
 printf '{"tools":{"claudePrivateSkills":false}}\n' >"${state_dir}/group.json"

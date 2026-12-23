@@ -11,6 +11,8 @@
 - この `AGENTS.md` は組み立てた写し。直すのは dotfiles の `nix/files/agents/INSTRUCTIONS.md` (共通の部分) か `win/agy/AGENTS.windows.md`
   (この冒頭)。`config\skills\` と `config\rules\` は dotfiles と `agent-skills-private` (旧 `claude-skills`)・`agent-skills` の clone から Antigravity 向けにビルド出力した実体ファイルで、
   runner が写したファイルを変えると次の apply が衝突として知らせる
+- 名前で指された `pjp-…` の skill が一覧に無ければ、`%USERPROFILE%\.gemini\config\skills\<名前>\SKILL.md` を読んで従う
+  (`%USERPROFILE%` は展開した絶対パスで渡す)。話題ごとの skill は、話題の入口 `pjp-pack-<話題>` を配るマシンでは一覧に出ない
 - hook と status line は、runner が写した `config\hooks\dotfiles-agy.exe` が動かす (どの hook を入れたかは dotfiles の `win/README.md` の
   「Antigravity (agy)」の `agy-hooks`)
 - `a` / `agy-git` 経由で起動した Antigravity の git は、ラッパーの `GIT_CONFIG_*` と `GCM_INTERACTIVE=never` で commit・tag を無署名にし、

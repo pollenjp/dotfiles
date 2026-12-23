@@ -3,10 +3,12 @@
 //! 誤りは stderr に `ERROR: <わけ>` を出して終了コード 1 (前の `nix/scripts/agent-render.sh` と同じ)。終了コード 2 は使わない
 //! (入口 `pjp` の決まり。Claude Code の hook は 2 を「止める」と読む)。
 
+use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::agent::Agent;
+use crate::agy;
 use crate::check::check_file;
 use crate::export::{ExportOptions, export_public};
 use crate::frontmatter::{public_export, skill_targets};
@@ -28,8 +30,10 @@ pjp render — 3 エージェント (claude・agy・codex) 向けの skill と�
   pjp render check [--include-root <dir>] <file>...
   pjp render render-rule --agent <claude|agy> [--stem <stem>] [--host <条件>] [--visibility <v>] [--include-root <dir>] <file>
   pjp render build-skill --agent <a> --src <dir> --dest <dir> [--skill-dir <path>] [--host <条件>] [--visibility <v>] [--include-root <dir>]
+                         [--entries '<pack> …']
   pjp render build-public-skills --agent <a> --dest <dir> [--host <条件>] [--visibility <v>] <名前>=<skill の dir>...
   pjp render compose-instructions --agent <a> --head <file> --common <file> [--dev-tracker <file>] [--host <条件>] [--visibility <v>] [--include-root <dir>]
+  pjp render agy-list <skill の置き場>
   pjp render host-features [<group.json>]
   pjp render host-features --all
   pjp render export-public --src <private な skill の dir> --dest <public な skill の dir> [--include-root <dir>] [--force]
@@ -42,9 +46,14 @@ pjp render — 3 エージェント (claude・agy・codex) 向けの skill と�
   --include-root: @include の先が収まる dir。省くと skill の dir (上へたどって SKILL.md のある dir。git の work tree の頭より上はたどらない)
                   か、ファイルの dir (render-rule は rule の dir)。export-public は省くと --src で、広げても --src の外の先は誤り
 
+  --entries: agy 向けに、入口 (pjp-pack-<pack>) を配る pack の名前を空白で並べる。その pack の skill (metadata.pjp-pack) に
+             disable-model-invocation: true を足して agy の一覧から外し、一覧に戻して起こす (agy --add-dir <入口の dir>) ための
+             小さな SKILL.md を <--dest の親>/pjp-pack-<pack>/.agents/skills/<名前>/ に置く。省けば一覧に出す
+
   targets        metadata.pjp-targets の対象を空白で並べて出す (省けば claude agy codex)
   public-export  metadata.pjp-public-export を true か false で出す
   check          3 エージェント × @host の全組み合わせ × private・public で展開し、構文・出る枝の @include・frontmatter を確かめる
+  agy-list       置き場の直下の skill が agy の一覧で取る大きさを 1 行で出す。上限の 8 割を超えたら、知らせる文を次の行に出す
   host-features  group.json (省けば ~/.local/state/dotfiles/group.json) の tools と、隣の video-offer.json の autoStart (videoAutoStart) から
                  --host に渡す字を出す (無い値は onePassword だけ on)。
                  --all は、条件の on・off の組み合わせ全部の --host の字を 1 行ずつ出す (全部 off の空の行から)
@@ -348,6 +357,7 @@ fn dispatch(args: &[String], stdin: &mut dyn Read, out: &mut dyn Write) -> Resul
                     "--host",
                     "--visibility",
                     "--include-root",
+                    "--entries",
                 ],
                 &[],
             )?
@@ -364,12 +374,16 @@ fn dispatch(args: &[String], stdin: &mut dyn Read, out: &mut dyn Write) -> Resul
             let src = PathBuf::from(p.require("--src")?);
             let dest = PathBuf::from(p.require("--dest")?);
             let include_root = p.get("--include-root").map(PathBuf::from);
+            let entries: Option<BTreeSet<String>> = p
+                .get("--entries")
+                .map(|v| v.split_whitespace().map(str::to_string).collect());
             let opts = BuildOptions {
                 agent,
                 host: host_of(&p)?,
                 visibility: visibility_of(&p)?,
                 skill_dir: p.get("--skill-dir"),
                 include_root: include_root.as_deref(),
+                entries: entries.as_ref(),
             };
             build_skill(&src, &dest, &opts)?;
             Ok(0)
@@ -407,6 +421,7 @@ fn dispatch(args: &[String], stdin: &mut dyn Read, out: &mut dyn Write) -> Resul
                 visibility: visibility_of(&p)?,
                 skill_dir: None,
                 include_root: include_root.as_deref(),
+                entries: None,
             };
             std::fs::create_dir_all(&dest)
                 .map_err(|e| Failure::Error(format!("{} を作れません ({e})", dest.display())))?;
@@ -444,6 +459,16 @@ fn dispatch(args: &[String], stdin: &mut dyn Read, out: &mut dyn Write) -> Resul
             };
             let text = compose_instructions_files(&head, &common, dev_tracker.as_deref(), &opts)?;
             write_all(out, &text)?;
+            Ok(0)
+        }
+        "agy-list" => {
+            let Some(p) = parse(rest, &[], &[])? else {
+                return help(out);
+            };
+            let size = agy::list_size(Path::new(one_positional(&p, "skill の置き場")?))?;
+            for line in [Some(size.summary()), size.warning()].iter().flatten() {
+                write_all(out, &format!("{line}\n"))?;
+            }
             Ok(0)
         }
         "host-features" => {

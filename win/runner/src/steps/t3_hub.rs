@@ -4,7 +4,7 @@
 //!
 //! - gate は windowsT3Code と herdrHub の両方: T3 Code のハブの skill `pjp-t3-hub` は土台の `pjp-hc-hub` を読み替えて使い、`pjp-hc-hub` は
 //!   herdrHub のホストにだけ配る。`pjp-hub.exe` を置く手順 pjp-tools (54) も herdrHub で on になる (Orca のハブの手順 orca-hub と同じ)
-//! - 順は 98: pjp-tools (54)・雛形の重ねのファイルのある足し分の skill を張る claude-skills (50)・T3 Code を入れる t3-code (97) の後
+//! - 順は 98: pjp-tools (54)・T3 Code を入れる t3-code (97) の後
 //! - T3 Code にハブをプロジェクトとして足すのはしない (人が T3 Code の画面で足す)。ハブが無かったとき (check・dry-run は作る前、apply は
 //!   作った後) に、足すよう ※ で出す
 //!
@@ -66,8 +66,8 @@ impl Step for T3Hub {
         rows
     }
 
-    /// 2 フェーズ apply: hc-hub と同じ決め方 (`run_hub`) なので、同じく check が ok・manual (雛形どおり・init が止まる・重ねの無い
-    /// agent-skills-private) なら apply も書かない。--force は読まない
+    /// 2 フェーズ apply: hc-hub と同じ決め方 (`run_hub`) なので、同じく check が ok・manual (雛形どおり・init が止まる) なら apply も
+    /// 書かない。--force は読まない
     fn apply_decision(
         &self,
         _ctx: &Ctx,
@@ -77,10 +77,9 @@ impl Step for T3Hub {
         skip_if_no_action(check_outcomes)
     }
 
-    /// `pjp-hub.exe` を置く pjp-tools と、雛形の重ねのファイルのある足し分の skill を張る claude-skills が変えたら、ハブの差も変わりうる
-    /// (hc-hub と同じ。T3 Code を入れる t3-code はハブの差に関わらない)
+    /// `pjp-hub.exe` を置く pjp-tools が変えたら、ハブの差も変わりうる (hc-hub と同じ。T3 Code を入れる t3-code はハブの差に関わらない)
     fn apply_after_steps(&self) -> &'static [&'static str] {
-        &["claude-skills", "pjp-tools"]
+        &["pjp-tools"]
     }
 }
 
@@ -309,7 +308,7 @@ mod tests {
         assert!(i.ported);
         let ids: Vec<&str> = crate::steps::all().iter().map(|s| s.info().id).collect();
         let at = |id: &str| ids.iter().position(|x| *x == id).unwrap();
-        for before in ["claude-skills", "pjp-tools", "t3-code"] {
+        for before in ["pjp-tools", "t3-code"] {
             assert!(at(before) < at("t3-hub"), "{before}: {ids:?}");
         }
     }

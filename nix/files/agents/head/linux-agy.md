@@ -7,3 +7,6 @@
   `home-manager switch`) で反映する。張られたパスを編集しようとすると、hook (nix-managed-guard) が止めて詳しい手順を返す
 - `agent-skills-private` (旧 `claude-skills`。private な skill と rules): `~/dotfiles/setup --steps bootstrap-agy-skills` で再出力し、commit する
 - `agent-skills` (どの環境でも使える公開の skill): `~/dotfiles/setup --steps bootstrap-agent-skills` で再出力する
+
+名前で指された `pjp-…` の skill が一覧に無ければ、`~/.gemini/config/skills/<名前>/SKILL.md` を読んで従う (`~` は展開した絶対パスで渡す)。
+話題ごとの skill は、話題の入口 `pjp-pack-<話題>` を配るマシンでは一覧に出ない。

@@ -180,7 +180,7 @@ mod tests {
     //!
     //! - AGENTS.md は Windows 冒頭 + INSTRUCTIONS.md (+ devTracker / windowsCcPages の 3 択タスク管理節) を codex 向けに展開し、32,768 bytes 上限を検査する
     //! - 本物の repo のファイルから 32,768 bytes 以下で組み立てられる
-    //! - 公開 skill は ~/.codex/skills/ へ実体展開され、pjp-pack-hc (claude 専用)・pjp-t3-hub・skip-skills.txt は入らない
+    //! - 公開 skill は ~/.codex/skills/ へ実体展開され、pjp-pack-hc (Codex に配らない入口)・pjp-t3-hub・skip-skills.txt は入らない
     //! - dotfiles-codex.exe と codex-git.exe が写される
 
     use super::*;

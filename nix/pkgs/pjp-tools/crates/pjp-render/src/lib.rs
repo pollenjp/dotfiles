@@ -19,6 +19,7 @@
 //! - 出力: CRLF は LF に、頭と末尾の空行を除き、続く空行は 1 行に詰め、非空なら末尾に改行 1 つ
 
 pub mod agent;
+pub mod agy;
 pub mod check;
 pub mod cli;
 pub mod export;

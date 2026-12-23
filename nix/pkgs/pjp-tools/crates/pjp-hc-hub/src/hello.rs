@@ -562,17 +562,7 @@ pub fn template_lines(git: &Git, hub: &Hub) -> Vec<Line> {
         return vec![Line::new(Mark::Skip, LABEL, why)];
     };
     let home = paths::home_dir().unwrap_or_else(|_| PathBuf::from("/"));
-    let files = match Context::for_hub(
-        flavor,
-        &hub.root,
-        &home,
-        cfg!(windows),
-        std::env::var_os(pjp_core::extras::SKILLS_ENV).as_deref(),
-    ) {
-        Ok(ctx) => templates::files(&ctx),
-        // 雛形の重ねのファイル (private な足し分) が壊れている
-        Err(e) => return vec![Line::new(Mark::Ng, LABEL, e.to_string())],
-    };
+    let files = templates::files(&Context::for_hub(flavor, &hub.root, &home, cfg!(windows)));
     let mut lines = Vec::new();
     // 既定の種類 (hc) でなければ check・init に種類を、既定の場所でなければ場所を渡す
     let mut flag = match flavor {
@@ -611,7 +601,7 @@ pub fn template_lines(git: &Git, hub: &Hub) -> Vec<Line> {
                 Mark::Warn,
                 LABEL,
                 format!(
-                    "この worktree の {} は今の雛形と違う (前の雛形から切った worktree。hook と skillOverrides は、この会話では切った時の中身で効く)",
+                    "この worktree の {} は今の雛形と違う (前の雛形から切った worktree。hook は、この会話では切った時の中身で効く)",
                     old.join("・")
                 ),
             ));

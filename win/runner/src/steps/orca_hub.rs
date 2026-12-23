@@ -7,7 +7,7 @@
 //!   herdrHub のホストにだけ配る。skill の依存の表 (`groups.json` の skills) の pjp-orca-hub の Windows の並びも同じ 2 つで、ずれれば試験が
 //!   落ちる (ハブを作っても skill が無い・skill があってもハブが無いホストを作らない)。`pjp-hub.exe` を置く手順 pjp-tools (54) も herdrHub で
 //!   on になる
-//! - 順は 98: pjp-tools (54)・雛形の重ねのファイルのある足し分の skill を張る claude-skills (50)・Orca を入れる orca (97) の後
+//! - 順は 98: pjp-tools (54)・Orca を入れる orca (97) の後
 //!
 //! Orca への登録 (2 行目) の決め方:
 //!
@@ -112,7 +112,7 @@ impl Step for OrcaHub {
     }
 
     fn apply_after_steps(&self) -> &'static [&'static str] {
-        &["claude-skills", "pjp-tools", "orca"]
+        &["pjp-tools", "orca"]
     }
 }
 
@@ -532,8 +532,7 @@ mod tests {
     //!
     //! - ハブの行: 打つのは手順 pjp-tools が置いた公開の `pjp-hub.exe` の `check`・`init` で、どちらにも `--dir %USERPROFILE%\o --flavor orca` を
     //!   渡す。ハブが無い → check・dry-run は missing、apply は init で作って ok。init が止まる差 (ほかの種類のハブなど) → manual で init を
-    //!   打たない。privateSkills のホストで雛形の重ねのファイルが無く、作り済みの Orca のハブの settings.json に skillOverrides があれば、hc-hub と
-    //!   同じく打たずに manual。ハブの行には、登録の ※ を添えない
+    //!   打たない。ハブの行には、登録の ※ を添えない
     //! - 登録の行 (2 行目): Orca の CLI は手順 orca-cli-path と同じ置き場の `orca.exe` を絶対パスで打つ
     //!   - Orca が動いていれば `orca repo list --json` でハブを探し、無ければ apply で `orca repo add --path <ハブ> --json` を打って、一覧で
     //!     確かめてから印を書く。登録済みなら打たない。check・dry-run は status と repo list だけを打ち、登録するかを出す
@@ -1200,30 +1199,6 @@ mod tests {
         assert_eq!(inits(&sys), 0);
     }
 
-    /// privateSkills のホストで雛形の重ねのファイルが無く、作り済みの Orca のハブに skillOverrides があれば打たない (hc-hub と同じ)
-    #[test]
-    fn keeps_the_hubs_skill_overrides_without_the_overlay() {
-        let w = World::new().with_orca();
-        w.t.write(
-            "home/o/.claude/settings.json",
-            "{\n  \"hooks\": {},\n  \"skillOverrides\": {\n    \"pjp-x\": \"on\"\n  }\n}\n",
-        );
-        let host = parse(
-            "[tools]\nwindowsClaudeCode = true\nwindowsHerdr = true\nherdrHub = true\nwindowsOrca = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\n",
-            Path::new("h.toml"),
-            Groups::embedded().unwrap(),
-        )
-        .unwrap();
-        let sys = w.sys(
-            (1, vec!["差: .claude/settings.json が雛形と違う"]),
-            (0, vec![]),
-        );
-        let (rows, _) = w.run_all_on(&sys, APPLY, host);
-        assert_eq!(rows[0].kind, Kind::Manual, "{rows:?}");
-        assert_eq!(rows[1].kind, Kind::Info, "{rows:?}");
-        assert!(sys.calls().is_empty(), "{:?}", sys.call_args());
-    }
-
     #[test]
     fn runs_after_its_tools_and_before_orca_settings() {
         let i = OrcaHub.info();
@@ -1234,7 +1209,7 @@ mod tests {
         assert!(i.ported);
         let ids: Vec<&str> = crate::steps::all().iter().map(|s| s.info().id).collect();
         let at = |id: &str| ids.iter().position(|x| *x == id).unwrap();
-        for before in ["claude-skills", "pjp-tools", "orca", "orca-cli-path"] {
+        for before in ["pjp-tools", "orca", "orca-cli-path"] {
             assert!(at(before) < at("orca-hub"), "{before}: {ids:?}");
         }
         assert!(at("orca-hub") < at("orca-settings"), "{ids:?}");
