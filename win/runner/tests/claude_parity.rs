@@ -36,7 +36,7 @@
 //!
 //! - skill の対象のエージェント (`metadata.pjp-targets`) を、Linux の Nix の評価 (nix/lib/skill-targets.nix。home-manager が配る skill を
 //!   評価のときに選ぶ小さな読み手) と runner (pjp-render の skill_targets) が同じに読む (render そのものは両方とも pjp-render の 1 つの実装)。
-//!   `@host` を決めるホストの値 (agent_render::host_of。ホストの値の [tools] の onePassword・privateSkills・devTracker) が、同じ値の Linux の
+//!   `@host` を決めるホストの値 (agent_render::host_of。ホストの値の [tools] の onePassword・privateSkills・devTracker と、いつも off の videoAutoStart) が、同じ値の Linux の
 //!   dotfiles.onePassword.enable・privateSkills.enable・devTracker.enable (lib.mkHome で組んだ作り物のホスト) と同じ (on・off・グループ all の既定)
 //!
 //! nix-instantiate か nix が PATH に無ければ飛ばす (Windows の CI など)。`DOTFILES_WIN_NIX_PARITY=1` なら飛ばさずに落ちる (CI の Linux の job)。
@@ -909,7 +909,7 @@ fn render_host_matches_nix() {
     let full = format!(
         "let flake = builtins.getFlake \"path:{dir}\"; \
          hostOf = args: let d = (flake.lib.mkHome ({{ username = \"tester\"; system = builtins.currentSystem; }} // args)).config.dotfiles; \
-         in [ d.onePassword.enable d.privateSkills.enable d.devTracker.enable ]; \
+         in [ d.onePassword.enable d.privateSkills.enable d.devTracker.enable d.agents.videoOffer.autoStart.enable ]; \
          in {nix_list}"
     );
     let out = Command::new("nix")
@@ -930,11 +930,16 @@ fn render_host_matches_nix() {
             let h = dotfiles_win::agent_render::host_of(
                 &parse(toml_text, Path::new("h.toml"), Groups::embedded().unwrap()).unwrap(),
             );
-            vec![h.one_password, h.private_skills, h.dev_tracker]
+            vec![
+                h.one_password,
+                h.private_skills,
+                h.dev_tracker,
+                h.video_auto_start,
+            ]
         })
         .collect();
     assert_eq!(ours, linux);
-    // 3 つの条件それぞれに on と off の両方がある (どちらかに寄った比べ方になっていない)
+    // [tools] の 3 つの条件それぞれに on と off の両方がある (どちらかに寄った比べ方になっていない)
     for i in 0..3 {
         assert!(
             linux.iter().any(|h| h[i]) && linux.iter().any(|h| !h[i]),

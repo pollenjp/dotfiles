@@ -5,7 +5,8 @@
 #   build の結果 (derivation の中のファイル) を source で張る。評価で build の結果を読まない (import from derivation にしない。
 #   `nix flake check --all-systems --no-build` で全 system を評価するため)。なので、render した中身を確かめる試験は build のときに見る
 #   (tests/*.nix の runCommand)
-# - home.file の名前は前と同じ (SKILL.md・references/** のファイルごと。pjp-env.txt と references の .md でないものは元を張る)
+# - home.file の名前は SKILL.md・pjp-env.txt (元を張る)・references (dir。recursive で中のファイルを 1 つずつ張る。条件で中身が全部
+#   消えた .md は pjp-render が出さず、どれが残るかは build のときに決まるので、評価でファイルを並べない)
 # - dotfiles の skill と共通指示は public なので、公開範囲は public (`<!-- @private -->` は出ない)
 { lib, pkgs }:
 
@@ -20,34 +21,23 @@ let
     "onePassword"
     "privateSkills"
     "devTracker"
+    "videoAutoStart"
   ];
 
-  # ホストの値 ({ onePassword = <bool>; privateSkills = <bool>; devTracker = <bool>; }) を --host の字にする (on の名前を空白で並べる)
+  # home-manager の設定 (config.dotfiles) から、条件の名前ごとの値を作る (claude.nix・agy.nix・codex.nix の renderHost)
+  hostOf = cfg: {
+    onePassword = cfg.onePassword.enable;
+    privateSkills = cfg.privateSkills.enable;
+    devTracker = cfg.devTracker.enable;
+    videoAutoStart = cfg.agents.videoOffer.autoStart.enable;
+  };
+
+  # hostOf の値を --host の字にする (on の名前を空白で並べる)
   hostArg =
     host: lib.concatStringsSep " " (builtins.filter (name: host.${name} or false) hostFeatures);
 
-  # ディレクトリ配下の全通常ファイルの相対パスを再帰列挙
-  walkFiles =
-    dir: prefix:
-    let
-      entries = builtins.readDir dir;
-    in
-    lib.concatMap (
-      name:
-      let
-        ty = entries.${name};
-        rel = if prefix == "" then name else "${prefix}/${name}";
-      in
-      if ty == "directory" then
-        walkFiles (dir + "/${name}") rel
-      else if ty == "regular" || ty == "symlink" then
-        [ rel ]
-      else
-        [ ]
-    ) (builtins.attrNames entries);
-
   # skill の dir の並び ([ { name; srcDir; } ]) を target 向けに render した derivation ($out/<名前>/SKILL.md・references/**)。
-  # @SKILL_DIR@ は各 skill の dir の store のパス
+  # @SKILL_DIR@ は各 skill の dir の store のパス。references の dir は、出すファイルが無くても作る (home.file が張る先)
   renderedSkills =
     {
       target,
@@ -58,12 +48,13 @@ let
       pjp-render build-public-skills --agent ${target} --dest "$out" \
         --host ${lib.escapeShellArg (hostArg host)} --visibility public \
         ${lib.concatMapStringsSep " " (s: lib.escapeShellArg "${s.name}=${s.srcDir}") skills}
+      for skill in "$out"/*/; do mkdir -p "''${skill}references"; done
     '';
 
   # 公開 skill を target 向けに render し、home.file の attrset にする。
   # - target が metadata.pjp-targets に含まれない skill は置かない
   # - target == "claude" かつ .claude-plugin/plugin.json がある skill は、ディレクトリごと source で張る (render しない)
-  # - ほかは SKILL.md・references/** (.md は render したもの、ほかは元)・pjp-env.txt (元) をファイルごとに張る。target == "codex" で
+  # - ほかは SKILL.md・references の中のファイル (どちらも render した derivation から)・pjp-env.txt (元) を張る。target == "codex" で
   #   frontmatter に disable-model-invocation: true がある skill は、pjp-render が作った agents/openai.yaml も張る
   buildPublicSkills =
     {
@@ -101,7 +92,6 @@ let
         name:
         let
           srcDir = skillsDir + "/${name}";
-          refsDir = srcDir + "/references";
         in
         {
           "${destPrefix}/${name}/SKILL.md".source = "${rendered}/${name}/SKILL.md";
@@ -112,17 +102,12 @@ let
         // lib.optionalAttrs (builtins.pathExists (srcDir + "/pjp-env.txt")) {
           "${destPrefix}/${name}/pjp-env.txt".source = srcDir + "/pjp-env.txt";
         }
-        // lib.optionalAttrs (builtins.pathExists refsDir) (
-          builtins.listToAttrs (
-            map (
-              rel:
-              lib.nameValuePair "${destPrefix}/${name}/references/${rel}" {
-                source =
-                  if lib.hasSuffix ".md" rel then "${rendered}/${name}/references/${rel}" else refsDir + "/${rel}";
-              }
-            ) (walkFiles refsDir "")
-          )
-        );
+        // lib.optionalAttrs (builtins.pathExists (srcDir + "/references")) {
+          "${destPrefix}/${name}/references" = {
+            source = "${rendered}/${name}/references";
+            recursive = true;
+          };
+        };
     in
     lib.foldl' (acc: name: acc // filesOf name) pluginFiles renderNames;
 
@@ -165,6 +150,8 @@ in
     ;
   inherit
     hostFeatures
+    hostOf
+    hostArg
     pjpRender
     buildPublicSkills
     composeInstructions

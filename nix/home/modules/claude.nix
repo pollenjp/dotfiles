@@ -158,11 +158,7 @@ let
   agentsRoot = ../../files/agents;
   agentRender = import ../../lib/agent-render.nix { inherit lib pkgs; };
   # skill と共通指示の <!-- @host: … --> を出し分けるホストの値 (pjp-render の --host。lib/agent-render.nix)
-  renderHost = {
-    onePassword = config.dotfiles.onePassword.enable;
-    privateSkills = config.dotfiles.privateSkills.enable;
-    devTracker = config.dotfiles.devTracker.enable;
-  };
+  renderHost = agentRender.hostOf config.dotfiles;
   cfg = config.dotfiles.claude;
 
   # ハブと子の土台の skill (lib/groups.nix の skills の表にある skill。dotfiles-private の ADR 124)。表の道具 (Linux は herdrCore) が

@@ -45,7 +45,8 @@ enum Output {
 pub const CODEX_NO_IMPLICIT_YAML: &str = "policy:\n  allow_implicit_invocation: false\n";
 
 /// `src` (`SKILL.md` のある skill の dir) を `dest` へ出す: `SKILL.md` と `references/**/*.md` を render し、`references/` のほかの
-/// ファイルと `pjp-env.txt` は写す。`scripts/`・`assets/` などは写さない (`@SKILL_DIR@` が `src` を指す)。Codex 向けで、`SKILL.md` の
+/// ファイルと `pjp-env.txt` は写す。条件ブロックで中身が全部消えた `references/**/*.md` は出さず、`dest` の `references/` に残っている、
+/// 今回出さないファイルは消す (前に出した、今は要らない文を残さない)。`scripts/`・`assets/` などは写さない (`@SKILL_DIR@` が `src` を指す)。Codex 向けで、`SKILL.md` の
 /// frontmatter に `disable-model-invocation: true` があれば、`agents/openai.yaml` ([`CODEX_NO_IMPLICIT_YAML`]) も書く。全部を render
 /// してから書くので、render の誤りで `dest` を半端にしない。
 pub fn build_skill(src: &Path, dest: &Path, opts: &BuildOptions) -> Result<(), String> {
@@ -96,15 +97,42 @@ pub fn build_skill(src: &Path, dest: &Path, opts: &BuildOptions) -> Result<(), S
         for rel in walk_files(&refs)? {
             let rel = format!("references/{rel}");
             if rel.ends_with(".md") {
-                let text = render(&rel)?;
-                outputs.push((rel, text));
+                match render(&rel)? {
+                    Output::Text(text) if text.is_empty() => {}
+                    text => outputs.push((rel, text)),
+                }
             } else {
                 let from = join_rel(src, &rel);
                 outputs.push((rel, Output::Copy(from)));
             }
         }
     }
+    remove_stale_references(dest, &outputs)?;
     write_outputs(dest, outputs)
+}
+
+/// `dest/references/` の、`outputs` に無いファイル (と、空になった dir) を消す。`references` が symlink なら、先の中身には触らない。
+fn remove_stale_references(dest: &Path, outputs: &[(String, Output)]) -> Result<(), String> {
+    let refs = dest.join("references");
+    if !refs.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Ok(());
+    }
+    for rel in walk_files(&refs)? {
+        let rel = format!("references/{rel}");
+        if outputs.iter().any(|(kept, _)| *kept == rel) {
+            continue;
+        }
+        let path = join_rel(dest, &rel);
+        std::fs::remove_file(&path)
+            .map_err(|e| format!("{} を消せません ({e})", path.display()))?;
+        for dir in path.ancestors().skip(1).take_while(|d| *d != dest) {
+            // 空でなければ落ちる (残す)
+            if std::fs::remove_dir(dir).is_err() {
+                break;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// 出力を `dest` の下に書く。
@@ -266,6 +294,8 @@ mod tests {
     //!
     //! - build-skill が SKILL.md・references/**・pjp-env.txt だけを出し (.md は render、ほかは写す)、scripts/・assets/ を写さない。
     //!   `@SKILL_DIR@` は既定で src の実体のパス。render に誤りがあれば何も書かない
+    //! - 条件で中身が全部消えた references の .md は出さない。前に出したもの (条件が on だったとき・元から消えたもの) は dest から消し、
+    //!   空になった dir も残さない。references の外と、symlink の references の先には触らない
     //! - Codex 向けにだけ、`disable-model-invocation: true` の skill に `agents/openai.yaml` (暗黙に呼ばない) を書く
     //! - build-public-skills が pjp-targets にエージェントを含まない skill を出さず、`@SKILL_DIR@` に渡した dir を入れる
     //! - compose-instructions (字・ファイル) が冒頭・共通・Dev Tracker の節を空行 1 つでつなぎ、ホストの値で出し分ける。ファイルの
@@ -332,6 +362,48 @@ mod tests {
         // @host があるのにホストの値が無ければ誤り
         let e = build_skill(&src, &dest, &BuildOptions::new(Agent::Agy)).unwrap_err();
         assert!(e.contains("ホストの値"), "{e}");
+    }
+
+    #[test]
+    fn leaves_out_references_emptied_by_conditions() {
+        let t = TempDir::new("build-empty");
+        t.write("src/SKILL.md", "body\n");
+        t.write(
+            "src/references/auto/start.md",
+            "<!-- @host: videoAutoStart -->\nauto\n<!-- @end -->\n",
+        );
+        t.write("src/references/base.md", "base\n");
+        let (src, dest) = (t.path().join("src"), t.path().join("dest"));
+        let build = |host: &str| {
+            let opts = BuildOptions {
+                host: Some(Host::parse_list(host).unwrap()),
+                ..BuildOptions::new(Agent::Claude)
+            };
+            build_skill(&src, &dest, &opts).unwrap();
+            walk_files(&dest).unwrap()
+        };
+        let on = ["SKILL.md", "references/auto/start.md", "references/base.md"];
+        assert_eq!(build("videoAutoStart"), on);
+        // on から off に変えると、前に出したものを dir ごと消す。元から消えた references も残さない
+        t.write("dest/references/gone.md", "old\n");
+        t.write("dest/mine.txt", "mine\n");
+        let off = ["SKILL.md", "mine.txt", "references/base.md"];
+        assert_eq!(build(""), off);
+        assert!(!dest.join("references/auto").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn does_not_clean_through_a_linked_references_dir() {
+        let t = TempDir::new("build-link");
+        t.write("src/SKILL.md", "body\n");
+        t.write("elsewhere/keep.md", "keep\n");
+        t.write("dest/SKILL.md", "old\n");
+        std::os::unix::fs::symlink(t.path().join("elsewhere"), t.path().join("dest/references"))
+            .unwrap();
+        let opts = BuildOptions::new(Agent::Claude);
+        build_skill(&t.path().join("src"), &t.path().join("dest"), &opts).unwrap();
+        assert!(t.path().join("elsewhere/keep.md").is_file());
     }
 
     #[test]

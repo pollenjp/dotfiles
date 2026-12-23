@@ -3708,6 +3708,8 @@ PR を作った瞬間に、「`pjp-video-explainer-offer` skill を読み、条�
 - 使うマシンは、dotfiles-private に登録したファイルか `~/dotfiles/flake.nix` に足したホストの `mkHome` に
   `agents.videoOffer.autoStart.enable = true;` を書く。反映は `home-manager switch`（`~/dotfiles/setup --update` でもよい）。
   settings.json は通らない
+- skill を配るときの条件 `<!-- @host: videoAutoStart -->`（`nix/files/claude/skills/README.md`）にもなり、false のホストには、答えを
+  待たずに作り始める手順の文を配らない。値を変えたら `~/dotfiles/setup --update` で skill も配り直す
 - `~/.claude/CLAUDE.md` の「解説動画を作るか聞く」の節は、値によらず同じ文（どちらにするかは skill が決める）
 - 名指しで頼んだ解説動画（`pjp-video-explainer-pictogram` / `pjp-video-explainer-dialogue`）は、値によらず作れる
 
