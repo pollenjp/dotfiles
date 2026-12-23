@@ -45,8 +45,8 @@
 # scripts/bootstrap-claude-hook.sh が settings.json の hooks.PostToolUse に 2 件足す
 # (matcher Bash + if "Bash(gh pr create *)" と、matcher Write)。
 #
-# Codex CLI (nix/files/codex/hooks/codex-nudge-adapter.sh) と Antigravity (nix/files/agy/hooks/agy-nudge-adapter.sh) でも、アダプタが
-# 入力の形を直してこの script を流す (CLAUDE_CONFIG_DIR をそのエージェントの skill の置き場の親にする)。
+# Codex CLI と Antigravity でも、入口 bash-hooks.sh (隣の codex-hooks.sh・agy-hooks.sh) が入力の形を直してこの script を流す (CLAUDE_CONFIG_DIR を
+# そのエージェントの skill の置き場の親にする)。
 #
 # Windows の Claude Code では、同じふるまい (と文) を Rust に写した win/runner/src/hooks/video_offer_nudge.rs が動く (Git Bash に jq が
 # 無いため)。ここを直したら、そちらも同じに直す (win-runner の CI が、同じ入力でこの script と突き合わせ、この script の試験
@@ -54,8 +54,11 @@
 
 set -u -o pipefail
 
-# 黙って抜ける場合も、先に stdin を読み切る (書き手の Claude Code を待たせない)
-input=$(cat) || exit 0
+# 黙って抜ける場合も、先に stdin を読み切る (書き手の Claude Code を待たせない)。入口 bash-hooks.sh から読まれたときは、入口が読んだ入力を使う
+input=${dotfiles_hook_input-$(cat)} || exit 0
+# 知らせる場面の字 (gh pr create・cc-page の index.html・docs/) が無ければ、jq を起こさずに抜ける (どの書き込みの後にも、Codex CLI と
+# Antigravity ではどのコマンドの後にも流れる)
+[[ (${input} == *gh* && ${input} == *pr*) || ${input} == *index.html* || ${input} == */docs/* ]] || exit 0
 
 skill_md="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}/skills/pjp-video-explainer-offer/SKILL.md"
 [[ -f ${skill_md} ]] || exit 0
@@ -64,15 +67,23 @@ command -v jq &>/dev/null || exit 0
 # skill を Claude が呼べない値なら黙る。読めない・壊れている・知らない値なら、今どおり知らせる
 # (止めるかどうかを hook で決めない。作るかどうかは skill が決める)
 settings="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}/settings.json"
-case $(jq -r '.skillOverrides["pjp-video-explainer-offer"] // empty' "${settings}" 2>/dev/null) in
-  off | user-invocable-only) exit 0 ;;
-esac
+if [[ -f ${settings} ]]; then
+  case $(jq -r '.skillOverrides["pjp-video-explainer-offer"] // empty' "${settings}" 2>/dev/null) in
+    off | user-invocable-only) exit 0 ;;
+  esac
+fi
 
 # 入力の 1 項目を取り出す。無い・壊れている → 空文字
-field() {
+declare -F field >/dev/null || field() {
   jq -r "$1 // empty" <<<"${input}" 2>/dev/null || true
 }
 
+tool=$(field '.tool_name')
+case ${tool} in
+  Bash) [[ ${input} == *gh* && ${input} == *pr* ]] || exit 0 ;;
+  Write) ;;
+  *) exit 0 ;;
+esac
 [[ -z $(field '.agent_id') ]] || exit 0
 
 # 「このセッションでは作らない」の印。session_id は Claude Code の UUID だが、パスに使うので形を確かめる
@@ -89,7 +100,7 @@ runs_create='(^|[;&|(`\n])\s*(env\s+|\w+=("[^"]*"|\x27[^\x27]*\x27|[^\s"\x27])*\
 
 kind=""
 target=""
-case $(field '.tool_name') in
+case ${tool} in
   Bash)
     if jq -e --arg re "${runs_create}" '.tool_input.command | test($re)' <<<"${input}" &>/dev/null; then
       stdout=$(field '.tool_response.stdout')

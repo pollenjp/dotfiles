@@ -9,8 +9,9 @@
 #       agy-git・agent-selector パッケージ・fish/bash の略語/alias a・agy-selector が一切入らない
 #     - dotfiles.agy.enable = true かつ dotfiles.claude.enable = false の単独構成で評価でき、
 #       ~/.gemini/AGENTS.md (24,000 bytes 以下・YAML frontmatter なし・共通節あり)・
-#       ~/.gemini/antigravity-cli/{statusline-command.sh,hooks/agy-pretool-adapter.sh,hooks/docs-guard.sh 等 7 本の guard と念押しの hook}・
+#       ~/.gemini/antigravity-cli/{statusline-command.sh,hooks/bash-hooks.sh (入口),hooks/agy-hooks.sh,hooks/docs-guard.sh 等 7 本の guard と念押しの hook}・
 #       ~/.local/state/dotfiles/{agy-skills.json,claude-iac-guard.json}・agy-git・agent-selector・略語/alias a・agy-selector が入る
+#     - 入口の表 (agy-hooks.sh) に並ぶ hook が、全部入口の隣に置かれる (置き忘れると、その hook が流れない)
 #     - 略語/alias a と agy-selector は "agent-selector agy" になり、`as` (/usr/bin/as と衝突) は作らない
 #     - タスク管理節と disabledSkills の 3 択:
 #         - devTracker = false, ccPages = false -> タスク管理節なし、disabledSkills に pjp-t3-hub・pjp-dev-tracker・pjp-cc-pages-tracker
@@ -105,6 +106,8 @@ let
   wantA = "agent-selector agy";
 
   guardFiles = [
+    ".gemini/antigravity-cli/hooks/bash-hooks.sh"
+    ".gemini/antigravity-cli/hooks/agy-hooks.sh"
     ".gemini/antigravity-cli/hooks/agy-pretool-adapter.sh"
     ".gemini/antigravity-cli/hooks/docs-guard.sh"
     ".gemini/antigravity-cli/hooks/xref-guard.sh"
@@ -122,6 +125,24 @@ let
     ".gemini/antigravity-cli/hooks/ntn-auth-nudge.sh"
   ];
 
+  # 入口が流す hook (agy-hooks.sh の表 dotfiles_hook_names=(…) に並ぶ名前)
+  entryHooks = lib.unique (
+    lib.concatMap
+      (
+        m:
+        lib.filter (w: lib.hasSuffix "-guard" w || lib.hasSuffix "-nudge" w) (
+          lib.splitString " " (lib.head m)
+        )
+      )
+      (
+        lib.filter lib.isList (
+          builtins.split "dotfiles_hook_names[+]?=\\(([^)]*)\\)" (
+            builtins.readFile ../files/agy/hooks/agy-hooks.sh
+          )
+        )
+      )
+  );
+
   cases = [
     {
       name = "minimum には ~/.gemini/ のファイル・agy-skills.json・agy-git・agent-selector・略語 a / agy-selector が入らない";
@@ -134,6 +155,12 @@ let
         && !(minimum.programs.fish.shellAbbrs ? agy-selector)
         && !(minimum.programs.bash.shellAliases ? a)
         && !(minimum.programs.bash.shellAliases ? agy-selector);
+    }
+    {
+      name = "入口の表 (agy-hooks.sh) に並ぶ hook (${toString (lib.length entryHooks)} 個) が、全部入口の隣に置かれる";
+      ok =
+        lib.length entryHooks >= 10
+        && builtins.all (h: hasFile agyOnly ".gemini/antigravity-cli/hooks/${h}.sh") entryHooks;
     }
     {
       name = "agy 単独 (claude.enable = false) で AGENTS.md・hooks・statusLine・iac-guard.json・notion.json・agy-git・agent-selector が配置される";

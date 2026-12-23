@@ -59,3 +59,23 @@ pub fn which(name: &str) -> Option<PathBuf> {
         .map(|d| d.join(name))
         .find(|p| p.is_file())
 }
+
+/// rustc (rust-toolchain.toml の版) で、`source` から `dir` に実行ファイル `name` (Windows は `.exe` を付ける) を作る
+pub fn build_exe(dir: &Path, name: &str, source: &str) -> PathBuf {
+    let src = dir.join(format!("{name}.rs"));
+    std::fs::write(&src, source).unwrap();
+    let exe = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let out = std::process::Command::new("rustc")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["--edition", "2024", "-o"])
+        .arg(&exe)
+        .arg(&src)
+        .output()
+        .expect("rustc を起こせない");
+    assert!(
+        out.status.success(),
+        "偽の exe を作れない: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    exe
+}

@@ -1,5 +1,5 @@
-//! コンソールの知らせ (Ctrl+C・Ctrl+Break・窓を閉じる・ログオフ・シャットダウン) の受け方。runner の crate で unsafe を書くのはこの module
-//! だけ (Cargo.toml の `unsafe_code = "deny"` の例外。kernel32 の `SetConsoleCtrlHandler` を FFI で呼ぶ。自分のプロセスの handler は外の
+//! コンソールの知らせ (Ctrl+C・Ctrl+Break・窓を閉じる・ログオフ・シャットダウン) の受け方。runner の crate で unsafe を書くのは、この module
+//! と `std_handles` だけ (Cargo.toml の `unsafe_code = "deny"` の例外。kernel32 の `SetConsoleCtrlHandler` を FFI で呼ぶ。自分のプロセスの handler は外の
 //! コマンドでは登録できない。dotfiles-private の docs/adr/081_win_claude_accounts_*)。
 //!
 //! - [`pass_to_children`] (launcher): Ctrl+C・Ctrl+Break を受け流し、子 (Claude Code・agy・codex) に任せる (launcher だけが落ちない)

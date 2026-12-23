@@ -234,7 +234,7 @@ impl Step for ClaudeHook {
 }
 
 /// 口の exe が、この runner の exe と同じ中身か (claude-files が写した後か)
-fn exe_is_current(ctx: &Ctx, exe: &std::path::Path) -> bool {
+pub(super) fn exe_is_current(ctx: &Ctx, exe: &std::path::Path) -> bool {
     let Some(own) = ctx.sys.current_exe() else {
         return false;
     };
@@ -1064,9 +1064,15 @@ mod tests {
             .collect();
         let entry = read("nix/files/claude/hooks/bash-hooks.sh");
         for (event, arm) in [
-            ("PreToolUse", "  PreToolUse)"),
-            ("PostToolUse", "  PostToolUse | PostToolUseFailure)"),
-            ("PostToolUseFailure", "  PostToolUse | PostToolUseFailure)"),
+            ("PreToolUse", "  claude:PreToolUse)"),
+            (
+                "PostToolUse",
+                "  claude:PostToolUse | claude:PostToolUseFailure)",
+            ),
+            (
+                "PostToolUseFailure",
+                "  claude:PostToolUse | claude:PostToolUseFailure)",
+            ),
         ] {
             assert!(
                 script.contains(&format!("\nregister_entry {event}\n")),

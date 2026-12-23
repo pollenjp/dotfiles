@@ -12,26 +12,27 @@
 # ## なぜ部分管理するか
 #
 # ~/.gemini/config/hooks.json にはユーザー自身や拡張機能が追加した hook も置かれる。
-# dotfiles が管理する 7 つの guard と念押しの hook は、トップレベルキーを dotfiles-* の名前空間に閉じ込めて
-# 部分管理し、それ以外のキーと順序を一切変えない。以前 dotfiles が作った dotfiles-* キーで
-# 現在の定義から外れたものは掃除する。
+# dotfiles の hook は、トップレベルキーを dotfiles-* の名前空間に閉じ込めて部分管理し、それ以外のキーと順序を一切変えない。以前 dotfiles が
+# 作った dotfiles-* キーで現在の定義から外れたもの (1 本ずつ登録した前の版の形も) は掃除する。
 #
 # 変更があるときだけ既存の hooks.json を hooks.json.bak.<YYYYMMDD-HHMMSS> へ退避してから
 # 原子的に書き換える。JSON が壊れているときは上書きせずエラー終了する。
 #
-# ## 念押しの hook (nudge)
+# ## guard と念押しの hook (キー dotfiles-hooks)
 #
-# Claude Code の PostToolUse・PreToolUse の念押し (pr-assignee-nudge.sh・video-offer-nudge.sh・lang-nudge.sh) を、
-# agy-nudge-adapter.sh を挟んで PostToolUse に置く (キー dotfiles-pr-assignee-nudge・dotfiles-video-offer-nudge・dotfiles-lang-nudge)。
-# agy の PostToolUse には文脈に文を差し込む口が無いので、アダプタは文を会話ごとの控えに書くだけにし、キー dotfiles-nudge-inject の
-# PreInvocation (agy-nudge-adapter.sh --inject) が次のモデルの呼び出しの前に injectSteps の systemMessage で差し込む。
-# lang-nudge.sh は Claude Code では PreToolUse だが、agy の PreToolUse にも差し込む口が無いので PostToolUse に置き (--event PreToolUse)、
-# コマンドを打った後の知らせになる。run-through-nudge.sh (superpowers の skill を読んだ直後) は、agy に Skill tool が無いので、
-# skill の SKILL.md を読む read_file・view_file に置く (キー dotfiles-run-through-nudge。アダプタが ~/.gemini/config/skills/<名前>/SKILL.md を
-# 読んだものを Skill に直す。superpowers の skill は home-manager が nix/pkgs/superpowers から張る)。ntn-auth-nudge.sh (素の ntn を打つ前と、
-# 出力に ntn の認証の失敗が出た後) は、キー dotfiles-ntn-auth-nudge の PostToolUse (run_command) に 2 件置く: 打つ前の知らせは lang と同じく
-# --event PreToolUse を付けてコマンドを打った後の知らせにし、もう 1 件は出力を読む (agy は 0 以外で終わったコマンドも PostToolUse に渡し、
-# 出力の失敗は error に来るので、Claude Code の PostToolUseFailure に当たる event は要らない)。
+# agy は合う hook を 1 本ずつ順に起こすので、1 本ずつ登録すると、コマンドを 1 回打つたびに hook の数だけ待つ (dotfiles-private の ADR 176)。
+# event ごとに 1 件だけ登録し、入口 bash-hooks.sh (`bash-hooks.sh <event> agy`) が入力を 1 回だけ直し、道具に合う hook を並べて流す。どの道具で
+# どの hook を流すかは入口の隣の agy-hooks.sh が持ち、ここの matcher はその道具を全部並べる。
+#
+#   PreToolUse     7 つの guard (docs・gist・install-iac・nix-managed・op-reason・public-vocab・xref)
+#   PostToolUse    念押し (pr-assignee・video-offer・lang・run-through・ntn-auth)。agy の PostToolUse には文脈に文を差し込む口が無いので、
+#                  会話ごとの控えに書くだけにする
+#   PreInvocation  控えを、次のモデルの呼び出しの前に injectSteps の systemMessage で差し込む
+#
+# timeout は、入口が hook 1 本を切る時間 (dotfiles_hook_limit) より長くする (agy の既定は 30 秒で、切れると guard が全部外れて通る)。
+#
+# キーの名前の順で dotfiles-ask-reason より後、dotfiles-op-reason より前に流れる。guard は、op-reason の hook が頭に理由の export を足す前の
+# コマンドを見る (nix-managed-guard は引用符の中の字も読むので、足した要約の字で誤って止めうる)。
 #
 # ## op-reason の SSH の理由の hook (op-reason --hook agy。0.10.0 から)
 #
@@ -39,9 +40,8 @@
 # matcher run_command の `<op-reason> --hook agy` (timeout 10) を置く。理由の無いコマンドの頭に agy のコマンドの要約 (toolSummary) を
 # 理由として付け、ssh が見えるコマンドに理由が無ければ止め、hc exec に --env で理由を渡す (~/.config/op-reason/hook.json の
 # forward)。<op-reason> は op-reason.json の hook.command (profile の bin の op-reason)。ほかのマシンでは置かない (上の掃除で外れる)。
-# agy は hook をキーの名前の順に流し、止めた呼び出しでは後ろの hook を呼ばない。dotfiles-op-reason は dotfiles-op-reason-guard と
-# dotfiles-xref-guard より前に流れる (agy が書き換えたコマンドを後ろの hook に渡すなら、それらが読む。頭に足すのは export の 1 文だけで、
-# 引用符の中の要約は guard が読まないので、判定は変わらない)。
+# agy は hook をキーの名前の順に流し、止めた呼び出しでは後ろの hook を呼ばない。dotfiles-op-reason は dotfiles-hooks の後ろに流れるので、
+# guard が止めたコマンドでは流れない。
 #
 # ## ask-reason の hook (ask-reason hook agy)
 #
@@ -59,8 +59,7 @@ set -eu -o pipefail
 
 hooks_json="${HOME}/.gemini/config/hooks.json"
 hooks_dir="${HOME}/.gemini/antigravity-cli/hooks"
-adapter="${hooks_dir}/agy-pretool-adapter.sh"
-nudge_adapter="${hooks_dir}/agy-nudge-adapter.sh"
+entry="${hooks_dir}/bash-hooks.sh"
 
 guards=(
   docs-guard.sh
@@ -85,7 +84,7 @@ if ! command -v jq &>/dev/null; then
   exit 1
 fi
 
-for f in "${adapter}" "${nudge_adapter}" "${guards[@]/#/${hooks_dir}/}" "${nudges[@]/#/${hooks_dir}/}"; do
+for f in "${entry}" "${hooks_dir}/agy-hooks.sh" "${guards[@]/#/${hooks_dir}/}" "${nudges[@]/#/${hooks_dir}/}"; do
   if [[ ! -x ${f} ]]; then
     echo "フックが配置されていません: ${f}" >&2
     echo "先に home-manager switch を実行してください。" >&2
@@ -120,20 +119,11 @@ shell_cmd() {
   printf '%s' "${out}"
 }
 
-cmd_docs=$(shell_cmd "${adapter}" "${hooks_dir}/docs-guard.sh")
-cmd_xref=$(shell_cmd "${adapter}" "${hooks_dir}/xref-guard.sh")
-cmd_gist=$(shell_cmd "${adapter}" "${hooks_dir}/gist-guard.sh")
-cmd_iac=$(shell_cmd "${adapter}" "${hooks_dir}/install-iac-guard.sh")
-cmd_nix=$(shell_cmd "${adapter}" "${hooks_dir}/nix-managed-guard.sh")
-cmd_op=$(shell_cmd "${adapter}" "${hooks_dir}/op-reason-guard.sh")
-cmd_vocab=$(shell_cmd "${adapter}" "${hooks_dir}/public-vocab-guard.sh")
-cmd_pr_assignee=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/pr-assignee-nudge.sh")
-cmd_video_offer=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/video-offer-nudge.sh")
-cmd_lang=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/lang-nudge.sh" --event PreToolUse)
-cmd_run_through=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/run-through-nudge.sh")
-cmd_ntn_pre=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/ntn-auth-nudge.sh" --event PreToolUse)
-cmd_ntn_post=$(shell_cmd "${nudge_adapter}" "${hooks_dir}/ntn-auth-nudge.sh")
-cmd_inject=$(shell_cmd "${nudge_adapter}" --inject)
+cmd_entry=$(shell_cmd "${entry}")
+# 入口が流す道具 (agy-hooks.sh の表と同じ) と、登録の timeout (秒。scripts/bootstrap-claude-hook.sh の entry_timeout と同じ)
+pre_matcher='run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|mcp_.*[Gg]ist.*|.*gist.*'
+post_matcher='run_command|write_file|write_to_file|read_file|view_file'
+entry_timeout=600
 
 # op-reason の hook (SSH の中継を使うマシンだけ。op-reason.json の hook)。空なら置かない
 op_reason_state="${HOME}/.local/state/dotfiles/op-reason.json"
@@ -189,13 +179,10 @@ cmd_compact_pre="pjp hub compact-guard pre-invocation"
 cmd_compact_stop="pjp hub compact-guard stop"
 
 managed_json=$(jq -n \
-  --arg cmd_docs "${cmd_docs}" \
-  --arg cmd_xref "${cmd_xref}" \
-  --arg cmd_gist "${cmd_gist}" \
-  --arg cmd_iac "${cmd_iac}" \
-  --arg cmd_nix "${cmd_nix}" \
-  --arg cmd_op "${cmd_op}" \
-  --arg cmd_vocab "${cmd_vocab}" \
+  --arg cmd_entry "${cmd_entry}" \
+  --arg pre_matcher "${pre_matcher}" \
+  --arg post_matcher "${post_matcher}" \
+  --argjson entry_timeout "${entry_timeout}" \
   --arg cmd_op_hook "${cmd_op_hook}" \
   --arg cmd_ask_hook "${cmd_ask_hook}" \
   --arg ask_key "${ask_key}" \
@@ -206,117 +193,22 @@ managed_json=$(jq -n \
   --argjson compact_guard_timeout "${compact_guard_timeout}" \
   --arg cmd_compact_pre "${cmd_compact_pre}" \
   --arg cmd_compact_stop "${cmd_compact_stop}" \
-  --arg cmd_pr_assignee "${cmd_pr_assignee}" \
-  --arg cmd_video_offer "${cmd_video_offer}" \
-  --arg cmd_lang "${cmd_lang}" \
-  --arg cmd_run_through "${cmd_run_through}" \
-  --arg cmd_ntn_pre "${cmd_ntn_pre}" \
-  --arg cmd_ntn_post "${cmd_ntn_post}" \
-  --arg cmd_inject "${cmd_inject}" \
   '{
-    "dotfiles-docs-guard": {
+    "dotfiles-hooks": {
       "PreToolUse": [
         {
-          "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
-          "hooks": [{"type": "command", "command": $cmd_docs}]
+          "matcher": $pre_matcher,
+          "hooks": [{"type": "command", "command": ($cmd_entry + " PreToolUse agy"), "timeout": $entry_timeout}]
         }
-      ]
-    },
-    "dotfiles-xref-guard": {
-      "PreToolUse": [
-        {
-          "matcher": "run_command",
-          "hooks": [{"type": "command", "command": $cmd_xref}]
-        }
-      ]
-    },
-    "dotfiles-gist-guard": {
-      "PreToolUse": [
-        {
-          "matcher": "run_command|mcp_.*[Gg]ist.*|.*gist.*",
-          "hooks": [{"type": "command", "command": $cmd_gist}]
-        }
-      ]
-    },
-    "dotfiles-install-iac-guard": {
-      "PreToolUse": [
-        {
-          "matcher": "run_command",
-          "hooks": [{"type": "command", "command": $cmd_iac}]
-        }
-      ]
-    },
-    "dotfiles-nix-managed-guard": {
-      "PreToolUse": [
-        {
-          "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command",
-          "hooks": [{"type": "command", "command": $cmd_nix}]
-        }
-      ]
-    },
-    "dotfiles-op-reason-guard": {
-      "PreToolUse": [
-        {
-          "matcher": "run_command",
-          "hooks": [{"type": "command", "command": $cmd_op}]
-        }
-      ]
-    },
-    "dotfiles-public-vocab-guard": {
-      "PreToolUse": [
-        {
-          "matcher": "run_command",
-          "hooks": [{"type": "command", "command": $cmd_vocab}]
-        }
-      ]
-    },
-    "dotfiles-pr-assignee-nudge": {
+      ],
       "PostToolUse": [
         {
-          "matcher": "run_command",
-          "hooks": [{"type": "command", "command": $cmd_pr_assignee}]
+          "matcher": $post_matcher,
+          "hooks": [{"type": "command", "command": ($cmd_entry + " PostToolUse agy"), "timeout": $entry_timeout}]
         }
-      ]
-    },
-    "dotfiles-video-offer-nudge": {
-      "PostToolUse": [
-        {
-          "matcher": "run_command|write_to_file",
-          "hooks": [{"type": "command", "command": $cmd_video_offer}]
-        }
-      ]
-    },
-    "dotfiles-lang-nudge": {
-      "PostToolUse": [
-        {
-          "matcher": "run_command",
-          "hooks": [{"type": "command", "command": $cmd_lang}]
-        }
-      ]
-    },
-    "dotfiles-run-through-nudge": {
-      "PostToolUse": [
-        {
-          "matcher": "read_file|view_file",
-          "hooks": [{"type": "command", "command": $cmd_run_through}]
-        }
-      ]
-    },
-    "dotfiles-ntn-auth-nudge": {
-      "PostToolUse": [
-        {
-          "matcher": "run_command",
-          "hooks": [{"type": "command", "command": $cmd_ntn_pre}]
-        },
-        {
-          "matcher": "run_command",
-          "hooks": [{"type": "command", "command": $cmd_ntn_post}]
-        }
-      ]
-    },
-    "dotfiles-nudge-inject": {
+      ],
       "PreInvocation": [
-        {"type": "command", "command": $cmd_inject}
+        {"type": "command", "command": ($cmd_entry + " PreInvocation agy")}
       ]
     },
     ($compact_guard_key): {
