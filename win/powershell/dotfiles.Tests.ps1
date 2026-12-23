@@ -651,12 +651,15 @@ if ($PSVersionTable.PSVersion.Major -ge 7) {
 # cs があると CS もあることになり、大文字小文字だけが違う略語を両方は足せない)
 Test-Case '略語: 本物の表は大文字小文字を区別する (CS は cs と別の名前)' $false { $DotfilesAbbr.ContainsKey('CS') }
 
-# 本物の表と、e・c・cs … codex-selector の function が食い違わない (広げてから打っても、略語のまま打っても、同じ中身が動く)。
+# 本物の表と、e・c・cs … codex-selector・git fetch 系の function が食い違わない (広げてから打っても、略語のまま打っても、同じ中身が動く)。
 # ループの変数を $name にしない (Test-Case の中で Actual を流すと、$name は Test-Case の引数 $Name を指す)
 foreach ($abbrName in @($DotfilesAbbr.Keys)) {
     $text = $DotfilesAbbr[$abbrName]
     switch -CaseSensitive ($abbrName) {
         'e' { Test-Case '略語の表: e は function e の中身' $text { (Get-Command -Name e -CommandType Function).ScriptBlock.ToString().Trim() } }
+        { $_ -cin @('gcl', 'gf', 'gfp', 'gfp-base', 'gfp-gh', 'gpul', 'gpull') } {
+            Test-Case "略語の表: git fetch 系 function $abbrName が定義されている" $true { [bool](Get-Command -Name $abbrName -CommandType Function -ErrorAction SilentlyContinue) }
+        }
         default { Test-Case "略語の表: function $abbrName の中身は「表の中身 @args」" "$text @args" { (Get-Command -Name $abbrName -CommandType Function).ScriptBlock.ToString().Trim() } }
     }
 }
@@ -670,6 +673,123 @@ Test-Case '略語の表: @args を渡すだけの function はどれも表にあ
 Test-Case '略語の表: agent-selector の短縮形と別名が揃っている' 'c=agent-selector claude|cs=agent-selector claude|claude-selector=agent-selector claude|a=agent-selector agy|agy-selector=agent-selector agy|x=agent-selector codex|codex-selector=agent-selector codex|has_as=False' {
     $pairs = @('c', 'cs', 'claude-selector', 'a', 'agy-selector', 'x', 'codex-selector') | ForEach-Object { "$_=$($DotfilesAbbr[$_])" }
     ($pairs + "has_as=$($DotfilesAbbr.ContainsKey('as'))") -join '|'
+}
+
+# git fetch 系略語と Test-DotfilesGitViaGh / Get-DotfilesGfpExpansion のテスト
+Test-Case 'gfp 展開: PS 7+ は && で連結する' 'git gh fetch --prune && git gh pull | git fetch --prune && git pull' {
+    "$(Get-DotfilesGfpExpansion -GitCommand 'git gh' -PSMajor 7) | $(Get-DotfilesGfpExpansion -GitCommand 'git' -PSMajor 7)"
+}
+Test-Case 'gfp 展開: PS 5.1 は ; if ($?) { ... } で連結する' 'git gh fetch --prune; if ($?) { git gh pull } | git fetch --prune; if ($?) { git pull }' {
+    "$(Get-DotfilesGfpExpansion -GitCommand 'git gh' -PSMajor 5) | $(Get-DotfilesGfpExpansion -GitCommand 'git' -PSMajor 5)"
+}
+
+$gitViaGhDir = Join-Path ([IO.Path]::GetTempPath()) ("dotfiles-git-via-gh-" + [Guid]::NewGuid())
+$null = New-Item -ItemType Directory -Force -Path $gitViaGhDir
+try {
+    function New-GitViaGhHome {
+        param([string]$Name, [string]$JsonContent = $null)
+        $h = Join-Path $gitViaGhDir $Name
+        $null = New-Item -ItemType Directory -Force -Path $h
+        if ($null -ne $JsonContent) {
+            $stateDir = [IO.Path]::Combine($h, '.local', 'state', 'dotfiles')
+            $null = New-Item -ItemType Directory -Force -Path $stateDir
+            [IO.File]::WriteAllText((Join-Path $stateDir 'git-via-gh.json'), $JsonContent, [System.Text.UTF8Encoding]::new($false))
+        }
+        $h
+    }
+    $hTrue = New-GitViaGhHome 'on' '{"enable":true}'
+    $hFalse = New-GitViaGhHome 'off' '{"enable":false}'
+    $hStr = New-GitViaGhHome 'str' '{"enable":"true"}'
+    $hBad = New-GitViaGhHome 'bad' '{broken'
+    $hEmpty = New-GitViaGhHome 'empty' '{}'
+    $hMissing = New-GitViaGhHome 'missing'
+
+    Test-Case 'Test-DotfilesGitViaGh: enable が真偽値 true のときだけ True' 'True False False False False False' {
+        "$(Test-DotfilesGitViaGh -HomeDir $hTrue) $(Test-DotfilesGitViaGh -HomeDir $hFalse) $(Test-DotfilesGitViaGh -HomeDir $hStr) $(Test-DotfilesGitViaGh -HomeDir $hBad) $(Test-DotfilesGitViaGh -HomeDir $hEmpty) $(Test-DotfilesGitViaGh -HomeDir $hMissing)"
+    }
+
+    function Invoke-GitAbbrChild {
+        param([string]$HomeDir)
+        $child = Join-Path $gitViaGhDir ("child-" + [Guid]::NewGuid() + '.ps1')
+        Set-Content -LiteralPath $child -Encoding utf8 -Value @'
+param([string]$Dotfiles)
+. $Dotfiles
+foreach ($k in 'gcl', 'gf', 'gfp', 'gfp-base', 'gfp-gh', 'gpul', 'gpull') {
+    "abbr:$k=$($DotfilesAbbr[$k])"
+}
+$global:GitLog = @()
+$global:FailFetch = $false
+function git {
+    $global:GitLog += ($args -join ' ')
+    if ($global:FailFetch -and ($args -contains 'fetch')) {
+        $global:LASTEXITCODE = 1
+        return
+    }
+    $global:LASTEXITCODE = 0
+}
+$global:GitLog = @(); gcl https://example.com/r.git; "fn:gcl=$($global:GitLog -join ';')"
+$global:GitLog = @(); gf origin; "fn:gf=$($global:GitLog -join ';')"
+$global:GitLog = @(); gfp --rebase; "fn:gfp=$($global:GitLog -join ';')"
+$global:GitLog = @(); gfp-base --rebase; "fn:gfp-base=$($global:GitLog -join ';')"
+$global:GitLog = @(); gfp-gh --rebase; "fn:gfp-gh=$($global:GitLog -join ';')"
+$global:GitLog = @(); gpul origin main; "fn:gpul=$($global:GitLog -join ';')"
+$global:GitLog = @(); gpull origin main; "fn:gpull=$($global:GitLog -join ';')"
+$global:FailFetch = $true
+$global:GitLog = @(); gfp-gh; "fn:gfp-gh-fail=$($global:GitLog -join ';')"
+$global:GitLog = @(); gfp-base; "fn:gfp-base-fail=$($global:GitLog -join ';')"
+'@
+        $saved = @{ HOME = $env:HOME; USERPROFILE = $env:USERPROFILE }
+        try {
+            $env:HOME = $HomeDir
+            $env:USERPROFILE = $HomeDir
+            $ErrorActionPreference = 'Continue'
+            $pwsh = (Get-Process -Id $PID).Path
+            & $pwsh -NoProfile -NonInteractive -File $child -Dotfiles $dotfiles 2>&1 | ForEach-Object { "$_" }
+        } finally {
+            $env:HOME = $saved.HOME
+            $env:USERPROFILE = $saved.USERPROFILE
+        }
+    }
+
+    $gfpGhWant = Get-DotfilesGfpExpansion -GitCommand 'git gh'
+    $gfpBaseWant = Get-DotfilesGfpExpansion -GitCommand 'git'
+
+    $onOut = @(Invoke-GitAbbrChild -HomeDir $hTrue)
+    Test-Case 'git fetch 略語 (enable=true): 展開表が git gh を使う (gfp-base は git 固定)' "git gh clone --recurse-submodules|git gh fetch --prune|$gfpGhWant|$gfpBaseWant|$gfpGhWant|git gh pull|git gh pull" {
+        (@('gcl', 'gf', 'gfp', 'gfp-base', 'gfp-gh', 'gpul', 'gpull') | ForEach-Object { Get-ChildValue $onOut "abbr:$_" }) -join '|'
+    }
+    Test-Case 'git fetch 関数 (enable=true): 各関数が正しい git 引数を呼ぶ' 'gh clone --recurse-submodules https://example.com/r.git|gh fetch --prune origin|gh fetch --prune;gh pull --rebase|fetch --prune;pull --rebase|gh fetch --prune;gh pull --rebase|gh pull origin main|gh pull origin main' {
+        (@('gcl', 'gf', 'gfp', 'gfp-base', 'gfp-gh', 'gpul', 'gpull') | ForEach-Object { Get-ChildValue $onOut "fn:$_" }) -join '|'
+    }
+    Test-Case 'git fetch 関数: fetch 失敗時は後続の pull を実行しない' 'gh fetch --prune|fetch --prune' {
+        "$(Get-ChildValue $onOut 'fn:gfp-gh-fail')|$(Get-ChildValue $onOut 'fn:gfp-base-fail')"
+    }
+
+    $offOut = @(Invoke-GitAbbrChild -HomeDir $hFalse)
+    Test-Case 'git fetch 略語 (enable=false): 展開表が素の git を使う (gfp-gh は git gh 固定)' "git clone --recurse-submodules|git fetch --prune|$gfpBaseWant|$gfpBaseWant|$gfpGhWant|git pull|git pull" {
+        (@('gcl', 'gf', 'gfp', 'gfp-base', 'gfp-gh', 'gpul', 'gpull') | ForEach-Object { Get-ChildValue $offOut "abbr:$_" }) -join '|'
+    }
+    Test-Case 'git fetch 関数 (enable=false): 各関数が素の git を呼ぶ (gfp-gh は git gh 固定)' 'clone --recurse-submodules https://example.com/r.git|fetch --prune origin|fetch --prune;pull --rebase|fetch --prune;pull --rebase|gh fetch --prune;gh pull --rebase|pull origin main|pull origin main' {
+        (@('gcl', 'gf', 'gfp', 'gfp-base', 'gfp-gh', 'gpul', 'gpull') | ForEach-Object { Get-ChildValue $offOut "fn:$_" }) -join '|'
+    }
+
+    $missOut = @(Invoke-GitAbbrChild -HomeDir $hMissing)
+    Test-Case 'git fetch 略語 (状態ファイルなし): 素の git を使う' "git fetch --prune|$gfpBaseWant|$gfpGhWant" {
+        "$(Get-ChildValue $missOut 'abbr:gf')|$(Get-ChildValue $missOut 'abbr:gfp')|$(Get-ChildValue $missOut 'abbr:gfp-gh')"
+    }
+
+    # Linux の fish.nix / bash.nix と 7 つの略語名が揃っていること
+    $modules = Join-Path (Join-Path (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'nix') 'home') 'modules'
+    foreach ($nixFile in 'fish.nix', 'bash.nix') {
+        $nixText = (Get-Content -Raw -LiteralPath (Join-Path $modules $nixFile)) -replace "`r`n", "`n"
+        Test-Case "git fetch 略語: 7 つの名前が $nixFile にも定義されている" '' {
+            @('gcl', 'gf', 'gfp', 'gfp-base', 'gfp-gh', 'gpul', 'gpull' | Where-Object {
+                    $nixText -notmatch ("(?m)^\s*" + [regex]::Escape($_) + '\s*=')
+                }) -join ' '
+        }
+    }
+} finally {
+    Remove-Item -LiteralPath $gitViaGhDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 # 子の pwsh で $Body を流す ($Dotfiles に dotfiles.ps1 のパスが入る)。このテストの PowerShell の PSReadLine には触らない
