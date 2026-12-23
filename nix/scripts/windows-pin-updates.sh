@@ -30,6 +30,8 @@
 #   thorium                 win/thorium/Install-Thorium.ps1              check-winget-version.sh --json
 #   orca                    win/orca/Install-Orca.ps1                    check-winget-version.sh --json
 #   glab                    win/glab/Install-Glab.ps1                    check-winget-version.sh --json
+#   aws-cli                 win/aws-cli/Install-AwsCli.ps1               check-winget-version.sh --json
+#   gcloud                  win/gcloud/Install-Gcloud.ps1                check-gcloud-version.sh --json
 #   git・gh・pwsh・vs-buildtools・rustup
 #                           win/bootstrap/Install-Bootstrap.ps1          check-winget-version.sh --json
 #   herdr-app・herdr-core   nix/pkgs/herdr-core/releases.json            check-herdr-app-version.sh --json (1 回で 2 つ)
@@ -83,7 +85,7 @@ script_dir=$(
   cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null || exit
   pwd -P
 )
-all_names=(openssh google-japanese-input ntn claude-code tailscale ghq fzf starship mise codex agy thorium orca glab git gh pwsh vs-buildtools rustup herdr-app herdr-core)
+all_names=(openssh google-japanese-input ntn claude-code tailscale ghq fzf starship mise codex agy thorium orca glab aws-cli gcloud git gh pwsh vs-buildtools rustup herdr-app herdr-core)
 
 usage() {
   cat <<'EOS'
@@ -94,7 +96,7 @@ Windows に固定した版で入れているものの、固定した版と、猶
   windows-pin-updates.sh --candidates --json [--grace 1,3,7] [<名前>…]  同じものを JSON で出す
   windows-pin-updates.sh --list --json [<名前>…]                        固定した版を JSON で出す (ネットワークを使わない)
 
-  名前: openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・mise・codex・agy・thorium・orca・glab・git・gh・pwsh・vs-buildtools・rustup・herdr-app・herdr-core (省けば全部)
+  名前: openssh・google-japanese-input・ntn・claude-code・tailscale・ghq・fzf・starship・mise・codex・agy・thorium・orca・glab・aws-cli・gcloud・git・gh・pwsh・vs-buildtools・rustup・herdr-app・herdr-core (省けば全部)
 EOS
 }
 
@@ -194,8 +196,8 @@ fetch_run() {
       echo "${rc}" >"${tmp}/herdr-app.rc"
       echo "${rc}" >"${tmp}/herdr-core.rc"
       ;;
-    # GitHub の release から入れるもの (版と sha256 は nix/pkgs/<名前>/releases.json)。口は check-<名前>-version.sh
-    claude-code | codex)
+    # GitHub の release / GCS から入れるもの。口は check-<名前>-version.sh
+    claude-code | codex | gcloud)
       timeout "${fetch_limit}" "${BASH}" "${script_dir}/check-${name}-version.sh" --json "${flag[@]}" \
         >"${tmp}/${name}.json" 2>"${tmp}/${name}.err" </dev/null || rc=$?
       echo "${rc}" >"${tmp}/${name}.rc"
@@ -269,7 +271,7 @@ fetch_local() {
         cp "${tmp}/herdr-app.local.err" "${tmp}/herdr-core.local.err"
       fi
       ;;
-    claude-code | codex)
+    claude-code | codex | gcloud)
       "${BASH}" "${script_dir}/check-${name}-version.sh" --json --offline \
         >"${tmp}/${name}.local.json" 2>"${tmp}/${name}.local.err" </dev/null || rc=$?
       ;;
