@@ -25,12 +25,12 @@ skill の一覧に `pjp-hc-child-private` があれば、この skill の後に�
 | --- | --- |
 | 子に任せる方針の案を出す前・子を立てる・子の報告や質問が届いた・子が確認の画面で止まった・子を片付ける | `references/common.md` (ふだんの手の全部。この会話で読んでいれば読み直さない) |
 | 前に作業をした子に、別の作業か次の作業を頼む (再起動の後に続きから立てた子・日をまたいだ運用の子も)・起動済みの子に pack を足す | `references/delegate.md` の「前の作業の子に次を頼むか」 |
-| 子の作業が難しくなった・依頼に無い設計や調べものが要ると子が止まった・終わった子を続きから立てる | 同じファイルの「effort を上げる」 |
-| `pjp child new`・`send`・`cleanup`・`restart` が止まった・`!!` を出した・アカウントの用意が無い・`hub.toml` の既定を替える | 同じファイルの「起動で止まった・`!!` が出たとき」「依頼を送る (起動の後)」「片付けが止まったとき」、`restart` は「effort を上げる」 |
-| ハブの会話を立て直した (端末が替わった) 後に前の子を呼ぶ・ほかの会話の子を扱う | 同じファイルの「子の英字が合わないとき」 |
-| 手で `hc exec`・`hc run` を打つ (GitHub へ出る git も)・`agy` か `codex` の子を立てる・子の Remote Control の話が出た | 同じファイルの「子のマシンで GitHub へ出る git」「罠」 |
-| 子を立てずに、今の会話で別の repo を直す | 同じファイルの「自分でやるときの決まり」 |
-| space の行の印 (❓・🗑️・🎬 など) や label を付け外しする・意味を確かめる | 同じファイルの「印 (label) と表示」 |
+| 子の作業が難しくなった・依頼に無い設計や調べものが要ると子が止まった・終わった子を続きから立てる | `references/delegate.md` の「effort を上げる」 |
+| `pjp child new`・`send`・`cleanup`・`restart` が止まった・`!!` を出した・アカウントの用意が無い・`hub.toml` の既定を替える | `references/delegate.md` の「起動で止まった・`!!` が出たとき」「依頼を送る (起動の後)」「片付けが止まったとき」、`restart` は「effort を上げる」 |
+| ハブの会話を立て直した (端末が替わった) 後に前の子を呼ぶ・ほかの会話の子を扱う | `references/delegate.md` の「子の英字が合わないとき」 |
+| 手で `hc exec`・`hc run` を打つ (GitHub へ出る git も)・`agy` か `codex` の子を立てる・子の Remote Control の話が出た | `references/delegate.md` の「子のマシンで GitHub へ出る git」「罠」 |
+| 子を立てずに、今の会話で別の repo を直す | `references/delegate.md` の「自分でやるときの決まり」 |
+| space の行の印 (❓・🗑️・🎬 など) や label を付け外しする・意味を確かめる | `references/delegate.md` の「印 (label) と表示」 |
 | ブラウザの操作 (Claude in Chrome・`agy` の `/browser`) が要る | `references/chrome.md` |
 
 ## 使えないとき
