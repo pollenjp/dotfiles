@@ -10,15 +10,15 @@
 //   PowerShell の字に写すときに困る引用符・` ・$) を含む行も数えない
 // - 行そのものが PR の行でも数える (ハブがふつう段を付けるのは子のチケットの行で、PR はその children)
 //
-// この決まりを変えたら、ハブが押した印を拾う手 (dotfiles の nix/files/claude/skills/pjp-hc-hub/references/panel.md の「段を押した印
-// (panel.steps.json)」の PowerShell) も同じに変える (下の印の塊)。
+// この決まりを変えたら、ハブが押した印を拾う手 (dotfiles の nix/files/claude/skills/pjp-hc-hub/references/panel-scripts.md の「押した
+// 印を拾う」の PowerShell) も同じに変える (下の印の塊)。
 
 // dotfiles-ref.LINT.IfChange(merge-answer)
 export const MERGE_LABEL = "merge";
 export const MERGE_VERB = "merge して";
 const ID_SEP = "・";
-// answer に入れない字: 改行・制御文字 (main.js の answerOf と同じ) と、ハブが PowerShell の字に写すときに困る引用符・` ・$ (panel.md の
-// 「段の answer (押して送る)」の answer の決まり)
+// answer に入れない字: 改行・制御文字 (main.js の answerOf と同じ) と、ハブが PowerShell の字に写すときに困る引用符・` ・$ (panel-steps.md の
+// 「段の answer (押して送る)」の字の決まり)
 const BAD = /[\u0000-\u001f\u007f\u0085\u2028\u2029'"\u2018-\u201e`$]/;
 
 const objOr = (v) => (v !== null && typeof v === "object" && !Array.isArray(v) ? v : {});
@@ -52,4 +52,4 @@ export function mergeAnswer(row, step) {
   const ids = openPrIds(row);
   return ids.length === 0 ? null : `${ids.join(ID_SEP)} -> ${MERGE_VERB}`;
 }
-// dotfiles-ref.LINT.ThenChange(nix/files/claude/skills/pjp-hc-hub/references/panel.md:merge-answer, win/README.md:merge-answer)
+// dotfiles-ref.LINT.ThenChange(nix/files/claude/skills/pjp-hc-hub/references/panel-scripts.md:merge-answer, win/README.md:merge-answer)

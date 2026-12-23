@@ -799,18 +799,13 @@ test("md: 落ちる形のインラインコードを書き換えて TextView に
   assert.equal(panel({}).md("hp-z", null).__node.arg.text, "");
 });
 
-test("結合: ぶら下げる約物の字を、main.js の頭のコメントと panel.md の古い mod の項に全部書いている", () => {
+test("結合: ぶら下げる約物の字を、main.js の頭のコメントに全部書いている", () => {
   const head = readFileSync(join(modDir, "main.js"), "utf8").split(/^import /m, 2)[0];
   const sec = head.slice(head.indexOf("// インラインコードの回避:"), head.indexOf("// ミニ絵:"));
-  const panelMd = readFileSync(join(here, "..", "..", "nix", "files", "claude", "skills", "pjp-hc-hub", "references", "panel.md"), "utf8");
-  const item = panelMd.slice(panelMd.indexOf("- インラインコードの回避 ("), panelMd.indexOf("```powershell", panelMd.indexOf("- インラインコードの回避 (")));
-  // main.js: 「約物 (. , ; … ’ の 2 字まで)」の字を空白で分けたもの。panel.md: 「約物 (`.` `,` … `’`) と空白」の ` で囲んだ字
+  // 「約物 (. , ; … ’ の 2 字まで)」の字を空白で分けたもの
   const a = sec.indexOf("約物 (");
   const inMain = sec.slice(a + "約物 (".length, sec.indexOf(" の 2 字まで)", a)).split(" ");
-  const b = item.indexOf("約物 (");
-  const inPanel = [...item.slice(b, item.indexOf(") と空白", b)).matchAll(/`([^`]+)`/g)].map((m) => m[1]);
   assert.deepEqual(new Set(inMain), ic.HANG_MARKS);
-  assert.deepEqual(new Set(inPanel), ic.HANG_MARKS);
 });
 
 test("図の説明: panel の図の下の説明と、大きく見る小窓の説明も書き換えて渡す", () => {
@@ -2325,16 +2320,10 @@ test("問いのカード: 札は questionTag で、「推奨」の札は isRecom
   assert.equal(kids.filter((k) => k === "推奨").length, 1, inspect(kids));
 });
 
-test("結合: main.js 頭のコメント見出しと pjp-hc-hub/references/panel.md の 1 行チェック・sections.json 見本が揃っている", () => {
-  const head = readFileSync(join(modDir, "main.js"), "utf8").split(/^import /m, 2)[0];
-  const panelMd = readFileSync(join(here, "..", "..", "nix", "files", "claude", "skills", "pjp-hc-hub", "references", "panel.md"), "utf8");
-  for (const marker of ['// 外部タスク (kind "task"):', '// メモ (type "memo"):', "// 全部推奨:", "// インラインコードの回避:", "// 欄の検査:"]) {
-    assert.ok(head.includes(marker), `main.js に見出しが無い: ${marker}`);
-    assert.ok(panelMd.includes(marker), `panel.md に 1 行チェックが無い: ${marker}`);
-  }
-  const sample = JSON.parse(
-    readFileSync(join(here, "..", "..", "nix", "files", "claude", "skills", "pjp-hc-hub", "assets", "panel", "sections.json"), "utf8"),
-  );
+const SKILL_DIR = join(here, "..", "..", "nix", "files", "claude", "skills", "pjp-hc-hub");
+
+test("結合: 節の見本 (assets/panel/sections.json) に、メモが木のすぐ下にあり、外部タスクの行がある", () => {
+  const sample = JSON.parse(readFileSync(join(SKILL_DIR, "assets", "panel", "sections.json"), "utf8"));
   const types = sample.sections.map((s) => s.type);
   assert.equal(types.indexOf("memo"), types.indexOf("work") + 1);
   const workSec = sample.sections.find((s) => s.type === "work");
@@ -2350,6 +2339,27 @@ const pc = await import(pathToFileURL(join(modDir, "panel-check.js")).href);
 
 test("欄の検査: mod の写し (panel-schema.js) が正 (crate pjp-panel-schema の panel.schema.json) と同じ", () => {
   assert.deepEqual(PANEL_SCHEMA, schemaSrc, "panel-schema.js の = の後ろへ panel.schema.json の中身をそのまま写す");
+});
+
+// ハブの Claude は、欄の名前と型を skill pjp-hc-hub の panel.md の「欄」の表 (図の動きは panel-figures.md) で知る (main.js の頭のコメントは長い
+// ので、ふだんは読ませない)。決まりに欄を足した・名前を替えたのに表を直し忘れると、ハブがその欄を書けない
+test("結合: skill の「欄」の表に、欄の決まり (panel.schema.json) の節の種類と欄が全部ある", () => {
+  const md = readFileSync(join(SKILL_DIR, "references", "panel.md"), "utf8");
+  const table = md.slice(md.indexOf("\n### 欄\n"), md.indexOf("\n### 例\n"));
+  const figures = readFileSync(join(SKILL_DIR, "references", "panel-figures.md"), "utf8");
+  const marks = figures.slice(figures.indexOf("\n## 動きの置き方 (marks)\n"), figures.indexOf("\n## 大きさと字\n"));
+  assert.ok(table.length > 0 && marks.length > 0);
+  const has = (text, name) => new RegExp(`(^|[^A-Za-z0-9])${name}([^A-Za-z0-9]|$)`).test(text);
+  // 木の前の形 (使わないと表に書いてある)
+  const OLD = ["flow", "tickets", "prs"];
+  for (const old of OLD) assert.ok(has(table, old), old);
+  const names = (o) => [...Object.keys(o.fields), ...Object.values(o.variants ?? {}).flatMap((f) => Object.keys(f))];
+  for (const [key, o] of Object.entries(schemaSrc.objects)) {
+    if (["flowRow", "flowStep", "ticketRow", "prRow"].includes(key)) continue;
+    const text = key === "mark" ? marks : table;
+    for (const n of names(o)) assert.ok(has(text, n), `${o.name} の ${n} が無い`);
+    for (const v of Object.keys(o.variants ?? {})) assert.ok(has(text, v), `${o.name} の種類 ${v} が無い`);
+  }
 });
 
 test("欄の検査: 見本 (crate pjp-panel-schema の tests/cases.json) で Rust と同じ行を同じ順に出す", () => {
