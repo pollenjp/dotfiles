@@ -13,6 +13,12 @@
 
 ## Unreleased
 
+## 1.20.0 — 2026-12-23
+
+- **子の CLI・effort・モデル・アカウントを、ハブ PC の `~/.config/pjp/hub.toml` の `[child]` と `~/.config/pjp/child-rules.md` で切り替えられるようにしました。** `hub.toml` の `[child]` (CLI ごとは `[child.claude]`・`[child.agy]`・`[child.codex]`) には既定の CLI・effort・モデル・アカウントと effort の上限 (`max_effort`) を書き、`pjp child new`・`pjp child restart` が次の子から使います。両方のコマンドに `--model <id>` と、上限を外す `--no-effort-cap` を足しました。`child-rules.md` には指揮役が読む運用ルールを文で書きます。読んでいない版があると、`pjp child new` は 1 回止まってルールを見せます。今のルールは `pjp child rules` で読めて、`pjp hub hello` にも出ます (#586)。
+
+- **子の運用ルールの既定 (effort の選定表など) を、手元の変更を残して配るようにしました。** 既定は公開 skill から `child-rules.md` へ移し、Windows は runner の新しい手順 `child-rules`、Linux は `bootstrap-child-rules.sh` が `pjp child rules sync` で配ります。手で書き換えていなければ新しい既定で書き換え、手元だけを変えていれば残し、両方が変わったときは書かずに、どちらを取り込むかを聞きます (`pjp child rules sync --force` か `--accept-local`)。反映は、Linux で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です (#589)。
+
 ## 1.19.0 — 2026-12-23
 
 - **Windows の hook の抜けを 4 つ塞ぎました。** `op-guard` は、WSL から起こした Windows の program (`cmd`・`powershell`・`pwsh` と、名前が `.exe` で終わるもの) の中の `op` も止めます (`wsl -- powershell.exe -Command "op item list"` が通っていました。WSL の中の `op` は op-reason の包みなので、今までどおり通します)。コマンドを読む guard は、`wsl ~ …` と `wsl --shell-type <種類> …` の後ろのコマンドも読みます。agy・Codex の guard は、agy の `run_command` の `Cwd` と Codex のシェルの `workdir` が在るディレクトリなら、それを guard の cwd にします (Linux と同じ。`git push`・`gh pr create` を見る guard が、コマンドの走る repo を見ます)。Codex の `apply_patch` のパッチは、`tool_input` の `command`・`input`・`patch`・`raw_input` のうち、空でない初めのものを読みます (`win/README.md` の「Claude Code の設定」)。反映は Windows で `dotfiles --self-update apply` です。
