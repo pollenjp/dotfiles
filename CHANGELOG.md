@@ -13,6 +13,10 @@
 
 ## Unreleased
 
+- **agy (Antigravity) の skill の一覧から、話題ごとの skill を外しました。** agy は一覧の上限 (20,000 token) を超えると大きい skill から説明を落とすので、話題の入口 (`pjp-pack-<話題>`) を配るホストでは、その話題の skill に `disable-model-invocation: true` を足して配り、入口の目録から読ませます。一覧に出なくても、どの skill も `/<名前>` で打てます。`pjp child new`・`restart` の `--pack` が agy の子でも効くようになり (入口の dir を `--add-dir` で渡します)、一覧が上限の 8 割を超えたら setup の `bootstrap-agy-skills` と Windows の `agy-skills` が知らせます (手で見るなら `pjp render agy-list ~/.gemini/config/skills`)。
+- **ハブの雛形に private な `skillOverrides` を重ねる仕組みをやめました。** 話題ごとの skill は、ハブの会話でも名前だけになり、入口から呼びます。作り済みのハブに残った `skillOverrides` は、次の `pjp hub init` (Windows は `dotfiles apply`) が消します。
+- 上の 2 つの設計は dotfiles-private の `docs/adr/177_agy_skill_list_20261224T062133JST/README.md` です。反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+
 ## 1.22.0 — 2026-12-24
 
 - **panel の Q&A・メモ・印の手を `pjp hub panel` (`qa`・`memo`・`push`・`marks`) と `pjp hub bake` に移し、手順書の PowerShell 雛形をやめました (#604)。** `pjp hub panel qa`・`memo` で新しい問い・答えの書き換え・追いの問い・「調べている」・メモを 1 コマンドで正本に足して出せるようにし、正本フォルダ隣のロック (`hub-panel.lock`) で並列実行時の上書きを防ぎます。`pjp hub panel push` は × の付いた節と項目を正本からも外し、押したが送っていない段を知らせ (`pjp hub panel marks` では `pending` 欄)、`pjp hub bake` は図の箱と線からずれた marks を知らせます。答えが届いたときの後始末は hook が印 (❓) を外して 1 文だけ知らせる形にし、ターンの終わりの後始末確認をやめました。手順書の `references/panel-scripts.md` を削除し、merge 段の答えの見本 (`crates/pjp-panel-schema/tests/merge-answer.json`) を Rust と mod の両方の試験で共有するようにしました (dotfiles-private の `docs/adr/175_hub_panel_tool_edits_20261224T000516JST/README.md`)。反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
