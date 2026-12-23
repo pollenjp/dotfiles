@@ -16,9 +16,9 @@ use super::agent;
 use super::machine::{self, Target};
 use super::rules;
 use super::{
-    Cli, agy_git_env, check_cmdline, git, grand, help, open_ledger, open_ledger_with,
-    pr_assignee_env, probe, read_text_file, ready_agy, ready_codex, remote_path, short_remote,
-    status_word,
+    AGY_SKILLS, Cli, Probe, agy_git_env, check_cmdline, git, grand, help, open_ledger,
+    open_ledger_with, pr_assignee_env, probe, read_text_file, ready_agy, ready_codex, remote_path,
+    short_remote, status_word,
 };
 use crate::appdoc::{self, Ensured, NewSpace, Rename};
 use crate::args::{self, Parsed, Spec};
@@ -134,11 +134,12 @@ fn codex_effort<'a>(effort: &'a str, err: &mut dyn Write) -> &'a str {
     }
 }
 
-/// 子の端末で動かす argv を組み立てる。shell を通さないので、依頼の改行・引用符・backquote はそのまま届く。
+/// 子の端末で動かす argv を組み立てる。shell を通さないので、依頼の改行・引用符・backquote はそのまま届く。`pack_args` は pack の skill を
+/// 一覧に出す引数 ([`settings_args`]・[`agy_pack_args`])。
 ///
 /// - `Cli::Claude`: Unix は `env -u HERDR_* -u CLAUDE_CONFIG_DIR … <claude> <args> --effort <e> --no-chrome|--chrome [--settings <JSON>] [--continue|--resume <ID>] [<依頼>]`、Windows は `pjp child env … -- <claude> …`
 /// - `Cli::Agy`・`Cli::Codex` は、子のマシンの PR の既定の Assignee があれば `GIT_CONFIG_*` の後ろに `PJP_PR_ASSIGNEE=<値>` も足す
-/// - `Cli::Agy`: Unix は `env -u HERDR_* GIT_CONFIG_COUNT=5 … <agy> --dangerously-skip-permissions --effort <e> [--continue|--resume <ID>] [-i <依頼>]`、Windows は `pjp child env -u HERDR_* GIT_CONFIG_COUNT=5 … GCM_INTERACTIVE=never -- <agy> …`
+/// - `Cli::Agy`: Unix は `env -u HERDR_* GIT_CONFIG_COUNT=5 … <agy> --dangerously-skip-permissions --effort <e> [--add-dir <入口の dir>]… [--continue|--resume <ID>] [-i <依頼>]`、Windows は `pjp child env -u HERDR_* GIT_CONFIG_COUNT=5 … GCM_INTERACTIVE=never -- <agy> …`
 /// - `Cli::Codex`: Unix は `env -u HERDR_* GIT_CONFIG_COUNT=5 … <codex> --dangerously-bypass-approvals-and-sandbox -c model_reasoning_effort="<e>" [resume --last|resume <ID>] [<依頼>]`、Windows は `pjp child env … -- <codex> …`
 #[allow(clippy::too_many_arguments)]
 fn child_argv(
@@ -149,7 +150,7 @@ fn child_argv(
     model: Option<&str>,
     effort: &str,
     chrome: bool,
-    settings: Option<&str>,
+    pack_args: &[String],
     resume: Resume<'_>,
     brief: Option<&str>,
 ) -> Result<Vec<String>> {
@@ -180,9 +181,7 @@ fn child_argv(
             argv.extend(cfg);
             argv.extend(["--effort".to_owned(), effort.to_owned()]);
             argv.push(if chrome { "--chrome" } else { "--no-chrome" }.to_owned());
-            if let Some(json) = settings {
-                argv.extend(["--settings".to_owned(), json.to_owned()]);
-            }
+            argv.extend_from_slice(pack_args);
             match resume {
                 Resume::No => {}
                 Resume::Continue => argv.push("--continue".to_owned()),
@@ -213,6 +212,7 @@ fn child_argv(
                 argv.extend(["--model".to_owned(), m.to_owned()]);
             }
             argv.extend(["--effort".to_owned(), effort.to_owned()]);
+            argv.extend_from_slice(pack_args);
             match resume {
                 Resume::No => {}
                 Resume::Continue => argv.push("--continue".to_owned()),
@@ -343,20 +343,71 @@ fn effort_of<'a>(p: &'a Parsed, default: &'a str) -> Result<&'a str> {
     }
 }
 
-/// pack の JSON (pack も同期された skill も無ければ None)。ハブの skill の SKILL.md の metadata から作る (spec §7.4 の 5)。
-fn settings_for(
+/// Claude Code の子に pack と同期された skill を渡す引数 (`--settings <JSON>`。どちらも無ければ空)。JSON は、ハブの skill の SKILL.md の
+/// metadata から作る (spec §7.4 の 5)。
+fn settings_args(
     r: &dyn Runner,
     packs: &[String],
     synced: &[String],
     err: &mut dyn Write,
-) -> Result<Option<String>> {
+) -> Result<Vec<String>> {
     if packs.is_empty() && synced.is_empty() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let roots = r.skill_roots()?;
-    pack::settings_json(&roots, packs, synced, err)
-        .map(Some)
-        .map_err(|code| Error::new(code, "pack の JSON を作れません (上の行)"))
+    let json = pack::settings_json(&roots, packs, synced, err)
+        .map_err(|code| Error::new(code, "pack の JSON を作れません (上の行)"))?;
+    Ok(vec!["--settings".to_owned(), json])
+}
+
+/// agy の子に pack を渡す引数 (`--add-dir <子のマシンの入口の dir>`)。agy は、足した dir の `.agents/skills` の skill を一覧に入れる (dotfiles の
+/// skill の手順が、一覧に戻すための SKILL.md をそこに置く)。続きから起こすときも、渡した分だけが一覧に入る。
+fn agy_pack_args(machine: Option<&str>, pr: &Probe, packs: &[String]) -> Result<Vec<String>> {
+    let mut args = Vec::new();
+    for (i, p) in packs.iter().enumerate() {
+        if packs[..i].contains(p) {
+            continue;
+        }
+        if !pr.agy_packs.contains(p) {
+            return Err(Error::config(format!(
+                "子のマシン ({}) の agy に、pack {p} の入口 ~/{AGY_SKILLS}/{}{p} がありません (ある pack: {})",
+                machine.unwrap_or("local"),
+                pack::ENTRY_PREFIX,
+                if pr.agy_packs.is_empty() {
+                    "なし。dotfiles を新しくして skill を配り直す".to_owned()
+                } else {
+                    pr.agy_packs.join(", ")
+                }
+            )));
+        }
+        let entry = format!("~/{AGY_SKILLS}/{}{p}", pack::ENTRY_PREFIX);
+        args.extend([
+            "--add-dir".to_owned(),
+            remote_path(&entry, &pr.home, pr.windows)?,
+        ]);
+    }
+    Ok(args)
+}
+
+/// Claude Code だけにあるもの (claude.ai から同期された skill) を渡されたら、使わないことを知らせる。
+fn note_synced(cli: Cli, synced: &[String], err: &mut dyn Write) {
+    if !synced.is_empty() {
+        let _ = writeln!(
+            err,
+            "note: --synced は --cli {} では使いません (claude.ai から同期された skill は Claude Code にだけある)",
+            cli.name()
+        );
+    }
+}
+
+/// Codex は一覧に skill の名前と場所だけを入れ、減らしも戻しもしないので、`--pack` を渡されたら使わないことを知らせる。
+fn note_codex_pack(packs: &[String], err: &mut dyn Write) {
+    if !packs.is_empty() {
+        let _ = writeln!(
+            err,
+            "note: --pack は --cli codex では使いません (Codex の一覧には、どの skill も名前と場所が出る)"
+        );
+    }
 }
 
 /// ghq get の打ち方の説明。
@@ -593,25 +644,16 @@ pub fn new(
         Cli::Claude => (
             p.values("--pack").to_vec(),
             p.values("--synced").to_vec(),
-            settings_for(r, p.values("--pack"), p.values("--synced"), err)?,
+            settings_args(r, p.values("--pack"), p.values("--synced"), err)?,
         ),
         Cli::Agy => {
-            if !p.values("--pack").is_empty() || !p.values("--synced").is_empty() {
-                let _ = writeln!(
-                    err,
-                    "note: --pack・--synced は --cli agy では使いません (Antigravity は標準で progressive disclosure のため無視します)"
-                );
-            }
-            (Vec::new(), Vec::new(), None)
+            note_synced(cli, p.values("--synced"), err);
+            (p.values("--pack").to_vec(), Vec::new(), Vec::new())
         }
         Cli::Codex => {
-            if !p.values("--pack").is_empty() || !p.values("--synced").is_empty() {
-                let _ = writeln!(
-                    err,
-                    "note: --pack・--synced は --cli codex では使いません (Codex は標準で progressive disclosure のため無視します)"
-                );
-            }
-            (Vec::new(), Vec::new(), None)
+            note_codex_pack(p.values("--pack"), err);
+            note_synced(cli, p.values("--synced"), err);
+            (Vec::new(), Vec::new(), Vec::new())
         }
     };
     if parent_term.is_none() && p.value("--ticket")?.is_none() {
@@ -684,6 +726,10 @@ pub fn new(
         }
     };
     let m = picked.as_deref();
+    let pack_args = match cli {
+        Cli::Agy => agy_pack_args(m, &pr, &packs_used)?,
+        Cli::Claude | Cli::Codex => settings,
+    };
     let chose_mark = chose.as_ref().map_or("", |c| c.mark);
     let taken_names: Vec<String> = hc
         .ls(false)?
@@ -711,7 +757,7 @@ pub fn new(
         model.as_deref(),
         effort,
         chrome,
-        settings.as_deref(),
+        &pack_args,
         Resume::No,
         Some(&brief),
     )?;
@@ -1030,7 +1076,18 @@ pub fn new(
                 }
             );
         }
-        Cli::Agy | Cli::Codex => {
+        Cli::Agy => {
+            let _ = writeln!(
+                out,
+                "  effort: {effort}  pack: {}  cli: agy",
+                if packs_used.is_empty() {
+                    "なし".to_owned()
+                } else {
+                    packs_used.join(" ")
+                }
+            );
+        }
+        Cli::Codex => {
             let _ = writeln!(out, "  effort: {effort}  cli: {}", cli.name());
         }
     }
@@ -1786,34 +1843,27 @@ pub fn restart(
         }
         Cli::Agy | Cli::Codex => false,
     };
-    let (packs, synced, settings) = match cli {
+    // 渡されなければ、控えの前の起動の pack
+    let kept_packs = p.values("--pack").is_empty() && p.values("--synced").is_empty();
+    let (mut packs, synced) = if kept_packs {
+        row.pack_lists()
+    } else {
+        (p.values("--pack").to_vec(), p.values("--synced").to_vec())
+    };
+    let (synced, settings) = match cli {
         Cli::Claude => {
-            let (packs, synced) =
-                if p.values("--pack").is_empty() && p.values("--synced").is_empty() {
-                    row.pack_lists()
-                } else {
-                    (p.values("--pack").to_vec(), p.values("--synced").to_vec())
-                };
-            let settings = settings_for(r, &packs, &synced, err)?;
-            (packs, synced, settings)
+            let settings = settings_args(r, &packs, &synced, err)?;
+            (synced, settings)
         }
         Cli::Agy => {
-            if !p.values("--pack").is_empty() || !p.values("--synced").is_empty() {
-                let _ = writeln!(
-                    err,
-                    "note: --pack・--synced は --cli agy では使いません (Antigravity は標準で progressive disclosure のため無視します)"
-                );
-            }
-            (Vec::new(), Vec::new(), None)
+            note_synced(cli, p.values("--synced"), err);
+            (Vec::new(), Vec::new())
         }
         Cli::Codex => {
-            if !p.values("--pack").is_empty() || !p.values("--synced").is_empty() {
-                let _ = writeln!(
-                    err,
-                    "note: --pack・--synced は --cli codex では使いません (Codex は標準で progressive disclosure のため無視します)"
-                );
-            }
-            (Vec::new(), Vec::new(), None)
+            note_codex_pack(p.values("--pack"), err);
+            note_synced(cli, p.values("--synced"), err);
+            packs.clear();
+            (Vec::new(), Vec::new())
         }
     };
     // アカウントは cli=claude のときだけ。渡されなければ控えの立てたときのもの。名前のアカウントは、前の端末を終える前に launcher と用意を確かめる
@@ -1831,6 +1881,24 @@ pub fn restart(
         Cli::Agy => ready_agy(m, &pr)?,
         Cli::Codex => ready_codex(m, &pr)?,
     };
+    let pack_args = match cli {
+        Cli::Agy => {
+            if kept_packs {
+                packs.retain(|p| {
+                    let known = pr.agy_packs.contains(p);
+                    if !known {
+                        let _ = writeln!(
+                            err,
+                            "note: 前の起動の pack {p} は、子のマシンの agy に入口が無いので渡さない"
+                        );
+                    }
+                    known
+                });
+            }
+            agy_pack_args(m, &pr, &packs)?
+        }
+        Cli::Claude | Cli::Codex => settings,
+    };
     let resume = match p.value("--session")? {
         Some(id) => Resume::Session(id),
         None if fresh => Resume::No,
@@ -1844,7 +1912,7 @@ pub fn restart(
         model.as_deref(),
         effort,
         chrome,
-        settings.as_deref(),
+        &pack_args,
         resume,
         brief.as_deref(),
     )?;
@@ -2123,9 +2191,14 @@ pub fn restart(
             let _ = writeln!(out, "  アカウント: {}", account::describe(&choice, &ready));
         }
         Cli::Agy | Cli::Codex => {
+            let pack_text = if packs.is_empty() {
+                String::new()
+            } else {
+                format!("、pack {}", packs.join(" "))
+            };
             let _ = writeln!(
                 out,
-                "子 {} を立て直した: {} ({addr})。{how}、cli {}、effort {effort}{model_text}",
+                "子 {} を立て直した: {} ({addr})。{how}、cli {}、effort {effort}{model_text}{pack_text}",
                 row.letter,
                 row.name,
                 cli.name()

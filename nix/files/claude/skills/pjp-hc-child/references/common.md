@@ -23,7 +23,7 @@
   WSL でしか動かない作業 (Claude in Chrome・WSL の中を直す・`/mnt/c` や Windows の道具を使う) は `--on wsl`、Windows にある中身・Windows 向けの
   ファイル (`win/`・PowerShell) は Windows のハブから `--on local` (nix や bash の試験も要るなら `--on` を省く。Windows で流せない確かめは
   CI に任せて PR の本文に書かせる)
-- **CLI (`--cli`)・model:** 省くと `hub.toml` の `[child]`、無ければ親と同じ CLI。`--pack`・`--synced`・`--account`・`--chrome` は `claude` の子だけ
+- **CLI (`--cli`)・model:** 省くと `hub.toml` の `[child]`、無ければ親と同じ CLI。`--pack` は `claude` と `agy`、`--synced`・`--account`・`--chrome` は `claude` の子だけ
 - **`--chrome`:** Claude in Chrome を使わせる子だけ (`references/chrome.md`)
 - **アカウント:** 子はハブと同じ Claude のアカウントで立つ (`--account` で替える)。子のマシンに用意が無ければ何も作らずに止まる
 - **名前:** `--agent` は 1〜32 字の a-z・0-9・`-`・`_`。何の子か分かる名前にする (`dotfiles-ssh` など。worktree と branch の名前にもなる)。space の
@@ -74,7 +74,7 @@ claude が終わったときは、画面と `!!` の行が出る。
 
 ## pack を渡す
 
-全体の settings では、話題ごとの pack の skill を名前だけにしている (常駐の skill と入口 `pjp-pack-<pack>` は説明つき)。子が使いそうな
+話題ごとの pack の skill は、一覧で名前だけになっている (agy では出ない。常駐の skill と入口 `pjp-pack-<pack>` は説明つき)。子が使いそうな
 pack は、`pjp child new --pack <pack>` で説明つきに戻す (起動のときだけ効く)。skill 名を手で並べない。入口の無い pack では、何も立てずに
 止まる (入口はほとんどが private な claude-skills にある。`pjp pack list` で確かめる)。同期された skill (pdf・docx・xlsx・pptx など) が
 要る子には `--synced <名前>` を足す (名前は `pjp pack list` の最後の行)。

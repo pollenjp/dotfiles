@@ -1,4 +1,5 @@
-//! `pjp child` の Antigravity (`--cli agy`)・親端末判定・未ログイン検知・`effort max` 丸め・Windows `--on local`・`pjp child env` のテスト。
+//! `pjp child` の Antigravity (`--cli agy`)・親端末判定・未ログイン検知・`effort max` 丸め・pack (`--add-dir`)・Windows `--on local`・
+//! `pjp child env` のテスト。
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -11,8 +12,8 @@ use serde_json::{Value, json};
 use super::super::new::HERDR_ENV_NAMES;
 use super::super::{AGY_GIT_CONFIG, parse_env_cmd, parse_env_spec};
 use super::{
-    AGY, CLAUDE, Sc, World, child_term, diagram_pack, has_call, ledger_rows, live_row, new_args,
-    respond, run, run_call, seed_row, value_after, world,
+    AGY, CLAUDE, Sc, World, child_term, has_call, ledger_rows, live_row, new_args, respond, run,
+    run_call, seed_row, value_after, world,
 };
 use crate::testutil::{Fake, TempDir, exec_ok, exec_result, ok};
 
@@ -222,24 +223,39 @@ fn new_agy_clamps_effort_max_to_high_and_keeps_xhigh() {
 }
 
 #[test]
-fn new_agy_ignores_pack_and_synced_and_rejects_account_and_chrome() {
+fn new_agy_adds_pack_dirs_and_rejects_account_and_chrome() {
     let w = world(Sc {
         child: vec![agy_child_term("working")],
+        agy_packs: "diagram docs notion",
         ..Sc::default()
     });
-    diagram_pack(&w);
-    let r = run(
-        &w,
-        &new_args(&w, &["--cli", "agy", "--pack", "diagram", "--synced", "x"]),
-    );
+    let packs = ["--pack", "docs", "--pack", "diagram", "--synced", "x"];
+    let r = run(&w, &new_args(&w, &[&["--cli", "agy"], &packs[..]].concat()));
     assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
     assert!(
-        r.err
-            .contains("note: --pack・--synced は --cli agy では使いません"),
+        r.err.contains("note: --synced は --cli agy では使いません"),
         "{}",
         r.err
     );
+    assert_eq!(add_dirs(&w), [pack_dir("docs"), pack_dir("diagram")]);
     assert!(!run_call(&w).iter().any(|a| a == "--settings"));
+    assert_eq!(ledger_rows(&w, "ABC-681")[0].packs, "docs diagram");
+    assert!(r.out.contains("pack: docs diagram"), "{}", r.out);
+
+    // 子のマシンに入口が無い pack は、立てる前に断る
+    let w1 = world(Sc {
+        agy_packs: "docs",
+        ..Sc::default()
+    });
+    let r1 = run(&w1, &new_args(&w1, &["--cli", "agy", "--pack", "diagram"]));
+    assert_eq!(r1.code, CONFIG, "{}\n{}", r1.out, r1.err);
+    assert!(
+        r1.err
+            .contains("pjp-pack-diagram がありません (ある pack: docs)"),
+        "{}",
+        r1.err
+    );
+    assert!(!has_call(&w1, "worktree add"), "{:?}", w1.fake.lines());
 
     let w2 = world(Sc::default());
     let r2 = run(&w2, &new_args(&w2, &["--cli", "agy", "--account", "work"]));
@@ -280,6 +296,55 @@ fn new_agy_requires_binary_and_login() {
     assert!(r2.err.contains("ログインが完了していません"), "{}", r2.err);
     assert!(r2.err.contains("jetski_state.pbtxt"), "{}", r2.err);
     assert!(!has_call(&w_unauth, "worktree add"));
+}
+
+/// `hc run` で起こす agy に渡した `--add-dir` の値 (渡した順)。
+fn add_dirs(w: &World) -> Vec<String> {
+    let call = run_call(w);
+    call.windows(2)
+        .filter(|p| p[0] == "--add-dir")
+        .map(|p| p[1].clone())
+        .collect()
+}
+
+/// 子のマシンの pack の入口の dir。
+fn pack_dir(pack: &str) -> String {
+    format!("/home/u/.gemini/config/skills/pjp-pack-{pack}")
+}
+
+#[test]
+fn restart_agy_passes_the_packs_again() {
+    let start = |cli: &str, packs: &str, args: &[&str]| {
+        let w = world(Sc {
+            child: vec![agy_child_term("idle"), agy_child_term("working")],
+            run_addr: "wsl1/t20".into(),
+            agy_packs: "diagram docs",
+            ..Sc::default()
+        });
+        let row = crate::ledger::Row {
+            cli: cli.into(),
+            packs: packs.into(),
+            ..live_row()
+        };
+        seed_row(&w, "ABC-681", row);
+        let r = run(&w, &[&["restart", "A"], args].concat());
+        assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+        let kept = ledger_rows(&w, "ABC-681")[0].packs.clone();
+        (add_dirs(&w), kept, r)
+    };
+    // 渡さなければ前の起動の pack。入口の無いものは知らせて外す
+    let (dirs, kept, r) = start("agy", "diagram gone", &[]);
+    assert_eq!(
+        (dirs, kept.as_str()),
+        (vec![pack_dir("diagram")], "diagram")
+    );
+    assert!(r.err.contains("note: 前の起動の pack gone"), "{}", r.err);
+    assert!(r.out.contains("、pack diagram"), "{}", r.out);
+    // 渡せば渡したものだけ。Claude Code の子を agy に切り替えても引き継ぐ
+    let (dirs, kept, _) = start("agy", "diagram", &["--pack", "docs"]);
+    assert_eq!((dirs, kept.as_str()), (vec![pack_dir("docs")], "docs"));
+    let (dirs, kept, _) = start("claude", "docs", &["--cli", "agy"]);
+    assert_eq!((dirs, kept.as_str()), (vec![pack_dir("docs")], "docs"));
 }
 
 #[test]
@@ -555,6 +620,9 @@ fn new_agy_on_local_windows_worktree_and_dir() {
         "token: ok\n",
     )
     .unwrap();
+    let skills = home.join(".gemini").join("config").join("skills");
+    std::fs::create_dir_all(skills.join("pjp-pack-docs").join(".agents").join("skills")).unwrap();
+    std::fs::create_dir_all(skills.join("pjp-pack-empty")).unwrap();
     let ck = home
         .join("ghq")
         .join("github.com")
@@ -604,9 +672,13 @@ fn new_agy_on_local_windows_worktree_and_dir() {
             "w22",
             "--brief",
             w.brief.to_str().unwrap(),
+            "--pack",
+            "docs",
         ],
     );
     assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    let entry = format!(r"{}\.gemini\config\skills\pjp-pack-docs", home.display());
+    assert_eq!(add_dirs(&w), [entry]);
     assert!(!has_call(&w, "sh -c"), "{:?}", w.fake.lines());
     assert!(has_call(&w, "for-each-ref"), "{:?}", w.fake.lines());
     let call = run_call(&w);

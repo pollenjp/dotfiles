@@ -58,8 +58,9 @@ new      子のマシンで checkout を探し (無ければ ghq get)、fetch �
          cli=agy のときは agy --dangerously-skip-permissions --effort <effort> -i <依頼>、cli=codex のときは
          codex --dangerously-bypass-approvals-and-sandbox -c model_reasoning_effort=\"<effort>\" <依頼> で立て、
          どちらも git の無署名と GitHub HTTPS の GIT_CONFIG_* と、子のマシンの PR の既定の Assignee (PJP_PR_ASSIGNEE か
-         ~/.local/state/dotfiles/pr-assignee.json) があれば PJP_PR_ASSIGNEE を env で渡す (--pack・--synced は無視して note を出し、
-         --account・--chrome は断る)。
+         ~/.local/state/dotfiles/pr-assignee.json) があれば PJP_PR_ASSIGNEE を env で渡す (--account・--chrome は断る)。
+         --pack は、その話題の skill を子の一覧に出す (claude は --settings、agy は子のマシンの入口の dir を --add-dir で渡す)。--pack は codex で、
+         --synced は agy と codex で無視して note を出す。
          依頼は起動の引数で渡す。英字は親のチケットごとに A・B… と振る (使い回さない)。
          herdr-app の無いマシン (Linux のハブ) では、新しい id の label herdr.space・herdr.tab で立てて herdr-app (Windows) に
          space を作らせ、子のマシンの hc の doc herdr-app で名前を付ける (herdr-app が作らなければ、名前つきの space を doc に足す)。
@@ -479,7 +480,10 @@ fn remote_path(path: &str, home: &str, windows: bool) -> Result<String> {
     )))
 }
 
-/// 子のマシンで、HOME・claude・agy・codex・~/.gemini・認証・ghq・git-gh・PR の既定の Assignee・claude-account・(repo の) checkout を 1 回で探る `sh` の script の頭。$1 は `owner/repo` (無ければ空)。
+/// agy の skill の置き場 (子のマシンの HOME からの相対)。
+const AGY_SKILLS: &str = ".gemini/config/skills";
+
+/// 子のマシンで、HOME・claude・agy・codex・~/.gemini・agy の一覧に戻せる pack・認証・ghq・git-gh・PR の既定の Assignee・claude-account・(repo の) checkout を 1 回で探る `sh` の script の頭。$1 は `owner/repo` (無ければ空)。
 const PROBE_HEAD: &str = r#"printf 'home=%s\n' "$HOME"
 c=$(command -v claude 2>/dev/null) || c=
 if [ -z "$c" ]; then
@@ -508,6 +512,12 @@ if [ -z "$a" ]; then
 fi
 printf 'agy=%s\n' "$a"
 if [ -d "$HOME/.gemini" ]; then printf 'gemini_dir=1\n'; fi
+for d in "$HOME"/.gemini/config/skills/pjp-pack-*/.agents/skills; do
+  if [ -d "$d" ]; then
+    d=${d%/.agents/skills}
+    printf 'agy_pack=%s\n' "${d##*/pjp-pack-}"
+  fi
+done
 if [ -s "$HOME/.gemini/antigravity-cli/jetski_state.pbtxt" ] || [ -n "${GEMINI_API_KEY:-}" ] || [ -n "${AGY_ADC_AUTH:-}" ]; then
   printf 'agy_auth=1\n'
 fi
@@ -558,6 +568,8 @@ struct Probe {
     agy: String,
     /// `~/.gemini` ディレクトリがあるか。
     gemini_dir: bool,
+    /// `agy --add-dir` で一覧に戻せる pack (skill の置き場の入口 `pjp-pack-<pack>` の中に `.agents/skills` があるもの)。
+    agy_packs: Vec<String>,
     /// `agy` がログイン済み (または API キー・ADC 認証の env がある) か。
     agy_auth: bool,
     /// `codex` の実行ファイル。無ければ空。
@@ -801,6 +813,7 @@ fn probe(r: &dyn Runner, hc: &Hc<'_>, machine: Option<&str>, repo: &str) -> Resu
                 "claude" => p.claude = v,
                 "agy" => p.agy = v,
                 "gemini_dir" => p.gemini_dir = v == "1",
+                "agy_pack" => p.agy_packs.push(v),
                 "agy_auth" => p.agy_auth = v == "1",
                 "codex" => p.codex = v,
                 "codex_auth" => p.codex_auth = v == "1",
@@ -850,6 +863,7 @@ fn probe_local_windows(r: &dyn Runner, hc: &Hc<'_>, repo: &str) -> Result<Probe>
         claude: path_str("claude"),
         agy: local_windows_agy(r, &home),
         gemini_dir: std::path::Path::new(&home).join(".gemini").is_dir(),
+        agy_packs: local_agy_packs(&home),
         agy_auth: local_agy_auth(r, &home),
         codex: local_windows_codex(r, &home),
         codex_auth: local_codex_auth(r, &home),
@@ -862,6 +876,24 @@ fn probe_local_windows(r: &dyn Runner, hc: &Hc<'_>, repo: &str) -> Result<Probe>
         home,
         windows: true,
     })
+}
+
+/// Windows ローカルの、`agy --add-dir` で一覧に戻せる pack ([`Probe::agy_packs`])。
+fn local_agy_packs(home: &str) -> Vec<String> {
+    let skills = std::path::Path::new(home).join(AGY_SKILLS);
+    let Ok(entries) = std::fs::read_dir(skills) else {
+        return Vec::new();
+    };
+    let mut packs: Vec<String> = entries
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().join(".agents").join("skills").is_dir())
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            Some(name.strip_prefix(crate::pack::ENTRY_PREFIX)?.to_owned())
+        })
+        .collect();
+    packs.sort();
+    packs
 }
 
 /// `cli == agy` の子の用意 (`agy` の実行ファイルとログイン済みの印) を確かめる。

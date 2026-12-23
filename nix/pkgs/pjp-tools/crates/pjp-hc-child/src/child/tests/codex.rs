@@ -250,8 +250,9 @@ fn new_codex_ignores_pack_and_synced_and_rejects_account_and_chrome() {
     );
     assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
     assert!(
-        r.err
-            .contains("note: --pack・--synced は --cli codex では使いません"),
+        r.err.contains("note: --pack は --cli codex では使いません")
+            && r.err
+                .contains("note: --synced は --cli codex では使いません"),
         "{}",
         r.err
     );

@@ -47,6 +47,8 @@ struct Sc {
     claude_account: String,
     /// 子のマシンを 1 回で探る script が答える PR の既定の Assignee (空なら無い)。
     pr_assignee: String,
+    /// 子のマシンの agy の置き場にある pack の入口 (空白区切り)。
+    agy_packs: &'static str,
     /// gh の資格情報で打った fetch・ghq get が落ちるときの stderr (空なら通る)。
     net_fail: String,
     origin: bool,
@@ -101,6 +103,7 @@ impl Default for Sc {
             git_gh: true,
             claude_account: String::new(),
             pr_assignee: String::new(),
+            agy_packs: "",
             net_fail: String::new(),
             origin: true,
             used: String::new(),
@@ -423,6 +426,9 @@ fn exec(sc: &Sc, env: &[&str], cmd: &[&str]) -> Output {
             );
             if !sc.pr_assignee.is_empty() {
                 text.push_str(&format!("pr_assignee={}\n", sc.pr_assignee));
+            }
+            for pack in sc.agy_packs.split_whitespace() {
+                text.push_str(&format!("agy_pack={pack}\n"));
             }
             if cmd.get(4).is_some_and(|r| !r.is_empty()) && sc.ghq {
                 text.push_str(&format!("checkout={}\n", sc.checkout));
@@ -4042,6 +4048,35 @@ fn pr_assignee_env_passes_only_dotfiles_shapes() {
     for bad in ["", "-a", "a-", "a b", "a;b", "@you", &"x".repeat(40)] {
         assert!(pr_assignee_env(bad).is_empty(), "{bad}");
     }
+}
+
+/// 子のマシンを探る script の agy の pack: 置き場の入口のうち、中に `.agents/skills` があるもの。本物の sh で流す
+#[cfg(unix)]
+#[test]
+fn probe_script_lists_agy_packs_in_real_sh() {
+    let t = TempDir::new("probe-agy-packs");
+    let home = t.path().join("home");
+    let packs = || -> Vec<String> {
+        let out = std::process::Command::new("sh")
+            .args(["-c", &probe_script(), "sh", ""])
+            .env("HOME", &home)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| l.strip_prefix("agy_pack=").map(str::to_owned))
+            .collect()
+    };
+    assert!(packs().is_empty());
+    for dir in [
+        "pjp-pack-docs/.agents/skills",
+        "pjp-pack-notion/.agents/skills",
+        "pjp-pack-video",
+        "pjp-go",
+    ] {
+        std::fs::create_dir_all(home.join(AGY_SKILLS).join(dir)).unwrap();
+    }
+    assert_eq!(packs(), ["docs", "notion"]);
 }
 
 /// 子のマシンを探る script の PR の既定の Assignee: `PJP_PR_ASSIGNEE` が先、無ければ `~/.local/state/dotfiles/pr-assignee.json` の
