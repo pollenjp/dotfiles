@@ -64,11 +64,14 @@ public な repo (GitHub・GitLab) に一度出した語と画像は、force push
 
 ## 同梱 script の依存ツール
 
-skill や repo に足す script が、手元に無い外部ツールを要求するときは、この順に選ぶ。書く前に `pjp-dep-tools` skill を読む (選び方の細部・
-既存の flake からの移し方・flake の形・devShell へ入り直す script・`.env` の読み込み・`flake.lock` の更新)。
+skill や repo の script が、手元に無い外部ツールを要求するときは、この順に選ぶ。その script や `mise.toml`・`flake.nix` を書く・直す前に
+`pjp-dep-tools` skill を読む (選び方の細部・既存の flake からの移し方・flake の形・devShell へ入り直す script・`.env` の読み込み・
+`flake.lock` の更新)。
 
-1. **mise** — その skill / repo の `mise.toml` の `[tools]` に、全部の桁まで版を固定して書く
+1. **mise** — その skill / repo の `mise.toml` の `[tools]` に、全部の桁まで版を固定して書く (Linux も Windows も)
 2. **nix flake** — mise で用意できないもの (共有ライブラリ・フォント・Chromium・nixpkgs にしか無い道具) だけを Linux で用意するとき
+   (Windows では使えない)。極小に保ち、mise で入るランタイム・CLI は入れない。`flake.nix` と `flake.lock` は、repo では flake だけの
+   ディレクトリに置き、`path:<そのディレクトリ>` で読む (素のパスだと、repo 全体を `/nix/store` へ写す)
 3. **system へ直接入れる** — 1 も 2 も不可能なときだけ
 
 `pip install`・`npm install -g`・`apt install`・`brew install` は実行しない。3 を選ぶなら、1 と 2 が不可能な理由を述べて**確認を取ってから**
@@ -112,5 +115,8 @@ Windows は `%USERPROFILE%` から同じ相対パス) は、ユーザーの決�
 <!-- @else -->
 `pjp notion-profile set-token <名前>` で入れる。エージェントは `set-token` を打たず、そのファイルを開かず、値を読まない・書かない・出さない。
 <!-- @end -->
-確かめるのは有る無し・権限・日数だけ (`claude-account check <名前>`・`pjp notion-token-audit`。Notion のキーの有る無しだけなら
-`pjp notion-profile show`)。わけと守りは dotfiles-private の ADR 082・112 (Windows は ADR 114)。
+確かめるのは有る無し・権限・日数だけ (`claude-account check <名前>`、Notion のキーの有る無しは `pjp notion-profile show`)。
+<!-- @host: privateSkills -->
+Notion のキーの権限と日数は `pjp notion-token-audit` で見る。
+<!-- @end -->
+わけと守りは dotfiles-private の ADR 082・112 (Windows は ADR 114)。
