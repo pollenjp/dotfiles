@@ -99,16 +99,12 @@ pub(super) fn nudge(
     }
     Some(match event {
         Event::Prompt => format!(
-            "pjp mark hook prompt: この会話は panel (herdr-app の mod pjp-hub-panel のまとめのペイン) をまだ開いていない (この端末に \
-             label {LABEL_PANEL} が無い)。返答の前に {OPEN_COMMAND} を打って開く ('<…>' はこの会話の scratchpad の絶対パスに置き換える。\
-             初めの panel.json・端末の左のまとめ・控え・label {LABEL_PANEL} まで道具が 1 手でする)。道具が「panel は使わない」と出した・\
-             開けなかったら、出た文のとおりにして返答の文だけで進める (pjp-hc-hub の SKILL.md の「1. 会話の始め」)。"
+            "pjp mark hook prompt: panel のまとめをまだ開いていない。返答の前に {OPEN_COMMAND} を打って開く ('<…>' はこの会話の scratchpad の \
+             絶対パス)。道具が「panel は使わない」と出した・開けなかったら、返答の文だけで進める。"
         ),
         Event::Stop => format!(
-            "pjp mark hook stop: この会話は panel (herdr-app の mod pjp-hub-panel のまとめのペイン) を開かないままターンを終えようとして \
-             いる (この端末に label {LABEL_PANEL} が無い)。ターンを終える前に {OPEN_COMMAND} を打って開く ('<…>' はこの会話の \
-             scratchpad の絶対パス)。道具が断った (使わない・開けない) なら、そのままターンを終えてよい。この会話では、この hook は \
-             もう続けさせない。"
+            "pjp mark hook stop: panel のまとめを開かないままターンを終えようとしている。{OPEN_COMMAND} を打って開く ('<…>' はこの会話の \
+             scratchpad の絶対パス)。道具が断ったら、そのまま終えてよい (続けさせるのはこの会話で 1 回だけ)。"
         ),
     })
 }

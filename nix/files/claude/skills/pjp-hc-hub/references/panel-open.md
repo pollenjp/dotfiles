@@ -1,7 +1,7 @@
 # panel を開く・開き直す・困ったとき
 
-ふだんの手は `panel.md`。ここは、開くときの行がいつもと違うとき、会話を立て直したとき、panel が変に見えるとき、ユーザーに panel の動きを
-聞かれたとき、mod を直したいときに読む。
+ふだんの手は `panel.md`。ここは、開くときの行がいつもと違うとき、会話を立て直したとき、panel が変に見えるとき、道具が古いとき、ユーザーに
+panel の動きを聞かれたとき、mod を直したいときに読む。
 
 ## 開く (まとめのペイン)
 
@@ -73,8 +73,8 @@ pjp hub panel refocus --scratchpad '<この会話の scratchpad の絶対パス>
    `pjp hub panel questions --scratchpad '<今の scratchpad>' --close` を打つ (控えの知らない、ユーザーが開いた問いのペインを閉じる。この
    端末へ向いたものだけなので、前の端末を向いた古い問いのペインは 4. で閉じる)
 2. 新しい scratchpad に正本を書く。前の正本が残っていれば、前の印 (`pjp hub panel marks --scratchpad '<前の scratchpad>'`) を先に片付ける:
-   押した段を `panel-steps.md` の「段を押した印 (panel.steps.json)」のとおり処理し、× の節と、Q&A・メモの項目を外してから写す (印の
-   ファイルは写さないので、ここで拾わない印は消える)。消えていれば今の状況から書く。`fig\` も写す
+   `pending` を `panel-steps.md` の「段を押した印 (panel.steps.json)」のとおり処理し、`dismissed` の id の節と、Q&A・メモの項目を外してから
+   写す (印のファイルは写さないので、ここで拾わない印は消える)。消えていれば今の状況から書く。`fig\` も写す
 3. 控えを新しい置き場所に書く: `file`・`source`・`terminal` (`$env:HC_TERMINAL_ID`)・`terminalPane` (`herdr-app ls` で引く、今の端末のペイン)、
    `summary` と `questions` は `null`、`closing` に 1. の ID を閉じる順 (問い、まとめ) に並べる
 4. `closing` の先頭から下の「panel のペインを閉じる」で閉じ、閉じるたびに `closing` から外す。問いを閉じ終えるまで、まとめを閉じない
@@ -104,6 +104,13 @@ panel の頭に `読めない: SyntaxError … (line L column C)` と出たら�
 1. panel.json を Read で開き、L 行目と前の行を見る。文字列が途中で切れて次の行に続いていれば、Edit で 1 行に継ぎ、間を `\n` の 2 字に
    する。どこか分からなければ、今の状況で全体を Write で書き直す
 2. push が通ったら、panel の「読めない」が消えたかを shot で見る (`panel-figures.md` の「見た目を確かめる」)
+
+## 道具が古いとき
+
+「知らない panel の command」と出る・`pjp hub panel marks` の答えに `pending` の欄が無いのは、この skill の新しい道具がまだ届いていないとき
+(merge の直後の数分か、配る手順の ⚠)。ユーザーに `dotfiles apply` (Linux は `~/dotfiles/setup --update`) を打ってもらう。届くまでは、ユーザーの
+問いには返答の文で答え、木と「いま」だけを Write / Edit で直して push する。書く前に、`marks` の `dismissed` の id の節を消し、`pressed` の `sent` が
+true でない印を木の段の `label`・`answer` と照らして拾う。
 
 ## ユーザーに panel の動きを聞かれたら
 

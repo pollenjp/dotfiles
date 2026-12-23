@@ -5,9 +5,8 @@
 //!
 //! ```text
 //! pjp mark name '<名前>'                                   この会話の space の名前を替え、pjp.ticket・pjp.role=hub を付ける
-//! pjp mark asking '<問いの要旨>' [--terminal <t>]          pjp.asking=<要旨> を付け、pjp.asked を外す (ハブが文で問いを出して
-//!                                                          ターンを終える直前)
-//! pjp mark answered [--terminal <t>]                       pjp.asking と pjp.asked を外す (問いが済んだら)
+//! pjp mark asking '<問いの要旨>' [--terminal <t>]          pjp.asking=<要旨> を付ける (ハブが文で問いを出してターンを終える直前)
+//! pjp mark answered [--terminal <t>]                       pjp.asking を外す (hook が外すので、手で外したいときだけ)
 //! pjp mark finished [--terminal <t> | --checkout <パス>]   pjp.finished=<日時> を付ける (pjp ticket が Done・Canceled で打つ)
 //! pjp mark unfinished [--terminal <t> | --checkout <パス>] pjp.finished を外す
 //! pjp mark show [<t>]                                      端末の印 (と、その端末と子孫の解説動画の印) を出す
@@ -23,8 +22,7 @@
 //!
 //! pjp-spaces は、pjp.asking のある会話と、status が blocked (確認の画面)・error の会話の印の先頭に ❓ を出す。status の done
 //! だけでは出さない (文で問いを書いてターンを終えた会話も、子の報告を待つ会話も done で、見分けられない。spec §7.5)。
-//! 答えが届くと、ハブの雛形の hook (`pjp mark hook prompt`) が pjp.asking を外して要旨を pjp.asked に移し、ターンの終わりに
-//! `pjp mark hook stop` が後始末 (answered か asking) を確かめさせる (spec `2026-11-19-hub-asking-hook-design.md`)。
+//! 答えが届くと、ハブの雛形の hook (`pjp mark hook prompt`) が pjp.asking を外す。まだ待つ問いがあれば、会話が asking を打ち直す。
 //!
 //! space の名前は、herdr-app があれば `herdr-app do space.rename` で替える (Windows のハブ)。herdr-app の無いマシン (SSH 先や WSL の
 //! Linux のハブ) では、このマシンの hc の core の doc `herdr-app` (herdr-app がマシンごとの space を置く) の space の name を
@@ -48,9 +46,8 @@ pjp mark — 会話の端末の label の印と、会話の space の名前 (旧
   pjp mark name '<名前>'                                    この会話の space の名前を替え、この端末に pjp.ticket (名前の頭の
                                                             チケットの ID) と pjp.role=hub (ハブの中のとき) を付ける
   pjp mark asking '<問いの要旨>' [--terminal <t>]           ユーザーの答えを待つ印 pjp.asking=<要旨> を付ける (打ち直すと要旨
-                                                            を替える。pjp.asked は外す)。pjp-spaces が会話の印の先頭に ❓ を出す
-  pjp mark answered [--terminal <t>]                        答えを待つ印 pjp.asking と、答えが届いた問いの控え pjp.asked を
-                                                            外す (無ければ何もしない)
+                                                            を替える)。pjp-spaces が会話の印の先頭に ❓ を出す
+  pjp mark answered [--terminal <t>]                        答えを待つ印 pjp.asking を外す (無ければ何もしない)
   pjp mark finished [--terminal <t> | --checkout <パス>]    済んだ印 pjp.finished=<日時> を付ける (打ち直しても日時は替えない)
   pjp mark unfinished [--terminal <t> | --checkout <パス>]  済んだ印を外す
   pjp mark show [<t>]                                       端末の印 (pjp.*・herdr.*)・親・状態と、その端末と子孫の
@@ -69,13 +66,12 @@ pjp mark — 会話の端末の label の印と、会話の space の名前 (旧
                                                             open がまとめを開いた後に付ける)
   pjp mark panel --clear [--terminal <t>] [--session <id>]  pjp.panel を外し、cc-pages の panel を消す
   pjp mark hook prompt                                      Claude Code (UserPromptSubmit) / Antigravity (PreInvocation) の hook。
-                                                            ユーザーの発言が届いたら pjp.asking を外して要旨を pjp.asked に移し、文脈で知らせる。
+                                                            ユーザーの発言が届いたら pjp.asking を外し、文脈で知らせる。
                                                             子の報告 (<hc from=…>) の PR の URL は控え、panel の木に無ければ文脈で知らせる。
                                                             panel を使えるハブで panel のまとめを開いていなければ (pjp.panel が無い)、最初の
                                                             発言で開くコマンド (pjp hub panel open) を文脈で知らせる
-  pjp mark hook stop                                        Claude Code / Antigravity の Stop の hook。pjp.asked が残っていれば 1 回だけ
-                                                            ターンを続けさせ、answered か asking を打たせる (2 回目は外す)。panel の木に
-                                                            無い子・子のチケット・控えた PR があれば、同じ漏れでは 1 回だけ続けさせる。
+  pjp mark hook stop                                        Claude Code / Antigravity の Stop の hook。panel の木に無い子・子の
+                                                            チケット・控えた PR があれば、同じ漏れでは 1 回だけターンを続けさせる。
                                                             panel のまとめを開いていなければ、その会話で 1 回だけ続けさせて開かせる。
                                                             pjp.panel の正本が前に出した時から変わっていれば、出し直す (誤りのある
                                                             正本は出さない。ターンは止めない)
@@ -89,9 +85,8 @@ hc の doc herdr-app (herdr-app が space を置く) の、この端末の herdr
 doc.set。版が合わなければ読み直して打ち直す)、herdr-app がそれを読んで描き直す。doc か space が無い・hc が答えないときは note を
 出して名前は替えない (label は付ける。終了コード 0)。
 asking は、ユーザーに直に問いを出す会話 (ハブ) が、文で問いを出してターンを終える直前に打つ。答えが届くと (panel からでも
-端末でも)、ハブの雛形の hook (hook prompt) が外して要旨を pjp.asked に移す。答えを読み、問いが済んだら
-answered、まだ答えを待つ問いを出してターンを終えるなら asking を打つ (打たずに終えると hook stop が 1 回確かめさせる。hook の
-無い worktree では、答えが届いたら answered を打つ)。要旨は 1 行で短く (pjp-spaces のホバーでは 60 字で切れる)。- で始まる
+端末でも)、ハブの雛形の hook (hook prompt) が外す。まだ答えを待つ問いが残っていれば、asking を打ち直す (hook の無い worktree
+では、答えが届いたら answered を打つ)。要旨は 1 行で短く (pjp-spaces のホバーでは 60 字で切れる)。- で始まる
 要旨は pjp mark asking -- '<要旨>' と渡す。子は親 (指揮役) に聞くので打たない。確認の画面 (blocked)・エラー (error) の ❓ は
 pjp-spaces が status から出すので打たない。
 hook は stdin の JSON を読み、どんな失敗でも終了コード 0 で終える (失敗は stderr。ハブの .claude/settings.json が
@@ -127,9 +122,6 @@ pub const LABEL_TICKET: &str = "pjp.ticket";
 pub const LABEL_LETTER: &str = "pjp.letter";
 pub const LABEL_FINISHED: &str = "pjp.finished";
 pub const LABEL_ASKING: &str = "pjp.asking";
-/// 答えが届いた問いの要旨 (spec `2026-11-19-hub-asking-hook-design.md` の §4.1)。答えが届くと hook (`pjp mark hook prompt`) が
-/// pjp.asking から移し、asking・answered と、ターンの終わりの hook (`pjp mark hook stop`) が外す。pjp-spaces は読まない。
-pub const LABEL_ASKED: &str = "pjp.asked";
 /// panel の正本 (ハブの会話が書く panel.json) の絶対パス。付いていれば、この会話は panel を開いた (か正本を出した) とみなし、正本は
 /// このパスから読む (木の漏れと欄の比べ・出し忘れの出し直し)。mod のペインが読む写しではない。pjp-spaces は読まない。
 pub const LABEL_PANEL: &str = "pjp.panel";
@@ -561,9 +553,8 @@ pub(crate) fn check_summary(summary: &str) -> Result<&str> {
     Ok(s)
 }
 
-/// 答えを待つ印 (pjp.asking) を付ける。同じ要旨なら打たず、違えば替える。答えが届いた問いの控え (pjp.asked) があれば、同じ
-/// 1 回の hc label で外す (新しい問いを出したなら、前の答えの後始末は済んでいる)。端末が無ければ失敗 (問いの印が付かないまま
-/// ターンを終えないように)。
+/// 答えを待つ印 (pjp.asking) を付ける。同じ要旨なら打たず、違えば替える。端末が無ければ失敗 (問いの印が付かないままターンを
+/// 終えないように)。
 fn set_asking(
     hc: &Hc<'_>,
     target: &str,
@@ -577,16 +568,8 @@ fn set_asking(
     let old = label_of(&term, LABEL_ASKING)
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let asked = label_of(&term, LABEL_ASKED);
-    let mut pairs = Vec::new();
     if old != Some(summary) {
-        pairs.push(format!("{LABEL_ASKING}={summary}"));
-    }
-    if asked.is_some() {
-        pairs.push(format!("{LABEL_ASKED}="));
-    }
-    if !pairs.is_empty() {
-        hc.label(target, &pairs)?;
+        hc.label(target, &[format!("{LABEL_ASKING}={summary}")])?;
     }
     if old == Some(summary) {
         let _ = writeln!(
@@ -604,12 +587,6 @@ fn set_asking(
                 "{target}: 答えを待つ印を付けた ({LABEL_ASKING}={summary})"
             ),
         };
-    }
-    if let Some(asked) = asked {
-        let _ = writeln!(
-            out,
-            "{target}: 答えが届いた問いの控えを外した ({LABEL_ASKED}={asked})"
-        );
     }
     match label_of(&term, LABEL_ROLE) {
         // pjp-spaces が 2 行目を出すのは会話の端末 (pjp.role が hub・child か、子のいる端末) だけ
@@ -637,31 +614,14 @@ fn set_asking(
     Ok(exit::OK)
 }
 
-/// 答えを待つ印 (pjp.asking) と、答えが届いた問いの控え (pjp.asked) を、ある方だけ 1 回の hc label で外す。どちらも端末も
-/// 無ければ何もしない (問いを出さずに答えを受けたときも打ってよい)。
+/// 答えを待つ印 (pjp.asking) を外す。印も端末も無ければ何もしない (問いを出さずに答えを受けたときも打ってよい)。
 fn unset_asking(hc: &Hc<'_>, target: &str, out: &mut dyn Write) -> Result<u8> {
     let Some(term) = hc.get(target)? else {
         return Ok(exit::OK);
     };
-    let asking = label_of(&term, LABEL_ASKING);
-    let asked = label_of(&term, LABEL_ASKED);
-    let pairs: Vec<String> = [(LABEL_ASKING, asking), (LABEL_ASKED, asked)]
-        .iter()
-        .filter(|(_, v)| v.is_some())
-        .map(|(k, _)| format!("{k}="))
-        .collect();
-    if pairs.is_empty() {
-        return Ok(exit::OK);
-    }
-    hc.label(target, &pairs)?;
-    if let Some(old) = asking {
+    if let Some(old) = label_of(&term, LABEL_ASKING) {
+        hc.label(target, &[format!("{LABEL_ASKING}=")])?;
         let _ = writeln!(out, "{target}: 答えを待つ印を外した ({LABEL_ASKING}={old})");
-    }
-    if let Some(old) = asked {
-        let _ = writeln!(
-            out,
-            "{target}: 答えが届いた問いの控えを外した ({LABEL_ASKED}={old})"
-        );
     }
     Ok(exit::OK)
 }
@@ -678,7 +638,6 @@ fn show(hc: &Hc<'_>, target: &str, out: &mut dyn Write) -> Result<u8> {
         LABEL_LETTER,
         LABEL_FINISHED,
         LABEL_ASKING,
-        LABEL_ASKED,
         LABEL_PANEL,
         LABEL_PANEL_NUDGED,
         "herdr.space",

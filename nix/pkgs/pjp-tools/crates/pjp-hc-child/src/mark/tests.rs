@@ -702,7 +702,7 @@ fn show_prints_labels() {
     let (code, out, _) = run(&f, &["show"]);
     assert_eq!(code, OK);
     assert!(out.starts_with("t8 (名前 hub)\n"), "{out}");
-    assert!(out.contains("  pjp.role: hub\n  pjp.ticket: ABC-681\n  pjp.letter: -\n  pjp.finished: -\n  pjp.asking: -\n  pjp.asked: -\n  pjp.panel: -\n  pjp.panel.nudged: -\n  herdr.space: sp9"), "{out}");
+    assert!(out.contains("  pjp.role: hub\n  pjp.ticket: ABC-681\n  pjp.letter: -\n  pjp.finished: -\n  pjp.asking: -\n  pjp.panel: -\n  pjp.panel.nudged: -\n  herdr.space: sp9"), "{out}");
     assert!(out.contains("  状態: idle"), "{out}");
 }
 
@@ -1004,103 +1004,6 @@ fn answered_removes_label() {
     // 余分な引数・--checkout は断る
     assert_eq!(run(&f, &["answered", "x"]).0, CONFIG);
     assert_eq!(run(&f, &["answered", "--checkout", "/x"]).0, CONFIG);
-}
-
-#[test]
-fn asking_also_clears_asked() {
-    // 新しい問いを出したら、前の答えの後始末は済んだとみる (hook が残した pjp.asked も 1 回の hc label で外す)
-    let f = fake(Sc {
-        labels: json!({"pjp.role": "hub", "pjp.asked": "前の問い"}),
-        ..Sc::default()
-    });
-    let (code, out, err) = run(&f, &["asking", "新しい問い"]);
-    assert_eq!(code, OK, "{err}");
-    assert_eq!(
-        label_calls(&f),
-        [[
-            "hc",
-            "label",
-            "t8",
-            "pjp.asking=新しい問い",
-            "pjp.asked=",
-            "--json"
-        ]]
-    );
-    assert!(
-        out.contains("t8: 答えを待つ印を付けた (pjp.asking=新しい問い)\n"),
-        "{out}"
-    );
-    assert!(
-        out.contains("t8: 答えが届いた問いの控えを外した (pjp.asked=前の問い)\n"),
-        "{out}"
-    );
-}
-
-#[test]
-fn asking_same_summary_still_clears_asked() {
-    // hook が外した問いを、まだ待つので同じ要旨で付け直すとき (pjp.asking は今のまま、pjp.asked だけ外す)
-    let f = fake(Sc {
-        labels: json!({"pjp.role": "hub", "pjp.asking": "X", "pjp.asked": "Y"}),
-        ..Sc::default()
-    });
-    let (code, out, _) = run(&f, &["asking", "X"]);
-    assert_eq!(code, OK);
-    assert_eq!(
-        label_calls(&f),
-        [["hc", "label", "t8", "pjp.asked=", "--json"]]
-    );
-    assert!(
-        out.contains("もう同じ問いで控えてある (pjp.asking=X)"),
-        "{out}"
-    );
-    assert!(
-        out.contains("答えが届いた問いの控えを外した (pjp.asked=Y)"),
-        "{out}"
-    );
-}
-
-#[test]
-fn answered_clears_both_in_one_call() {
-    let f = fake(Sc {
-        labels: json!({"pjp.role": "hub", "pjp.asking": "A", "pjp.asked": "B"}),
-        ..Sc::default()
-    });
-    let (code, out, _) = run(&f, &["answered"]);
-    assert_eq!(code, OK);
-    assert_eq!(
-        label_calls(&f),
-        [["hc", "label", "t8", "pjp.asking=", "pjp.asked=", "--json"]]
-    );
-    assert_eq!(
-        out,
-        "t8: 答えを待つ印を外した (pjp.asking=A)\nt8: 答えが届いた問いの控えを外した (pjp.asked=B)\n"
-    );
-    // pjp.asked だけ (答えが届いて hook が pjp.asking を外した後に、Claude が打つ answered)
-    let f = fake(Sc {
-        labels: json!({"pjp.role": "hub", "pjp.asked": "B"}),
-        ..Sc::default()
-    });
-    let (code, out, _) = run(&f, &["answered"]);
-    assert_eq!(code, OK);
-    assert_eq!(
-        label_calls(&f),
-        [["hc", "label", "t8", "pjp.asked=", "--json"]]
-    );
-    assert_eq!(out, "t8: 答えが届いた問いの控えを外した (pjp.asked=B)\n");
-}
-
-#[test]
-fn show_prints_asked() {
-    let f = fake(Sc {
-        labels: json!({"pjp.role": "hub", "pjp.asked": "案 A"}),
-        ..Sc::default()
-    });
-    let (code, out, _) = run(&f, &["show"]);
-    assert_eq!(code, OK);
-    assert!(
-        out.contains("  pjp.asking: -\n  pjp.asked: 案 A\n  pjp.panel: -\n  pjp.panel.nudged: -\n  herdr.space:"),
-        "{out}"
-    );
 }
 
 #[test]

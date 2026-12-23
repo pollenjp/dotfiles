@@ -764,7 +764,7 @@ fn panel_line(r: &dyn Runner, hub: Option<&Hub>, term: Option<&Value>) -> Line {
             Mark::Warn,
             LABEL,
             format!(
-                "label pjp.panel の panel.json ({path}) が無い。開き直す (pjp-hc-hub の references/panel.md の「開き直す・置き場所を移す」)"
+                "label pjp.panel の panel.json ({path}) が無い。開き直す (pjp-hc-hub の references/panel-open.md の「開き直す・置き場所を移す」)"
             ),
         ),
         _ => Line::new(

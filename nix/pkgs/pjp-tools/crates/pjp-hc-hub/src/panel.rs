@@ -1,5 +1,5 @@
 //! `pjp hub panel open|refocus`: ハブの panel (herdr-app の mod `pjp-hub-panel`) のまとめのペインを、道具の 1 手で開く
-//! (pjp-hc-hub の `references/panel.md` の「開く (まとめのペイン)」)。
+//! (pjp-hc-hub の `references/panel-open.md` の「開く (まとめのペイン)」)。
 //!
 //! open は次を 1 回で打つ:
 //!
@@ -39,7 +39,7 @@
 //! にあれば端末のペインへ戻して終わる。
 //!
 //! 正本と控えは、会話の scratchpad (`--scratchpad`。道具は Claude の scratchpad を知らない) の下の `hub-panel/panel.json` と
-//! `hub-panel-panes.json` に置く (`references/panel.md` の「置き場所」)。問いのペインも写しを読む。herdr-app の `ls`・`status`・`do` は、窓に socket で聞いた
+//! `hub-panel-panes.json` に置く (`references/panel-open.md` の「置き場所」)。問いのペインも写しを読む。herdr-app の `ls`・`status`・`do` は、窓に socket で聞いた
 //! 答えの JSON を出す (`{"error": …}` なら終了コード 1。窓が無いなどは stderr と終了コード 2)。
 
 use std::io::Write;
@@ -612,7 +612,7 @@ pub fn read_doc(doc: &Value, terminal: &str, terminal_pane: &str) -> DocView {
 // ---- panel.json ------------------------------------------------------------------------------------------------------
 
 /// 配った mod が進み具合の木の節 (`type: "work"`) を知っているか (`main.js` の頭のコメント、最初の `import ` の行より前に
-/// その字があるか。`references/panel.md` の「当てる順と、古い mod のとき」の 1 行と同じ見分け)。
+/// その字があるか)。
 pub fn mod_knows_work(main_js: &str) -> bool {
     main_js
         .lines()
@@ -934,7 +934,7 @@ pub fn open(
             let _ = writeln!(
                 out,
                 "!!  この端末のまとめは、別の panel.json ({}) で開いている (ペイン {})。開かない。今の scratchpad で \
-                 開き直すなら、pjp-hc-hub の references/panel.md の「開き直す・置き場所を移す」(古いペインは ID で閉じる)",
+                 開き直すなら、pjp-hc-hub の references/panel-open.md の「開き直す・置き場所を移す」(古いペインは ID で閉じる)",
                 p.file, p.id
             );
             Ok(exit::FAILURE)
@@ -948,7 +948,7 @@ pub fn open(
             let _ = writeln!(
                 out,
                 "{dry}panel のまとめを開いた控え ({what}) がある。生きているかは確かめられない ({why}) ので、開かない。panel が \
-                 見えないなら、pjp-hc-hub の references/panel.md の「開き直す・置き場所を移す」"
+                 見えないなら、pjp-hc-hub の references/panel-open.md の「開き直す・置き場所を移す」"
             );
             // 控えがこの会話の写しか正本 (前の形) を指していれば、label の欠けだけを埋める (hook が開いていない会話と読まないように)
             let record_file = record.as_ref().and_then(|v| str_of(&v["file"]));
@@ -1079,7 +1079,7 @@ fn split_open_with(
         PanelJson::Broken(e) => {
             let _ = writeln!(
                 out,
-                "!!  正本 {panel} を JSON として読めない ({e})。pjp-hc-hub の references/panel.md の「panel.json を壊さない」で直す"
+                "!!  正本 {panel} を JSON として読めない ({e})。pjp-hc-hub の references/panel-open.md の「「読めない」と出たら」で直す"
             );
         }
     }
@@ -1210,7 +1210,7 @@ fn update_record(files: &Files, f: impl FnOnce(&mut Map<String, Value>)) -> Resu
 }
 
 /// 前の形 (正本を直に読むペイン) で開いたまとめを、写しを読むまとめに開き直す: この端末の、正本を読む問いのペインとまとめを閉じてから
-/// (閉じる間は控えの `closing` に残す。pjp-hc-hub の references/panel.md の「開き直す・置き場所を移す」の手を道具がする)、写しで開く。
+/// (閉じる間は控えの `closing` に残す。pjp-hc-hub の references/panel-open.md の「開き直す・置き場所を移す」の手を道具がする)、写しで開く。
 /// 問いのペインは開き直さない (問いがあれば `pjp hub panel questions --open`)。
 #[allow(clippy::too_many_arguments)]
 fn migrate(
@@ -1275,7 +1275,7 @@ fn migrate(
             Err(e) => {
                 let _ = writeln!(
                     out,
-                    "!!  前の形のペイン {id} を閉じられない ({e})。開き直さない (控えの closing に残した。pjp-hc-hub の references/panel.md の「開き直す・置き場所を移す」の 4. から続ける)"
+                    "!!  前の形のペイン {id} を閉じられない ({e})。開き直さない (控えの closing に残した。pjp-hc-hub の references/panel-open.md の「開き直す・置き場所を移す」の 4. から続ける)"
                 );
                 return Ok(exit::FAILURE);
             }
@@ -1607,7 +1607,7 @@ pub fn questions(
                     let _ = writeln!(out, "{dry}問いのペイン {id} を閉じる");
                     continue;
                 }
-                // `--pane <ID>` の形で打つ (references/panel.md の「panel のペインを閉じる」。この形で効いたことを確かめてある)
+                // `--pane <ID>` の形で打つ (references/panel-open.md の「panel のペインを閉じる」。この形で効いたことを確かめてある)
                 match app(r, &["do", "pane.close", "--pane", id]) {
                     Ok(_) => {
                         let _ = writeln!(out, "問いのペイン {id} を閉じた");

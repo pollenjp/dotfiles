@@ -341,7 +341,7 @@ fn coarse_figures_and_small_texts_are_flagged() {
     ok(&out);
     let so = stdout(&out);
     for want in [
-        "  !! SVG の大きさ 200x80 はミニ絵の大きさ 200x80 の 1 倍で、panel で粗く出る (width・height を 800x320、viewBox を 0 0 200 80 にし、名前を替えて載せ直す。panel-figures.md の「細かさ」)\n",
+        "  !! SVG の大きさ 200x80 はミニ絵の大きさ 200x80 の 1 倍で、panel で粗く出る (width・height を 800x320、viewBox を 0 0 200 80 にして載せ直す。panel-figures.md の「細かさ」)\n",
         "  !! 字が小さい: 「詰めた字」は font-size 4 (10 px 以上にする。panel-figures.md の「大きさと字」)\n",
     ] {
         assert!(so.contains(want), "{want}\n---\n{so}");

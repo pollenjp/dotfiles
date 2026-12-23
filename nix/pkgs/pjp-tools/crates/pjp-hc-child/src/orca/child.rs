@@ -8,7 +8,8 @@
 //!   --command` で `claude --chrome …` を起こす (Orca が起動の行に `--plugin-dir` を足し、新しい worktree の信頼の確認が出る)
 //! - `send`: 子へ dispatch の mail。`ls`・`read`: 控えと Orca の worktree・端末の画面
 //!
-//! 子の worktree を閉じる手 (`cleanup`) と立て直し (`restart`) は Orca の会話では扱わない (Orca の画面でユーザーが消す)。
+//! 子の worktree を閉じる手 (`cleanup`) と立て直し (`restart`) は Orca の会話では扱わない (閉じるのはハブの会話が `orca worktree rm` でする。
+//! skill pjp-orca-hub の `references/children.md`)。
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -52,7 +53,8 @@ read     子の端末の画面を読む
 rm-worktree  今の worktree を確かめてから消す (子の会話でなく、人が Quick Commands から打つ。pjp child rm-worktree --help)
 
 親のチケットは --ticket、無ければこの会話の worktree の名前の頭のチケット、それも無ければこの worktree の id で決める。
-restart・cleanup・report は Orca の会話では使えない (子の worktree はユーザーが Orca の画面か Quick Commands の rm-worktree で閉じる)。
+restart・cleanup・report は Orca の会話では使えない (子の worktree は、merge の後の手が済んだらハブの会話が確かめて orca worktree rm で
+閉じる。手順は skill pjp-orca-hub の references/children.md。人は Orca の画面か Quick Commands の rm-worktree で閉じる)。
 ";
 
 /// `pjp child <sub> <rest…>` の Orca の形。
@@ -69,7 +71,7 @@ pub fn run(
         "send" => send(r, rest, out),
         "read" => read(r, rest, out),
         "restart" | "cleanup" | "report" => Err(Error::config(format!(
-            "pjp child {sub} は Orca の会話では使えません (子の worktree を閉じるのはユーザーが Orca の画面でする。子への頼み足しは pjp child send)"
+            "pjp child {sub} は Orca の会話では使えません (子の worktree を閉じるのは orca worktree rm。確かめることは skill pjp-orca-hub の references/children.md。子への頼み足しは pjp child send)"
         ))),
         _ => Err(Error::config(format!("知らないサブコマンドです: {sub}"))),
     }

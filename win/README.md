@@ -2194,22 +2194,10 @@ herdr-app do pane.close --pane '<問いのペイン>' | Out-String
 - 印を付けた後に panel.json の中身が変わると、panel はその節 (項目の印なら、その項目) を出さない (キーの順と空白は比べないので、同じ中身の書き直しは
   変わったと数えない)。ハブが同じ id で書き続けても、印がある間は出さない。panel.json の節にも Q&A・メモの節の項目にも無くなった id の印は、panel が印のファイルから消す。印はファイルに残るので、まとめのペインを
   開き直しても (herdr-app を上げ直しても) 同じに出る (印の後に panel.json が変わっていれば出さず、変わっていなければ印つきで出す)
-- ハブは正本を書く前に印を読み (`pjp hub panel marks --scratchpad '<…>'` が写しの隣の印のファイルを読んで 1 行の JSON で出す。無ければ印は無い)、
-  印の付いた id を、節の id と Q&A・メモの節の項目の id の両方に当てて外して書く。同じ話を続けて出すなら別の id (`next-2` など) にする。印のファイルは
-  書き換えない (要らなくなった印は、節や項目を外せば panel が消す):
-
-```powershell
-# 正本を書く前に (PowerShell 7。$panel は書く中身、$sp は会話の scratchpad の絶対パス)
-$marks = pjp hub panel marks --scratchpad $sp | Out-String | ConvertFrom-Json
-$ids = @($marks.dismissed | ForEach-Object { $_.id })
-# id の無い節は残す (dismissed が空のとき、$x.dismissed.id は $null になり、$null -notin @($null) は偽になるので、-notin だけでは外れる)。
-# panel は id の大文字小文字を区別するので -cnotin で比べる
-$panel.sections = @($panel.sections | Where-Object { -not $_.id -or $_.id -cnotin $ids })
-# Q&A・メモの節の項目も、印の付いた id の項目を外す (id の無い項目は残す)
-foreach ($s in $panel.sections) {
-    if (($s.type -eq 'qa' -or $s.type -eq 'memo') -and $null -ne $s.items) { $s.items = @($s.items | Where-Object { -not $_.id -or $_.id -cnotin $ids }) }
-}
-```
+- 正本から外すのは道具で、`pjp hub panel push`・`qa`・`memo` が、印の付いた id を節の id と Q&A・メモの節の項目の id の両方に当てて外す
+  (大文字小文字を区別し、id の無い節と項目は残す。計算は `nix/pkgs/pjp-tools/crates/pjp-panel-schema/src/marks.rs`)。同じ話を続けて出すなら別の
+  id (`next-2` など) にする。印のファイルは書き換えない (要らなくなった印は、節や項目を外せば panel が消す)。印は
+  `pjp hub panel marks --scratchpad '<…>'` が 1 行の JSON で出す
 
 - 段の answer: チケットの木 (`work`) の行の段に `answer` (1 行の字。問いの `answer` と同じく、それだけで読める「何を -> どうした」) を書くと、panel はその段を
   押せる札にする (ポインタの形・hover・ヒント。色と点滅は今の札のまま)。ハブはユーザーの番の段 (解説動画の「見る」・手で確かめる段) に書き、ユーザーは
@@ -2228,55 +2216,16 @@ foreach ($s in $panel.sections) {
   `apply-all`・`apply-single`・`apply済み` を書く。`/` で始まる `answer` (`/pjp-dotfiles-apply-all`) は札の無い発言として届き、slash command として流れる。
   欄の意味の正本は `main.js` の頭のコメントの「段の選択肢」、ハブの決まりは pjp-hc-hub の `references/panel-steps.md` の「段の選択肢 (選んで送る)」
 - 段を押すと、panel は props の file (写し) の隣の `<名前>.steps.json` (名前の `.json` を `.steps.json` に替えたもの。`panel.json` なら
-  `panel.steps.json`) に押した印を書く (ハブは `pjp hub panel marks` の `pressed` で読む)。`送る` を押さずに置いた印もハブが拾えるように、押した時に書く:
+  `panel.steps.json`) に押した印を書く (ハブは `pjp hub panel marks` で読む)。`送る` を押さずに置いた印もハブが拾えるように、押した時に書く:
   `{ "file": "panel.json", "pressed": [{ "section": "<work の節の id>", "row": "<行の id。id の無い行は @ と木の中の位置 (例 @0.2)>", "label": "<段の label>", "answer": "<押したときの answer>", "at": "<時刻 (UTC)>", "sent": false }] }`。
   `送る` で送れたら `sent` が true になり、`やめる` で印が外れる。同じ section・row・label で `answer` の同じ段が panel.json から無くなると、panel が
   印を外す。消す印と同じく、印のファイルは panel だけが書く。欄の意味の正本は `main.js` の頭のコメントの「段の answer」
-- ハブは panel.json を書く前に (消す印を読むのと同じ時に) 押した印のファイルを読み、`sent` が false の印を「ユーザーがその `answer` を送った」とみなして、
-  端末で `answer` が届いたときと同じに扱う (`sent` が true の印は端末に届いているので数えない)。数えるのは、今の panel.json の、印の `section` と同じ id の
-  work の節の木 (深さを問わず) に、`label` と `answer` の同じ段がある印だけ (無い印は、もう扱って `answer` を外した段のもの。まとめのペインが閉じている
-  間は、panel が印を外せずに残る)。扱ったら、その段の `answer` を外し、`state` を `done` にして書く (panel が印を外す)。手順の正本は skill
-  pjp-hc-hub の `references/panel-steps.md`・`panel-scripts.md`:
-
-<!-- dotfiles-ref.LINT.IfChange(merge-answer) -->
-```powershell
-# panel.json を書く前に (PowerShell 7。$panel は今の panel.json を ConvertFrom-Json で読んだもの、$panelPath は panel.json の絶対パス)
-$steps = Join-Path (Split-Path $panelPath) 'panel.steps.json'
-$pressed = @()
-if (Test-Path $steps) { $pressed = @((Get-Content $steps -Raw | ConvertFrom-Json).pressed | Where-Object { $_ -and $_.sent -ne $true }) }
-# 行 $r と、その下 (深さを問わず) の open の PR の id を、木の順に重ねずに $ids へ足す (draft は数えない。answer に入れられない字の id は数えない)
-function Add-OpenPrIds($r, $ids) {
-    if (-not $r) { return }
-    $id = "$($r.id)".Trim()
-    if ("$($r.kind)".Trim().ToLowerInvariant() -ceq 'pr' -and "$($r.state)".Trim().ToLowerInvariant() -ceq 'open' -and $id -ne '' -and
-        $id -notmatch '[\x00-\x1f\x7f\x85\u2028\u2029''"\u2018-\u201e`$]' -and -not $ids.Contains($id)) { $ids.Add($id) }
-    foreach ($c in @($r.children)) { Add-OpenPrIds $c $ids }
-}
-# 段の answer。ハブが書いた answer が無い active の段 merge は、panel と同じく下の open の PR から作る (作れなければ $null)
-function Get-StepAnswer($r, $st) {
-    if ($st.answer -is [string] -and $st.answer.Trim() -ne '' -and $st.answer -notmatch '[\x00-\x1f\x7f\x85\u2028\u2029]') { return $st.answer }
-    if ("$($st.label)".Trim().ToLowerInvariant() -cne 'merge' -or $st.state -cne 'active') { return $null }
-    $ids = [System.Collections.Generic.List[string]]::new()
-    Add-OpenPrIds $r $ids
-    if ($ids.Count -eq 0) { return $null }
-    return "$($ids -join '・') -> merge して"
-}
-# 今の panel.json の work の節の木 (深さを問わず) にある段の「節の id・label・answer」の組。組が今の段に無い印は数えない
-$live = [System.Collections.Generic.HashSet[string]]::new()
-$walk = {
-    param($sec, $rows)
-    foreach ($r in @($rows)) {
-        if (-not $r) { continue }
-        foreach ($st in @($r.steps)) { if ($st) { $a = Get-StepAnswer $r $st; if ($a) { [void]$live.Add("$sec`n$($st.label)`n$a") } } }
-        & $walk $sec $r.children
-    }
-}
-foreach ($s in @($panel.sections | Where-Object { $_ -and $_.type -eq 'work' })) { & $walk $(if ($s.id -is [string]) { $s.id } else { '' }) $s.rows }
-$pressed = @($pressed | Where-Object { $live.Contains("$($_.section)`n$($_.label)`n$($_.answer)") })
-# 押したが、送ったと書かれていない answer。端末で届いた answer と同じに扱う
-$pressed | ForEach-Object { "押した: $($_.answer)" }
-```
-<!-- dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-hub-panel/merge-step.js:merge-answer) -->
+- ハブは panel.json を書く前に、`sent` が false の印を「ユーザーがその `answer` を送った」とみなして、端末で `answer` が届いたときと同じに扱う
+  (`sent` が true の印は端末に届いているので数えない)。拾うのは `pjp hub panel marks` の `pending` で、今の panel.json の、印の `section` と同じ id の
+  work の節の木 (深さを問わず) に、`label` と `answer` の同じ段がある印の `answer` だけを出す (無い印は、もう扱って `answer` を外した段のもの。
+  まとめのペインが閉じている間は、panel が印を外せずに残る)。`answer` の無い merge の段は、panel と同じ決まりで作って比べる (mod の `merge-step.js` と
+  crate `pjp-panel-schema` の `marks.rs` の試験が、同じ見本 `tests/merge-answer.json` を読む)。扱ったら、その段の `answer` を外し、`state` を `done` に
+  して書く (panel が印を外す)。手順の正本は skill pjp-hc-hub の `references/panel-steps.md`
 
 ### herdr-app のキー
 

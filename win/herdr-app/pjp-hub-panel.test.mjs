@@ -866,6 +866,16 @@ test("mergeAnswer: id が無い・空白だけ・answer に入れられない字
   assert.equal(ms.mergeAnswer({ children: [pr(12)] }, MERGE), "12 -> merge して");
 });
 
+// 送らずに置いた印をハブが拾う道具 (pjp hub panel marks の pending。Rust の crate pjp-panel-schema の marks.rs) の試験と同じ見本。片方の決まりだけを
+// 変えると、押した印がその段に当たらず、merge の頼みが落ちる
+const MERGE_ANSWERS = join(here, "..", "..", "nix", "pkgs", "pjp-tools", "crates", "pjp-panel-schema", "tests", "merge-answer.json");
+
+test("mergeAnswer: 見本 (pjp-panel-schema の tests/merge-answer.json) のどの段も、Rust の step_answer と同じ answer", () => {
+  const { cases } = JSON.parse(readFileSync(MERGE_ANSWERS, "utf8"));
+  assert.ok(cases.length >= 8, `見本が少ない: ${cases.length}`);
+  for (const c of cases) assert.equal(ms.mergeAnswer(c.row, c.step), c.want, c.name);
+});
+
 // 要素の木から、tooltip の字を拾う
 function tooltips(el) {
   const out = [];

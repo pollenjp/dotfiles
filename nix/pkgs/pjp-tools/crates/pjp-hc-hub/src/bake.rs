@@ -11,7 +11,7 @@
 //! panel の図は、根の width・height を表に出る大きさ (image の節の width・height・ミニ絵の 200×80) の [`FINENESS`] 倍にし、
 //! viewBox を表に出る大きさにして描く (`references/panel-figures.md` の「細かさ」)。写しは根の width・height を
 //! 表に出る大きさに戻して書く (panel の外では今までどおりの大きさで出る)。写すときに、粗い図 (根がその倍率より小さい)・縦横の比の違い・
-//! 表に出る図で 10 px より小さい字・形の多すぎるミニ絵を `!!` の行で知らせる (描いた往復で気づくため)。
+//! 表に出る図で 10 px より小さい字・形の多すぎるミニ絵・図の箱と線からずれた marks を `!!` の行で知らせる (描いた往復で気づくため)。
 //!
 //! marks の形と既定値は mod (dotfiles の `win/herdr-app/mods/pjp-hub-panel/main.js` の `mark()`) に合わせる:
 //! - flow: x1,y1 → x2,y2 の向きに speed px/s (既定 40) で流れる点。点は半径 4 で、間は 2π·292/45 px (mod の ring.svg の、
@@ -90,7 +90,7 @@ pub struct Options {
 }
 
 /// herdr-app の home: `HERDR_APP_HOME` → `<XDG_CONFIG_HOME>/herdr-app` → `~/.config/herdr-app` (`references/panel.md` の
-/// 「置き場所」の 1 行と同じ順。[`pjp_core::herdr::app_home`])。
+/// 「欄」と同じ順。[`pjp_core::herdr::app_home`])。
 pub fn herdr_app_home() -> Result<PathBuf> {
     pjp_core::herdr::app_home()
 }
@@ -371,7 +371,8 @@ fn write_copy(
     Ok(out)
 }
 
-/// markdown の節の text と Q&A の答え (items の a) から、図が `path` のミニ絵の行を探し、(付けた項目の見出しの字, 説明) を返す。
+/// markdown の節の text・Q&A の答え (items の a)・メモの詳細 (items の detail) から、図が `path` のミニ絵の行を探し、(付けた項目の見出しの字,
+/// 説明) を返す。
 /// 見出しは、その行より上で一番近い、字下げの無い太字の見出しの項目 (`- **見出し**`。字下げした詳細の太字は見出しにしない)。
 /// 無ければ None。絵の行とコードの囲みの見分け方は mod (`MINI_LINE`・`FENCE`) と同じ。
 pub fn find_mini(sections: &[Value], path: &str) -> Option<(Option<String>, String)> {
@@ -379,14 +380,15 @@ pub fn find_mini(sections: &[Value], path: &str) -> Option<(Option<String>, Stri
     for s in sections {
         match s.get("type").and_then(Value::as_str) {
             Some("markdown") => texts.extend(s.get("text").and_then(Value::as_str)),
-            Some("qa") => {
+            Some(kind @ ("qa" | "memo")) => {
+                let body = if kind == "qa" { "a" } else { "detail" };
                 for it in s
                     .get("items")
                     .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
                 {
-                    texts.extend(it.get("a").and_then(Value::as_str));
+                    texts.extend(it.get(body).and_then(Value::as_str));
                 }
             }
             _ => {}
@@ -577,6 +579,12 @@ pub fn bake(svg: &str, section: &Value) -> std::result::Result<Baked, String> {
         }
     };
 
+    if let Some(origin) = fit.origin {
+        let (wrong, unsure) = misplaced(svg, marks, origin, fit.unit);
+        warnings.extend(wrong);
+        notes.extend(unsure);
+    }
+
     let mut parts = Parts::default();
     let mut counts: Vec<(&'static str, usize)> = Vec::new();
     for (i, m) in marks.iter().enumerate() {
@@ -696,7 +704,7 @@ fn mark(i: usize, m: &Value, parts: &mut Parts) -> std::result::Result<Marked, S
                 return Err("長さ 0 の flow は焼かない".to_owned());
             }
             let speed = positive(o, "speed", 40.0, &mut warns);
-            let color = color_of(o, "#61afef", &mut warns);
+            let color = color_of(o, MARK_COLOR, &mut warns);
             let gap = 2.0 * std::f64::consts::PI * RING_RADIUS / RING_DOTS;
             // 素の位置 (動きを減らす設定・静止画にする道具) で、点の 1 つが線のまん中に来る位相。点は dashoffset を d とした
             // とき、線の始めから p (p + d が gap の倍数) の所に出る。d を gap だけ減らすと、点が線の向きに 1 間進む
@@ -742,7 +750,7 @@ fn mark(i: usize, m: &Value, parts: &mut Parts) -> std::result::Result<Marked, S
             }
             let radius = non_negative(o, "radius", 8.0, &mut warns);
             let period = loop_period(o, 1600.0, &mut warns);
-            let color = color_of(o, "#61afef", &mut warns);
+            let color = color_of(o, MARK_COLOR, &mut warns);
             parts.style.push(format!(
                 "@keyframes {class} {{ 0%, 100% {{ opacity: 0.15 }} 50% {{ opacity: 1 }} }}"
             ));
@@ -765,7 +773,7 @@ fn mark(i: usize, m: &Value, parts: &mut Parts) -> std::result::Result<Marked, S
             let [x1, y1, x2, y2] = coords(o, ["x1", "y1", "x2", "y2"])?;
             let size = positive(o, "size", 9.0, &mut warns);
             let period = loop_period(o, 2200.0, &mut warns);
-            let color = color_of(o, "#61afef", &mut warns);
+            let color = color_of(o, MARK_COLOR, &mut warns);
             let (dx, dy) = (x2 - x1, y2 - y1);
             if dx != 0.0 || dy != 0.0 {
                 parts.style.push(format!(
@@ -899,7 +907,7 @@ fn loop_period(o: &Map<String, Value>, default: f64, notes: &mut Vec<String>) ->
     }
     period
 }
-// dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-hub-panel/main.js:marks-period, nix/files/claude/skills/pjp-hc-hub/references/panel-figures.md:marks-period)
+// dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-hub-panel/main.js:marks-period)
 
 fn non_negative(o: &Map<String, Value>, key: &str, default: f64, notes: &mut Vec<String>) -> f64 {
     match o.get(key) {
@@ -934,7 +942,7 @@ fn color_of(o: &Map<String, Value>, default: &str, notes: &mut Vec<String>) -> S
     {
         return s.to_owned();
     }
-    // dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-hub-panel/main.js:marks-color, nix/files/claude/skills/pjp-hc-hub/references/panel-figures.md:marks-color)
+    // dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-hub-panel/main.js:marks-color)
     if let Some((_, c)) = THEME.iter().find(|(name, _)| *name == s) {
         notes.push(format!(
             "color {s:?} は theme の名前なので {c} で焼いた (marks の color は #rrggbb で書く)"
@@ -1040,8 +1048,10 @@ struct Fit {
     transform: Option<String>,
     /// 写しの根に書く width・height (表に出る大きさ)。根の大きさがそれと同じか、縦横の比が違うなら None (書き換えない)。
     resize: Option<(f64, f64)>,
-    /// viewBox の 1 単位が、表に出る図で何 px か (字の大きさを表の px にする)。
+    /// viewBox の 1 単位が、表に出る図で何 px か (字の大きさ・箱と線の座標を表の px にする)。
     unit: f64,
+    /// 表に出る図の左上に来る viewBox の座標。縦横の比が違う (箱と線の座標を表の px にできない) なら None。
+    origin: Option<(f64, f64)>,
 }
 
 /// 根の大きさ (width・height。無ければ viewBox の幅と高さ) を、表に出る大きさ `width`×`height` (image の節の width・height。
@@ -1049,8 +1059,8 @@ struct Fit {
 ///
 /// herdr-app は SVG を根の width・height の 2 倍で 1 回だけ絵にして引き伸ばすので、根は表に出る大きさの [`FINENESS`] 倍にし、
 /// viewBox を表に出る大きさにする (`references/panel-figures.md` の「細かさ」)。根の大きさが表に出る大きさの何倍かは問わず
-/// (縦横で同じなら panel は同じ所に描く)、[`FINENESS`] 倍より粗いとき・縦横の比が違うときだけ注意を足す。marks は viewBox が
-/// どうであれ写せば panel と同じ所に出るので、viewBox だけが違う図は黙って写す。
+/// (縦横で同じなら panel は同じ所に描く)、[`FINENESS`] 倍より粗いとき・縦横の比が違うときだけ注意を足す。viewBox の大きさだけが違う
+/// 図は、marks を写せば panel と同じ所に出るので黙って写す (比が違えば知らせる)。
 fn fit(root: &Root, width: f64, height: f64, what: &str, warnings: &mut Vec<String>) -> Fit {
     let fine = FINENESS;
     let size = match (root.width, root.height, root.view_box) {
@@ -1060,9 +1070,11 @@ fn fit(root: &Root, width: f64, height: f64, what: &str, warnings: &mut Vec<Stri
     };
     let same = |a: f64, b: f64| (a - b).abs() < 1e-9;
     let mut resize = None;
+    let mut skewed = false;
     if let Some((w, h)) = size {
         let (kw, kh) = (w / width, h / height);
         if !same(kw, kh) {
+            skewed = true;
             warnings.push(format!(
                 "{what}の大きさ {}x{} と SVG の大きさ {}x{} の縦横の比が違う (marks は SVG に合わせて焼いた。SVG の viewBox は {what}と同じ 0 0 {} {}、width・height は {}x{} にする。panel-figures.md の「細かさ」)",
                 num(width),
@@ -1077,7 +1089,7 @@ fn fit(root: &Root, width: f64, height: f64, what: &str, warnings: &mut Vec<Stri
         } else {
             if kw < fine - 1e-9 {
                 warnings.push(format!(
-                    "SVG の大きさ {}x{} は{what}の大きさ {}x{} の {} 倍で、panel で粗く出る (width・height を {}x{}、viewBox を 0 0 {} {} にし、名前を替えて載せ直す。panel-figures.md の「細かさ」)",
+                    "SVG の大きさ {}x{} は{what}の大きさ {}x{} の {} 倍で、panel で粗く出る (width・height を {}x{}、viewBox を 0 0 {} {} にして載せ直す。panel-figures.md の「細かさ」)",
                     num(w),
                     num(h),
                     num(width),
@@ -1102,9 +1114,22 @@ fn fit(root: &Root, width: f64, height: f64, what: &str, warnings: &mut Vec<Stri
             transform: None,
             resize,
             unit: 1.0,
+            origin: None,
         };
     };
     let unit = width / vb[2];
+    if !skewed && !same(vb[2] / width, vb[3] / height) {
+        skewed = true;
+        warnings.push(format!(
+            "SVG の viewBox の大きさ {}x{} と{what}の大きさ {}x{} の縦横の比が違う (viewBox を 0 0 {} {} にして、その単位で描く。panel-figures.md の「細かさ」)",
+            num(vb[2]),
+            num(vb[3]),
+            num(width),
+            num(height),
+            num(width),
+            num(height)
+        ));
+    }
     let transform =
         if same(vb[0], 0.0) && same(vb[1], 0.0) && same(vb[2], width) && same(vb[3], height) {
             None
@@ -1121,6 +1146,7 @@ fn fit(root: &Root, width: f64, height: f64, what: &str, warnings: &mut Vec<Stri
         transform,
         resize,
         unit,
+        origin: (!skewed).then_some((vb[0], vb[1])),
     }
 }
 
@@ -1187,6 +1213,185 @@ fn start_tags(svg: &str) -> Vec<(&str, &str, usize)> {
         out.push((name, tag, i));
     }
     out
+}
+
+/// marks の線の長さの目安 (px。これより長いと、流れる点が中ほどにしか出ない。短いと、1 つも見えない間ができる)。
+const FLOW_LEN: (f64, f64) = (40.0, 60.0);
+
+/// 色を書かない mark の色 (mod の `c.accent`)。
+const MARK_COLOR: &str = "#61afef";
+
+/// marks が図の箱と線に重なっているか: 点滅する枠 (pulse) は同じ位置と大きさの rect (角の丸みと枠の色も) に、流れる点 (flow) は 1 本の
+/// line の上に、横か縦で [`FLOW_LEN`] に収まるように置く (`references/panel-figures.md` の「動きの置き方 (marks)」)。marks の座標は節の
+/// 大きさの px なので、箱と線の座標 (viewBox) を `origin` と `unit` で同じ px にして比べる ([`Fit`])。
+///
+/// (直すもの, 確かめられないもの)。transform の掛かった箱と線・path と polyline で描いた線は、属性の座標だけでは比べられないので、それらの
+/// ある図で合う箱や線が見つからない印は、確かめられないものに入れる。
+fn misplaced(
+    svg: &str,
+    marks: &[Value],
+    origin: (f64, f64),
+    unit: f64,
+) -> (Vec<String>, Vec<String>) {
+    let tags = start_tags(svg);
+    let n = |tag: &str, k: &str| {
+        let v = attr(tag, k)?.trim().parse::<f64>().ok()?;
+        Some(match k {
+            "x" | "x1" | "x2" => (v - origin.0) * unit,
+            "y" | "y1" | "y2" => (v - origin.1) * unit,
+            _ => v * unit,
+        })
+    };
+    let moved = tags.iter().any(|(name, tag, _)| {
+        matches!(*name, "g" | "rect" | "line" | "use") && attr(tag, "transform").is_some()
+    });
+    // 塗らない path と polyline (塗ったものは矢じりや箱の形)
+    let drawn = tags.iter().any(|(name, tag, _)| {
+        matches!(*name, "path" | "polyline")
+            && attr(tag, "fill").is_some_and(|f| f.trim() == "none")
+    });
+    let same = |a: f64, b: f64| (a - b).abs() < 1e-6;
+    let (mut wrong, mut unsure) = (Vec::new(), Vec::new());
+    for (i, m) in marks.iter().enumerate() {
+        let get = |k: &str| m.get(k).and_then(Value::as_f64);
+        // (わけ, 確かめられないものか)
+        let why = match m["kind"].as_str() {
+            Some("pulse") => {
+                let (Some(x), Some(y), Some(w), Some(h)) = (get("x"), get("y"), get("w"), get("h"))
+                else {
+                    continue;
+                };
+                let radius = get("radius").unwrap_or(8.0);
+                let given = m["color"].as_str().map(str::trim).filter(|c| !c.is_empty());
+                let color = m
+                    .as_object()
+                    .map(|o| color_of(o, MARK_COLOR, &mut Vec::new()))
+                    .unwrap_or_default();
+                // 同じ位置と大きさの箱ごとの、合わないわけ (合えば None)。箱は重なりうる (影と枠など)
+                let mut hits = tags
+                    .iter()
+                    .filter(|(name, tag, _)| {
+                        *name == "rect"
+                            && [("x", x), ("y", y), ("width", w), ("height", h)]
+                                .iter()
+                                .all(|(k, v)| same(n(tag, k).unwrap_or(0.0), *v))
+                    })
+                    .map(|(_, tag, _)| {
+                        let rx = n(tag, "rx").unwrap_or(0.0);
+                        if !same(rx, radius) {
+                            return Some(format!(
+                                "radius ({}) が rect の rx ({}) と違う",
+                                num(radius),
+                                num(rx)
+                            ));
+                        }
+                        // 枠の色を rect 自身に書いていなければ (親の g や style にある)、色は比べない
+                        let stroke = attr(tag, "stroke")?.trim();
+                        (!stroke.eq_ignore_ascii_case(&color)).then(|| {
+                            let said =
+                                given.map_or_else(|| format!("既定の {color}"), str::to_owned);
+                            format!("color ({said}) が rect の枠の色 ({stroke}) と違う")
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                if hits.is_empty() {
+                    Some((
+                        format!(
+                            "{},{} {}x{} と同じ位置と大きさの rect が無い (図の箱に合わせる)",
+                            num(x),
+                            num(y),
+                            num(w),
+                            num(h)
+                        ),
+                        moved,
+                    ))
+                } else if hits.iter().any(Option::is_none) {
+                    None
+                } else {
+                    hits.swap_remove(0).map(|w| (w, false))
+                }
+            }
+            Some("flow") => {
+                let (Some(x1), Some(y1), Some(x2), Some(y2)) =
+                    (get("x1"), get("y1"), get("x2"), get("y2"))
+                else {
+                    continue;
+                };
+                let len = (x2 - x1).hypot(y2 - y1).round();
+                let on_line = tags.iter().any(|(name, tag, _)| {
+                    let (Some(ax), Some(ay), Some(bx), Some(by)) =
+                        (n(tag, "x1"), n(tag, "y1"), n(tag, "x2"), n(tag, "y2"))
+                    else {
+                        return false;
+                    };
+                    *name == "line"
+                        && on_segment((x1, y1), (ax, ay), (bx, by))
+                        && on_segment((x2, y2), (ax, ay), (bx, by))
+                });
+                if !on_line {
+                    Some((
+                        format!(
+                            "{},{} -> {},{} が図の線の上に無い",
+                            num(x1),
+                            num(y1),
+                            num(x2),
+                            num(y2)
+                        ),
+                        moved || drawn,
+                    ))
+                } else if x1 != x2 && y1 != y2 {
+                    Some(("斜め (横と縦の線に分ける)".to_owned(), false))
+                } else if len > FLOW_LEN.1 {
+                    Some((
+                        format!(
+                            "{} px ({} px までに割って並べる)",
+                            num(len),
+                            num(FLOW_LEN.1)
+                        ),
+                        false,
+                    ))
+                } else if len < FLOW_LEN.0 {
+                    Some((
+                        format!(
+                            "{} px (箱の間を {} px 以上にする)",
+                            num(len),
+                            num(FLOW_LEN.0)
+                        ),
+                        false,
+                    ))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        let Some((w, cannot_tell)) = why else {
+            continue;
+        };
+        let head = format!(
+            "marks[{i}] ({}): {w}",
+            m["kind"].as_str().unwrap_or_default()
+        );
+        if cannot_tell {
+            unsure.push(format!(
+                "{head}。図に transform か path の線があるので、合っているかもしれない (見た目で確かめる)"
+            ));
+        } else {
+            wrong.push(head);
+        }
+    }
+    (wrong, unsure)
+}
+
+/// 点 `p` が線分 `a`-`b` の上 (0.5 px まで) にあるか。
+fn on_segment(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> bool {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let dd = dx * dx + dy * dy;
+    if dd == 0.0 {
+        return false;
+    }
+    let t = ((p.0 - a.0) * dx + (p.1 - a.1) * dy) / dd;
+    (-0.001..=1.001).contains(&t) && (dx * (p.1 - a.1) - dy * (p.0 - a.0)).abs() / dd.sqrt() <= 0.5
 }
 
 /// tag の字の大きさ (font-size の属性か style の font-size。単位が無いか px のものだけ)。
@@ -1563,7 +1768,7 @@ mod tests {
             "{w}"
         );
         // ちょうど 100 は下限の中なので知らせない
-        assert!(!w.contains("marks[2]"), "{w}");
+        assert!(!w.contains("marks[2] (pulse): period"), "{w}");
     }
 
     #[test]
@@ -1636,17 +1841,18 @@ mod tests {
 
     #[test]
     fn size_and_fineness() {
-        let pulse = section(json!([{ "kind": "pulse", "x": 10, "y": 10, "w": 50, "h": 30 }]));
+        // 箱と線の位置は見ない dot にする (図は大きさだけの見本で、箱を描いていない)
+        let dot = section(json!([{ "kind": "dot", "x1": 10, "y1": 10, "x2": 50, "y2": 10 }]));
         let coarse = |w: &str, h: &str| {
             format!(
-                "SVG の大きさ {w}x{h} は節の大きさ 460x300 の {} 倍で、panel で粗く出る (width・height を 1840x1200、viewBox を 0 0 460 300 にし、名前を替えて載せ直す。panel-figures.md の「細かさ」)",
+                "SVG の大きさ {w}x{h} は節の大きさ 460x300 の {} 倍で、panel で粗く出る (width・height を 1840x1200、viewBox を 0 0 460 300 にして載せ直す。panel-figures.md の「細かさ」)",
                 num(w.parse::<f64>().unwrap() / 460.0)
             )
         };
         // 決まりの形 (根が 4 倍・viewBox が節と同じ): 注意なし・marks は写さず・写しの根は節の大きさ
         let fine = bake(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1840\" height=\"1200\" viewBox=\"0 0 460 300\"><rect width=\"460\" height=\"300\"/></svg>",
-            &pulse,
+            &dot,
         )
         .unwrap();
         assert!(fine.warnings.is_empty(), "{:?}", fine.warnings);
@@ -1655,7 +1861,7 @@ mod tests {
         // 4 倍より細かくてもよい (整数倍でなくても、縦横で同じなら)
         let finer = bake(
             "<svg width=\"2300\" height=\"1500\" viewBox=\"0 0 460 300\"><rect/></svg>",
-            &pulse,
+            &dot,
         )
         .unwrap();
         assert!(finer.warnings.is_empty(), "{:?}", finer.warnings);
@@ -1669,7 +1875,7 @@ mod tests {
 
         // 2 倍の大きさで viewBox も 2 倍: marks は viewBox に写し、粗いと知らせる
         let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"920\" height=\"600\" viewBox=\"0 0 920 600\"><rect width=\"920\" height=\"600\"/></svg>";
-        let baked = bake(svg, &pulse).unwrap();
+        let baked = bake(svg, &dot).unwrap();
         assert!(
             baked
                 .svg
@@ -1681,7 +1887,7 @@ mod tests {
         assert!(baked.svg.contains("/>\n  <g id=\"pjp-marks\""));
         assert!(baked.svg.ends_with("  </g>\n</svg>"));
         // 根が節と同じ (前の決まりの図): 粗いと知らせ、根は書き換えない
-        let plain = bake("<svg width=\"460px\" height=\"300\"><rect/></svg>", &pulse).unwrap();
+        let plain = bake("<svg width=\"460px\" height=\"300\"><rect/></svg>", &dot).unwrap();
         assert_eq!(plain.warnings, vec![coarse("460", "300")]);
         assert!(
             plain
@@ -1692,7 +1898,7 @@ mod tests {
         // 大きさは節の 4 倍で viewBox だけ違う図は、黙って viewBox に写す (誤った注意を出さない)
         let half = bake(
             "<svg width=\"1840\" height=\"1200\" viewBox=\"0 0 230 150\"><rect/></svg>",
-            &pulse,
+            &dot,
         )
         .unwrap();
         assert!(half.warnings.is_empty(), "{:?}", half.warnings);
@@ -1701,10 +1907,10 @@ mod tests {
                 .contains("<g id=\"pjp-marks\" transform=\"translate(0 0) scale(0.5 0.5)\">")
         );
         // width・height が無ければ viewBox の大きさで比べる (1 倍なので粗い)。写しは根に width・height を足す
-        let vb_only = bake("<svg viewBox=\"0 0 460 300\"><rect/></svg>", &pulse).unwrap();
+        let vb_only = bake("<svg viewBox=\"0 0 460 300\"><rect/></svg>", &dot).unwrap();
         assert_eq!(vb_only.warnings, vec![coarse("460", "300")]);
         // width・height だけ (viewBox が無い) 4 倍の図は、写しに元の大きさの viewBox を足して中身の座標を保つ
-        let no_vb = bake("<svg width=\"1840\" height=\"1200\"><rect/></svg>", &pulse).unwrap();
+        let no_vb = bake("<svg width=\"1840\" height=\"1200\"><rect/></svg>", &dot).unwrap();
         assert!(no_vb.warnings.is_empty(), "{:?}", no_vb.warnings);
         assert!(
             no_vb
@@ -1721,7 +1927,7 @@ mod tests {
         // 縦横の比が違う
         let skew = bake(
             "<svg width=\"1840\" height=\"600\" viewBox=\"0 0 460 300\"><rect/></svg>",
-            &pulse,
+            &dot,
         )
         .unwrap();
         assert_eq!(skew.warnings.len(), 1, "{:?}", skew.warnings);
@@ -1782,6 +1988,152 @@ mod tests {
         }
     }
 
+    /// marks は図の箱と線に重ねる: 点滅の枠は同じ箱の rect に、流れる点は 1 本の線の上に、横か縦で 40〜60 px に置く。
+    #[test]
+    fn marks_off_the_figure_are_reported() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1840" height="1200" viewBox="0 0 460 300">
+  <rect x="0" y="0" width="460" height="300" fill="#1e2228"/>
+  <rect x="140" y="14" width="180" height="70" rx="8" stroke="#e5c07b"/>
+  <line x1="128" y1="152" x2="332" y2="152" stroke="#5c6370"/>
+  <line x1="10" y1="10" x2="60" y2="60" stroke="#5c6370"/>
+</svg>"##;
+        let at = |marks: Value| -> Vec<String> {
+            let b = bake(
+                svg,
+                &json!({"type": "image", "width": 460, "height": 300, "marks": marks}),
+            )
+            .unwrap();
+            b.warnings
+        };
+        let pulse = |x: f64, radius: Value, color: &str| json!([{"kind": "pulse", "x": x, "y": 14, "w": 180, "h": 70, "radius": radius, "color": color}]);
+        assert!(at(pulse(140.0, json!(8), "#e5c07b")).is_empty());
+        // radius を省けば mod は 8
+        assert!(at(pulse(140.0, Value::Null, "#e5c07b")).is_empty());
+        assert_eq!(
+            at(pulse(141.0, json!(8), "#e5c07b")),
+            ["marks[0] (pulse): 141,14 180x70 と同じ位置と大きさの rect が無い (図の箱に合わせる)"]
+        );
+        assert_eq!(
+            at(pulse(140.0, json!(6), "#e5c07b")),
+            ["marks[0] (pulse): radius (6) が rect の rx (8) と違う"]
+        );
+        assert_eq!(
+            at(pulse(140.0, json!(8), "#61afef")),
+            ["marks[0] (pulse): color (#61afef) が rect の枠の色 (#e5c07b) と違う"]
+        );
+        let flow = |x1: f64, y1: f64, x2: f64, y2: f64| json!([{"kind": "flow", "x1": x1, "y1": y1, "x2": x2, "y2": y2, "speed": 32, "color": "#61afef"}]);
+        assert!(at(flow(128.0, 152.0, 170.0, 152.0)).is_empty());
+        assert_eq!(
+            at(flow(128.0, 150.0, 170.0, 150.0)),
+            ["marks[0] (flow): 128,150 -> 170,150 が図の線の上に無い"]
+        );
+        assert_eq!(
+            at(flow(128.0, 152.0, 228.0, 152.0)),
+            ["marks[0] (flow): 100 px (60 px までに割って並べる)"]
+        );
+        assert_eq!(
+            at(flow(128.0, 152.0, 158.0, 152.0)),
+            ["marks[0] (flow): 30 px (箱の間を 40 px 以上にする)"]
+        );
+        assert_eq!(
+            at(flow(10.0, 10.0, 45.0, 45.0)),
+            ["marks[0] (flow): 斜め (横と縦の線に分ける)"]
+        );
+        // color を書かない印は、mod が描く既定の色で比べる
+        assert_eq!(
+            at(json!([{"kind": "pulse", "x": 140, "y": 14, "w": 180, "h": 70}])),
+            ["marks[0] (pulse): color (既定の #61afef) が rect の枠の色 (#e5c07b) と違う"]
+        );
+    }
+
+    /// 重なった箱はどれかに合えばよく、枠の色を rect 自身に書いていない箱は色を比べない。座標を読めない形 (transform・path の線) のある図では、
+    /// 合わない印を誤り (warnings) と言い切らず、note にする。
+    #[test]
+    fn marks_that_cannot_be_compared_are_only_noted() {
+        let at = |body: &str, marks: Value| -> (Vec<String>, Vec<String>) {
+            let svg = format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="1840" height="1200" viewBox="0 0 460 300">{body}</svg>"##
+            );
+            let section = json!({"type": "image", "width": 460, "height": 300, "marks": marks});
+            let b = bake(&svg, &section).unwrap();
+            (b.warnings, b.notes)
+        };
+        let pulse = json!([{"kind": "pulse", "x": 140, "y": 14, "w": 180, "h": 70, "radius": 8, "color": "#e5c07b"}]);
+        let flow = json!([{"kind": "flow", "x1": 128, "y1": 152, "x2": 170, "y2": 152, "speed": 32, "color": "#61afef"}]);
+        let quiet = |(w, n): (Vec<String>, Vec<String>)| w.is_empty() && n.is_empty();
+        // 影の rect と枠の rect が重なる
+        assert!(quiet(at(
+            r##"<rect x="140" y="14" width="180" height="70" rx="8" stroke="none"/><rect x="140" y="14" width="180" height="70" rx="8" stroke="#e5c07b"/>"##,
+            pulse.clone()
+        )));
+        // 枠の色は親の g にある
+        assert!(quiet(at(
+            r##"<g stroke="#e5c07b"><rect x="140" y="14" width="180" height="70" rx="8"/></g>"##,
+            pulse.clone()
+        )));
+        for (body, marks) in [
+            (
+                r##"<g transform="translate(140 14)"><rect x="0" y="0" width="180" height="70" rx="8" stroke="#e5c07b"/></g>"##,
+                pulse,
+            ),
+            (
+                r##"<path d="M128 152 H332" fill="none" stroke="#5c6370"/>"##,
+                flow.clone(),
+            ),
+        ] {
+            let (w, n) = at(body, marks);
+            assert!(w.is_empty(), "{body}: {w:?}");
+            assert!(
+                n.len() == 1 && n[0].contains("見た目で確かめる"),
+                "{body}: {n:?}"
+            );
+        }
+        // 矢じり (塗った path) は線とみない
+        let (w, _) = at(
+            r##"<defs><marker id="a"><path d="M0 0 L8 4 L0 8 z" fill="#5c6370"/></marker></defs><line x1="10" y1="10" x2="60" y2="10"/>"##,
+            flow,
+        );
+        assert_eq!(
+            w,
+            ["marks[0] (flow): 128,152 -> 170,152 が図の線の上に無い"]
+        );
+    }
+
+    /// viewBox が節と違う大きさの図でも、marks (節の大きさの px) を viewBox に写して比べる。
+    #[test]
+    fn marks_are_compared_in_the_units_of_the_section() {
+        let bake_at = |view_box: &str, marks: Value| -> Vec<String> {
+            let svg = format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="1840" height="1200" viewBox="{view_box}">
+  <rect x="70" y="7" width="90" height="35" rx="4" stroke="#e5c07b"/>
+  <line x1="64" y1="76" x2="166" y2="76" stroke="#5c6370"/>
+</svg>"##
+            );
+            let section = json!({"type": "image", "width": 460, "height": 300, "marks": marks});
+            bake(&svg, &section).unwrap().warnings
+        };
+        let on = json!([
+            {"kind": "pulse", "x": 140, "y": 14, "w": 180, "h": 70, "radius": 8, "color": "#e5c07b"},
+            {"kind": "flow", "x1": 128, "y1": 152, "x2": 170, "y2": 152, "speed": 32, "color": "#61afef"}
+        ]);
+        assert!(bake_at("0 0 230 150", on.clone()).is_empty());
+        // viewBox の数のまま書いた marks は、panel では半分の所に出る
+        assert_eq!(
+            bake_at(
+                "0 0 230 150",
+                json!([{"kind": "pulse", "x": 70, "y": 7, "w": 90, "h": 35, "radius": 4, "color": "#e5c07b"}])
+            ),
+            ["marks[0] (pulse): 70,7 90x35 と同じ位置と大きさの rect が無い (図の箱に合わせる)"]
+        );
+        // 縦横の比が節と違う viewBox は、それだけを知らせる (marks の位置は比べられない)
+        assert_eq!(
+            bake_at("0 0 230 100", on),
+            [
+                "SVG の viewBox の大きさ 230x100 と節の大きさ 460x300 の縦横の比が違う (viewBox を 0 0 460 300 にして、その単位で描く。panel-figures.md の「細かさ」)"
+            ]
+        );
+    }
+
     #[test]
     fn minis_are_checked_and_copied_at_the_shown_size() {
         for name in ["mini-flow.svg", "mini-before-after.svg", "mini-branch.svg"] {
@@ -1806,7 +2158,7 @@ mod tests {
         assert_eq!(w.len(), 7, "{w:?}");
         assert_eq!(
             w[0],
-            "SVG の大きさ 200x80 はミニ絵の大きさ 200x80 の 1 倍で、panel で粗く出る (width・height を 800x320、viewBox を 0 0 200 80 にし、名前を替えて載せ直す。panel-figures.md の「細かさ」)"
+            "SVG の大きさ 200x80 はミニ絵の大きさ 200x80 の 1 倍で、panel で粗く出る (width・height を 800x320、viewBox を 0 0 200 80 にして載せ直す。panel-figures.md の「細かさ」)"
         );
         assert!(
             w[1].starts_with("字が小さい: 「a0」は font-size 4.5 ("),
@@ -1952,6 +2304,14 @@ mod tests {
         assert_eq!(
             find_mini(&qa, "T/mini-b.svg"),
             Some((None, "見出しなし".to_owned()))
+        );
+        // メモの詳細の中のミニ絵
+        let memo = vec![json!({ "type": "memo", "id": "memo", "items": [
+            { "id": "memo-1", "label": "x", "detail": "- **置き場所**\n  ![置き場所の図](T/mini-a.svg)" }
+        ] })];
+        assert_eq!(
+            find_mini(&memo, "T/mini-a.svg"),
+            Some((Some("置き場所".to_owned()), "置き場所の図".to_owned()))
         );
         // コードの囲みは mod の FENCE と同じ: 閉じは同じ字で同じ長さ以上、4 つ以上字下げした ``` は囲みでない
         let fenced = vec![json!({ "type": "markdown", "id": "m", "text":

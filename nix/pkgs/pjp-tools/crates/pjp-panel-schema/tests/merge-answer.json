@@ -1,0 +1,19 @@
+{
+  "$comment": "answer の無い merge の段から作る answer の見本。mod (win/herdr-app/mods/pjp-hub-panel/merge-step.js の mergeAnswer) と Rust (この crate の src/marks.rs の step_answer) の両方の試験が読む。片方の決まりだけを変えると、押した印がその段に当たらなくなる",
+  "cases": [
+    { "name": "下の open の PR から作る", "row": { "id": "E", "children": [{ "kind": "pr", "id": "dotfiles#12", "state": "open" }] }, "step": { "label": "merge", "state": "active" }, "want": "dotfiles#12 -> merge して" },
+    { "name": "label は前後の空白を除き、大文字小文字を問わない", "row": { "children": [{ "kind": "pr", "id": "dotfiles#12", "state": "open" }] }, "step": { "label": " Merge ", "state": "active" }, "want": "dotfiles#12 -> merge して" },
+    { "name": "state は active の字のまま", "row": { "children": [{ "kind": "pr", "id": "dotfiles#12", "state": "open" }] }, "step": { "label": "merge", "state": "Active" }, "want": null },
+    { "name": "todo の段からは作らない", "row": { "children": [{ "kind": "pr", "id": "dotfiles#12", "state": "open" }] }, "step": { "label": "merge", "state": "todo" }, "want": null },
+    { "name": "merge でない段からは作らない", "row": { "children": [{ "kind": "pr", "id": "dotfiles#12", "state": "open" }] }, "step": { "label": "PR", "state": "active" }, "want": null },
+    { "name": "木の順に並べ、深さを問わず、同じ id は 1 つ。kind・state・id は前後の空白を除き、kind・state は大文字小文字を問わない",
+      "row": { "kind": "PR", "id": " dotfiles#10 ", "state": " Open ", "children": [
+        { "id": "E", "children": [{ "kind": "pr", "id": "dotfiles#12", "state": "open" }, { "kind": "item", "children": [{ "kind": "pr", "id": "dotfiles-private#3", "state": "OPEN" }] }] },
+        { "kind": "pr", "id": "dotfiles#12", "state": "open" }, { "kind": "pr", "id": "dotfiles#13", "state": "open" }] },
+      "step": { "label": "merge", "state": "active" }, "want": "dotfiles#10・dotfiles#12・dotfiles-private#3・dotfiles#13 -> merge して" },
+    { "name": "draft・merged・id の無い行・answer に入れられない字の id は数えない",
+      "row": { "children": [{ "kind": "pr", "id": "dotfiles#1", "state": "draft" }, { "kind": "pr", "id": "dotfiles#2", "state": "merged" }, { "kind": "pr", "state": "open" }, { "kind": "pr", "id": "it's#3", "state": "open" }, { "kind": "pr", "id": "a`b#4", "state": "open" }, { "kind": "pr", "id": "“#5”", "state": "open" }, { "kind": "task", "id": "dotfiles#6", "state": "open" }] },
+      "step": { "label": "merge", "state": "active" }, "want": null },
+    { "name": "id が数の行も数える", "row": { "children": [{ "kind": "pr", "id": 7, "state": "open" }] }, "step": { "label": "merge", "state": "active" }, "want": "7 -> merge して" }
+  ]
+}

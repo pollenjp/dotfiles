@@ -9,7 +9,7 @@ use pjp_core::exit;
 use crate::compact_guard::{self, dispatch};
 use crate::flavor::Flavor;
 use crate::guard::{self, Decision};
-use crate::{bake, handoff, hello, init, panel, panel_check, panel_marks, panel_push};
+use crate::{bake, handoff, hello, init, panel, panel_check, panel_edit, panel_marks, panel_push};
 
 const USAGE: &str = "\
 pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-hub)・T3 Code のハブ (pjp-t3-hub) の道具
@@ -44,12 +44,23 @@ pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-h
                                        開き直す。Orca の会話では、cc-pages の会話のトップを Orca のタブで右に開いて控える
                                        (DIR/hub-panel-tab.json。控えがあれば開かない)
   pjp hub panel push --scratchpad DIR  正本 (DIR/hub-panel/panel.json) を確かめ (誤りがあれば、どこにも出さずに終了コード 1)、
-                                       進み具合の木に足りない子と PR の行を足し、herdr-app の panel の写しと cc-pages の会話の
-                                       トップに出す (同じディレクトリの pjp-mark で pjp mark panel '<正本>' を打つ)。足し分と
-                                       pjp.ticket があれば Q&A の差分もチケットへ追記する。最後の行が会話のトップの URL
+                                       押したが送っていない段を知らせ、ユーザーが × を付けた節と項目を正本からも外し、進み具合の木に
+                                       足りない子と PR の行を足し、herdr-app の panel の写しと cc-pages の会話のトップに出す (同じ
+                                       ディレクトリの pjp-mark で pjp mark panel '<正本>' を打つ)。足し分と pjp.ticket があれば Q&A の
+                                       差分もチケットへ追記する。最後の行が会話のトップの URL
+  pjp hub panel qa --scratchpad DIR --q '<問いの要旨>' (--a-file FILE | --checking '<何を調べているか>')
+  pjp hub panel qa --scratchpad DIR --id ID (--a-file FILE | --checking …)
+  pjp hub panel qa --scratchpad DIR --append ID --q '<追いの問いの要旨>' (--a-file FILE | --checking …)
+                                       正本の Q&A の節に項目を足して出す (上から: 新しい問い・その項目の答えの書き換え・追いの問い)。
+                                       FILE は答えの markdown (- は標準入力)。新しい項目は節の頭に開いて足し、ほかを畳む。節が
+                                       無ければ一番上に作る。--checking は「調べている」にし、答えは --id (新しい問い) か、同じ --q の
+                                       --append (追いの問い) で替わる
+  pjp hub panel memo --scratchpad DIR --label '<何の情報か>' [--value '<値>'] [--detail-file FILE]
+                                       正本のメモの節 (進み具合の木のすぐ下) の頭に項目を足して出す
   pjp hub panel marks --scratchpad DIR mod のペインが書いた印 (消す印 panel.dismiss.json・段を押した印 panel.steps.json) を、
-                                       ペインが読むファイル (写し。前の形のペインなら正本) の隣から読み、1 行の JSON
-                                       (欄は files・dismissed・pressed) で出す
+                                       ペインが読むファイル (写し。前の形のペインなら正本) の隣から読み、1 行の JSON で出す。欄は
+                                       files・dismissed・pressed (印のまま) と pending (送っていない押した印のうち、正本に今もある段の
+                                       answer。答えの無い merge の段は、下の open の PR から作って比べる)
   pjp hub panel questions --scratchpad DIR [--open | --close] [--dry-run]
                                        この端末の問いのペイン (role questions) を hc の doc herdr-app から引いて出し、控えの
                                        questions を合わせる。--open は無ければ端末のペインを割って右に開き (panel.json の
@@ -83,13 +94,13 @@ bake は節の src の図を、PANEL のフォルダ (正本の形 fig/x.svg) �
 XDG_CONFIG_HOME/herdr-app → ~/.config/herdr-app) の pjp-hub-panel-media から読み、flow・pulse・dot を CSS の動きに、label を字にして、
 図と同じ名前で DIR に書く (panel の図は書き換えない)。写しの根の width・height は表に出る大きさ (節の width・height・ミニ絵の 200x80) に
 戻す。DIR は scratchpad の、panel.json のフォルダ (とその中) と HOME の外にする (中なら終了コード 2)。写せないものがあれば終了コード 1。!! の行は panel の図のずれと
-読みにくさ (粗い図 (根が表に出る大きさの 4 倍より小さい)・10 px より小さい字・形の多いミニ絵・100 ms より短いか 24 時間より長い period
+読みにくさ (粗い図 (根が表に出る大きさの 4 倍より小さい)・10 px より小さい字・形の多いミニ絵・図の箱と線からずれた marks・100 ms より短いか 24 時間より長い period
 (秒で書いた 1.6 など。mod と同じく 100・86400000 で焼く) も。直す)、note: の行は知らせ。
 
 panel open は、panel を使えるハブ (hc の端末の中・ハブの中・herdr-app の home に mod pjp-hub-panel の main.js・PATH に herdr-app と、
 Windows では pwsh 7.3 以降) でだけ開く。使えなければ「panel は使わない: <わけ>」と出して何もしない (終了コード 0。T3 Code の会話・mod の
 無いハブ・pwsh 5.1 しか無い Windows のハブ)。開いているかは hc の doc herdr-app (herdr-app がこのマシンの tab のペインを書く) の、この端末へ
-向いたまとめで見る。別の panel.json で開いていれば開かずに終了コード 1 (開き直す手は skill の references/panel.md)。開けなかった・
+向いたまとめで見る。別の panel.json で開いていれば開かずに終了コード 1 (開き直す手は skill の references/panel-open.md)。開けなかった・
 控えか label を書けなかったら終了コード 1、引数の誤りは 2。--dry-run は読むだけで、書かず・割らずに、することを出す。
 
 panel questions は、問いのペインを控えでなく doc で見る (問いのペインはまとめのペインの「開く」のボタンからも開くので、控えに
@@ -299,12 +310,14 @@ fn bake_command(args: &[OsString]) -> ExitCode {
     }
 }
 
-/// `panel open` / `panel questions` / `panel refocus` / `panel check` の引数。None は --help を出したとき。
+/// `panel open`・`push`・`qa`・`memo`・`marks`・`questions`・`refocus`・`check` の引数。None は --help を出したとき。
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PanelArgs {
     Open(panel::OpenOptions),
     Push(panel_push::PushOptions),
     Marks(panel_marks::MarksOptions),
+    Qa(panel_edit::QaOptions),
+    Memo(panel_edit::MemoOptions),
     Questions(panel::QuestionsOptions),
     Refocus(panel::RefocusOptions),
     Check(std::path::PathBuf),
@@ -329,6 +342,104 @@ fn parse_panel_check(rest: &[OsString]) -> Result<Option<PanelArgs>, String> {
     Ok(Some(PanelArgs::Check(panel.into())))
 }
 
+/// `panel qa`・`panel memo` の引数を読む (`memo` は memo か)。None は --help を出したとき。
+fn parse_panel_edit(memo: bool, rest: &[OsString]) -> Result<Option<PanelArgs>, String> {
+    let mut given: Vec<(String, String)> = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        let a = rest[i]
+            .to_str()
+            .ok_or_else(|| format!("知らない引数: {}", rest[i].to_string_lossy()))?;
+        if matches!(a, "-h" | "--help") {
+            return Ok(None);
+        }
+        let (flag, value) = match a.split_once('=') {
+            Some((f, v)) if f.starts_with("--") => (f.to_owned(), v.to_owned()),
+            _ => {
+                i += 1;
+                let v = rest
+                    .get(i)
+                    .ok_or_else(|| format!("{a} に値を渡す"))?
+                    .to_str()
+                    .ok_or_else(|| format!("{a} の値を字として読めない"))?;
+                (a.to_owned(), v.to_owned())
+            }
+        };
+        let known: &[&str] = if memo {
+            &["--scratchpad", "--label", "--value", "--detail-file"]
+        } else {
+            &[
+                "--scratchpad",
+                "--q",
+                "--a-file",
+                "--checking",
+                "--id",
+                "--append",
+            ]
+        };
+        if !known.contains(&flag.as_str()) {
+            return Err(format!("知らない引数: {flag}"));
+        }
+        if given.iter().any(|(f, _)| *f == flag) {
+            return Err(format!("{flag} は 1 回だけ渡す"));
+        }
+        if value.is_empty() && flag != "--value" {
+            return Err(format!("{flag} の値が空"));
+        }
+        given.push((flag, value));
+        i += 1;
+    }
+    let mut take = |flag: &str| {
+        given
+            .iter()
+            .position(|(f, _)| f == flag)
+            .map(|i| given.remove(i).1)
+            .filter(|v| !v.is_empty())
+    };
+    let text = |v: String| {
+        if v == "-" {
+            panel_edit::Text::Stdin
+        } else {
+            panel_edit::Text::File(v.into())
+        }
+    };
+    let scratchpad: std::path::PathBuf = take("--scratchpad")
+        .ok_or("--scratchpad にこの会話の scratchpad の絶対パスを渡す")?
+        .into();
+    if memo {
+        return Ok(Some(PanelArgs::Memo(panel_edit::MemoOptions {
+            scratchpad,
+            label: take("--label").ok_or("--label に何の情報かを渡す")?,
+            value: take("--value"),
+            detail: take("--detail-file").map(text),
+        })));
+    }
+    let q = take("--q");
+    let (id, append) = (take("--id"), take("--append"));
+    let a = match (take("--a-file"), take("--checking")) {
+        (Some(f), None) => text(f),
+        (None, Some(what)) => panel_edit::Text::Checking(what),
+        _ => {
+            return Err("--a-file (答えの markdown のファイル。- は標準入力) か --checking (何を調べているか) のどちらか 1 つを渡す".to_owned());
+        }
+    };
+    let edit = match (id, append, q) {
+        (None, None, Some(q)) => panel_edit::QaEdit::Add { q, a },
+        (Some(id), None, None) => panel_edit::QaEdit::Update { id, a },
+        (None, Some(id), Some(q)) => panel_edit::QaEdit::Append { id, q, a },
+        _ => {
+            return Err(
+                "新しい項目は --q、答えの書き換えは --id、追いの問いは --append と --q を渡す"
+                    .to_owned(),
+            );
+        }
+    };
+    Ok(Some(PanelArgs::Qa(panel_edit::QaOptions {
+        scratchpad,
+        edit,
+    })))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PanelSub {
     Open,
@@ -342,7 +453,8 @@ enum PanelSub {
 fn parse_panel(args: &[OsString]) -> Result<Option<PanelArgs>, String> {
     let Some((sub, rest)) = args.split_first() else {
         return Err(
-            "panel の後に open・push・marks・questions・refocus・check のどれかを渡す".to_owned(),
+            "panel の後に open・push・qa・memo・marks・questions・refocus・check のどれかを渡す"
+                .to_owned(),
         );
     };
     let which = match sub.to_str() {
@@ -352,10 +464,12 @@ fn parse_panel(args: &[OsString]) -> Result<Option<PanelArgs>, String> {
         Some("questions") => PanelSub::Questions,
         Some("refocus") => PanelSub::Refocus,
         Some("check") => return parse_panel_check(rest),
+        Some("qa") => return parse_panel_edit(false, rest),
+        Some("memo") => return parse_panel_edit(true, rest),
         Some("-h" | "--help") => return Ok(None),
         _ => {
             return Err(format!(
-                "知らない panel の command: {} (open・push・marks・questions・refocus・check)",
+                "知らない panel の command: {} (open・push・qa・memo・marks・questions・refocus・check)",
                 sub.to_string_lossy()
             ));
         }
@@ -447,6 +561,8 @@ fn panel_command(args: &[OsString]) -> ExitCode {
         Ok(Some(PanelArgs::Open(opts))) => ExitCode::from(panel::run_open(&opts)),
         Ok(Some(PanelArgs::Push(opts))) => ExitCode::from(panel_push::run_push(&opts)),
         Ok(Some(PanelArgs::Marks(opts))) => ExitCode::from(panel_marks::run_marks(&opts)),
+        Ok(Some(PanelArgs::Qa(opts))) => ExitCode::from(panel_edit::run_qa(&opts)),
+        Ok(Some(PanelArgs::Memo(opts))) => ExitCode::from(panel_edit::run_memo(&opts)),
         Ok(Some(PanelArgs::Questions(opts))) => ExitCode::from(panel::run_questions(&opts)),
         Ok(Some(PanelArgs::Refocus(opts))) => ExitCode::from(panel::run_refocus(&opts)),
         Ok(Some(PanelArgs::Check(path))) => ExitCode::from(panel_check::run_check(&path)),
@@ -892,6 +1008,213 @@ mod tests {
             &["questions", "--open"],
         ] {
             assert!(parse_panel(&argv(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn parse_panel_qa_and_memo_args() {
+        use crate::panel_edit::{MemoOptions, QaEdit, QaOptions, Text};
+        let qa = |edit| {
+            Some(PanelArgs::Qa(QaOptions {
+                scratchpad: "/s".into(),
+                edit,
+            }))
+        };
+        assert_eq!(
+            parse_panel(&argv(&[
+                "qa",
+                "--scratchpad",
+                "/s",
+                "--q",
+                "問い",
+                "--a-file",
+                "a.md"
+            ]))
+            .unwrap(),
+            qa(QaEdit::Add {
+                q: "問い".to_owned(),
+                a: Text::File("a.md".into())
+            })
+        );
+        assert_eq!(
+            parse_panel(&argv(&[
+                "qa",
+                "--scratchpad=/s",
+                "--q=問い",
+                "--checking",
+                "ログを読む"
+            ]))
+            .unwrap(),
+            qa(QaEdit::Add {
+                q: "問い".to_owned(),
+                a: Text::Checking("ログを読む".to_owned())
+            })
+        );
+        assert_eq!(
+            parse_panel(&argv(&[
+                "qa",
+                "--scratchpad",
+                "/s",
+                "--id",
+                "qa-1",
+                "--a-file",
+                "-"
+            ]))
+            .unwrap(),
+            qa(QaEdit::Update {
+                id: "qa-1".to_owned(),
+                a: Text::Stdin
+            })
+        );
+        assert_eq!(
+            parse_panel(&argv(&[
+                "qa",
+                "--scratchpad",
+                "/s",
+                "--append",
+                "qa-1",
+                "--q",
+                "追い",
+                "--a-file",
+                "a.md"
+            ]))
+            .unwrap(),
+            qa(QaEdit::Append {
+                id: "qa-1".to_owned(),
+                q: "追い".to_owned(),
+                a: Text::File("a.md".into())
+            })
+        );
+        assert_eq!(
+            parse_panel(&argv(&[
+                "memo",
+                "--scratchpad",
+                "/s",
+                "--label",
+                "保存先",
+                "--value",
+                "/x/y.png",
+                "--detail-file",
+                "d.md"
+            ]))
+            .unwrap(),
+            Some(PanelArgs::Memo(MemoOptions {
+                scratchpad: "/s".into(),
+                label: "保存先".to_owned(),
+                value: Some("/x/y.png".to_owned()),
+                detail: Some(Text::File("d.md".into())),
+            }))
+        );
+        assert_eq!(parse_panel(&argv(&["qa", "--help"])).unwrap(), None);
+        for bad in [
+            &["qa", "--scratchpad", "/s"][..],
+            &["qa", "--q", "問い", "--a-file", "a.md"],
+            &["qa", "--scratchpad", "/s", "--q", "問い"],
+            &["qa", "--scratchpad", "/s", "--a-file", "a.md"],
+            &[
+                "qa",
+                "--scratchpad",
+                "/s",
+                "--q",
+                "問い",
+                "--a-file",
+                "a.md",
+                "--checking",
+                "x",
+            ],
+            &[
+                "qa",
+                "--scratchpad",
+                "/s",
+                "--id",
+                "qa-1",
+                "--q",
+                "問い",
+                "--a-file",
+                "a.md",
+            ],
+            &[
+                "qa",
+                "--scratchpad",
+                "/s",
+                "--id",
+                "qa-1",
+                "--append",
+                "qa-2",
+                "--a-file",
+                "a.md",
+            ],
+            &[
+                "qa",
+                "--scratchpad",
+                "/s",
+                "--append",
+                "qa-1",
+                "--a-file",
+                "a.md",
+            ],
+            &["qa", "--scratchpad", "/s", "--label", "x"],
+            &["memo", "--scratchpad", "/s"],
+            &["memo", "--scratchpad", "/s", "--label", "x", "--q", "y"],
+            &["memo", "--scratchpad", "/s", "--label", "x", "extra"],
+            // 空の値は、欄が無いのと同じにせず断る (変数が空だったときに、別の形で書かないように)
+            &[
+                "qa",
+                "--scratchpad",
+                "/s",
+                "--q",
+                "問い",
+                "--id",
+                "",
+                "--a-file",
+                "a.md",
+            ],
+            &[
+                "qa",
+                "--scratchpad",
+                "/s",
+                "--q",
+                "",
+                "--id",
+                "qa-1",
+                "--a-file",
+                "a.md",
+            ],
+            &[
+                "memo",
+                "--scratchpad",
+                "/s",
+                "--label",
+                "x",
+                "--detail-file=",
+            ],
+        ] {
+            assert!(parse_panel(&argv(bad)).is_err(), "{bad:?}");
+        }
+        // 値の無いメモは `--value ''` でもよい
+        assert_eq!(
+            parse_panel(&argv(&[
+                "memo",
+                "--scratchpad",
+                "/s",
+                "--label",
+                "x",
+                "--value",
+                ""
+            ]))
+            .unwrap(),
+            Some(PanelArgs::Memo(MemoOptions {
+                scratchpad: "/s".into(),
+                label: "x".to_owned(),
+                value: None,
+                detail: None,
+            }))
+        );
+        for word in [
+            "pjp hub panel qa --scratchpad DIR",
+            "pjp hub panel memo --scratchpad DIR",
+        ] {
+            assert!(USAGE.contains(word), "{word}");
         }
     }
 

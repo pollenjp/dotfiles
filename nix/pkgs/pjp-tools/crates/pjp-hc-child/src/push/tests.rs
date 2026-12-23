@@ -53,6 +53,11 @@ fn respond(labels: &Rc<RefCell<Value>>, argv: &[String]) -> Output {
     }
 }
 
+/// ハブの会話 (チケット ABC-1) の端末の label。
+fn hub_labels() -> Value {
+    json!({"pjp.role": "hub", "pjp.ticket": "ABC-1"})
+}
+
 struct T {
     f: Fake,
     labels: Rc<RefCell<Value>>,
@@ -62,11 +67,18 @@ struct T {
 impl T {
     /// hc の端末 t8 のハブ (チケット ABC-1)。`mod_main` なら herdr-app の home に mod を置く (panel を使えるハブ)。
     fn new(mod_main: bool) -> T {
-        let labels = Rc::new(RefCell::new(
-            json!({"pjp.role": "hub", "pjp.ticket": "ABC-1"}),
-        ));
+        T::with(mod_main, hub_labels(), |_| None)
+    }
+
+    /// 端末の label が `labels` の会話。`first` が答えたコマンドは、その答えにする (None なら [`respond`])。
+    fn with(
+        mod_main: bool,
+        labels: Value,
+        first: impl Fn(&[String]) -> Option<Output> + 'static,
+    ) -> T {
+        let labels = Rc::new(RefCell::new(labels));
         let l = labels.clone();
-        let f = Fake::new(move |a| respond(&l, a))
+        let f = Fake::new(move |a| first(a).unwrap_or_else(|| respond(&l, a)))
             .env("HC_TERMINAL_ID", "t8")
             .env("CLAUDE_CODE_SESSION_ID", "sess-1");
         if mod_main {
@@ -449,6 +461,177 @@ fn rows_the_hub_wrote_get_only_the_missing_prs_and_removed_rows_stay_out() {
     assert_eq!(t.copy_json()["sections"][0]["rows"], json!([]));
 }
 
+/// 明示に出すときは、ユーザーが × を付けた節と Q&A・メモの項目を正本からも外してから出す (写しの隣の消す印)。
+#[test]
+fn a_push_takes_dismissed_sections_and_items_out_of_the_source() {
+    let t = T::new(true);
+    t.write_panel(&panel_with(json!([
+        {"type": "qa", "id": "qa", "title": "Q&A", "items": [qa_item("qa-2", "b", "y", true), qa_item("qa-1", "a", "x", false)]},
+        {"type": "markdown", "id": "now", "title": "いま", "text": "前の話"},
+        {"type": "markdown", "id": "r1", "title": "R1", "text": "今の話"}
+    ])));
+    let dismiss = t.copy().with_file_name("panel.dismiss.json");
+    std::fs::create_dir_all(dismiss.parent().unwrap()).unwrap();
+    std::fs::write(
+        &dismiss,
+        json!({"file": "panel.json", "dismissed": [{"id": "now"}, {"id": "qa-1", "section": "qa"}]}).to_string(),
+    )
+    .unwrap();
+    let (code, out, err) = t.mark(&[]);
+    assert_eq!((code, err.as_str()), (OK, ""), "{out}");
+    assert!(out.contains("× で外した: now・qa/qa-1"), "{out}");
+    let source: Value = serde_json::from_str(&std::fs::read_to_string(&t.source).unwrap()).unwrap();
+    let ids = |v: &Value| -> Vec<String> {
+        v["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(ids(&source), ["qa", "r1"]);
+    assert_eq!(
+        source["sections"][0]["items"],
+        json!([qa_item("qa-2", "b", "y", true)])
+    );
+    assert_eq!(ids(&t.copy_json())[..2], ["qa", "r1"][..]);
+
+    // 印が無ければ、正本の字を変えない
+    std::fs::remove_file(&dismiss).unwrap();
+    let before = std::fs::read(&t.source).unwrap();
+    let (_, out, _) = t.mark(&[]);
+    assert!(!out.contains("× で外した"), "{out}");
+    assert_eq!(std::fs::read(&t.source).unwrap(), before);
+}
+
+/// 押しただけで送っていない段の answer は、木に × が付いて外れる往復でも知らせる (写しから木が消えると、mod が印を片付けて、もう引けない)。
+#[test]
+fn a_push_tells_unsent_pressed_steps_before_the_tree_goes() {
+    let t = T::new(true);
+    t.write_panel(&panel_with(
+        json!([{"type": "work", "id": "work", "rows": [{
+            "id": "E", "title": "x",
+            "steps": [{"label": "確かめ", "state": "active", "answer": "子 E panel -> 確かめた"}]
+        }]}]),
+    ));
+    let pressed = |sent: bool| {
+        json!({"pressed": [{"section": "work", "label": "確かめ", "answer": "子 E panel -> 確かめた", "sent": sent}]})
+            .to_string()
+    };
+    let line = "押したが送っていない段: 子 E panel -> 確かめた\n";
+    // 送った印は知らせない
+    t.write("herdr-app/panel.steps.json", &pressed(true));
+    let (code, out, err) = t.mark(&[]);
+    assert_eq!((code, err.as_str()), (OK, ""), "{out}");
+    assert!(!out.contains("押したが送っていない段"), "{out}");
+    // 木が残る往復
+    t.write("herdr-app/panel.steps.json", &pressed(false));
+    let (_, out, _) = t.mark(&[]);
+    assert_eq!(out.matches(line).count(), 1, "{out}");
+    // 木に × が付いて外れる往復: 外す前に知らせる
+    t.write(
+        "herdr-app/panel.dismiss.json",
+        r#"{"dismissed": [{"id": "work"}]}"#,
+    );
+    let (_, out, _) = t.mark(&[]);
+    let told = out.find(line).expect(&out);
+    assert!(told < out.find("× で外した: work").expect(&out), "{out}");
+}
+
+/// 木の材料を引く間に正本が書き換わったら、新しい中身から × を外して出す (先に確かめた中身で上書きしない)。
+#[test]
+fn a_push_takes_marks_out_of_the_latest_source() {
+    let later: Rc<RefCell<Option<(PathBuf, String)>>> = Rc::default();
+    let write_later = later.clone();
+    // 子の端末を hc に聞いている間に、並べて打った道具がメモを足す
+    let t = T::with(true, hub_labels(), move |a| {
+        if a[1] == "get"
+            && a[2] == "host-a/t13"
+            && let Some((path, body)) = write_later.borrow().as_ref()
+        {
+            std::fs::write(path, body).unwrap();
+        }
+        None
+    });
+    let now = json!({"type": "markdown", "id": "now", "title": "いま", "text": "x"});
+    t.write_panel(&panel_with(json!([now])));
+    t.write(
+        "herdr-app/panel.dismiss.json",
+        r#"{"dismissed": [{"id": "now"}]}"#,
+    );
+    let body = panel_with(json!([
+        {"type": "memo", "id": "memo", "title": "メモ", "items": [{"id": "memo-1", "label": "保存先"}]},
+        now
+    ]));
+    *later.borrow_mut() = Some((t.source.clone(), body.to_string()));
+    t.add_child("live", "host-a/t13", "A 子の作業");
+    let (code, out, err) = t.mark(&[]);
+    assert_eq!((code, err.as_str()), (OK, ""), "{out}");
+    assert!(out.contains("× で外した: now"), "{out}");
+    let source: Value = serde_json::from_str(&std::fs::read_to_string(&t.source).unwrap()).unwrap();
+    for v in [&source, &t.copy_json()] {
+        let text = v["sections"].to_string();
+        assert!(text.contains("memo-1") && !text.contains("いま"), "{v}");
+    }
+}
+
+/// 正本に書き戻せないときは、写しからも外さない (写しから id が消えると mod が × の印を片付け、次に出したときに、外した節が戻る)。
+#[cfg(unix)]
+#[test]
+fn a_push_leaves_dismissed_sections_when_the_source_cannot_be_written() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = T::new(true);
+    t.write_panel(&panel_with(
+        json!([{"type": "markdown", "id": "now", "title": "いま", "text": "x"}]),
+    ));
+    t.write(
+        "herdr-app/panel.dismiss.json",
+        r#"{"dismissed": [{"id": "now"}]}"#,
+    );
+    let before = std::fs::read(&t.source).unwrap();
+    let dir = t.source.parent().unwrap().to_path_buf();
+    let mode = |m: u32| {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
+    };
+    mode(0o555);
+    if std::fs::write(dir.join("probe"), "").is_ok() {
+        // root で流すと、書けないフォルダを作れない
+        mode(0o755);
+        return;
+    }
+    let (code, out, err) = t.mark(&[]);
+    mode(0o755);
+    assert_eq!(code, OK, "{out}{err}");
+    assert!(err.contains("× の付いた now を正本から外せない"), "{err}");
+    assert!(!out.contains("× で外した"), "{out}");
+    assert_eq!(std::fs::read(&t.source).unwrap(), before);
+    assert_eq!(t.copy_json()["sections"][0]["id"], "now");
+}
+
+/// ターンの終わりの出し直しは、× の印だけで正本を書き換えない (外すのは、ハブが次に書いて出すとき)。
+#[test]
+fn the_stop_hook_never_edits_the_source() {
+    let t = T::new(true);
+    t.write_panel(&panel_with(
+        json!([{"type": "markdown", "id": "now", "title": "いま", "text": "x"}]),
+    ));
+    assert_eq!(t.mark(&[]).0, OK);
+    std::fs::write(
+        t.copy().with_file_name("panel.dismiss.json"),
+        r#"{"dismissed": [{"id": "now"}]}"#,
+    )
+    .unwrap();
+    t.write_panel(&panel_with(
+        json!([{"type": "markdown", "id": "now", "title": "いま", "text": "y"}]),
+    ));
+    let before = std::fs::read(&t.source).unwrap();
+    let (code, _, _) = t.hook_stop();
+    assert_eq!(code, OK);
+    assert_eq!(std::fs::read(&t.source).unwrap(), before);
+    // 出し直しはしている
+    assert_eq!(t.copy_json()["sections"][0]["text"], "y");
+}
+
 #[test]
 fn hook_republishes_only_what_changed_and_never_a_broken_source() {
     let t = T::new(true);
@@ -672,30 +855,12 @@ fn with_qa_responder(
     labels: Value,
     qa_reply: impl Fn(&[String]) -> Output + 'static,
 ) -> T {
-    let labels = Rc::new(RefCell::new(labels));
-    let l = labels.clone();
-    let f = Fake::new(move |a| {
+    let mut t = T::with(mod_main, labels, move |a| {
         let program = a[0].rsplit(['/', '\\']).next().unwrap_or_default();
-        if program == "pjp-skills" {
-            return qa_reply(a);
-        }
-        respond(&l, a)
-    })
-    .with_extras()
-    .env("HC_TERMINAL_ID", "t8")
-    .env("CLAUDE_CODE_SESSION_ID", "sess-1");
-    if mod_main {
-        let main = pjp_core::herdr::panel_mod_main(&f.base().join("herdr-app"));
-        std::fs::create_dir_all(main.parent().unwrap()).unwrap();
-        std::fs::write(&main, "// pjp-hub-panel\n").unwrap();
-    }
-    let source = f
-        .base()
-        .join("scratch")
-        .join("hub-panel")
-        .join("panel.json");
-    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
-    T { f, labels, source }
+        (program == "pjp-skills").then(|| qa_reply(a))
+    });
+    t.f = t.f.with_extras();
+    t
 }
 
 #[test]
