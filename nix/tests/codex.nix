@@ -11,6 +11,7 @@
 #       ~/.codex/AGENTS.md (32,768 bytes 以下・YAML frontmatter なし・共通節あり・条件ブロック展開済み)・
 #       ~/.codex/hooks/{bash-hooks.sh (入口),codex-hooks.sh,docs-guard.sh 等 7 本の guard と念押しの hook}・
 #       ~/.local/state/dotfiles/{codex-skills.json,claude-iac-guard.json}・codex-git・agent-selector・略語/alias x・codex-selector が入る
+#     - 入口の表 (codex-hooks.sh) に並ぶ hook が、全部入口の隣に置かれる (置き忘れると、その hook が流れない)
 #     - codex の package は 1 つだけで、pkgs/codex (公式の release の build 済みの binary。版は pkgs/codex/releases.json) の
 #       ものになり (nixpkgs の codex ではない)、minimum には入らない
 #     - 略語/alias x と codex-selector は "agent-selector codex" になる
@@ -141,6 +142,24 @@ let
     ".codex/hooks/ntn-auth-nudge.sh"
   ];
 
+  # 入口が流す hook (codex-hooks.sh の表 dotfiles_hook_names=(…) に並ぶ名前)
+  entryHooks = lib.unique (
+    lib.concatMap
+      (
+        m:
+        lib.filter (w: lib.hasSuffix "-guard" w || lib.hasSuffix "-nudge" w) (
+          lib.splitString " " (lib.head m)
+        )
+      )
+      (
+        lib.filter lib.isList (
+          builtins.split "dotfiles_hook_names[+]?=\\(([^)]*)\\)" (
+            builtins.readFile ../files/codex/hooks/codex-hooks.sh
+          )
+        )
+      )
+  );
+
   cases = [
     {
       name = "minimum には ~/.codex/ のファイル・codex-skills.json・codex-git・agent-selector・略語 x / codex-selector が入らない";
@@ -153,6 +172,12 @@ let
         && !(minimum.programs.fish.shellAbbrs ? codex-selector)
         && !(minimum.programs.bash.shellAliases ? x)
         && !(minimum.programs.bash.shellAliases ? codex-selector);
+    }
+    {
+      name = "入口の表 (codex-hooks.sh) に並ぶ hook (${toString (lib.length entryHooks)} 個) が、全部入口の隣に置かれる";
+      ok =
+        lib.length entryHooks >= 10
+        && builtins.all (h: hasFile codexOnly ".codex/hooks/${h}.sh") entryHooks;
     }
     {
       name = "codex 単独 (claude/agy false) で AGENTS.md・hooks・iac-guard.json・notion.json・codex-git・agent-selector が配置される";

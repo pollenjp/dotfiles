@@ -1229,7 +1229,13 @@ mod tests {
         }
         let deny = |reason: &str| json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}});
         let say = |event: &str, text: &str| json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}});
-        let cases: [(&str, Vec<(&str, Value)>, &[&str]); 4] = [
+        // event・答えを出す hook とその答え・落ちる hook
+        type Case = (
+            &'static str,
+            Vec<(&'static str, Value)>,
+            &'static [&'static str],
+        );
+        let cases: [Case; 4] = [
             (
                 "PreToolUse",
                 vec![
