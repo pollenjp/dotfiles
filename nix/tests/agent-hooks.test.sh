@@ -118,6 +118,7 @@ for h in "${hooks[@]}"; do
   printf 'printf "%%s:%%s:%%s\\n" %q "$(field .hook_event_name)" "$(field .tool_name)" >>%q\n' "${h}" "${work}/ran" >"${work}/f/${h}.sh"
 done
 # runs <エージェント> <event> <道具> <入力の JSON> <流れる hook (名前:event:道具。順は問わない)>…
+# shellcheck disable=SC2034 # runs と、登録の matcher の確かめが nameref で使う
 tools_agy_PreToolUse=() tools_agy_PostToolUse=() tools_codex_PreToolUse=() tools_codex_PostToolUse=()
 runs() {
   local agent=$1 ev=$2 tool=$3 in=$4 got want
@@ -167,6 +168,7 @@ for agent in agy codex; do
   [[ -f ${script} ]] || continue
   eval "$(grep -E "^(shell|pre|post)_matcher=" "${script}")"
   for ev in PreToolUse PostToolUse; do
+    # shellcheck disable=SC2178 # nameref
     declare -n seen=tools_${agent}_${ev}
     # shellcheck disable=SC2154 # 上の eval が入れる
     [[ ${ev} == PreToolUse ]] && matcher=${pre_matcher} || matcher=${post_matcher}

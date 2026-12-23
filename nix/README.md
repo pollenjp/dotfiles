@@ -3693,6 +3693,9 @@ lang-nudge・public-vocab-guard・ntn-auth-nudge）は 1 本ずつ登録せず�
 `PostToolUseFailure` の `Bash` に 1 件ずつ登録する（0 以外で終わった Bash は `PostToolUseFailure` にだけ来る）。入口は入力を 1 回だけ読み、hook を
 並べて流して、答えを 1 つに合わせる（1 本ずつ登録すると、軽いコマンドでも Bash 1 回ごとに 60 回を超えるプログラムが起きる。dotfiles-private の
 ADR 174）。hook を足す・外すときは入口の並びと、Windows の `win/runner/src/steps/claude_hook.rs` の `REGISTRATIONS` を直す。
+[Antigravity](#antigravity-agy-の設定と導入) と [Codex CLI](#codex-cli-の設定と導入) も同じ入口を、エージェントの名前を渡して登録する
+（`bash-hooks.sh PreToolUse agy`）。流す hook の表と入力・答えの直し方は `nix/files/agy/hooks/agy-hooks.sh`・`nix/files/codex/hooks/codex-hooks.sh`、
+Windows は `win/runner/src/steps/agy_hooks.rs`・`codex_hooks.rs` の表。
 
 - 1 本が落ちても（構文の誤り・壊れた出力・時間切れ）、ほかの hook の答えは返る。hook 1 本の時間切れ（540 秒）は、入口の登録の `timeout`
   （600 秒）より短い。落ちた・切った hook は、会話の画面に「⚠ 答えずに終わった hook: <名前>」と出る
@@ -3739,7 +3742,7 @@ user の `settings.json`（`${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json`）の
 ユーザーが「このセッションでは聞かない」（作り始める側では「このセッションでは作らない」）を選ぶと、skill が `${XDG_STATE_HOME:-~/.local/state}/pjp-video-offer/off-<session_id>`
 を置き、そのセッションでは会話の圧縮の後も黙る。登録は上と同じ
 `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PostToolUse` に 2 件（`Bash` + `if: "Bash(gh pr create *)"`・`Write`）足す。
-[Antigravity](#antigravity-agy-の設定と導入)・[Codex CLI](#codex-cli-の設定と導入) にも、アダプタを挟んで同じ script を置く（各節の念押しの表）。
+[Antigravity](#antigravity-agy-の設定と導入)・[Codex CLI](#codex-cli-の設定と導入) でも、入口が入力を直して同じ script を流す（各節の念押しの表）。
 
 #### 方針を承認したら PR まで走り切らせるフック
 
@@ -3761,9 +3764,9 @@ writing-plans と finishing を条件つきにしているのは、計画だけ�
 （`tool_response.success` が `false`）・壊れた入力では黙る。skill の名前は hook の `if` ではなく
 script の中で見る（`"if": "Skill(…)"` は Claude Code 2.1.299 で発火しなかった）。登録は上と同じ
 `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.PostToolUse` に 1 件（`Skill`）足す。
-[Antigravity](#antigravity-agy-の設定と導入)・[Codex CLI](#codex-cli-の設定と導入) にも、アダプタを挟んで同じ script を置く（superpowers の skill は
+[Antigravity](#antigravity-agy-の設定と導入)・[Codex CLI](#codex-cli-の設定と導入) でも、入口が入力を直して同じ script を流す（superpowers の skill は
 [superpowers を agy・Codex に配る](#superpowers-を-agycodex-に配る) で配る）。どちらにも Skill tool は無く、skill の `SKILL.md` をファイルとして読むので、
-アダプタが「そのエージェントの skill の置き場の `<名前>/SKILL.md` を読んだ」を Skill `<名前>` に直して渡し、script は `PJP_HOOK_AGENT`（`agy`・`codex`）の
+入口が「そのエージェントの skill の置き場の `<名前>/SKILL.md` を読んだ」を Skill `<名前>` に直して渡し、script は `PJP_HOOK_AGENT`（`agy`・`codex`）の
 ときに「:」の無い名前を `superpowers:<名前>` と読み、文の正本の場所をそのエージェントの共通の指示（`~/.gemini/AGENTS.md`・`~/.codex/AGENTS.md`。同じ節が入っている）にする。
 
 #### 1Password の SSH 承認を知らせるフック
@@ -3934,9 +3937,8 @@ issue の文・release・`gh api` の書き込みを出そうとしたら、打�
   の mutation、`glab api`・`glab release`、`git subtree push`、annotated tag の message、ブラウザで上げる画像。引数の文の中の `$( )`
   （`cat` のほか）・値の分からない変数・`$'…'` の `\n`・`\t` のほかの escape は解けず、字のまま 1 段目にかける（`skip` のときは 1 段目
   しか残らないので、本文はファイルにして `--body-file` で渡す）。ユーザーが手で打つ push・PR は止めない
-- 入口 `bash-hooks.sh` が `PreToolUse` で流す（[フックの登録](#フックの登録冪等更新時も毎回走る)）。Linux の agy・Codex にも、
-  シェルの道具の PreToolUse にアダプタを挟んで置く（`bootstrap-agy-hooks.sh` のキー `dotfiles-public-vocab-guard`・`bootstrap-codex-hooks.sh`。
-  [Antigravity の設定と導入](#antigravity-agy-の設定と導入)・[Codex CLI の設定と導入](#codex-cli-の設定と導入)）
+- 入口 `bash-hooks.sh` が `PreToolUse` で流す（[フックの登録](#フックの登録冪等更新時も毎回走る)）。Linux の agy・Codex でも、
+  シェルの道具の PreToolUse で同じ入口が流す（[Antigravity の設定と導入](#antigravity-agy-の設定と導入)・[Codex CLI の設定と導入](#codex-cli-の設定と導入)）
 
 #### 設計の文書を public な repo の docs/ に書かせないフック
 
@@ -3989,7 +3991,7 @@ skill が読まれなかったときの念押しが `PostToolUse`・`PostToolUse
   する（skill が呼べなくなり、hook も黙る。dotfiles はこの key を書かない）
 - 登録は上と同じ `./nix/scripts/bootstrap-claude-hook.sh` が `hooks` の `PostToolUse`・`PostToolUseFailure` に 1 件ずつ（`Bash` +
   `if: "Bash(gh pr create *)"`）足す。`gh pr create` の後ろにつないだコマンドが落ちると、Bash は PostToolUseFailure にだけ来る
-- [Antigravity](#antigravity-agy-の設定と導入)・[Codex CLI](#codex-cli-の設定と導入) にも、アダプタを挟んで同じ script を置く（各節の念押しの表）
+- [Antigravity](#antigravity-agy-の設定と導入)・[Codex CLI](#codex-cli-の設定と導入) でも、入口が入力を直して同じ script を流す（各節の念押しの表）
 
 #### op.exe の直打ちを止め、承認の拒否のあとは問いを出させるフック
 
@@ -4117,8 +4119,8 @@ claude-skills の `docs/superpowers/specs/2026-11-13-lang-prefs-pack-design.md` 
   `pjp notion-profile ntn`・`exec` で包んだもの（頭の語が `pjp`）・`command -v ntn`・commit の message に書いただけのものでは知らせない。
   `bash -c '…'` の中は読み落とす。32 KB を超える入力は読まない
 - 入口 `bash-hooks.sh` が `PreToolUse`・`PostToolUse`・`PostToolUseFailure` で流す（[フックの登録](#フックの登録冪等更新時も毎回走る)）
-- Linux の Antigravity・Codex CLI にも、念押しのアダプタを挟んで置く（agy は PostToolUse の `run_command` に、打つ前の知らせ（`--event PreToolUse`。
-  コマンドを打った後に届く）と出力を読むものの 2 件、Codex は PreToolUse と PostToolUse のシェル）。そのときは `CLAUDE_CONFIG_DIR` がその
+- Linux の Antigravity・Codex CLI でも、入口が入力を直して流す（agy は PostToolUse の `run_command` で、打つ前の知らせ（コマンドを打った後に届く）と
+  出力を読むものの 2 回、Codex は PreToolUse と PostToolUse のシェル）。そのときは `CLAUDE_CONFIG_DIR` がその
   エージェントの設定の dir（skill の有る無しをそこで見る）になり、`PJP_HOOK_AGENT` で文から Skill tool の言い方を外す
   （[Antigravity の設定と導入](#antigravity-agy-の設定と導入)・[Codex CLI の設定と導入](#codex-cli-の設定と導入)）
 - Windows の Claude Code には、runner が Rust に写したもの（`win/runner/src/hooks/ntn_auth_nudge.rs`）を入れる（`win/README.md` の
@@ -5945,27 +5947,27 @@ Google の Antigravity CLI（`agy`）は、リリースの頻度が `flake.lock`
 - 宣言的な設定は `home/modules/agy.nix` が `~/.gemini/` に配置し、`dotfiles.claude.enable = false` のホストでも単独で動く:
   - `~/.gemini/AGENTS.md`: `files/agents/head/linux-agy.md` + `files/agents/INSTRUCTIONS.md` (`agy` 展開) (+ タスク管理節: `devTracker` なら `INSTRUCTIONS.dev-tracker.md`、それ以外で `ccPages` なら `INSTRUCTIONS.cc-pages-tracker.md`)。24,000 bytes 上限をビルド時に検証する
   - `~/.gemini/config/skills/`: 公開 skill（`metadata.pjp-targets` と無効一覧で選別し、`agent-render.nix` が build のときに `pjp-render` で実体ビルド展開）と `hc` skill、superpowers の skill（[後述](#superpowers-を-agycodex-に配る)）
-  - `~/.gemini/antigravity-cli/hooks/` と `statusline-command.sh`: PreToolUse アダプタ (`agy-pretool-adapter.sh`)・7 つの guard スクリプト（`public-vocab-guard.sh` も）・念押しのアダプタ (`agy-nudge-adapter.sh`) と念押しの hook 5 つ (`pr-assignee-nudge.sh`・`video-offer-nudge.sh`・`lang-nudge.sh`・`run-through-nudge.sh`・`ntn-auth-nudge.sh`)・statusLine スクリプト
+  - `~/.gemini/antigravity-cli/hooks/` と `statusline-command.sh`: hook の入口 (`bash-hooks.sh`) と agy の入力・答えの直し方 (`agy-hooks.sh`)・7 つの guard スクリプト（`public-vocab-guard.sh` も）・念押しの hook 5 つ (`pr-assignee-nudge.sh`・`video-offer-nudge.sh`・`lang-nudge.sh`・`run-through-nudge.sh`・`ntn-auth-nudge.sh`)・statusLine スクリプト
   - `agy-git`: `GIT_CONFIG_*` を渡して `agy` を起動するラッパー。fish の abbr / bash の alias の `a`・`agy-selector` は `agent-selector agy` を呼ぶ（既定で `agy-git --model gemini-4-neon-high --dangerously-skip-permissions`）
 - 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
   - `bootstrap-agy-skills.sh` (order 55): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `agy` 向けに実体展開（無効 skill・非対象除外、旧 symlink の安全な移行・掃除）と `rules/*.md` の条件展開＋Antigravity 形式変換 (`trigger: glob` + クォート付き `globs:` / `trigger: always_on`)・削除分掃除
-  - `bootstrap-agy-hooks.sh` (order 50): `~/.gemini/config/hooks.json` の `dotfiles-*` キー（guard 7 件・念押し 6 件・`dotfiles-compact-guard` 1 件）のみ部分管理（他キーと順序を維持、変更時のみ退避）。`dotfiles-compact-guard` は `pjp hub compact-guard pre-invocation` / `stop`（timeout 10）を登録し、全会話の早期警告（残量 `<= 25%` または未取得時 `>= 300k` tokens、`metadata.user_markdown` 付き）・反復崩壊ブレーキ（同一行 3 連続で強制停止）と、ハブ（`~/o`・`~/h` かつ `ORCA_TERMINAL_HANDLE` / `HC_TERMINAL_ID`）での `Stop` 後自動 `/compact` 送信を行う。`statusline-command.sh` が残量 % を `${XDG_STATE_HOME:-~/.local/state}/pjp/agy-context/<session_id>.json` へ控えて連携する
-- guard は、Claude Code の guard の判定をそのまま使い、`agy-pretool-adapter.sh` が入力の形（`run_command` の `CommandLine`・書き込みの道具のパス）を直して流す。`run_command` の `Cwd`（コマンドが走る dir）が在る dir なら、それを guard の cwd にする（`git push` の押す先を読む guard が、その dir の repo を見る）。[public 語彙の関門](#public-な-repo-へ出す前に業務や-private-の語を確かめるフック)（`public-vocab-guard.sh`。キー `dotfiles-public-vocab-guard`）も `run_command` に置く
-- 念押しの hook（nudge）は、Claude Code の念押し（[解説動画](#解説動画を作る場面を知らせるフック)・[assignee](#pr-に-gh-の認証ユーザーを-assignee-で付けさせるフック)・[言語の skill](#作り始め依存を足すコマンドで読む-skill-を知らせるフック)・[走り切り](#方針を承認したら-pr-まで走り切らせるフック)・[Notion の認証](#素の-ntn-と-ntn-の認証の失敗で-notion-の認証の決まりを知らせるフック)）の判定をそのまま使い、`agy-nudge-adapter.sh` が入力の形を直して流す（判定は二重に持たない）。
+  - `bootstrap-agy-hooks.sh` (order 50): `~/.gemini/config/hooks.json` の `dotfiles-*` キーのみ部分管理（他キーと順序を維持、変更時のみ退避）。guard と念押しはキー `dotfiles-hooks` 1 つに、`PreToolUse`・`PostToolUse`・`PreInvocation` の入口（`bash-hooks.sh <event> agy`）を 1 件ずつ登録する。agy は合う hook を 1 本ずつ順に起こすので、1 本ずつ登録すると hook の数だけ待つ（dotfiles-private の ADR 176）。agy はキーの名前の順に流すので、`dotfiles-ask-reason` の後ろ、`dotfiles-op-reason` の前に流れる。`dotfiles-compact-guard` は `pjp hub compact-guard pre-invocation` / `stop`（timeout 10）を登録し、全会話の早期警告（残量 `<= 25%` または未取得時 `>= 300k` tokens、`metadata.user_markdown` 付き）・反復崩壊ブレーキ（同一行 3 連続で強制停止）と、ハブ（`~/o`・`~/h` かつ `ORCA_TERMINAL_HANDLE` / `HC_TERMINAL_ID`）での `Stop` 後自動 `/compact` 送信を行う。`statusline-command.sh` が残量 % を `${XDG_STATE_HOME:-~/.local/state}/pjp/agy-context/<session_id>.json` へ控えて連携する
+- guard は、Claude Code の guard の判定をそのまま使い、入口が入力の形（`run_command` の `CommandLine`・書き込みの道具のパス）を直して流し、最初に止めた guard のわけを返す（[フックの登録](#フックの登録冪等更新時も毎回走る)の入口と同じく、1 本が落ちても・遅くても、ほかの guard の「止める」は返る）。`run_command` の `Cwd`（コマンドが走る dir）が在る dir なら、それを guard の cwd にする（`git push` の押す先を読む guard が、その dir の repo を見る）。[public 語彙の関門](#public-な-repo-へ出す前に業務や-private-の語を確かめるフック)（`public-vocab-guard.sh`）も `run_command` で流す
+- 念押しの hook（nudge）は、Claude Code の念押し（[解説動画](#解説動画を作る場面を知らせるフック)・[assignee](#pr-に-gh-の認証ユーザーを-assignee-で付けさせるフック)・[言語の skill](#作り始め依存を足すコマンドで読む-skill-を知らせるフック)・[走り切り](#方針を承認したら-pr-まで走り切らせるフック)・[Notion の認証](#素の-ntn-と-ntn-の認証の失敗で-notion-の認証の決まりを知らせるフック)）の判定をそのまま使い、入口が入力の形を直して流す（判定は二重に持たない）。
   agy の PostToolUse には、Claude Code の `additionalContext` に当たる、文脈に文を差し込む口が無い（出力は道具の結果を差し替える `overwriteResult` だけ）。
   そこで道具の結果は書き換えず、2 段で渡す:
-  1. PostToolUse: アダプタが念押しの文を会話ごとの控え（`<artifactDirectoryPath>/scratch/dotfiles-nudge.jsonl`）に 1 行足す
-  2. PreInvocation（キー `dotfiles-nudge-inject`。`agy-nudge-adapter.sh --inject`）: 次にモデルを呼ぶ前に控えを取り出して消し、同じ文を 1 回にまとめて `injectSteps` の `systemMessage` で差し込む
+  1. PostToolUse: 入口が念押しの文を会話ごとの控え（`<artifactDirectoryPath>/scratch/dotfiles-nudge.jsonl`）に 1 行ずつ足す
+  2. PreInvocation: 次にモデルを呼ぶ前に控えを取り出して消し、同じ文を 1 回にまとめて `injectSteps` の `systemMessage` で差し込む（控えが無ければすぐ抜ける）
 
   | 念押し | agy での置き方 | 差がある所 |
   | --- | --- | --- |
   | pr-assignee（assignee なしで PR を作った） | PostToolUse（`run_command`） | なし |
   | video-offer（PR を作った・設計を書き出した） | PostToolUse（`run_command`・`write_to_file`） | `write_to_file` は `Overwrite`・`Append` の無い書き込みを「新しく作った」と読む |
-  | lang（作り始め・依存を足すコマンド） | PostToolUse（`run_command`。`--event PreToolUse`） | agy の PreToolUse にも差し込む口が無いので、**コマンドを打った後**の知らせになる |
-  | ntn-auth（素の `ntn` を打つ前・出力に ntn の認証の失敗） | PostToolUse（`run_command` に 2 件。キー `dotfiles-ntn-auth-nudge`。1 件は `--event PreToolUse`） | 打つ前の知らせは lang と同じく**コマンドを打った後**になる。agy は 0 以外で終わったコマンドも PostToolUse に渡し、失敗は `error` に来るので、Claude Code の PostToolUseFailure に当たるものは要らない |
-  | run-through（superpowers の skill を読んだ直後） | PostToolUse（`read_file`・`view_file`。キー `dotfiles-run-through-nudge`） | agy に Skill tool は無く、skill の `SKILL.md` を `read_file`（agy 1.5.27 で確かめた）か `view_file` で読む。アダプタは `~/.gemini/config/skills/<名前>/SKILL.md` を頭から（`StartLine` が無いか 1 以下）読んだものを Skill に直す。人が `/<名前>` で呼んだ skill は本文が直に入り道具の呼び出しが無いので、知らせない（Claude Code で人が `/superpowers:…` と打ったときと同じ） |
+  | lang（作り始め・依存を足すコマンド） | PostToolUse（`run_command`。打つ前の入力に直して流す） | agy の PreToolUse にも差し込む口が無いので、**コマンドを打った後**の知らせになる |
+  | ntn-auth（素の `ntn` を打つ前・出力に ntn の認証の失敗） | PostToolUse（`run_command` で 2 回。1 回は打つ前の入力に直して流す） | 打つ前の知らせは lang と同じく**コマンドを打った後**になる。agy は 0 以外で終わったコマンドも PostToolUse に渡し、失敗は `error` に来るので、Claude Code の PostToolUseFailure に当たるものは要らない |
+  | run-through（superpowers の skill を読んだ直後） | PostToolUse（`read_file`・`view_file`） | agy に Skill tool は無く、skill の `SKILL.md` を `read_file`（agy 1.5.27 で確かめた）か `view_file` で読む。入口は `~/.gemini/config/skills/<名前>/SKILL.md` を頭から（`StartLine` が無いか 1 以下）読んだものを Skill に直す。人が `/<名前>` で呼んだ skill は本文が直に入り道具の呼び出しが無いので、知らせない（Claude Code で人が `/superpowers:…` と打ったときと同じ） |
 
-  skill の有る無しは `~/.gemini/config/skills` で見る（skill が無いマシンでは黙る）。文の中の Claude Code 固有の言い方（`Skill tool` など）は、アダプタが渡す `PJP_HOOK_AGENT=agy` で外す
+  skill の有る無しは `~/.gemini/config/skills` で見る（skill が無いマシンでは黙る）。文の中の Claude Code 固有の言い方（`Skill tool` など）は、入口が渡す `PJP_HOOK_AGENT=agy` で外す
   - `bootstrap-agy-keybindings.sh` (order 50): `~/.gemini/antigravity-cli/keybindings.json` の `prompt.submit_alternate = ["ctrl+enter", "alt+m"]` のみ部分管理（他キーと順序を維持、変更時のみ退避）
   - `bootstrap-agy-settings.sh` (order 50): `~/.gemini/antigravity-cli/settings.json` の `statusLine` のみ部分管理（他キーと順序を維持、変更時のみ退避、`0600`）
 
@@ -5985,17 +5987,17 @@ OpenAI の Codex CLI（`codex`）は `home/modules/packages.nix` が `nix/pkgs/c
 - `~/.codex/skills/`: 公開 skill（`metadata.pjp-targets` と無効一覧で選別し実体ビルド展開）と `hc` skill、superpowers の skill（[後述](#superpowers-を-agycodex-に配る)）。
   frontmatter に `disable-model-invocation: true` がある skill（Claude Code が自分では呼ばない skill。Codex はこの鍵を読まない）には、`pjp-render` が
   `agents/openai.yaml`（`policy.allow_implicit_invocation: false`。暗黙には呼ばず、`$<名前>` で名指ししたときだけ使う）も書く（`bootstrap-codex-skills.sh` で配る private の skill も同じ）
-- `~/.codex/hooks/`: PreToolUse アダプタ (`codex-pretool-adapter.sh`) と 7 つの guard スクリプト（`public-vocab-guard.sh` も）、念押しのアダプタ (`codex-nudge-adapter.sh`) と念押しの hook 5 つ (`pr-assignee-nudge.sh`・`video-offer-nudge.sh`・`lang-nudge.sh`・`run-through-nudge.sh`・`ntn-auth-nudge.sh`)
+- `~/.codex/hooks/`: hook の入口 (`bash-hooks.sh`) と Codex の入力・答えの直し方 (`codex-hooks.sh`)、7 つの guard スクリプト（`public-vocab-guard.sh` も）と念押しの hook 5 つ (`pr-assignee-nudge.sh`・`video-offer-nudge.sh`・`lang-nudge.sh`・`run-through-nudge.sh`・`ntn-auth-nudge.sh`)
 - `codex-git`: `GIT_CONFIG_*` を渡して `codex` を起動するラッパー。fish の abbr / bash の alias の `x`・`codex-selector` は `agent-selector codex` を呼ぶ（既定で `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon`）
 - 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
   - `bootstrap-codex-skills.sh` (order 55): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体展開
   - `bootstrap-codex-config.sh` (order 50): `~/.codex/config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "tab"`, `submit = "enter"`) を部分管理（他設定とコメントを保持、変更時のみ退避）。hc send (herdr の space 間のやり取り・`pjp child send`) は貼り付けて Enter で送るので、Enter は作業中でもすぐ送る submit にしておく (Enter を queue にすると、作業中の Codex には積まれるだけでターンが終わるまで届かない)。Ctrl+Enter は submit に入れない (Windows の herdr-app の上では、改行を含む文を貼ると行の区切りが Ctrl+Enter として届き、1 行ごとに送ってしまうため。Linux も Windows と同じ値にする)。前の値 (`queue = "enter"`, `submit = "ctrl-enter"`・`submit = ["enter", "ctrl-enter"]`) は `--update` で書き換わる
-  - `bootstrap-codex-hooks.sh` (order 50): `~/.codex/hooks.json` の `PreToolUse`・`PostToolUse` の dotfiles のコマンド登録（`codex-pretool-adapter.sh`・`codex-nudge-adapter.sh` で始まるもの）のみを部分管理（他設定を保持、変更時のみ退避）
-- guard は、Claude Code の guard の判定をそのまま使い、`codex-pretool-adapter.sh` がツール名と引数を直して流す。シェル（`Bash`。古い版の `shell`・`exec_command`・`shell_command` も）は `tool_input.command` を、`tool_input.workdir` が在る dir ならそれを cwd にする。
+  - `bootstrap-codex-hooks.sh` (order 50): `~/.codex/hooks.json` の `PreToolUse`・`PostToolUse` の dotfiles のコマンド登録のみを部分管理（他設定を保持、変更時のみ退避）。guard と念押しは、event ごとに入口（`bash-hooks.sh <event> codex`）を 1 件だけ登録する（[フックの登録](#フックの登録冪等更新時も毎回走る)の入口と同じ。道具を 1 回使うたびに起きるプログラムが、hook の数だけ増えない）
+- guard は、Claude Code の guard の判定をそのまま使い、入口がツール名と引数を直して流す。シェル（`Bash`。古い版の `shell`・`exec_command`・`shell_command` も）は `tool_input.command` を、`tool_input.workdir` が在る dir ならそれを cwd にする。
   ファイルの編集の `apply_patch` は、patch の文（`tool_input.command`。版によって `input`・`patch`・`raw_input`）の `*** Add File:`・`*** Move to:` を Write、`*** Update File:`・`*** Delete File:` を Edit に直し、ファイルごとに guard を流す（どれかが止めれば止める）。
-  Codex の matcher は `apply_patch` を `Write`・`Edit` の名でも当てるので、その名で patch が来ても同じに読む。書き先を見る guard（`docs-guard.sh`・`nix-managed-guard.sh`）の matcher に `apply_patch` を入れ、
-  [public 語彙の関門](#public-な-repo-へ出す前に業務や-private-の語を確かめるフック)（`public-vocab-guard.sh`）はシェルに置く
-- 念押しの hook（nudge）は、Claude Code の念押しの判定をそのまま使い、`codex-nudge-adapter.sh` がツール名・引数・出力の形を直して流す。
+  Codex の matcher は `apply_patch` を `Write`・`Edit` の名でも当てるので、その名で patch が来ても同じに読む。書き先を見る guard（`docs-guard.sh`・`nix-managed-guard.sh`）も `apply_patch` で流し、
+  [public 語彙の関門](#public-な-repo-へ出す前に業務や-private-の語を確かめるフック)（`public-vocab-guard.sh`）はシェルで流す
+- 念押しの hook（nudge）は、Claude Code の念押しの判定をそのまま使い、入口がツール名・引数・出力の形を直して流す。
   Codex の PreToolUse・PostToolUse は Claude Code と同じく `hookSpecificOutput.additionalContext` で文脈に文を足せるので、Claude Code と同じ event・同じ時に届く:
 
   | 念押し | Codex での置き方 |
@@ -6004,7 +6006,7 @@ OpenAI の Codex CLI（`codex`）は `home/modules/packages.nix` が `nix/pkgs/c
   | video-offer | PostToolUse（シェルと `apply_patch`。patch の `*** Add File:` を「新しく作った」と読む） |
   | lang | PreToolUse（シェル） |
   | ntn-auth | PreToolUse と PostToolUse（シェル）。Codex は 0 以外で終わったコマンドも PostToolUse に渡すので、Claude Code の PostToolUseFailure に当たるものは要らない |
-  | run-through | PostToolUse（シェル）。Codex に Skill tool は無く、暗黙に選んだ skill は一覧のパスの `SKILL.md` をシェルで開いて読むので、アダプタはコマンドの中の `<置き場>/skills/<名前>/SKILL.md`（置き場は `~/.codex`・`$CODEX_HOME`・`${CODEX_HOME}` の字か、展開した `${CODEX_HOME:-~/.codex}`）ごとに Skill を作る（`exit_code` が 0 でなければ読めなかったとみる）。人が `$<名前>` で呼んだ skill は本文が直に入り、知らせない |
+  | run-through | PostToolUse（シェル）。Codex に Skill tool は無く、暗黙に選んだ skill は一覧のパスの `SKILL.md` をシェルで開いて読むので、入口はコマンドの中の `<置き場>/skills/<名前>/SKILL.md`（置き場は `~/.codex`・`$CODEX_HOME`・`${CODEX_HOME}` の字か、展開した `${CODEX_HOME:-~/.codex}`）ごとに Skill を作る（`exit_code` が 0 でなければ読めなかったとみる）。人が `$<名前>` で呼んだ skill は本文が直に入り、知らせない |
 
   skill の有る無しは `${CODEX_HOME:-~/.codex}/skills` で見る。足した hook と中身を変えた hook は、Codex の `/hooks` で信頼すると動く
 

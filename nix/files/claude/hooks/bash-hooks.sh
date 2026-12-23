@@ -118,6 +118,7 @@ dotfiles_agent_use() {
     ['.tool_input.command']=${dotfiles_in_command[$1]}
   )
   if [[ ${dotfiles_hook_file} == *-nudge.sh ]]; then
+    # shellcheck disable=SC2154 # 隣の <エージェント>-hooks.sh が入れる
     export CLAUDE_CONFIG_DIR=${dotfiles_agent_config} PJP_HOOK_AGENT=${dotfiles_hook_agent}
   fi
   # パスで渡された hook は、入力を stdin からも読める

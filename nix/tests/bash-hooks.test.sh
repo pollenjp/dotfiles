@@ -262,7 +262,7 @@ is "打った後の軽いコマンドで jq は 0 回" "$(jq_calls PostToolUse '
 echo "== 並べる hook"
 
 for ev in PreToolUse PostToolUse; do
-  names=$(sed -n "/^  ${ev}/,/;;/p" "${hooks}/bash-hooks.sh" | tr '\n' ' ' | sed 's/.*names=(\([^)]*\)).*/\1/')
+  names=$(sed -n "/^  claude:${ev}/,/;;/p" "${hooks}/bash-hooks.sh" | tr '\n' ' ' | sed 's/.*names=(\([^)]*\)).*/\1/')
   read -r -a listed <<<"${names}"
   want=("${pre[@]}")
   [[ ${ev} == PreToolUse ]] || want=("${post[@]}")

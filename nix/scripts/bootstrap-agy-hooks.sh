@@ -20,7 +20,7 @@
 #
 # ## guard と念押しの hook (キー dotfiles-hooks)
 #
-# agy は合う hook を 1 本ずつ順に起こすので、1 本ずつ登録すると、コマンドを 1 回打つたびに hook の数だけ待つ (dotfiles-private の ADR 174)。
+# agy は合う hook を 1 本ずつ順に起こすので、1 本ずつ登録すると、コマンドを 1 回打つたびに hook の数だけ待つ (dotfiles-private の ADR 176)。
 # event ごとに 1 件だけ登録し、入口 bash-hooks.sh (`bash-hooks.sh <event> agy`) が入力を 1 回だけ直し、道具に合う hook を並べて流す。どの道具で
 # どの hook を流すかは入口の隣の agy-hooks.sh が持ち、ここの matcher はその道具を全部並べる。
 #

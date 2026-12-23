@@ -33,6 +33,8 @@
 # 最初の 1 つ、additionalContext は (止めるときも) 全部として読む (codex-rs/hooks/src/events/pre_tool_use.rs) ので、まとめた答えも同じにする。
 # 流す hook の並びは、1 本ずつ登録していたときの順と同じ。答えずに終わった hook の名前は systemMessage で会話の画面に出す。
 
+# shellcheck disable=SC2034,SC2154 # 入口 bash-hooks.sh と変数を渡し合う (ファイル全体)
+
 # 念押しの hook が skill の有る無しを見る dir。skillOverrides を書く settings.json は無いので、skill があれば知らせる
 dotfiles_agent_config=${CODEX_HOME:-${HOME}/.codex}
 

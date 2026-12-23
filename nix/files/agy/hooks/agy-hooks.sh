@@ -46,6 +46,8 @@
 #
 # どんな失敗でも exit 0 で終え、妥当な JSON を返す (agy は不正な出力を記録して通す)。
 
+# shellcheck disable=SC2034,SC2154 # 入口 bash-hooks.sh と変数を渡し合う (ファイル全体)
+
 # 念押しの hook が skill の有る無しを見る dir。skillOverrides を書く settings.json は無いので、skill があれば知らせる
 dotfiles_agent_config=${HOME}/.gemini/config
 dotfiles_agy_pending=scratch/dotfiles-nudge.jsonl
