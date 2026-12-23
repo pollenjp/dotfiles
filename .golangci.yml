@@ -1,0 +1,23 @@
+# golangci-lint (v2) の設定。git が追う go.mod の module のどれも、この 1 つを読む (golangci-lint は、今のディレクトリから上へ探す)。
+# 流すのは nix/scripts/check-go.sh。版は .github/mise.toml。
+version: "2"
+
+linters:
+  default: none # 版を上げても、効く linter が勝手に増えないように並べる
+  enable:
+    - bodyclose
+    - errcheck
+    - errorlint
+    - govet
+    - ineffassign
+    - misspell
+    - nilerr
+    - staticcheck
+    - unused
+  exclusions:
+    presets:
+      - common-false-positives
+
+formatters:
+  enable:
+    - gofmt

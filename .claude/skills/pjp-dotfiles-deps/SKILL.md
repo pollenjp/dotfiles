@@ -41,7 +41,9 @@ dotfiles の依存の更新の、この repo 固有の手順と設定 (repo の�
 | mise のグローバルの道具 (go・node・usage) | repo に版を書いていない。ここでは上げず、merge の後の反映で案内する (「反映」)。claude は mise でなく pins の claude-code |
 | Windows の mise の go (`win/mise/dotfiles-tools.toml`) | 版は repo に固定しているが、repo の口に入れていない (新しい版は Windows の runner の手順 `mise-tools` が知らせる)。上げるときは `win/README.md` の「mise で入れる道具 (go)」の「上げるとき」 |
 
-ほかの対象 (`nix/flake.lock`・印 `# release-source:` のある `nix/pkgs/ntn`・GitHub Actions) は、依存の更新の skill のいつもの扱いのまま。
+ほかの対象 (`nix/flake.lock`・印 `# release-source:` のある `nix/pkgs/ntn`・GitHub Actions・Go の検査の道具の `.github/mise.toml` と `mise.lock`) は、
+依存の更新の skill のいつもの扱いのまま。`go.mod` の `go` の行は下限で、標準ライブラリの脆弱性でも上げない (上げるのは `.github/mise.toml` の go と、
+`nix/flake.lock` の nixpkgs。わけは `nix/README.md` の「CI」)。
 
 ## 人が決めること
 
@@ -98,7 +100,7 @@ CI の `cargo-lock-vulns` は、git が追う `Cargo.lock` に受け入れてい
   Claude はこの PC の Windows 側を書き換えない)
 - 閉包スキャンは、flake.lock を上げる `update` が挟むゲートだけ (別には流さない)
 - PR を出すと、CI の `nix` (lint・lock-age・閉包スキャン) と、触った所に応じて `winget-versions`・`herdr-app-installers`・`codex-version`・
-  `claude-code-version` (書いた版と sha256)・`cargo-lock-vulns` が走る。落ちたら直すか、直せなければ PR の本文に書く
+  `claude-code-version` (書いた版と sha256)・`cargo-lock-vulns`・`go` が走る。落ちたら直すか、直せなければ PR の本文に書く
 
 ## 反映
 

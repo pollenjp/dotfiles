@@ -12,7 +12,7 @@ import (
 )
 
 // 要求元はダイアログに気付く前に終わっていることが多い (Claude Code の GitHub SSH の確かめは 3 秒で kill される) ので、exe-exec-trace が
-// journald に残した直近の記録からも木を出す (dotfiles-private の ADR 020)。
+// journald に残した直近の記録からも木を出す (ADR 020)。
 
 const (
 	// traceUnit は記録を残す unit の名前。nix/home/modules/exe-exec-trace.nix が生成する unit と同じ (テストが比べる)

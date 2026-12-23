@@ -10,8 +10,8 @@
 # ## 確かめること
 #
 #   - 先頭のコメントに「## 確かめること」で始まる行があり、その下に空でない行があれば通る。先頭のコメントは、
-#     *.test.sh と *.nix は 1 行目から続く # の行、*.test.mjs は // の行、nix/pkgs/*/test_*.py は module の
-#     docstring。nix/pkgs の test_*.py でない .py は見ない
+#     *.test.sh と *.nix は 1 行目から続く # の行、*.test.mjs と nix/pkgs/*/*_test.go は // の行、nix/pkgs/*/test_*.py は
+#     module の docstring。nix/pkgs のテストでない .go と .py は見ない
 #   - 書き方の揺れは通す: 見出しの後ろの続き (「 (script ごと)」「（script ごと）」「:」)・CRLF・末尾に改行の
 #     無いファイル・*.test.mjs と test_*.py の shebang・docstring の前の coding の行と空行
 #   - 無いテストがあれば、全部の名前を出して exit 1。先頭のコメントの外 (空行やコードの後・class の docstring)
@@ -50,6 +50,7 @@ ng() {
 good_sh=$'#!/usr/bin/env bash\n# shellcheck shell=bash\n#\n# 何かを確かめる。\n#\n# ## 確かめること\n#\n#   - sh の 1 つ目\n#   - sh の 2 つ目\n#\n# ## 作り\n#\n# 作りの説明\n\nset -u\necho done'
 good_nix=$'# 何かを評価時に確かめる。\n#\n# ## 確かめること\n#\n#   - nix の 1 つ目\n{ lib }:\nlib'
 good_mjs=$'// 何かを確かめる。\n//\n// ## 確かめること\n//\n//   - mjs の 1 つ目\n\nimport fs from "node:fs";'
+good_go=$'// 何かのテスト。\n//\n// ## 確かめること\n//\n//   - go の 1 つ目\npackage main\n\nimport "testing"'
 good_py=$'"""何かのテスト。\n\n## 確かめること\n\n- py の 1 つ目\n"""\n\nimport unittest'
 
 # $1: ケースの名前。<work>/<ケース>/nix に tests/ と pkgs/ を作り、nix の場所を出す
@@ -93,18 +94,20 @@ hint='「## 確かめること」の文字はあるが'
 
 echo "== check-test-headers.sh: ${script}"
 
-# 1. 4 種類とも見出しがあれば通る。nix/pkgs の test_*.py でない .py は数えない
+# 1. 5 種類とも見出しがあれば通る。nix/pkgs のテストでない .go と .py は数えない
 n=$(new_nix t1)
 put "${n}/tests/a.test.sh" "${good_sh}"
 put "${n}/tests/b.nix" "${good_nix}"
 put "${n}/tests/c.test.mjs" "${good_mjs}"
+put "${n}/pkgs/gotool/main_test.go" "${good_go}"
+put "${n}/pkgs/gotool/main.go" $'package main\n\nfunc main() {}'
 put "${n}/pkgs/tool/test_tool.py" "${good_py}"
 put "${n}/pkgs/tool/tool.py" $'import sys\nprint(sys.argv)'
 run "${n}"
-if [[ $(rc "${n}") == 0 && ! -s $(errf "${n}") ]] && grep -q '4 本' "$(outf "${n}")"; then
-  ok "4 種類 (*.test.sh・*.nix・*.test.mjs・test_*.py) とも見出しがあれば通る (4 本と数える)"
+if [[ $(rc "${n}") == 0 && ! -s $(errf "${n}") ]] && grep -q '5 本' "$(outf "${n}")"; then
+  ok "5 種類 (*.test.sh・*.nix・*.test.mjs・*_test.go・test_*.py) とも見出しがあれば通る (5 本と数える)"
 else
-  ng "4 種類とも見出しがある" "rc=$(rc "${n}") out=$(out "${n}") err=$(err "${n}")"
+  ng "5 種類とも見出しがある" "rc=$(rc "${n}") out=$(out "${n}") err=$(err "${n}")"
 fi
 
 # 2. 書き方の揺れは通す
@@ -143,10 +146,11 @@ put "${n}/tests/good.test.sh" "${good_sh}"
 put "${n}/tests/no-heading.test.sh" $'#!/usr/bin/env bash\n# 説明だけ\n\nset -u'
 put "${n}/tests/no-heading.nix" $'# 何かを評価時に確かめる。\n#\n#   - 箇条だけ\n{ lib }:\nlib'
 put "${n}/tests/no-heading.test.mjs" $'// 何かを確かめる。\n//\n// ## なぜ JavaScript なのか\n\nimport fs from "node:fs";'
+put "${n}/pkgs/tool/main_test.go" $'// 何かのテスト。\npackage main'
 put "${n}/pkgs/tool/test_tool.py" $'"""何かのテスト。"""\n\nimport unittest'
 run "${n}"
 missing_all=1
-for f in tests/no-heading.test.sh tests/no-heading.nix tests/no-heading.test.mjs pkgs/tool/test_tool.py; do
+for f in tests/no-heading.test.sh tests/no-heading.nix tests/no-heading.test.mjs pkgs/tool/main_test.go pkgs/tool/test_tool.py; do
   grep -qF "nix/${f}" "$(errf "${n}")" || missing_all=0
 done
 if [[ $(rc "${n}") == 1 && ${missing_all} == 1 ]] && ! grep -qF 'good.test.sh' "$(errf "${n}")" \
@@ -165,6 +169,7 @@ for bad in \
   "c.nix|"$'# 説明\n{ lib }:\n# ## 確かめること\nlib' \
   "d.test.sh|"$'#!/usr/bin/env bash\n# ### 確かめること\n#   - 見出しの深さが違う' \
   "e.test.sh|"$'#!/usr/bin/env bash\n# ## 確かめること\n#\n# ## 作り\n#   - 下が空' \
+  "pkgs/tool/main_test.go|"$'// 何かのテスト。\npackage main\n\n// ## 確かめること\n//\n//   - 関数の説明' \
   "pkgs/tool/test_tool.py|"$'"""何かのテスト。"""\n\nimport unittest\n\n\nclass T(unittest.TestCase):\n    """## 確かめること"""'; do
   i=$((i + 1))
   n=$(new_nix "t4-${i}")
@@ -231,6 +236,11 @@ want_show='== nix/tests/a.test.sh
 ## 確かめること
 
   - mjs の 1 つ目
+
+== nix/pkgs/gotool/main_test.go
+## 確かめること
+
+  - go の 1 つ目
 
 == nix/pkgs/tool/test_tool.py
 ## 確かめること

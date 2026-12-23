@@ -450,6 +450,7 @@
           # osv-scanner は偽物 (ネットワークに出ない)。git の repo を作って git ls-files を本物の git で流す
           check-cargo-lock-vulns-test = scriptTest "check-cargo-lock-vulns" ./scripts/check-cargo-lock-vulns.sh;
           check-test-headers-test = scriptTest "check-test-headers" ./scripts/check-test-headers.sh;
+          check-go-test = scriptTest "check-go" ./scripts/check-go.sh;
           check-skill-dir-refs-test = scriptTest "check-skill-dir-refs" ./scripts/check-skill-dir-refs.sh;
           # skill pjp-dotfiles-apply-all の scripts/ を渡す (target.sh と detached-apply.sh)。動いている setup を ps で見て、
           # setup を setsid で切り離すので、procps と util-linux を足して流す
