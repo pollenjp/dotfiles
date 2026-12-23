@@ -31,7 +31,7 @@ pub const NAME: &str = "ref-review-gate";
 /// 写した元 (この repo の `.claude/skills/pjp-dotfiles-ref-review/scripts/pr_gate.py`。agent-skills の雛形の写し) の中身 (改行を LF に
 /// そろえたもの) の sha256。元を写し直したら試験が落ちるので、差分を見て、見分け・印・止める文に関わる変更ならここの写しを直してから
 /// 新しい値にする
-pub const PORTED_SHA256: &str = "924bc49a5c62c7d68ef8070f1384adb6029e364ad1b7c271b204d584cd6bae31";
+pub const PORTED_SHA256: &str = "5d8f8a5d6d9a5444dfd9ea5bf212a46ce3a3cbbe05f010db7815d11418b3b9c5";
 /// 印の置き場 (git の共通ディレクトリの下)
 pub const MARK_DIR: &str = "ref-review";
 /// 印を残す日数 (印を付けるときに、これより古い印を消す)

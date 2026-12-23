@@ -784,7 +784,7 @@ def _scan_argv(argv: list[str], scan: Scan, depth: int, cwd: str | None) -> str 
         return None
     inner: list[str] | None = None
     script: str | None = None
-    if program == "gh":
+    if program.lower() == "gh":  # Windows は実行ファイルの名前の大文字と小文字を分けない (GH・Gh.exe)
         _scan_gh(args, scan, cwd)
     elif program in WRAPPER_OPTIONS:
         inner = _wrapped(program, args)
@@ -991,7 +991,7 @@ def _early_exit(passes: str) -> str:
     書いた型は長い入力で遅くなるので、1 つずつ見る"""
     words = "|".join(f"*{sub}*" for sub in GATED)
     return (
-        f"i=$(cat 2>/dev/null); case $i in *gh[!a-zA-Z0-9_]*) ;; *) {passes} ;; esac;"
+        f"i=$(cat 2>/dev/null); case $i in *[gG][hH][!a-zA-Z0-9_]*) ;; *) {passes} ;; esac;"
         f" case $i in {words}) ;; *) {passes} ;; esac; "
     )
 
@@ -1138,46 +1138,33 @@ def _run_registered(command: str, project: Path, env: dict, payload: dict) -> su
     )
 
 
-def _check_without_python(agent: str, command: str, project: Path, env: dict, payload: dict) -> bool:
-    """python3 が動かないホスト (Windows の WindowsApps の stub の形: 何もしない呼び出しも 0 でない値で終わる) で、登録の
-    command が gh pr create を黙って通すか (Claude Code・Codex は終了コード 0 で何も出さない。agy は allow だけを出す)。
-    PATH の頭に、その形の python3 を置いて流す"""
-    with tempfile.TemporaryDirectory() as tmp:
-        stub = Path(tmp) / "python3"
-        stub.write_text("#!/bin/sh\necho 'python3 stub' >&2\nexit 49\n", encoding="utf-8")
-        stub.chmod(0o755)
-        path = tmp + os.pathsep + env.get("PATH", os.defpath)
-        proc = _run_registered(command, project, dict(env, PATH=path), payload)
-    out = proc.stdout.decode("utf-8", "replace").strip()
-    err = proc.stderr.decode("utf-8", "replace").strip()
+def _check_without_python(agent: str, command: str, project: Path, env: dict) -> bool:
+    """python3 が動かないホスト (Windows の WindowsApps の stub の形: 何もしない呼び出しも 0 でない値で終わる) で、登録の command が
+    黙って通し (Claude Code・Codex は終了コード 0 で何も出さない。agy は allow だけを出す)、PR を出すコマンドのほかでは python3 を
+    起こさないか (_early_exit)。頭で落ちた登録も python3 を起こさないので、終了コードと出力も見る。PATH の頭に、その形で、呼ばれたら
+    印のファイルを作る python3 を置いて流す。入力の cwd には、gh で始まる字 (ghq・github) が入る"""
     want = '{"decision":"allow"}' if agent == "agy" else ""
-    ok = proc.returncode == 0 and out == want and err == ""
-    got = "黙って通す" if ok else f"終了コード {proc.returncode}・出力 {out!r}・エラー {err!r}"
-    print(
-        f"{'ok' if ok else 'NG'}  python3 が動かないホストで gh pr create -> {got}"
-        + ("" if ok else " (ほしいのは、python3 を起こさずに黙って通すこと)")
-    )
-    return ok
-
-
-def _check_light(agent: str, command: str, project: Path, env: dict) -> bool:
-    """ふつうのコマンドで python3 を起こさず、PR を出すコマンドでは起こすか (登録の頭の _early_exit)。PATH の頭に、呼ばれたら印の
-    ファイルを作る python3 を置いて流す。入力の cwd には、gh で始まる字 (ghq・github) が入る"""
+    good = True
     with tempfile.TemporaryDirectory() as tmp:
         called = Path(tmp) / "called"
         stub = Path(tmp) / "python3"
-        stub.write_text(f"#!/bin/sh\n: >{shlex.quote(str(called))}\nexit 49\n", encoding="utf-8")
+        stub.write_text(
+            f"#!/bin/sh\n: >{shlex.quote(str(called))}\necho 'python3 stub' >&2\nexit 49\n", encoding="utf-8"
+        )
         stub.chmod(0o755)
         env = dict(env, PATH=tmp + os.pathsep + env.get("PATH", os.defpath))
-        started = {}
         for line in ("ls", "cat ~/ghq/github.com/o/new.md", "gh pr view 1", "gh pr create"):
             payload = dict(_payload(agent, line, project), cwd="/home/u/ghq/github.com/o/r")
-            _run_registered(command, project, env, payload)
-            started[line] = called.exists()
+            proc = _run_registered(command, project, env, payload)
+            out = proc.stdout.decode("utf-8", "replace").strip()
+            err = proc.stderr.decode("utf-8", "replace").strip()
+            started = called.exists()
             called.unlink(missing_ok=True)
-    ok = started == {line: line == "gh pr create" for line in started}
-    print(f"{'ok' if ok else 'NG'}  ls などでは python3 を起こさない" + ("" if ok else f" (起こしたか: {started})"))
-    return ok
+            ok = (proc.returncode, out, err, started) == (0, want, "", line == "gh pr create")
+            got = f"終了コード {proc.returncode}・出力 {out!r}・エラー {err!r}・python3 を起こした: {started}"
+            print(f"{'ok' if ok else 'NG'}  python3 が動かないホストで {line} -> {'黙って通す' if ok else got}")
+            good = good and ok
+    return good
 
 
 def check_hook(agent: str, settings: Path) -> int:
@@ -1201,7 +1188,7 @@ def check_hook(agent: str, settings: Path) -> int:
         ("gh \\\n  pr create", "deny"),
         ("echo x\n\tgh\tpr\tcreate", "deny"),
         ("bash -c 'gh pr create'", "deny"),
-        ("$env:GH_DEBUG='1'; gh.exe pr create", "deny"),
+        ("$env:GH_DEBUG='1'; Gh.exe pr create", "deny"),
         (f"{SKIP_VAR}='確かめ' gh pr create", "allow"),
         ("gh pr view 1", "allow"),
         ("ls", "allow"),
@@ -1229,8 +1216,7 @@ def check_hook(agent: str, settings: Path) -> int:
             ok = got == want
             failed += not ok
             print(f"{'ok' if ok else 'NG'}  {line!r} -> {got}" + ("" if ok else f" (ほしいのは {want})"))
-        failed += not _check_without_python(agent, command, project, env, _payload(agent, "gh pr create", project))
-        failed += not _check_light(agent, command, project, env)
+        failed += not _check_without_python(agent, command, project, env)
     if failed:
         print(f"{skill}: hook が狙いどおりに動きません。登録のパス・python3 を確かめ、hook-config --write で書き直す")
         return 1
