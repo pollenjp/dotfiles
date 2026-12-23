@@ -8,8 +8,6 @@
 //! pjp pack check [--root DIR]... [--partial]
 //! ```
 //!
-//! `check` が見るハブの雛形は [`HUB_TEMPLATES`] (hc 版のハブの雛形と、足し分の重ね。spec §7.2)。
-//!
 //! 1 つの skill は pack をいくつでも書ける (`pjp-pack: notion docs`。先頭が主の pack)。書いた pack すべてに入り、入口すべての
 //! 目録に節を持つ。主でない入口の節には主の入口への案内を書く (docs/superpowers/specs/2026-11-15-skill-multi-pack-design.md)。
 
@@ -28,13 +26,6 @@ pub use read::{CANON_HINT, ENTRY_PREFIX, is_pack_name};
 /// 同期された skill の名前の頭 (`--settings` の key)。
 pub const SYNCED_PREFIX: &str = "anthropic-skills:";
 
-/// ハブの雛形 (root からの相対。`/` 区切り)。hc 版のハブ (claude-skills の写しの雛形。片付けの PR まで) と、hc 版のハブの足し分の
-/// 重ね (公開の pjp-hc-hub には雛形のファイルが無い。skillOverrides は足し分が重ねる。dotfiles-private の ADR 124)。
-pub const HUB_TEMPLATES: [&str; 2] = [
-    "pjp-hc-hub/assets/hub/settings.json",
-    "pjp-hc-hub-private/assets/hub/settings.overlay.json",
-];
-
 const USAGE: &str = "\
 pjp pack — skill の pack (話題ごとの組) を SKILL.md の metadata (pjp-pack) から組み立てる
 
@@ -48,8 +39,8 @@ pjp pack — skill の pack (話題ごとの組) を SKILL.md の metadata (pjp-
   settings  子の claude の起動の引数 --settings に渡す JSON を 1 行で出す。選んだ pack のどれかに入る skill を \"on\" にする
             ({\"skillOverrides\": {\"pjp-plantuml\": \"on\", …}})。--synced pdf で \"anthropic-skills:pdf\": \"on\" も足す。
             落ちたら stdout に何も出さない (終了コード 2)
-  check     割り当て (metadata の pjp-pack)・入口の目録 (## <skill> の節)・ハブの雛形の食い違いを ERROR / WARN の行で
-            stderr に出す。ERROR があれば終了コード 1
+  check     割り当て (metadata の pjp-pack) と入口の目録 (## <skill> の節) の食い違いを ERROR / WARN の行で stderr に出す。
+            ERROR があれば終了コード 1
 
   --root DIR  skill を読む場所 (<DIR>/<名前>/SKILL.md)。繰り返せる。既定は ${CLAUDE_CONFIG_DIR:-~/.claude}/skills
   --partial   (check) root がこの PC の skill の一部 (claude-skills の repo だけなど)。root に無い skill を確かめない
@@ -613,193 +604,6 @@ fn check_skills(packs: &Packs, partial: bool, rep: &mut Report<'_>) {
     }
 }
 
-/// ハブの雛形の skillOverrides の on を見る。雛形ごとに、それを持つ最初の root のものを見る。
-///
-/// on の skill はどれも、丸ごと on の pack (`pack_want` が全部 on の pack) のどれかに入っていること (spec 2026-11-15 §2.5)。
-/// 複数の pack に入る skill のために一部だけ on になった pack は咎めない。
-fn check_hub(packs: &Packs, roots: &[PathBuf], partial: bool, rep: &mut Report<'_>) {
-    for template in HUB_TEMPLATES {
-        let Some(path) = roots
-            .iter()
-            .map(|r| template.split('/').fold(r.clone(), |p, c| p.join(c)))
-            .find(|p| p.is_file())
-        else {
-            continue;
-        };
-        check_hub_template(packs, &path, template, partial, rep);
-    }
-}
-
-fn check_hub_template(
-    packs: &Packs,
-    path: &Path,
-    label: &str,
-    partial: bool,
-    rep: &mut Report<'_>,
-) {
-    let data: Value = match std::fs::read(path)
-        .map_err(|e| e.to_string())
-        .and_then(|b| String::from_utf8(b).map_err(|e| e.to_string()))
-        .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
-    {
-        Ok(v) => v,
-        Err(e) => {
-            rep.err(label, &format!("JSON として読めません ({e})"));
-            return;
-        }
-    };
-    let overrides = match data.get("skillOverrides") {
-        None | Some(Value::Null) => return,
-        Some(Value::Object(o)) => o,
-        Some(_) => {
-            rep.err(label, "skillOverrides が object ではありません");
-            return;
-        }
-    };
-    let on: BTreeSet<&str> = overrides
-        .iter()
-        .filter(|(_, v)| v.as_str() == Some("on"))
-        .map(|(k, _)| k.as_str())
-        .collect();
-    // 目録から引く skill の pack (名前の順)。root に無い skill・割り当てを読めない skill は、これで数える
-    let mut catalog_packs: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for (p, entry_name) in &packs.entries {
-        let mut seen = BTreeSet::new();
-        for n in &packs.skills[entry_name].catalog {
-            if seen.insert(n.as_str()) {
-                catalog_packs
-                    .entry(n.as_str())
-                    .or_default()
-                    .push(p.as_str());
-            }
-        }
-    }
-
-    // on の skill ごとに、入る pack を決める
-    let mut on_packs: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for &k in &on {
-        match packs.skills.get(k) {
-            Some(s) if !s.problems.is_empty() => {
-                // 読めない形は、その skill の行で出した。目録にあれば、目録の pack に入るものとして数える
-                if let Some(ps) = catalog_packs.get(k) {
-                    on_packs.insert(k, ps.clone());
-                }
-            }
-            Some(s) if s.is_entry() => {
-                rep.err(label, &format!("{k} は入口 (常駐) なので on にしなくてよい"));
-            }
-            Some(s) if s.packs.is_empty() => match catalog_packs.get(k) {
-                // 目録にあるのに割り当てが無い。それは目録の検査が出すので、ここでは目録の pack に数えるだけ
-                Some(ps) => {
-                    on_packs.insert(k, ps.clone());
-                }
-                None => rep.err(
-                    label,
-                    &format!("{k} は pack の skill ではありません (on にするのは pack の skill だけ)"),
-                ),
-            },
-            Some(s) if s.disabled => {
-                rep.err(label, &format!("{k} は disable-model-invocation なので on にしない"));
-            }
-            Some(s) => {
-                on_packs.insert(k, s.packs.iter().map(String::as_str).collect());
-            }
-            None => match catalog_packs.get(k) {
-                Some(ps) => {
-                    on_packs.insert(k, ps.clone());
-                    if partial {
-                        rep.unverified.insert(k.to_owned());
-                    }
-                    // partial でなければ、見つからないことは目録の検査が出す
-                }
-                None => rep.err(
-                    label,
-                    &format!("{k} はどの入口の目録にもありません (名前の打ち間違いか、pack の skill ではない)"),
-                ),
-            },
-        }
-    }
-
-    // 入口の無い pack (書き違い) は、その skill だけで丸ごと on に見えるので数えない (入口の無いことは check_skills が出す)
-    let on_packs: BTreeMap<&str, Vec<&str>> = on_packs
-        .into_iter()
-        .filter_map(|(k, ps)| {
-            let kept: Vec<&str> = ps
-                .into_iter()
-                .filter(|p| packs.entries.contains_key(*p))
-                .collect();
-            (!kept.is_empty()).then_some((k, kept))
-        })
-        .collect();
-    // pack ごとの足りない skill (空なら丸ごと on)。どの pack も丸ごと on でない skill を咎める
-    let mut missing: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for &p in on_packs.values().flatten() {
-        missing.entry(p).or_insert_with(|| {
-            pack_want(packs, p)
-                .into_iter()
-                .filter(|n| !on.contains(n))
-                .collect()
-        });
-    }
-    let uncovered: Vec<(&str, &Vec<&str>)> = on_packs
-        .iter()
-        .filter(|(_, ps)| ps.iter().all(|p| !missing[p].is_empty()))
-        .map(|(k, ps)| (*k, ps))
-        .collect();
-    // pack が 1 つの skill は、その pack を丸ごと on にするしかない
-    let must: BTreeSet<&str> = uncovered
-        .iter()
-        .filter(|(_, ps)| ps.len() == 1)
-        .map(|(_, ps)| ps[0])
-        .collect();
-    for p in &must {
-        for n in &missing[p] {
-            rep.err(
-                label,
-                &format!("pack {p} の {n} がありません (ハブでは pack を丸ごと on にする)"),
-            );
-        }
-    }
-    // 複数の pack に入る skill は、そのどれかが上で出ていれば、それを丸ごとにすれば片付くので重ねて出さない
-    for (k, ps) in &uncovered {
-        if ps.len() == 1 || ps.iter().any(|p| must.contains(p)) {
-            continue;
-        }
-        let detail: Vec<String> = ps
-            .iter()
-            .map(|p| format!("{p} の {}", missing[p].join("・")))
-            .collect();
-        rep.err(
-            label,
-            &format!(
-                "{k} の入る pack ({}) が、どれも丸ごと on になっていません ({} がありません。ハブでは、どれか 1 つの pack を丸ごと on にする)",
-                ps.join("・"),
-                detail.join("、")
-            ),
-        );
-    }
-}
-
-/// pack を丸ごと on にするとき on にする skill: disable-model-invocation でない skill と、目録にあって root に無い skill
-/// (pack.py の `pack_want`)。
-fn pack_want<'a>(packs: &'a Packs, p: &str) -> BTreeSet<&'a str> {
-    let mut want: BTreeSet<&str> = packs
-        .members_of(p)
-        .filter(|s| !s.disabled)
-        .map(|s| s.name.as_str())
-        .collect();
-    if let Some(entry) = packs.entry(p) {
-        want.extend(
-            entry
-                .catalog
-                .iter()
-                .filter(|n| !packs.skills.contains_key(*n))
-                .map(String::as_str),
-        );
-    }
-    want
-}
-
 fn cmd_check(roots: &[PathBuf], partial: bool, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     if let Some(problem) = check_roots(roots) {
         say!(err, "pjp pack check: {problem}");
@@ -813,7 +617,6 @@ fn cmd_check(roots: &[PathBuf], partial: bool, out: &mut dyn Write, err: &mut dy
         unverified: BTreeSet::new(),
     };
     check_skills(&packs, partial, &mut rep);
-    check_hub(&packs, roots, partial, &mut rep);
     // 複数の pack に入る skill は 1 つに数える
     let n_members = packs
         .members

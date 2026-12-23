@@ -913,63 +913,25 @@ fn windows_dir_case_and_slashes_are_the_same_hub() {
     assert_eq!(t.commits(&t.hub), 1);
 }
 
-// ---- 雛形の重ね (private な足し分の skill pjp-hc-hub-private の settings.overlay.json)
-
-/// 偽のホームに重ねのファイルを置く。
-fn put_overlay(t: &T, text: &str) -> PathBuf {
-    let p = pjp_hc_hub::templates::overlay_path(&t.sb.home);
-    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-    std::fs::write(&p, text).unwrap();
-    p
-}
-
 fn settings_of(d: &Path) -> serde_json::Value {
     serde_json::from_str(&std::fs::read_to_string(d.join(".claude").join("settings.json")).unwrap())
         .unwrap()
 }
 
+/// 前の雛形は、private な足し分の `skillOverrides` (話題ごとの skill を説明つきにする) を settings.json に重ねていた。作り済みのハブに残ったものは、
+/// 雛形との差として見え、init で消える
 #[test]
-fn without_overlay_the_settings_have_no_skill_overrides() {
-    let t = T::new("overlay-none");
+fn init_drops_the_skill_overrides_of_old_hubs() {
+    let t = T::new("old-overrides");
     t.made(&[]);
-    let v = settings_of(&t.hub);
-    assert!(v.get("skillOverrides").is_none(), "{v}");
-    assert!(v.get("hooks").is_some(), "{v}");
-}
-
-#[test]
-fn overlay_puts_skill_overrides_after_the_hooks_in_the_old_form() {
-    // 重ねた settings.json は、前の雛形 (skillOverrides を雛形に書いていた形) と同じバイト列になる (作り済みのハブを書き直さない)
-    let t = T::new("overlay-form");
-    put_overlay(
-        &t,
-        "{\n  \"skillOverrides\": {\n    \"pjp-b\": \"on\",\n    \"pjp-a\": \"on\"\n  }\n}\n",
+    let settings = t.hub.join(".claude").join("settings.json");
+    let template = std::fs::read_to_string(&settings).unwrap();
+    let head = template.trim_end().strip_suffix('}').unwrap().trim_end();
+    t.sb.write(
+        &settings,
+        format!("{head},\n  \"skillOverrides\": {{\n    \"pjp-a\": \"on\"\n  }}\n}}\n"),
     );
-    t.made(&[]);
-    let written = std::fs::read_to_string(t.hub.join(".claude").join("settings.json")).unwrap();
-    let base = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("assets")
-            .join("hub")
-            .join("settings.json"),
-    )
-    .unwrap()
-    .replace("\r\n", "\n");
-    let head = base.trim_end().strip_suffix('}').unwrap().trim_end();
-    let old_form = format!(
-        "{head},\n  \"skillOverrides\": {{\n    \"pjp-b\": \"on\",\n    \"pjp-a\": \"on\"\n  }}\n}}\n"
-    );
-    assert_eq!(written, old_form);
-    let check = t.run(&["check"], None);
-    assert_eq!(check.status.code(), Some(0), "{}", stdout(&check));
-}
-
-#[test]
-fn check_sees_a_changed_overlay() {
-    let t = T::new("overlay-check");
-    put_overlay(&t, r#"{"skillOverrides": {"pjp-a": "on"}}"#);
-    t.made(&[]);
-    put_overlay(&t, r#"{"skillOverrides": {"pjp-a": "on", "pjp-b": "on"}}"#);
+    t.git(&t.hub, &["commit", "-qam", "old"]);
     let out = t.run(&["check"], None);
     assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
     assert!(
@@ -978,22 +940,8 @@ fn check_sees_a_changed_overlay() {
         stdout(&out)
     );
     t.made(&[]);
-    assert_eq!(settings_of(&t.hub)["skillOverrides"]["pjp-b"], "on");
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), template);
     assert_eq!(t.run(&["check"], None).status.code(), Some(0));
-}
-
-#[test]
-fn broken_overlay_stops_without_writing() {
-    let t = T::new("overlay-broken");
-    let p = put_overlay(&t, "{\"skillOverrides\": ");
-    for args in [&["init"][..], &["check"][..]] {
-        let out = t.run(args, None);
-        assert_eq!(out.status.code(), Some(2), "{args:?} {}", stdout(&out));
-        let err = stderr(&out);
-        assert!(err.contains(&s(&p)), "{err}");
-        assert!(err.contains("JSON として読めない"), "{err}");
-    }
-    assert!(!t.hub.exists());
 }
 
 #[test]

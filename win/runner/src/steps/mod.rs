@@ -995,7 +995,7 @@ mod tests {
             }
         }
 
-        // 3a. t3-hub は hc-hub と同じく pjp-hub.exe を置く pjp-tools と雛形の重ねの skill を張る claude-skills の後、mise-tools は
+        // 3a. t3-hub は hc-hub と同じく pjp-hub.exe を置く pjp-tools の後、mise-tools は
         //     dotfiles-tools.toml を置く files と mise を入れる mise の後で確かめ直す
         assert_eq!(
             step_of("t3-hub").apply_after_steps(),
