@@ -1,8 +1,8 @@
 <!-- @host: onePassword -->
 # Windows で op を打つ (PowerShell)
 
-SKILL.md の手順は bash の形 (`op --reason …`・`printf '%s' '<JSON>' | … -`・`</dev/null`・`jq`) で書いてある。Windows のエージェント
-(Claude Code・Antigravity・Codex CLI) が PowerShell で打つときは、この形に読み替える。
+SKILL.md と references の手順は bash の形 (`op --reason …`・`printf '%s' '<JSON>' | … -`・`</dev/null`・`jq`) で書いてある。PowerShell で打つときは、
+この形に読み替える。
 
 ## コマンドの名前
 
@@ -16,12 +16,10 @@ SKILL.md の手順は bash の形 (`op --reason …`・`printf '%s' '<JSON>' | �
 
 ## テンプレートを渡す (`item create`)
 
-**パイプで JSON を流さない。** Windows PowerShell 5.1 は、ネイティブのコマンドへのパイプの頭に UTF-8 の BOM (EF BB BF) を付け、op が
-`invalid JSON in piped input` で落ちる (BOM の出どころは `[Console]::InputEncoding`。`$OutputEncoding` を BOM 無しにしても消えない。
-`Get-Content -Raw <file> | …` も同じ)。PowerShell 7 も `$OutputEncoding` の設定によっては付く。新しい op-reason は頭の BOM を
-落とすが、どの版でも通る下の形で打つ。
+**パイプで JSON を流さない** (`Get-Content -Raw <file> | …` も)。PowerShell はパイプの頭に UTF-8 の BOM を付けることがあり、op が
+`invalid JSON in piped input` で落ちる (`$OutputEncoding` を直しても消えない)。どの版でも通る下の形で打つ。
 
-1. JSON (SKILL.md の雛形の JSON をそのまま) を、BOM 無しの UTF-8 で一時ファイルに書く
+1. JSON (`new-item.md` の雛形の JSON をそのまま) を、BOM 無しの UTF-8 で一時ファイルに書く
 2. `--template=<ファイル>` で渡し、`-` は付けない
 3. stdin を `NUL` にする (op は stdin が pipe・file・socket だとそこからもテンプレートを読む)。`cmd /d /c "… < NUL"` で打つ
 4. 一時ファイルを消す (秘密は入っていないが、残さない)
@@ -50,13 +48,13 @@ cmd /d /c "op-reason --reason ""<理由>"" item create --vault ""<vault>"" --tag
 
 ## 既にある項目の欄を書き換える (`item edit`)
 
-SKILL.md の `</dev/null` と `>/dev/null` は、`cmd /d /c "… < NUL > NUL"` にする:
+`edit-item.md` の `</dev/null` と `>/dev/null` は、`cmd /d /c "… < NUL > NUL"` にする:
 
 ```powershell
 cmd /d /c "op-reason --reason ""<何のために何を書き換えるか>"" item edit <項目の ID> --vault <vault> ""username=<ユーザー名>"" --url ""<URL>"" < NUL > NUL"
 ```
 
-URL などに `%` があって cmd を通せないときは、ユーザーにアプリで直してもらう (SKILL.md の「既にある項目の欄を書き換える」の最後の段)。
+URL などに `%` があって cmd を通せないときは、ユーザーにアプリで直してもらう。
 
 ## stdin を読まないもの
 
