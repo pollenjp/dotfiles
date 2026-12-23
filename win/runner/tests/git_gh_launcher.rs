@@ -37,24 +37,23 @@ fn place_fake_gh(dir: &Path) -> PathBuf {
     let path = dir.join("gh.cmd");
     let script = concat!(
         "@echo off\r\n",
-        "if \"%1\"==\"auth\" if \"%2\"==\"token\" (\r\n",
-        "  if \"%FAKE_GH_LOGGED_IN%\"==\"0\" (\r\n",
-        "    echo no oauth token found for github.com 1>&2\r\n",
-        "    exit /b 1\r\n",
-        "  )\r\n",
-        "  echo gho_fake\r\n",
-        "  exit /b 0\r\n",
-        ")\r\n",
-        "if \"%1\"==\"auth\" if \"%2\"==\"git-credential\" (\r\n",
-        "  if \"%3\"==\"get\" (\r\n",
-        "    echo protocol=https\r\n",
-        "    echo host=github.com\r\n",
-        "    echo username=x-access-token\r\n",
-        "    echo password=gho_fake\r\n",
-        "  )\r\n",
-        "  exit /b 0\r\n",
-        ")\r\n",
+        "if \"%1\"==\"auth\" if \"%2\"==\"token\" goto :auth_token\r\n",
+        "if \"%1\"==\"auth\" if \"%2\"==\"git-credential\" goto :git_credential\r\n",
         "exit /b 2\r\n",
+        ":auth_token\r\n",
+        "if \"%FAKE_GH_LOGGED_IN%\"==\"0\" goto :not_logged_in\r\n",
+        "echo gho_fake\r\n",
+        "exit /b 0\r\n",
+        ":not_logged_in\r\n",
+        "echo no oauth token found for github.com 1>&2\r\n",
+        "exit /b 1\r\n",
+        ":git_credential\r\n",
+        "if not \"%3\"==\"get\" exit /b 0\r\n",
+        "echo protocol=https\r\n",
+        "echo host=github.com\r\n",
+        "echo username=x-access-token\r\n",
+        "echo password=gho_fake\r\n",
+        "exit /b 0\r\n",
     );
     std::fs::write(&path, script).unwrap();
     path
@@ -107,7 +106,7 @@ fn clean_git_cmd(program: &Path, path_var: &OsString, home: &Path) -> Command {
 
 #[test]
 fn git_gh_rewrites_urls_resolves_credentials_and_handles_errors() {
-    let Some(real_git) = which("git") else {
+    let Some(real_git) = which(&exe_name("git")) else {
         eprintln!("git が PATH に無いためスキップ");
         return;
     };
@@ -124,12 +123,13 @@ fn git_gh_rewrites_urls_resolves_credentials_and_handles_errors() {
     let _fake_gh = place_fake_gh(&bin);
 
     // 偽 gh + git-gh + real git (+ Windows では System32 が cmd.exe のため要る)
-    let mut dirs = vec![bin.clone(), git_dir.clone()];
-    #[cfg(windows)]
-    if let Some(sysroot) = std::env::var_os("SystemRoot") {
-        dirs.push(PathBuf::from(sysroot).join("System32"));
-    }
-    let path_with_gh = std::env::join_paths(&dirs).unwrap();
+    let system32 = if cfg!(windows) {
+        std::env::var_os("SystemRoot").map(|sysroot| PathBuf::from(sysroot).join("System32"))
+    } else {
+        None
+    };
+    let path_with_gh =
+        std::env::join_paths([bin, git_dir.clone()].into_iter().chain(system32)).unwrap();
 
     // 1. `git gh ls-remote --get-url` で ssh URL が https へ読み替わり、GitHub 以外は読み替わらない
     let out = clean_git_cmd(&real_git, &path_with_gh, &home)
