@@ -10,10 +10,9 @@
 //   PowerShell の字に写すときに困る引用符・` ・$) を含む行も数えない
 // - 行そのものが PR の行でも数える (ハブがふつう段を付けるのは子のチケットの行で、PR はその children)
 //
-// この決まりを変えたら、ハブが押した印を拾う手 (dotfiles の nix/files/claude/skills/pjp-hc-hub/references/panel-scripts.md の「押した
-// 印を拾う」の PowerShell) も同じに変える (下の印の塊)。
+// 送らずに置いた押した印をハブが拾う道具 (pjp hub panel marks の pending) も、同じ決まりで answer を作って比べる (dotfiles の
+// nix/pkgs/pjp-tools/crates/pjp-panel-schema/src/marks.rs の step_answer)。両方の試験が、同じ crate の tests/merge-answer.json を読む。
 
-// dotfiles-ref.LINT.IfChange(merge-answer)
 export const MERGE_LABEL = "merge";
 export const MERGE_VERB = "merge して";
 const ID_SEP = "・";
@@ -52,4 +51,3 @@ export function mergeAnswer(row, step) {
   const ids = openPrIds(row);
   return ids.length === 0 ? null : `${ids.join(ID_SEP)} -> ${MERGE_VERB}`;
 }
-// dotfiles-ref.LINT.ThenChange(nix/files/claude/skills/pjp-hc-hub/references/panel-scripts.md:merge-answer, win/README.md:merge-answer)

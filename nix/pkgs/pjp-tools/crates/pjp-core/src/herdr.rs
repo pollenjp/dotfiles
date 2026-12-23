@@ -64,6 +64,27 @@ pub fn panel_copy_of(source: &Path) -> PathBuf {
         .join(name)
 }
 
+/// 正本を書き換える道具 (`pjp hub panel qa`・`memo`・`push`) どうしの鍵のファイル。正本のフォルダの隣の `<フォルダの名前>.lock`
+/// (フォルダの中には置かない。mod が見張る写しと、図のファイルに混ざる)。
+pub fn panel_lock_file(source: &Path) -> PathBuf {
+    let dir = source.parent().unwrap_or_else(|| Path::new(""));
+    let name = dir
+        .file_name()
+        .map_or_else(|| "panel".into(), std::ffi::OsStr::to_string_lossy);
+    dir.with_file_name(format!("{name}.lock"))
+}
+
+/// panel のペインが読むファイル `panel` (写し) の隣の、mod のペインが書く印のファイル (名前の `.json` を `.<kind>.json` に替えたもの。
+/// `dismiss` は消す印・`steps` は段を押した印・`view` は開け閉めの覚え)。
+pub fn panel_mark_file(panel: &Path, kind: &str) -> PathBuf {
+    let name = panel
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let stem = name.strip_suffix(".json").unwrap_or(&name);
+    panel.with_file_name(format!("{stem}.{kind}.json"))
+}
+
 /// panel のまとめを開くコマンド (hook と `pjp hub hello` が出す形。`<…>` は会話が自分の scratchpad の絶対パスに置き換える)。
 pub const OPEN_COMMAND: &str =
     "pjp hub panel open --scratchpad '<この会話の scratchpad の絶対パス>'";
@@ -186,6 +207,18 @@ mod tests {
         assert_eq!(
             panel_copy_of(Path::new("/s/x/other.json")),
             Path::new("/s/x").join("herdr-app").join("other.json")
+        );
+    }
+
+    #[test]
+    fn lock_sits_next_to_the_folder_of_the_source() {
+        assert_eq!(
+            panel_lock_file(Path::new("/s/hub-panel/panel.json")),
+            Path::new("/s").join("hub-panel.lock")
+        );
+        assert_eq!(
+            panel_lock_file(Path::new("/s/v1.2/other.json")),
+            Path::new("/s").join("v1.2.lock")
         );
     }
 

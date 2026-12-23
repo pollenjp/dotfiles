@@ -40,27 +40,44 @@ pub fn write_atomic(path: &Path, text: &str) -> Result<()> {
 /// 外から受けたバイト (stdin・ファイル) を文字にする。UTF-8 の BOM と UTF-16 の BOM (LE・BE) を見て、BOM が無ければ UTF-8
 /// として読む (壊れたバイトは置き換える)。Windows の shell (PowerShell 5 の Out-File など) が UTF-16 で渡しても読める。
 pub fn decode_text(bytes: &[u8]) -> String {
-    let utf16 = |be: bool, rest: &[u8]| -> String {
-        let units: Vec<u16> = rest
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&pair| {
-                if be {
-                    u16::from_be_bytes(pair)
-                } else {
-                    u16::from_le_bytes(pair)
-                }
-            })
-            .collect();
-        String::from_utf16_lossy(&units)
-    };
     match bytes {
         [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
-        [0xFF, 0xFE, rest @ ..] => utf16(false, rest),
-        [0xFE, 0xFF, rest @ ..] => utf16(true, rest),
+        [0xFF, 0xFE, rest @ ..] => String::from_utf16_lossy(&utf16_units(false, rest)),
+        [0xFE, 0xFF, rest @ ..] => String::from_utf16_lossy(&utf16_units(true, rest)),
         _ => String::from_utf8_lossy(bytes).into_owned(),
     }
+}
+
+/// [`decode_text`] と同じ見分けで読み、壊れたバイトが 1 つでもあれば None。読んだ中身を元のファイルへ書き戻す所で使う (化けた字を
+/// 書き戻すと、元の字に戻せない)。
+pub fn decode_text_exact(bytes: &[u8]) -> Option<String> {
+    let utf16 = |be: bool, rest: &[u8]| {
+        String::from_utf16(&utf16_units(be, rest))
+            .ok()
+            .filter(|_| rest.len().is_multiple_of(2))
+    };
+    match bytes {
+        [0xEF, 0xBB, 0xBF, rest @ ..] => std::str::from_utf8(rest).ok().map(str::to_owned),
+        [0xFF, 0xFE, rest @ ..] => utf16(false, rest),
+        [0xFE, 0xFF, rest @ ..] => utf16(true, rest),
+        _ => std::str::from_utf8(bytes).ok().map(str::to_owned),
+    }
+}
+
+/// UTF-16 のバイトを 16 ビットの組にする (`be` は big endian。余った 1 バイトは捨てる)。
+fn utf16_units(be: bool, bytes: &[u8]) -> Vec<u16> {
+    bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&pair| {
+            if be {
+                u16::from_be_bytes(pair)
+            } else {
+                u16::from_le_bytes(pair)
+            }
+        })
+        .collect()
 }
 
 /// base64 (RFC 4648 の標準の字。`=` の埋めは有っても無くてもよい) を読む。読めなければ None。hc の ExecResult の stdout・stderr
@@ -226,6 +243,27 @@ pub fn has_effective_markdown(text: &str) -> bool {
 mod tests {
     use super::*;
     use crate::testutil::TempDir;
+
+    #[test]
+    fn exact_decoding_refuses_broken_bytes() {
+        let some = |s: &str| Some(s.to_owned());
+        assert_eq!(decode_text_exact("いま\n".as_bytes()), some("いま\n"));
+        assert_eq!(decode_text_exact(b"\xEF\xBB\xBFa"), some("a"));
+        // UTF-16 の BOM (LE・BE)
+        assert_eq!(decode_text_exact(b"\xFF\xFE\x44\x30"), some("い"));
+        assert_eq!(decode_text_exact(b"\xFE\xFF\x30\x44"), some("い"));
+        for broken in [
+            &b"\x82\xA2"[..],            // CP932 の「い」
+            b"a\xFF",                    // UTF-8 に無いバイト
+            b"\xEF\xBB\xBF\x82\xA2",     // BOM の後ろが UTF-8 でない
+            b"\xFF\xFE\x44\x30\x00",     // UTF-16 の端数
+            b"\xFF\xFE\x00\xD8\x44\x30", // 組にならないサロゲート
+        ] {
+            assert_eq!(decode_text_exact(broken), None, "{broken:?}");
+            // 置き換えて読む方は落ちない
+            assert!(!decode_text(broken).is_empty(), "{broken:?}");
+        }
+    }
 
     #[test]
     fn sha256_matches_nist_vectors() {

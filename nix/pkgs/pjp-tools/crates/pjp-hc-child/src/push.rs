@@ -15,7 +15,9 @@
 //! 4. 正本ごとの控え ([`record`]) に、出し先ごとの指紋・Q&A 同期の指紋・`panel` の無い cc-pages や `panel-qa` の無い pjp-skills の印・
 //!    正本の木に出た子と PR (`seen`) を残す
 //!
-//! hook は指紋の同じ出し先に出し直さず、どう失敗しても 0 で終える (呼ぶ側の決まり)。道具は正本を書き換えない (書き手は 1 つ)。
+//! hook は指紋の同じ出し先に出し直さず、どう失敗しても 0 で終える (呼ぶ側の決まり)。正本を書き換えるのは、明示に出す形 ([`mark_hc`]) が、
+//! ユーザーが × を付けた節と Q&A・メモの項目を外すときだけ ([`settle_marks`]。印だけでは書き換えず、ハブが書いて出すときに外す。hook は
+//! 書き換えない)。
 
 pub mod ccpages;
 pub mod figures;
@@ -29,10 +31,13 @@ mod tests;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use pjp_core::herdr::{PANEL_MEDIA, panel_blocker, panel_copy_of};
-use pjp_core::text::decode_text;
+use pjp_core::herdr::{
+    PANEL_MEDIA, panel_blocker, panel_copy_of, panel_lock_file, panel_mark_file,
+};
+use pjp_core::lock::lock_exclusive;
+use pjp_core::text::{decode_text, decode_text_exact, write_atomic};
 use pjp_core::{Error, Result, exit};
-use pjp_panel_schema::{Level, check_text};
+use pjp_panel_schema::{Level, check_text, marks};
 use serde_json::{Value, json};
 
 use crate::hc::{Hc, Runner, label_of};
@@ -73,11 +78,18 @@ pub struct Plan {
     pub ticket: Option<String>,
 }
 
-/// 正本を読んで確かめる (`pjp hub panel check` と同じ検査)。誤りと警告の行を `out` に出し、誤りがあれば「出さない」の行も出して None。
+fn read_bytes(source: &Path) -> Result<Vec<u8>> {
+    std::fs::read(source).map_err(|e| Error::io(format!("{} を読めません", source.display()), &e))
+}
+
+/// 正本を読んで確かめる ([`check_bytes`])。
 pub fn read_source(source: &Path, out: &mut dyn Write) -> Result<Option<Value>> {
-    let bytes = std::fs::read(source)
-        .map_err(|e| Error::io(format!("{} を読めません", source.display()), &e))?;
-    let text = decode_text(&bytes);
+    check_bytes(source, &read_bytes(source)?, out)
+}
+
+/// 正本の中身を確かめる (`pjp hub panel check` と同じ検査)。誤りと警告の行を `out` に出し、誤りがあれば「出さない」の行も出して None。
+fn check_bytes(source: &Path, bytes: &[u8], out: &mut dyn Write) -> Result<Option<Value>> {
+    let text = decode_text(bytes);
     let problems = check_text(&text);
     for p in &problems {
         let _ = writeln!(out, "{p}");
@@ -86,7 +98,7 @@ pub fn read_source(source: &Path, out: &mut dyn Write) -> Result<Option<Value>> 
     if errors > 0 {
         let _ = writeln!(
             out,
-            "出さない: {} に誤りが {errors} 件 (直して打ち直す。欄の意味は mod の main.js の頭のコメント。pjp-hc-hub の references/panel.md の「panel.json を壊さない」)",
+            "出さない: {} に誤りが {errors} 件 (直して打ち直す。pjp-hc-hub の references/panel.md の「欄」と「panel.json を壊さない」)",
             source.display()
         );
         return Ok(None);
@@ -97,6 +109,78 @@ pub fn read_source(source: &Path, out: &mut dyn Write) -> Result<Option<Value>> 
             source.display()
         ))
     })
+}
+
+/// 明示に出す前に、ペインでユーザーが付けた印 (写しの隣のファイル) を正本に当て、出す中身を返す (正本に誤りがあれば None)。`before` は先に
+/// 確かめた正本。
+///
+/// - 押したが送っていない段の answer を知らせる。写しから木が消えると mod が印を片付けて、もう引けないので、× を外す前に出す
+/// - × の付いた節と Q&A・メモの項目を外し、正本も書き直す。書き直せなければ、出す中身からも外さない (写しから id が消えると mod が × の印を
+///   片付け、次に出したときに、外したはずの節が戻る)
+///
+/// 正本は、書き換えの鍵 ([`panel_lock_file`]) を持って読み直す。先に確かめてからここまでに木の材料を引く間 (hc を打つので数秒かかりうる) が
+/// あり、並べて打った `pjp hub panel qa`・`memo` の書いた項目を、前の中身で上書きしないため。
+fn settle_marks(
+    source: &Path,
+    before: (Vec<u8>, Value),
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<Option<Value>> {
+    let lock = lock_exclusive(&panel_lock_file(source));
+    let bytes = read_bytes(source)?;
+    let panel = if bytes == before.0 {
+        before.1
+    } else {
+        match check_bytes(source, &bytes, out)? {
+            Some(p) => p,
+            None => return Ok(None),
+        }
+    };
+    let copy = panel_copy_of(source);
+    let read = |p: &Path| -> Option<Value> {
+        serde_json::from_str(&decode_text(&std::fs::read(p).ok()?)).ok()
+    };
+    if let Some(steps) = read(&panel_mark_file(&copy, "steps")) {
+        for a in marks::pending(&panel, read(&copy).as_ref(), &steps) {
+            let _ = writeln!(out, "押したが送っていない段: {a}");
+        }
+    }
+    let Some(dismiss) = read(&panel_mark_file(&copy, "dismiss")) else {
+        return Ok(Some(panel));
+    };
+    let mut swept = panel.clone();
+    let removed = marks::remove_dismissed(&mut swept, &marks::dismissed_ids(&dismiss));
+    if removed.is_empty() {
+        return Ok(Some(panel));
+    }
+    let mut text = serde_json::to_string_pretty(&swept).unwrap_or_else(|_| swept.to_string());
+    text.push('\n');
+    let wrote = match &lock {
+        Err(e) => Err(e.to_string()),
+        Ok(_) if decode_text_exact(&bytes).is_none() => Err("UTF-8 でない字がある".to_owned()),
+        // 鍵を取らない書き手 (ハブの会話の Write・Edit) が、読んだ後に書き換えた
+        Ok(_) if std::fs::read(source).ok().as_ref() != Some(&bytes) => {
+            Err("読んだ後に書き換わった".to_owned())
+        }
+        Ok(_) => write_atomic(source, &text).map_err(|e| e.to_string()),
+    };
+    let names = removed.join("・");
+    match wrote {
+        Ok(()) => {
+            let _ = writeln!(
+                out,
+                "× で外した: {names} (正本を書き直した。次に直す前に読み直す)"
+            );
+            Ok(Some(swept))
+        }
+        Err(e) => {
+            let _ = writeln!(
+                err,
+                "note: × の付いた {names} を正本から外せない ({e})。外さずに出す (次に出すときに、また外す)"
+            );
+            Ok(Some(panel))
+        }
+    }
 }
 
 /// 確かめた正本 `panel` を出す。`force` が false (hook) なら、前に出した中身と指紋の同じ出し先には出さない。終了コード (出し先の失敗は 1)。
@@ -443,7 +527,8 @@ pub fn mark_hc(
     let mut note = |msg: &str| {
         let _ = writeln!(err, "note: {msg}");
     };
-    let Some(panel) = read_source(&source, out)? else {
+    let bytes = read_bytes(&source)?;
+    let Some(panel) = check_bytes(&source, &bytes, out)? else {
         return Ok(exit::FAILURE);
     };
     // 木の材料は、この会話 (この端末) の子の控え (ほかの端末の label を付けたときは木を足さない)
@@ -459,6 +544,9 @@ pub fn mark_hc(
     if label {
         old_form_note(&source, err);
     }
+    let Some(panel) = settle_marks(&source, (bytes, panel), out, err)? else {
+        return Ok(exit::FAILURE);
+    };
     publish(r, &source, panel, &plan, true, out, err)
 }
 

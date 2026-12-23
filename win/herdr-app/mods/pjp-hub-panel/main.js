@@ -275,9 +275,9 @@
 //   id の印は、mod が panel.json を読めた読み直しのたびに印のファイルから外す (panel.json が無い・読めない間は外さない)。印はファイルに
 //   残るので、まとめのペインを開き直しても (herdr-app を上げ直しても) 同じに出す (印の後に panel.json が変わっていれば出さず、変わって
 //   いなければ印つきで出す)。印は id だけで引く (節の印と項目の印を分けない) ので、節と項目の id を重ねない。
-//   ハブがすること: panel.json を書く前に印のファイルを読み (無ければ印は無い)、dismissed の id を、節の id と Q&A の節の項目の id の両方に
-//   当てて外して書く。同じ話を続けて出すなら別の id (next-2 など) にする (印の付いた id を使う間は出ない)。印のファイルは書き換えない
-//   (要らなくなった印は、節や項目を外せば mod が消す)。
+//   ハブの道具 (pjp hub panel push・qa・memo) が、dismissed の id を節の id と Q&A・メモの節の項目の id の両方に当てて、正本の panel.json からも
+//   外す (crate pjp-panel-schema の marks.rs)。同じ話を続けて出すなら別の id (next-2 など) にする (印の付いた id を使う間は出ない)。印のファイルは
+//   書き換えない (要らなくなった印は、節や項目を外せば mod が消す)。
 //
 // 段の answer: チケット・進み具合・PR の木 (type "work") の行の段に answer があれば、その段を押せる札にし、押すとハブの端末へ answer を
 //   送れる (ユーザーの番の段。解説動画の「見る」・ユーザーが手で確かめる段など。ユーザーが panel から「見た」「済んだ」をハブへ伝える)。段の形は
@@ -309,9 +309,8 @@
 //     ペインを開き直しても、写しのペインでも同じに出る。
 //   - panel.json の work の節に、同じ section・row・label で answer の同じ段が無くなった印は、mod が panel.json を読めた読み直しのたびに外す
 //     (段や行が消えた・answer が外れた・替わった・id の無い行の位置が動いた。sent が true の印も同じ。panel.json が無い・読めない間は外さない)。
-//   ハブがすること: panel.json を書く前に (消す印を読むのと同じ時に) 押した印のファイルを読み (無ければ印は無い)、sent が false の印を
-//   「ユーザーがその answer を送った」とみなして、端末で answer が届いたときと同じに扱う。sent が true の印は端末に届いているので数えない (届いた
-//   発言の方で扱う)。数えるのは、今の panel.json の、印の section と同じ id の work の節の木 (深さを問わず) に、label と answer の同じ段がある
+//   ハブがすること: panel.json を書く前に、sent が false の印を「ユーザーがその answer を送った」とみなして、端末で answer が届いたときと同じに
+//   扱う (拾うのは pjp hub panel marks の pending)。sent が true の印は端末に届いているので数えない (届いた発言の方で扱う)。数えるのは、今の panel.json の、印の section と同じ id の work の節の木 (深さを問わず) に、label と answer の同じ段がある
 //   印だけ (row は見なくてよい。無い印は、もう扱って answer を外した段のもので、まとめのペインが閉じている間は mod が外せずに残る)。扱ったら、
 //   その段の answer を外し、state を done にして書く (mod がその印を外す)。印のファイルは書き換えない。この「段の answer:」の字の無い mod は
 //   answer を読まず、段を押せないだけ (answer を書いても害は無い)。
@@ -636,7 +635,7 @@ const positiveOr = (v, d) => {
 // panel の描き直し全体が落ちるので、positiveOr で読み、100〜86400000 に収める (頭のコメントの「marks の period」)
 const PERIOD = { min: 100, max: 86400000 };
 const periodOr = (v, d) => clamp(positiveOr(v, d), PERIOD.min, PERIOD.max);
-// dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-hc-hub/src/bake.rs:marks-period, nix/files/claude/skills/pjp-hc-hub/references/panel-figures.md:marks-period)
+// dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-hc-hub/src/bake.rs:marks-period)
 // dotfiles-ref.LINT.IfChange(marks-color)
 // herdr-app の bg・border_color・text_color が受ける色 (#rgb・#rrggbb・#rrggbbaa)。#rgba は #rrggbbaa に広げ、ほかの形 (桁の違う #… など。
 // herdr-app は投げる) は null
@@ -645,7 +644,7 @@ const hexColor = (s) => {
   const m = /^#([0-9a-f])([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(s);
   return m ? `#${m[1]}${m[1]}${m[2]}${m[2]}${m[3]}${m[3]}${m[4]}${m[4]}` : null;
 };
-// dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-hc-hub/src/bake.rs:marks-color, nix/files/claude/skills/pjp-hc-hub/references/panel-figures.md:marks-color)
+// dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-hc-hub/src/bake.rs:marks-color)
 // アプリの zoom (settings.json の zoom)。読めない・数でない・0 以下は 1。on_size_change の大きさは zoom を掛けた後の logical px で、
 // w()・h() に渡す px は zoom を掛ける前の px (描くと zoom 倍になる) なので、大きさを zoom で割ってから図の倍率を決める
 const appZoom = () => {
