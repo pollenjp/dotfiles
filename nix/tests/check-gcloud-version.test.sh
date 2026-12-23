@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# shellcheck shell=bash
+#
+# nix/scripts/check-gcloud-version.sh のテスト (偽の curl を使う。ネットワークには出ない)。
+#
+# ## 確かめること
+#
+#   - 固定した版 (Install-Gcloud.ps1 の [string]$Version = '<版>') と見送りの一覧を正しく読み、
+#     GCS に新しい版が無ければ exit 0
+#   - 公開から猶予 (既定 7 日) を満たす新しい版があれば exit 1 で知らせ、猶予の中の版だけなら exit 0 で ※ を出す
+#   - 見送りの一覧にある版は知らせず、固定した版以下になった見送り行の掃除案内を出す
+#   - --json --dates と --json --offline が期待する JSON 形式を返す (--offline は curl を呼ばない)
+#   - nextPageToken によるページングで複数ページの GCS 応答を辿れる
+#   - 不正な引数・壊れた見送りファイル・curl 失敗は exit 2
+
+set -eu -o pipefail
+
+script_dir=$(
+  cd -- "$(dirname -- "$0")" &>/dev/null
+  pwd -P
+)
+repo_dir=$(dirname "$(dirname "${script_dir}")")
+script=${1:-${repo_dir}/nix/scripts/check-gcloud-version.sh}
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/check-gcloud-version.test.XXXXXX")
+trap 'rm -rf "${work}"' EXIT
+
+pass=0
+fail=0
+ok() {
+  echo "ok   $1"
+  pass=$((pass + 1))
+}
+ng() {
+  echo "FAIL $1: $2"
+  fail=$((fail + 1))
+}
+
+# 固定の「現在時刻」: 2026-12-23T12:00:00Z
+NOW=$(date -u -d '2026-12-23T12:00:00Z' +%s)
+
+new_case() {
+  local d="${work}/$1"
+  mkdir -p "${d}/bin"
+  cat >"${d}/Install-Gcloud.ps1" <<EOF
+[CmdletBinding()]
+param(
+    [string]\$Version = '$2',
+    [switch]\$Check
+)
+EOF
+  if [[ $3 != - ]]; then
+    printf '%s\n' "$3" >"${d}/skipped-versions.txt"
+  fi
+  cat >"${d}/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${FAKE_DIR}/calls"
+if [[ -f ${FAKE_DIR}/curl.rc ]]; then
+  cat "${FAKE_DIR}/curl.err" >&2 2>/dev/null || true
+  exit "$(<"${FAKE_DIR}/curl.rc")"
+fi
+url=${*: -1}
+if [[ ${url} == *'pageToken=page2'* ]]; then
+  cat "${FAKE_DIR}/page2.json"
+else
+  cat "${FAKE_DIR}/page1.json"
+fi
+EOF
+  chmod +x "${d}/bin/curl"
+  echo "${d}"
+}
+
+run_script() {
+  local d=$1 rc=0
+  shift
+  FAKE_DIR="${d}" CHECK_GCLOUD_NOW="${NOW}" PATH="${d}/bin:${PATH}" \
+    bash "${script}" "$@" >"${d}/out" 2>"${d}/err" || rc=$?
+  echo "${rc}" >"${d}/rc"
+}
+
+# 1. 最新なら exit 0
+d=$(new_case t1 596.0.0 -)
+cat >"${d}/page1.json" <<'EOF'
+{"items":[{"name":"google-cloud-sdk-596.0.0-windows-x86_64-bundled-python.zip","timeCreated":"2026-12-15T13:16:53Z"}]}
+EOF
+run_script "${d}" "${d}/Install-Gcloud.ps1" "${d}/skipped-versions.txt"
+if [[ $(<"${d}/rc") == 0 ]] && grep -F '新しい版は無い' "${d}/out" >/dev/null; then
+  ok "固定した版が最新なら exit 0"
+else
+  ng "最新" "rc=$(<"${d}/rc") out=$(cat "${d}/out") err=$(cat "${d}/err")"
+fi
+
+# 2. 猶予 (7 日) 内だけなら exit 0 で ※ を出す
+d=$(new_case t2 596.0.0 -)
+cat >"${d}/page1.json" <<'EOF'
+{"items":[
+  {"name":"google-cloud-sdk-596.0.0-windows-x86_64-bundled-python.zip","timeCreated":"2026-12-15T13:16:53Z"},
+  {"name":"google-cloud-sdk-596.0.1-windows-x86_64-bundled-python.zip","timeCreated":"2026-12-18T03:02:00Z"}
+]}
+EOF
+run_script "${d}" "${d}/Install-Gcloud.ps1" "${d}/skipped-versions.txt"
+if [[ $(<"${d}/rc") == 0 ]] && grep -F '猶予 (7 日) の中の新しい版' "${d}/out" >/dev/null && grep -F '596.0.1' "${d}/out" >/dev/null; then
+  ok "猶予内の新しい版だけなら exit 0 で ※ を出す"
+else
+  ng "猶予内" "rc=$(<"${d}/rc") out=$(cat "${d}/out") err=$(cat "${d}/err")"
+fi
+
+# 3. 猶予経過の新しい版があれば exit 1、見送った版は知らせない + ページング対応
+d=$(new_case t3 595.0.0 $'594.0.0 古い見送り\n596.0.0 一時見送り')
+cat >"${d}/page1.json" <<'EOF'
+{"nextPageToken":"page2","items":[
+  {"name":"google-cloud-sdk-595.0.0-windows-x86_64-bundled-python.zip","timeCreated":"2026-12-08T14:33:12Z"},
+  {"name":"google-cloud-sdk-596.0.0-windows-x86_64-bundled-python.zip","timeCreated":"2026-12-14T10:00:00Z"}
+]}
+EOF
+cat >"${d}/page2.json" <<'EOF'
+{"items":[
+  {"name":"google-cloud-sdk-596.0.1-windows-x86_64-bundled-python.zip","timeCreated":"2026-12-15T10:00:00Z"},
+  {"name":"google-cloud-sdk-596.0.1-linux-x86_64.tar.gz","timeCreated":"2026-12-15T10:00:00Z"}
+]}
+EOF
+run_script "${d}" "${d}/Install-Gcloud.ps1" "${d}/skipped-versions.txt"
+if [[ $(<"${d}/rc") == 1 ]] \
+  && grep -F '見送った: 596.0.0 (一時見送り)' "${d}/out" >/dev/null \
+  && grep -F '596.0.1' "${d}/out" >/dev/null \
+  && grep -F '594.0.0 は固定した版以下なので消してよい' "${d}/out" >/dev/null; then
+  ok "ページング・猶予経過 (exit 1)・見送り・掃除案内が効く"
+else
+  ng "猶予経過と見送り" "rc=$(<"${d}/rc") out=$(cat "${d}/out") err=$(cat "${d}/err")"
+fi
+
+# 4. --json --dates と --json --offline
+run_script "${d}" --json --dates "${d}/Install-Gcloud.ps1" "${d}/skipped-versions.txt"
+if [[ $(<"${d}/rc") == 0 ]] && jq -e '
+    .name == "gcloud"
+    and .packageId == null
+    and .pinned == "595.0.0"
+    and .pinnedListed == true
+    and .datesFrom == "gcs"
+    and .datesChecked == true
+    and (.newer | length == 2)
+    and (.newer[0] | .version == "596.0.0" and .skipped == "一時見送り" and .age == null)
+    and (.newer[1] | .version == "596.0.1" and .skipped == null and .published == "2026-12-15" and .age == 8)' "${d}/out" >/dev/null; then
+  ok "--json --dates が仕様どおりの JSON を返す"
+else
+  ng "--json --dates" "rc=$(<"${d}/rc") out=$(cat "${d}/out") err=$(cat "${d}/err")"
+fi
+
+d_off=$(new_case t4 596.0.0 -)
+run_script "${d_off}" --json --offline "${d_off}/Install-Gcloud.ps1" "${d_off}/skipped-versions.txt"
+if [[ $(<"${d_off}/rc") == 0 ]] && [[ ! -s ${d_off}/calls ]] && jq -e '
+    .name == "gcloud" and .pinned == "596.0.0" and .packageId == null and .datesChecked == false and .newer == null' "${d_off}/out" >/dev/null; then
+  ok "--json --offline は curl を呼ばずに固定した版を返す"
+else
+  ng "--json --offline" "rc=$(<"${d_off}/rc") out=$(cat "${d_off}/out") err=$(cat "${d_off}/err")"
+fi
+
+# 5. curl 失敗と壊れた見送りファイルは exit 2
+d_err=$(new_case t5 596.0.0 -)
+echo 22 >"${d_err}/curl.rc"
+echo 'HTTP 503' >"${d_err}/curl.err"
+run_script "${d_err}" "${d_err}/Install-Gcloud.ps1" "${d_err}/skipped-versions.txt"
+d_bad=$(new_case t5b 596.0.0 'bad-version 理由')
+run_script "${d_bad}" --json --offline "${d_bad}/Install-Gcloud.ps1" "${d_bad}/skipped-versions.txt"
+if [[ $(<"${d_err}/rc") == 2 && $(<"${d_bad}/rc") == 2 ]]; then
+  ok "curl 失敗と壊れた見送りファイルは exit 2"
+else
+  ng "異常系" "rc_err=$(<"${d_err}/rc") rc_bad=$(<"${d_bad}/rc")"
+fi
+
+# 6. checkout 上 (win/ が見えるとき) は本物の win/gcloud/Install-Gcloud.ps1 を --json --offline で読める
+if [[ -f ${repo_dir}/win/gcloud/Install-Gcloud.ps1 ]]; then
+  d_real="${work}/t6"
+  mkdir -p "${d_real}"
+  run_script "${d_real}" --json --offline "${repo_dir}/win/gcloud/Install-Gcloud.ps1" "${repo_dir}/win/gcloud/skipped-versions.txt"
+  if [[ $(<"${d_real}/rc") == 0 ]] && jq -e '.name == "gcloud" and .pinned == "596.0.0"' "${d_real}/out" >/dev/null; then
+    ok "本物の repo の win/gcloud/Install-Gcloud.ps1 を読める"
+  else
+    ng "本物の repo" "rc=$(<"${d_real}/rc") out=$(cat "${d_real}/out") err=$(cat "${d_real}/err")"
+  fi
+fi
+
+echo "== ${pass} passed, ${fail} failed"
+[[ ${fail} == 0 ]]

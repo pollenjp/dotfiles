@@ -259,6 +259,16 @@ dst = "%USERPROFILE%/.config/powershell/Install-Glab.ps1"
 hint = "PowerShell で Install-Glab -Check を打つと、固定した版との差が分かる (runner の dotfiles apply が入れて揃えるのはホストの値の [tools] windowsGlab が on のマシン (既定は almost・all で on、minimum で off) だけ。user スコープなので UAC の確認は出ない。glab.exe が動いていれば揃えずに知らせる)"
 
 [[files]]
+src = "aws-cli/Install-AwsCli.ps1"
+dst = "%USERPROFILE%/.config/powershell/Install-AwsCli.ps1"
+hint = "PowerShell で Install-AwsCli -Check を打つと、固定した版との差が分かる (runner の dotfiles apply が入れて揃えるのはホストの値の [tools] windowsAwsCli が on のマシン (既定は almost・all で on、minimum で off) だけ。user スコープなので UAC の確認は出ない。aws.exe が動いていれば揃えずに知らせる)"
+
+[[files]]
+src = "gcloud/Install-Gcloud.ps1"
+dst = "%USERPROFILE%/.config/powershell/Install-Gcloud.ps1"
+hint = "PowerShell で Install-Gcloud -Check を打つと、固定した版との差と展開ファイル・ユーザーの PATH が分かる (runner の dotfiles apply が入れて揃えるのはホストの値の [tools] windowsGcloud が on のマシン (既定は almost・all で on、minimum で off) だけ。GCS の bundled-python zip を固定 SHA-256 で検証して展開する。UAC の確認は出ない)"
+
+[[files]]
 src = "winget-app/Install-WingetApp.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-WingetApp.ps1"
 hint = "PowerShell で Install-WingetApp -Id <winget の ID> -Check を打つと、そのアプリが入っているかが分かる (winget の source に無いアプリは -Source msstore も渡す。LINE なら Install-WingetApp -Id XPFCC4CD725961 -Source msstore -Check。runner の dotfiles apply が入れるのは、ホストの値の [tools] でアプリごとの switch (windowsEverything など。既定はグループで決まり、all で on) が on のマシンだけで、入っていないときだけ入れる。版は固定しない: アプリが自分で上げるか winget upgrade で上げる。machine スコープのものは UAC の確認が出る)"
