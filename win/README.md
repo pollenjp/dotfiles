@@ -1214,8 +1214,8 @@ dry-run では聞かない)。書き直すものが無ければ false を返す 
   (`DOTFILES_WIN_BASH_PARITY=1`。手元でも bash と jq があれば流れる)。コマンドを読む 4 つの guard は、bash の版の試験 (`nix/tests/<名前>.test.sh`)
   に exe の `claude-hook <名前>` を呼ぶ包みを渡して流し (`tests/guard_suites.rs`。public-vocab-guard は、引数のある呼び出しを検査の CLI の
   `public-vocab <引数>` に渡す)、lexer (`src/hooks/guard/lex.rs`) は awk と突き合わせる。hook の
-  登録 (`src/steps/claude_hook.rs` の `REGISTRATIONS`) は `bootstrap-claude-hook.sh` の同じ hook の行と突き合わせる (Linux に bash の版の無い
-  ref-review-gate を除く)。ref-review-gate (`src/hooks/ref_review/`) は、写した元の repo の skill の `pr_gate.py` の sha256 と定数の表をどの OS でも
+  登録 (`src/steps/claude_hook.rs` の `REGISTRATIONS`) は、`bootstrap-claude-hook.sh` の `register` の行と入口 `bash-hooks.sh` の並びに突き合わせる
+  (Linux に bash の版の無い ref-review-gate・op-guard を除く)。2 つ以上の答えの合わせ方 (`src/hooks/entry.rs`) も `bash-hooks.sh` と突き合わせる。ref-review-gate (`src/hooks/ref_review/`) は、写した元の repo の skill の `pr_gate.py` の sha256 と定数の表をどの OS でも
   比べ、Linux の CI が同じ入力 (見本と、組み合わせて作ったコマンド) を元の python3 にも流して突き合わせる (`tests/ref_review_gate.rs`。
   `DOTFILES_WIN_PY_PARITY=1`。手元の Windows では `DOTFILES_WIN_PYTHON` に WSL の python3 を起こすコマンドを書けば、見分けの突き合わせが流れる)。JSON の数の字の書き方
   (jq 1.7 から数の字を保って書く。`1e2` → `1E+2`・`1.50` はそのまま) は `jv.rs` の単体の試験で比べる。`google-ime` (`src/steps/google_ime/`) は、組み立てたバイト列・digest・テキストへ戻したもの・
@@ -1430,7 +1430,7 @@ dotfiles apply                                                                  
 | 手順 | すること | 気をつけること |
 | --- | --- | --- |
 | `claude-files` | `CLAUDE.md` を、`claude-code/CLAUDE.windows.md` (Windows の冒頭) + 空行 + `nix/files/agents/INSTRUCTIONS.md` (`claude` 展開) (+ `devTracker` のホストは `nix/files/agents/INSTRUCTIONS.dev-tracker.md`、それ以外で `windowsCcPages` のホストは `nix/files/agents/INSTRUCTIONS.cc-pages-tracker.md`) にして置く (改行は LF)。公開 skill (`nix/files/claude/skills/`) は `claude` 向けに実体ビルド展開 (`@SKILL_DIR@` 置換・旧 junction 安全移行。`.claude-plugin/plugin.json` がある skill のみ junction 例外)、`agents/`・`commands/` は従来どおり置く (`claude-code/skip-skills.txt` と `groups.json` の依存表で選別)。runner の exe を `%USERPROFILE%\.claude\hooks\dotfiles-claude.exe` に写す (hook と status line の口) | `CLAUDE.md` と展開ファイルは記録つきのコピー (`%LOCALAPPDATA%\dotfiles\state\claude-files.deployed.json`)。Windows 側で変えた・記録の無い違う中身は衝突で飛ばす (dotfiles に取り込むか、`dotfiles apply --steps claude-files --force` で上書き)。exe は dotfiles が持つ生成物で、違えば書き直す。動いている exe は上書きできないので、退けてから置く (退けたものは次に消す)。土台の skill は `agent-skills-private` (旧 `claude-skills`) にも同じ名前がある間はその写しに譲る |
-| `claude-hook` | `settings.json` の `hooks` に、hook の口を exec form (`command` に exe の絶対パス、`args` に `claude-hook <名前>`) で登録する。event・matcher・if は Linux の `bootstrap-claude-hook.sh` の同じ hook の行と同じ。ただしコマンドを読む hook は PowerShell の tool にも登録する (matcher の `Bash` は `Bash\|PowerShell`、if で絞る pr-assignee-nudge・video-offer-nudge は `PowerShell(gh pr create *)` の組も足す)。Linux に同じ名前の bash の版の無い ref-review-gate (repo の skill の `pr_gate.py` の写し) と op-guard (`op`・`op.exe` の直打ちを止める) は `PreToolUse` の `Bash\|PowerShell` に置く。SSH の中継を使うホスト (`opReasonSshRelay`) では、op-reason の SSH の理由の hook も `PreToolUse` の `Bash\|PowerShell` に置く ([op-reason の SSH の理由の hook](#op-reason-の-ssh-の理由の-hook)) | shell を通さないので、Git Bash が見つからない会話でも PowerShell が command を読まない (shell form の PreToolUse の hook は、Git Bash が無いと失敗が tool を止めうる)。この手順の口 (`dotfiles-claude.exe`) の登録で今は入れない組は外す。ほかの hook (ハブの `pjp hub guard` などのプロジェクトの hook は別のファイル) とキーの順は残す |
+| `claude-hook` | `settings.json` の `hooks` に、hook の口を exec form (`command` に exe の絶対パス、`args` に `claude-hook <名前>…`) で登録する (同じ event・matcher・if の hook は 1 件にまとめる)。event・matcher・if は Linux の `bootstrap-claude-hook.sh` の同じ hook の行と同じ。ただしコマンドを読む hook は PowerShell の tool にも登録する (matcher の `Bash` は `Bash\|PowerShell`、if で絞る pr-assignee-nudge・video-offer-nudge は `PowerShell(gh pr create *)` の組も足す)。Linux に同じ名前の bash の版の無い ref-review-gate (repo の skill の `pr_gate.py` の写し) と op-guard (`op`・`op.exe` の直打ちを止める) は `PreToolUse` の `Bash\|PowerShell` に置く。SSH の中継を使うホスト (`opReasonSshRelay`) では、op-reason の SSH の理由の hook も `PreToolUse` の `Bash\|PowerShell` に置く ([op-reason の SSH の理由の hook](#op-reason-の-ssh-の理由の-hook)) | shell を通さないので、Git Bash が見つからない会話でも PowerShell が command を読まない (shell form の PreToolUse の hook は、Git Bash が無いと失敗が tool を止めうる)。この手順の口 (`dotfiles-claude.exe`) の登録で今は入れない組は外す。ほかの hook (ハブの `pjp hub guard` などのプロジェクトの hook は別のファイル) とキーの順は残す |
 | `claude-statusline` | `settings.json` の `statusLine` を `~/.claude/hooks/dotfiles-claude.exe claude-statusline` にする (別の値は置き換える)。ホストの値の `[ccPages] port` を書いたホストは、後ろに `--cc-pages-port <port>` を足す (status line の 📄top が指す cc-pages の port。[cc-pages](#cc-pages)) | status line は Git Bash (無ければ PowerShell) が読む shell の文なので、Claude Code の docs のとおり `~` と `/` で書く。port は数字だけなので、どちらの shell でも同じに読む |
 | `claude-footer-links` | `settings.json` の `footerLinksRegexes` を `nix/files/claude/footer-links.json` で丸ごと置き換える (cc-page の規則の port は、ホストの値の `[ccPages] port`。書かなければ cc-pages の既定の 7777。Linux と同じく `windowsCcPages` によらない) | 手で足した項目も消える (Linux と同じ。足すなら repo の `footer-links.json`) |
 | `claude-model-settings` | `settings.json` の `modelSettings.<モデル>.<キー>` に `nix/files/claude/model-settings.json` の値を書く (今は `claude-opus-5-6` と `claude-opus-5-5` の `autoCompactWindow` を `1000000`)。Linux の `bootstrap-claude-model-settings.sh` と同じ書き方 | ファイルにあるモデル・キーだけを書き、同じモデルのほかのキー・ほかのモデルは残す (ファイルから外したキーも消さない)。Claude Code の「Autocompact now defaults to …」の選択で Apply を選んで下げた窓は、次の apply で戻る。`~/.claude-<名前>\settings.json` は `~/.claude\settings.json` への symlink なので、claude-<名前> にも効く。わけは `nix/README.md` の「auto-compact の窓を 1M に固定する」 |
@@ -1447,8 +1447,13 @@ dotfiles apply                                                                  
   コマンドは何もせずに知らせる。古い写しで runner
   を流さない。登録の `args` が欠けて引数なしで呼ばれても tool を止めないよう、終了コードは 0)。runner を作り直したら (clone を pull したら) `dotfiles apply`
   で写し直す
+- hook の登録は、同じ event・matcher・if のものを 1 件にまとめる (`claude-hook xref-guard gist-guard …`)。shell の tool を打つたびに起きる exe は、
+  PreToolUse なら 8 回でなく 1 回で、検査は thread で並べて流し、答えを 1 つに合わせる (`runner/src/hooks/entry.rs`。Linux の入口 `bash-hooks.sh` と
+  同じ決まり。dotfiles-private の ADR 172)。検査ごとに panic と時間切れ (540 秒。登録の `timeout` の 600 秒より短い) を受けるので、1 つが落ちても・
+  遅くても、ほかの検査の「止める」は返る。前の版の exe は名前を 1 つしか受けないので、`hooks\dotfiles-claude.exe` が runner と違う間は 1 本ずつ
+  登録して知らせる (`claude-files` が写した後の `dotfiles apply` でまとまる)
 
-Windows に入れる hook と status line (Linux の `nix/files/claude/hooks/` の 14 個の hook と `statusline-command.sh`、repo の ref-review の skill の PR の
+Windows に入れる hook と status line (Linux の `nix/files/claude/hooks/` の hook と `statusline-command.sh`、repo の ref-review の skill の PR の
 関門 `pr_gate.py`)。Windows の Git Bash には jq が無く
 (Git for Windows が同梱しない)、bash の hook は黙って何もしないので、入れるものは Rust に写した (`runner/src/hooks/`。ふるまいと文は bash の版と同じで、
 Linux の CI が同じ入力で突き合わせる)。Windows の Claude Code は PowerShell の tool を主の shell にする (Bash だけの matcher の hook は走らない) ので、

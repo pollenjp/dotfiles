@@ -1,4 +1,4 @@
-//! Windows の Claude Code の hook と status line の口 (`dotfiles-win claude-hook <名前>`・`dotfiles-win claude-statusline`)。
+//! Windows の Claude Code の hook と status line の口 (`dotfiles-win claude-hook <名前>…`・`dotfiles-win claude-statusline`)。
 //!
 //! Linux の `nix/files/claude/hooks/<名前>.sh` と `nix/files/claude/statusline-command.sh` (bash と jq) を写したもの。Windows の Git Bash には jq が
 //! 無く (Git for Windows が同梱しない)、bash の hook は黙って何もしない。そこで runner の claude-files が runner の exe を
@@ -12,6 +12,7 @@
 pub mod agy;
 pub mod codex;
 pub mod docs_guard;
+pub mod entry;
 pub mod guard;
 pub mod lang_nudge;
 pub mod ntn_auth_nudge;
