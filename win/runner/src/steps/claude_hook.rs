@@ -1009,6 +1009,7 @@ mod tests {
     /// Linux で流す組 (event・matcher・if・hook の名前): bootstrap-claude-hook.sh の `register <event> <matcher> <if> "${…}"` の行と、入口
     /// bash-hooks.sh が event ごとに並べる hook (matcher は Bash・if なし)
     fn linux_rows() -> Vec<(String, String, String, String)> {
+        // Windows の checkout は CRLF なので、LF に揃えて読む
         let read = |rel: &str| {
             std::fs::read_to_string(
                 Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1016,6 +1017,7 @@ mod tests {
                     .join(rel),
             )
             .unwrap()
+            .replace("\r\n", "\n")
         };
         let script = read("nix/scripts/bootstrap-claude-hook.sh");
         // hooks_dir の下の変数 (guard="${hooks_dir}/nix-managed-guard.sh" の形)
