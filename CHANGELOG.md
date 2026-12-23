@@ -13,9 +13,28 @@
 
 ## Unreleased
 
-- **agy (Antigravity) の skill の一覧から、話題ごとの skill を外しました。** agy は一覧の上限 (20,000 token) を超えると大きい skill から説明を落とすので、話題の入口 (`pjp-pack-<話題>`) を配るホストでは、その話題の skill に `disable-model-invocation: true` を足して配り、入口の目録から読ませます。一覧に出なくても、どの skill も `/<名前>` で打てます。`pjp child new`・`restart` の `--pack` が agy の子でも効くようになり (入口の dir を `--add-dir` で渡します)、配った後の一覧が上限の 8 割を超えたら setup と Windows の `agy-skill-list` が知らせます (手で見るなら `pjp render agy-list ~/.gemini/config/skills`)。
-- **ハブの雛形に private な `skillOverrides` を重ねる仕組みをやめました。** 話題ごとの skill は、ハブの会話でも名前だけになり、入口から呼びます。作り済みのハブに残った `skillOverrides` は、次の `pjp hub init` (Windows は `dotfiles apply`) が消します。
-- 上の 2 つの設計は dotfiles-private の `docs/adr/177_agy_skill_list_20261224T062133JST/README.md` です。反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update` (ハブ `~/h`・`~/o` のあるマシンは、その後に `pjp hub init`・`pjp hub init --flavor orca` も 1 回)、Windows で `dotfiles --self-update apply` です。
+## 1.23.0 — 2026-12-24
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。反映の後に開いた会話から効きます。
+- **Linux・WSL・macOS でハブを使うマシンは、setup の後に `pjp hub init` も 1 回打ってください** (`~/h` はそのまま、`~/o` は `pjp hub init --flavor orca`、`~/t3-hub` は `pjp hub init --flavor t3`)。setup はハブを直さないので、打つまで前の設定が残ります。Windows は `dotfiles --self-update apply` が打ちます (#613)。
+- **Codex CLI を使う人は、反映の後に Codex で `/hooks` を開き、dotfiles の hook を信頼し直してください。** 登録の中身が変わったので、信頼し直すまで、守り (guard) も念押しも動きません (#611)。
+- **Antigravity (agy) を使う人へ: 話題ごとの skill (図・Notion・動画・言語など) が、skill の一覧から消えます。** 無くなったのではなく、どれも `/<名前>` で打てます。名指ししない依頼では、agy が話題の入口 (`pjp-pack-<話題>`) から選びます (#613)。
+- 1.22.0 を入れている人も反映してください。hook の「止める」が捨てられることのある不具合 (下の #611) は、1.22.0 で入ったものです。
+- private な skill の repo (`agent-skills-private`) を使うマシンでは、dotfiles を先に反映してから、その repo を新しくしてください。逆の順だと、dotfiles を新しくするまで、agy の skill の一覧が上限を超えます (#613)。
+
+**変わったこと**
+
+- **Antigravity (agy) と Codex CLI の hook も、Claude Code と同じ入口 1 つで流すようにしました (#611)。** 道具を 1 回使うたびに hook の数だけ起きていたプログラムが 1 回になります。agy は hook を 1 本ずつ順に起こすので特に効き、軽いコマンド 1 回の待ちは、Linux で 533 ms から 71 ms、Windows で約 110 ms から約 25 ms になりました。Linux・macOS は `bash-hooks.sh <event> agy|codex` が流し、エージェントごとの違い (入力の直し方・流す hook の表・答えの形) は `agy-hooks.sh`・`codex-hooks.sh` に置きます。登録は event ごとに 1 件 (agy はキー `dotfiles-hooks`) です。Windows は `dotfiles-agy.exe`・`dotfiles-codex.exe` に名前を並べて渡します。止めるもの・通すもの・返す文は変わりません (dotfiles-private の `docs/adr/176_agent_hook_entry_20261224T054732JST/README.md`)。
+
+- **hook の入口が「止める」を出しても、捨てられて通ることのある不具合を直しました (#611)。** 遅い hook が起こした `git` や `gh` が残ってエージェントのパイプを握ると、エージェントは外側の時間切れ (600 秒) まで待ち、答えごと捨てていました。Linux・macOS では hook にパイプを渡さず、切るときは下のプロセスまで止めます。Windows では、hook の口の exe が受けたパイプを、起こした子に継がせません。Claude Code・agy・Codex のどれにも効きます。
+
+- **agy のハブで、答えを待つ印 (`❓`) がすぐ消える不具合を直しました (#611)。** `pjp mark hook prompt` は、発言が届いた時にだけ印を外します。あわせて、agy が `write_file` で新しく作った設計の文書でも、解説動画の念押しが出るようにしました。
+
+- **agy の skill の一覧から、話題ごとの skill を外しました (#613)。** agy は一覧の上限 (20,000 token) を超えると大きい skill から説明を落とすので、話題の入口 (`pjp-pack-<話題>`) を配るホストでは、その話題の skill に `disable-model-invocation: true` を足して配り、入口の目録から読ませます。一覧に出なくても、どの skill も `/<名前>` で打てます。一覧は 17,684 token から 7,131 token になります (`agent-skills-private` の側も新しくしたとき)。`pjp child new`・`restart` の `--pack` が agy の子でも効くようになり (入口の dir を `--add-dir` で渡します)、配った後の一覧が上限の 8 割を超えたら setup と Windows の `agy-skill-list` が知らせます (手で見るなら `pjp render agy-list ~/.gemini/config/skills`。設計は dotfiles-private の `docs/adr/177_agy_skill_list_20261224T062133JST/README.md`)。
+
+- **ハブの雛形に private な `skillOverrides` を重ねる仕組みをやめました (#613)。** 話題ごとの skill は、ハブの会話でも名前だけになり、入口から呼びます。作り済みのハブに残った `skillOverrides` は `pjp hub check` が差として知らせ、`pjp hub init` (Windows は `dotfiles --self-update apply`) が消します。
 
 ## 1.22.0 — 2026-12-24
 
