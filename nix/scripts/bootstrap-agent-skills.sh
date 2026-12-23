@@ -615,8 +615,8 @@ if [[ ${fetch_only} == 0 ]]; then
   [[ -f ${agent_render} ]] || die "agent-render.sh が見つかりません: ${agent_render}"
 fi
 
-# skill と rule の <!-- @host: … --> を出し分けるホストの値 (home-manager が書く group.json の tools の onePassword・privateSkills・devTracker。
-# agent-render.sh host-features。読めなければ onePassword だけ on)
+# skill と rule の <!-- @host: … --> を出し分けるホストの値 (home-manager が書いた状態のファイルを
+# agent-render.sh host-features が読む。読めなければ onePassword だけ on)
 render_host=$(bash "${agent_render}" host-features 2>/dev/null || echo onePassword)
 
 echo "==> クローン (${dir})"

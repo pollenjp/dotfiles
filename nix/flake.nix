@@ -1161,7 +1161,14 @@
               system
               ;
           };
-          agent-render-host-state = import ./tests/agent-render-host.nix { inherit lib pkgs; };
+          agent-render-host-state = import ./tests/agent-render-host.nix {
+            inherit
+              lib
+              pkgs
+              mkHome
+              system
+              ;
+          };
           one-password-state = import ./tests/one-password.nix {
             inherit
               lib

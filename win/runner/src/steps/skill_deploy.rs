@@ -5,7 +5,7 @@
 //! - 例外: `agent == Agent::Claude` かつ `<src>/.claude-plugin/plugin.json` が存在する skill だけは、
 //!   Claude Code が plugin 本体ファイル群を必要とするためディレクトリごと junction で張る
 //! - 通常 skill: `<dest_skills>/<name>/` を実体ディレクトリとして作成し、レンダリング済みの `SKILL.md`・
-//!   `references/**` (`.md` はレンダリング、その他は生コピー)・`pjp-env.txt` (あればコピー) だけを実体ファイルとして書く
+//!   `references/**` (`.md` はレンダリングし、条件で中身が全部消えたものは置かない。その他は生コピー)・`pjp-env.txt` (あればコピー) だけを実体ファイルとして書く
 //!   (`scripts/`・`assets/`・`rust/`・`tests/` 等はコピーせず `@SKILL_DIR@` で正本ディレクトリを参照させる)。render は
 //!   pjp-render の `render_file` で、`@host` はこのホストの値、`@private` は呼ぶ手順が渡す公開範囲 (private な正本の手順は private、
 //!   dotfiles と agent-skills の手順は public)、`@include` は skill の dir の中だけを読む
@@ -274,6 +274,7 @@ fn sync_with(ctx: &mut Ctx, w: &mut Linker, style: Style, src_root: &Path, dest_
                         .is_some_and(|e| e.eq_ignore_ascii_case("md"))
                     {
                         match agent_render::render_file(&src_file, &opts) {
+                            Ok(text) if text.is_empty() => {}
                             Ok(text) => planned.push((dest_file, text.into_bytes(), file_label)),
                             Err(e) => {
                                 w.fail(ctx, format!("{file_label} の展開に失敗 ({e})"));
@@ -497,7 +498,8 @@ pub(crate) fn prune_empty_dirs(start: &Path, stop_at: &Path) {
 mod tests {
     //! ## 確かめること
     //!
-    //! - 通常 skill は SKILL.md・references/**・pjp-env.txt のみ実体展開され (@SKILL_DIR@ と条件ブロック展開)、scripts/ はコピーされない
+    //! - 通常 skill は SKILL.md・references/**・pjp-env.txt のみ実体展開され (@SKILL_DIR@ と条件ブロック展開)、scripts/ はコピーされない。
+    //!   条件で中身が全部消えた references の .md は置かない
     //! - metadata.pjp-targets に対象エージェントを含まない skill は配置されない
     //! - Claude plugin (.claude-plugin/plugin.json) は Claude 向けのみ junction を張り、agy/codex 向けは通常実体展開される
     //! - 移行時に旧自管理 junction があれば、リンク先の中身を一切消さずリンクだけ外して実体展開へ置き換える
@@ -524,6 +526,10 @@ mod tests {
             "ref: @SKILL_DIR@/scripts/run.sh\n",
         );
         t.write("src/skills/pjp-demo/references/data.json", "{\"a\":1}\n");
+        t.write(
+            "src/skills/pjp-demo/references/auto.md",
+            "<!-- @host: videoAutoStart -->\nauto\n<!-- @end -->\n",
+        );
         t.write("src/skills/pjp-demo/pjp-env.txt", "FOO=1\n");
         t.write("src/skills/pjp-demo/scripts/run.sh", "echo hi\n");
 
@@ -598,6 +604,7 @@ mod tests {
         assert!(md.contains("/src/skills/pjp-demo/scripts/run.sh"));
         assert!(dest_skills.join("pjp-demo/references/sub.md").is_file());
         assert!(dest_skills.join("pjp-demo/references/data.json").is_file());
+        assert!(!dest_skills.join("pjp-demo/references/auto.md").exists());
         assert!(dest_skills.join("pjp-demo/pjp-env.txt").is_file());
         assert!(!dest_skills.join("pjp-demo/scripts").exists());
         // リンク先正本は無傷!
