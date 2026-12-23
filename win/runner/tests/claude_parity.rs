@@ -44,7 +44,9 @@
 mod common;
 
 use common::{TempDir, which};
-use dotfiles_win::host::{Groups, claude_tokens_json, github_tokens_json, parse, pr_assignee_json};
+use dotfiles_win::host::{
+    Groups, claude_tokens_json, git_via_gh_json, github_tokens_json, parse, pr_assignee_json,
+};
 use dotfiles_win::steps::claude_accounts::DEFAULT_ACCOUNTS;
 use dotfiles_win::steps::claude_env::{GIT_CONFIG, VARS};
 use std::collections::BTreeMap;
@@ -1072,6 +1074,42 @@ fn pr_assignee_matches_nix() {
         serde_json::from_value(nix_lib_eval("pr-assignee.nix", &nix_check)).unwrap();
     assert_eq!(ours_ok, linux_ok);
     assert!(linux_ok.contains(&true) && linux_ok.contains(&false));
+}
+
+/// git-via-gh.json の中身が Linux の home/modules/agents.nix と一致する
+#[test]
+fn git_via_gh_json_matches_nix() {
+    if !nix_available() {
+        return;
+    }
+    assert_eq!(git_via_gh_json(true), sandbox_file("git-via-gh.json"));
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("nix")
+        .canonicalize()
+        .unwrap();
+    let dir = dir.to_str().unwrap();
+    let full = format!(
+        "let flake = builtins.getFlake \"path:{dir}\"; \
+         of = enable: (flake.lib.mkHome {{ \
+           username = \"tester\"; system = builtins.currentSystem; \
+           agents = {{ gitViaGh.enable = enable; }}; \
+         }}).config.home.file.\".local/state/dotfiles/git-via-gh.json\".text; \
+         in [ (of true) (of false) ]"
+    );
+    let out = Command::new("nix")
+        .args(["eval", "--impure", "--json", "--expr"])
+        .arg(&full)
+        .output()
+        .expect("nix を起こせない");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let linux: Vec<String> = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(linux, vec![git_via_gh_json(true), git_via_gh_json(false)]);
 }
 
 /// github.tokens の宣言 1 つ (ホスト名・account・label・item)

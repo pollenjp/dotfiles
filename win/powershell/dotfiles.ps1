@@ -149,11 +149,55 @@ function Add-DotfilesAgentSelectorHistory {
     }
 }
 
-# 略語の展開 (WSL の fish の abbr に似せる)。上の e・c・cs … codex-selector を、打った所 (入力行の中) で中身に広げてから実行する。
+# gitViaGh の状態ファイル (%USERPROFILE%\.local\state\dotfiles\git-via-gh.json) の enable が true かを返す。
+# ファイルが無い・読めない・壊れた JSON・enable が真偽値 true 以外なら $false (Linux の setup・pjp-ghq-pull と同じ判定)。
+# Windows PowerShell 5.1 では $HOME が %USERPROFILE% と異なることがあるため、$env:USERPROFILE があれば優先する。
+function Test-DotfilesGitViaGh {
+    param([string]$HomeDir = $(if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }))
+    if (-not $HomeDir) { return $false }
+    $path = [IO.Path]::Combine($HomeDir, '.local', 'state', 'dotfiles', 'git-via-gh.json')
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+    try {
+        $parsed = [IO.File]::ReadAllText($path, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+        return ($null -ne $parsed) -and ($null -ne $parsed.PSObject.Properties['enable']) -and ($parsed.enable -is [bool]) -and $parsed.enable
+    } catch {
+        return $false
+    }
+}
+
+# gfp / gfp-base / gfp-gh の展開形を返す。PowerShell 7+ は Linux (fish・bash) と揃えて && で連結し、
+# Windows PowerShell 5.1 (&& が構文エラー) では ; if ($?) { ... } で連結する。
+function Get-DotfilesGfpExpansion {
+    param(
+        [Parameter(Mandatory)][string]$GitCommand,
+        [int]$PSMajor = $PSVersionTable.PSVersion.Major
+    )
+    if ($PSMajor -ge 7) {
+        "$GitCommand fetch --prune && $GitCommand pull"
+    } else {
+        "$GitCommand fetch --prune; if (`$?) { $GitCommand pull }"
+    }
+}
+
+# git fetch 系 (gcl・gf・gfp・gpul・gpull) と経路固定の gfp-base・gfp-gh (Linux の nix/home/modules/fish.nix・bash.nix と揃える)。
+# push 系 (gp 等) は含めず、~/.gitconfig も変えない。
+# git-via-gh.json の enable が true のホストでは git gh (runner の手順 git-gh が置く git-gh.exe)、そうでなければ素の git を使う。
+$DotfilesGitViaGh = Test-DotfilesGitViaGh
+$DotfilesGitFetch = if ($DotfilesGitViaGh) { 'git gh' } else { 'git' }
+
+function gcl { if ($DotfilesGitViaGh) { git gh clone --recurse-submodules @args } else { git clone --recurse-submodules @args } }
+function gf { if ($DotfilesGitViaGh) { git gh fetch --prune @args } else { git fetch --prune @args } }
+function gfp-base { git fetch --prune; if ($? -and ($LASTEXITCODE -eq 0)) { git pull @args } }
+function gfp-gh { git gh fetch --prune; if ($? -and ($LASTEXITCODE -eq 0)) { git gh pull @args } }
+function gfp { if ($DotfilesGitViaGh) { gfp-gh @args } else { gfp-base @args } }
+function gpul { if ($DotfilesGitViaGh) { git gh pull @args } else { git pull @args } }
+function gpull { if ($DotfilesGitViaGh) { git gh pull @args } else { git pull @args } }
+
+# 略語の展開 (WSL の fish の abbr に似せる)。上の e・c・cs … codex-selector と git fetch 系を、打った所 (入力行の中) で中身に広げてから実行する。
 # 何をどこで広げるか・キー・fish との違いは win/README.md の「略語を広げる」。
 #
-# 表の中身は上の function とそろえる (function の本体は「表の中身 @args」、e は exit。
-# win/powershell/dotfiles.Tests.ps1 が突き合わせる)。function は消さない (script や PSReadLine の無い所でも今どおり動かす)。
+# 表の中身は上の function とそろえる (win/powershell/dotfiles.Tests.ps1 が突き合わせる)。
+# function は消さない (script や PSReadLine の無い所でも今どおり動かす)。
 # 大文字小文字を区別する (fish の abbr と同じ。@{} は区別しないので、Dictionary を Ordinal で作る)。
 $DotfilesAbbr = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::Ordinal)
 $DotfilesAbbr.Add('e', 'exit')
@@ -164,6 +208,13 @@ $DotfilesAbbr.Add('a', 'agent-selector agy')
 $DotfilesAbbr.Add('agy-selector', 'agent-selector agy')
 $DotfilesAbbr.Add('x', 'agent-selector codex')
 $DotfilesAbbr.Add('codex-selector', 'agent-selector codex')
+$DotfilesAbbr.Add('gcl', "$DotfilesGitFetch clone --recurse-submodules")
+$DotfilesAbbr.Add('gf', "$DotfilesGitFetch fetch --prune")
+$DotfilesAbbr.Add('gfp', (Get-DotfilesGfpExpansion -GitCommand $DotfilesGitFetch))
+$DotfilesAbbr.Add('gfp-base', (Get-DotfilesGfpExpansion -GitCommand 'git'))
+$DotfilesAbbr.Add('gfp-gh', (Get-DotfilesGfpExpansion -GitCommand 'git gh'))
+$DotfilesAbbr.Add('gpul', "$DotfilesGitFetch pull")
+$DotfilesAbbr.Add('gpull', "$DotfilesGitFetch pull")
 
 # 入力行 $Line のカーソル $Cursor の直前で終わる語が、コマンドの名前の位置にあり表 $Table にあれば、置き換える所 (Start・Length) と
 # 中身 (Text) を返す (広げないなら何も返さない)。コマンドの位置かは構文で見る: 行を PowerShell の Parser で読み、名前がカーソルの
@@ -772,6 +823,14 @@ function Install-Orca { & "$HOME\.config\powershell\Install-Orca.ps1" @args }
 # Windows の GitLab CLI (glab。winget の GLab.GLab) を固定した版に揃える。中身は同じ場所へ配る Install-Glab.ps1
 # (win/README.md の「GitLab CLI (glab)」)。-Check なら確かめるだけ。user スコープなので UAC の確認は出ない。
 function Install-Glab { & "$HOME\.config\powershell\Install-Glab.ps1" @args }
+
+# Windows の AWS CLI (aws。winget の Amazon.AWSCLI) を固定した版に揃える。中身は同じ場所へ配る Install-AwsCli.ps1
+# (win/README.md の「AWS CLI」)。-Check なら確かめるだけ。user スコープなので UAC の確認は出ない。
+function Install-AwsCli { & "$HOME\.config\powershell\Install-AwsCli.ps1" @args }
+
+# Windows の Google Cloud CLI (gcloud。GCS の bundled-python zip) を固定した版 (SHA-256 固定) に揃える。中身は同じ場所へ配る
+# Install-Gcloud.ps1 (win/README.md の「Google Cloud CLI (gcloud)」)。-Check なら確かめるだけ。UAC の確認は出ない。
+function Install-Gcloud { & "$HOME\.config\powershell\Install-Gcloud.ps1" @args }
 
 # Windows の Google Chrome (winget の Google.Chrome) が入っていなければ入れる。中身は同じ場所へ配る Install-Chrome.ps1 (win/README.md の
 # 「Google Chrome」)。-Check なら確かめるだけ。版は固定しない (Chrome が自分で上げる)。入れるときは Windows に UAC の確認が 1 回出る。

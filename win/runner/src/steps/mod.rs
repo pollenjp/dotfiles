@@ -41,6 +41,7 @@ pub mod fancyzones;
 pub mod files;
 pub mod generated;
 pub mod git_config;
+pub mod git_gh;
 pub mod github_tokens;
 pub mod google_ime;
 pub mod hc_hub;
@@ -468,6 +469,8 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         Box::new(claude_t3::ClaudeT3),
         // git の設定を WSL の home-manager と同じ git.toml から置く (Windows にしか無い手順。dotfiles-private の docs/adr/066_win_git_config_*)
         Box::new(git_config::GitConfig),
+        // git-gh.exe を dotfiles\bin に置いて PATH に足し、git-via-gh.json を書く (Linux の nix/pkgs/git-gh・home/modules/agents.nix に当たる)
+        Box::new(git_gh::GitGh),
         // マシンローカルの環境変数のファイル (~/.config/pjp/env) の頭の欄を、Linux の bootstrap-local-env と同じ印と規則で書き直す (Windows に
         // しか無い手順。dotfiles-private の docs/adr/105_win_local_env_*)
         Box::new(local_env::LocalEnv),
@@ -614,6 +617,7 @@ mod tests {
                 (50, "codex-hooks"),
                 (50, "codex-skills"),
                 (50, "git-config"),
+                (50, "git-gh"),
                 (50, "local-env"),
                 (50, "notion"),
                 (50, "one-password"),
@@ -644,6 +648,7 @@ mod tests {
                 (97, "1password"),
                 (97, "7zip"),
                 (97, "agy"),
+                (97, "aws-cli"),
                 (97, "chrome"),
                 (97, "claude-code"),
                 (97, "claude-desktop"),
@@ -653,6 +658,7 @@ mod tests {
                 (97, "everything"),
                 (97, "firefox"),
                 (97, "fzf"),
+                (97, "gcloud"),
                 (97, "gemini-desktop"),
                 (97, "ghq"),
                 (97, "glab"),

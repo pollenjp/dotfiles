@@ -82,6 +82,7 @@
 //!
 //! [agents]
 //! prAssignee = "alice"                 # PR 作成時の既定 Assignee ("@me" か GitHub ユーザー名。書かなければ null で既定 "@me")
+//! gitViaGh = true                      # git-via-gh.json の enable (pjp-ghq-pull・PowerShell fetch 系略語の既定。書かなければ tools.windowsGh に従う)
 //!
 //! [github.tokens."github.com"]         # この PC で使う GitHub の token (PAT) の置き場の宣言 (Nix の dotfiles.github.tokens と同じ)
 //! account = "bot-user"                 # GitHub ユーザー名 (必須)
@@ -197,6 +198,13 @@ pub fn pr_assignee_json(assignee: Option<&str>) -> String {
         }),
     );
     format!("{}\n", serde_json::Value::Object(top))
+}
+
+/// git-via-gh.json の中身。Linux の `nix/home/modules/agents.nix` (`builtins.toJSON { enable = …; } + "\n"`) と同じバイト列:
+///
+/// `{"enable":true}\n` または `{"enable":false}\n`
+pub fn git_via_gh_json(enable: bool) -> String {
+    format!("{{\"enable\":{enable}}}\n")
 }
 
 /// GitHub の token の接頭辞 (誤って生の token を書いた宣言を弾く)。
@@ -532,35 +540,53 @@ fn parse_claude_tokens(t: &toml::Table) -> Result<BTreeMap<String, ClaudeToken>,
     Ok(out)
 }
 
-/// `[agents]` の表を読む (書けるのは `prAssignee`)。
-fn parse_agents(v: &toml::Value) -> Result<Option<String>, String> {
+/// `[agents]` の値 (`prAssignee`・`gitViaGh`)。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct AgentsValues {
+    pr_assignee: Option<String>,
+    git_via_gh: Option<bool>,
+}
+
+/// `[agents]` の表を読む (書けるのは `prAssignee`・`gitViaGh`)。
+fn parse_agents(v: &toml::Value) -> Result<AgentsValues, String> {
     let toml::Value::Table(agents) = v else {
         return Err("agents は [agents] の表で書いてください".to_string());
     };
     let unknown: Vec<&str> = agents
         .keys()
         .map(String::as_str)
-        .filter(|k| *k != "prAssignee")
+        .filter(|k| !["prAssignee", "gitViaGh"].contains(k))
         .collect();
     if !unknown.is_empty() {
         return Err(format!(
-            "[agents] に知らないキーがあります: {} (書けるのは prAssignee)",
+            "[agents] に知らないキーがあります: {} (書けるのは prAssignee・gitViaGh)",
             shown_keys(&unknown)
         ));
     }
-    match agents.get("prAssignee") {
-        None => Ok(None),
-        Some(toml::Value::String(s)) if pr_assignee_ok(s) => Ok(Some(s.clone())),
+    let pr_assignee = match agents.get("prAssignee") {
+        None => None,
+        Some(toml::Value::String(s)) if pr_assignee_ok(s) => Some(s.clone()),
         Some(other) => {
             let shown = match other {
                 toml::Value::String(s) => format!("\"{s}\""),
                 other => format!("{other:?}"),
             };
-            Err(format!(
+            return Err(format!(
                 "[agents] の prAssignee ({shown}) は \"@me\" または GitHub ユーザー名形式 (英数字で始まり英数字で終わる、英数字と - のみ 1〜39 字) で書いてください"
-            ))
+            ));
         }
-    }
+    };
+    let git_via_gh = match agents.get("gitViaGh") {
+        None => None,
+        Some(toml::Value::Boolean(b)) => Some(*b),
+        Some(_) => {
+            return Err("[agents] の gitViaGh は true か false で書いてください".to_string());
+        }
+    };
+    Ok(AgentsValues {
+        pr_assignee,
+        git_via_gh,
+    })
 }
 
 /// `[github]` の表を読む (書けるのは `[github.tokens]`)。
@@ -1051,6 +1077,8 @@ pub struct HostValues {
     pub claude_tokens: BTreeMap<String, ClaudeToken>,
     /// PR 作成時の既定 Assignee (`[agents] prAssignee`。None は未設定で既定 `"@me"`)
     pub pr_assignee: Option<String>,
+    /// `git-via-gh.json` の明示上書き (`[agents] gitViaGh`。None のときは道具 `windowsGh` に従う)
+    pub git_via_gh_override: Option<bool>,
     /// GitHub の token (PAT) の置き場の宣言 (`[github.tokens]`。ホスト名 → 宣言。値 (token) は持たない)
     pub github_tokens: BTreeMap<String, GithubToken>,
     pub source: Source,
@@ -1085,6 +1113,7 @@ impl HostValues {
             notion: NotionValues::default(),
             claude_tokens: BTreeMap::new(),
             pr_assignee: None,
+            git_via_gh_override: None,
             github_tokens: BTreeMap::new(),
             source: Source::Missing(paths),
             groups,
@@ -1101,6 +1130,13 @@ impl HostValues {
             .and_then(|t| t.get(key))
             .copied()
             .unwrap_or(false)
+    }
+
+    /// `git-via-gh.json` に書く `enable` の値。`[agents] gitViaGh` が書かれていればその値、無ければ道具 `windowsGh` の値
+    /// (`minimum` は false、`almost`・`all` と `windowsGh = true` のホストは true)。
+    pub fn git_via_gh(&self) -> bool {
+        self.git_via_gh_override
+            .unwrap_or_else(|| self.tool(WINDOWS_GH))
     }
 
     /// op-reason の SSH の中継 (道具の switch `opReasonSshRelay` と `[opReason] sshRelayMode`)。on ならモード (`per-call`・`show-only`)、
@@ -2368,8 +2404,8 @@ pub fn parse_with_version(
         ));
     }
     let notion = top_notion.or(claude_notion).unwrap_or_default();
-    let pr_assignee = match t.get("agents") {
-        None => None,
+    let agents = match t.get("agents") {
+        None => AgentsValues::default(),
         Some(v) => parse_agents(v).map_err(fail)?,
     };
     let github_tokens = match t.get("github") {
@@ -2395,7 +2431,8 @@ pub fn parse_with_version(
         cc_pages_port,
         notion,
         claude_tokens,
-        pr_assignee,
+        pr_assignee: agents.pr_assignee,
+        git_via_gh_override: agents.git_via_gh,
         github_tokens,
         source: Source::File(path.to_path_buf()),
         groups,
@@ -2455,7 +2492,7 @@ mod tests {
     }
 
     /// runner が手順の gate で読む道具 (Nix の lib/groups.nix の runnerTools と同じ。最後の pjpPrivateRepos・windowsGh は runner だけが読む道具)
-    const RUNNER_TOOLS: [&str; 51] = [
+    const RUNNER_TOOLS: [&str; 53] = [
         "windowsClaudeCode",
         "windowsHerdr",
         "windowsT3Code",
@@ -2468,6 +2505,8 @@ mod tests {
         "opReasonSshRelay",
         "windowsNtn",
         "windowsGlab",
+        "windowsAwsCli",
+        "windowsGcloud",
         "windowsCodex",
         "windowsAgy",
         "windowsOpenssh",
@@ -4359,9 +4398,30 @@ futureRunnerKey = true
             "[agents]\nprAssignee = \"@other\"",
             "[agents]\nprAssignee = \"alice bob\"",
             "[agents]\nprAssignee = \"a234567890123456789012345678901234567890\"",
+            "[agents]\ngitViaGh = \"true\"",
+            "[agents]\ngitViaGh = 1",
         ] {
             assert!(host(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn agents_git_via_gh_defaults_to_windows_gh_and_allows_override() {
+        assert_eq!(git_via_gh_json(true), "{\"enable\":true}\n");
+        assert_eq!(git_via_gh_json(false), "{\"enable\":false}\n");
+        // 未指定時は tools.windowsGh に従う (minimum は false、all / almost / windowsGh = true は true)
+        assert!(!host("").unwrap().git_via_gh());
+        assert!(!host("group = \"minimum\"\n").unwrap().git_via_gh());
+        assert!(host("group = \"almost\"\n").unwrap().git_via_gh());
+        assert!(host("group = \"all\"\n").unwrap().git_via_gh());
+        assert!(host("[tools]\nwindowsGh = true\n").unwrap().git_via_gh());
+        // [agents] gitViaGh で明示上書きできる
+        let h_on = host("[agents]\ngitViaGh = true\n").unwrap();
+        assert_eq!(h_on.git_via_gh_override, Some(true));
+        assert!(h_on.git_via_gh());
+        let h_off = host("group = \"all\"\n[agents]\ngitViaGh = false\n").unwrap();
+        assert_eq!(h_off.git_via_gh_override, Some(false));
+        assert!(!h_off.git_via_gh());
     }
 
     #[test]
