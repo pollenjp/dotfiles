@@ -6436,7 +6436,7 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
   入れ、ユーザーの `PATH`・スタートメニュー・HKCU 拡張子関連付け (`.pjpdjson` と任意で `.json` ディスパッチャ) を登録する。zip 方式では、展開中身を
   配置したあとスタートメニューショートカット (`pJPD.lnk`) を作成し、置き場所が既定のときだけ `pjpd.exe register` (`--json-dispatcher` あり/なし) を
   実行する
-- 版は `Install-Pjpd.ps1` の `-Version` の既定値 (今は `0.1.0`) の 1 か所で、その版の MSI の SHA-256 (`Msi`)・zip の SHA-256 (`Zip`)・展開中身 30 ファイルの
+- 版は `Install-Pjpd.ps1` の `-Version` の既定値 (今は `0.1.1`) の 1 か所で、その版の MSI の SHA-256 (`Msi`)・zip の SHA-256 (`Zip`)・展開中身 30 ファイルの
   Tree ハッシュ (`Tree`) を、同じファイルの表 (`Get-PjpdReleases`) で固定する。MSI と zip の展開中身は完全 1:1 のため、入っている版は置き場所全体の Tree
   ハッシュで表から引く
 - 自作のアプリの Release なので、type-clipboard・op-reason・ask-reason・link-picker と同じく公開からの猶予 (7 日) は置かず、依存の更新 (`pjp-dep-update`) と
