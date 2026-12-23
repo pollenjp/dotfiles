@@ -196,12 +196,11 @@ answer は slash command として流れ、流れ終えたら段を done にす�
 
 ## 3. repo の中を変えるとき (集約)
 
-- 子を立てる前 (方針の承認を取る案を出す前も含む) に `pjp child rules` を打ち、ハブ PC 上のローカルルール (`~/.config/pjp/hub.toml` の `[child]` と `~/.config/pjp/child-rules.md`) を確認する。ルールがあれば、それに従って CLI・effort・model・account を選ぶ (`pjp hub hello` の `ローカルルール:` 行でも有無が分かる)
+- 子を立てる前 (方針の承認を取る案を出す前も含む) に `pjp child rules` を打ち、ハブ PC 上のローカルルール (`~/.config/pjp/hub.toml` の `[child]` と `~/.config/pjp/child-rules.md`) を読み、それに従って CLI・effort・model・account を選ぶ (`pjp hub hello` の `ローカルルール:` 行でも有無が分かる)。`child-rules.md` の既定は dotfiles の apply / setup が手元の変更を残して配る。両方が変わったと出たら、差分を見せてどちらを取り込むかをユーザーに聞く (手は `pjp-hc-child` の `references/delegate.md` の「起動する」の 1.)
 - 方針の承認は、ユーザーの CLAUDE.md の「方針を承認したら PR まで走り切る」の 1 回をハブで取る。直す中身も PR までも
   ユーザーが言い切っている依頼は、それを承認とみなしてよい。設計の文書が要るなら scratchpad に書き、依頼に場所を書いて
   子の repo に commit させる (子の repo の CLAUDE.md が置き場を別の repo に決めていれば、そちら)
-- 子の effort は既定の high。深い思考が要る・ミスが致命的な作業は max をそこそこの頻度で選び、直す中身を依頼文で言い切れる作業は
-  medium に落とす (迷ったら、深さで迷うなら high・致命的かもと迷うなら max。目安と、承認を取る文への書き方は `pjp-hc-child`)
+- 子の effort は `child-rules.md` の「effort」の表で選ぶ (承認を取る文への書き方は `pjp-hc-child` の `references/common.md` の「effort を選ぶ」)
 - 直す repo ごとに `pjp-hc-child` の手順で子を立てる (`pjp child new --repo <owner/repo> …`)。子のマシンは作業で選ぶ。`--on` を
   省くと、SSH 先の Linux を空きの多い順に自動で選び、使える所が無ければ手元の WSL に立てる (nix や bash の試験が要る作業はこれ)。
   Windows のハブでは、Windows にある中身・Windows 向けのファイル (`win/`・PowerShell など) の作業に `--on local` (この PC) を、WSL で

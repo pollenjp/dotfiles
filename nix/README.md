@@ -904,6 +904,7 @@ DOTFILES_BACKUP_EXT=bak ~/dotfiles/setup --update
 | `bootstrap-pjp.sh` | 55 | `bootstrap-claude-skills.sh`（50）が取得した claude-skills の clone から、shim を `pjp-skills` として入れて (前の `~/.cargo/bin/pjp` は外す) 道具を作る。cargo は `bootstrap-mise.sh`（10）の rust が入れる（[後述](#claude-skills-の-rust-の道具-shim-の-pjp)） |
 | `bootstrap-notion-tokens.sh` | 55 | `bootstrap-local-env.sh`（50）が `~/.config/pjp/env` を置き、group と other の権限を外した後に、Notion の API キーの行と権限を見る（[後述](#notion-の-api-キーの種類を宣言する)）。同じ 55 は辞書順なので `bootstrap-pjp.sh` より先（どちらも相手を使わない） |
 | `bootstrap-agent-skills.sh` | 56 | public な agent-skills を取って 3 エージェントへ配る。private の `bootstrap-claude-skills.sh`（50）・`bootstrap-agy-skills.sh` と `bootstrap-codex-skills.sh`（55）の後（skill が private から agent-skills へ移ったとき、private の側が片付けた後に置く）で、`~/.claude/skills` を読む 60 の 2 つの前。`bootstrap-local-env.sh`（50）より後なので、agent-skills の skill の `pjp-env.txt` が欄に載るのは次の実行から（[後述](#公開の-skill-置き場-agent-skills)） |
+| `bootstrap-child-rules.sh` | 60 | `pjp child rules sync` を打つ。前の shim の `~/.cargo/bin/pjp` が残っていると home-manager の `pjp` を覆うので、それを外す `bootstrap-pjp.sh`（55）の後（[後述](#子の運用ルールの既定-child-rulesmd)） |
 | `bootstrap-claude-accounts.sh` | 60 | `bootstrap-claude-skills.sh`（50）・`bootstrap-agent-skills.sh`（56）が `~/.claude/skills` へ置いた skill を写す |
 | `bootstrap-claude-skill-overrides.sh` | 60 | `bootstrap-claude-skills.sh`（50）・`bootstrap-agent-skills.sh`（56）が置いた skill の `SKILL.md`（pack の割り当て）と入口の skill（`pjp-pack-<pack>`）を読む（[後述](#skill-の一覧を枠に収める-pack-と同期された-skill)） |
 | `bootstrap-ssh-config.sh` | 60 | dotfiles-private（50）の `ssh/*.ssh_config` を `~/.ssh/config.d/` へ張る（[後述](#ssh-について)） |
@@ -1013,6 +1014,7 @@ clone がまだ無かったので stub を指している。setup はこれを�
 | 6.5.1 | `./nix/scripts/bootstrap-dotfiles-private.sh` | `bootstrap-dotfiles-private` | private な dotfiles-private の取得 (取れなくても止めない。[`win/README.md`](../win/README.md#google-日本語入力)) |
 | 6.5.2 | `./nix/scripts/bootstrap-pjp.sh` | `bootstrap-pjp` | claude-skills の Rust の道具の shim を `pjp-skills` として入れ、道具を作る (`pjp-skills --build`)。6.5 の後に走る（[後述](#claude-skills-の-rust-の道具-shim-の-pjp)） |
 | 6.5.3 | `./nix/scripts/bootstrap-agent-skills.sh` | `bootstrap-agent-skills` | public な skill 置き場 agent-skills の取得と、Claude Code・Antigravity・Codex CLI への配置（`claude.enable`・`agy.enable`・`codex.enable` のいずれかのマシンだけ。`privateSkills.enable` によらない。[後述](#公開の-skill-置き場-agent-skills)） |
+| 6.5.4 | `./nix/scripts/bootstrap-child-rules.sh` | `bootstrap-child-rules` | 子の運用ルールの既定を、手元の変更を残して `~/.config/pjp/child-rules.md` に配る（`dotfiles.herdrCore.enable` のマシンだけ。[後述](#子の運用ルールの既定-child-rulesmd)） |
 | 6.6 | `./nix/scripts/bootstrap-local-env.sh` | `bootstrap-local-env` | `~/.config/pjp/env` を置き、頭の「dotfiles が書く欄」を書き直す（[後述](#マシンローカルの環境変数-configpjpenv)） |
 | 6.6.1 | `./nix/scripts/bootstrap-notion-tokens.sh` | `bootstrap-notion-tokens` | Notion の API キーを宣言したプロファイル（`dotfiles.notion.tokens`）ごとに、`~/.config/pjp/env` に変数の行があるかと権限を、値を出さずに確かめて知らせる（書き換えない。`claude.enable`・`agy.enable`・`codex.enable`・`privateSkills.enable` のいずれかのマシンだけ。[後述](#notion-の-api-キーの種類を宣言する)） |
 | 6.7 | `./nix/scripts/bootstrap-claude-accounts.sh` | `bootstrap-claude-accounts` | `claude-personal` / `claude-work` が使う `~/.claude-<名前>/` を用意（[後述](#claude-code-のアカウントを分ける-claude-personal--claude-work)） |
@@ -1345,7 +1347,7 @@ pwsh.exe -NoProfile -Command '$env:USERNAME'
 | 道具の switch | 止めるもの |
 | --- | --- |
 | `claude.enable` | `~/.claude`（CLAUDE.md・hook・skill・agent・command・status line）・Claude Code 向けの state・`claude-<名前>`・`agent-selector`・abbr / alias の `c`・`cs`・`claude-selector`・setup の bootstrap-claude-*（6 本。clone 取得は `privateSkills.enable` 側）と `claude` の package（`nix/pkgs/claude-code`）。agent-skills の skill の claude への配置（setup の bootstrap-agent-skills。`agy.enable`・`codex.enable` も同じく、そのエージェントの分） |
-| `dotfiles.herdrCore.enable` | herdr-core（hc。Linux だけ） |
+| `dotfiles.herdrCore.enable` | herdr-core（hc。Linux だけ）・setup の bootstrap-child-rules（子の運用ルール） |
 | `dotfiles.herdrApp.enable` | herdr-app（desktop app。Linux で `herdrCore.enable` も on のときだけ。[後述](#herdr-app-linux-を-nix-で入れる)） |
 | `dotfiles.herdrApp.mods.enable`・`hub.enable` | dotfiles のキーと自作の mod（`hub` はハブの mod pjp-spaces と layout pjp-main も）を herdr-app に配る setup の手順 bootstrap-herdr-app の中身（`~/.local/state/dotfiles/herdr-app.json` の値。グループでは on にならず、明示したホストだけ。[後述](#herdr-app-linux-のキーと-mod)） |
 | `dotfiles.linger.enable` | setup の手順 linger（`sudo loginctl enable-linger`。既定は `herdrCore.enable` と同じ。有効にした linger は外さない） |
@@ -1907,6 +1909,7 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | `herdr-app` (PATH)・アプリの一覧の `Herdr` (`share/applications/herdr-app.desktop`) | `nix/pkgs/herdr-app/` (`dotfiles.herdrApp.enable` のマシン。公式の Linux 版を Windows と同じ版と sha256 で固定し、autoPatchelfHook で NixOS で起きるようにしたもの。`bin/` は自己更新の取得元を固定した版だけのフィードにする包み。[後述](#herdr-app-linux-を-nix-で入れる)) |
 | `~/.claude/skills/hc/SKILL.md` | `nix/pkgs/herdr-core/claude-skill.nix` (生成。同じ package の `hc --skill` に `claude-skill-head.md` の frontmatter を足したもの。`dotfiles.herdrCore.enable` のマシン。[後述](#hc-の-skill-claudeskillshc)) |
 | `pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render` (PATH) | `nix/pkgs/pjp-tools/` (`dotfiles.herdrCore.enable`・`dotfiles.privateSkills.enable`・`claude.enable`・`agy.enable`・`codex.enable` のどれかが on のマシン。Rust。ハブと子の道具・skill と共通指示の render と入口。[後述](#ハブと子の道具-pjp-tools)) |
+| `~/.config/pjp/child-rules.md`・`~/.local/state/pjp/child-rules-sync/` | `nix/scripts/bootstrap-child-rules.sh` (`nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md` を `pjp child rules sync` で配ったもの。手で書き換えてよいファイルで、Nix 管理ではない。`dotfiles.herdrCore.enable` のマシン。[後述](#子の運用ルールの既定-child-rulesmd)) |
 | `~/.claude/skills/pjp-hc-hub` などハブと子の土台の skill・`~/.local/state/dotfiles/claude-base-skills.tsv` | `nix/files/claude/skills/` と `nix/home/modules/claude.nix` (`nix/lib/groups.nix` の `skills` の表の道具のマシン。claude-skills を使うマシンは張らずに tsv に書き、`bootstrap-claude-skills.sh` が張る。[後述](#ハブと子の土台の-skillclaude-skills-に同じ名前がある間は譲る)) |
 | `~/.claude/skills/<名前>/`・`~/.gemini/config/skills/<名前>/`・`~/.codex/skills/<名前>/` のうち agent-skills の skill（`pjp-drawio` など）・`~/.local/state/dotfiles/agent-skills-dir`・`<エージェント>-agent-skills.deployed.json` | `nix/scripts/bootstrap-agent-skills.sh` (public な agent-skills の clone から実体展開したもの。Nix 管理ではない。`claude.enable`・`agy.enable`・`codex.enable` のマシン。[後述](#公開の-skill-置き場-agent-skills)) |
 | `~/.cargo/bin/pjp-skills` | `nix/scripts/bootstrap-pjp.sh` (agent-skills-private の `crates/pjp-shim` を使い捨ての root に `cargo install` して、`pjp-skills` の名前で置いたもの。Nix 管理ではない。`dotfiles.privateSkills.enable` のマシン。前の手順が入れた `~/.cargo/bin/pjp` は外す。[後述](#claude-skills-の-rust-の道具-shim-の-pjp)) |
@@ -6220,6 +6223,34 @@ ADR 124。中身は [`nix/pkgs/pjp-tools/README.md`](pkgs/pjp-tools/README.md))�
 nix run ./nix#pjp-tools -- --version      # switch せずに試す
 cd nix/pkgs/pjp-tools && nix develop ../..#pjp-tools --command cargo test --workspace
 ```
+
+### 子の運用ルールの既定 (child-rules.md)
+
+ハブの会話が子を立てる前に読むルール（effort の選定表・CLI・アカウント・マシンの既定）は、PC ごとに書き換えてよい
+`~/.config/pjp/child-rules.md` にある。その既定を repo の 1 ファイル
+（[`child-rules.md`](pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md)）に置き、setup の `bootstrap-child-rules` と Windows の runner の
+手順 `child-rules` が `pjp child rules sync` で配る。前に配った版・repo の既定・手元の 3 つを比べて決める。
+
+| 前に配ってから | すること |
+| --- | --- |
+| 手元にファイルが無い | 既定を置く |
+| どちらも変わっていない・同じ中身 | 何もしない |
+| repo の既定だけが変わった | 既定で書き換える |
+| 手元だけが変わった | 何もしない（手元の変更を残す） |
+| 両方が変わった・配った記録が無いのに中身が違う | 衝突。何も書かずに差分を出し、どちらを取り込むかを聞く |
+
+```sh
+pjp child rules                       # 今のルールを読む
+pjp child rules sync --dry-run        # することを見る（書かない）
+pjp child rules sync --force          # 既定を取り込む（手元は child-rules.md.dotfiles-bak-<日時> に退避）
+pjp child rules sync --accept-local   # 手元を残す・手でマージした後に、今の既定を反映済みにする
+```
+
+- 衝突のときに出るコマンドは、そのまま打てる形にしてある（入っている `pjp` に埋めた既定と checkout の既定が違うと、`--source` が付く）
+- `--force` は、手元だけを変えたファイルも既定に戻す。ルールを使わないなら、消さずに空にする（消すと、次の setup がまた置く）
+- 既定を変えるのは repo のファイルを直す PR で。`pjp` にも同じファイルを埋めているので、直すと `pjp-tools` の Release も作り直しになる
+- 配った記録（前の版の SHA-256 と本文）は `~/.local/state/pjp/child-rules-sync/`。`hub.toml` はマシンごとの設定なので配らない
+- わけは dotfiles-private の ADR 171（`docs/adr/171_*`）
 
 ## claude-skills の Rust の道具 (shim の pjp)
 

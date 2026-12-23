@@ -97,9 +97,11 @@ effort・子の使い回し・pack・答えてよい範囲・依頼の雛形は 
      ```
 
    - **ローカルルールの確認 (`pjp child rules`) と鮮度ガード:**
-     - `pjp child rules` で `hub.toml` の要約と `~/.config/pjp/child-rules.md` (自然言語の運用ルール) 全文を確認できる (`--path` で 2 ファイルの絶対パス、`--init` で未作成ファイルのみ雛形作成)
+     - `pjp child rules` で `hub.toml` の要約と `~/.config/pjp/child-rules.md` (自然言語の運用ルール) 全文を確認できる (`--path` で 2 ファイルの絶対パス、`--init` で無いファイルだけを作る。`hub.toml` はコメントだけの雛形、`child-rules.md` は dotfiles の既定)
      - `child-rules.md` に HTML コメント (`<!-- ... -->`) 以外の本文がある場合、確認済み SHA-256 を `<state_dir>/rules-seen/<scope>.sha256` へ記録する (`pjp child rules` と `pjp child new --dry-run` で記録)
      - `pjp child new` の本実行時に未確認または更新されていれば、worktree・space を作らず最新全文と `[child]` 要約を表示しつつ最新 SHA-256 を記録し終了コード 1 で止まる。内容を確認して引数・方針を見直し、そのまま `pjp child new` を打ち直す (空・コメントのみ・ファイル無しでは発動しない)
+     - `child-rules.md` の既定は、Windows の `dotfiles apply` (手順 `child-rules`) と Linux の `~/dotfiles/setup --update` が `pjp child rules sync` で配る (正本は dotfiles の `nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md`)。前に配ってから手で直していなければ新しい既定で書き換え、手元だけが変わっていれば残す。`hub.toml` は配らない
+     - 手元と既定の両方が変わると、何も書かずに差分と 2 つのコマンドを出す (衝突)。どちらを取り込むかはユーザーが決めるので、差分を見せて聞き、答えが届いてから、出たコマンドをそのまま打つ (`--source` が付いていれば付けたまま): 既定を取り込む `pjp child rules sync --force` (手元は `child-rules.md.dotfiles-bak-<日時>` に退避)、手元を残す `pjp child rules sync --accept-local` (手で両方をマージした後もこちら。今の既定を反映済みにする)
    - `restart`・`cleanup` は控えのマシン (立てたときのマシン) を使い、選び直さない (`restart` は同じ CLI なら控えの `model` を引き継ぎ、`--cli` で別 CLI へ切り替えたときは前の `model` を引き継がず新 CLI 向けの `[child.<cli>].model` か既定を使う。`--model` で上書き・`max_effort` キャップも `--no-effort-cap` 無しなら適用)
 2. 子のマシンを `hc exec` で 1 回だけ探り、HOME・claude・agy・`~/.gemini` とログイン済みの印・ghq・claude-account の場所・repo の checkout を読む (`--on local` の Windows ハブでは `sh` に頼らず PATH・ファイルシステム・`ghq list` で直接探る。claude-account は PATH か `%LOCALAPPDATA%\dotfiles\bin\claude-account.exe`)。
    - `claude` の子: claude が PATH に無ければ `~/.nix-profile/bin/claude`・`~/.local/state/nix/profiles/profile/bin/claude` (home-manager)、次に前の mise の `~/.local/share/mise/installs/claude/latest/claude` を使う (core を素の login の env で立てたマシンでは PATH に無いことがある)。名前のアカウントで立てるなら、続けて launcher `claude-<名前>` の場所とアカウントの用意 (子のマシンに `claude-account` があれば `claude-account check <名前>`) を確かめ、だめならここで止まる。素の claude で立てるなら、子のマシンに claude-account があれば `claude-account check default` を確かめる (下の「アカウント」)
@@ -412,8 +414,7 @@ worktree と一緒に Claude Code を起こすキーは素の claude のまま�
 ## effort を上げる
 
 **ユーザーの指示 (2026-11-10):** 子の作業が途中で難しくなったら、effort を上げる手も上げる先も指揮役 (親) が選ぶ。上げる先は、
-既定の `high` の子なら `max`、`medium` の子なら `high` か `max` (`references/common.md` の「effort を選ぶ」の表を引き直す。迷ったときの
-決め方も同じ)。
+`high` の子なら `max`、`medium` の子なら `high` か `max` (`child-rules.md` の「effort」の表を引き直す。迷ったときの決め方も同じ)。
 
 `hc send` で `/effort` を送っても command にならないので、hc 版の手は 2 つ。
 
