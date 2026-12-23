@@ -4,13 +4,26 @@
 //! | --- | --- | --- |
 //! | `SKILL.md` の description。全部の条件で展開した中で一番長いもの | 450 字 (pack の入口 `pjp-pack-*` は 350 字) を超える | 600 字を超える |
 //! | `SKILL.md`。全部の条件で展開した中で一番大きいもの | 12 KB を超える | 20 KB を超える |
-//! | 「`<ファイル>.md` の「<見出し>」」と書いた所 | その字が、見出しでなく本文にある | 見出しにも本文にも無い |
+//! | 名前で指した見出し (「`<ファイル>.md` の「<見出し>」」など。下の表) | 見出しは無いが、本文に同じ字がある・指す先が 1 つに決まらない | 1 つに決まる先の、見出しにも本文にも無い |
 //!
 //! - 誤りの境を超えたまま残すものは、repo ごとの表 (`--over`) に「`<skill> <SKILL.md か description> <大きさ>`」の 1 行で書く。それより増えれば
 //!   誤り、減っていれば表も下げるよう警告する (`#` で始まる行と空行は読まない)
 //! - 大きさは、対象のエージェント × ホストの条件 × 公開範囲の全部で展開して測る。`@SKILL_DIR@` は字のまま数える
-//! - 見出しは、指す先のファイルが `repo` にあるときだけ見る (無ければ、ほかの repo を指すとみなす)。`<…>` を含む見出し (置き字) と、
-//!   `CLAUDE.md`・`AGENTS.md`・`GEMINI.md` を指すもの (配った先の指示書を言うことが多い) は見ない
+//!
+//! 見出しは、見誤って CI を止めるより、見逃す側に倒す。
+//!
+//! | 書き方 | 見る先 | 無いとき |
+//! | --- | --- | --- |
+//! | `SKILL.md`・`references/<名前>.md`・`<名前>.md` (references の中の文書から) の「…」 | 書いた文書と同じ skill の、そのファイル | 誤り |
+//! | `pjp-<名前>` の `<ファイル>.md` の「…」 | その名前の skill の、そのファイル | 誤り (ファイルが無ければ警告) |
+//! | 同じファイルの「…」 | 書いた文書 | 誤り (同じ skill の別のファイルにあれば警告) |
+//! | `pjp-<名前>` の「…」 | その名前の skill の `SKILL.md` (無ければ references) | 警告 |
+//! | repo の頭からのパス・同じ dir のファイルの「…」 | そのファイル | 警告 |
+//!
+//! - 続けて並べた見出し (「A」「B」・「A」と「B」・「A」・「B」) は、どれも同じ主語として見る
+//! - 上のどれでもないもの (その名前の skill が `repo` に無い・「対象 repo の `docs/README.md`」のように別の主語が付く・`repo` に無いパス) は見ない
+//! - `testdata/`・`fixtures/` の中のファイルは、見る先にも、見る文書にも入れない
+//! - `<…>` を含む見出し (置き字) と、`CLAUDE.md`・`AGENTS.md`・`GEMINI.md` を指すもの (配った先の指示書を言うことが多い) は見ない
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -70,7 +83,7 @@ pub struct Report {
 pub fn lint(repo: &Path, paths: &[String], over: Option<&Path>) -> Result<Report, String> {
     let mut all: Vec<String> = git_ls_files(repo, &["-co", "--exclude-standard"])?
         .into_iter()
-        .filter(|f| f.ends_with(".md") && join_rel(repo, f).is_file())
+        .filter(|f| f.ends_with(".md") && !is_sample(f) && join_rel(repo, f).is_file())
         .collect();
     all.sort();
     all.dedup();
@@ -106,8 +119,15 @@ pub fn lint(repo: &Path, paths: &[String], over: Option<&Path>) -> Result<Report
     for file in &docs {
         library.check_references(file, &mut report.findings)?;
     }
-    report.findings.sort_by(|a, b| a.file.cmp(&b.file));
+    let order = |f: &Finding| (f.file.clone(), !f.error, f.message.clone());
+    report.findings.sort_by_key(order);
+    report.findings.dedup();
     Ok(report)
+}
+
+/// 試験の見本の中か
+fn is_sample(file: &str) -> bool {
+    file.split('/').any(|d| d == "testdata" || d == "fixtures")
 }
 
 /// `…/<名前>/SKILL.md` の名前。
@@ -299,11 +319,29 @@ struct Library<'a> {
     docs: HashMap<String, Doc>,
 }
 
-/// 「`<ファイル>.md` の「<見出し>」」と書いた所。
+/// 名前で指した見出し。
 #[derive(Debug, PartialEq, Eq)]
 struct Reference<'a> {
-    file: String,
+    subject: Subject,
     heading: &'a str,
+}
+
+/// 見出しの主語。
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Subject {
+    /// `<ファイル>.md` (`pjp-<名前>` の、と付いていれば、その skill の)
+    File { path: String, skill: Option<String> },
+    /// 同じファイル
+    Same,
+    /// `pjp-<名前>`
+    Skill(String),
+}
+
+/// 見出しを見る先。
+struct Target {
+    file: String,
+    /// 1 つに決まる (無ければ誤り。決まらなければ警告)
+    sure: bool,
 }
 
 impl<'a> Library<'a> {
@@ -327,56 +365,153 @@ impl<'a> Library<'a> {
         let text = outside_fences(&read_text(&join_rel(self.repo, file))?);
         for r in references(&text) {
             let want = plain(r.heading);
-            // 折り返しをつないで出す
-            let shown: String = r.heading.lines().map(str::trim).collect();
-            let base = r.file.rsplit('/').next().unwrap_or(&r.file);
-            if want.is_empty() || r.heading.contains('<') || INSTRUCTIONS.contains(&base) {
+            if want.is_empty() || r.heading.contains('<') {
                 continue;
             }
-            let under = format!("/{}", r.file);
-            let all = self.all;
-            let targets: Vec<&String> = all
-                .iter()
-                .filter(|f| **f == r.file || f.ends_with(&under))
-                .collect();
-            let (mut heading, mut body) = (targets.is_empty(), false);
-            for t in &targets {
-                let doc = self.doc(t)?;
-                heading |= doc.has_heading(&want);
-                body |= doc.body.contains(&want);
+            if let Some((error, message)) = self.check_reference(file, &r, &want)? {
+                findings.push(Finding {
+                    error,
+                    file: file.to_string(),
+                    message,
+                });
             }
-            if heading {
-                continue;
-            }
-            let message = if body {
-                format!(
-                    "{} の「{shown}」は、見出しでなく本文の字。見出しを指すなら名前を直す",
-                    r.file
-                )
-            } else {
-                let mut moved = Vec::new();
-                for f in all {
-                    if self.doc(f)?.has_heading(&want) {
-                        moved.push(f.as_str());
-                    }
-                }
-                let hint = if moved.is_empty() || moved.len() > 3 {
-                    String::new()
-                } else {
-                    format!("。同じ見出しは {} にある", moved.join("・"))
-                };
-                format!(
-                    "{} に見出し「{shown}」が無い (名前を変えた・移した・消した見出しは、指す所も直す){hint}",
-                    r.file
-                )
-            };
-            findings.push(Finding {
-                error: !body,
-                file: file.to_string(),
-                message,
-            });
         }
         Ok(())
+    }
+
+    /// `file` に書いた `r` が切れていれば、出すもの (誤りか, 文)。
+    fn check_reference(
+        &mut self,
+        file: &str,
+        r: &Reference,
+        want: &str,
+    ) -> Result<Option<(bool, String)>, String> {
+        // 折り返しをつないで出す
+        let shown: String = r.heading.lines().map(str::trim).collect();
+        let own = self.skill_dir_of(file);
+        let (name, target, inside) = match &r.subject {
+            Subject::Same => {
+                let sure = Target {
+                    file: file.to_string(),
+                    sure: true,
+                };
+                ("同じファイル".to_string(), sure, own)
+            }
+            Subject::Skill(skill) => {
+                let Some(dir) = self.skill_dir(skill) else {
+                    return Ok(None);
+                };
+                let file = format!("{dir}/SKILL.md");
+                (skill.clone(), Target { file, sure: false }, Some(dir))
+            }
+            Subject::File {
+                path,
+                skill: Some(skill),
+            } => {
+                let Some(dir) = self.skill_dir(skill) else {
+                    return Ok(None);
+                };
+                let name = format!("{skill} の {path}");
+                let found = [format!("{dir}/{path}"), format!("{dir}/references/{path}")]
+                    .into_iter()
+                    .find(|f| self.all.contains(f));
+                let Some(file) = found else {
+                    return Ok(Some((false, format!("{name} というファイルが無い"))));
+                };
+                (name, Target { file, sure: true }, None)
+            }
+            Subject::File { path, skill: None } => {
+                let Some(target) = self.resolve(file, own.as_deref(), path) else {
+                    return Ok(None);
+                };
+                (path.clone(), target, None)
+            }
+        };
+        let doc = self.doc(&target.file)?;
+        if doc.has_heading(want) {
+            return Ok(None);
+        }
+        let in_body = doc.body.contains(want);
+        // 主語がファイルを言わないなら、同じ skill の別のファイルにあれば切れてはいない (どこにあるかを書く方がよい)
+        let mut elsewhere = Vec::new();
+        for f in self.all {
+            if self.doc(f)?.has_heading(want) {
+                elsewhere.push(f.as_str());
+            }
+        }
+        let under = inside.map(|dir| format!("{dir}/"));
+        let near = under.and_then(|u| elsewhere.iter().find(|f| f.starts_with(&u)));
+        if let Some(near) = near {
+            return Ok(Some((
+                false,
+                format!("{name} に見出し「{shown}」は無く、{near} にある。ファイルの名前で指す"),
+            )));
+        }
+        if in_body {
+            let message =
+                format!("{name} の「{shown}」は、見出しでなく本文の字。見出しを指すなら名前を直す");
+            return Ok(target.sure.then_some((false, message)));
+        }
+        let hint = if elsewhere.is_empty() || elsewhere.len() > 3 {
+            String::new()
+        } else {
+            format!("。同じ見出しは {} にある", elsewhere.join("・"))
+        };
+        Ok(Some((
+            target.sure,
+            format!(
+                "{name} に見出し「{shown}」が無い (名前を変えた・移した・消した見出しは、指す所も直す){hint}"
+            ),
+        )))
+    }
+
+    /// `file` に、skill の名前なしで書いた `path` の先。`own` は `file` のある skill の dir。
+    fn resolve(&self, file: &str, own: Option<&str>, path: &str) -> Option<Target> {
+        let known =
+            |f: String, sure: bool| self.all.contains(&f).then_some(Target { file: f, sure });
+        let (base, name) = path.rsplit_once('/').unwrap_or(("", path));
+        if INSTRUCTIONS.contains(&name) {
+            return None;
+        }
+        let here = file.rsplit_once('/').map_or("", |(dir, _)| dir);
+        let beside = if here.is_empty() {
+            path.to_string()
+        } else {
+            format!("{here}/{path}")
+        };
+        if let Some(own) = own {
+            if path == "SKILL.md" || base.split('/').next() == Some("references") {
+                return known(format!("{own}/{path}"), true);
+            }
+            if base.is_empty() && here != own {
+                return known(beside, true);
+            }
+        }
+        if base.is_empty() {
+            known(beside, false)
+        } else {
+            known(path.to_string(), false)
+        }
+    }
+
+    /// 名前が `name` の skill の dir (`repo` に 1 つだけあるとき)
+    fn skill_dir(&self, name: &str) -> Option<String> {
+        let mut dirs = self
+            .all
+            .iter()
+            .filter(|f| skill_name(f) == Some(name))
+            .filter_map(|f| f.strip_suffix("/SKILL.md"));
+        let dir = dirs.next()?;
+        dirs.next().is_none().then(|| dir.to_string())
+    }
+
+    /// `file` のある skill の dir (上へたどって `SKILL.md` のある dir)
+    fn skill_dir_of(&self, file: &str) -> Option<String> {
+        file.match_indices('/')
+            .map(|(i, _)| &file[..i])
+            .rev()
+            .find(|dir| self.all.contains(&format!("{dir}/SKILL.md")))
+            .map(str::to_string)
     }
 }
 
@@ -415,7 +550,7 @@ impl Doc {
     }
 }
 
-/// 比べる形: リンクは文だけにし、空白・`` ` ``・`*` を外す。
+/// 比べる形: リンクは文だけにし、括弧書き・空白・`` ` ``・`*` を外す (見出しの括弧書きを省いて指すことが多い)。
 fn plain(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s;
@@ -423,6 +558,15 @@ fn plain(s: &str) -> String {
         if let Some((text, after)) = link(rest) {
             out.push_str(&plain(text));
             rest = after;
+            continue;
+        }
+        let aside = match c {
+            '(' => enclosed(rest, '(', ')'),
+            '（' => enclosed(rest, '（', '）'),
+            _ => None,
+        };
+        if let Some(aside) = aside {
+            rest = &rest[aside.len() + 2 * c.len_utf8()..];
             continue;
         }
         if !c.is_whitespace() && !matches!(c, '`' | '*') {
@@ -463,19 +607,52 @@ fn outside_fences(text: &str) -> String {
     out
 }
 
-/// 文の中の「`<ファイル>.md` の「<見出し>」」。間の改行と空白、ファイルの後ろの括弧書き (`x.md (…) の「…」`)、リンク (`[…](x.md) の「…」`) も読む。
+/// 文の中の、名前で指した見出し (「<主語> の「<見出し>」」。間の改行と空白も読む)。続けて並べた見出し (「A」「B」・「A」と「B」・
+/// 「A」・「B」) の主語は、前と同じ。
 fn references(text: &str) -> Vec<Reference<'_>> {
-    let mut found = Vec::new();
+    let mut found: Vec<Reference> = Vec::new();
+    let mut end = 0;
     for (i, _) in text.match_indices('「') {
-        let Some(before) = text[..i].trim_end().strip_suffix('の') else {
-            continue;
+        let before = text[..i].trim_end();
+        let joined = before.strip_suffix(['・', 'と']).unwrap_or(before);
+        let subject = match (before.strip_suffix('の'), found.last()) {
+            (Some(before), _) => subject(before),
+            (None, Some(last)) if joined.trim_end().len() == end => Some(last.subject.clone()),
+            _ => None,
         };
-        if let (Some(file), Some(heading)) = (file_before(before), enclosed(&text[i..], '「', '」'))
-        {
-            found.push(Reference { file, heading });
+        if let (Some(subject), Some(heading)) = (subject, enclosed(&text[i..], '「', '」')) {
+            end = i + heading.len() + "「」".len();
+            found.push(Reference { subject, heading });
         }
     }
     found
+}
+
+/// 文の終わりにある主語。
+fn subject(text: &str) -> Option<Subject> {
+    let text = text.trim_end();
+    if text.ends_with("同じファイル") {
+        return Some(Subject::Same);
+    }
+    if let Some((path, before)) = file_before(text) {
+        let Some(owner) = before.trim_end().strip_suffix('の') else {
+            return Some(Subject::File { path, skill: None });
+        };
+        // 「<主語> の `<ファイル>.md`」: 主語が skill の名前でなければ、別の repo などの話かもしれない
+        let skill = Some(skill_before(owner)?);
+        return Some(Subject::File { path, skill });
+    }
+    skill_before(text).map(Subject::Skill)
+}
+
+/// 文の終わりにある skill の名前 (`` `pjp-x` ``・`pjp-x skill`)。
+fn skill_before(text: &str) -> Option<String> {
+    let s = text.trim_end();
+    let s = s.strip_suffix("skill").map_or(s, str::trim_end);
+    let s = s.strip_suffix('`').unwrap_or(s);
+    let is_name = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    let name = &s[s.trim_end_matches(is_name).len()..];
+    name.starts_with("pjp-").then(|| name.to_string())
 }
 
 /// `open` で始まる字の、対になる `close` までの中身 (中の組は入れ子に読む)。段落 (空行) をまたがない。
@@ -495,8 +672,9 @@ fn enclosed(s: &str, open: char, close: char) -> Option<&str> {
     None
 }
 
-/// 文の終わりにある `<ファイル>.md` のパス (`./`・`../`・`@SKILL_DIR@/` を外す)。`~/`・`/` で始まるもの (配った先のファイル) は None。
-fn file_before(text: &str) -> Option<String> {
+/// 文の終わりにある `<ファイル>.md` のパス (`./`・`../`・`@SKILL_DIR@/` を外す) と、その前の文。後ろの括弧書き (`x.md (…) の「…」`) と、リンク
+/// (`[…](x.md#…) の「…」`) も読む。`~/`・`/` で始まるもの (配った先のファイル) は None。
+fn file_before(text: &str) -> Option<(String, &str)> {
     let mut s = text.trim_end();
     for (open, close) in [('（', '）'), ('(', ')')] {
         if let Some(inner) = s.strip_suffix(close)
@@ -504,30 +682,34 @@ fn file_before(text: &str) -> Option<String> {
         {
             let link = &inner[at + open.len_utf8()..];
             let link = link.split('#').next().unwrap_or(link);
-            s = if link.ends_with(".md") {
-                link
-            } else {
-                inner[..at].trim_end()
-            };
+            if link.ends_with(".md") {
+                let before = inner[..at].strip_suffix(']').unwrap_or(&inner[..at]);
+                let before = before.rfind('[').map_or(before, |i| &before[..i]);
+                return Some((clean_path(link)?, before));
+            }
+            s = inner[..at].trim_end();
         }
     }
     let s = s.strip_suffix('`').unwrap_or(s);
-    if !s.ends_with(".md") {
-        return None;
-    }
     let is_path = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '@' | '.' | '/' | '-');
     let head = s.trim_end_matches(is_path);
-    let mut path = &s[head.len()..];
-    if head.ends_with('~') || path.starts_with('/') {
+    if head.ends_with('~') {
         return None;
     }
+    let path = clean_path(&s[head.len()..])?;
+    Some((path, head.strip_suffix('`').unwrap_or(head)))
+}
+
+fn clean_path(path: &str) -> Option<String> {
+    let mut path = path;
     while let Some(rest) = ["./", "../", "@SKILL_DIR@/"]
         .iter()
         .find_map(|p| path.strip_prefix(p))
     {
         path = rest;
     }
-    (path != ".md").then(|| path.to_string())
+    let named = path.strip_suffix(".md").is_some_and(|p| !p.is_empty());
+    (named && !path.starts_with('/')).then(|| path.to_string())
 }
 
 /// `lint` の引数のパスを、`repo` からのパス (`/` 区切り) にする。
@@ -548,8 +730,10 @@ mod tests {
     //! - 大きさ: 全部の条件で展開した中で一番大きいもので測り、境 (警告・誤り。pack の入口は description の警告だけ低い) の上下で出し分ける。
     //!   description は折り返しと引用符を外して数える
     //! - 表: 書いた大きさより増えれば誤り、同じなら何も出さず、減れば下げる警告、境の下に収まった・無い skill の行は消す警告。壊れた行は誤り
-    //! - 見出し: 見出しにあれば (頭の番号・後ろの括弧書き・リンク・折り返しがあっても) 何も出さず、本文にだけあれば警告、どちらにも無ければ誤りで、
-    //!   移った先を示す。repo に無いファイル・配った先のファイル・置き字・指示書を指すもの・code block の中は見ない
+    //! - 見出し: 1 つに決まる先 (同じ skill のファイル・`pjp-<名前>` のファイル・同じファイル) に、見出しがあれば (頭の番号・後ろの括弧書き・
+    //!   リンク・折り返しがあっても) 何も出さず、本文にだけあれば警告、どちらにも無ければ誤り。ほかの skill の同じ名前の見出しでは通さない
+    //! - 決まらない先 (`pjp-<名前>` だけ・repo の頭からのパス) は警告まで。別の主語・repo に無い skill とファイル・指示書・置き字・見本の
+    //!   dir・code block の中は見ない。同じ指摘は 1 回だけ出す
 
     use super::*;
     use crate::testutil::TempDir;
@@ -610,10 +794,10 @@ mod tests {
             &r,
             &[
                 (false, "host「devTracker」"),
-                (false, "description が 451 字"),
                 (false, "12288 バイトを超えた"),
-                (true, "表 (--over) に「pjp-over description 601」を足し"),
+                (false, "description が 451 字"),
                 (true, "場面ごとの手順を references/ へ移す"),
+                (true, "表 (--over) に「pjp-over description 601」を足し"),
                 (false, "description が 351 字"),
             ],
         );
@@ -646,51 +830,106 @@ mod tests {
         assert!(e.contains("1 行目"), "{e}");
     }
 
+    /// 見出しの参照の試験の repo: skill pjp-a・pjp-b と、`a` の references/x.md に書いた `text` を見る
+    fn see(t: &TempDir, text: &str) -> Report {
+        t.write(
+            "skills/pjp-a/SKILL.md",
+            "# a\n\n## 1. 終わったら (子が)\n\n### `x` の [宣言 ([a.b])](c.md#d)\n\n1. **本文の手**: する\n\n```\n## 塊の中\n```\n",
+        );
+        t.write("skills/pjp-a/references/y.md", "## 隣の節\n");
+        t.write("skills/pjp-b/SKILL.md", "## b の節\n");
+        t.write("skills/pjp-b/references/y.md", "## b の y の節\n");
+        t.write("skills/pjp-b/testdata/docs/README.md", "x\n");
+        t.write("docs/z.md", "## z の節\n");
+        t.write("CLAUDE.md", "x\n");
+        t.write("skills/pjp-a/references/x.md", text);
+        run(t, &["skills/pjp-a/references/x.md"], None)
+    }
+
+    #[test]
+    fn passes_live_and_undecidable_references() {
+        let t = TempDir::new("lint-refs-ok");
+        for ok in [
+            "`SKILL.md` の「終わったら」と `SKILL.md` の「1. 終わったら」",
+            "`references/y.md` の「隣の節」・`y.md` の「隣の節」・[y](y.md#a) の「隣の節」",
+            "SKILL.md (入口) の\n  「x の宣言\n  ([a.b])」・`SKILL.md` の「x の (前置き) 宣言」",
+            "`pjp-b` の `SKILL.md` の「b の節」・pjp-b skill の `references/y.md` の「b の y の節」",
+            "## ここ\n\n同じファイルの「ここ」・`pjp-b` の「b の節」・`docs/z.md` の「z の節」",
+            // 指す先が決まらない・repo に無い
+            "`pjp-gone` の `SKILL.md` の「どこか」・`pjp-gone` の「どこか」",
+            "対象 repo の `docs/z.md` の「どこか」・別の話の `references/y.md` の「どこか」",
+            "`docs/README.md` の「どこか」・`references/none.md` の「どこか」・`none.md` の「どこか」",
+            "`~/.claude/SKILL.md` の「どこか」・`/etc/y.md` の「どこか」・`CLAUDE.md` の「どこか」",
+            "`SKILL.md` の「<名前> の節」・この節の「どこか」",
+            "`SKILL.md` の「終わったら」「x の宣言」、「どこか」と言われたとき",
+            "```\n`SKILL.md` の「どこか」\n```",
+        ] {
+            check(&see(&t, ok), &[]);
+        }
+    }
+
     #[test]
     fn finds_broken_heading_references() {
         let t = TempDir::new("lint-refs");
-        t.write(
-            "docs/b.md",
-            "# B\n\n## 1. 終わったら (子が)\n\n### `x` の [宣言 ([a.b])](c.md#d)\n\n1. **本文の手**: する\n\n```\n## 塊の中\n```\n",
-        );
-        t.write("docs/c.md", "# C\n\n## 移した節\n");
-        let see = |text: &str| {
-            t.write("a.md", text);
-            run(&t, &["a.md"], None)
-        };
-        for ok in [
-            "`docs/b.md` の「終わったら」と `./b.md` の「1. 終わったら」",
-            "[b](docs/b.md#x) の「終わったら (子が)」",
-            "`b.md` (手順) の\n  「x の宣言\n  ([a.b])」",
-            "`none.md` の「どこか」・`~/.claude/b.md` の「どこか」・`/etc/b.md` の「どこか」",
-            "`b.md` の「<名前> の節」・`CLAUDE.md` の「どこか」",
-            "```\n`b.md` の「どこか」\n```",
-            "この file の「どこか」",
-        ] {
-            check(&see(ok), &[]);
-        }
-        t.write("CLAUDE.md", "x\n");
-        check(
-            &see("`b.md` の「本文の手」"),
-            &[(false, "見出しでなく本文の字")],
+        // ほかの skill に同じ見出しがあっても、同じ skill のファイルに無ければ誤り。同じ指摘は 1 回だけ
+        let r = see(
+            &t,
+            "`SKILL.md` の「b の節」・`SKILL.md` の「b の\n  節」・`y.md` の「b の y の節」・`SKILL.md` の「塊の中」",
         );
         check(
-            &see("`b.md` の「移した\n  節」・`b.md` の「塊の中」"),
+            &r,
             &[
-                (true, "見出し「移した節」が無い"),
-                (true, "見出し「塊の中」が無い"),
+                (true, "SKILL.md に見出し「b の節」が無い"),
+                (true, "SKILL.md に見出し「塊の中」が無い"),
+                (true, "y.md に見出し「b の y の節」が無い"),
             ],
         );
         assert!(
-            see("`b.md` の「移した節」").findings[0]
+            r.findings[0]
                 .message
-                .ends_with("同じ見出しは docs/c.md にある")
+                .ends_with("同じ見出しは skills/pjp-b/SKILL.md にある")
         );
-        // 自分で指した字は、見出しがあることにならない
-        t.write("docs/d.md", "`d.md` の「無い節」\n");
         check(
-            &run(&t, &["docs"], None),
-            &[(true, "見出し「無い節」が無い")],
+            &see(
+                &t,
+                "`pjp-b` の `references/y.md` の「b の節」・同じファイルの「どこにも無い節」",
+            ),
+            &[
+                (true, "pjp-b の references/y.md に見出し「b の節」が無い"),
+                (true, "同じファイル に見出し「どこにも無い節」が無い"),
+            ],
+        );
+        // 続けて並べた見出しは、どれも同じ主語
+        check(
+            &see(
+                &t,
+                "`SKILL.md` の「終わったら」「無い a」と「無い b」・\n「無い c」、「無い d」",
+            ),
+            &[
+                (true, "SKILL.md に見出し「無い a」が無い"),
+                (true, "SKILL.md に見出し「無い b」が無い"),
+                (true, "SKILL.md に見出し「無い c」が無い"),
+            ],
+        );
+        // 決まらない先・見出しでない字・同じ skill の別のファイルにあるもの・無いファイルは警告
+        check(
+            &see(
+                &t,
+                "`SKILL.md` の「本文の手」・同じファイルの「隣の節」・`pjp-b` の「b の y の節」・`docs/z.md` の「無い節」・`pjp-b` の `none.md` の「節」",
+            ),
+            &[
+                (false, "SKILL.md の「本文の手」は、見出しでなく本文の字"),
+                (false, "docs/z.md に見出し「無い節」が無い"),
+                (
+                    false,
+                    "pjp-b に見出し「b の y の節」は無く、skills/pjp-b/references/y.md にある",
+                ),
+                (false, "pjp-b の none.md というファイルが無い"),
+                (
+                    false,
+                    "同じファイル に見出し「隣の節」は無く、skills/pjp-a/references/y.md にある",
+                ),
+            ],
         );
     }
 }
