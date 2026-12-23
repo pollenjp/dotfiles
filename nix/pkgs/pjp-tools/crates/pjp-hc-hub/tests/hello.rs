@@ -552,7 +552,7 @@ fn local_rules_line_reports_hub_toml_and_child_rules_md() {
     let o = stdout(&hello(&sb, &wt));
     assert_eq!(
         line(&o, "ok  ローカルルール:"),
-        "ok  ローカルルール: 未設定 (pjp child rules --init で雛形作成)"
+        "ok  ローカルルール: 未設定 (pjp child rules --init で既定を置く)"
     );
 
     // 2. hub.toml [child] と child-rules.md (コメントのみ)

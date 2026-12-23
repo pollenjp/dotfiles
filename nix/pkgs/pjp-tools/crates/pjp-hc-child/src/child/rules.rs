@@ -4,7 +4,8 @@
 //!   `[child.codex]` で CLI・effort (既定と `max_effort` 上限キャップ)・model・account の構造化ルールを定義する
 //! - `child-rules.md`: 自然言語の運用ルール。HTML コメント (`<!-- ... -->`) と前後空白を除いた本文が非空のときのみ有効とみなし、
 //!   `<state_dir>/rules-seen/<scope>.sha256` で鮮度ガードを行う
-//! - `pjp child rules [--path] [--init] [--ticket <TKT-n>]`: 2 ファイルの要約・全文確認と雛形作成 (hc・Orca 共通)
+//! - `pjp child rules [--path] [--init] [--ticket <TKT-n>]`: 2 ファイルの要約・全文確認と、無いファイルの作成 (hc・Orca 共通)
+//! - `pjp child rules sync …`: dotfiles の既定の `child-rules.md` を配る ([`super::sync`])
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -13,6 +14,7 @@ use pjp_core::text::{has_effective_markdown, sha256_hex, write_atomic};
 use pjp_core::{Error, Result, exit};
 
 use super::account;
+use super::sync;
 use super::{Cli, help, read_text_file};
 use crate::args::{self, Spec};
 use crate::hc::{Hc, Runner, label_of};
@@ -77,21 +79,6 @@ const HUB_TOML_TEMPLATE: &str = r#"# ハブ PC ローカルの子エージェン
 # default_effort = "high"
 # max_effort = "xhigh"
 # model = ""
-"#;
-
-/// `pjp child rules --init` が書く `child-rules.md` の雛形 (HTML コメントのみなので作成直後に鮮度ガードを発動させない)。
-const CHILD_RULES_TEMPLATE: &str = r#"<!--
-ハブ PC ローカルの子エージェント運用ルール (git 管理外)
-
-このコメントの外にルールを書くと、pjp child rules で内容を確認でき、
-未確認・更新後の pjp child new は最新ルールを表示して 1 回停止します (鮮度ガード)。
-コメントのみ、または空の状態ではガードは発動しません。
-
-記述例:
-## 現在の運用方針
-- Claude の usage limit が残少のため、調査・軽微修正は `--cli codex` または `--cli agy` を優先する
-- public repo や設計タスクのみ `--cli claude --effort high` を使う
--->
 "#;
 
 /// `[child].default_account` の値。
@@ -643,13 +630,18 @@ pub(crate) fn write_dry_run_rules(r: &dyn Runner, scope: &str, out: &mut dyn Wri
     Ok(())
 }
 
-/// `pjp child rules [--path] [--init] [--ticket <TKT-n>]`。
+/// `pjp child rules [--path] [--init] [--ticket <TKT-n>]` と `pjp child rules sync …`。
 pub fn cmd(
     r: &dyn Runner,
     args: &[String],
     out: &mut dyn Write,
     _err: &mut dyn Write,
 ) -> Result<u8> {
+    if let Some((first, rest)) = args.split_first()
+        && first == "sync"
+    {
+        return sync::cmd(r, rest, out);
+    }
     let spec = Spec {
         flags: &["--path", "--init"],
         values: &["--ticket"],
@@ -680,8 +672,12 @@ pub fn cmd(
     }
 
     if do_init {
-        init_file(&hub_path, HUB_TOML_TEMPLATE, out)?;
-        init_file(&md_path, CHILD_RULES_TEMPLATE, out)?;
+        let created = !hub_path.exists();
+        if created {
+            write_atomic(&hub_path, HUB_TOML_TEMPLATE)?;
+        }
+        write_init_line(out, &hub_path, created);
+        write_init_line(out, &md_path, sync::install_default(r)?);
         return Ok(exit::OK);
     }
 
@@ -713,7 +709,7 @@ pub fn cmd(
         let _ = writeln!(out, "child-rules.md: {}", md.path.display());
         let _ = writeln!(
             out,
-            "  (未設定 — ファイルが無い。pjp child rules --init で雛形を作成できる)"
+            "  (未配置 — ファイルが無い。pjp child rules --init で dotfiles の既定を置ける)"
         );
     } else if !md.effective {
         let _ = writeln!(
@@ -743,14 +739,13 @@ pub fn cmd(
     Ok(exit::OK)
 }
 
-fn init_file(path: &Path, template: &str, out: &mut dyn Write) -> Result<()> {
-    if path.exists() {
-        let _ = writeln!(out, "既存 (上書きしない): {}", path.display());
-        return Ok(());
-    }
-    write_atomic(path, template)?;
-    let _ = writeln!(out, "作成した: {}", path.display());
-    Ok(())
+fn write_init_line(out: &mut dyn Write, path: &Path, created: bool) {
+    let what = if created {
+        "作成した"
+    } else {
+        "既存 (上書きしない)"
+    };
+    let _ = writeln!(out, "{what}: {}", path.display());
 }
 
 fn summarize_machine_section(t: &toml::Table) -> String {

@@ -47,15 +47,14 @@ pub const HERDR_ENV_NAMES: [&str; 6] = [
     "HERDR_BIN_PATH",
 ];
 
-/// 受ける effort (Claude Code の `--effort` が受ける値の全部)。指揮役が自分の判断で選ぶのは high (既定)・max・medium で、
-/// low・xhigh はユーザーが名指ししたときだけ使う (common.md の「effort を選ぶ」。道具は絞らない)。
+/// 受ける effort (Claude Code の `--effort` が受ける値の全部)。どれを選ぶかは child-rules.md の「effort」の決まりで、道具は絞らない。
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// 立てた子の状態の報告を待つ秒数 (spec §7.4 の 7)。
 const REPORT_WAIT_SECS: u32 = 30;
 
-/// `--effort` を渡さないときの effort (new と、控えに前の値の無い restart)。common.md の「effort を選ぶ」の既定。
-const DEFAULT_EFFORT: &str = "high";
+/// `--effort` を渡さないときの effort (new と、控えに前の値の無い restart)。既定の child-rules.md の「effort」の既定と同じ値。
+pub(super) const DEFAULT_EFFORT: &str = "high";
 
 /// 子のマシンで、`worktree/<名前>` の worktree と branch が既にある番号 (1 は数字なし、2 は `-2`) を出す `sh` の script。
 /// $1 = checkout、$2 = worktree のパス (数字なし)、$3 = branch (数字なし)。

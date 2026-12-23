@@ -11,6 +11,7 @@ mod machine;
 mod misc;
 mod new;
 pub(crate) mod rules;
+mod sync;
 
 use std::io::Write;
 
@@ -37,7 +38,9 @@ pjp child — hc と herdr-app で子のエージェント (Claude Code・Antigr
                 [--chrome | --no-chrome] [--session <会話の ID> | --fresh] [--brief <ファイル>] [--force]
                 [--account <名前>|default] [--ticket <TKT-n>]
   pjp child rules [--path] [--init] [--ticket <TKT-n>]
-                ハブ PC 上のローカルルール (~/.config/pjp/hub.toml の [child] と ~/.config/pjp/child-rules.md) を確認・雛形作成する
+                ハブ PC 上のローカルルール (~/.config/pjp/hub.toml の [child] と ~/.config/pjp/child-rules.md) を確認する・無ければ作る
+  pjp child rules sync [--check | --dry-run] [--force | --accept-local] [--source <既定の child-rules.md>]
+                dotfiles の既定の child-rules.md を、ローカルの変更を残して配る (dotfiles apply と ~/dotfiles/setup が打つ)
   pjp child ls [--all] [--ticket <TKT-n>]
   pjp child send <英字> (--file <ファイル> | <文>) [--no-agent-check] [--ticket <TKT-n>]
   pjp child read <英字> [--lines N] [--ticket <TKT-n>]
@@ -72,8 +75,6 @@ restart  同じ worktree・英字で子を立て直す (claude・agy は --conti
          cli・effort・model・pack・chrome・アカウントは、渡さなければ前の起動の値を引き継ぐ (--cli で別 CLI へ切り替えたときは前の CLI の
          model を引き継がず、新 CLI 向けの hub.toml [child.<cli>].model があればそれを使う。--pack か --synced を渡すと pack は渡したものだけ。
          effort は控えに前の値が無ければ high、cli は空なら claude。--no-effort-cap が無ければ hub.toml の max_effort で上限キャップする)
-rules    ハブ PC 上のローカルルール (hub.toml の [child] と child-rules.md) を表示し、有効な child-rules.md の SHA-256 を確認済みとして
-         記録する。--path で 2 ファイルの絶対パスを表示し、--init で存在しないファイルだけにコメント付き雛形を作成する (hc・Orca 共通)
          herdr-app の無いマシンでは、前の端末を消すのを新しい端末が space に入った後にし (space を空にしない。立てられなければ
          前の端末は終えたまま残す)、space の名前を前と同じにする
          前の端末を終える前に、その端末が立てた端末 (孫) を探して知らせる (残った孫の親は消えた端末のままになり、herdr-app の
@@ -81,6 +82,14 @@ rules    ハブ PC 上のローカルルール (hub.toml の [child] と child-r
          いれば止まる (--force で進む)。孫を探せなくても止めない。
          前の端末の見ていない解説動画の印 (🎬✅) は新しい端末へ引き継ぐ。作りかけの印 (🎬⏳) があり、前の端末の Claude が
          動いていれば止まる (前の端末を終えると作るのが止まる。--force なら引き継がずに立て直す)
+rules    ハブ PC 上のローカルルール (hub.toml の [child] と child-rules.md) を表示し、有効な child-rules.md の SHA-256 を確認済みとして
+         記録する。--path で 2 ファイルの絶対パスを表示し、--init で無いファイルだけを作る (hub.toml は全部コメントの雛形、child-rules.md は
+         dotfiles の既定)。hc・Orca 共通
+         rules sync は、前に配った版・dotfiles の既定・ローカルを比べて child-rules.md を配る。手で直していなければ既定で書き換え、ローカル
+         だけが変わっていれば残し、両方が変わっていれば何も書かずに差分と取り込み方を出す (終了コード 3)。--force は既定を取り込む
+         (ローカルの変更は child-rules.md.dotfiles-bak-<日時> に退避)。--accept-local はローカルを残し、今の既定を反映済みにする
+         (手で両方をマージした後も)。--check は見るだけ、--dry-run はすることを出すだけ。--source が無ければ、この exe に埋めた既定を使う。
+         判定は state= の行に出る (missing・same・record・outdated・kept-local・conflict)
 ls       この会話 (親のチケット) の子を並べる (--all で片付けた子も)
 send     子に文を送る (hc send。子が確認の画面で止まっていれば断られる)。送る前に hc get の状態の報告 (OSC 7501) と
          前面のプロセスで、子の端末で Claude が動いているかを確かめ、動いていない (Claude が終わって shell に戻った)・

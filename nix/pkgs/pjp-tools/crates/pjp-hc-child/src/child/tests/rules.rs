@@ -518,7 +518,10 @@ fn rules_path_and_init_never_overwrites_existing() {
     );
     assert!(cfg_dir.join("child-rules.md").is_file());
 
-    // --init で作った child-rules.md はコメントのみなので、直後の pjp child new は鮮度ガードで止まらない
+    // --init が置くのは本文のある既定なので、読ませるために直後の pjp child new を鮮度ガードが 1 回止める
+    let r = run(&w, &new_args(&w, &[]));
+    assert_eq!(r.code, FAILURE, "{}\n{}", r.out, r.err);
+    assert_nothing_made(&w);
     let r = run(&w, &new_args(&w, &[]));
     assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
 }
