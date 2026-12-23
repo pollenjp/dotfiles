@@ -543,6 +543,25 @@
           gist-guard-test = scriptTest "gist-guard" ./files/claude/hooks/gist-guard.sh;
           # Bash の hook の入口。隣の hook を source するので、hooks/ を丸ごと渡す
           bash-hooks-test = scriptTest "bash-hooks" ./files/claude/hooks;
+          # 同じ入口を Antigravity と Codex CLI の hook として流す。直し方 (agy-hooks.sh・codex-hooks.sh) と登録の script も要るので、files と scripts を渡す
+          agent-hooks-test =
+            pkgs.runCommand "agent-hooks-test"
+              {
+                nativeBuildInputs = [
+                  pkgs.jq
+                  pkgs.git
+                  pkgs.procps # 切った hook の下のプロセスが残っていないことを ps で見る
+                ];
+              }
+              ''
+                mkdir -p nix/files
+                ln -s ${./files/claude} nix/files/claude
+                ln -s ${./files/agy} nix/files/agy
+                ln -s ${./files/codex} nix/files/codex
+                ln -s ${./scripts} nix/scripts
+                bash ${./tests/agent-hooks.test.sh} nix/files
+                touch $out
+              '';
           docs-guard-test = scriptTest "docs-guard" ./files/claude/hooks/docs-guard.sh;
           pr-assignee-nudge-test = scriptTest "pr-assignee-nudge" ./files/claude/hooks/pr-assignee-nudge.sh;
           lang-nudge-test = scriptTest "lang-nudge" ./files/claude/hooks/lang-nudge.sh;
@@ -557,7 +576,7 @@
                 ];
               }
               ''
-                bash ${./tests/agy-pretool-adapter.test.sh} ${./files/agy/hooks/agy-pretool-adapter.sh} ${./files/claude/hooks}
+                bash ${./tests/agy-pretool-adapter.test.sh} ${./files/agy/hooks} ${./files/claude/hooks}
                 touch $out
               '';
           agy-nudge-adapter-test =
@@ -569,7 +588,7 @@
                 ];
               }
               ''
-                bash ${./tests/agy-nudge-adapter.test.sh} ${./files/agy/hooks/agy-nudge-adapter.sh} ${./files/claude/hooks}
+                bash ${./tests/agy-nudge-adapter.test.sh} ${./files/agy/hooks} ${./files/claude/hooks}
                 touch $out
               '';
           bootstrap-agy-skills-test = scriptTest "bootstrap-agy-skills" ./scripts;
@@ -587,7 +606,7 @@
                 ];
               }
               ''
-                bash ${./tests/codex-pretool-adapter.test.sh} ${./files/codex/hooks/codex-pretool-adapter.sh} ${./files/claude/hooks}
+                bash ${./tests/codex-pretool-adapter.test.sh} ${./files/codex/hooks} ${./files/claude/hooks}
                 touch $out
               '';
           codex-nudge-adapter-test =
@@ -599,7 +618,7 @@
                 ];
               }
               ''
-                bash ${./tests/codex-nudge-adapter.test.sh} ${./files/codex/hooks/codex-nudge-adapter.sh} ${./files/claude/hooks}
+                bash ${./tests/codex-nudge-adapter.test.sh} ${./files/codex/hooks} ${./files/claude/hooks}
                 touch $out
               '';
           bootstrap-codex-skills-test = scriptTest "bootstrap-codex-skills" ./scripts;

@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# nix/files/agy/hooks/agy-nudge-adapter.sh の動作を確かめる。
+# 入口 bash-hooks.sh が hook を 1 本だけ流す形 (前の版の登録が呼ぶ口 nix/files/agy/hooks/agy-nudge-adapter.sh) で、入力と答えの直し方
+# (nix/files/agy/hooks/agy-hooks.sh) を確かめる。まとめて流す形は nix/tests/agent-hooks.test.sh。
 #
-#   bash nix/tests/agy-nudge-adapter.test.sh [<adapter のパス> <claude hooks ディレクトリ>]
+#   bash nix/tests/agy-nudge-adapter.test.sh [<nix/files/agy/hooks のパス> <nix/files/claude/hooks のパス>]
 #
 # ## 確かめること
 #
 #   - PostToolUse の run_command が Bash (command・result → tool_response.stdout・error・session_id) に直って nudge に渡る
-#   - write_to_file は Overwrite・Append が無く error が空のときだけ Write (type create)。ほかのツールは nudge を流さない
+#   - write_file・write_to_file は Overwrite・Append が無く error が空のときだけ Write (type create)。ほかのツールは nudge を流さない
 #   - read_file・view_file が ~/.gemini/config/skills/<名前>/SKILL.md を頭から (StartLine が無いか 1) 読めば Skill (tool_input.skill は
 #     <名前>、success は error が空か)。置き場の外・途中から読んだときは流さない
 #   - rootConversationId が conversationId と違えば agent_id が付く (subagent の中)
@@ -26,11 +27,16 @@ here=$(
   cd -- "$(dirname "$0")" &>/dev/null || exit
   pwd -P
 )
-adapter=${1:-${here}/../files/agy/hooks/agy-nudge-adapter.sh}
+agent_hooks=${1:-${here}/../files/agy/hooks}
 claude_hooks=${2:-${here}/../files/claude/hooks}
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/agy-nudge-adapter-test.XXXXXX")
 trap 'rm -rf "${work}"' EXIT
+
+# 配った形 (入口・直し方・hook が 1 つの dir に並ぶ) にして流す
+mkdir "${work}/hooks"
+cp "${claude_hooks}"/*.sh "${agent_hooks}"/*.sh "${work}/hooks/"
+adapter=${work}/hooks/agy-nudge-adapter.sh
 
 pass=0
 fail=0
@@ -113,30 +119,33 @@ else
   ng "agent_id" "$(cat "${work}/captured.json")"
 fi
 
-# 4. write_to_file
-rm -f "${work}/captured.json"
-agy_input write_to_file '{"TargetFile":"docs/adr/001_x/README.md"}' | bash "${adapter}" "${fake}" >/dev/null
-if [[ $(jq -c '[.tool_name, .tool_input.file_path, .tool_response.type]' "${work}/captured.json" 2>/dev/null) == '["Write","/repo/docs/adr/001_x/README.md","create"]' ]]; then
-  ok "write_to_file を Write (type create) に直し、相対パスを cwd から解決する"
-else
-  ng "write_to_file" "$(cat "${work}/captured.json" 2>/dev/null)"
-fi
-for extra in '{"Overwrite":true}' '{"Append":true}'; do
+# 4. write_file (Path)・write_to_file (TargetFile)
+for pair in write_file:Path write_to_file:TargetFile; do
+  tool=${pair%:*} key=${pair#*:}
   rm -f "${work}/captured.json"
-  agy_input write_to_file "$(jq -c '. + {"TargetFile":"/a.md"}' <<<"${extra}")" | bash "${adapter}" "${fake}" >/dev/null
-  if [[ ! -e "${work}/captured.json" ]]; then
-    ok "write_to_file の ${extra} は新しく作ったと読まない"
+  agy_input "${tool}" "{\"${key}\":\"docs/adr/001_x/README.md\"}" | bash "${adapter}" "${fake}" >/dev/null
+  if [[ $(jq -c '[.tool_name, .tool_input.file_path, .tool_response.type]' "${work}/captured.json" 2>/dev/null) == '["Write","/repo/docs/adr/001_x/README.md","create"]' ]]; then
+    ok "${tool} を Write (type create) に直し、相対パスを cwd から解決する"
   else
-    ng "write_to_file ${extra}" "$(cat "${work}/captured.json")"
+    ng "${tool}" "$(cat "${work}/captured.json" 2>/dev/null)"
+  fi
+  for extra in '{"Overwrite":true}' '{"Append":true}'; do
+    rm -f "${work}/captured.json"
+    agy_input "${tool}" "$(jq -c --arg k "${key}" '. + {($k): "/a.md"}' <<<"${extra}")" | bash "${adapter}" "${fake}" >/dev/null
+    if [[ ! -e "${work}/captured.json" ]]; then
+      ok "${tool} の ${extra} は新しく作ったと読まない"
+    else
+      ng "${tool} ${extra}" "$(cat "${work}/captured.json")"
+    fi
+  done
+  rm -f "${work}/captured.json"
+  agy_input "${tool}" "{\"${key}\":\"/a.md\"}" '{"error":"file exists"}' | bash "${adapter}" "${fake}" >/dev/null
+  if [[ ! -e "${work}/captured.json" ]]; then
+    ok "error のある ${tool} は流さない"
+  else
+    ng "${tool} error" "$(cat "${work}/captured.json")"
   fi
 done
-rm -f "${work}/captured.json"
-agy_input write_to_file '{"TargetFile":"/a.md"}' '{"error":"file exists"}' | bash "${adapter}" "${fake}" >/dev/null
-if [[ ! -e "${work}/captured.json" ]]; then
-  ok "error のある write_to_file は流さない"
-else
-  ng "write_to_file error" "$(cat "${work}/captured.json")"
-fi
 rm -f "${work}/captured.json"
 agy_input view_file '{"AbsolutePath":"/a"}' | bash "${adapter}" "${fake}" >/dev/null
 if [[ ! -e "${work}/captured.json" ]]; then
@@ -214,8 +223,8 @@ for case_ in '{"artifactDirectoryPath":"rel/dir","toolCall":{"name":"run_command
 done
 rm -f "${pending}"
 out=$(agy_input run_command '{"CommandLine":"ls"}' | bash "${adapter}" "${fake_fail}")
-if [[ ${out} == '{}' && ! -e ${pending} ]]; then
-  ok "nudge が落ちても {} で、控えに何も書かない"
+if [[ ${out} == '{}' && $(jq -r .message "${pending}") == "⚠ 答えずに終わった hook: fake-fail (この検査は流れていない。ほかの hook は流れた)" ]]; then
+  ok "nudge が落ちても {} で、控えには落ちた hook の名前だけを書く"
 else
   ng "nudge の失敗" "${out}"
 fi

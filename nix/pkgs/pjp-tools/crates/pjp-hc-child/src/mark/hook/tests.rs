@@ -7,7 +7,7 @@ use pjp_core::process::Output;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::testutil::{Fake, fail, ok};
+use crate::testutil::{Fake, TempDir, fail, ok};
 
 /// 偽の hc の場面。
 #[derive(Clone)]
@@ -508,6 +508,58 @@ fn antigravity_pre_invocation_clears_asking_and_emits_json() {
     }
 }
 
+/// agy の PreInvocation の入力 (`dir` は会話の dir。`num` はターンの中の何回目か)
+fn agy_call(dir: &std::path::Path, num: u64, text: &str) -> Value {
+    json!({
+        "hookEventName": "PreInvocation", "conversationId": "c1", "rootConversationId": "c1",
+        "artifactDirectoryPath": dir.to_string_lossy(), "invocationNum": num, "lastUserInput": text,
+    })
+}
+
+#[test]
+fn antigravity_acts_only_when_a_message_arrives() {
+    let t = TempDir::new("agy-arrived");
+    let dir = t.path().join("brain");
+    std::fs::create_dir_all(&dir).unwrap();
+    // (呼び出し, 答えを待つ印を外すか)。印は毎回付いている (会話が同じターンで付けた印も)
+    let fork = {
+        let mut v = agy_call(&dir, 0, "subagent への依頼");
+        v["conversationId"] = json!("sub");
+        v
+    };
+    let no_dir = |num| agy_call(&t.path().join("none"), num, "控えられない");
+    for (input, clears) in [
+        (agy_call(&dir, 0, "案 A で進めて"), true),
+        (agy_call(&dir, 1, "案 A で進めて"), false),
+        (agy_call(&dir, 2, "案 A で進めて"), false),
+        // 途中に合流した発言は、番号が続いたまま字だけが替わる
+        (agy_call(&dir, 3, "やはり案 B"), true),
+        (agy_call(&dir, 4, "やはり案 B"), false),
+        // 子の報告が合流しても、ユーザーの発言ではない
+        (agy_call(&dir, 5, "<hc from=\"t1\">済み</hc>"), false),
+        // 次のターンは、同じ字でも届いた時
+        (agy_call(&dir, 0, "続けて"), true),
+        (agy_call(&dir, 0, "続けて"), true),
+        (fork, false),
+        (no_dir(0), true),
+        (no_dir(1), false),
+    ] {
+        let f = fake(
+            with_labels(json!({"pjp.asking": "方針"})),
+            Some(input.to_string().as_bytes()),
+        );
+        let (code, out, err) = hook(&f, &["prompt"]);
+        assert_eq!((code, err.as_str()), (OK, ""), "{input}");
+        assert_eq!(out.contains("injectSteps"), clears, "{input}: {out}");
+        assert_eq!(label_calls(&f).len(), usize::from(clears), "{input}");
+        if !clears {
+            assert_eq!(out.trim(), "{}", "{input}");
+            // 子の報告のほかは、hc も起こさない
+            assert!(f.calls().is_empty(), "{input}: {:?}", f.calls());
+        }
+    }
+}
+
 #[test]
 fn antigravity_stop_continues_once_then_allows_and_respects_termination_reason() {
     // 木に無い子がいる会話 (続けさせるわけがある)
@@ -807,9 +859,10 @@ fn prompt_without_panel_only_records_prs() {
 #[test]
 fn prompt_codex_and_antigravity_shapes_for_report_prs() {
     let report = "<hc from=\"host-a/t13\">PR https://github.com/o/dotfiles/pull/5</hc>";
-    let agy = json!({"hookEventName": "PreInvocation", "lastUserInput": report})
-        .to_string()
-        .into_bytes();
+    let agy =
+        json!({"hookEventName": "PreInvocation", "invocationNum": 0, "lastUserInput": report})
+            .to_string()
+            .into_bytes();
     let f = hub_with_panel(&agy, vec![], hub_row(json!([])));
     let (code, out, err) = hook(&f, &["prompt"]);
     assert_eq!(code, OK, "{err}");
@@ -822,6 +875,23 @@ fn prompt_codex_and_antigravity_shapes_for_report_prs() {
         msg.contains("host-a/t13 から"),
         "控えに無い送り手は住所で: {msg}"
     );
+
+    // ターンの途中の呼び出し: 前の呼び出しで知らせた報告は知らせ直さず、合流した新しい報告は控えて知らせる
+    let dir = f.base().join("brain");
+    std::fs::create_dir_all(&dir).unwrap();
+    let other = report.replace("pull/5", "pull/6");
+    let mut f = f;
+    for (num, text, told) in [
+        (0, report, true),
+        (1, report, false),
+        (2, other.as_str(), true),
+        (3, other.as_str(), false),
+    ] {
+        f = f.stdin(agy_call(&dir, num, text).to_string().as_bytes());
+        let (_, out, _) = hook(&f, &["prompt"]);
+        assert_eq!(out.contains("injectSteps"), told, "{num} {text}: {out}");
+    }
+    assert_eq!(panel_log(&f)["prs"].as_array().unwrap().len(), 2);
 }
 
 #[test]

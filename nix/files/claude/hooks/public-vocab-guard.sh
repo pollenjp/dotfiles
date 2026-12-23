@@ -96,9 +96,9 @@
 #
 # ## 登録
 #
-# Bash の hook の入口 bash-hooks.sh が PreToolUse で流す (入口の登録は scripts/bootstrap-claude-hook.sh)。Codex CLI (scripts/bootstrap-codex-hooks.sh。
-# nix/files/codex/hooks/codex-pretool-adapter.sh を挟む) と Antigravity (scripts/bootstrap-agy-hooks.sh。nix/files/agy/hooks/agy-pretool-adapter.sh
-# を挟む) にも、シェルの道具の PreToolUse に置く (アダプタが入力を Claude Code の形に直し、deny をそのエージェントの形に直す)。
+# Bash の hook の入口 bash-hooks.sh が PreToolUse で流す (入口の登録は scripts/bootstrap-claude-hook.sh)。Codex CLI
+# (nix/files/codex/hooks/codex-hooks.sh) と Antigravity (nix/files/agy/hooks/agy-hooks.sh) でも、シェルの道具の PreToolUse で入口が流す (入力を
+# Claude Code の形に直し、deny をそのエージェントの形に直す)。
 #
 # Windows の Claude Code では、同じふるまいを Rust に写した win/runner/src/hooks/guard/vocab.rs が動く (dotfiles-claude.exe claude-hook
 # public-vocab-guard。PowerShell の tool のコマンドも読み、Windows の runner が matcher Bash|PowerShell で登録する。CLI は dotfiles-claude.exe

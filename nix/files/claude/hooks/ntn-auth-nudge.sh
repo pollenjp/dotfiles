@@ -43,9 +43,8 @@
 #
 # Bash の hook の入口 bash-hooks.sh が PreToolUse・PostToolUse・PostToolUseFailure で流す (入口の登録は scripts/bootstrap-claude-hook.sh)。
 #
-# Codex CLI (PreToolUse・PostToolUse。nix/files/codex/hooks/codex-nudge-adapter.sh) と Antigravity (PostToolUse と PreInvocation。
-# nix/files/agy/hooks/agy-nudge-adapter.sh) でも、アダプタが入力を直してこの script を流す。そのとき CLAUDE_CONFIG_DIR はそのエージェントの
-# 設定の dir (skill の有る無しをそこで見る) になり、環境変数 PJP_HOOK_AGENT (codex・agy) が付いて、文から Skill tool の言い方を外す。
+# Codex CLI (PreToolUse・PostToolUse。nix/files/codex/hooks/codex-hooks.sh) と Antigravity (PostToolUse。nix/files/agy/hooks/agy-hooks.sh) でも、
+# 入口が入力を直してこの script を流す。そのとき CLAUDE_CONFIG_DIR はそのエージェントの設定の dir (skill の有る無しをそこで見る) になり、環境変数 PJP_HOOK_AGENT (codex・agy) が付いて、文から Skill tool の言い方を外す。
 #
 # Windows の Claude Code では、同じふるまい (と文) を Rust に写した win/runner/src/hooks/ntn_auth_nudge.rs が動く (Git Bash に jq が無いため)。
 # ここ (コマンドの読み方の jq の式も) を直したら、そちらも同じに直す (win-runner の CI が、同じ入力でこの script と突き合わせ、この script の
@@ -134,7 +133,7 @@ if [[ ${session_id} =~ ^[A-Za-z0-9_-]+$ ]]; then
 fi
 
 section="「ntn login を頼む前に」"
-# skill の読み方。Codex・agy (アダプタが PJP_HOOK_AGENT を付ける) には Skill tool が無いので、skill を読む、とだけ書く
+# skill の読み方。Codex・agy (入口が PJP_HOOK_AGENT を付ける) には Skill tool が無いので、skill を読む、とだけ書く
 case ${PJP_HOOK_AGENT:-claude} in
   codex | agy) read_skill="skill \`${skill}\` の節${section}を読" ;;
   *) read_skill="Skill tool で \`${skill}\` を名前を指して呼び、節${section}を読" ;;

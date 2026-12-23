@@ -1,6 +1,10 @@
 //! codex-hooks (order 50): Windows の Codex CLI の `%USERPROFILE%\.codex\hooks.json` に、
-//! runner が写した `dotfiles-codex.exe` (`codex-hook <guard>`) の guard (`REGISTRATIONS`) を `hooks.PreToolUse` 内へ、念押しの hook (nudge) を
+//! runner が写した `dotfiles-codex.exe` (`codex-hook <名前>…`) の guard (`REGISTRATIONS`) を `hooks.PreToolUse` 内へ、念押しの hook (nudge) を
 //! `hooks.PreToolUse`・`hooks.PostToolUse` 内へ部分管理する。Linux の `nix/scripts/bootstrap-codex-hooks.sh` に当たる。
+//!
+//! tool を 1 回使うたびに exe が 1 回だけ起きるよう、同じ tool に合う hook を 1 件の登録にまとめる (`super::hook_groups`。dotfiles-private の
+//! ADR 176)。まとめた登録を前の版の exe に渡すと、名前を 1 つしか受けず、どの守りも流れない。そこで口の exe がこの runner と同じ中身のときだけ
+//! まとめ、違えば (codex-files がまだ写していない・写せなかった) 1 本ずつ登録して知らせる。
 //!
 //! 念押しは Windows の Claude Code に写したもののうち Codex に場面のあるもの。Claude Code と同じ event に置く: PreToolUse に lang-nudge
 //! (`PRE_NUDGE_REGISTRATIONS`)、PostToolUse に pr-assignee-nudge・video-offer-nudge (シェルと apply_patch)・run-through-nudge
@@ -23,7 +27,9 @@
 //! (別の場所の exe も) は dotfiles の管理として差し替え、置かないホストでは外す。
 
 use super::ask_reason_hook;
+use super::claude_hook::{ENTRY_TIMEOUT_SECS, exe_is_current};
 use super::codex_files::hook_exe;
+use super::hook_groups;
 use super::op_reason_hook;
 use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::Ctx;
@@ -112,15 +118,22 @@ pub fn path(ctx: &Ctx) -> PathBuf {
 /// `$LASTEXITCODE` が空のままなので、`exit $LASTEXITCODE` だけだと 0 (hook が通った) になる。この形なら 1 で返り、Codex は
 /// hook の失敗として扱う。
 pub fn hook_command(exe: &Path, guard: &str) -> Result<String, String> {
+    hook_command_all(exe, &[guard])
+}
+
+/// `hook_command` の、1 回の起動で `names` の hook を全部流すもの
+pub fn hook_command_all(exe: &Path, names: &[&str]) -> Result<String, String> {
     let program = exe.to_str().ok_or_else(|| {
         format!(
             "hook の口のパス {} が UTF-8 でないので、hooks.json の command に書けない",
             exe.display()
         )
     })?;
-    let code = winquote::powershell::join(program, ["codex-hook", guard]).map_err(|e| {
+    let args = std::iter::once("codex-hook").chain(names.iter().copied());
+    let code = winquote::powershell::join(program, args).map_err(|e| {
         format!(
-            "hook の口のパス {program} と引数 (codex-hook {guard}) を、PowerShell の command に組めない (winquote が断った: {e})"
+            "hook の口のパス {program} と引数 (codex-hook {}) を、PowerShell の command に組めない (winquote が断った: {e})",
+            names.join(" ")
         )
     })?;
     Ok(format!("{code}{EXIT_SUFFIX}"))
@@ -278,12 +291,13 @@ fn without_managed(val: &OValue, what: &str) -> Result<Vec<OValue>, String> {
 
 /// 既存の他キー・他イベント・ユーザー定義 PreToolUse・PostToolUse を保持し、dotfiles 管理の guard と念押し (と、`op` があれば op-reason の hook、`ask` が
 /// あれば ask-reason の hook) を反映した JSON を返す。`op` は置く op-reason の hook の op-reason.exe、`ask` は置く ask-reason の hook の
-/// ask-reason.exe (どちらも None なら前に置いたものを外すだけ)
+/// ask-reason.exe (どちらも None なら前に置いたものを外すだけ)。`grouped` なら同じ tool に合う guard と念押しを 1 件にまとめ、でなければ 1 本ずつ登録する
 pub fn with_hooks(
     before: &OValue,
     exe: &Path,
     op: Option<&Path>,
     ask: Option<&Path>,
+    grouped: bool,
 ) -> Result<OValue, String> {
     let OValue::Object(top_entries) = before else {
         return Err("object でない (中身が {…} でない)".to_string());
@@ -315,20 +329,15 @@ pub fn with_hooks(
         }
     }
 
-    for (matcher, guard) in REGISTRATIONS {
-        let cmd = hook_command(exe, guard)?;
-        let hook = OValue::Object(vec![
-            ("type".to_string(), OValue::String("command".to_string())),
-            ("command".to_string(), OValue::String(cmd)),
-        ]);
-        let group = OValue::Object(vec![
-            (
-                "matcher".to_string(),
-                OValue::String((*matcher).to_string()),
-            ),
-            ("hooks".to_string(), OValue::Array(vec![hook])),
-        ]);
-        kept_pre.push(group);
+    if grouped {
+        let all: Vec<_> = REGISTRATIONS
+            .iter()
+            .chain(PRE_NUDGE_REGISTRATIONS)
+            .copied()
+            .collect();
+        kept_pre.extend(groups(exe, &all, true)?);
+    } else {
+        kept_pre.extend(groups(exe, REGISTRATIONS, false)?);
     }
     if let Some(op_exe) = op {
         let hook = OValue::Object(vec![
@@ -350,39 +359,11 @@ pub fn with_hooks(
             ("hooks".to_string(), OValue::Array(vec![hook])),
         ]));
     }
-    for (matcher, nudge) in PRE_NUDGE_REGISTRATIONS {
-        let hook = OValue::Object(vec![
-            ("type".to_string(), OValue::String("command".to_string())),
-            (
-                "command".to_string(),
-                OValue::String(hook_command(exe, nudge)?),
-            ),
-        ]);
-        kept_pre.push(OValue::Object(vec![
-            (
-                "matcher".to_string(),
-                OValue::String((*matcher).to_string()),
-            ),
-            ("hooks".to_string(), OValue::Array(vec![hook])),
-        ]));
+    if !grouped {
+        kept_pre.extend(groups(exe, PRE_NUDGE_REGISTRATIONS, false)?);
     }
 
-    for (matcher, nudge) in POST_REGISTRATIONS {
-        let hook = OValue::Object(vec![
-            ("type".to_string(), OValue::String("command".to_string())),
-            (
-                "command".to_string(),
-                OValue::String(hook_command(exe, nudge)?),
-            ),
-        ]);
-        kept_post.push(OValue::Object(vec![
-            (
-                "matcher".to_string(),
-                OValue::String((*matcher).to_string()),
-            ),
-            ("hooks".to_string(), OValue::Array(vec![hook])),
-        ]));
-    }
+    kept_post.extend(groups(exe, POST_REGISTRATIONS, grouped)?);
     // ask-reason の hook は、コマンドの前と後のそれぞれの末尾に置く
     if let Some(ask_exe) = ask {
         let command = ask_reason_command(ask_exe)?;
@@ -437,6 +418,50 @@ pub fn with_hooks(
     Ok(OValue::Object(next_top))
 }
 
+/// `list` (matcher と hook の名前) の登録の組の並び。`grouped` なら同じ tool に合う hook を 1 件にまとめ (2 つ以上を流す組には、検査 1 つの
+/// 時間切れより長い timeout を付ける)、でなければ 1 本ずつ
+fn groups(
+    exe: &Path,
+    list: &[(&'static str, &'static str)],
+    grouped: bool,
+) -> Result<Vec<OValue>, String> {
+    let groups = if grouped {
+        hook_groups::grouped(list)
+    } else {
+        list.iter()
+            .map(|(matcher, name)| hook_groups::Group {
+                matcher: (*matcher).to_string(),
+                names: vec![name],
+            })
+            .collect()
+    };
+    groups
+        .into_iter()
+        .map(|g| {
+            let mut hook = vec![
+                ("type".to_string(), OValue::String("command".to_string())),
+                (
+                    "command".to_string(),
+                    OValue::String(hook_command_all(exe, &g.names)?),
+                ),
+            ];
+            if g.names.len() > 1 {
+                hook.push((
+                    "timeout".to_string(),
+                    OValue::Number(ENTRY_TIMEOUT_SECS.into()),
+                ));
+            }
+            Ok(OValue::Object(vec![
+                ("matcher".to_string(), OValue::String(g.matcher)),
+                (
+                    "hooks".to_string(),
+                    OValue::Array(vec![OValue::Object(hook)]),
+                ),
+            ]))
+        })
+        .collect()
+}
+
 pub struct CodexHooks;
 
 impl Step for CodexHooks {
@@ -463,12 +488,16 @@ impl Step for CodexHooks {
         let exe = hook_exe(ctx);
         let op_exe = op_reason_hook::wanted(ctx);
         let ask = ask_reason_hook::wanted(ctx);
-        let count = REGISTRATIONS.len()
-            + PRE_NUDGE_REGISTRATIONS.len()
-            + POST_REGISTRATIONS.len()
-            + usize::from(op_exe.is_some())
-            + 2 * usize::from(ask.exe().is_some());
-        let after = match with_hooks(&before, &exe, op_exe.as_deref(), ask.exe()) {
+        // 口の exe が前の版のままなら 1 本ずつ (この file の頭)。書かない check と dry-run は、同じ apply の中で codex-files が写した後に落ち着く、
+        // まとめた形と比べる
+        let current = exe_is_current(ctx, &exe);
+        let after = match with_hooks(
+            &before,
+            &exe,
+            op_exe.as_deref(),
+            ask.exe(),
+            current || !mode.writes(),
+        ) {
             Ok(v) => v,
             Err(why) => {
                 ctx.say(format!("!! {shown}: {why}"));
@@ -510,9 +539,7 @@ impl Step for CodexHooks {
                     }
                     match fsutil::write_atomic(&p, after.to_pretty().as_bytes()) {
                         Ok(()) => {
-                            ctx.say(format!(
-                                "登録しました: {shown} の dotfiles フック ({count} 件)"
-                            ));
+                            ctx.say(format!("登録しました: {shown} の dotfiles フック"));
                             Outcome::new(Kind::Ok, "hooks.json の dotfiles フックを書いた")
                         }
                         Err(e) => Outcome::new(Kind::Failed, format!("{shown} を書けない ({e})")),
@@ -523,6 +550,16 @@ impl Step for CodexHooks {
         if !exe.is_file() {
             o = o.note(format!(
                 "hook の口 {} が無い。codex-files の手順が写す (dotfiles apply)",
+                exe.display()
+            ));
+        } else if !current {
+            let how = if mode.writes() {
+                "hook を 1 本ずつ登録した。codex-files の手順が写した後に流れ直して、1 件にまとめる"
+            } else {
+                "codex-files の手順が写した後に、hook を 1 件にまとめて登録する"
+            };
+            o = o.note(format!(
+                "hook の口 {} がこの runner と違う。{how}",
                 exe.display()
             ));
         }
@@ -573,10 +610,10 @@ mod tests {
     //! ## 確かめること
     //!
     //! - 登録する guard と念押しの名前は口 (hooks::codex) が受ける名前と同じ
-    //! - 新規作成で guard と lang-nudge の PreToolUse が登録され、2 回目は無変更でバックアップを作らない
-    //! - 念押し: PostToolUse に `codex-hook pr-assignee-nudge`・`codex-hook video-offer-nudge` (matcher に apply_patch も)・
-    //!   `codex-hook run-through-nudge` の 3 件を置き、ユーザーの
-    //!   PostToolUse は残し、前に置いた dotfiles の PostToolUse の登録は差し替える
+    //! - まとめた形: tool ごとに 1 件だけが当たる組を、PreToolUse (guard と lang-nudge) と PostToolUse (ほかの念押し) に置く (hook の名前は登録の表の
+    //!   順。2 つ以上なら timeout 付き)。2 回目は無変更でバックアップを作らない。ユーザーの登録は残し、前に置いた dotfiles の登録は差し替える
+    //! - 道具ごとに流す hook とその順は、Linux の入口の表 (codex-hooks.sh) と同じ
+    //! - 口の exe がこの runner と同じ中身のときだけまとめ、違えば 1 本ずつ登録して知らせ、流し直させる。どちらの形からも、もう一方の形へ移れる
     //! - 登録するコマンドは `& '<exe>' 'codex-hook' '<guard>'` (winquote の `powershell::join`) の後ろに `EXIT_SUFFIX` を足した形。
     //!   プロファイルのパスに空白・`$ % & ( ) ^ @ !`・バッククォート・`'`・ASCII でない字があっても、PowerShell が展開しない形になる。
     //!   ``[ ] ` * ?`` があると、exe の部分が PowerShell の版で分けた形 (winquote 0.1.1) になる
@@ -601,6 +638,58 @@ mod tests {
     use crate::host::{Groups, HostValues};
     use crate::manifest::Roots;
     use crate::testutil::{FakeSys, TempDir};
+
+    /// まとめた形の `super::with_hooks`
+    fn with_hooks(
+        before: &OValue,
+        exe: &Path,
+        op: Option<&Path>,
+        ask: Option<&Path>,
+    ) -> Result<OValue, String> {
+        super::with_hooks(before, exe, op, ask, true)
+    }
+
+    const SHELLS: &str = "Bash|PowerShell|shell|exec_command|shell_command";
+
+    /// まとめた形の登録 (PreToolUse の組と PostToolUse の組)
+    fn grouped_wanted(exe: &Path) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+        let group = |matcher: &str, names: &[&str]| {
+            let mut hook = serde_json::json!({"type": "command", "command": hook_command_all(exe, names).unwrap()});
+            if names.len() > 1 {
+                hook["timeout"] = serde_json::json!(ENTRY_TIMEOUT_SECS);
+            }
+            serde_json::json!({"matcher": matcher, "hooks": [hook]})
+        };
+        (
+            vec![
+                group(REGISTRATIONS[0].0, &["docs-guard"]),
+                group(
+                    SHELLS,
+                    &[
+                        "xref-guard",
+                        "gist-guard",
+                        "install-iac-guard",
+                        "op-guard",
+                        "public-vocab-guard",
+                        "ref-review-gate",
+                        "lang-nudge",
+                    ],
+                ),
+                group("mcp__.*[Gg]ist.*|mcp_.*[Gg]ist.*|.*gist.*", &["gist-guard"]),
+            ],
+            vec![
+                group(
+                    SHELLS,
+                    &[
+                        "pr-assignee-nudge",
+                        "video-offer-nudge",
+                        "run-through-nudge",
+                    ],
+                ),
+                group("apply_patch|Write|Edit", &["video-offer-nudge"]),
+            ],
+        )
+    }
 
     const EXE: &str = r"C:\Users\a b\.codex\hooks\dotfiles-codex.exe";
     const OP: &str = r"C:\Users\a b\AppData\Local\Programs\op-reason\op-reason.exe";
@@ -679,11 +768,7 @@ mod tests {
         let after = with_hooks(&before, exe, Some(Path::new(OP)), None).unwrap();
         let v = after.to_value();
         let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(
-            pre.len(),
-            2 + REGISTRATIONS.len() + PRE_NUDGE_REGISTRATIONS.len(),
-            "{v}"
-        );
+        assert_eq!(pre.len(), 2 + grouped_wanted(exe).0.len(), "{v}");
         assert_eq!(pre[0]["hooks"][0]["command"], "my-custom");
         assert_eq!(
             op_hooks(&v),
@@ -715,7 +800,9 @@ mod tests {
     #[test]
     fn step_places_op_reason_hook_on_relay_hosts() {
         let t = TempDir::new("codex-hooks-op");
-        let sys = FakeSys::new(|_| unreachable!());
+        let runner = t.write("runner.exe", "x");
+        t.write("home/.codex/hooks/dotfiles-codex.exe", "x");
+        let sys = FakeSys::new(|_| unreachable!()).with_exe(&runner);
         let mut out = Vec::new();
         let host = crate::host::parse(
             "[tools]\nonePassword = true\nopReasonSshRelay = true\npjpPrivateRepos = true\nwindowsGh = true\n",
@@ -770,46 +857,98 @@ mod tests {
         let after = with_hooks(&before, exe, None, None).unwrap();
         let v = after.to_value();
         let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(
-            pre.len(),
-            1 + REGISTRATIONS.len() + PRE_NUDGE_REGISTRATIONS.len()
-        );
+        let (want_pre, want_post) = grouped_wanted(exe);
         assert_eq!(pre[0]["hooks"][0]["command"], "my-custom");
-        // guard の後ろに PreToolUse の念押し (lang-nudge)
-        let last = pre.last().unwrap();
-        assert_eq!(
-            last["hooks"][0]["command"],
-            hook_command(exe, "lang-nudge").unwrap()
-        );
-        assert_eq!(
-            last["matcher"],
-            "Bash|PowerShell|shell|exec_command|shell_command"
-        );
+        assert_eq!(pre[1..], want_pre);
         assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["command"], "my-stop");
         assert!(!after.to_pretty().contains("old-guard"));
         assert_eq!(with_hooks(&after, exe, None, None).unwrap().to_value(), v);
-        // 念押しの hook は PostToolUse に 3 件 (PostToolUse が無ければ作る)。video-offer-nudge は apply_patch で作ったファイルも読む
-        let post = v["hooks"]["PostToolUse"].as_array().unwrap();
-        assert_eq!(post.len(), 3);
-        for (entry, (matcher, name)) in post.iter().zip([
-            (
-                "Bash|PowerShell|shell|exec_command|shell_command",
-                "pr-assignee-nudge",
-            ),
-            (
-                "Bash|PowerShell|shell|exec_command|shell_command|apply_patch|Write|Edit",
-                "video-offer-nudge",
-            ),
-            (
-                "Bash|PowerShell|shell|exec_command|shell_command",
-                "run-through-nudge",
-            ),
-        ]) {
-            assert_eq!(entry["matcher"], matcher);
+        // PostToolUse は無ければ作る
+        assert_eq!(*v["hooks"]["PostToolUse"].as_array().unwrap(), want_post);
+    }
+
+    /// 道具ごとに流す hook とその順が、Linux の入口の表と同じ (片方の OS にしか無い hook を除く)
+    #[test]
+    fn groups_follow_linux() {
+        let pre: Vec<_> = REGISTRATIONS
+            .iter()
+            .chain(PRE_NUDGE_REGISTRATIONS)
+            .copied()
+            .collect();
+        for (arm, tool, list) in [
+            ("PreToolUse:Bash", "Bash", &pre[..]),
+            ("PreToolUse:Write | PreToolUse:Edit", "apply_patch", &pre),
+            ("PreToolUse:*", ".*gist.*", &pre),
+            ("PostToolUse:Bash", "Bash", POST_REGISTRATIONS),
+            ("PostToolUse:Write", "apply_patch", POST_REGISTRATIONS),
+        ] {
             assert_eq!(
-                entry["hooks"][0]["command"],
-                hook_command(exe, name).unwrap()
+                hook_groups::linux::ours(list, tool),
+                hook_groups::linux::names("codex", arm),
+                "{arm}"
             );
+        }
+    }
+
+    #[test]
+    fn single_entries_turn_into_the_grouped_one_and_back() {
+        let exe = Path::new(EXE);
+        let form = |from: &OValue, grouped: bool| {
+            super::with_hooks(from, exe, None, None, grouped).unwrap()
+        };
+        let empty = OValue::parse("{}").unwrap();
+        let (single, grouped) = (form(&empty, false), form(&empty, true));
+        let v = single.to_value();
+        let one = |(matcher, name): &(&str, &str)| serde_json::json!({"matcher": matcher, "hooks": [{"type": "command", "command": hook_command(exe, name).unwrap()}]});
+        let pre: Vec<_> = REGISTRATIONS
+            .iter()
+            .chain(PRE_NUDGE_REGISTRATIONS)
+            .map(one)
+            .collect();
+        let post: Vec<_> = POST_REGISTRATIONS.iter().map(one).collect();
+        assert_eq!(*v["hooks"]["PreToolUse"].as_array().unwrap(), pre);
+        assert_eq!(*v["hooks"]["PostToolUse"].as_array().unwrap(), post);
+        assert_eq!(form(&single, true).to_value(), grouped.to_value());
+        assert_eq!(form(&grouped, false).to_value(), v);
+    }
+
+    #[test]
+    fn groups_only_when_the_hook_exe_is_current() {
+        let t = TempDir::new("codex-hooks-exe");
+        let runner = t.write("runner.exe", "new");
+        let sys = FakeSys::new(|_| unreachable!()).with_exe(&runner);
+        let mut out = Vec::new();
+        let mut ctx = Ctx {
+            repo: t.path().join("dotfiles"),
+            roots: Roots::from_home(&t.path().join("home")),
+            state_dir: t.path().join("state"),
+            host: HostValues::missing(Path::new("h.toml"), Groups::embedded().unwrap()),
+            sys: &sys,
+            out: &mut out,
+        };
+        for (have, grouped) in [("old", false), ("new", true), ("old", false)] {
+            t.write("home/.codex/hooks/dotfiles-codex.exe", have);
+            let o = CodexHooks
+                .run(&mut ctx, Mode::Apply { force: false })
+                .remove(0);
+            assert_eq!(o.kind, Kind::Ok, "{o:?}");
+            assert_eq!(
+                o.notes.iter().any(|n| n.contains("1 本ずつ登録した")),
+                !grouped,
+                "{o:?}"
+            );
+            let text = std::fs::read_to_string(t.path().join("home/.codex/hooks.json")).unwrap();
+            let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let count = v["hooks"]["PreToolUse"].as_array().unwrap().len();
+            assert_eq!(count, if grouped { 3 } else { 8 }, "{text}");
+            // 書かないときは、codex-files が写した後に変わることを出す (「登録した」とは言わない)。知らせがあれば、codex-files の後にもう一度流す
+            for mode in [Mode::Check, Mode::DryRun { force: false }] {
+                let o = CodexHooks.run(&mut ctx, mode).remove(0);
+                assert_eq!(o.kind == Kind::Ok, grouped, "{o:?}");
+                assert!(!o.notes.iter().any(|n| n.contains("登録した")), "{o:?}");
+                let again = CodexHooks.apply_decision(&ctx, false, std::slice::from_ref(&o));
+                assert_eq!(matches!(again, ApplyDecision::Run), !grouped, "{o:?}");
+            }
         }
     }
 
@@ -830,19 +969,11 @@ mod tests {
         let after = with_hooks(&before, exe, None, None).unwrap();
         let v = after.to_value();
         let post = v["hooks"]["PostToolUse"].as_array().unwrap();
-        assert_eq!(post.len(), 1 + POST_REGISTRATIONS.len());
+        let (want_pre, want_post) = grouped_wanted(exe);
         assert_eq!(post[0]["hooks"][0]["command"], "my-post");
-        for (entry, (_, name)) in post[1..].iter().zip(POST_REGISTRATIONS) {
-            assert_eq!(
-                entry["hooks"][0]["command"],
-                hook_command(exe, name).unwrap()
-            );
-        }
+        assert_eq!(post[1..], want_post);
         assert!(!after.to_pretty().contains("old-nudge"));
-        assert_eq!(
-            v["hooks"]["PreToolUse"].as_array().unwrap().len(),
-            REGISTRATIONS.len() + PRE_NUDGE_REGISTRATIONS.len()
-        );
+        assert_eq!(*v["hooks"]["PreToolUse"].as_array().unwrap(), want_pre);
         assert_eq!(with_hooks(&after, exe, None, None).unwrap().to_value(), v);
         // PostToolUse が配列でなければ断る
         let broken = OValue::parse(r#"{"hooks": {"PostToolUse": {}}}"#).unwrap();
@@ -972,21 +1103,24 @@ mod tests {
         let exe = Path::new(EXE);
         let moved = r"C:\Users\old\.codex\hooks\dotfiles-codex.exe";
         let moved_wild = r"C:\Users\old[1]\.codex\hooks\dotfiles-codex.exe";
-        let earlier: [&dyn Fn(&str) -> String; 5] = [
+        let earlier: [&dyn Fn(&str) -> String; 6] = [
             &|guard| format!("\"{EXE}\" codex-hook {guard}"),
             &|guard| format!("cmd.exe /d /c \"{EXE}\" codex-hook {guard}"),
             // プロファイルのパスが変わった今の形も、新しいパスで書き直す
             &|guard| hook_command(Path::new(moved), guard).unwrap(),
             // `[ ]` のあるパスの今の形 (winquote 0.1.1 の版で分けた形) も
             &|guard| hook_command(Path::new(moved_wild), guard).unwrap(),
+            // まとめた形も
+            &|guard| hook_command_all(Path::new(moved), &[guard, "lang-nudge"]).unwrap(),
             // winquote 0.1.0 が `[ ]` のあるパスに出していた形 (5.1 で exe が起きない) も
             &|guard| format!("& '{moved_wild}' 'codex-hook' '{guard}'{EXIT_SUFFIX}"),
         ];
+        let user = serde_json::json!({
+            "matcher": "Bash",
+            "hooks": [{"type": "command", "command": "my-custom"}]
+        });
         for form in earlier {
-            let mut groups = vec![serde_json::json!({
-                "matcher": "Bash",
-                "hooks": [{"type": "command", "command": "my-custom"}]
-            })];
+            let mut groups = vec![user.clone()];
             for (matcher, guard) in REGISTRATIONS {
                 groups.push(serde_json::json!({
                     "matcher": matcher,
@@ -999,20 +1133,8 @@ mod tests {
             let after = with_hooks(&before, exe, None, None).unwrap();
             let v = after.to_value();
             let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
-            assert_eq!(
-                pre.len(),
-                1 + REGISTRATIONS.len() + PRE_NUDGE_REGISTRATIONS.len(),
-                "{v}"
-            );
-            assert_eq!(pre[0]["hooks"][0]["command"], "my-custom");
-            for (group, (matcher, guard)) in pre[1..].iter().zip(REGISTRATIONS) {
-                assert_eq!(group["matcher"], *matcher);
-                assert_eq!(group["hooks"].as_array().unwrap().len(), 1);
-                assert_eq!(
-                    group["hooks"][0]["command"],
-                    hook_command(exe, guard).unwrap()
-                );
-            }
+            assert_eq!(pre[0], user);
+            assert_eq!(pre[1..], grouped_wanted(exe).0);
             assert_ne!(before.to_value(), v);
             assert_eq!(with_hooks(&after, exe, None, None).unwrap().to_value(), v);
         }
@@ -1024,11 +1146,7 @@ mod tests {
         let first = with_hooks(&OValue::parse("{}").unwrap(), wild, None, None).unwrap();
         let v = first.to_value();
         let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(
-            pre.len(),
-            REGISTRATIONS.len() + PRE_NUDGE_REGISTRATIONS.len(),
-            "{v}"
-        );
+        assert_eq!(*pre, grouped_wanted(wild).0);
         for group in pre {
             let cmd = group["hooks"][0]["command"].as_str().unwrap();
             assert!(cmd.contains("-LiteralPath"), "{cmd}");
@@ -1040,19 +1158,17 @@ mod tests {
             .unwrap()
             .to_value();
         let pre = moved["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(
-            pre.len(),
-            REGISTRATIONS.len() + PRE_NUDGE_REGISTRATIONS.len(),
-            "{moved}"
-        );
+        assert_eq!(*pre, grouped_wanted(Path::new(EXE)).0);
         assert!(!moved.to_string().contains("LiteralPath"), "{moved}");
     }
 
     #[test]
     fn step_backs_up_and_rejects_broken_json() {
         let t = TempDir::new("codex-hooks");
+        let runner = t.write("runner.exe", "x");
+        t.write("home/.codex/hooks/dotfiles-codex.exe", "x");
         let run = |mode: Mode| {
-            let sys = FakeSys::new(|_| unreachable!());
+            let sys = FakeSys::new(|_| unreachable!()).with_exe(&runner);
             let mut out = Vec::new();
             let mut ctx = Ctx {
                 repo: t.path().join("dotfiles"),
@@ -1160,12 +1276,9 @@ mod tests {
         // それぞれの末尾 (op-reason の hook・念押しの後ろ)。ユーザーの hook は先頭に残る
         let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
         let post = v["hooks"]["PostToolUse"].as_array().unwrap();
-        assert_eq!(
-            pre.len(),
-            1 + REGISTRATIONS.len() + PRE_NUDGE_REGISTRATIONS.len() + 2,
-            "{v}"
-        );
-        assert_eq!(post.len(), 1 + POST_REGISTRATIONS.len() + 1, "{v}");
+        let (want_pre, want_post) = grouped_wanted(exe);
+        assert_eq!(pre.len(), 1 + want_pre.len() + 2, "{v}");
+        assert_eq!(post.len(), 1 + want_post.len() + 1, "{v}");
         assert_eq!(pre[0]["hooks"][0]["command"], "my-custom");
         assert_eq!(post[0]["hooks"][0]["command"], "my-post");
         let ask_cmd = ask_reason_command(Path::new(ASK)).unwrap();
@@ -1187,7 +1300,7 @@ mod tests {
             .unwrap()
             .to_value();
         assert_eq!(ask_hooks(&v2), ask_wanted(moved), "{v2}");
-        // 置かないホストでは外す (ユーザーの hook・4 guard・念押しは残る)
+        // 置かないホストでは外す (ユーザーの hook・guard・念押しは残る)
         let v3 = with_hooks(&after, exe, None, None).unwrap().to_value();
         assert!(ask_hooks(&v3).is_empty(), "{v3}");
         assert_eq!(v3, with_hooks(&before, exe, None, None).unwrap().to_value());
@@ -1197,6 +1310,8 @@ mod tests {
     #[test]
     fn step_places_ask_reason_hook_only_when_the_exe_answers() {
         let t = TempDir::new("codex-hooks-ask");
+        let runner = t.write("runner.exe", "x");
+        t.write("home/.codex/hooks/dotfiles-codex.exe", "x");
         let run = |sys: &FakeSys, mode: Mode| {
             let mut out = Vec::new();
             let mut ctx = Ctx {
@@ -1234,7 +1349,7 @@ mod tests {
         assert!(ask_hooks(&read()).is_empty());
 
         let exe = t.write("home/AppData/Local/Programs/ask-reason/ask-reason.exe", "x");
-        let answers = FakeSys::new(super::ask_reason_hook::test_support::answer);
+        let answers = FakeSys::new(super::ask_reason_hook::test_support::answer).with_exe(&runner);
         let o = run(&answers, Mode::Apply { force: false });
         assert_eq!(o.kind, Kind::Ok, "{o:?}");
         assert!(

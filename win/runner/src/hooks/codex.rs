@@ -1,6 +1,8 @@
-//! Windows の Codex CLI の PreToolUse フック用アダプタ (`dotfiles-codex.exe codex-hook <名前>`)。
+//! Windows の Codex CLI の hook の口 (`dotfiles-codex.exe codex-hook <名前>…`)。
 //!
-//! Linux の `nix/files/codex/hooks/codex-pretool-adapter.sh` に当たる。
+//! Linux の `nix/files/codex/hooks/codex-hooks.sh` (入口 `bash-hooks.sh` が読む) に当たる。名前が 2 つ以上なら、1 回の起動で並べて流し、答えを
+//! 1 つにする (`run_all`)。
+//!
 //! Codex CLI が stdin に渡す snake_case の PreToolUse JSON を正規化して既存の Rust guard (`crate::hooks::run`) へ渡し、
 //! `permissionDecision == "deny"` のときだけ `hookSpecificOutput` 1 行 JSON (改行付き) を返す。
 //! それ以外 (許可・沈黙・対象外ツール・不正 JSON・未知の guard 名) は `None` (無出力 exit 0) を返す。
@@ -8,9 +10,8 @@
 //! `PowerShell`) にして渡し、guard に PowerShell の書き方で読ませる (Linux のアダプタは Bash)。ファイル編集の道具 `apply_patch` は、patch が
 //! 触るファイルごとに Write (作る) か Edit (直す・消す) にして編集の guard に渡し、1 つでも止めれば止める。
 //!
-//! 念押しの hook (nudge。`codex-hook pr-assignee-nudge` を PostToolUse に登録する) は、Linux の `nix/files/codex/hooks/codex-nudge-adapter.sh`
-//! に当たる。Codex の PostToolUse は Claude Code と同じく `hookSpecificOutput.additionalContext` で文脈に文を足せるので、入力のシェルの
-//! コマンドと出力 (`tool_response`) を Claude Code の形へ直して nudge (`crate::hooks::pr_assignee_nudge`) を流し、答えをそのまま返す。
+//! 念押しの hook (nudge) も流す。Codex の PostToolUse は Claude Code と同じく `hookSpecificOutput.additionalContext` で文脈に文を足せるので、入力の
+//! シェルのコマンドと出力 (`tool_response`) を Claude Code の形へ直して nudge (`crate::hooks::pr_assignee_nudge`) を流し、答えをそのまま返す。
 //! skill の有る無しは Codex の skill の置き場 (`%CODEX_HOME%`、無ければ `%USERPROFILE%\.codex` の `skills`) で見る。video-offer-nudge も
 //! PostToolUse (シェルのコマンドと、apply_patch の `*** Add File:` で作ったファイル) に、lang-nudge は Claude Code と同じく PreToolUse (シェルの
 //! コマンド) に置く。
@@ -22,8 +23,9 @@
 
 use crate::hooks::{self, field};
 use crate::process::Sys;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Windows の Codex CLI の PreToolUse に登録する guard 名 (7 件。ref-review-gate は repo の ref-review の skill の PR の関門の写しで、cwd から
 /// 上の repo の `.claude/skills/*/scripts/pr_gate.py` を見る)
@@ -84,7 +86,67 @@ pub fn run(name: &str, raw: &str, sys: &dyn Sys) -> Option<String> {
     None
 }
 
-/// 念押しの答えの文 (additionalContext) を集めて 1 つの答えにする (無ければ None。Linux の codex-nudge-adapter.sh と同じく改行でつなぐ)
+/// `names` の hook を 1 回で流し、答えを 1 つにする (`codex-hook <名前> <名前>…`。何も無ければ None)。Codex が別々の hook の答えを合わせるのと同じく、
+/// 止めるわけは `names` の順で最初の 1 つ、additionalContext は (止めるときも) 全部。答えずに終わった hook の名前は `systemMessage` で画面に出す
+pub fn run_all(names: &[String], raw: &str, sys: &'static dyn Sys) -> Option<String> {
+    if let [name] = names {
+        return run(name, raw, sys);
+    }
+    let raw: Arc<str> = raw.into();
+    let checks = names.iter().map(|name| {
+        let (n, raw) = (name.clone(), Arc::clone(&raw));
+        let check: hooks::entry::Check = (name.clone(), Arc::new(move || run(&n, &raw, sys)));
+        check
+    });
+    merged(&hooks::entry::gather(
+        checks.collect(),
+        hooks::entry::CHECK_LIMIT,
+        false,
+    ))
+}
+
+/// 集めた答えを 1 つに合わせる
+fn merged(got: &hooks::entry::Gathered) -> Option<String> {
+    let answers: Vec<Value> = got
+        .answers
+        .iter()
+        .filter_map(|(_, a)| serde_json::from_str(a.trim()).ok())
+        .collect();
+    let texts = |key: &str| -> Vec<String> {
+        answers
+            .iter()
+            .map(|a| field(a, &["hookSpecificOutput", key]))
+            .filter(|text| !text.is_empty())
+            .collect()
+    };
+    let mut inner = Map::new();
+    if let Some(event) = texts("hookEventName").first() {
+        inner.insert("hookEventName".to_string(), json!(event));
+    }
+    if let Some(a) = answers
+        .iter()
+        .find(|a| field(a, &["hookSpecificOutput", "permissionDecision"]) == "deny")
+    {
+        let reason = field(a, &["hookSpecificOutput", "permissionDecisionReason"]);
+        inner.insert("permissionDecision".to_string(), json!("deny"));
+        inner.insert("permissionDecisionReason".to_string(), json!(reason));
+    }
+    let contexts = texts("additionalContext");
+    if !contexts.is_empty() {
+        inner.insert("additionalContext".to_string(), json!(contexts.join("\n")));
+    }
+    let mut top = Map::new();
+    if !got.failed.is_empty() {
+        let notice = hooks::entry::failed_notice(&got.failed);
+        top.insert("systemMessage".to_string(), json!(notice));
+    }
+    if !inner.is_empty() {
+        top.insert("hookSpecificOutput".to_string(), Value::Object(inner));
+    }
+    (!top.is_empty()).then(|| format!("{}\n", Value::Object(top)))
+}
+
+/// 念押しの答えの文 (additionalContext) を集めて 1 つの答えにする (無ければ None。Linux の codex-hooks.sh と同じく改行でつなぐ)
 fn joined(event: &str, answers: impl IntoIterator<Item = Option<String>>) -> Option<String> {
     let messages: Vec<String> = answers
         .into_iter()
@@ -157,7 +219,7 @@ fn nudge(name: &str, raw: &str, sys: &dyn Sys) -> Option<String> {
 }
 
 /// PostToolUse のシェルのコマンドが読む Codex の skill の SKILL.md ごとの Skill の入力 (名前の順。重なりは 1 つ)。`home` は展開した
-/// Codex の置き場 (末尾の区切りなし)。`tool_response.exit_code` が 0 でない数なら success を false にする (Linux の codex-nudge-adapter.sh と同じ)。
+/// Codex の置き場 (末尾の区切りなし)。`tool_response.exit_code` が 0 でない数なら success を false にする (Linux の codex-hooks.sh と同じ)。
 pub fn skill_inputs(input: &Value, home: &str) -> Vec<Value> {
     let Some(base) = to_claude_post_input(input) else {
         return Vec::new();
@@ -232,7 +294,7 @@ pub fn skill_reads(cmd: &str, home: &str) -> Vec<String> {
 }
 
 /// Codex の `tool_response` を 1 つの文にする (文字列ならそのまま、object なら stdout・stderr・output・aggregated_output・
-/// formatted_output の文字列を改行でつなぐ。Linux の codex-nudge-adapter.sh と同じ)。
+/// formatted_output の文字列を改行でつなぐ。Linux の codex-hooks.sh と同じ)。
 fn response_text(r: Option<&Value>) -> String {
     match r {
         Some(Value::String(s)) => s.clone(),
@@ -323,7 +385,7 @@ pub fn patch_files(patch: &str) -> Vec<(bool, String)> {
 }
 
 /// PostToolUse の apply_patch・Write・Edit の patch で新しく作ったファイル (`*** Add File: <パス>` の行) ごとの、Write の Claude Code の入力
-/// (`tool_response.type` は create。相対パスは cwd から)。Linux の codex-nudge-adapter.sh と同じ見方 (行の頭の `*** Add File: ` だけ)
+/// (`tool_response.type` は create。相対パスは cwd から)。Linux の codex-hooks.sh と同じ見方 (行の頭の `*** Add File: ` だけ)
 pub fn created_files(input: &Value) -> Vec<Value> {
     if field(input, &["hook_event_name"]) != "PostToolUse"
         || !matches!(
@@ -538,6 +600,9 @@ mod tests {
     //!   対象外のツール・壊れた JSON では None
     //! - 念押し: Linux の codex-nudge-adapter.sh + pr-assignee-nudge.sh と同じ答えを返す (DOTFILES_WIN_BASH_PARITY=1)
     //! - Linux の codex-pretool-adapter.sh + gist-guard.sh と同じ判定を返す (DOTFILES_WIN_BASH_PARITY=1)
+    //! - 名前を 2 つ以上渡す: 1 本ずつ流した答えのうち、最初の「止める」のわけと、全部の文脈が 1 つの答えに入る。何も無ければ None
+    //! - 答えのまとめ方 (最初の「止める」のわけ・全部の文脈・答えずに終わった hook の名前) が、同じ答えを出す偽の hook を並べた Linux の入口と
+    //!   同じ (DOTFILES_WIN_BASH_PARITY=1)
     //! - run-through-nudge: PostToolUse のシェルのコマンドが Codex の skill の置き場の <名前>/SKILL.md (`.codex`・`CODEX_HOME`・`CODEX_HOME}`・
     //!   展開した置き場。区切りは `/` も `\` も) を読めば Skill にして流し、superpowers の 4 つの skill なら `~/.codex/AGENTS.md` を指す文を返す。
     //!   ほかの置き場・失敗 (exit_code が 0 でない) では黙る。Linux の codex-nudge-adapter.sh + run-through-nudge.sh と同じ文
@@ -615,8 +680,9 @@ mod tests {
         if !hooks::parity::available() {
             return;
         }
-        let adapter = hooks::parity::repo_file("nix/files/codex/hooks/codex-pretool-adapter.sh");
-        let gist = hooks::parity::repo_file("nix/files/claude/hooks/gist-guard.sh");
+        let linux_hooks = hooks::parity::deployed();
+        let adapter = linux_hooks.path().join("codex-pretool-adapter.sh");
+        let gist = linux_hooks.path().join("gist-guard.sh");
         let sys = FakeSys::new(|_| unreachable!());
 
         for input in [
@@ -1037,8 +1103,9 @@ mod tests {
         if !hooks::parity::available() {
             return;
         }
-        let adapter = hooks::parity::repo_file("nix/files/codex/hooks/codex-nudge-adapter.sh");
-        let nudge_sh = hooks::parity::repo_file("nix/files/claude/hooks/run-through-nudge.sh");
+        let linux_hooks = hooks::parity::deployed();
+        let adapter = linux_hooks.path().join("codex-nudge-adapter.sh");
+        let nudge_sh = linux_hooks.path().join("run-through-nudge.sh");
         let nudge_arg = nudge_sh.to_string_lossy().into_owned();
         let t = codex_home();
         let home = t.path().join("home").to_string_lossy().into_owned();
@@ -1078,12 +1145,156 @@ mod tests {
     }
 
     #[test]
+    fn many_names_answer_like_one_by_one() {
+        let t = codex_home();
+        for skill in ["pjp-dep-release-age", "pjp-rust"] {
+            t.write(&format!("home/.codex/skills/{skill}/SKILL.md"), "x");
+        }
+        let sys: &'static FakeSys = Box::leak(Box::new(
+            FakeSys::new(|_| crate::process::RunResult {
+                exit: crate::process::Exit::Code(0),
+                output: Vec::new(),
+            })
+            .with_env(home_env(), &t.path().join("home").to_string_lossy()),
+        ));
+        let pre: Vec<String> = NAMES
+            .iter()
+            .chain(&["lang-nudge"])
+            .map(|n| (*n).to_string())
+            .collect();
+        let post: Vec<String> = NUDGES[1..].iter().map(|n| (*n).to_string()).collect();
+        for (event, names, command, answers) in [
+            ("PreToolUse", &pre, "ls -la", 0),
+            ("PreToolUse", &pre, "gh gist create a.txt", 1),
+            ("PreToolUse", &pre, "cargo add serde", 1),
+            (
+                "PreToolUse",
+                &pre,
+                "op read x; gh gist create a.txt; cargo add serde",
+                3,
+            ),
+            ("PostToolUse", &post, "ls -la", 0),
+            (
+                "PostToolUse",
+                &post,
+                "gh pr create -t x; cat ~/.codex/skills/brainstorming/SKILL.md",
+                2,
+            ),
+        ] {
+            let input = json!({"hook_event_name": event, "session_id": "s", "cwd": t.path(), "tool_name": "Bash", "tool_input": {"command": command}, "tool_response": "https://github.com/o/r/pull/3"}).to_string();
+            let singles: Vec<Value> = names
+                .iter()
+                .filter_map(|n| run(n, &input, sys))
+                .map(|a| serde_json::from_str(a.trim()).unwrap())
+                .collect();
+            assert!(singles.len() >= answers, "{command}: {singles:?}");
+            let all = run_all(names, &input, sys);
+            if answers == 0 {
+                assert_eq!((singles.len(), all), (0, None), "{command}");
+                continue;
+            }
+            let texts = |key: &str| -> Vec<String> {
+                singles
+                    .iter()
+                    .map(|s| field(s, &["hookSpecificOutput", key]))
+                    .filter(|m| !m.is_empty())
+                    .collect()
+            };
+            let all: Value = serde_json::from_str(all.unwrap().trim()).unwrap();
+            let got = |key: &str| field(&all, &["hookSpecificOutput", key]);
+            assert_eq!(got("hookEventName"), event);
+            assert_eq!(
+                got("permissionDecisionReason"),
+                texts("permissionDecisionReason")
+                    .first()
+                    .cloned()
+                    .unwrap_or_default(),
+                "{command}"
+            );
+            assert_eq!(
+                got("additionalContext"),
+                texts("additionalContext").join("\n"),
+                "{command}"
+            );
+        }
+        for broken in ["", "{broken", "[]", "{}"] {
+            assert_eq!(run_all(&pre, broken, sys), None, "{broken}");
+        }
+    }
+
+    #[test]
+    fn gathers_answers_like_the_linux_entry() {
+        if !hooks::parity::available() {
+            return;
+        }
+        let deny = |reason: &str| json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}});
+        let say = |event: &str, text: &str| json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}});
+        // event・答えを出す hook とその答え・落ちる hook
+        type Case = (
+            &'static str,
+            Vec<(&'static str, Value)>,
+            &'static [&'static str],
+        );
+        let cases: [Case; 4] = [
+            (
+                "PreToolUse",
+                vec![
+                    ("gist-guard", deny("1 つ目")),
+                    ("public-vocab-guard", deny("2 つ目")),
+                    ("lang-nudge", say("PreToolUse", "l")),
+                    ("ntn-auth-nudge", say("PreToolUse", "n")),
+                ],
+                &["xref-guard", "install-iac-guard"],
+            ),
+            (
+                "PreToolUse",
+                vec![("lang-nudge", say("PreToolUse", "l"))],
+                &[],
+            ),
+            ("PreToolUse", vec![], &["xref-guard"]),
+            (
+                "PostToolUse",
+                vec![
+                    ("pr-assignee-nudge", say("PostToolUse", "p")),
+                    ("ntn-auth-nudge", say("PostToolUse", "n")),
+                ],
+                &[],
+            ),
+        ];
+        for (event, answers, failed) in cases {
+            let bodies: Vec<(&str, String)> = answers
+                .iter()
+                .map(|(n, a)| (*n, hooks::parity::says(a)))
+                .chain(failed.iter().map(|n| (*n, "exit 3\n".to_string())))
+                .collect();
+            let bodies: Vec<(&str, &str)> = bodies.iter().map(|(n, b)| (*n, b.as_str())).collect();
+            let t = hooks::parity::deployed_with(&bodies);
+            let input = json!({"hook_event_name": event, "session_id": "s", "cwd": "/", "tool_name": "Bash", "tool_input": {"command": "ls"}, "tool_response": "x"}).to_string();
+            let entry = t.path().join("bash-hooks.sh");
+            let linux = hooks::parity::run_bash_args(&entry, &[event, "codex"], &input, &[]);
+            let ours = merged(&hooks::entry::Gathered {
+                answers: answers
+                    .iter()
+                    .map(|(n, a)| ((*n).to_string(), format!("{a}\n")))
+                    .collect(),
+                failed: failed.iter().map(|n| (*n).to_string()).collect(),
+            });
+            assert_eq!(
+                hooks::parity::parsed(&ours.unwrap_or_default()),
+                hooks::parity::parsed(&linux),
+                "{event} {answers:?} {failed:?}"
+            );
+        }
+    }
+
+    #[test]
     fn nudge_parity_with_linux_adapter() {
         if !hooks::parity::available() {
             return;
         }
-        let adapter = hooks::parity::repo_file("nix/files/codex/hooks/codex-nudge-adapter.sh");
-        let nudge_sh = hooks::parity::repo_file("nix/files/claude/hooks/pr-assignee-nudge.sh");
+        let linux_hooks = hooks::parity::deployed();
+        let adapter = linux_hooks.path().join("codex-nudge-adapter.sh");
+        let nudge_sh = linux_hooks.path().join("pr-assignee-nudge.sh");
         let nudge_arg = nudge_sh.to_string_lossy().into_owned();
         let t = codex_home();
         let home = t.path().join("home").to_string_lossy().into_owned();
@@ -1098,7 +1309,11 @@ mod tests {
                 &adapter,
                 &[&nudge_arg],
                 input,
-                &[("HOME", Some(home.as_str())), ("CODEX_HOME", None)],
+                &[
+                    ("HOME", Some(home.as_str())),
+                    ("CODEX_HOME", None),
+                    ("PJP_PR_ASSIGNEE", None),
+                ],
             );
             let ours = run("pr-assignee-nudge", input, &sys).unwrap_or_default();
             assert_eq!(
