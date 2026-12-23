@@ -11,11 +11,15 @@
 //!   claude-personal          ~/.claude-personal
 //! ```
 //!
-//! 項目はコマンド行の区切りで、先頭がコマンド / アカウント、後ろが `AgentSpec::parts` の並び (末尾に共通の `[+ args]` 項目を置く)。
-//! 選んでいる項目は、コマンド行の中のその部分の見せ方を変える (`Style::Selected`。色を付けないときは字の前後に `{` `}` を付ける)。
-//! 項目の値は一覧のカーソルそのもので、動かせばすぐコマンド行に出る (決める操作は無い)。どの項目も既定に「(既定)」の印を付け、
-//! カーソルの初めの位置は既定なので、打ってすぐ Enter で既定のまま起こす。付けない値はコマンド行に灰色の括弧 (`[--effort]`・`[--model]`・
-//! `[+ args]` 等) で出し、CLI には渡さない。第 2 引数以降の透過引数は `[+ args]` の直前にそのまま出す (項目にはしない)。
+//! サブコマンド (`<claude|agy|codex>`) を省略して起動した場合は、先頭に「エージェント」項目 (`claude` / `agy` / `codex`) を置き、
+//! 上下キーでエージェントを切り替えると後続の全項目とコマンド行プレビュー (および `--prompt` の展開形) が即座に切り替わる。
+//! 各エージェントで選んだカーソルと手入力値はエージェントごとに保持される。
+//!
+//! 項目はコマンド行の区切りで、(サブコマンド省略時はエージェント →) コマンド / アカウント → `AgentSpec::parts` の並び
+//! (末尾に共通の `[+ args]` 項目を置く)。選んでいる項目は、コマンド行の中のその部分の見せ方を変える (`Style::Selected`。
+//! 色を付けないときは字の前後に `{` `}` を付ける)。項目の値は一覧のカーソルそのもので、動かせばすぐコマンド行に出る
+//! (決める操作は無い)。どの項目も既定に「(既定)」の印を付け、付けない値はコマンド行に灰色の括弧 (`[--effort]`・`[--model]`・
+//! `[+ args]` 等) で出し、CLI には渡さない。透過引数 (`extra`) は `[+ args]` の直前に、`--prompt` は `[+ args]` の直後にそのまま出す。
 //! コマンド行は端末の幅で折り返して全部出す。
 //!
 //! | キー | 一覧 | 字を打つ間 (モデルを手で打つ・Remote Control の名前・追加引数) |
@@ -28,7 +32,7 @@
 //! | Esc・Ctrl+C | やめる (起こさない) | やめる |
 
 use crate::choice::{
-    self, Agent, AgentSpec, CommandOption, InputFormat, InputSpec, OptionKind, PartSpec,
+    self, Agent, AgentSpec, InputFormat, InputSpec, ModelOverride, OptionKind, Overrides, PartSpec,
 };
 use crate::launch::Plan;
 use crate::quote;
@@ -170,6 +174,8 @@ fn pad(s: &str, w: usize) -> String {
 /// 項目の種類。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
+    /// エージェント選択 (サブコマンド省略モードの先頭項目)
+    Agent,
     /// 起こすもの (コマンド / アカウント)
     Command,
     /// 引数の組 (`parts[idx]`)
@@ -200,14 +206,6 @@ enum Typed {
     TypingEmpty,
     /// 打つ値がまだ無い (名前の形を見せる。起こさない)
     Placeholder,
-}
-
-/// コマンドの項目の位置 (一番左)
-const COMMAND: usize = 0;
-
-/// 引数の組 `part_idx` の項目の位置 (コマンドの後ろに `parts` の並び)
-fn field_index(part_idx: usize) -> usize {
-    1 + part_idx
 }
 
 /// 選択肢 1 つ。
@@ -280,38 +278,21 @@ impl Field {
     }
 }
 
-/// 選ぶ画面。
-pub struct Ui {
-    agent: Agent,
-    /// 項目 (コマンド行の並び)
-    fields: Vec<Field>,
-    /// 選んでいる項目
-    at: usize,
-    /// 字を打っている間の字 (選んでいる項目の打つ値)
-    input: Option<String>,
-    /// `+` ショートカットで入力に入ったときの戻り先 `(元の項目, 移動先の項目, 移動先の元のカーソル)`
-    shortcut_origin: Option<(usize, usize, usize)>,
+/// 1 エージェント分の選択状態。
+struct AgentState {
+    spec: AgentSpec,
+    cmd_field: Field,
+    part_fields: Vec<Field>,
     /// 各 part で手で打って決めた値
     decided: Vec<Option<String>>,
-    /// 打ち終えた直後か (次の Enter は打ち直さずに起こす。値を選ぶ・項目を移るキーで外れる)
-    just_typed: bool,
-    /// コマンドの選択肢
-    commands: Vec<CommandOption>,
-    /// 引数項目の仕様
-    parts: Vec<PartSpec>,
-    /// 第 2 引数以降の透過引数
-    extra: Vec<OsString>,
-    /// 一覧が読めなかったなどの知らせ (いつも上に出す)
-    warnings: Vec<String>,
-    /// 1 回だけの知らせ (選べないコマンドで Enter など。次のキーで消す)
-    notice: Option<String>,
-    /// 色を付けるか (付けないなら、コマンド行の選んでいる項目の前後に `{` `}` を付ける)
-    color: bool,
 }
 
-impl Ui {
-    /// `spec` (エージェント仕様) と `extra` (透過引数) で作る
-    pub fn new(spec: AgentSpec, extra: Vec<OsString>) -> Ui {
+impl AgentState {
+    fn from_spec(
+        spec: AgentSpec,
+        overrides: &Overrides,
+        is_primary: bool,
+    ) -> Result<AgentState, String> {
         let cmd_items: Vec<Item> = spec
             .commands
             .iter()
@@ -322,7 +303,33 @@ impl Ui {
                 asks: false,
             })
             .collect();
-        let mut fields = vec![Field::new(Kind::Command, spec.command_title, cmd_items, 0)];
+        let mut cmd_field = Field::new(Kind::Command, spec.command_title, cmd_items, 0);
+        if spec.agent == Agent::Claude
+            && let Some(acc) = &overrides.account
+        {
+            let idx = if acc == "default" {
+                0
+            } else {
+                let want = format!("claude-{acc}");
+                spec.commands
+                    .iter()
+                    .position(|c| c.label == want)
+                    .ok_or_else(|| {
+                        let avail = std::iter::once("default".to_string())
+                            .chain(spec.commands.iter().skip(1).filter_map(|c| {
+                                c.label.strip_prefix("claude-").map(str::to_string)
+                            }))
+                            .collect::<Vec<_>>()
+                            .join(" | ");
+                        format!("知らない claude アカウントです: {acc} (選べるのは {avail})")
+                    })?
+            };
+            // 明示指定されたアカウントが PATH 不在でも他のアカウントへ勝手に移さない
+            cmd_field.cursor = idx;
+        }
+
+        let mut part_fields = Vec::with_capacity(spec.parts.len());
+        let mut decided = vec![None; spec.parts.len()];
         for (i, part) in spec.parts.iter().enumerate() {
             let items: Vec<Item> = part
                 .options
@@ -334,31 +341,259 @@ impl Ui {
                     asks: matches!(o.kind, OptionKind::Input(_)),
                 })
                 .collect();
-            fields.push(Field::new(Kind::Part(i), part.title, items, part.default));
+            let mut field = Field::new(Kind::Part(i), part.title, items, part.default);
+
+            if part.title == "effort"
+                && let Some(eff) = overrides.effort
+            {
+                match eff.index_for(spec.agent) {
+                    Some(idx) => field.cursor = idx,
+                    None if is_primary => {
+                        return Err(format!(
+                            "{} は --effort {} に対応していません",
+                            spec.agent.name(),
+                            eff.name()
+                        ));
+                    }
+                    None => {}
+                }
+            } else if part.title == "モデル"
+                && let Some(model) = &overrides.model
+            {
+                match model {
+                    ModelOverride::None => field.cursor = 0,
+                    ModelOverride::Named(name) => {
+                        let listed = part.options.iter().enumerate().skip(1).find_map(|(oi, o)| {
+                            matches!(&o.kind, OptionKind::Fixed(_))
+                                .then_some(oi)
+                                .filter(|_| o.label == *name)
+                        });
+                        if let Some(idx) = listed {
+                            field.cursor = idx;
+                        } else if is_primary
+                            && let Some(input_idx) = part.options.iter().position(|o| {
+                                matches!(
+                                    o.kind,
+                                    OptionKind::Input(InputSpec {
+                                        format: InputFormat::ModelFlag(_),
+                                        ..
+                                    })
+                                )
+                            })
+                        {
+                            field.cursor = input_idx;
+                            decided[i] = Some(name.clone());
+                        }
+                    }
+                }
+            } else if part.title.starts_with("権限")
+                && let Some(perm) = overrides.permission
+            {
+                match perm.index_for(spec.agent) {
+                    Some(idx) => field.cursor = idx,
+                    None if is_primary => {
+                        return Err(format!(
+                            "{} は --permission {} に対応していません",
+                            spec.agent.name(),
+                            perm.name()
+                        ));
+                    }
+                    None => {}
+                }
+            }
+
+            part_fields.push(field);
         }
-        let at = spec.initial_field.min(fields.len().saturating_sub(1));
-        let decided = vec![None; spec.parts.len()];
-        Ui {
-            agent: spec.agent,
-            fields,
+
+        Ok(AgentState {
+            spec,
+            cmd_field,
+            part_fields,
+            decided,
+        })
+    }
+}
+
+/// 選ぶ画面。
+pub struct Ui {
+    /// サブコマンド省略時の先頭「エージェント」項目 (`None` なら固定エージェントモード)
+    agent_field: Option<Field>,
+    /// エージェントごとの状態 (固定モードは 1 要素、選択モードは 3 要素)
+    states: Vec<AgentState>,
+    /// `states` のうち現在アクティブな index
+    active: usize,
+    /// 選んでいる項目の位置
+    at: usize,
+    /// 字を打っている間の字 (選んでいる項目の打つ値)
+    input: Option<String>,
+    /// `+` ショートカットで入力に入ったときの戻り先 `(元の項目, 移動先の項目, 移動先の元のカーソル)`
+    shortcut_origin: Option<(usize, usize, usize)>,
+    /// 打ち終えた直後か (次の Enter は打ち直さずに起こす。値を選ぶ・項目を移るキーで外れる)
+    just_typed: bool,
+    /// サブコマンドまたは `--` 以降の透過引数
+    extra: Vec<OsString>,
+    /// `--prompt <TEXT>` (エージェント別に末尾へ展開する初期プロンプト)
+    prompt: Option<String>,
+    /// 1 回だけの知らせ (選べないコマンドで Enter など。次のキーで消す)
+    notice: Option<String>,
+    /// 色を付けるか (付けないなら、コマンド行の選んでいる項目の前後に `{` `}` を付ける)
+    color: bool,
+}
+
+impl Ui {
+    /// `spec` (単一エージェント仕様) と `extra` (透過引数) で作る (既存互換)
+    pub fn new(spec: AgentSpec, extra: Vec<OsString>) -> Ui {
+        Self::with_options(spec, &Overrides::default(), extra, None)
+            .expect("既定の Overrides は失敗しない")
+    }
+
+    /// 単一エージェント仕様に初期値上書き (`overrides`)・透過引数 (`extra`)・初期プロンプト (`prompt`) を適用して作る
+    pub fn with_options(
+        spec: AgentSpec,
+        overrides: &Overrides,
+        extra: Vec<OsString>,
+        prompt: Option<String>,
+    ) -> Result<Ui, String> {
+        let initial_field = spec.initial_field;
+        let state = AgentState::from_spec(spec, overrides, true)?;
+        let field_len = 1 + state.part_fields.len();
+        let at = initial_field.min(field_len.saturating_sub(1));
+        Ok(Ui {
+            agent_field: None,
+            states: vec![state],
+            active: 0,
             at,
             input: None,
             shortcut_origin: None,
-            decided,
             just_typed: false,
-            commands: spec.commands,
-            parts: spec.parts,
             extra,
-            warnings: spec.warnings,
+            prompt,
             notice: None,
             color: true,
+        })
+    }
+
+    /// 3 エージェント選択モード (`specs` は `[claude, agy, codex]` の順) で作る
+    pub fn new_multi(
+        specs: [AgentSpec; 3],
+        default_agent: Agent,
+        overrides: &Overrides,
+        extra: Vec<OsString>,
+        prompt: Option<String>,
+    ) -> Result<Ui, String> {
+        let agent_items: Vec<Item> = Agent::ALL
+            .iter()
+            .map(|a| Item {
+                label: a.name().to_string(),
+                note: a.description().to_string(),
+                enabled: true,
+                asks: false,
+            })
+            .collect();
+        let active = default_agent.index();
+        let agent_field = Field::new(Kind::Agent, "エージェント", agent_items, active);
+        let mut states = Vec::with_capacity(3);
+        for (idx, spec) in specs.into_iter().enumerate() {
+            states.push(AgentState::from_spec(spec, overrides, idx == active)?);
         }
+        Ok(Ui {
+            agent_field: Some(agent_field),
+            states,
+            active,
+            at: 0,
+            input: None,
+            shortcut_origin: None,
+            just_typed: false,
+            extra,
+            prompt,
+            notice: None,
+            color: true,
+        })
     }
 
     /// 色を付けるか (既定は付ける)。付けないなら、コマンド行の選んでいる項目の前後に `{` `}` を付ける (色と反転の替わり)
     pub fn with_color(mut self, color: bool) -> Ui {
         self.color = color;
         self
+    }
+
+    /// 現在選ばれているエージェント
+    pub fn current_agent(&self) -> Agent {
+        self.state().spec.agent
+    }
+
+    /// `--yes` モード向けに、TUI を開かず現在の選択状態から `Plan` を確定する (コマンドが PATH 不在なら `Err`)
+    pub fn non_interactive_plan(&self) -> Result<Plan, String> {
+        let st = self.state();
+        let cmd = &st.spec.commands[st.cmd_field.cursor];
+        if cmd.program.is_none() {
+            return Err(format!(
+                "{} が PATH に見つかりません ({})",
+                cmd.label, cmd.note
+            ));
+        }
+        Ok(self.plan())
+    }
+
+    fn state(&self) -> &AgentState {
+        &self.states[self.active]
+    }
+
+    fn state_mut(&mut self) -> &mut AgentState {
+        &mut self.states[self.active]
+    }
+
+    fn has_agent_field(&self) -> bool {
+        self.agent_field.is_some()
+    }
+
+    /// コマンド / アカウント項目の位置 (固定モードは 0、エージェント選択モードは 1)
+    fn cmd_field_index(&self) -> usize {
+        usize::from(self.has_agent_field())
+    }
+
+    /// 引数の組 `part_idx` の項目の位置
+    fn part_field_index(&self, part_idx: usize) -> usize {
+        self.cmd_field_index() + 1 + part_idx
+    }
+
+    /// 現在の項目数
+    fn field_count(&self) -> usize {
+        self.cmd_field_index() + 1 + self.state().part_fields.len()
+    }
+
+    fn field(&self, idx: usize) -> &Field {
+        if let Some(af) = &self.agent_field {
+            match idx {
+                0 => af,
+                1 => &self.state().cmd_field,
+                _ => &self.state().part_fields[idx - 2],
+            }
+        } else if idx == 0 {
+            &self.state().cmd_field
+        } else {
+            &self.state().part_fields[idx - 1]
+        }
+    }
+
+    fn field_mut(&mut self, idx: usize) -> &mut Field {
+        if self.agent_field.is_some() {
+            match idx {
+                0 => self.agent_field.as_mut().expect("agent_field is Some"),
+                1 => &mut self.state_mut().cmd_field,
+                _ => &mut self.state_mut().part_fields[idx - 2],
+            }
+        } else if idx == 0 {
+            &mut self.state_mut().cmd_field
+        } else {
+            &mut self.state_mut().part_fields[idx - 1]
+        }
+    }
+
+    fn sync_active_agent(&mut self) {
+        if let Some(af) = &self.agent_field {
+            self.active = af.cursor;
+        }
     }
 
     /// キーを 1 つ受ける
@@ -372,14 +607,28 @@ impl Ui {
             return Outcome::Continue;
         }
         let at = self.at;
-        let before = (at, self.fields[at].cursor);
+        let before = (at, self.field(at).cursor, self.active);
         match key {
-            Key::Up | Key::Char('k') => self.fields[at].step(false),
-            Key::Down | Key::Char('j') => self.fields[at].step(true),
-            Key::Home => self.fields[at].jump(false),
-            Key::End => self.fields[at].jump(true),
+            Key::Up | Key::Char('k') => {
+                self.field_mut(at).step(false);
+                self.sync_active_agent();
+            }
+            Key::Down | Key::Char('j') => {
+                self.field_mut(at).step(true);
+                self.sync_active_agent();
+            }
+            Key::Home => {
+                self.field_mut(at).jump(false);
+                self.sync_active_agent();
+            }
+            Key::End => {
+                self.field_mut(at).jump(true);
+                self.sync_active_agent();
+            }
             Key::Left | Key::Char('h') => self.at = at.saturating_sub(1),
-            Key::Right | Key::Char('l') => self.at = (at + 1).min(self.fields.len() - 1),
+            Key::Right | Key::Char('l') => {
+                self.at = (at + 1).min(self.field_count().saturating_sub(1));
+            }
             Key::Char('+') => {
                 self.open_extra_args();
                 return Outcome::Continue;
@@ -388,7 +637,7 @@ impl Ui {
             _ => {}
         }
         // 値か項目が替わったら、打ち終えた直後ではない (端で動かなかったキーでは外さない)
-        if (self.at, self.fields[self.at].cursor) != before {
+        if (self.at, self.field(self.at).cursor, self.active) != before {
             self.just_typed = false;
         }
         Outcome::Continue
@@ -396,27 +645,34 @@ impl Ui {
 
     /// 一覧画面の `+` キーから追加引数 (`[+ args]`) の自由入力へ一発で移る
     fn open_extra_args(&mut self) {
-        let Some((part_idx, opt_idx)) = self.parts.iter().enumerate().find_map(|(pi, part)| {
-            part.options
+        let Some((part_idx, opt_idx)) =
+            self.state()
+                .spec
+                .parts
                 .iter()
-                .position(|o| {
-                    matches!(
-                        o.kind,
-                        OptionKind::Input(InputSpec {
-                            format: InputFormat::ExtraArgs { .. },
-                            ..
+                .enumerate()
+                .find_map(|(pi, part)| {
+                    part.options
+                        .iter()
+                        .position(|o| {
+                            matches!(
+                                o.kind,
+                                OptionKind::Input(InputSpec {
+                                    format: InputFormat::ExtraArgs { .. },
+                                    ..
+                                })
+                            )
                         })
-                    )
+                        .map(|oi| (pi, oi))
                 })
-                .map(|oi| (pi, oi))
-        }) else {
+        else {
             return;
         };
-        let target = field_index(part_idx);
-        let prev_cursor = self.fields[target].cursor;
+        let target = self.part_field_index(part_idx);
+        let prev_cursor = self.field(target).cursor;
         self.shortcut_origin = Some((self.at, target, prev_cursor));
         self.at = target;
-        self.fields[target].cursor = opt_idx;
+        self.field_mut(target).cursor = opt_idx;
         self.just_typed = false;
         self.begin_input();
     }
@@ -431,7 +687,7 @@ impl Ui {
             Key::Backspace | Key::Left if text.is_empty() => {
                 self.input = None;
                 if let Some((prev_at, target, prev_cursor)) = self.shortcut_origin.take() {
-                    self.fields[target].cursor = prev_cursor;
+                    self.field_mut(target).cursor = prev_cursor;
                     self.at = prev_at;
                 }
             }
@@ -446,8 +702,9 @@ impl Ui {
 
     /// `part_idx` の現在カーソルにある選択肢の `InputSpec` (自由入力行でなければ None)
     fn input_spec(&self, part_idx: usize) -> Option<InputSpec> {
-        let cursor = self.fields[field_index(part_idx)].cursor;
-        match self.parts[part_idx].options[cursor].kind {
+        let st = self.state();
+        let cursor = st.part_fields[part_idx].cursor;
+        match st.spec.parts[part_idx].options[cursor].kind {
             OptionKind::Input(spec) => Some(spec),
             OptionKind::Fixed(_) => None,
         }
@@ -456,15 +713,15 @@ impl Ui {
     /// 一覧で Enter を押したら何をするか (Enter の動きとキーの案内が同じ決め方を使う)
     fn enter_does(&self) -> EnterDoes {
         // 字を打つ行なら打ち始める (打ち終えた直後は起こす)
-        if self.fields[self.at].asks() && !self.just_typed {
+        if self.field(self.at).asks() && !self.just_typed {
             return EnterDoes::Type;
         }
-        let command = &self.fields[COMMAND];
+        let command = &self.state().cmd_field;
         if !command.items[command.cursor].enabled {
             return EnterDoes::Refuse;
         }
         // 打つ値がまだ無ければ (名前の形を見せている)、起こさずにその項目で打ち始める
-        for part_idx in 0..self.parts.len() {
+        for part_idx in 0..self.state().spec.parts.len() {
             if self.placeholder(part_idx) {
                 return EnterDoes::TypeAt(part_idx);
             }
@@ -479,14 +736,14 @@ impl Ui {
         match does {
             EnterDoes::Type => self.begin_input(),
             EnterDoes::Refuse => {
-                let command = &self.fields[COMMAND];
+                let command = &self.state().cmd_field;
                 let item = &command.items[command.cursor];
                 self.notice = Some(format!("{} は選べません ({})", item.label, item.note));
-                self.at = COMMAND;
+                self.at = self.cmd_field_index();
             }
             EnterDoes::TypeAt(part_idx) => {
                 let what = self.input_spec(part_idx).map_or("値", |spec| spec.what);
-                self.at = field_index(part_idx);
+                self.at = self.part_field_index(part_idx);
                 self.notice = Some(format!("{what}を入れてから起こします"));
                 self.begin_input();
             }
@@ -497,9 +754,9 @@ impl Ui {
 
     /// 選んでいる項目の字を打ち始める (決めた字があれば、そこから)
     fn begin_input(&mut self) {
-        let start = match self.fields[self.at].kind {
-            Kind::Part(part_idx) => self.decided[part_idx].clone(),
-            Kind::Command => None,
+        let start = match self.field(self.at).kind {
+            Kind::Part(part_idx) => self.state().decided[part_idx].clone(),
+            Kind::Agent | Kind::Command => None,
         };
         self.input = Some(start.unwrap_or_default());
     }
@@ -509,7 +766,7 @@ impl Ui {
         let Some(raw) = self.input.clone() else {
             return;
         };
-        if let Kind::Part(part_idx) = self.fields[self.at].kind
+        if let Kind::Part(part_idx) = self.field(self.at).kind
             && let Some(spec) = self.input_spec(part_idx)
         {
             match spec.format {
@@ -519,15 +776,16 @@ impl Ui {
                         self.notice = Some(why.to_string());
                         return;
                     }
-                    self.decided[part_idx] = Some(text);
+                    self.state_mut().decided[part_idx] = Some(text);
                 }
                 InputFormat::RemoteControlNamed { fallback_cursor } => {
                     let text = raw.trim().to_string();
                     // 空のまま決めたら名前なし
                     if text.is_empty() {
-                        self.fields[self.at].cursor = fallback_cursor;
+                        let at = self.at;
+                        self.field_mut(at).cursor = fallback_cursor;
                     } else {
-                        self.decided[part_idx] = Some(text);
+                        self.state_mut().decided[part_idx] = Some(text);
                     }
                 }
                 InputFormat::ExtraArgs { fallback_cursor } => {
@@ -538,11 +796,12 @@ impl Ui {
                             return;
                         }
                         Ok(tokens) if tokens.is_empty() => {
-                            self.decided[part_idx] = None;
-                            self.fields[self.at].cursor = fallback_cursor;
+                            self.state_mut().decided[part_idx] = None;
+                            let at = self.at;
+                            self.field_mut(at).cursor = fallback_cursor;
                         }
                         Ok(_) => {
-                            self.decided[part_idx] = Some(raw);
+                            self.state_mut().decided[part_idx] = Some(raw);
                         }
                     }
                 }
@@ -555,18 +814,19 @@ impl Ui {
 
     /// 組 `part_idx` の字を今打っているか
     fn typing(&self, part_idx: usize) -> bool {
-        self.input.is_some() && self.at == field_index(part_idx)
+        self.input.is_some() && self.at == self.part_field_index(part_idx)
     }
 
     /// 字を打つ値の組の今の値。コマンド行に出すもの・起こさない名前の形かを、この 1 つで決める
     fn typed(&self, part_idx: usize) -> Typed {
-        if !self.fields[field_index(part_idx)].asks() {
+        let st = self.state();
+        if !st.part_fields[part_idx].asks() {
             return Typed::Listed;
         }
         let text = if self.typing(part_idx) {
             self.input.as_deref()
         } else {
-            self.decided[part_idx].as_deref()
+            st.decided[part_idx].as_deref()
         };
         let keep_raw = self
             .input_spec(part_idx)
@@ -618,8 +878,9 @@ impl Ui {
 
     /// 組 `part_idx` の今の引数 (付けないなら空)
     fn part_args(&self, part_idx: usize) -> Vec<String> {
-        let cursor = self.fields[field_index(part_idx)].cursor;
-        match &self.parts[part_idx].options[cursor].kind {
+        let st = self.state();
+        let cursor = st.part_fields[part_idx].cursor;
+        match &st.spec.parts[part_idx].options[cursor].kind {
             OptionKind::Fixed(args) => args.clone(),
             OptionKind::Input(spec) => match (spec.format, self.typed(part_idx)) {
                 (InputFormat::ModelFlag(flag), Typed::Text(t)) => vec![flag.to_string(), t],
@@ -644,20 +905,28 @@ impl Ui {
         }
     }
 
-    /// 起こすもの (今のコマンド行から灰色の括弧を外したもの。透過引数の後ろに `[+ args]` を並べる)
+    /// 起こすもの (今のコマンド行から灰色の括弧を外したもの。透過引数 → `[+ args]` → `--prompt` の順)
     fn plan(&self) -> Plan {
-        let cmd = &self.commands[self.fields[COMMAND].cursor];
+        let st = self.state();
+        let cmd = &st.spec.commands[st.cmd_field.cursor];
         let mut args: Vec<OsString> = Vec::new();
-        for (part_idx, part) in self.parts.iter().enumerate() {
+        for (part_idx, part) in st.spec.parts.iter().enumerate() {
             if !part.is_extra_args() {
                 args.extend(self.part_args(part_idx).into_iter().map(OsString::from));
             }
         }
         args.extend(self.extra.iter().cloned());
-        for (part_idx, part) in self.parts.iter().enumerate() {
+        for (part_idx, part) in st.spec.parts.iter().enumerate() {
             if part.is_extra_args() {
                 args.extend(self.part_args(part_idx).into_iter().map(OsString::from));
             }
+        }
+        if let Some(p) = &self.prompt {
+            args.extend(
+                choice::prompt_args(st.spec.agent, p)
+                    .into_iter()
+                    .map(OsString::from),
+            );
         }
         Plan {
             name: cmd.label.clone(),
@@ -682,7 +951,7 @@ impl Ui {
         };
         match self.enter_does() {
             EnterDoes::Type => {
-                if let Kind::Part(part_idx) = self.fields[self.at].kind
+                if let Kind::Part(part_idx) = self.field(self.at).kind
                     && asks_args(part_idx)
                 {
                     HELP_ASKS_ARGS
@@ -701,7 +970,7 @@ impl Ui {
         }
     }
 
-    /// コマンド行の塊 (項目ごと。透過引数は `[+ args]` の直前に 1 つの塊) と見せ方。
+    /// コマンド行の塊 (項目ごと。透過引数は `[+ args]` の直前、`--prompt` は直後にそれぞれ 1 つの塊) と見せ方。
     /// 並び・引用・制御文字の見せ方は起こす行 (`Plan::shown`) と同じ
     fn segments(&self) -> Vec<(String, Style)> {
         let style = |i: usize, absent: bool| {
@@ -721,7 +990,7 @@ impl Ui {
         };
         let push_part = |segments: &mut Vec<(String, Style)>, part_idx: usize, part: &PartSpec| {
             let args = self.part_args(part_idx);
-            let idx = field_index(part_idx);
+            let idx = self.part_field_index(part_idx);
             segments.push(if args.is_empty() {
                 (format!("[{}]", part.absent_flag), style(idx, true))
             } else if self.unquoted_preview(part_idx) {
@@ -731,9 +1000,17 @@ impl Ui {
                 (words(&args), style(idx, false))
             });
         };
-        let cmd = &self.commands[self.fields[COMMAND].cursor];
-        let mut segments = vec![(quote::word(&cmd.label), style(COMMAND, false))];
-        for (part_idx, part) in self.parts.iter().enumerate() {
+        let st = self.state();
+        let cmd = &st.spec.commands[st.cmd_field.cursor];
+        let cmd_selected =
+            self.at == self.cmd_field_index() || (self.has_agent_field() && self.at == 0);
+        let cmd_style = if cmd_selected {
+            Style::Selected
+        } else {
+            Style::Command
+        };
+        let mut segments = vec![(quote::word(&cmd.label), cmd_style)];
+        for (part_idx, part) in st.spec.parts.iter().enumerate() {
             if !part.is_extra_args() {
                 push_part(&mut segments, part_idx, part);
             }
@@ -746,10 +1023,14 @@ impl Ui {
                 .collect();
             segments.push((words(&extra), Style::Command));
         }
-        for (part_idx, part) in self.parts.iter().enumerate() {
+        for (part_idx, part) in st.spec.parts.iter().enumerate() {
             if part.is_extra_args() {
                 push_part(&mut segments, part_idx, part);
             }
+        }
+        if let Some(p) = &self.prompt {
+            let pargs = choice::prompt_args(st.spec.agent, p);
+            segments.push((words(&pargs), Style::Command));
         }
         segments
             .into_iter()
@@ -767,11 +1048,12 @@ impl Ui {
     /// 選択肢 `i` に添える説明 (字を打つ行で、打つ値を決めてあれば、その値)
     fn note(&self, field: &Field, i: usize) -> String {
         let item = &field.items[i];
+        let st = self.state();
         if item.asks
             && let Kind::Part(part_idx) = field.kind
-            && let Some(val) = &self.decided[part_idx]
+            && let Some(val) = &st.decided[part_idx]
         {
-            if let OptionKind::Input(spec) = self.parts[part_idx].options[i].kind
+            if let OptionKind::Input(spec) = st.spec.parts[part_idx].options[i].kind
                 && matches!(spec.format, InputFormat::RemoteControlNamed { .. })
             {
                 return format!("--remote-control={val}");
@@ -828,11 +1110,11 @@ impl Ui {
 
     /// 字を打つ間の行 (打つ行と案内)。打つ行の桁 (端末のカーソルを置く所) も返す
     fn input_lines(&self, text: &str) -> (Vec<Line>, usize) {
-        let (prompt, hint) = match self.fields[self.at].kind {
+        let (prompt, hint) = match self.field(self.at).kind {
             Kind::Part(part_idx) => self
                 .input_spec(part_idx)
                 .map_or(("  値: ", ""), |spec| (spec.prompt, spec.hint)),
-            Kind::Command => ("  値: ", ""),
+            Kind::Agent | Kind::Command => ("  値: ", ""),
         };
         let shown = quote::visible(text);
         let col = width(prompt) + width(&shown);
@@ -846,14 +1128,19 @@ impl Ui {
         (lines, col)
     }
 
-    /// 一番長い一覧の行の数 (項目を移っても枠の行の数を変えないように、一覧の下をこの数まで空行で埋める)
+    /// 一番長い一覧の行の数 (項目やエージェントを移っても枠の行の数を変えないように、全状態の最大行数まで空行で埋める)
     fn tallest(&self) -> usize {
-        self.fields
+        let agent_len = self.agent_field.as_ref().map_or(0, |af| af.items.len());
+        let state_max = self
+            .states
             .iter()
-            .map(|f| f.items.len())
+            .flat_map(|st| {
+                std::iter::once(st.cmd_field.items.len())
+                    .chain(st.part_fields.iter().map(|f| f.items.len()))
+            })
             .max()
-            .unwrap_or(0)
-            .max(2)
+            .unwrap_or(0);
+        agent_len.max(state_max).max(2)
     }
 
     /// 描く中身。`cols` は 1 行に書ける桁 (コマンド行はこの幅で折り返す。ほかの行は term が切る)、`rows` は端末の行の数。
@@ -863,12 +1150,19 @@ impl Ui {
     pub fn frame(&self, cols: usize, rows: usize) -> Frame {
         let cols = cols.max(4);
         let rows = rows.max(1);
+        let title_text = if self.has_agent_field() {
+            "agent-selector"
+        } else {
+            self.state().spec.agent.title()
+        };
         let title = Line::of(vec![
-            span(self.agent.title(), Style::Title),
+            span(title_text, Style::Title),
             span("   ", Style::Plain),
             span(self.help(), Style::Dim),
         ]);
         let warnings: Vec<Line> = self
+            .state()
+            .spec
             .warnings
             .iter()
             .map(|w| {
@@ -891,7 +1185,7 @@ impl Ui {
             .notice
             .as_ref()
             .map(|n| Line::of(vec![span(format!("  {}", quote::visible(n)), Style::Warn)]));
-        let field = &self.fields[self.at];
+        let field = self.field(self.at);
         // 一覧 (字を打つ間は打つ行と案内) と、見えていなければならない行
         let (body, focus, input_col) = match &self.input {
             Some(text) => {

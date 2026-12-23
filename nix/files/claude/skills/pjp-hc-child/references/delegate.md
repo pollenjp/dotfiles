@@ -94,6 +94,9 @@ effort・子の使い回し・pack・答えてよい範囲・依頼の雛形は 
      default_effort = "high"
      max_effort = "max"
      model = "claude-opus-5-6"    # --model が最優先。claude は claude-args.toml の --model を差し替え、agy・codex は --model を追加
+
+     # ほかにハブの handoff 用に [handoff] (mode・default_cli・default_account・permission・effort・model) と
+     # [handoff.claude] / [handoff.agy] / [handoff.codex] (effort・model・permission) も書ける
      ```
 
    - **ローカルルールの確認 (`pjp child rules`) と鮮度ガード:**
