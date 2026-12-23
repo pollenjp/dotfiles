@@ -18,60 +18,28 @@
 #
 # ## 何を登録するか
 #
-#   PreToolUse   Edit|Write|NotebookEdit|Bash   nix-managed-guard.sh
+#   PreToolUse・PostToolUse・PostToolUseFailure  Bash  bash-hooks.sh <event> (exec form・timeout 600)
+#                Bash の hook の入口。入力を 1 回だけ読んで、隣の hook (nix-managed-guard・ssh-agent-notice・xref-guard・op-reason-guard・
+#                gist-guard・install-iac-guard・lang-nudge・public-vocab-guard・ntn-auth-nudge) を並べて流し、答えを 1 つに合わせる (dotfiles-private の
+#                ADR 172)。どの hook をどの event で流すかは入口が持つ。0 以外で終わった Bash は PostToolUseFailure にだけ来るので、Post は
+#                2 つとも登録する。前の版が 1 本ずつ登録した組は、下の drop_single_entries が外す
+#   PreToolUse   Edit|Write|NotebookEdit         nix-managed-guard.sh
 #                Nix 管理パスを編集しようとしたら止めて、正しい手順を返す
-#   PostToolUse  Bash (if "Bash(gh pr create *)")  video-offer-nudge.sh
-#   PostToolUse  Write                           video-offer-nudge.sh
-#                設計の書き出しと PR の作成を Claude に知らせる (解説動画の短尺を作り始める)
-#   PostToolUse  Skill                           run-through-nudge.sh
-#                superpowers の 4 つの skill を読んだ直後に、確認を挟まずに PR まで
-#                走り切るよう念を押す (ADR 019)
-#   PreToolUse   Bash                            ssh-agent-notice.sh
-#   PostToolUse  Bash                            ssh-agent-notice.sh
-#   PostToolUseFailure  Bash                     ssh-agent-notice.sh
-#                SSH agent (1Password) を使うコマンドを打つ前に知らせ、断られたら打ち直さずに
-#                選択肢の問いを出させる (ADR 029)。0 以外で終わった Bash は PostToolUseFailure に
-#                だけ来るので、Post は 2 つとも登録する
-#   PreToolUse   Bash                            xref-guard.sh
-#                public な repo へ、ほかの repo への参照を書く git push・gh pr create などを止め、
-#                どこか・どう直すかを返す (ADR 033)
 #   PreToolUse   Write|Edit|MultiEdit|NotebookEdit  docs-guard.sh
-#                public な dotfiles の docs/ に書こうとしたら止め、設計の文書の置き場
-#                (dotfiles-private の docs/) を返す (ADR 035)
-#   PostToolUse         Bash (if "Bash(gh pr create *)")  pr-assignee-nudge.sh
-#   PostToolUseFailure  Bash (if "Bash(gh pr create *)")  pr-assignee-nudge.sh
-#                gh pr create が assignee を指定せずに PR を作ったら、gh の認証ユーザーを Assignees に
-#                付けて確かめるよう念を押す (ADR 039)。gh pr create の後ろにつないだコマンドが落ちると
-#                PostToolUseFailure にだけ来るので、2 つとも登録する
-#   PreToolUse          Bash                     op-reason-guard.sh
-#   PostToolUse         Bash                     op-reason-guard.sh
-#   PostToolUseFailure  Bash                     op-reason-guard.sh
-#                WSL の op (理由が必須の 1Password CLI の wrapper) を守る。op.exe の直打ちを止め、op の承認が
-#                拒否・時間切れになったら打ち直さずに選択肢の問いを出させる。op の wrapper が無いマシンでは黙る
-#   PreToolUse          Bash                     gist-guard.sh
-#   PreToolUse          mcp__.*[Gg]ist.*         gist-guard.sh
-#                gist やペースト共有のサービスへ上げるコマンドと、gist を作る・書き換える MCP の tool を、
-#                いつも止める (ADR 047)。MCP の tool 名は mcp__<server>__<tool> なので、gist を名前に含む
-#                tool だけで hook が走るよう matcher を絞る (大文字の Gist も拾う)
-#   PreToolUse          Bash                     install-iac-guard.sh
-#                venv・project の外 (system・user の環境) へ入れる install と、terraform・tofu・terragrunt で実物
-#                (資源か state) を変える操作を止め、代わりの手を返す (IaC の分は dotfiles.claude.iacGuard.enable で外せる)
-#   PreToolUse          Bash                     lang-nudge.sh
-#                project を作り始めるコマンドと依存を足すコマンドで、読む skill (pack lang の pjp-<言語>・
-#                pjp-dep-release-age) を 1 文で知らせる (止めない)
-#   PreToolUse          Bash                     public-vocab-guard.sh
-#                public な repo への git push・gh pr create などの手前で、禁止語の一覧の突き合わせと AI の検査の印
-#                (skill pjp-public-vocab-check) を見て、確かめていないものを止める (public 語彙の関門)
-#   PreToolUse          Bash                     ntn-auth-nudge.sh
-#   PostToolUse         Bash                     ntn-auth-nudge.sh
-#   PostToolUseFailure  Bash                     ntn-auth-nudge.sh
-#                素の ntn を打とうとしたとき (Pre) と、出力に ntn の認証の失敗が出たとき (Post) に、skill pjp-notion-profile の
-#                節「ntn login を頼む前に」を読むよう 1 文で知らせる (止めない)。0 以外で終わった Bash は PostToolUseFailure に
-#                だけ来るので、Post は 2 つとも登録する
+#                public な dotfiles の docs/ に書こうとしたら止め、設計の文書の置き場 (dotfiles-private の docs/) を返す (ADR 035)
+#   PreToolUse   mcp__.*[Gg]ist.*                gist-guard.sh
+#                gist を作る・書き換える MCP の tool を、いつも止める (ADR 047)。MCP の tool 名は mcp__<server>__<tool> なので、gist を名前に
+#                含む tool だけで走るよう matcher を絞る (大文字の Gist も拾う)
+#   PostToolUse  Bash (if "Bash(gh pr create *)")・Write  video-offer-nudge.sh
+#                設計の書き出しと PR の作成を Claude に知らせる (解説動画を作るか聞く)
+#   PostToolUse  Skill                           run-through-nudge.sh
+#                superpowers の 4 つの skill を読んだ直後に、確認を挟まずに PR まで走り切るよう念を押す (ADR 019)
+#   PostToolUse・PostToolUseFailure  Bash (if "Bash(gh pr create *)")  pr-assignee-nudge.sh
+#                gh pr create が assignee を指定せずに PR を作ったら、gh の認証ユーザーを Assignees に付けて確かめるよう念を押す (ADR 039)。
+#                gh pr create の後ろにつないだコマンドが落ちると PostToolUseFailure にだけ来る
 #   Stop         (matcher なし・async)             footer-links-archive.sh
-#                会話に出たリンク (footer のバッジと同じ規則で拾う PR・チケット・cc-page) を、cc-pages の会話の
-#                トップページに全部残す (footer は 5 個まで)。Stop は matcher を使わないので付けない。turn の終わりを
-#                遅らせないよう async で走らせる (Claude を止める答えは返さない hook)
+#                会話に出たリンク (footer のバッジと同じ規則で拾う PR・チケット・cc-page) を、cc-pages の会話のトップページに全部残す
+#                (footer は 5 個まで)。turn の終わりを遅らせないよう async で走らせる (Claude を止める答えは返さない hook)
 #   PreToolUse          Bash                     op-reason --hook claude (exec form・timeout 10)
 #                op-reason (0.10.0 から) の SSH の理由の hook。理由の無いコマンドの頭に Bash の説明を理由として付け、ssh が見える
 #                コマンドに理由が無ければ止め、hc exec に --env で理由を渡す (~/.config/op-reason/hook.json の forward)。SSH の
@@ -95,12 +63,12 @@
 #                もの) だけを外す
 #
 # 既存の設定は保持する。同じ event・matcher・if・command の組が既にあれば足さない (matcher の無い組は
-# matcher が空と見る)。
+# matcher が空と見る)。前の版が 1 本ずつ登録した Bash の hook だけは外す。
 #
 # Windows の Claude Code には、Windows の runner の claude-hook (win/runner/src/steps/claude_hook.rs) が、Rust に写した hook だけを同じ
 # event・matcher・if で登録する (どれを写したかは win/README.md の「Claude Code の設定」)。Windows では PowerShell の tool が主の shell に
 # なるので、コマンドを読む hook は PowerShell の tool にも登録する (matcher の Bash は Bash|PowerShell、if で絞る組は PowerShell(…) の組も足す)。
-# 写した hook の行をここで変えたら、そちらの REGISTRATIONS も同じに直す (win-runner の CI が突き合わせる)。
+# 写した hook の行か、入口 bash-hooks.sh の並びを変えたら、そちらの REGISTRATIONS も同じに直す (win-runner の CI が突き合わせる)。
 
 set -eu -o pipefail
 
@@ -109,24 +77,24 @@ hooks_dir="${HOME}/.claude/hooks"
 guard="${hooks_dir}/nix-managed-guard.sh"
 nudge="${hooks_dir}/video-offer-nudge.sh"
 run_through="${hooks_dir}/run-through-nudge.sh"
-ssh_notice="${hooks_dir}/ssh-agent-notice.sh"
-xref_guard="${hooks_dir}/xref-guard.sh"
 docs_guard="${hooks_dir}/docs-guard.sh"
 assignee_nudge="${hooks_dir}/pr-assignee-nudge.sh"
-op_guard="${hooks_dir}/op-reason-guard.sh"
 gist_guard="${hooks_dir}/gist-guard.sh"
 links_archive="${hooks_dir}/footer-links-archive.sh"
-iac_guard="${hooks_dir}/install-iac-guard.sh"
-lang_nudge="${hooks_dir}/lang-nudge.sh"
-vocab_guard="${hooks_dir}/public-vocab-guard.sh"
-ntn_nudge="${hooks_dir}/ntn-auth-nudge.sh"
+bash_hooks="${hooks_dir}/bash-hooks.sh"
+# 入口が流す hook (前の版は 1 本ずつ登録した)
+bash_singles=(nix-managed-guard ssh-agent-notice xref-guard op-reason-guard gist-guard install-iac-guard lang-nudge public-vocab-guard ntn-auth-nudge)
+# 入口の timeout (秒)。Claude Code の既定と同じ値を書いておく。入口の中の hook 1 本の時間切れ (dotfiles_hook_limit) より長くする
+entry_timeout=600
 
 if ! command -v jq &>/dev/null; then
   echo "jq が見つかりません。先に home-manager switch を実行してください。" >&2
   exit 1
 fi
 
-for hook in "${guard}" "${nudge}" "${run_through}" "${ssh_notice}" "${xref_guard}" "${docs_guard}" "${assignee_nudge}" "${op_guard}" "${gist_guard}" "${links_archive}" "${iac_guard}" "${lang_nudge}" "${vocab_guard}" "${ntn_nudge}"; do
+required=("${bash_hooks}" "${guard}" "${nudge}" "${run_through}" "${docs_guard}" "${assignee_nudge}" "${gist_guard}" "${links_archive}")
+for name in "${bash_singles[@]}"; do required+=("${hooks_dir}/${name}.sh"); done
+for hook in "${required[@]}"; do
   if [[ ! -x ${hook} ]]; then
     echo "フックが配置されていません: ${hook}" >&2
     echo "先に home-manager switch を実行してください。" >&2
@@ -172,29 +140,68 @@ register() {
   changed=1
 }
 
-register PreToolUse "Edit|Write|NotebookEdit|Bash" "" "${guard}"
+# register_entry <event>: 入口を matcher Bash に exec form (shell を挟まない) で 1 件だけ置く
+register_entry() {
+  local event=$1 tmp
+  if jq -e --arg ev "${event}" --arg c "${bash_hooks}" '
+      any(.hooks[$ev] // [] | .[] | select(.matcher == "Bash") | .hooks // [] | .[]; .command == $c and .args == [$ev])
+    ' "${settings}" >/dev/null; then
+    echo "登録済みです: ${event} Bash -> ${bash_hooks} ${event}"
+    return 0
+  fi
+  tmp=$(mktemp "${settings}.XXXXXX")
+  jq --arg ev "${event}" --arg c "${bash_hooks}" --argjson timeout "${entry_timeout}" '
+    .hooks //= {}
+    | .hooks[$ev] //= []
+    | .hooks[$ev] += [{matcher: "Bash", hooks: [{type: "command", command: $c, args: [$ev], timeout: $timeout}]}]
+  ' "${settings}" >"${tmp}"
+  mv "${tmp}" "${settings}"
+  echo "登録しました: ${event} Bash -> ${bash_hooks} ${event} (exec form・timeout ${entry_timeout})"
+  changed=1
+}
+
+# drop_single_entries: 前の版が Bash に 1 本ずつ登録した組 (if なし) を外す (入口と二重に走らせない)。外して空になった組は消し、ほかの hook と、
+# 手で足した組 (別の matcher・別のパス) は残す。入口を置いた後に呼ぶ (間に守りの無い settings.json を作らない)
+drop_single_entries() {
+  local tmp
+  tmp=$(mktemp "${settings}.XXXXXX")
+  jq --arg dir "${hooks_dir}/" --arg names "${bash_singles[*]}" '
+    ($names | split(" ") | map($dir + . + ".sh")) as $singles
+    | def ours($m): (.command as $c | $singles | index($c)) != null and has("if") == false
+        and ($m == "Bash" or ($m == "Edit|Write|NotebookEdit|Bash" and .command == $dir + "nix-managed-guard.sh"));
+    reduce ("PreToolUse", "PostToolUse", "PostToolUseFailure") as $ev (.;
+      if (.hooks[$ev] | type) != "array" then . else
+        .hooks[$ev] |= [
+          .[]
+          | (.matcher // "") as $m
+          | if (.hooks | type) == "array" and any(.hooks[]; ours($m)) then
+              .hooks |= map(select(ours($m) | not)) | select((.hooks | length) > 0)
+            else . end
+        ]
+      end)
+  ' "${settings}" >"${tmp}"
+  if [[ $(jq -S . "${settings}") == "$(jq -S . "${tmp}")" ]]; then
+    rm -f "${tmp}"
+    return 0
+  fi
+  mv "${tmp}" "${settings}"
+  echo "外しました: 前の版が Bash に 1 本ずつ登録した hook (入口 ${bash_hooks} がまとめて流す)"
+  changed=1
+}
+
+register_entry PreToolUse
+register_entry PostToolUse
+register_entry PostToolUseFailure
+register PreToolUse "Edit|Write|NotebookEdit" "" "${guard}"
+drop_single_entries
+register PreToolUse "Write|Edit|MultiEdit|NotebookEdit" "" "${docs_guard}"
+register PreToolUse "mcp__.*[Gg]ist.*" "" "${gist_guard}"
 register PostToolUse "Bash" "Bash(gh pr create *)" "${nudge}"
 register PostToolUse "Write" "" "${nudge}"
 register PostToolUse "Skill" "" "${run_through}"
-register PreToolUse "Bash" "" "${ssh_notice}"
-register PostToolUse "Bash" "" "${ssh_notice}"
-register PostToolUseFailure "Bash" "" "${ssh_notice}"
-register PreToolUse "Bash" "" "${xref_guard}"
-register PreToolUse "Write|Edit|MultiEdit|NotebookEdit" "" "${docs_guard}"
 register PostToolUse "Bash" "Bash(gh pr create *)" "${assignee_nudge}"
 register PostToolUseFailure "Bash" "Bash(gh pr create *)" "${assignee_nudge}"
-register PreToolUse "Bash" "" "${op_guard}"
-register PostToolUse "Bash" "" "${op_guard}"
-register PostToolUseFailure "Bash" "" "${op_guard}"
-register PreToolUse "Bash" "" "${gist_guard}"
-register PreToolUse "mcp__.*[Gg]ist.*" "" "${gist_guard}"
 register Stop "" "" "${links_archive}" async
-register PreToolUse "Bash" "" "${iac_guard}"
-register PreToolUse "Bash" "" "${lang_nudge}"
-register PreToolUse "Bash" "" "${vocab_guard}"
-register PreToolUse "Bash" "" "${ntn_nudge}"
-register PostToolUse "Bash" "" "${ntn_nudge}"
-register PostToolUseFailure "Bash" "" "${ntn_nudge}"
 
 # sync_op_reason_hook <command (空なら外すだけ)>: op-reason の SSH の理由の hook を、PreToolUse の matcher Bash に exec form
 # ({type: command, command: <command>, args: ["--hook", "claude"], timeout: 10}) で 1 件だけ置く。前に登録した op-reason の hook

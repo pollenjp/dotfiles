@@ -96,7 +96,7 @@
 #
 # ## 登録
 #
-# scripts/bootstrap-claude-hook.sh が settings.json の hooks の PreToolUse に 1 件 (matcher Bash) 足す。Codex CLI (scripts/bootstrap-codex-hooks.sh。
+# Bash の hook の入口 bash-hooks.sh が PreToolUse で流す (入口の登録は scripts/bootstrap-claude-hook.sh)。Codex CLI (scripts/bootstrap-codex-hooks.sh。
 # nix/files/codex/hooks/codex-pretool-adapter.sh を挟む) と Antigravity (scripts/bootstrap-agy-hooks.sh。nix/files/agy/hooks/agy-pretool-adapter.sh
 # を挟む) にも、シェルの道具の PreToolUse に置く (アダプタが入力を Claude Code の形に直し、deny をそのエージェントの形に直す)。
 #
@@ -107,11 +107,25 @@
 set -u -o pipefail
 
 if (($# == 0)); then
-  # 黙って抜ける場合も、先に stdin を読み切る (書き手の Claude Code を待たせない)
-  input=$(cat) || exit 0
+  # 黙って抜ける場合も、先に stdin を読み切る (書き手の Claude Code を待たせない)。入口 bash-hooks.sh から読まれたときは、入口が読んだ入力を使う
+  input=${dotfiles_hook_input-$(cat)} || exit 0
   # 安い前段: push も gh も glab も無い入力は読まない (この hook は Bash のたびに走る)
   [[ ${input} == *push* || ${input} == *gh* || ${input} == *glab* ]] || exit 0
   command -v jq &>/dev/null || exit 0
+
+  # 入力の 1 項目を取り出す。無い・壊れている → 空文字 (入口 bash-hooks.sh から読まれたときは、入口の field を使う)
+  declare -F field >/dev/null || field() {
+    jq -r "$1 // empty" <<<"${input}" 2>/dev/null || true
+  }
+
+  [[ $(field '.tool_name') == Bash ]] || exit 0
+  cmd=$(field '.tool_input.command')
+  cwd=$(field '.cwd')
+  [[ -n ${cwd} && -d ${cwd} ]] || cwd=${PWD}
+  [[ ${cmd} == *push* ]] \
+    || [[ ${cmd} == *gh* && (${cmd} == *pr* || ${cmd} == *issue* || ${cmd} == *release* || ${cmd} == *api* || ${cmd} == *repo*) ]] \
+    || [[ ${cmd} == *glab* && (${cmd} == *mr* || ${cmd} == *issue*) ]] \
+    || exit 0
 fi
 
 # コマンドの文字を単純コマンドに分ける awk (xref-guard.sh の lexer の写し。上の「読み方」)
@@ -3004,21 +3018,7 @@ if (($# > 0)); then
   exit $?
 fi
 
-# --- hook
-
-# 入力の 1 項目を取り出す。無い・壊れている → 空文字
-field() {
-  jq -r "$1 // empty" <<<"${input}" 2>/dev/null || true
-}
-
-[[ $(field '.tool_name') == Bash ]] || exit 0
-cmd=$(field '.tool_input.command')
-cwd=$(field '.cwd')
-[[ -n ${cwd} && -d ${cwd} ]] || cwd=${PWD}
-[[ ${cmd} == *push* ]] \
-  || [[ ${cmd} == *gh* && (${cmd} == *pr* || ${cmd} == *issue* || ${cmd} == *release* || ${cmd} == *api* || ${cmd} == *repo*) ]] \
-  || [[ ${cmd} == *glab* && (${cmd} == *mr* || ${cmd} == *issue*) ]] \
-  || exit 0
+# --- hook (cmd と cwd は、頭の前段が読んである)
 
 pick_awk
 cmd_bytes=$(byte_len "${cmd}")

@@ -120,28 +120,68 @@
 #
 # ## 登録
 #
-# scripts/bootstrap-claude-hook.sh が settings.json の hooks の PreToolUse・PostToolUse・PostToolUseFailure に
-# 1 件ずつ (matcher Bash) 足す。
+# Bash の hook の入口 bash-hooks.sh が PreToolUse・PostToolUse・PostToolUseFailure で流す (入口の登録は scripts/bootstrap-claude-hook.sh)。
 
 set -u -o pipefail
 
-# 黙って抜ける場合も、先に stdin を読み切る (書き手の Claude Code を待たせない)
-input=$(cat) || exit 0
+# 黙って抜ける場合も、先に stdin を読み切る (書き手の Claude Code を待たせない)。入口 bash-hooks.sh から読まれたときは、入口が読んだ入力を使う
+input=${dotfiles_hook_input-$(cat)} || exit 0
 
 command -v jq &>/dev/null || exit 0
 
-# 入力の 1 項目を取り出す。無い・壊れている → 空文字
-field() {
+# 入力の 1 項目を取り出す。無い・壊れている → 空文字 (入口 bash-hooks.sh から読まれたときは、入口の field を使う)
+declare -F field >/dev/null || field() {
   jq -r "$1 // empty" <<<"${input}" 2>/dev/null || true
 }
 
 [[ $(field '.tool_name') == Bash ]] || exit 0
 
 event=$(field '.hook_event_name')
+extra_cmds=()
+
+# load_extras: 一覧に足した道具 (dotfiles.agents.sshAgentNotice.extraCommands。home-manager が置く JSON。
+# 旧名 claude-ssh-agent-notice.json へもフォールバック) を extra_cmds に読む。無い・壊れている → 空 (組み込みの一覧だけ)
+load_extras() {
+  local f="${HOME}/.local/state/dotfiles/ssh-agent-notice.json" line
+  if [[ ! -f ${f} ]]; then
+    f="${HOME}/.local/state/dotfiles/claude-ssh-agent-notice.json"
+  fi
+  extra_cmds=()
+  # 項目の無い一覧 ("extraCommands": []) では jq を起こさない
+  [[ -f ${f} && ! $(<"${f}") =~ \"extraCommands\"[[:space:]]*:[[:space:]]*\[[[:space:]]*\] ]] || return 0
+  while IFS= read -r line; do
+    [[ -z ${line} ]] || extra_cmds+=("${line}")
+  done < <(jq -r '.extraCommands[]? | strings' "${f}" 2>/dev/null)
+}
+
+# ssh_in_sight: 打つ前に読むコマンドか (安く抜ける前段。Bash のたびに走る)。組み込みの一覧の道具の字か、一覧に足した項目の 1 語目が
+# コマンドの文字にある (glob の文字を含む 1 語目は、いつも読む)
+ssh_in_sight() {
+  local entry
+  local -a first
+  load_extras
+  [[ ! ${cmd} =~ ssh|scp|sftp|mosh|rsync|nixos-rebuild|nix-copy-closure|git ]] || return 0
+  for entry in "${extra_cmds[@]}"; do
+    read -r -a first <<<"${entry}"
+    case ${first[0]-} in
+      '') ;;
+      *[*?[]*) return 0 ;;
+      *) [[ ${cmd} != *"${first[0]}"* ]] || return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# 断りの文言の字がどこにも無い出力では、何も言わない (下の after)
+if [[ ${event} == PostToolUse* && ${input} != *agent* && ${input} != *publickey* && ${input} != *git_signing_key* ]]; then
+  exit 0
+fi
 cmd=$(field '.tool_input.command')
+if [[ ${event} == PreToolUse ]] && { [[ -z ${cmd} ]] || ! ssh_in_sight; }; then
+  exit 0
+fi
 cwd=$(field '.cwd')
 [[ -n ${cwd} && -d ${cwd} ]] || cwd=${PWD}
-extra_cmds=()
 
 # コマンドの文字を単純コマンドに分ける awk。1 行に 1 つ、語を US (\037) で区切って出す (語の中の改行・タブは空白)。
 #
@@ -823,20 +863,6 @@ relay_before() {
   return 0
 }
 
-# load_extras: 一覧に足した道具 (dotfiles.agents.sshAgentNotice.extraCommands。home-manager が置く JSON。
-# 旧名 claude-ssh-agent-notice.json へもフォールバック) を extra_cmds に読む。無い・壊れている → 空 (組み込みの一覧だけ)
-load_extras() {
-  local f="${HOME}/.local/state/dotfiles/ssh-agent-notice.json" line
-  if [[ ! -f ${f} ]]; then
-    f="${HOME}/.local/state/dotfiles/claude-ssh-agent-notice.json"
-  fi
-  extra_cmds=()
-  [[ -f ${f} ]] || return 0
-  while IFS= read -r line; do
-    [[ -z ${line} ]] || extra_cmds+=("${line}")
-  done < <(jq -r '.extraCommands[]? | strings' "${f}" 2>/dev/null)
-}
-
 # extra_match <語>…: 一覧の項目に当たるか。項目は語を空白で区切った glob で、1 語目を頭の語 (そのままか basename) に、
 # 残りを引数の中に順に当てる (間に別の語があってよい。"nix run .#vm" は nix run -L .#vm -- ip にも当たる)
 extra_match() {
@@ -1183,20 +1209,7 @@ where_desc() {
 # --- 打つ前
 
 before() {
-  local prefilter='ssh|scp|sftp|mosh|rsync|nixos-rebuild|nix-copy-closure|git' conn head entry need=0
-  local -a first
-  [[ -n ${cmd} ]] || return 0
-  # 安く抜ける前段。一覧の項目の 1 語目もコマンドの文字にあれば読む (glob の文字を含む 1 語目は、いつも読む)
-  load_extras
-  for entry in "${extra_cmds[@]}"; do
-    read -r -a first <<<"${entry}"
-    case ${first[0]-} in
-      '') ;;
-      *[*?[]*) need=1 ;;
-      *) [[ ${cmd} != *"${first[0]}"* ]] || need=1 ;;
-    esac
-  done
-  ((need)) || [[ ${cmd} =~ ${prefilter} ]] || return 0
+  local conn head
   hit_kind=""
   hit_head=""
   hit_sock=""
