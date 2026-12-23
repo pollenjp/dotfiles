@@ -31,21 +31,8 @@
 #
 # ~/.claude/settings.json は Claude Code 自身が書き換える (権限の「常に許可」など)
 # ため Nix 管理下に置けない。スクリプトだけを Nix が配置し、登録は
-# nix/scripts/bootstrap-claude-hook.sh が行う (冪等。更新時も毎回走る)。
-# 手で書くならこの形:
-#
-#   {
-#     "hooks": {
-#       "PreToolUse": [
-#         {
-#           "matcher": "Edit|Write|NotebookEdit|Bash",
-#           "hooks": [
-#             { "type": "command", "command": "~/.claude/hooks/nix-managed-guard.sh" }
-#           ]
-#         }
-#       ]
-#     }
-#   }
+# nix/scripts/bootstrap-claude-hook.sh が行う (冪等。更新時も毎回走る)。Edit・Write・NotebookEdit にはこの script を直に登録し、Bash の
+# コマンドは入口 bash-hooks.sh が PreToolUse で流す。
 #
 # ## 入出力
 #
@@ -57,8 +44,12 @@
 
 set -eu -o pipefail
 
-input=$(cat)
-tool=$(jq -r '.tool_name // empty' <<<"${input}")
+# 入口 bash-hooks.sh から読まれたときは、入口が読んだ入力と field を使う
+input=${dotfiles_hook_input-$(cat)}
+declare -F field >/dev/null || field() {
+  jq -r "$1 // empty" <<<"${input}"
+}
+tool=$(field '.tool_name')
 
 # 書き込み系のツール以外は素通しする。
 # (matcher でも絞るが、スクリプト単体でも正しく振る舞うようにしておく)
@@ -135,7 +126,7 @@ write_targets() {
 
 hit=""
 
-file_path=$(jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' <<<"${input}")
+file_path=$(field '.tool_input.file_path // .tool_input.notebook_path')
 if [[ -n ${file_path} ]] && is_nix_managed "${file_path}"; then
   hit="${file_path}"
 fi
@@ -143,8 +134,10 @@ fi
 # Bash 経由の書き換え (sed -i / リダイレクト / mv など) も見る。
 # 書き込み先になっているトークンだけを取り出して個別に判定する (write_targets)。
 if [[ -z ${hit} ]]; then
-  command_str=$(jq -r '.tool_input.command // empty' <<<"${input}")
-  if [[ -n ${command_str} ]]; then
+  command_str=$(field '.tool_input.command')
+  # write_targets の grep が拾う形の字。どれも無ければ書き込む先も無い (Bash のたびに走るので、grep・sed・awk を起こさずに抜ける)
+  writes='(^|[^0-9<>&])>|sed|tee|truncate|rm|cp|mv|install'
+  if [[ ${command_str} =~ ${writes} ]]; then
     while read -r token; do
       [[ -z ${token} ]] && continue
       if is_nix_managed "${token}"; then

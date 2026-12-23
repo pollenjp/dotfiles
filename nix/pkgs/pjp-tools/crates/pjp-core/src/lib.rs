@@ -8,6 +8,7 @@ pub mod exit;
 pub mod extras;
 pub mod fs;
 pub mod herdr;
+pub mod hub_config;
 pub mod lock;
 pub mod paths;
 pub mod process;

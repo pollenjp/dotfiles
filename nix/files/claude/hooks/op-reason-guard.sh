@@ -52,18 +52,17 @@
 #
 # ## 登録
 #
-# scripts/bootstrap-claude-hook.sh が settings.json の hooks の PreToolUse・PostToolUse・PostToolUseFailure に 1 件ずつ
-# (matcher Bash) 足す。
+# Bash の hook の入口 bash-hooks.sh が PreToolUse・PostToolUse・PostToolUseFailure で流す (入口の登録は scripts/bootstrap-claude-hook.sh)。
 
 set -u -o pipefail
 
-# 黙って抜ける場合も、先に stdin を読み切る (書き手の Claude Code を待たせない)
-input=$(cat) || exit 0
+# 黙って抜ける場合も、先に stdin を読み切る (書き手の Claude Code を待たせない)。入口 bash-hooks.sh から読まれたときは、入口が読んだ入力を使う
+input=${dotfiles_hook_input-$(cat)} || exit 0
 
 command -v jq &>/dev/null || exit 0
 
-# 入力の 1 項目を取り出す。無い・壊れている → 空文字
-field() {
+# 入力の 1 項目を取り出す。無い・壊れている → 空文字 (入口 bash-hooks.sh から読まれたときは、入口の field を使う)
+declare -F field >/dev/null || field() {
   jq -r "$1 // empty" <<<"${input}" 2>/dev/null || true
 }
 
@@ -72,10 +71,14 @@ op_reason_state="${HOME}/.local/state/dotfiles/op-reason.json"
 if [[ ! -f ${op_reason_state} ]]; then
   op_reason_state="${HOME}/.local/state/dotfiles/claude-op-reason.json"
 fi
+# どの欄も true でなければ enable も true でない (jq を起こさずに抜ける)
+[[ -r ${op_reason_state} && $(<"${op_reason_state}") == *true* ]] || exit 0
 [[ $(jq -r '.enable // false' "${op_reason_state}" 2>/dev/null) == true ]] || exit 0
 
 event=$(field '.hook_event_name')
 cmd=$(field '.tool_input.command')
+# 打つ前は、op.exe の字の無いコマンドで止めるものは無い (下の before)
+[[ ${event} != PreToolUse || ${cmd,,} == *op.exe* ]] || exit 0
 
 # コマンドの文字を単純コマンドに分ける awk。1 行に 1 つ、語を US (\037) で区切って出す (語の中の改行・タブは空白)。
 #

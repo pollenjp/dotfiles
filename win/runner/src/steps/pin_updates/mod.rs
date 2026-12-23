@@ -41,6 +41,7 @@
 mod claude_code;
 mod codex;
 mod cua_driver;
+mod gcloud;
 mod github;
 mod herdr;
 mod release_pins;
@@ -74,6 +75,8 @@ pub const NAMES: &[&str] = &[
     "thorium",
     "orca",
     "glab",
+    "aws-cli",
+    "gcloud",
     "cua-driver",
     "git",
     "gh",
@@ -90,6 +93,8 @@ const CODEX: &str = "codex";
 const CLAUDE_CODE: &str = "claude-code";
 /// Cua Driver の名前 (`NAMES` の 1 つ。版は winget でなく、trycua/cua の GitHub の release (`cua-driver-rs-v<X.Y.Z>`) と Install-CuaDriver.ps1 から読む)
 const CUA_DRIVER: &str = "cua-driver";
+/// Google Cloud CLI (gcloud) の名前 (`NAMES` の 1 つ。版は winget でなく、GCS JSON API と Install-Gcloud.ps1 から読む)
+const GCLOUD: &str = "gcloud";
 
 /// 待つ上限 (WSL の名前ごとの `timeout 60`)。GitHub への 1 回の問い合わせと、herdr-app・herdr-core の tag の続きと HEAD (2 つで 1 回) に使う
 pub const LIMIT_SECS: u64 = 60;
@@ -143,6 +148,8 @@ pub fn name_gate(name: &str) -> NameGate {
         "thorium" => NameGate::Tool("windowsThorium"),
         "orca" => NameGate::Tool("windowsOrca"),
         "glab" => NameGate::Tool("windowsGlab"),
+        "aws-cli" => NameGate::Tool("windowsAwsCli"),
+        "gcloud" => NameGate::Tool("windowsGcloud"),
         "cua-driver" => NameGate::Tool("windowsCuaDriver"),
         "git" | "gh" | "pwsh" | "vs-buildtools" | "rustup" | "ghq" | "fzf" | "starship"
         | "mise" => NameGate::Bootstrapped,
@@ -430,6 +437,7 @@ pub fn check_all(
     let cua_driver_local = names
         .contains(&CUA_DRIVER)
         .then(|| cua_driver::read_local(ctx));
+    let gcloud_local = names.contains(&GCLOUD).then(|| gcloud::read_local(ctx));
     // GitHub の読み物を 1 回にまとめる
     let mut ask = github::Ask::default();
     for (spec, local) in &wingets {
@@ -505,10 +513,18 @@ pub fn check_all(
             herdr_found.push((name, r));
         }
     }
+    let gcloud_found = gcloud_local.as_ref().map(|local| {
+        let deadline = Instant::now() + limit;
+        local
+            .clone()
+            .and_then(|local| gcloud::fetch(ctx, curl, &local, cutoff, deadline))
+    });
     names
         .iter()
         .map(|name| {
             let result = if let Some((_, r)) = herdr_found.iter().find(|(n, _)| n == name) {
+                r.clone()
+            } else if let (true, Some(r)) = (*name == GCLOUD, &gcloud_found) {
                 r.clone()
             } else if let (true, Some(local)) = (*name == CODEX, &codex_local) {
                 local.clone().and_then(|local| {

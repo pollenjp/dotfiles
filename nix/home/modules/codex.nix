@@ -42,11 +42,7 @@ let
   codexRoot = ../../files/codex;
   agentRender = import ../../lib/agent-render.nix { inherit lib pkgs; };
   # skill と共通指示の <!-- @host: … --> を出し分けるホストの値 (pjp-render の --host。lib/agent-render.nix)
-  renderHost = {
-    onePassword = config.dotfiles.onePassword.enable;
-    privateSkills = config.dotfiles.privateSkills.enable;
-    devTracker = config.dotfiles.devTracker.enable;
-  };
+  renderHost = agentRender.hostOf config.dotfiles;
 
   groups = import ../../lib/groups.nix;
   gatedSkills = builtins.attrNames groups.skills;

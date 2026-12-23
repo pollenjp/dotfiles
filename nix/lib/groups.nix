@@ -152,6 +152,8 @@ let
     windowsNtn = "Win の ntn";
     glab = "glab (GitLab CLI)";
     windowsGlab = "Win の glab";
+    windowsAwsCli = "Win の AWS CLI";
+    windowsGcloud = "Win の gcloud";
     codex = "Codex CLI";
     windowsCodex = "Win の Codex CLI";
     agy = "Antigravity (agy)";
@@ -205,6 +207,8 @@ let
     "opReasonSshRelay"
     "windowsNtn"
     "windowsGlab"
+    "windowsAwsCli"
+    "windowsGcloud"
     "windowsCodex"
     "windowsAgy"
     "windowsOpenssh"
@@ -273,6 +277,10 @@ let
     (winTool "windowsNtn" "Windows の ntn" { })
     # Windows の GitLab CLI (glab。winget の GLab.GLab。user スコープの Inno Setup)。Windows の runner の手順 glab が入れて揃える
     (winTool "windowsGlab" "Windows の GitLab CLI (glab)" { })
+    # Windows の AWS CLI (aws。winget の Amazon.AWSCLI。user スコープの MSI)。Windows の runner の手順 aws-cli が入れて揃える
+    (winTool "windowsAwsCli" "Windows の AWS CLI (aws)" { })
+    # Windows の Google Cloud CLI (gcloud。GCS の bundled-python zip を固定 SHA-256 で展開)。Windows の runner の手順 gcloud が入れて揃える
+    (winTool "windowsGcloud" "Windows の Google Cloud CLI (gcloud)" { })
     (winTool "windowsCodex" "Windows の Codex CLI" { })
     (winTool "windowsAgy" "Windows の Antigravity (agy)" { })
     # Windows の OpenSSH を dotfiles が固定した版 (winget の Microsoft.OpenSSH.Preview) に入れ替える。Windows には OpenSSH (System32) が

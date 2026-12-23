@@ -6,7 +6,7 @@
 //!   オプション・無いファイルは `ERROR: …` を出して終了コード 1
 //! - `targets`・`public-export` が metadata の値を 1 行で出す
 //! - `check` は通れば何も出さずに 0、落ちれば落ちたファイル・target・host・visibility を出して 1 (ほかのファイルも見る)
-//! - `host-features` が group.json の 3 条件から `--host` の字を出し、無い・読めないファイルは `onePassword`。`--all` は 8 通りの組み合わせ
+//! - `host-features` が group.json の tools と隣の video-offer.json から `--host` の字を出し、無い・読めないファイルは `onePassword`。`--all` は 16 通りの組み合わせ
 //! - `build-skill`・`build-public-skills`・`compose-instructions`・`render-rule` が出力を書き、`export-public` が写しを作って
 //!   したことを並べる (印が無ければ 1)
 //! - `--help` と引数なしは使い方、`--version` は版を出して 0
@@ -187,16 +187,30 @@ fn reads_metadata_and_host_features() {
         stdout(&run(&["host-features", g.to_str().unwrap()])),
         "privateSkills devTracker\n"
     );
+    t.write("video-offer.json", "{\"autoStart\":true}\n");
+    assert_eq!(
+        stdout(&run(&["host-features", g.to_str().unwrap()])),
+        "privateSkills devTracker videoAutoStart\n"
+    );
+    // 旧い名前のファイルは、新しい名前のファイルが無いときだけ読む
+    t.write("old/group.json", "{}");
+    t.write("old/claude-video-offer.json", "{\"autoStart\":true}\n");
+    let old = t.path("old/group.json");
+    let old = || stdout(&run(&["host-features", old.to_str().unwrap()]));
+    assert_eq!(old(), "onePassword videoAutoStart\n");
+    t.write("old/video-offer.json", "{\"autoStart\":false}\n");
+    assert_eq!(old(), "onePassword\n");
+    t.write("video-offer.json", "{\"autoStart\":false}\n");
     let none = t.path("none.json");
     assert_eq!(
         stdout(&run(&["host-features", none.to_str().unwrap()])),
         "onePassword\n"
     );
     let all = stdout(&run(&["host-features", "--all"]));
-    assert_eq!(all.lines().count(), 8, "{all}");
+    assert_eq!(all.lines().count(), 16, "{all}");
     assert!(all.starts_with("\nonePassword\n"), "{all}");
     assert!(
-        all.contains("onePassword privateSkills devTracker\n"),
+        all.ends_with("\nonePassword privateSkills devTracker videoAutoStart\n"),
         "{all}"
     );
 }

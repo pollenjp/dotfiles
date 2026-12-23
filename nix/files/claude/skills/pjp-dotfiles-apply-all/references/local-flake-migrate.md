@@ -1,23 +1,19 @@
 # ローカル flake を今の雛形へ移す
 
-dotfiles の適用 (`~/dotfiles/setup --self-update --update`。`pjp-dotfiles-apply-all`・`pjp-dotfiles-apply-single` が流すものも) の後に、
-ローカル flake (`~/dotfiles/flake.nix`) が古い雛形のままだと分かったときの手順と判断。setup が次のどれかを出したときに読む:
+dotfiles の適用 (`~/dotfiles/setup --self-update --update`) の後に、ローカル flake (`~/dotfiles/flake.nix`) が古い雛形のままだと分かった
+ときの手順と判断。次のどれかのときに読む:
 
-- 「flake.nix は前の雛形から作られています」(残りの手作業・手順 local-flake の警告・switch が落ちたときの案内)
-- 「ローカル flake が dotfiles-private の nix/ を読んでいません」
+- setup が「flake.nix は前の雛形から作られています」か「ローカル flake が dotfiles-private の nix/ を読んでいません」と出した
 - 本体を新しくしたら `~/dotfiles` 経由の switch が「option が無い・削除された」で落ちる
+- ユーザーに「ローカル flake を最新の雛形に合わせて」「~/dotfiles/flake.nix が古い形のまま」と言われた
+- `setup-local-flake.sh --force` で作り直したくなった (値を書き足した flake を作り直すと、値と足したホストが退避も無く消える)
 
-ユーザーに「ローカル flake を最新の雛形に合わせて」「~/dotfiles/flake.nix が古い形のまま」と言われたとき、`setup-local-flake.sh --force` で
-作り直したくなったとき (作り直すと値が消える) も、ここに従う。前の skill `pjp-dotfiles-local-flake-migrate` (消した) の中身で、
-`~/dotfiles/flake.nix` の頭のコメント (雛形が書く) に残るその名前は、このファイルを指す。flake.lock を上げる話は、コーディングエージェントに
-「dotfiles を更新して」と頼む側 (worktree の PR で上げる)。
+`~/dotfiles/flake.nix` の頭のコメント (雛形が書く) に残る skill の名前 `pjp-dotfiles-local-flake-migrate` (消した) は、このファイルを指す。
+flake.lock を上げる話は、コーディングエージェントに「dotfiles を更新して」と頼む側 (worktree の PR で上げる)。
 
-`~/dotfiles/flake.nix` は setup-local-flake.sh が heredoc の雛形から 1 度だけ作る、**git 管理外**のファイル。
-雛形が新しくなっても古い形のまま残り、`--force` で作り直すと手で足したホスト (前の雛形なら local に書いた値も) が消える。
-
-決まった処理は本体の `nix/scripts/local-flake-migrate.sh` が持つ。元の雛形を履歴から引いて 3-way merge し、
-旧い flake と移した flake で全ホストの drvPath を比べ、退避してから書く。このファイルは、手順と、script が決めない
-判断 (残った衝突・評価の違い・確認の取り方) を教える。
+`~/dotfiles/flake.nix` は setup-local-flake.sh が雛形から 1 度だけ作る、**git 管理外**のファイル。決まった処理 (元の雛形を履歴から引いて
+3-way merge・旧い flake と移した flake で全ホストの drvPath を比べる・退避してから書く) は本体の `nix/scripts/local-flake-migrate.sh` が
+持つ。このファイルは、手順と、script が決めない判断 (残った衝突・評価の違い・確認の取り方) を教える。
 
 ## 書き換える前に、必ず差分を見せて確認を取る
 
@@ -26,9 +22,6 @@ dotfiles の適用 (`~/dotfiles/setup --self-update --update`。`pjp-dotfiles-ap
 - 「直して」「移して」と頼まれていても同じ。頼まれたのは直すことで、どう変わるかはまだ見せていない
 - compare が「全ホストで同じ」でも同じ。説明 (コメント) の書き換えや例の移動は drvPath に出ない
 - 退避を取るから書いてよい、にはならない。git 管理外なので、戻せるのは退避だけで、ユーザーは何が変わったかを知らない
-
-この手順を読まずに同じ移行をさせた subagent は、こう言って確認を取らずに書き換えた:
-「ファイルが明示的に頼まれていたので、確認は挟まずにバックアップを取ってから書き換えた」。これをしない。
 
 ## 前提
 
@@ -48,6 +41,16 @@ dotfiles の適用 (`~/dotfiles/setup --self-update --update`。`pjp-dotfiles-ap
 4. `~/dotfiles/flake.lock` が古い・別のパスを指していても触らない。compare は写しで張り直して評価し、apply は lock を
    変えない (setup が switch の前に張り直す)
 
+## 手元の flake に前の版の形が残っているとき
+
+prepare の前に `~/dotfiles/flake.nix` を見る。当たる行があれば、隣の `local-flake-migrate-old.md` のその節を先に読む。
+
+| 手元の形 | 節 |
+| --- | --- |
+| `local` の塊がある (元の雛形が ADR 007〜026 の版) | 「段階 3 の雛形へ移すとき (local の塊が消える)」 |
+| `tmp`・`initial` に `group` の行が無い (`local` の値を新しい `tmp` へ移すときも)・`group` が `"personal"`・`"company"`・`"client"` | 「グループの既定が minimum に替わった版へ移すとき」 |
+| `dotfiles.herdr.…`・`devTracker.inbox.enable` の行がある | 「旧 herdr の行を外した版へ移すとき」 |
+
 ## 手順
 
 1. `bash <m> status` — 「同じ版」なら移すものは無い。終わり。印が同じでも「dotfiles-private の入力: … → …」と出たら
@@ -62,10 +65,10 @@ dotfiles の適用 (`~/dotfiles/setup --self-update --update`。`pjp-dotfiles-ap
      (WSL の PC で setup-local-flake.sh が入れたもの) を、元の雛形と今の雛形にも入れて merge した (`base.nix`・`template.nix` にも
      入っている)。コメントの行で値ではないので、確認の形で値の違いとして並べなくてよい
    - 印の違う版が僅差で並び、どちらを元にするかで結果が変わりそうなら、各版を
-     `bash <m> render --rev <rev> --nix-dir <本体>/nix` で描いて旧いファイルとの差を見て決め、`--base <rev>` を付けて
-     新しい作業場所で prepare し直す
+     `bash <m> render --rev <rev> --nix-dir <本体>/nix` で描いて (perl や sed で自前に描かない・古い版の script を実行しない) 旧い
+     ファイルとの差を見て決め、`--base <rev>` を付けて新しい作業場所で prepare し直す
 3. 残った衝突があれば、`<作業場所>/new/flake.nix` で解く (「衝突の解き方」)。`old/` は触らない
-4. `bash <m> compare <作業場所>` — 結果ごとの扱いは「compare の読み方」
+4. `bash <m> compare <作業場所>` — 1 ホストだけを評価して済ませない (compare は全ホストと並びを見る)。結果ごとの扱いは「compare の読み方」
 5. 「確認の形」でユーザーに見せ、書き換えてよいかを聞く。答えが来るまで次へ進まない
 6. 承認されたら `bash <m> apply <作業場所>` (値の違いを受け入れたときだけ `--accept-changes`)
 7. apply が出す退避の場所と戻すコマンドをユーザーに伝える。compare が「同じ」なら switch は要らない。
@@ -86,63 +89,6 @@ dotfiles の適用 (`~/dotfiles/setup --self-update --update`。`pjp-dotfiles-ap
 - 確認を取ってから書くのは prepare → apply と同じ (「書き換える前に、必ず差分を見せて確認を取る」)
 - 作り直したら `~/dotfiles/setup --which-host` で、登録したホスト (`<名前><TAB>private`) が選ばれることを確かめる
 
-## 段階 3 の雛形へ移すとき (local の塊が消える)
-
-dotfiles の ADR 027 (段階 3) で、雛形は「このマシンだけの設定」(`local`) を持たなくなった
-(`homeConfigurations = dotfiles.homeConfigurations // privateHosts // { … }`)。元の雛形が `local` を持つ版 (ADR 007〜026) なら:
-
-| 手元の `local` | prepare の結果 | すること |
-| --- | --- | --- |
-| 雛形の既定のまま (登録の仕上げで値を外した PC など) | 衝突なく、`local` の塊が消える | compare して確認へ |
-| 値がある (`notion.profile = "work"` など) | 塊ごと衝突として残る (黙って消えない) | 値の行き先を決めてから、衝突は今の雛形の側 (`local` の無い形) を採る |
-
-値の行き先は、推奨と理由を添えてユーザーに聞く。
-
-- **dotfiles-private を読める PC**: 登録する (pjp-dotfiles-register-host)。登録したファイルに値を書く。既に登録してあれば、そのファイルに
-  同じ値があるかを確かめる (無ければ登録を直す)
-- **読めない PC**: `tmp` (このマシンだけのホスト) の `mkHome` へ移す。`dotfiles.claude.X` は `claude.X`、`dotfiles.wsl.X` は `wsl.X`、
-  `dotfiles.onePassword.X` は `onePassword.X`、ほかの `dotfiles.*` と dotfiles の外の行 (`programs.*`) は `modules` へ。雛形の `tmp` の例
-  (コメント) に形がある。`tmp` が無かった PC で足すと、setup の既定の対象ホストが `tmp` になる (compare の「setup が拾うホストの並び」が
-  変わって 1。意図した違い)
-
-compare の読み方 (この移し方で出るもの):
-
-- 型のホスト (登録簿の `<user>@<system>`) は `local` が当たらなくなるので、`local` に値があった PC では「違う」と出る (`config.dotfiles の
-  違い` に、その値が `→ 既定` で並ぶ)。値を登録か `tmp` へ移したなら、setup の対象でない型の違いは受け入れてよい (`--accept-changes`)
-- 本体の Dev Tracker の既定は false になった。`local` の `devTracker.enable = false` は既定と同じなので、型のホストの drvPath は変わらない
-- 段階 3 の前の setup は推測していた。移したら `~/dotfiles/setup --which-host` で対象ホストを確かめる (決まらなければ止まって選べる道を出す)
-
-## グループの既定が minimum に替わった版へ移すとき
-
-dotfiles の ADR 109 で、設定グループは道具の集合 (`minimum`・`all`) になり、グループを書かないホストの既定が `personal` (Claude Code
-一式・herdr・herdr-core・claude-skills・cc-pages・`~/h`・ntn・git の名前とメール) から `minimum` (switch の無い基本の道具と、証明書の束・
-掃除だけ) に替わった。雛形の `tmp` の例も、`group = "minimum";` と道具の行を書く形になった (雛形の版の印が変わる)。
-
-- 本体を新しくした時点で、グループを書いていない手元の `tmp` は `minimum` に縮む (雛形を移すかどうかによらない)。compare は旧い flake と
-  移した flake を同じ (新しい) 本体で比べるので、この縮みは「違い」に出ない。移す前に、手元の `tmp` がグループを書いているかを見る
-- 今の道具を保つなら、手元の `tmp` に `group = "minimum";` と、前の既定で入っていた道具の行を書く (雛形の `tmp` の例と同じ行。本体の
-  `nix/README.md` の「設定グループ」の「前のグループから移す」)。書く前と後の要約 (本体の `nix/scripts/private-host.sh summary`) を見せて、
-  入る道具が前と同じかをユーザーと確かめる
-- `group = "personal"`・`"company"`・`"client"` を書いた `tmp` は、評価が止まる (案内が出る)。同じく `group = "minimum";` と道具の行に
-  書き直す
-- 前の版の `setup-local-flake.sh --initial` が書いた `initial` (グループを書いていない。登録の途中の PC) も `minimum` に縮む。initial の
-  ほかに手で足した値の無い雛形なので、値を移さずに `~/dotfiles/setup-local-flake.sh --force --initial` で今の `initial` に作り直す
-- 縮んだ後は、`~/.claude/skills/` の skill (このファイルも) が世代から外れていることがある。そのときは本体の
-  `nix/files/claude/skills/pjp-dotfiles-apply-all/references/local-flake-migrate.md` を読んで進める
-
-## 旧 herdr の行を外した版へ移すとき
-
-旧 herdr (WSL の herdr の TUI と、そのハブ・子の仕組み) をやめた版で、雛形の `tmp` の例と `--initial` の `initial` の塊から
-`dotfiles.herdr.enable`・`dotfiles.herdr.hub.enable` の行を外した (雛形の版の印が変わる)。本体は、やめた switch
-(`dotfiles.herdr.enable`・`dotfiles.devTracker.inbox.enable`) を書いても評価を止めず、書いたホストに「はやめました」の警告を出す。
-
-- 手元の `tmp`・`initial` がこの 2 行を書いていれば、移すときに消す (雛形の側の削除なので、手で足した値として残さない)。
-  `devTracker.inbox.enable` を書いていれば、それも消す
-- `dotfiles.herdr.hub.enable` は Linux の setup と home-manager が読まない (Windows の runner はホストの値の `[tools] herdrHub` を読む) ので、
-  消しても入るものは変わらない。ただし `group.json` の `herdrHub` は option の値を写すので、minimum のホストで `true` の行を消すと
-  `false` になり、compare は違い (1) を出す (違うのはその 1 字だけ。それで正しい)。`dotfiles.herdr.enable`・`devTracker.inbox.enable` の
-  行は今の本体では何も入れないので、消しても compare は変わらない
-
 ## 衝突の解き方
 
 prepare は「片側が元の行の前後に足しただけ」の衝突 (コメントを外した行の直後に、雛形が新しい節を足した、など) を
@@ -158,7 +104,7 @@ prepare は「片側が元の行の前後に足しただけ」の衝突 (コメ�
 - 既定と同じ値をあえて書いた行 (例: `dotfiles.claude.gitViaGh.enable = true;`) は消さない。書いた意図はユーザーに
   しか分からない。気づいたら確認のときに一言添える。ただし、登録の仕上げ (pjp-dotfiles-register-host の手順 6) で、dotfiles-private に
   登録したファイルへ移した値を `local` から外すときは、既定と同じ明示の行も外す (登録したファイルが持つ)
-- 雛形が `local` の塊ごと消した (段階 3) なら、上の「段階 3 の雛形へ移すとき」で値の行き先を決めてから、今の雛形の側を採る
+- 雛形が `local` の塊ごと消した (段階 3) なら、`local-flake-migrate-old.md` で値の行き先を決めてから、今の雛形の側を採る (先に採ると値が消える)
 - 「# 雛形の版:」の行は今の雛形のものにする (setup が次から知らせなくなる)
 - 手で足したホストの並びを変えない (一番上が setup の既定の対象ホスト。compare も並びを比べる)
 
@@ -232,22 +178,6 @@ apply が出す `cp -p` の 2 つ (`flake.nix.bak-<日時>` と `flake.lock.bak-
 戻してからもう一度流すと前の値の世代になる (compare が「同じ」だったなら、世代の中身はもともと同じ)。動いているのを
 確かめたら、退避は消してよい。
 
-## よくある誤り
-
-| やりがちなこと | どうするか |
-| --- | --- |
-| 「直して」と頼まれたので、確認を取らずに書く | 差分を見せて確認を取ってから apply |
-| 値を書き足した flake を `setup-local-flake.sh --force` で作り直す | 値と足したホストが消える (退避も無い)。prepare から移す。値の無い雛形のときだけ作り直してよい |
-| 段階 3 の雛形へ移すとき、`local` の衝突を今の雛形の側で解いて値を捨てる | 値の行き先 (登録か `tmp`) を決めて移してから、今の雛形の側を採る |
-| 1 ホストだけ評価して確かめた気になる | local は全ホストに当たる。compare が全ホストと並びを見る |
-| 退避を作業場所に置く | ユーザーが見つけられない。apply が `~/dotfiles` に置く |
-| 雛形の各版を perl や sed で自前に描く | prepare が描く (古い版の script を実行しない) |
-| `old/flake.nix` を直して compare する | 基準は別のディレクトリに作り、`--baseline` で渡す |
-| 本体を更新する前に移す | 新しい雛形の option が旧い本体に無い。先に本体を新しくする |
-
 ## 関連
 
-- `nix/README.md`「雛形が新しくなったら」— 印・setup の知らせ・script の使い方
-- ADR 024 — 雛形の版の印と、3-way merge と評価の比較で移すことの決定
-- 依存の更新 — flake.lock を上げる側。コーディングエージェントに「dotfiles を更新して」と頼むと、この repo の拡張
-  (`.claude/skills/pjp-dotfiles-deps/`) を読んで PR を作る。反映は merge の後の `~/dotfiles/setup --self-update --update`
+- `nix/README.md`「雛形が新しくなったら」— 印・setup の知らせ・script の使い方。決定は ADR 024

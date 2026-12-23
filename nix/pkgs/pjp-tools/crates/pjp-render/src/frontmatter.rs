@@ -20,6 +20,34 @@ pub(crate) fn block(lines: &[&str]) -> Option<(usize, usize)> {
     Some((1, end))
 }
 
+/// `description` の字 (render した後の文書から読む。続きの行は空白 1 つでつなぎ、block scalar の見出しと、囲む引用符を外す)。無ければ空。
+pub(crate) fn description(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let Some((start, end)) = block(&lines) else {
+        return String::new();
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    let mut inside = false;
+    for line in &lines[start..end] {
+        if let Some(rest) = line.strip_prefix("description:") {
+            inside = true;
+            let rest = rest.trim();
+            parts.extend((!rest.starts_with(['>', '|'])).then_some(rest));
+        } else if inside && !line.is_empty() && !line.starts_with([' ', '\t']) {
+            break;
+        } else if inside {
+            parts.push(line.trim());
+        }
+    }
+    parts.retain(|p| !p.is_empty());
+    let joined = parts.join(" ");
+    ['"', '\'']
+        .iter()
+        .find_map(|q| joined.strip_prefix(*q)?.strip_suffix(*q))
+        .unwrap_or(&joined)
+        .to_string()
+}
+
 /// metadata の `key` の 1 行の値 (末尾のコメントを除き、前後の空白を除いた字。引用符は残す) と、その行の番号 (1 から)。
 fn metadata_raw(skill_md: &str, key: &str) -> Option<(usize, String)> {
     let normalized = skill_md.replace("\r\n", "\n");

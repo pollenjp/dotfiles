@@ -95,11 +95,6 @@ let
       ok = lib.hasSuffix "\n" (state byDefault);
     }
     {
-      # 同じ入力から作る同じ derivation (autoStart は CLAUDE.md の入力に入らない)
-      name = "CLAUDE.md は autoStart.enable によらず同じ";
-      ok = "${md byDefault}" == "${md auto}";
-    }
-    {
       name = "claude-skill-overrides.json は pjp-cc-pages-tracker・pjp-dev-tracker・pjp-t3-hub だけで、解説動画の skill を隠さない";
       ok =
         builtins.fromJSON (overrides byDefault) == {
@@ -130,6 +125,10 @@ let
 
   # render した CLAUDE.md (build の結果) の確かめ。script が 0 で終われば通る
   built = [
+    {
+      name = "CLAUDE.md は autoStart.enable によらず同じ";
+      script = "cmp ${md byDefault} ${md auto}";
+    }
     {
       name = "どの組み合わせでも CLAUDE.md に「解説動画を作るか聞く」の節があり、作るかを聞く文を持つ";
       script =

@@ -158,11 +158,7 @@ let
   agentsRoot = ../../files/agents;
   agentRender = import ../../lib/agent-render.nix { inherit lib pkgs; };
   # skill と共通指示の <!-- @host: … --> を出し分けるホストの値 (pjp-render の --host。lib/agent-render.nix)
-  renderHost = {
-    onePassword = config.dotfiles.onePassword.enable;
-    privateSkills = config.dotfiles.privateSkills.enable;
-    devTracker = config.dotfiles.devTracker.enable;
-  };
+  renderHost = agentRender.hostOf config.dotfiles;
   cfg = config.dotfiles.claude;
 
   # ハブと子の土台の skill (lib/groups.nix の skills の表にある skill。dotfiles-private の ADR 124)。表の道具 (Linux は herdrCore) が
@@ -472,7 +468,13 @@ lib.mkMerge [
       # そのファイルは Claude Code 自身が書き換える (権限の「常に許可」など) ため
       # Nix 管理下に置けない。スクリプトだけを配置し、登録はマシンごとに手で行う。
       # 手順は scripts/bootstrap-claude-hook.sh と nix/README.md を参照。
+      #
+      # Bash の hook は 1 本ずつ登録せず、入口 bash-hooks.sh がまとめて流す (隣の hook を source するので、並べる hook も全部ここに置く)
       {
+        ".claude/hooks/bash-hooks.sh" = {
+          source = claudeRoot + "/hooks/bash-hooks.sh";
+          executable = true;
+        };
         ".claude/hooks/nix-managed-guard.sh" = {
           source = claudeRoot + "/hooks/nix-managed-guard.sh";
           executable = true;
