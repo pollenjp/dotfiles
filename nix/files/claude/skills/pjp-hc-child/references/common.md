@@ -1,89 +1,85 @@
-# 子に任せるときの共通の決まり (effort・子の使い回し・pack・答えてよい範囲・依頼の雛形)
+# 子を立てて、報告を受け、片付けるまで (ふだんの手)
 
-子を立てる・頼む・片付けるときの、起動の打ち方によらない中身。起動の打ち方・画面の読み方・片付けは `references/delegate.md` に書く
-(前は旧 herdr 版の pjp-herdr-other-repo と共用していた。旧 herdr をやめたので、今は hc 版だけが使う)。
+次を頼む・effort を上げる・道具が止まった・`!!` が出たときの手は `references/delegate.md`。引数と出力の正は `pjp child --help`・
+`hc <command> --help`・`hc --skill`。
+
+## 起動する
+
+1. 立てる前 (方針の承認を取る案を出す前も) に `pjp child rules` を読み、それに従って CLI・effort・model・account を選ぶ。手元と既定の
+   両方が変わったと出たら、差分を見せてどちらを取り込むかをユーザーに聞く (`--force`・`--accept-local` を自分で選ばない)。案と承認を取る
+   文では、子を repo の名前で呼ぶ (英字はまだ無い)
+2. 依頼を Write で scratchpad のファイルに書く (下の「依頼の雛形」)。合計 30,000 字 (UTF-16) を超えると断られるので、長い資料は、子の
+   worktree から読める所を指す
+3. 立てる。`--dry-run` は何も作らず、選んだマシンとアカウント、worktree のパスと英字を出す:
+
+   ```text
+   pjp child new --repo <owner/repo> --label '<repo>: <一言>' --agent <名前> --brief <依頼のファイル> [--on <machine>]
+                 [--cli claude|agy|codex] [--model <id>] [--effort <値>] [--no-effort-cap] [--pack <pack>]… [--synced <名前>]…
+                 [--chrome] [--account <名前>|default]
+   ```
+
+- **子のマシン (`--on`):** 省くと (`hub.toml` の `default_machine` が無ければ) SSH 先の Linux を空きの多い順に自動で選び、無ければ手元の
+  WSL (重い作業・nix や bash の試験の要る作業・どのマシンでもできる作業は省く。重い作業は、手元や親の subagent より SSH 先がよい)。
+  WSL でしか動かない作業 (Claude in Chrome・WSL の中を直す・`/mnt/c` や Windows の道具を使う) は `--on wsl`、Windows にある中身・Windows 向けの
+  ファイル (`win/`・PowerShell) は Windows のハブから `--on local` (nix や bash の試験も要るなら `--on` を省く。Windows で流せない確かめは
+  CI に任せて PR の本文に書かせる)
+- **CLI (`--cli`)・model:** 省くと `hub.toml` の `[child]`、無ければ親と同じ CLI。`--pack`・`--synced`・`--account`・`--chrome` は `claude` の子だけ
+- **`--chrome`:** Claude in Chrome を使わせる子だけ (`references/chrome.md`)
+- **アカウント:** 子はハブと同じ Claude のアカウントで立つ (`--account` で替える)。子のマシンに用意が無ければ何も作らずに止まる
+- **名前:** `--agent` は 1〜32 字の a-z・0-9・`-`・`_`。何の子か分かる名前にする (`dotfiles-ssh` など。worktree と branch の名前にもなる)。space の
+  名前は 42 桁 (半角 1・全角と絵文字 2) で、`--label` に使えるのは頭の `A ` を引いた 40 桁
+- **作業場所:** 既定の branch から `worktree/<名前>` を切り、`~/.herdr/worktrees/<repo>/<名前>` に置く (名前が重なると `-2` が付く。切る元を
+  替えるなら `--base <branch>`)。repo の worktree でない子は、`--checkout '<子のマシンの repo>'` (origin の無い `~/h` などから worktree を切る) か
+  `--dir '<子のマシンのディレクトリ>'` (worktree を作らない)。既にあるパスは `--on <machine>` で名指しする (自動は、同じパスのほかの
+  マシンを選びうる。`--checkout` は省くと止まる)。`~` を含むパスは `'~/x'` と囲む (PowerShell では、囲まないと Windows のホームになる)
+- 出力の `note 用:` の行は、子を記録するときにそのまま貼れる
+
+### 子を英字で呼ぶ
+
+- 英字は `pjp child new` の出力 (`子 A を立てた: …`) から取り、「子 A」と呼ぶ。自分で振らない
+- 英字は親のチケット (この端末の label `pjp.ticket`。無ければこの端末の住所 `t-t8`) ごとに A・B・… と振られ、片付けた子・立てられなかった
+  子の英字は使い回さない
+
+### 起動直後の画面
+
+`pjp child new`・`restart` は、子が状態を報告するまで最長 30 秒待つ。`状態: working` と出れば済み。確認の画面で止まった・報告が無い・
+claude が終わったときは、画面と `!!` の行が出る。
+
+1. 画面を読む (足りなければ `pjp child read <英字> --lines 0`)
+2. 下の「答えてよい範囲」なら `hc keys <子の端末> <キー>…` で答え (並びは画面で確かめる。承認が 2 番目なら `down enter`)、ほかの画面は
+   ユーザーに聞く
+3. 答えたら `pjp child ls` で working になったかを見る (`hc wait <子の端末>` は働き終わるまで待つので使わない)
 
 ## effort を選ぶ
 
-子に任せる作業ごとの選び方 (選定表・迷ったとき・段の境目の動かし方) は、`~/.config/pjp/child-rules.md` の「effort」にある。`pjp child rules` で
-読み、その表で引く (PC ごとに書き換えられるよう、表はこの節から移した。ここには写さない)。
+作業ごとの選び方は、`pjp child rules` が出す `~/.config/pjp/child-rules.md` の「effort」の表で引く (PC ごとに書き換えられる)。
 
-- `~/.config/pjp/hub.toml` の `[child]` は表より先に効く。`default_effort` があれば、表の「既定」をその値に読み替える。`max_effort` は
-  明示の `--effort` にも効く上限 (例外的に外すときだけ `--no-effort-cap`)
-- `child-rules.md` がまだ無い・「effort」の節が無いときの既定は `high`。ただしミスが致命的な作業 (セキュリティ・認証・secret・権限、
-  戻しにくい操作、public な repo、全部の会話・マシンに効く土台) は `max`
-- 道具 (`pjp child new`・`restart`) は Claude Code の受ける 5 つ (`low`・`medium`・`high`・`xhigh`・`max`) を全部受ける。表で選ばない値も、
-  ユーザーが名指ししたら丸めずにそのまま渡す
-- 立てるときに渡すのは起動の `--effort` だけ。`--effort` はその起動だけに効き (`-c`・`--continue` で続けても引き継がない)、
-  settings に何も残さない。env の `CLAUDE_CODE_EFFORT_LEVEL` は使わない (`--effort`・`/effort`・settings より強く、skill と
-  subagent の `effort` の上書きまで止める)
-- 起動の `--effort` は抜かない。抜けると、settings の値 (`/effort` で保存された値など) か Claude Code の既定 (Opus 5.5 は
-  medium) で立つ
-- 子の「effort の手応え」で足りなかったわけが依頼文の言い落としなら、表でなく下の雛形の注意書きを直す (この skill は dotfiles の
-  `nix/files/claude/skills/pjp-hc-child/`。案をユーザーに出し、承認を得てから PR にする)
+- `~/.config/pjp/hub.toml` の `[child]` は表より先に効く: `default_effort` があれば表の「既定」をその値に読み替え、`max_effort` は明示の
+  `--effort` にも効く上限 (例外的に外すときだけ `--no-effort-cap`)
+- `child-rules.md` か「effort」の節が無いときの既定は `high`。ミスが致命的な作業 (セキュリティ・認証・secret・権限、戻しにくい操作、
+  public な repo、全部の会話・マシンに効く土台) は `max`
+- ユーザーが名指しした値は、表に無くても丸めずに渡す (`low`・`medium`・`high`・`xhigh`・`max`)
+- 渡すのは起動の `--effort` だけで、抜かない (抜けると settings の値か Claude Code の既定で立つ)。その起動だけに効き、`--continue` で続けても
+  引き継がない。env の `CLAUDE_CODE_EFFORT_LEVEL` は使わない (`--effort` や skill の上書きより強い)
+- 子の「effort の手応え」で足りなかったわけが依頼文の言い落としなら、下の雛形の注意書きを直す案をユーザーに出し、承認を得てから PR にする
+  (この skill は dotfiles の `nix/files/claude/skills/pjp-hc-child/`)
 
 ### 告げる・残す
 
-- 方針の承認を取る文に、既定 (表の「既定」。書き換えていなければ `high`) でない子ごとに 1 行「<子の repo・一言>: effort <値> (<理由>)」を
-  並べ、ほかに子がいれば「ほかの子は既定の <値>」と添える。どの子も既定なら effort には触れない
-- 直す中身と PR までをユーザーが言い切った依頼 (承認の往復をしない依頼) と、承認の後で足す子では聞かない。子を立てたと
-  ユーザーに伝えるときに、承認の文と同じ形で添えるだけにする
-- 依頼文の「この子は effort <effort> で立てた (<理由>)」の行を、起動に渡した値で埋める (下の「依頼の雛形」)。子は報告の
-  「effort の手応え」に、足りたかと、実際に動いていた値 (`$CLAUDE_EFFORT`) を書いて返す。動いていた値が渡した値と違えば、
-  わけを見る (`--effort` が抜けた・写し違えた、env の `CLAUDE_CODE_EFFORT_LEVEL` が効いている、組織の上限 (managed settings の
-  `maxEffortLevel` など) で抑えられた)
-- 子ごとの effort と理由・子の手応えを Dev Tracker のチケットに残す手は、足し分の skill `pjp-hc-child-private` (skill の一覧に
-  あれば) の手
-
-## 前の作業の子に次を頼むか (立て直す・compact・続ける)
-
-**ユーザーの指示 (2026-11-17):** 前の作業で使った子の会話をそのまま使い回して、文脈 (token) を引き継がない。別の作業なら子を
-立て直し、前の文脈を少し残したいときは、親が残すものを決めて compact させてから続けさせる (ユーザーが承認した方針)。
-
-前に作業をした子に依頼を送る前 (再起動の後に `-c`・`--continue` で立て直した子も) に、毎回次を見る。打ち方 (画面の読み方・
-compact の送り方・立て直し方) は、`references/delegate.md` の「前の作業の子に次を頼むとき」。
-
-- その子の会話に、前の別の作業の文脈が残っているか: 指揮役の控え (`pjp child ls`・立てたときの `note 用:` の行・前の報告の PR)・
-  `-c` (`--continue`) で立てたか
-- 文脈の残り: 子の画面の status line の末尾の「NN% left」(dotfiles の `statusline-command.sh` が context window の残りを出す)。
-  立てたばかりの新しい会話と compact の直後には出ず、次の 1〜2 往復で戻る。`-c` で立てた直後は前の会話の値が出る
-- Claude Code が子の画面に出す「new task? /clear to save …k tokens」の案内: 前の文脈が大きく、今の依頼が別の作業に見えたということ
-
-| 頼むこと | 手 |
-| --- | --- |
-| 別の作業 (別の PR・別の目的) | **立て直す。** 新しい worktree で子を立てる。同じ worktree を使うなら、前の claude を終えてから `-c` を付けずに起こす。前の作業から要ること (前の PR・決まったこと・残っていること) は依頼文に書く |
-| 同じ流れの次の作業 (前の PR に続く PR など) で、前の文脈の一部が役立つ | **compact してから続ける。** 残すものを親が決めて `/compact <残すもの>` を送り、終わったのを見てから依頼を送る |
-| 同じ作業の続き (レビューの直し・rebase・報告への答え・merge の後にすること) | **そのまま続ける。** ただし残りが 30% 未満なら、先に compact を挟む |
-
-- 迷ったら立て直す。持ち越した文脈は、別の作業の前提を引きずらせ、往復のたびに token を食う
-- 残すもの (`/compact` の後ろ) は、次の作業に要るものだけを 1 段落で書く: branch と PR・決まったこと・次の作業で守ること
-  (チケットがあればチケットの ID も)。次の作業の依頼そのものは compact の後に送る
-- 再起動の後の `-c`: 続きの作業なら `-c` でよい。立てた直後の残りが 50% 未満 (使った文脈が半分を超える) なら、依頼の前に
-  compact を挟む。別の作業を頼むなら、`-c` で起こさずに立て直す (表の 1 行目)
-- 長く使う運用の子 (main の checkout で bot や常駐の処理を動かす子など): 日をまたいだら立て直し、今の状態 (動いているもの・
-  設定・前の日に起きたこと) を依頼文で渡す。同じ日でも、ひとまとまりの作業が済んだ区切りで compact する
-- effort を上げる手 (delegate.md の「effort を上げる」・「子の effort が足りないとき」の、`-c` で続けるか `-c` なしで引き継ぐか) は、
-  同じ作業の中で effort が足りないときの手。作業が替わるときはこの節で決め、effort も上げるなら、選んだ手の起動に `--effort` を
-  付ける (別の作業で effort も上げるなら、`-c` なしで `--effort` を付けて立て直す)
+- 方針の承認を取る文に、既定でない子ごとに 1 行「<子の repo・一言>: effort <値> (<理由>)」を並べ、ほかに子がいれば「ほかの子は既定の <値>」と
+  添える。どの子も既定なら触れない
+- 承認の往復をしない依頼と、承認の後で足す子では聞かず、子を立てたと伝えるときに同じ形で添える
+- 依頼文の「この子は effort <effort> で立てた (<理由>)」を、渡した値で埋める。子は「effort の手応え」に、足りたかと実際の値
+  (`$CLAUDE_EFFORT`) を書いて返す。渡した値と違えば、わけを見る (`--effort` の抜け・写し違え、env の `CLAUDE_CODE_EFFORT_LEVEL`、組織の上限)
 
 ## pack を渡す
 
-全体 (user の `~/.claude/settings.json`) では、話題ごとの pack の skill を名前だけ (`skillOverrides` の `"name-only"`) にしている。
-一覧の枠に収めるためで、書くのは dotfiles の bootstrap (claude-skills の spec `docs/superpowers/specs/2026-11-03-skill-listing-packs-design.md`)。
-常駐の skill と入口 (`pjp-pack-<pack>`) は説明つきのまま。子が使いそうな pack は、起動の `--settings` で説明つきに戻す。
+全体の settings では、話題ごとの pack の skill を名前だけにしている (常駐の skill と入口 `pjp-pack-<pack>` は説明つき)。子が使いそうな
+pack は、`pjp child new --pack <pack>` で説明つきに戻す (起動のときだけ効く)。skill 名を手で並べない。入口の無い pack では、何も立てずに
+止まる (入口はほとんどが private な claude-skills にある。`pjp pack list` で確かめる)。同期された skill (pdf・docx・xlsx・pptx など) が
+要る子には `--synced <名前>` を足す (名前は `pjp pack list` の最後の行)。
 
-- JSON は SKILL.md の metadata (`pjp-pack`) から組み立て、skill 名を手で並べない (`{"skillOverrides":{"pjp-plantuml":"on",…}}`)。
-  `pjp child new --pack <pack>` が作る (中身は `pjp pack settings` と同じ)。
-  渡した pack のどれかに入る skill を全部 on にする (複数の pack に入る skill は 1 つにまとまる)。
-  入口の無い pack や名前の打ち間違いでは、何も立てずに止まる
-- pack の入口は、ほとんどが private な claude-skills にある (dotfiles にあるのは `pjp-pack-hc`)。claude-skills の無いホストでは、
-  `pjp pack list` に入口の出ない pack を渡せない (渡すと止まる)
-- 同期された skill (claude.ai の anthropic-skills。pdf・docx・xlsx・pptx など。全体では隠している) が要る子には、`--synced <名前>`
-  を足す (`"anthropic-skills:<名前>": "on"` が入る)。名前は `pjp pack list` の最後の行
-- pack と skill の今の組は `pjp pack list`、割り当てと入口の目録の食い違いは `pjp pack check` (どちらも `~/.claude/skills` を見る)
-- `--settings` は起動のときだけ効き、子の worktree にファイルを残さない
-- 渡しすぎない。渡した pack の skill は説明つきで一覧に入り、枠を使う。1〜2 個に絞り、迷ったら渡さない (子は入口を読んで
-  名前で呼べる)
+渡しすぎない (説明つきの一覧の枠を使う)。1〜2 個に絞り、迷ったら渡さない (子は入口を読んで名前で呼べる)。
 
 | 子の repo・依頼の話題 | 渡す pack |
 | --- | --- |
@@ -92,77 +88,95 @@ compact の送り方・立て直し方) は、`references/delegate.md` の「前
 | 図を描く・直す | `diagram` |
 | 依存の更新・脆弱性の点検 | `repo` |
 | ブラウザの自動化・e2e のスクリーンショットの仕組みを入れる | `browser` |
-| コードを書く repo (Rust・Go・Node.js・Python・Terraform・Ansible) | 渡さない (rule が言語の skill を名前で呼ばせる。入口は `pjp-pack-lang`) |
-| claude-skills の skill を直す | 直す skill の pack (`pjp pack list` で引く。複数の pack に入る skill なら主の pack (`pjp-pack` の先頭)。常駐の skill と、lang の skill なら渡さない) |
-| PDF・Word・Excel・PowerPoint を読む・作る | `--synced pdf` などを足す |
+| コードを書く repo (Rust・Go・Node.js・Python・Terraform・Ansible) | 渡さない (rule が言語の skill を名前で呼ばせる) |
+| claude-skills の skill を直す | 直す skill の主の pack (`pjp pack list`。常駐の skill と lang の skill なら渡さない) |
+| PDF・Word・Excel・PowerPoint を読む・作る | `--synced pdf` など |
 | どれにも当たらない | 渡さない |
 
-- Notion・解説動画・記事の題材の作業に渡す pack は、それらを使うホストの足し分の skill `pjp-hc-child-private` (skill の一覧に
-  あれば) の手
+- Notion・解説動画・記事の題材の作業に渡す pack は、足し分の skill `pjp-hc-child-private` (skill の一覧にあれば) の手
+- pack と skill の今の組は `pjp pack list`、割り当てと目録の食い違いは `pjp pack check`
 
-### 起動済みの子に足す
+## 待つ・読む
 
-起動した後で別の pack が要ると分かったら、子に「入口 `pjp-pack-<pack>` を読み、要る skill を Skill tool で名前を指して
-呼んで」と送る。会話は止めない (名前だけの skill も、名前を指せば呼べる)。説明つきの一覧まで要るときの手は spec の §3.7
-(`skillOverrides` を書いて `/compact` すれば届くが、会話が要約される。`claude -c` で起こし直しても届かない)。
+- 子の報告は、この会話の入力に `<hc from="<machine>/t13">子 A: …</hc>` の形で届き、次のターンになる。子が止まった・終わったときも hc が
+  知らせるので、待たなくても取りこぼさない。ほかにすることが無ければ、`hc wait --children any --timeout 3600` を裏で流してよい
+  (`reason: message` は次の入力に文が届いた、`timeout` は失敗でなく待ち直す)
+- 届いたら `pjp child read <英字> --lines 120` で画面を読む (子が working・blocked の間は、画面だけが返る)。終わったかは最後の見出し
+  「## 報告 …」で見分ける (PR の URL では見分けない。最後の発言の最初の行が「作業中」なら終わっていない。見出しが範囲の外なら `--lines` を
+  増やす)
+- 立てた子と状態は `pjp child ls` (`working`・`idle`・`blocked`・`報告なし`・`Claude が動いていない`)
+
+## 子の質問と確認の画面
+
+- 書いて止まった質問: ユーザーに聞き、答えを Write でファイルに書いて `pjp child send <英字> --file <答え>` で送る。同じ作業の続き (レビューの
+  直し・rebase・merge の後にすること) の依頼も同じ手で送ってよい (画面の「NN% left」が 30% 未満なら、先に compact。別の作業か次の作業なら
+  送る前に `references/delegate.md` の「前の作業の子に次を頼むか」)
+- `send` が止まった・`started: 不明` と出たら、送り直す前に `references/delegate.md` の「依頼を送る (起動の後)」を見る。子の画面が
+  「Compacted while idle」の間は、要約が終わってから送る
+- 送った文は `<hc from="<この端末>">…</hc>` の文として届くので、`/effort`・`/exit`・`/compact` のような command は効かない (effort を上げる・
+  compact する手は `references/delegate.md`)
+- 確認の画面 (blocked): `pjp child read <英字> --lines 0` で画面を読み、下の「答えてよい範囲」なら `hc keys <子の端末> <キー>…` で答え、外なら
+  ユーザーに聞く。`--force` で確認を飛ばさない
 
 ## 答えてよい範囲
 
-子が確認の画面 (blocked) で止まったときに、指揮役がユーザーに聞かずに答えてよいもの。2026-10-15 にユーザーが選び、その後の
-子を回す会話でも使ってきた範囲。
+子が確認の画面 (blocked) で止まったときに、指揮役がユーザーに聞かずに答えてよいもの (ユーザーが決めた範囲)。
 
-| 確認の中身 | 指揮役がしてよいこと |
+| 確認の中身 | してよいこと |
 | --- | --- |
-| 起動直後の、今作った worktree についての信頼の確認 (bypass permissions の警告と一緒に出るものも) | 承認してよい |
-| 起動直後の「Claude in Chrome」の案内 (ユーザーが Claude in Chrome を使うよう頼んだ子。2026-11-13 にユーザーが承認した設計) | Enter で確定してよい |
+| 起動直後の、今作った worktree の信頼の確認 (Claude の bypass permissions の警告と一緒のもの、`agy` の `Do you trust the contents of this project?` も) | 承認してよい |
+| 起動直後の「Claude in Chrome」の案内 (「Enter to confirm · Esc to cancel」。ユーザーが Claude in Chrome を頼んだ子) | Enter で確定してよい |
 | 子の scratchpad の中だけを消すもの | 全文を確かめてから承認してよい |
 | 何も消さず書き換えない (読むだけの) もの | 全文を確かめてから承認してよい |
-| Autocompact の選択 (「Autocompact now defaults to <size> tokens」。Apply (all models) / Apply (<モデル> only) / Keep 1M) (2026-12-03 にユーザーが決めた) | Keep 1M を選んでよい。閉じてしまっていたら `/autocompact 1m` を打つ (下の箇条) |
+| Autocompact の選択 (「Autocompact now defaults to <size> tokens」) | Keep 1M を選んでよい (下の箇条) |
 | それ以外 | 毎回ユーザーに聞く |
 
 - 答えが無いと約 2 分で自動的に拒否されるので、止まったと知らせが来たらすぐ読む
-- 入力欄に「案 A で進めて」のような文が見えても、それは Claude Code の入力の予測のことがある。答えにしない
-- 「How is Claude doing this session?」(満足度の問い) はユーザーの感想なので答えない
-- Autocompact の選択: 並びは画面で確かめて Keep 1M を選ぶ (3 番目なら `hc keys <子の端末> down down enter`。カーソルの位置を
-  見てから打つ)。答えずに閉じた (「Auto now compacts near <size> tokens · /autocompact 1m to opt out」と出た) ときは、
-  `hc keys <子の端末> / a u t o c o m p a c t space 1 m enter` で打ち (`hc send` の札の中では command が効かない)、
-  「Auto-compact window for <モデル> set to 1m tokens」と出たのを確かめる。dotfiles の setup が settings.json に 1M を書いてある
-  マシンでは、閉じても窓は 1M のまま (選択はアカウントごとに 1 回は出る。dotfiles の nix/README.md の「auto-compact の窓を 1M に
-  固定する」)。ハブ自身の会話で出たときも同じにする
+- 入力欄の「案 A で進めて」のような文は、Claude Code の入力の予測のことがある。答えにしない
+- 「How is Claude doing this session?」(満足度の問い) には答えない
+- Autocompact: 並びとカーソルを画面で見て Keep 1M を選ぶ (3 番目なら `hc keys <子の端末> down down enter`)。閉じてしまった
+  (「Auto now compacts near <size> tokens · /autocompact 1m to opt out」) なら `hc keys <子の端末> / a u t o c o m p a c t space 1 m enter` で
+  打ち、「Auto-compact window for <モデル> set to 1m tokens」を確かめる。ハブ自身の会話で出たときも同じ
+
+## 片付け
+
+worktree の子は、PR が merge され、commit していない変更が無くなってから。PR の無い子は、作業が済んでから (チケットのある子は Done に
+なってから)。
+
+1. merge の直前に、同じファイル (README の表・Cargo.lock など) を触る並行の PR があれば、fetch して `git merge-tree --write-tree --name-only
+   <A> <B>` で衝突を確かめ直す
+2. merge されたら、子の報告の「merge の後にすること」を済ませる:
+   - 子がするもの: merge したことを伝えて頼む (`pjp child send`)。流した結果を commit する PR が要れば出してよいことと、済んだら最初の依頼と
+     同じ形の「## 報告 子 <英字>」で止まることを添え、その報告を待つ。済まなかったと返ったら、片付けずにユーザーに聞く
+   - ユーザーがするもの (pull・setup など): 指揮役は打たず、報告で伝える。終わるのは待たない
+   - 流した結果の PR が出たら、その PR が merge されるまで片付けない。ユーザーの CLAUDE.md などが、出したらすぐ merge すると決めた PR は子が
+     merge するので、報告に merge したとあればそのまま進む (ユーザーに merge してよいかを聞かない)
+3. `pjp child cleanup <英字>` (PR の無い子は `--no-pr`。先に見るなら `--dry-run`)。道具が PR の merge・変更の有る無し・孫・働いていないかを
+   確かめ、端末・space・worktree・branch を片付ける。止まったら `references/delegate.md` の「片付けが止まったとき」。打ち直してよい。
+   子の端末を手で消して (`hc kill`・`hc rm`) 立て直さない (herdr-app の無いマシンでは space ごと消える)
 
 ## 依頼の雛形
 
 `<…>` を埋める。子は依頼文と、その repo の CLAUDE.md・skill だけを頼りに動くので、今の会話で決まったことは書き写す。
 
-- `<worktree のパス>` と `<英字>` は立てる前に決まる。`pjp child new … --dry-run` の出力 (名前が重なると `-2` が付く。
-  英字は `子 A` の A) を写す
+- `<worktree のパス>` と `<英字>` は `pjp child new … --dry-run` の出力を写す
 <!-- @host: devTracker -->
-- 雛形はチケットを持たない形。Dev Tracker のチケットのあるホストでは、足し分の skill `pjp-hc-child-private` (skill の一覧に
-  あれば) のとおり、チケットの行を足す
+- 雛形はチケットを持たない形。Dev Tracker のチケットのあるホストでは、足し分の skill `pjp-hc-child-private` のとおりチケットの行を足す
 <!-- @else -->
 - 雛形はチケットを持たない形。`cc-pages` があれば、進め方に「`pjp-cc-pages-tracker` に沿い `cc-pages` (`status`/`new`/`link`) へ記録」を足す
 <!-- @end -->
-- 方針の承認 (ユーザーの CLAUDE.md の「方針を承認したら PR まで走り切る」の 1 回) は指揮役が持つ。ユーザーの指示が
-  直す中身と PR までを言っていれば、それを承認として「方針はユーザーが指示済み」の行を残す。言っていなければその行を消す
-  (子は案を書いて止まるので、指揮役がユーザーに聞いて答えを送る)
-- 同じ repo で並行に動いている PR・worktree があれば、触るファイルと一緒に「背景」に書く (ぶつかりそうな所を子が避けられる)
-- 子の repo が public なら (`gh repo view <owner/repo> --json visibility` が `PUBLIC`)、ユーザーが貼った素材 (スクショ・業務の文書・
-  private な repo の中身) から、依頼文 (原文・背景・やること) に語を書き写さない。形 (画面の並び・表の列・処理の流れ) だけを伝え、語
-  (顧客・案件・社内の名前、画面のラベル、ファイルやパスの名前) は一般的な語に置き換える。子は依頼文の語を、そのまま fixture・見本・
-  PR の本文に使う。原文の語を置き換えたら、原文の節の頭に「業務の語を一般的な語に置き換えた」と書く。置き換えると作業にならないなら、
-  子を立てる前にユーザーに聞く
-- 「public な repo へ出すとき」の節は、子の repo が public なら残し、private・internal なら消す。子の CLI が claude でない
-  (`--cli agy`・`codex`) なら、その節の hook の行を消す (hook は Claude Code にだけ入る)
-- 「この子は effort … で立てた」の行は、起動の `--effort` に渡した値と、それを選んだ理由で埋める (既定の値なら理由は「既定」。
-  上の「effort を選ぶ」)。進め方の「依頼に無い設計や調べもの…」の行は、`high`・`medium` で立てた子には残し (指揮役が effort を上げる)、
-  `max` で立てた子では消す (上げる先が無い)
-- 立て直した子 (上の「前の作業の子に次を頼むか」で、前の作業の文脈を持たずに起こした子) には、4 行目の「この子は effort …」の
-  後ろに「この子は前の作業 (<前の PR か作業の名前>) の会話を続けずに立て直した。前の作業から要ることは背景に書いた」と書き、「背景」に
-  前の PR・決まったこと・残っていること・今の状態 (運用の子なら動いているものと設定) を書く。子は前の会話を読めない
-- 子の作業に、子のマシンで確かめられない所 (Windows でしか見られないなど) があれば、報告の形に「<マシン> での確かめ:
-  <指揮役が流す手順>」の行を足す
-- 子に Claude in Chrome を使わせるなら、PR の無いブラウザの作業は `references/chrome.md` の「依頼の雛形」を使う。PR を出す子なら、
-  下の雛形にその雛形の Chrome の行 (背景・段階・しないこと・終わったらのログアウトとタブを閉じる手・報告のログアウトの行) を足す
+- 方針の承認 (ユーザーの CLAUDE.md の「方針を承認したら PR まで走り切る」の 1 回) は指揮役が持つ。ユーザーの指示が直す中身と PR までを
+  言っていれば「方針はユーザーが指示済み」の行を残し、言っていなければ消す (子は案を書いて止まり、指揮役がユーザーに聞いて答えを送る)
+- 同じ repo で並行に動いている PR・worktree があれば、触るファイルと一緒に「背景」に書く。ADR の番号は並行の PR が同じものを取るので、
+  子は書く前に指揮役に番号を聞き、指揮役が順に割り当てる (置き場の repo の番号)
+- 子の repo が public なら (`gh repo view <owner/repo> --json visibility`)、ユーザーが貼った素材 (スクショ・業務の文書・private な repo の
+  中身) の語を依頼文に書き写さない。形 (画面の並び・表の列・処理の流れ) だけを伝え、語 (顧客・案件・社内の名前、画面のラベル、ファイルや
+  パスの名前) は一般的な語に置き換え、原文の節の頭に「業務の語を一般的な語に置き換えた」と書く (子は依頼文の語を fixture・見本・PR に使う)。
+  置き換えると作業にならないなら、立てる前にユーザーに聞く
+- 「public な repo へ出すとき」の節は、public な子にだけ残す。CLI が claude でない子では、その節の hook の行を消す
+- 「この子は effort … で立てた」の理由は、既定の値なら「既定」。進め方の「依頼に無い設計や調べもの…」の行は、`max` で立てた子では消す
+- 子のマシンで確かめられない所 (Windows でしか見られないなど) があれば、報告の形に「<マシン> での確かめ: <指揮役が流す手順>」を足す
+- Claude in Chrome を使わせる子は、`references/chrome.md` の「依頼の雛形」のとおり (PR を出す子なら、下の雛形にその Chrome の行を足す)
 
 ```text
 <今の会話の repo> の会話から、ユーザーの指示を渡します。
@@ -179,7 +193,7 @@ compact の送り方・立て直し方) は、`references/delegate.md` の「前
 - <具体的に>
 
 ## 進め方
-- この repo の CLAUDE.md・README の決まりに従う。merge の後にすること (docs の sync・反映の手順など) が決まっていないかも、この repo の CLAUDE.md・README・skill (.claude/skills/)・docs で確かめる。あれば報告の「merge の後にすること」に、この子が worktree でするもの (merge の後に fetch し、git switch --detach origin/main で合わせてから流す) と、ユーザーが手元の checkout でするもの (pull・setup --update など) に分けて書く。merge の後のものは、指揮役が merge を伝えて頼んでからする
+- この repo の CLAUDE.md・README の決まりに従う。merge の後にすること (docs の sync・反映の手順など) が決まっていないかも、CLAUDE.md・README・skill (.claude/skills/)・docs で確かめる。あれば報告の「merge の後にすること」に、この子が worktree でするもの (merge の後に fetch し、git switch --detach origin/main で合わせてから流す) と、ユーザーが手元の checkout でするもの (pull・setup --update など) に分けて書く。するのは、指揮役が merge を伝えて頼んでから
 - 方針はユーザーが指示済みなので、承認の往復と spec を挟まずに PR まで進めてよい。細かいことは自分で決め、PR の本文に並べる (この repo の CLAUDE.md が PR の本文に書くものを決めていれば、それに従う。dotfiles なら、自分で決めたことは dotfiles-private の文書の PR の本文に並べる)
 - ユーザーに決めてもらうことが出たら、AskUserQuestion は使わず、質問と選択肢 (推奨を先頭に、理由つき) を書いてターンを終える。指揮役がユーザーに聞いて、答えをここへ送る
 - 依頼に無い設計や調べものが要ると分かったら、そこで止まり、そう書いてターンを終える。指揮役が effort を上げる
