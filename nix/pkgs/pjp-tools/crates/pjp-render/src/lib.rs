@@ -25,6 +25,7 @@ pub mod export;
 pub mod frontmatter;
 pub mod host;
 pub mod json;
+pub mod lint;
 pub mod render;
 pub mod rule;
 pub mod skill;
