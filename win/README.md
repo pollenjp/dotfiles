@@ -865,6 +865,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 
 [agents]
 prAssignee = "alice"                         # PR 作成時の既定 Assignee ("@me" か GitHub ユーザー名。書かなければ null で既定 "@me")
+gitViaGh = true                              # git-via-gh.json の enable (pjp-ghq-pull・PowerShell fetch 系略語の既定。書かなければ tools.windowsGh に従う)
 
 [github.tokens."github.com"]                 # この PC で使う GitHub の token (PAT) の置き場の宣言 (ドットを含むホスト名は引用符で囲む。書かなければ空)
 account = "bot-user"                         # GitHub ユーザー名 (必須)
@@ -872,7 +873,7 @@ label = "bot-user"                           # token の呼び名 (書かなけ�
 item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Password の参照 (欄まで。値ではない)。書かなければ null
 ```
 
-- 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[linkPicker]` (`installMethod`・`desktopShortcut`・`userPath`)・`[pjpd]` (`installMethod`・`jsonDispatcher`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`・`tailnetTcpPorts`)・`[t3Code] clearClaudeEntrypoint`・`[tailscale] unattended`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`)・`[agents]` (`prAssignee`)・`[github.tokens]` (`account`・`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
+- 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[linkPicker]` (`installMethod`・`desktopShortcut`・`userPath`)・`[pjpd]` (`installMethod`・`jsonDispatcher`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`・`tailnetTcpPorts`)・`[t3Code] clearClaudeEntrypoint`・`[tailscale] unattended`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`)・`[agents]` (`prAssignee`・`gitViaGh`)・`[github.tokens]` (`account`・`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
   (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsGlab`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsAskReason`・`windowsLinkPicker`・`windowsPjpd`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsGoogleDrive`・`windowsGeminiDesktop`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsTreeSize`・`windowsLine`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy`・画面自動操作の `windowsCuaDriver` と、
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`[linkPicker]` の知らない値 (zip で `desktopShortcut`・`userPath` を true にしたものも)・`[pjpd]` の知らない値・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値・`[sshd.tailnetTcpPorts]` の書けないポートと送り元は runner が止める (終了コード 2)
@@ -1039,6 +1040,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 50 | `claude-statusline` | `settings.json` の `statusLine` を hook の口の status line へ向ける | `windowsClaudeCode` | 有る |
 | 50 | `claude-t3` | T3 Code の会話だけの Claude の設定 (`claude-code/t3/` の `settings.json`・`CLAUDE.t3.md`) を `%USERPROFILE%\.claude\t3\` へ記録つきのコピーで置き (改行は LF にし、JSON は object かを確かめてから置く。置き先で変えたファイルは衝突として知らせ、`--force` で上書き。置くファイルから外したものは、置いたままなら消す。`t3` がリンクなら触らない)、T3 の Launch arguments の文を出す (この手順は T3 の設定を書かない。`windowsT3Code` のホストでは `t3-code-settings` が書く。[後述](#claude-code-の設定))。記録は `%LOCALAPPDATA%\dotfiles\state\claude-t3.deployed.json` | `windowsClaudeCode` | 有る |
 | 50 | `git-config` | git の設定 (`%USERPROFILE%\.config\git\config`・`ignore`) を、WSL の home-manager と同じ `nix/home/modules/git.toml` から置く (署名と delta は除く。Windows だけ `core.sshCommand` に Windows の OpenSSH の `ssh.exe` を足す。apply では `openssh` (96) の後に、その `ssh.exe` が変わっていればもう一度流す。[後述](#git-の設定)) | いつも (名前とメールは `gitIdentity`) | 有る |
+| 50 | `git-gh` | GitHub との通信だけを gh の資格情報 (HTTPS) に向けて git を呼ぶ `git-gh.exe` を `%LOCALAPPDATA%\dotfiles\bin\git-gh.exe` に置いてユーザーの PATH に足し、`%USERPROFILE%\.local\state\dotfiles\git-via-gh.json` を書く (`enable` は `[agents] gitViaGh`、未指定時は `windowsGh` に従う。[後述](#git-gh-gh-の資格情報で-github-へ通す)) | いつも | 有る |
 | 50 | `local-env` | マシンローカルの環境変数のファイル `%USERPROFILE%\.config\pjp\env` を、無ければ作り、頭の「dotfiles が書く欄」を、つないだ skill の `pjp-env.txt` から書き直す (Linux の `bootstrap-local-env` と同じ印と書き直し方。欄の外の行と値には触れない。dotfiles の節は入れない。[後述](#マシンローカルの環境変数-configpjpenv)) | `privateSkills` | 有る |
 | 50 | `notion` | ホストの値の `[notion]` (旧 `[claude.notion]`) から `%USERPROFILE%\.local\state\dotfiles\notion.json` を書き、残存する旧 `claude-notion.json` を削除する | `windowsClaudeCode`・`windowsAgy`・`windowsCodex`・`privateSkills` のいずれか | 有る |
 | 50 | `one-password` | 廃止した控え `%USERPROFILE%\.local\state\dotfiles\one-password.json` (前の版のこの手順が書いた) が残っていれば、apply で消す (check と dry-run は消さない)。1Password の有無は、skill と CLAUDE.md・AGENTS.md を配る手順が `[tools] onePassword` で出し分ける | いつも | 有る |
@@ -1849,7 +1851,7 @@ pjp-ghq-pull --root $env:TEMP\ghq-try          # 試すときは ~\ghq でなく
 - Linux と違うところ:
   - git は窓の無い別の console (`CREATE_NO_WINDOW`) で起こす (pjp-ghq-pull の端末を git・ssh に渡さない。Linux の新しい session に当たる)。fetch が時間切れになると、git を入れた Job Object ごと (ssh・git-remote-https などの孫も) 止める。Linux の SIGTERM のような穏やかな止め方は無いので、git が一時ファイル (`.git/objects/pack/tmp_pack_*` など) を残すことがある (次の fetch・`git gc` が片付ける)
   - 前回の選択は `%USERPROFILE%\.local\state\pjp-ghq-pull\deselected` (`XDG_STATE_HOME` があればその下)。HOME の環境変数があればそちらを使う
-  - gitViaGh の状態ファイル (`~/.local/state/dotfiles/git-via-gh.json`) を runner は置かないので、fetch は素の git (`core.sshCommand` の OpenSSH。[git の設定](#git-の設定)) で打つ。`--via-gh` を付ければ `git gh` で打つ (PATH に `git-gh` と、`gh auth login` 済みの gh が要る)
+  - gitViaGh の状態ファイル (`~/.local/state/dotfiles/git-via-gh.json`) は runner の手順 `git-gh` が書く (`windowsGh` が on、または `[agents] gitViaGh = true` のホストで `enable: true`)。`enable: true` のホストでは引数なしで `git gh` (`%LOCALAPPDATA%\dotfiles\bin\git-gh.exe`) で fetch し、1 回だけ SSH (素の git) で通すなら `--no-via-gh` を付ける (`enable: false` のホストでは `--via-gh` で `git gh` に切り替えられる。[git-gh](#git-gh-gh-の資格情報で-github-へ通す))
 
 ### git の設定
 
@@ -1903,6 +1905,23 @@ WSL と違うもの:
   `i/lf w/crlf` の行)。その repo に `git config core.autocrlf true` を書けば今までどおり。bootstrap の clone は repo に `false` を書いてある
 - git は `XDG_CONFIG_HOME` があれば `%XDG_CONFIG_HOME%\git\config` を、無ければ `$HOME\.config\git\config` を読む。どちらかの環境変数で git が別の場所を
   読むなら ⚠ で知らせる (ここに置いた設定は効かない)
+
+### git-gh (gh の資格情報で GitHub へ通す)
+
+Linux の `nix/pkgs/git-gh` と `nix/home/modules/agents.nix` (`git-via-gh.json`) に当たる手順 `git-gh` (order 50、いつも on)。
+`~/.gitconfig` や repo の `origin` URL を書き換えずに、GitHub との通信だけを gh の資格情報 (HTTPS) に向けて git を呼べるようにする。
+
+```powershell
+dotfiles check --steps git-gh                  # 差を見る (何も書かない)
+dotfiles apply --steps git-gh                  # git-gh.exe の配置・PATH 追加・git-via-gh.json の書き出し
+git gh fetch --prune                           # GitHub への通信だけ gh の HTTPS で実行 (新しい PowerShell から)
+```
+
+- `%LOCALAPPDATA%\dotfiles\bin\git-gh.exe` (runner の exe の写し) を置き、置き場をユーザーの PATH に足す。Git for Windows は `git gh <コマンド>` を PATH の `git-gh.exe` として呼ぶ
+- 振る舞いは Linux の `nix/pkgs/git-gh` と同じ:
+  - `gh` が PATH に無ければ案内を出して終了コード 127、`gh auth token --hostname github.com` が失敗すれば `gh auth login --web -h github.com -p https -s workflow` の案内と gh の stderr を出して終了コード 1 で止める
+  - `git` を 4 組の `-c` (`credential.https://github.com.helper=`・`url.https://github.com/.insteadOf=git@github.com:`・`url.https://github.com/.insteadOf=ssh://git@github.com/`・`credential.https://github.com.helper=!'<gh>' auth git-credential`) と `GCM_INTERACTIVE=never` 付きで起動し、引数と終了コードをそのまま透過する
+- あわせて `%USERPROFILE%\.local\state\dotfiles\git-via-gh.json` (`{"enable":true}` / `{"enable":false}`) を書き出す。`enable` の値は `[agents] gitViaGh` の明示値、未指定時は道具 `windowsGh` の値に従う (`minimum` で gh を使わない PC は `false`、`almost`・`all` や `windowsGh = true` の PC は `true`)。`pjp-ghq-pull` と `dotfiles.ps1` の fetch 系略語がこのファイルを読む
 
 ### herdr-app の mod
 
@@ -3323,6 +3342,13 @@ alias の名前と中身は WSL の fish の abbr (`nix/home/modules/fish.nix`) 
 | `agy-selector` | `agent-selector agy` (`a` と同じ) |
 | `x` | `agent-selector codex` (Codex CLI。打ってすぐ Enter で `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.3-astra --dangerously-bypass-approvals-and-sandbox --no-daemon`) |
 | `codex-selector` | `agent-selector codex` (`x` と同じ) |
+| `gcl` | `git gh clone --recurse-submodules` (`git-via-gh.json` の `enable` が `true` のとき。`false`・未配置時は `git clone --recurse-submodules`) |
+| `gf` | `git gh fetch --prune` (`enable` に応じて `git gh` / `git`) |
+| `gfp` | `git gh fetch --prune && git gh pull` (`enable` に応じて `git gh` / `git`。Windows PowerShell 5.1 では `&&` の代わりに `; if ($?) { ... }`) |
+| `gfp-base` | `git fetch --prune && git pull` (`enable` によらず素の `git` 固定。5.1 では `; if ($?) { ... }`) |
+| `gfp-gh` | `git gh fetch --prune && git gh pull` (`enable` によらず `git gh` 固定。5.1 では `; if ($?) { ... }`) |
+| `gpul` | `git gh pull` (`enable` に応じて `git gh` / `git`) |
+| `gpull` | `git gh pull` (`gpul` と同じ) |
 
 `c` が起こすのは Windows に入れた `claude.exe` (GitHub の release の zip から `%LOCALAPPDATA%\Programs\claude-code` に、
 dotfiles が固定した版で入れる。[後述](#claude-code)) を叩き、WSL の claude とは別のもの (版は同じ)。

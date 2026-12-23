@@ -1,10 +1,10 @@
-//! gitViaGh (dotfiles.claude.gitViaGh.enable)。on のマシンでは fetch を git gh (gh の資格情報で HTTPS) で打つ。
+//! gitViaGh (dotfiles.agents.gitViaGh.enable)。on のマシンでは fetch を git gh (gh の資格情報で HTTPS) で打つ。
 //!
-//! 値は home-manager が ~/.local/state/dotfiles/git-via-gh.json に {"enable":true} の形で置く。setup の git_github と
-//! 同じく "enable" の値が true のときだけ on と読み、ファイルが無い・読めない・ほかの値なら off。
+//! 値は Linux では home-manager、Windows では runner の `git-gh` 手順が ~/.local/state/dotfiles/git-via-gh.json に
+//! {"enable":true} の形で置く。setup の git_github と同じく "enable" の値が true のときだけ on と読み、
+//! ファイルが無い・読めない・ほかの値なら off。
 //! on なのに git-gh か gh が無い・gh が github.com にログインしていないときは、ssh へ黙って倒さずに止める
-//! (WSL では ssh が repo の数だけ 1Password の承認を出しかねない)。
-//! Windows の runner はこのファイルを置かないので、Windows では --via-gh を付けたときだけ on になる。
+//! (WSL・Windows の SSH 中継環境では ssh が repo の数だけ 1Password の承認を出しかねない)。
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -49,7 +49,7 @@ pub fn preflight(path: &OsStr) -> Result<(), String> {
     const SKIP: &str = "この回だけ ssh (素の git) で通すなら --no-via-gh を付けてください。";
     if find_in(path, "git-gh", GIT_EXTS).is_none() {
         return Err(format!(
-            "gitViaGh が on ですが、git-gh が PATH にありません (dotfiles の home-manager が入れます)。{SKIP}"
+            "gitViaGh が on ですが、git-gh が PATH にありません (Linux は dotfiles の home-manager、Windows は dotfiles apply の git-gh 手順が入れます)。{SKIP}"
         ));
     }
     let Some(gh) = find_in(path, "gh", COMMAND_EXTS) else {
