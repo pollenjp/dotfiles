@@ -6,8 +6,8 @@ dotfiles は Windows のアプリを版を固定して入れる。新しい版�
 
 - 人が読む形で出す: `nix/scripts/windows-pin-updates.sh --candidates [--grace 1,3,7] [<名前>…]` (gh のログインが要る。新しい版と出た日・URL・
   見送った理由・版を書くファイル・上げ方の `win/README.md` の節・見送りの一覧の場所が出る)
-- winget で入れるものは winget の版だけを数える (GitHub にあって winget にまだ無い版は上げ先にならない)。出た日の引き方は `win/README.md` の
-  「固定した版より新しい版の知らせ」
+- winget で入れるものは winget の版だけを数える (GitHub にあって winget にまだ無い版は上げ先にならない)。gcloud の出た日は GCS に
+  置かれた日時。ほかの引き方は `win/README.md` の「固定した版より新しい版の知らせ」
 - 口の JSON で `error` のある名前は確かめられていない。その名前は上げず、わけを報告と PR の本文に書く
 - `cua-driver` は口に載っていない。新しい版は runner の `pin-updates` の知らせか GitHub の release で確かめ、`win/README.md` の
   「Cua Driver の新しい版が出たとき」のとおり上げる
@@ -41,6 +41,7 @@ vs-buildtools・rustup は「bootstrap の固定した版の新しい版が出�
 | `starship` | Linux と違う版を選ぶなら、わけを PR の本文に書く |
 | `agy` | winget の manifest が `InstallerType: portable`・`Commands: [agy]`・`cli_windows_x64.exe` / `cli_windows_arm64.exe` のままかを見る |
 | `thorium`・`glab` | winget の manifest の `ProductCode` と `Scope: user` が変わっていないかを見る |
+| `aws-cli` | winget の manifest の `Scope: user` と `AWSCLIV2-User-<版>.msi` の構成が変わっていないかを見る |
 | `orca` | winget の manifest の `ProductCode` が変わっていないか、`Scope` が書かれていないかを見る |
 
 - 上げる前に release notes (CHANGELOG) を読み、設定・置き場所・更新の仕組みに触る変更が無いかを見る。気になる変更があれば、PR を出す前に
@@ -64,7 +65,7 @@ codex・herdr-core は `~/dotfiles/setup --self-update --update` で入る。PR 
 
 | 名前 | `dotfiles --self-update apply` のあと |
 | --- | --- |
-| `ntn`・`ghq`・`fzf`・`starship`・`mise`・`claude-code`・`codex`・`glab`・`cua-driver` | runner が固定した版に揃える (UAC は出ない。昇格していない PowerShell で流す。昇格した会話では portable の道具が止まる)。その exe が動いていると ⚠ で止まるので、閉じてから `Install-<道具>` (名前は `Install-ClaudeCode`・`Install-CuaDriver` の形。claude-code は Claude Code の会話を全部閉じてから流す。mise は shims から起こした python などの間も動いている) |
+| `ntn`・`ghq`・`fzf`・`starship`・`mise`・`claude-code`・`codex`・`glab`・`aws-cli`・`gcloud`・`cua-driver` | runner が固定した版に揃える (UAC は出ない。昇格していない PowerShell で流す。昇格した会話では portable の道具が止まる)。その exe が動いていると ⚠ で止まるので、閉じてから `Install-<道具>` (名前は `Install-ClaudeCode`・`Install-CuaDriver` の形。claude-code は Claude Code の会話を全部閉じてから流す。mise は shims から起こした python などの間も動いている) |
 | `agy`・`thorium`・`orca`・`tailscale` | 固定した版は、新しく入れるときの版。入っている版の方が新しければ揃っている扱い (下げない)。古ければ ⚠ が出るので、自動更新を待つ (agy・orca・tailscale) か、アプリを閉じてから、昇格していない PowerShell で `Install-<道具>` (`Install-Agy` の形。tailscale は UAC の確認が出て、上げる間は接続が切れる) |
 | `openssh` | ⚠ が出る (入れ替えるホスト (`windowsOpenssh`) だけ)。動いている `ssh.exe` を閉じてから `Install-OpenSSH` (UAC が 1 回出る)。sshd を入れたマシン (`windowsSshd`) では、続けて `Install-Sshd` で揃える (上げ直した MSI が 22 番の受信の許可を有効に戻す。SSH でつないだ会話は入れ直す間に切れる) |
 | `google-japanese-input` | ⚠ が出る。日本語入力を使っているアプリをできるだけ閉じてから `Install-GoogleJapaneseInput` (UAC の確認が出る) |

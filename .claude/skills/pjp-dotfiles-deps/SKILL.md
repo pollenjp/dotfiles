@@ -5,8 +5,8 @@ description: >-
   見つけて段ごとに読む。「dotfiles を更新して」「dotfiles の依存を上げて」「dotfiles に package update して」「Windows に固定した版を上げて」と
   言われてこの skill を先に開いたら、ここから始めず、依存の更新の skill の流れで進め、その段でここの節を読む。閉包スキャンが whitelist に無い
   findings で止めたとき、Windows に固定した版 (OpenSSH・Google 日本語入力・ntn・Claude Code・Tailscale・ghq・fzf・starship・mise・Codex CLI・
-  Antigravity (agy)・Thorium Reader・Orca・GitLab CLI (glab)・herdr-app・herdr-core と、bootstrap の Git for Windows・gh・PowerShell 7・
-  Visual Studio Build Tools・rustup) の上げ先を聞くとき、merge の後の反映 (setup・mise の go と node・Windows のアプリ) を案内するときに読む。
+  Antigravity (agy)・Thorium Reader・Orca・GitLab CLI (glab)・AWS CLI・Google Cloud CLI (gcloud)・herdr-app・herdr-core と、bootstrap の
+  Git for Windows・gh・PowerShell 7・Visual Studio Build Tools・rustup) の上げ先を聞くとき、merge の後の反映 (setup・mise の go と node・Windows のアプリ) を案内するときに読む。
 metadata:
   pjp-extends: deps
 ---

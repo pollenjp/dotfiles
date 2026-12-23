@@ -56,6 +56,8 @@ on:
       - "win/orca/skipped-versions.txt"
       - "win/glab/Install-Glab.ps1"
       - "win/glab/skipped-versions.txt"
+      - "win/aws-cli/Install-AwsCli.ps1"
+      - "win/aws-cli/skipped-versions.txt"
       - "win/bootstrap/Install-Bootstrap.ps1"
       - "win/bootstrap/skipped-versions/**"
       - "nix/scripts/check-winget-version.sh"
@@ -135,6 +137,11 @@ jobs:
             title: Windows の GitLab CLI (glab)
             section: GitLab CLI (glab) の新しい版が出たとき
             anchor: gitlab-cli-glab-の新しい版が出たとき
+          # AWS CLI (aws。Windows の runner の手順 aws-cli が入れて揃える。ホストの値の [tools] windowsAwsCli が on のマシンだけ)
+          - package: aws-cli
+            title: Windows の AWS CLI
+            section: AWS CLI の新しい版が出たとき
+            anchor: aws-cli-の新しい版が出たとき
           # bootstrap (win/bootstrap/Install-Bootstrap.ps1) が入れる 5 つ。手順の節は 1 つにまとめてある
           - package: git
             title: Windows の Git for Windows

@@ -19,7 +19,7 @@
 //! 写し (`sshd_allow`。ホストの値の `[sshd] allowUsers`・`allowFrom`) と、tailnet から開けるポートの写し (`sshd_ports`。ホストの値の
 //! `[sshd.tailnetTcpPorts]`) を置く。
 //!
-//! Windows にしか無い手順 (winget・ask-reason・link-picker・t3-code・claude-desktop・ghq・fzf・starship・mise・codex・agy・thorium・orca・glab・chrome・1password) は WSL の wrapper を持たなかったので、判断は同じ型の Policy で
+//! Windows にしか無い手順 (winget・ask-reason・link-picker・t3-code・claude-desktop・ghq・fzf・starship・mise・codex・agy・thorium・orca・glab・aws-cli・gcloud・chrome・1password) は WSL の wrapper を持たなかったので、判断は同じ型の Policy で
 //! 決め、ps1 の締めの行の文言と出力の印は試験が ps1 の字と突き合わせる。winget の portable の道具 (ntn・ghq・fzf・starship・mise) の ps1 は、
 //! 締めの行と見張りの行を
 //! 共通の枠 (`win/winget/WingetPortable.ps1`) が組むので、試験は枠の字に道具の表の値を入れてから突き合わせる。枠は、昇格した会話 (winget 1.30 以降) では
@@ -1504,6 +1504,111 @@ pub const SPECS: &[Ps1Spec] = &[
         notices: &[],
         alerts: &[],
     },
+    // AWS CLI (aws。Windows にしか無い手順。WSL の setup には無い)。道具の switch windowsAwsCli で on/off (almost・all で on、minimum で off)。
+    // user スコープの WiX MSI installer (winget の Amazon.AWSCLI) で UAC は出ない。常駐しない CLI ツールのため版のずれも揃える (Policy::Sync)。
+    // machine スコープが入っている・版が読めない・固定した版が winget に無いときは ps1 が「→ ※ の手順で直す」を出して 1 を返し、runner は直さない
+    Ps1Spec {
+        id: "aws-cli",
+        order: 97,
+        title: "AWS CLI (aws) を固定した版に揃える",
+        gate: Gate::Tool("windowsAwsCli"),
+        script: "win/aws-cli/Install-AwsCli.ps1",
+        command: "Install-AwsCli",
+        subject: "Windows の AWS CLI",
+        package: "AWS CLI (winget の Amazon.AWSCLI)",
+        header: Header::Contains("aws-cli (winget の Amazon.AWSCLI"),
+        check_secs: 120,
+        install_secs: 600,
+        policy: Policy::Sync,
+        uac: false,
+        ok_text: "Windows の AWS CLI は、dotfiles で固定した版に揃っています。",
+        installed: &[
+            "Windows に AWS CLI を入れました (固定した版と pin が揃っています)。新しい PowerShell から aws と打てます。",
+        ],
+        synced: &["Windows の AWS CLI を揃えました (固定した版と pin が揃っています)。"],
+        manual_fix: &[
+            "揃えるには PowerShell で Install-AwsCli を打つ (入れ替えるときは、動いている aws を先に終わらせる)",
+        ],
+        sync_fix: &[
+            "揃えるには PowerShell で Install-AwsCli を打つか、dotfiles apply --steps aws-cli を流し直す (入れ替えるときは、動いている aws を先に終わらせる)",
+        ],
+        releases_file: None,
+        ssh_relay: false,
+        sshd_keys: false,
+        one_password: false,
+        link_picker: false,
+        pjpd: false,
+        missing_blocked: Some("winget show --versions に無い"),
+        output_fixes: &[
+            (
+                "machine スコープの AWS CLI が入っている",
+                "machine スコープの AWS CLI が入っているので、user スコープを入れない。PowerShell で winget uninstall --id Amazon.AWSCLI --exact --scope machine を打って外し (UAC の確認が出る)、dotfiles apply --steps aws-cli を流し直す (win/README.md の「AWS CLI」)",
+            ),
+            (
+                "winget show --versions に無い",
+                "固定した版が winget に無いので、入れることも揃えることもできない。repo の版 (Install-AwsCli.ps1 の -Version) を winget show --id Amazon.AWSCLI --versions にある版へ変える",
+            ),
+            (
+                "比べられない",
+                "入っている版が読めないので、揃えられない。上の ※ のとおり、PowerShell で winget list --id Amazon.AWSCLI を打って入っている版を確かめる",
+            ),
+        ],
+        install_notice: None,
+        sync_notice: None,
+        check_hang: None,
+        leftover: None,
+        notices: &[],
+        alerts: &[],
+    },
+    // Google Cloud CLI (gcloud。Windows にしか無い手順。WSL の setup には無い)。道具の switch windowsGcloud で on/off (almost・all で on、minimum で off)。
+    // GCS の bundled-python zip を curl.exe で取得し、dotfiles 側の固定 SHA-256 と照合してから %LOCALAPPDATA%\Programs\google-cloud-sdk へ展開・
+    // bin をユーザー PATH へ追加する (UAC は出ない)。常駐しない CLI ツールのため版のずれも揃える (Policy::Sync)
+    Ps1Spec {
+        id: "gcloud",
+        order: 97,
+        title: "Google Cloud CLI (gcloud) を固定した版 (GCS zip + 固定 SHA-256) に揃える",
+        gate: Gate::Tool("windowsGcloud"),
+        script: "win/gcloud/Install-Gcloud.ps1",
+        command: "Install-Gcloud",
+        subject: "Windows の Google Cloud CLI (gcloud)",
+        package: "Google Cloud CLI (GCS の bundled-python zip)",
+        header: Header::Contains("Google Cloud CLI (gcloud、"),
+        check_secs: 60,
+        // 約 107 MB の zip ダウンロード + 約 34,000 ファイル展開
+        install_secs: 1800,
+        policy: Policy::Sync,
+        uac: false,
+        ok_text: "Windows の Google Cloud CLI (gcloud) は、dotfiles で固定した版に揃っています。",
+        installed: &[
+            "Windows に Google Cloud CLI (gcloud) を入れました (%LOCALAPPDATA%\\Programs\\google-cloud-sdk に展開し、bin をユーザーの PATH に足しました)。新しい PowerShell から gcloud と打てます。",
+        ],
+        synced: &[
+            "Windows の Google Cloud CLI (gcloud) を揃えました (固定した版とユーザーの PATH の bin が揃っています)。",
+        ],
+        manual_fix: &[
+            "PATH のずれや非対応アーキテクチャは揃える手順では直らない。上の ※ の行の手順で直す (win/README.md の「Google Cloud CLI (gcloud)」)",
+        ],
+        sync_fix: &[
+            "揃えるには PowerShell で Install-Gcloud を打つか、dotfiles apply --steps gcloud を流し直す (入れ替えるときは、動いている gcloud / gsutil / bq を先に終わらせる)",
+        ],
+        releases_file: None,
+        ssh_relay: false,
+        sshd_keys: false,
+        one_password: false,
+        link_picker: false,
+        pjpd: false,
+        missing_blocked: None,
+        output_fixes: &[(
+            "PATH で dotfiles の gcloud より先に別の gcloud が引かれる",
+            "上の ※ の行の dir の gcloud (公式インストーラなど) を外すか、その dir を PATH から外す (win/README.md の「Google Cloud CLI (gcloud)」)",
+        )],
+        install_notice: None,
+        sync_notice: None,
+        check_hang: Some("-Check はネットワークを使わないので、pwsh が止まっているかもしれない"),
+        leftover: None,
+        notices: &[],
+        alerts: &[],
+    },
     // Google Chrome (Windows にしか無い手順。WSL の setup には無い)。道具の switch windowsChrome で on/off (all で on、minimum では off。
     // UAC の確認を通せない PC (会社の PC など) があるので minimum に入れない)。版は固定しない (Chrome が自分で上げる。winget の
     // Google.Chrome は最新版の MSI しか持たない)。chrome.exe が Program Files か %LOCALAPPDATA% にあれば (winget 以外で入れたものも)
@@ -2145,7 +2250,7 @@ impl Step for Ps1Step {
                 ..WingetNeeds::default()
             },
             "google-ime-install" | "openssh" | "tailscale" | "t3-code" | "thorium" | "orca"
-            | "glab" | "claude-desktop" => WingetNeeds {
+            | "glab" | "aws-cli" | "claude-desktop" => WingetNeeds {
                 pins: true,
                 direct_winget: true,
                 ..WingetNeeds::default()
@@ -2174,7 +2279,7 @@ impl Step for Ps1Step {
             "sshd" => &["openssh"],
             "google-ime-install" | "openssh" | "tailscale" | "claude-code" | "ntn" | "t3-code"
             | "claude-desktop" | "ghq" | "fzf" | "starship" | "mise" | "agy" | "thorium"
-            | "orca" | "glab" | "codex" => &["winget"],
+            | "orca" | "glab" | "aws-cli" | "codex" => &["winget"],
             _ => &[],
         }
     }

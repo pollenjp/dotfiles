@@ -428,6 +428,7 @@
           # これも scripts/ を丸ごと渡す (git_github() を持つ script を全部見る)
           git-github-helpers-test = scriptTest "git-github-helpers" ./scripts;
           check-winget-version-test = scriptTest "check-winget-version" ./scripts/check-winget-version.sh;
+          check-gcloud-version-test = scriptTest "check-gcloud-version" ./scripts/check-gcloud-version.sh;
           check-herdr-app-installers-test = scriptTest "check-herdr-app-installers" ./scripts/check-herdr-app-installers.sh;
           check-herdr-app-version-test = scriptTest "check-herdr-app-version" ./scripts/check-herdr-app-version.sh;
           check-codex-version-test = scriptTest "check-codex-version" ./scripts/check-codex-version.sh;

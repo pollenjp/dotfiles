@@ -13,6 +13,11 @@
 
 ## Unreleased
 
+- **Windows に AWS CLI (`aws`) と Google Cloud CLI (`gcloud`) を導入・更新監視する設定を追加しました。**
+  - **AWS CLI (`aws-cli`)**: `win/aws-cli/Install-AwsCli.ps1` (PowerShell では `Install-AwsCli`) が winget の `Amazon.AWSCLI` を `--scope user --silent` (UAC なし) で固定した版 (`2.44.1`) に揃えます (`Policy::Sync`)。machine スコープ (`HKLM`) が既に入っているときは二重導入を避けて外し方を案内し、MSI の 4 桁 `DisplayVersion` (`2.44.1.0`) を 3 桁に正規化して比較します。`pin-updates`・`winget-versions`・`windows-pin-updates.sh` へも組み込みました。
+  - **Google Cloud CLI (`gcloud`)**: `win/gcloud/Install-Gcloud.ps1` (PowerShell では `Install-Gcloud`) が GCS の bundled-python 同梱版 zip (`google-cloud-sdk-596.0.0-windows-x86_64-bundled-python.zip`、ホストの Python 不要) を `curl.exe` で取得し、dotfiles 側の固定 SHA-256 と厳格に照合したうえで Path Traversal を検査してから `%LOCALAPPDATA%\Programs\google-cloud-sdk` へ展開し、`bin` をユーザー PATH に追加します (UAC なし・`Policy::Sync`)。GCS JSON API (`timeCreated`) ベースの 7 日猶予更新監視 (`nix/scripts/check-gcloud-version.sh`・`.github/workflows/gcloud-version.yml`・`pin-updates`・`windows-pin-updates.sh`) も追加しました。
+  - **グループ既定**: 新しい switch `windowsAwsCli`・`windowsGcloud` は `almost`・`all` で既定 on、`minimum` で既定 off です (`nix/groups.md`・`win/runner/groups.json`)。反映は Windows で `dotfiles --self-update apply` (`--steps aws-cli,gcloud` で絞れる) です。
+
 ## 1.20.0 — 2026-12-23
 
 - **子の CLI・effort・モデル・アカウントを、ハブ PC の `~/.config/pjp/hub.toml` の `[child]` と `~/.config/pjp/child-rules.md` で切り替えられるようにしました。** `hub.toml` の `[child]` (CLI ごとは `[child.claude]`・`[child.agy]`・`[child.codex]`) には既定の CLI・effort・モデル・アカウントと effort の上限 (`max_effort`) を書き、`pjp child new`・`pjp child restart` が次の子から使います。両方のコマンドに `--model <id>` と、上限を外す `--no-effort-cap` を足しました。`child-rules.md` には指揮役が読む運用ルールを文で書きます。読んでいない版があると、`pjp child new` は 1 回止まってルールを見せます。今のルールは `pjp child rules` で読めて、`pjp hub hello` にも出ます (#586)。
