@@ -41,6 +41,16 @@ pub const AGY_EXE: &str = if cfg!(windows) { "agy.exe" } else { "agy" };
 /// PATH で探す Codex CLI の exe (Windows は winget の codex.exe。ほかの OS の名前は試験のため)
 pub const CODEX_EXE: &str = if cfg!(windows) { "codex.exe" } else { "codex" };
 
+/// `git-gh` が PATH からコマンドを探すときに試す拡張子 (Windows は `.exe` を最優先し、テスト用に `.cmd`・`.bat` も許す)
+#[cfg(windows)]
+const PATH_EXTS: &[&str] = &[".exe", ".cmd", ".bat"];
+#[cfg(not(windows))]
+const PATH_EXTS: &[&str] = &[""];
+
+/// `git-gh` が止まったときに添える案内 (Linux の `nix/pkgs/git-gh/default.nix` と同じ)
+const GIT_GH_HINT: &str =
+    "  gh を通さずに ssh で通すなら、git gh ではなく git で打ってください (gfp なら gfp-base)。";
+
 /// exe の名前 (拡張子を除き小文字) が `agy-git` かどうか。
 pub fn is_agy_git_exe(exe: &Path) -> bool {
     exe.file_stem()
@@ -51,6 +61,123 @@ pub fn is_agy_git_exe(exe: &Path) -> bool {
 pub fn is_codex_git_exe(exe: &Path) -> bool {
     exe.file_stem()
         .is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case("codex-git"))
+}
+
+/// exe の名前 (拡張子を除き小文字) が `git-gh` かどうか。
+pub fn is_git_gh_exe(exe: &Path) -> bool {
+    exe.file_stem()
+        .is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case("git-gh"))
+}
+
+/// 絶対パスの PATH 要素から `name` (拡張子 `PATH_EXTS`) の実行ファイルを探す。
+pub fn find_on_path(path: Option<&OsStr>, name: &str) -> Option<PathBuf> {
+    let path = path?;
+    std::env::split_paths(path)
+        .filter(|d| d.is_absolute())
+        .find_map(|dir| {
+            PATH_EXTS
+                .iter()
+                .map(|ext| dir.join(format!("{name}{ext}")))
+                .find(|c| c.is_file())
+        })
+}
+
+/// `git-gh` が `credential.https://github.com.helper` に渡す値 (`!'<gh>' auth git-credential`)。
+/// git は `!` 付きの helper を shell (Windows では Git for Windows の sh) で起こすので、`\` を `/` にし、空白や特殊文字のために `'…'` で囲む。
+pub fn git_gh_helper_value(gh: &Path) -> String {
+    let path = gh.to_string_lossy().replace('\\', "/");
+    format!("!'{}' auth git-credential", path.replace('\'', "'\\''"))
+}
+
+/// `git-gh` が `git` の先頭へ渡す `-c <k>=<v>` の 4 組 (Linux の `nix/pkgs/git-gh/default.nix` と同じ順・同じ意味)。
+pub fn git_gh_config_args(gh: &Path) -> Vec<String> {
+    vec![
+        "-c".to_string(),
+        "credential.https://github.com.helper=".to_string(),
+        "-c".to_string(),
+        "url.https://github.com/.insteadOf=git@github.com:".to_string(),
+        "-c".to_string(),
+        "url.https://github.com/.insteadOf=ssh://git@github.com/".to_string(),
+        "-c".to_string(),
+        format!(
+            "credential.https://github.com.helper={}",
+            git_gh_helper_value(gh)
+        ),
+    ]
+}
+
+/// `git-gh` 起動の準備: PATH から `gh` と `git` を探し、`gh auth token --hostname github.com` が通ることを確かめる。
+/// 失敗時は `(終了コード, stderr に出す文)` を返す (gh 無し 127・未ログイン 1・git 無し 127)。
+pub fn prepare_git_gh(path: Option<&OsStr>) -> Result<(PathBuf, PathBuf), (i32, String)> {
+    let Some(gh) = find_on_path(path, "gh") else {
+        return Err((
+            127,
+            format!(
+                "git-gh: gh が見つかりません。GitHub へ gh の資格情報で通すには gh が要ります。\n{GIT_GH_HINT}"
+            ),
+        ));
+    };
+    let mut check = std::process::Command::new(&gh);
+    check
+        .args(["auth", "token", "--hostname", "github.com"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    if let Some(p) = path {
+        check.env("PATH", p);
+    }
+    match check.output() {
+        Ok(out) if out.status.success() => {}
+        Ok(out) => {
+            let reason = String::from_utf8_lossy(&out.stderr);
+            let reason = reason.trim();
+            let mut msg = "git-gh: gh が github.com にログインしていません。gh auth login --web -h github.com -p https -s workflow でログインしてください (Authenticate Git の問いは n)。".to_string();
+            if !reason.is_empty() {
+                for line in reason.lines() {
+                    msg.push_str(&format!("\n  gh: {line}"));
+                }
+            }
+            msg.push('\n');
+            msg.push_str(GIT_GH_HINT);
+            return Err((1, msg));
+        }
+        Err(e) => {
+            return Err((
+                1,
+                format!(
+                    "git-gh: gh が github.com にログインしていません。gh auth login --web -h github.com -p https -s workflow でログインしてください (Authenticate Git の問いは n)。\n  gh: {} を起こせません ({e})\n{GIT_GH_HINT}",
+                    gh.display()
+                ),
+            ));
+        }
+    }
+    let Some(git) = find_on_path(path, "git") else {
+        return Err((
+            127,
+            format!("git-gh: git が PATH に見つかりません。\n{GIT_GH_HINT}"),
+        ));
+    };
+    Ok((git, gh))
+}
+
+/// `git-gh` として `git` を 4 組の `-c` と `GCM_INTERACTIVE=never` 付きで起こし、子の終了コードを返す。
+pub fn run_git_gh(git: &Path, gh: &Path, path: Option<&OsStr>, args: &[OsString]) -> i32 {
+    #[cfg(windows)]
+    let _ = console_ctrl::pass_to_children();
+    let mut cmd = std::process::Command::new(git);
+    cmd.args(git_gh_config_args(gh));
+    cmd.args(args);
+    cmd.env("GCM_INTERACTIVE", "never");
+    if let Some(p) = path {
+        cmd.env("PATH", p);
+    }
+    match cmd.status() {
+        Ok(s) => s.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("git-gh: {} を起こせません ({e})", git.display());
+            1
+        }
+    }
 }
 
 /// `agy-git` 起動時に PATH から `agy.exe` を解決する。
@@ -378,10 +505,20 @@ pub fn run(name: &str, launch: &Launch, args: &[OsString]) -> i32 {
     }
 }
 
-/// この exe の名前が `agy-git`・`codex-git` または `claude-<名前>` なら launcher として動き、終了コードを返す。そうでなければ None (runner として動く)。
+/// この exe の名前が `git-gh`・`agy-git`・`codex-git` または `claude-<名前>` なら launcher として動き、終了コードを返す。そうでなければ None (runner として動く)。
 pub fn main_if_launcher() -> Option<i32> {
     let exe = std::env::current_exe().ok()?;
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if is_git_gh_exe(&exe) {
+        let path = std::env::var_os("PATH");
+        return Some(match prepare_git_gh(path.as_deref()) {
+            Ok((git, gh)) => run_git_gh(&git, &gh, path.as_deref(), &args),
+            Err((code, msg)) => {
+                eprintln!("{msg}");
+                code
+            }
+        });
+    }
     if is_agy_git_exe(&exe) {
         let path = std::env::var_os("PATH");
         return Some(match prepare_agy_git(path.as_deref()) {
@@ -778,5 +915,45 @@ mod tests {
             t.path().join("bin").join(CODEX_EXE)
         );
         assert_eq!(prepare_codex_git(None).unwrap_err().0, 127);
+    }
+
+    #[test]
+    fn git_gh_launcher_name_and_config_args() {
+        assert!(is_git_gh_exe(Path::new("git-gh.exe")));
+        assert!(is_git_gh_exe(Path::new("git-gh")));
+        assert!(is_git_gh_exe(Path::new("/opt/bin/GIT-GH.EXE")));
+        #[cfg(windows)]
+        assert!(is_git_gh_exe(Path::new(r"C:\bin\GIT-GH.EXE")));
+        assert!(!is_git_gh_exe(Path::new("dotfiles-win.exe")));
+        assert!(!is_git_gh_exe(Path::new("agy-git.exe")));
+
+        let gh = Path::new(r"C:\Program Files\GitHub CLI\gh.exe");
+        assert_eq!(
+            git_gh_helper_value(gh),
+            "!'C:/Program Files/GitHub CLI/gh.exe' auth git-credential"
+        );
+        let quoted = Path::new(r"C:\Users\o'neil\gh.exe");
+        assert_eq!(
+            git_gh_helper_value(quoted),
+            "!'C:/Users/o'\\''neil/gh.exe' auth git-credential"
+        );
+        assert_eq!(
+            git_gh_config_args(gh),
+            vec![
+                "-c",
+                "credential.https://github.com.helper=",
+                "-c",
+                "url.https://github.com/.insteadOf=git@github.com:",
+                "-c",
+                "url.https://github.com/.insteadOf=ssh://git@github.com/",
+                "-c",
+                "credential.https://github.com.helper=!'C:/Program Files/GitHub CLI/gh.exe' auth git-credential",
+            ]
+        );
+
+        let (code, msg) = prepare_git_gh(None).unwrap_err();
+        assert_eq!(code, 127);
+        assert!(msg.contains("gh が見つかりません"), "{msg}");
+        assert!(msg.contains("gfp-base"), "{msg}");
     }
 }
