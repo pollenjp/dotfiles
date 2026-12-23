@@ -222,7 +222,8 @@ metadata:
 | 置くもの | どの repo でも使う手順 | この repo だけの手順と設定（repo の拡張） |
 | `metadata` | `pjp-pack`（pack の割り当て） | `pjp-extends`（拡張の印）。`pjp-pack` は書かない |
 
-- 今ある repo の skill は `pjp-dotfiles-deps`（依存の更新の拡張）だけ。依存の更新の skill（repo の手入れの pack）が、この repo を
+- 今ある repo の skill は `pjp-dotfiles-deps`（依存の更新の拡張）・`pjp-dotfiles-ref-review`（PR の前の参照元の確かめ）・
+  `pjp-agent-models-check`（モデルの選択肢の点検）。`pjp-dotfiles-deps` は、依存の更新の skill（repo の手入れの pack）が、この repo を
   流すときに印（`metadata:` の下に字下げした `pjp-extends: deps` の 1 行）で見つけ、段ごとに節を読む。設定は隣の `deps.toml`
   （[ADR 056](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/056_dep_update_repo_extension_20261115T100845JST/README.md)）。この repo の session では一覧にも出るので、description で入口の依存の更新の skill へ向ける
 - 前はここに `pjp-dotfiles-update`・`pjp-dotfiles-win-pin-update` を置いていた。この repo の更新の手順を、どの repo でも読む
