@@ -51,7 +51,7 @@ program は `pjp-op-env` が起動のときに 1 回の op で値を解いて環
 | 値 | 置き場所 (Windows は `%USERPROFILE%` から同じ相対パス) | ユーザーが自分の端末で入れるコマンド | 有る無し・権限・日数だけを見る |
 | --- | --- | --- | --- |
 | Claude Code の token | `~/.config/claude-accounts/<名前>.env` の `CLAUDE_CODE_OAUTH_TOKEN` (Linux は権限 600 の平文、Windows は DPAPI の暗号文。`op://…` の参照も置ける。素の claude は名前 `default` で、宣言 `dotfiles.claude.tokens.default` のあるホストだけ) | `claude-account set-token <名前>` | `claude-account check <名前>`・`claude-account audit` |
-| Notion の API キー | `~/.config/pjp/env` (`$XDG_CONFIG_HOME` があればその下) の `PJP_NOTION_TOKEN_<名前>` (大文字にし、`-` は `_`) | `pjp notion-profile set-token <名前>` | `pjp notion-token-audit` (棚卸しの skill)・setup の知らせ。有る無しは `pjp notion-profile show`、通るかは `pjp notion-profile check` |
+| Notion の API キー | `~/.config/pjp/env` (`$XDG_CONFIG_HOME` があればその下) の `PJP_NOTION_TOKEN_<名前>` (大文字にし、`-` は `_`) | `pjp notion-profile set-token <名前>` | 棚卸しの skill・setup の知らせ (Windows は runner の notion-tokens)。有る無しは `pjp notion-profile show`、通るかは `pjp notion-profile check` |
 
 - Claude は `set-token` を打たず、そのファイルを開かず (Read・cat・`grep` で行を出すのも)、値を読まない・書かない・出さない。宣言の `item` に
   1Password の参照があれば、ユーザーが Windows のハブで `pjp token-push` を打って全ホストへまとめて入れられる (Claude は `--dry-run` だけ)
@@ -149,7 +149,8 @@ op も承認も要らず、道具のための `.env` の参照も 1Password の�
 - 値を crontab・unit・script・引数に書こうとした・ユーザーの答えを待たずに項目を消そうとした (`op item delete`)
 - 承認の窓が通らなかった op を、聞かずに打ち直そうとした
 - 発行の画面で発行のボタンを自分で押そうとした・ユーザーが押した後のタブを読もうとした
-- `op item create`・`op item edit`・メモを、`new-item.md`・`edit-item.md` を読まずに書こうとした
+- 「場面と読む所」の当たるファイルを読まずに、`op item create`・`op item edit` を打とうとした・メモや `.env` の参照を書こうとした・
+  外の画面での発行を案内しようとした
 <!-- @else -->
 # pjp-secrets
 

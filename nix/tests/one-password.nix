@@ -19,6 +19,7 @@
 #     無いので、実機の組み合わせは作り物で見る。ADR 027)
 #   - skill と共通指示の <!-- @host: onePassword --> (pjp-render。lib/agent-render.nix) が onePassword.enable で出し分けられる: 有りの
 #     ホストの CLAUDE.md と skill pjp-secrets は 1Password の文 (緩める話は無い)、無しのホストは努力義務の短い文 (op の手順は無い)。
+#     pjp-secrets の references (op で項目を作る・直す手順) は有りのホストにだけ配り、無しのホストの SKILL.md は references を指さない。
 #     render した中身は build の結果なので、この check の build で確かめる (下の built)
 {
   lib,
@@ -82,6 +83,7 @@ let
   # render した CLAUDE.md と skill pjp-secrets (build の結果。中身は built で確かめる)
   claudeMd = cfg: cfg.home.file.".claude/CLAUDE.md".source;
   secretsSkill = cfg: cfg.home.file.".claude/skills/pjp-secrets/SKILL.md".source;
+  secretsRefs = cfg: cfg.home.file.".claude/skills/pjp-secrets/references".source;
 
   cases = [
     {
@@ -153,6 +155,10 @@ let
     {
       name = "1Password 無しのホストの CLAUDE.md と pjp-secrets は努力義務の文で、op の手順は無い";
       script = "grep -qF 努力義務 ${claudeMd claudeOff} && ! grep -qF op:// ${claudeMd claudeOff} && grep -qF 努力義務 ${secretsSkill claudeOff} && ! grep -qF pjp-op-env ${secretsSkill claudeOff} && ! grep -qF @host ${secretsSkill claudeOff}";
+    }
+    {
+      name = "pjp-secrets の references は、1Password 有りのホストに全部配り、無しのホストには 1 つも配らず SKILL.md からも指さない";
+      script = ''test "$(ls ${secretsRefs claudeOn})" = "$(ls ${../files/claude/skills/pjp-secrets/references})" && test -z "$(ls -A ${secretsRefs claudeOff})" && ! grep -qF references ${secretsSkill claudeOff}'';
     }
   ];
 

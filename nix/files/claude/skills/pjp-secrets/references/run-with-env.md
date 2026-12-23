@@ -59,8 +59,4 @@
 - cron は PATH が短く cwd も決まらないので、script で PATH (`~/.nix-profile/bin`) と cwd を決める。登録の前に、cron に近い環境
   (`env -i HOME="$HOME" PATH=/usr/bin:/bin <script>`) で `-- true` を起こし、承認の画面を出さずに解けるかを確かめる。`crontab -l` は昔の行の
   平文を出しうるので、中身を出さずに行を足す
-<!-- @else -->
-# 参照を .env に書いて起こす
-
-このホストは 1Password を使わない (dotfiles のホストの設定)。
 <!-- @end -->

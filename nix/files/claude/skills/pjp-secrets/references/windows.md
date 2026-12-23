@@ -60,8 +60,4 @@ URL などに `%` があって cmd を通せないときは、ユーザーにア
 
 `item list`・`item delete`・`whoami` などテンプレートを読まない呼び出しは、PowerShell からそのまま打ってよい:
 `op-reason --reason "<理由>" item list --tags ai-agent`
-<!-- @else -->
-# Windows で op を打つ
-
-このホストは 1Password を使わない (dotfiles のホストの設定)。
 <!-- @end -->
