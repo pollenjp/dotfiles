@@ -649,6 +649,22 @@
               '';
           # setup.sh の手順の並び (bootstrap-mise・bootstrap-claude-skills の後) も見るので、scripts/ を丸ごと渡す
           bootstrap-pjp-test = scriptTest "bootstrap-pjp" ./scripts;
+          # script が読む正本 (pjp-tools の crate の assets/child-rules.md) と、この flake の pjp も渡し、配って衝突を解くまでを本物で通す
+          bootstrap-child-rules-test =
+            let
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./scripts
+                  ./pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md
+                ];
+              };
+            in
+            pkgs.runCommand "bootstrap-child-rules-test" { nativeBuildInputs = [ pkgs.git ]; } ''
+              bash ${./tests/bootstrap-child-rules.test.sh} ${src} ${pjpTools}/bin \
+                '${lib.concatStringsSep "|" (import ./lib/groups.nix).skills.pjp-hc-child.linux}'
+              touch $out
+            '';
           bootstrap-ssh-config-test = scriptTest "bootstrap-ssh-config" ./scripts/bootstrap-ssh-config.sh;
           # repo の dotfiles.txt も渡し、警告なしに欄へ入ることを確かめる
           bootstrap-local-env-test = pkgs.runCommand "bootstrap-local-env-test" { } ''
