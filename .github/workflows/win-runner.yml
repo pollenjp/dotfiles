@@ -24,7 +24,7 @@ name: win-runner
 # (runner の claude-tokens。Linux の CI で nix/lib/claude-tokens.nix の stateText・assertions と突き合わせる)・git の設定の正本 (nix/home/modules/git.toml。Linux の CI で
 # git.nix と direnv.nix が作る home-manager の programs.git と突き合わせる)・c の中身 (nix/home/modules/fish.nix・bash.nix。herdr-app の
 # prefix の mod が Claude Code を起こす argv と突き合わせる)・Google 日本語入力の pjp-google-ime (nix/pkgs/pjp-google-ime/ の .proto の写しと
-# Python の版。Linux の CI で repo の flake から nix で作って突き合わせる。nixpkgs の protobuf の版で振る舞いが変わりうるので nix/flake.lock も)・
+# Go の版。Linux の CI で repo の flake から nix で作って突き合わせる)・flake の nixpkgs と home-manager の版 (nix/flake.lock。突き合わせる Nix の評価が使う)・
 # skill と共通指示の render (runner が path で読む pjp-render の crate。nix/pkgs/pjp-tools/crates/pjp-render と、値を継ぐ workspace の
 # nix/pkgs/pjp-tools/Cargo.toml)・skill の対象のエージェントを評価で読む
 # Nix の小さな読み手 (nix/lib/skill-targets.nix。Linux の CI で runner の skill_targets と突き合わせる)・@host を決めるホストの値 (nix/home/options.nix の
@@ -38,7 +38,7 @@ name: win-runner
 # 突き合わせる。crate 自身の clippy と test も Windows でここが流す。Linux は nix の checks の agent-selector-test・agent-selector-lint) を
 # 読むので、それらを変えた PR でも流す。pjp-ghq-pull の crate (nix/pkgs/pjp-ghq-pull。runner の手順 pjp-ghq-pull が Release から置く) の
 # clippy と test も Windows でここが流す (Linux は nix の checks の pjp-ghq-pull-test・pjp-ghq-pull-lint)。hook ref-review-gate の写した元
-# (.claude/skills/pjp-dotfiles-ref-review/scripts/pr_gate.py。試験が sha256・定数の表を比べ、Linux の CI は python3 で同じ入力を流して突き合わせる)
+# (.claude/skills/pjp-dotfiles-ref-review/scripts/ の pr_gate。試験が sha256・定数の表を比べ、Linux の CI は go で作って同じ入力を流し、突き合わせる)
 # と、その skill の SKILL.md (Windows の印の付け方) も読む。
 on:
   push:
@@ -82,6 +82,8 @@ on:
       - "nix/tests/video-offer-nudge.test.sh"
       - "nix/tests/lang-nudge.test.sh"
       - "nix/tests/ntn-auth-nudge.test.sh"
+      # tests/agent_parity_matrix.rs が Windows 側の 3 エージェント hook・回避策と突き合わせる 6 セルパリティ宣言マトリクス
+      - "nix/tests/agent-parity-matrix.toml"
       # runner の launcher の振る舞いの見本 (.claude.json に初めての画面を済ませた印を入れるとき。Linux と共有する仕様)
       - "nix/tests/fixtures/claude-onboarding/cases.json"
       - "nix/files/agy/**"
@@ -111,7 +113,7 @@ on:
       - "nix/pkgs/agent-selector/**"
       - "nix/pkgs/pjp-ghq-pull/**"
       - "nix/flake.lock"
-      # tests/ref_review_gate.rs が Rust の写し (hook ref-review-gate) と比べる元 (scripts/pr_gate.py) と、Windows の印の付け方を書いた SKILL.md
+      # tests/ref_review_gate.rs が Rust の写し (hook ref-review-gate) と比べる元 (scripts/ の pr_gate) と、Windows の印の付け方を書いた SKILL.md
       - ".claude/skills/pjp-dotfiles-ref-review/**"
       - ".github/workflows/win-runner.yml"
   pull_request:
@@ -154,6 +156,8 @@ on:
       - "nix/tests/video-offer-nudge.test.sh"
       - "nix/tests/lang-nudge.test.sh"
       - "nix/tests/ntn-auth-nudge.test.sh"
+      # tests/agent_parity_matrix.rs が Windows 側の 3 エージェント hook・回避策と突き合わせる 6 セルパリティ宣言マトリクス
+      - "nix/tests/agent-parity-matrix.toml"
       # runner の launcher の振る舞いの見本 (.claude.json に初めての画面を済ませた印を入れるとき。Linux と共有する仕様)
       - "nix/tests/fixtures/claude-onboarding/cases.json"
       - "nix/files/agy/**"
@@ -183,7 +187,7 @@ on:
       - "nix/pkgs/agent-selector/**"
       - "nix/pkgs/pjp-ghq-pull/**"
       - "nix/flake.lock"
-      # tests/ref_review_gate.rs が Rust の写し (hook ref-review-gate) と比べる元 (scripts/pr_gate.py) と、Windows の印の付け方を書いた SKILL.md
+      # tests/ref_review_gate.rs が Rust の写し (hook ref-review-gate) と比べる元 (scripts/ の pr_gate) と、Windows の印の付け方を書いた SKILL.md
       - ".claude/skills/pjp-dotfiles-ref-review/**"
       - ".github/workflows/win-runner.yml"
   workflow_dispatch:
@@ -235,12 +239,12 @@ jobs:
 
       # 1 つの test の束が落ちても、残りの束も流す (Windows の落ち方は手元で流せないので、1 回の run で全部を見る)。Linux では、Rust に写した
       # Claude Code の hook・status line・skillOverrides などを bash の版 (bash と jq。ubuntu の image に入っている) と突き合わせ、hook
-      # ref-review-gate を写した元の pr_gate.py (python3。ubuntu の image に入っている) と突き合わせる (どちらも飛ばさずに落ちる)
+      # ref-review-gate を写した元の pr_gate (go。ubuntu の image に入っている) と突き合わせる (どちらも飛ばさずに落ちる)
       - name: test
         env:
           DOTFILES_WIN_NIX_PARITY: ${{ runner.os == 'Linux' && '1' || '0' }}
           DOTFILES_WIN_BASH_PARITY: ${{ runner.os == 'Linux' && '1' || '0' }}
-          DOTFILES_WIN_PY_PARITY: ${{ runner.os == 'Linux' && '1' || '0' }}
+          DOTFILES_WIN_GO_PARITY: ${{ runner.os == 'Linux' && '1' || '0' }}
         run: cargo test --locked --no-fail-fast
 
       # agent-selector (nix/pkgs/agent-selector) を、runner の手順 agent-selector が作るのと同じ toolchain (この dir の rust-toolchain.toml)

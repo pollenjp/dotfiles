@@ -70,7 +70,7 @@ PR のタイトル・本文と commit の message は public に残る。
 - コメントには、呼ばれる側の事実を書く: 契約 (入力・出力・不変条件)・なぜこの形か・変えたら何が変わるか
 - grep で見えない結合は、コメント (「〜と揃える」) でなく機械で守る。選ぶ順: 1 つの源から生成 > 両方を読む test (見本の fixture) > 印
   (`<name>.LINT.IfChange(<塊の名前>)` と `<name>.LINT.ThenChange(<パス>:<塊の名前>, …)`。`<name>` は
-  `.claude/skills/pjp-dotfiles-ref-review/scripts/check_ifchange.py` の `NAME`)
+  `.claude/skills/pjp-dotfiles-ref-review/scripts/cmd/check_ifchange/main.go` の `Name`)
 - 印は行の頭のコメントに書き (md・html は `<!-- … -->`)、塊の名前を必ず付け、組の塊は互いを指す。印を説明する文と例では、頭の名前を
   `<name>` の置き字のまま書く (本当の名前で書くと、検査が印として読む)
 
@@ -78,9 +78,9 @@ PR のタイトル・本文と commit の message は public に残る。
 
 - PR を出す前 (`gh pr create`・`gh pr ready` の前) に、repo の skill `pjp-dotfiles-ref-review` の手順
   (`.claude/skills/pjp-dotfiles-ref-review/SKILL.md`) を流す。skill を読み込めない agent も、そのファイルを読んで同じ手順を流す
-- 手順の最後に、確かめた HEAD に印を付ける (`python3 .claude/skills/pjp-dotfiles-ref-review/scripts/pr_gate.py mark`。python3 の
+- 手順の最後に、確かめた HEAD に印を付ける (`go -C .claude/skills/pjp-dotfiles-ref-review/scripts tool pr_gate mark`。Go の
   無い Windows では、skill の 9. の `dotfiles-claude.exe ref-review mark`)。印の無い HEAD で `gh pr create`・`gh pr ready` を打つと、
-  hook (Claude Code・Antigravity・Codex CLI。Windows の Claude Code は `dotfiles-claude.exe`) が止める
+  hook (Claude Code・Antigravity・Codex CLI。Windows は `dotfiles-claude.exe` なども) が止める
 <!-- dotfiles-ref.LINT.IfChange(skip) -->
 - 確かめの要らない PR (名前も、印の塊の中も、ほかの program が読む文も変えないもの。誤字の直しだけなど) は、コマンドの頭に
   `REF_REVIEW_SKIP='<わけ>'` (PowerShell では `$env:REF_REVIEW_SKIP='<わけ>';`) を付けて打ち、わけを PR の本文に書く。版を上げる

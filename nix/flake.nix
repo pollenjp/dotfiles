@@ -196,13 +196,14 @@
       #   <名前>.nix       home の設定が作るもの。評価時に assert するので全 system (ビルドして
       #                    確かめる項目は、その system のランナーだけ)
       #
-      # pjp-google-ime (ADR 015。Windows の runner の google-ime が突き合わせる Python の版) の unittest は、protobuf の入った
-      # python と記述子 (Mozc の .proto から作る) が要るので、unittest / scriptTest ではなく専用に組む。
+      # Go の道具 (pjp-who-is-asking・pjp-google-ime) の unittest は、package を doCheck = true に戻して build し、go test を流す
+      # (package の build では流さない)。静的解析は CI の go (scripts/check-go.sh) が見る。
       checks = forAllSystems (
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
           googleIme = pkgs.callPackage ./pkgs/pjp-google-ime { };
+          whoIsAsking = pkgs.callPackage ./pkgs/pjp-who-is-asking { };
           ghqPull = pkgs.callPackage ./pkgs/pjp-ghq-pull { };
           agentSelector = pkgs.callPackage ./pkgs/agent-selector { };
           # ハブと子の道具 (pjp hub・child・mark・pack・render) と入口 pjp (pkgs/pjp-tools。dotfiles-private の ADR 124)
@@ -306,7 +307,8 @@
         }
         // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           pjp-exe-exec-trace-unittest = unittest "pjp-exe-exec-trace";
-          pjp-who-is-asking-unittest = unittest "pjp-who-is-asking";
+          # package を doCheck = true に戻したもの。build の中で go test を流す
+          pjp-who-is-asking-unittest = whoIsAsking.overrideAttrs { doCheck = true; };
           pjp-wsl-mtu-guard-test = scriptTest "pjp-wsl-mtu-guard" ./pkgs/pjp-wsl-mtu-guard/pjp-wsl-mtu-guard.sh;
           # 見張りは iproute2 (Linux だけ) を使うので、unit を作る評価も Linux でだけ確かめる
           wsl-mtu-guard-state = import ./tests/wsl-mtu-guard.nix {
@@ -448,6 +450,7 @@
           # osv-scanner は偽物 (ネットワークに出ない)。git の repo を作って git ls-files を本物の git で流す
           check-cargo-lock-vulns-test = scriptTest "check-cargo-lock-vulns" ./scripts/check-cargo-lock-vulns.sh;
           check-test-headers-test = scriptTest "check-test-headers" ./scripts/check-test-headers.sh;
+          check-go-test = scriptTest "check-go" ./scripts/check-go.sh;
           check-skill-dir-refs-test = scriptTest "check-skill-dir-refs" ./scripts/check-skill-dir-refs.sh;
           # skill pjp-dotfiles-apply-all の scripts/ を渡す (target.sh と detached-apply.sh)。動いている setup を ps で見て、
           # setup を setsid で切り離すので、procps と util-linux を足して流す
@@ -562,6 +565,37 @@
                 bash ${./tests/agent-hooks.test.sh} nix/files
                 touch $out
               '';
+          # 3 エージェント × 2 OS パリティ宣言マトリクス (tests/agent-parity-matrix.toml) のスキーマ整合と、
+          # Linux 側の実物 (files/・scripts/・home/modules/・lib/・pjp-render) との双方向照合
+          agent-parity-matrix-test =
+            let
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./tests/agent-parity-matrix.toml
+                  ./files/claude/hooks
+                  ./files/agy/hooks
+                  ./files/codex/hooks
+                  ./scripts
+                  ./home/modules/agy.nix
+                  ./home/modules/codex.nix
+                  ./lib/agent-render.nix
+                  ./pkgs/pjp-tools/crates/pjp-render/src/skill.rs
+                  ./pkgs/pjp-tools/crates/pjp-render/src/agy.rs
+                ];
+              };
+            in
+            pkgs.runCommand "agent-parity-matrix-test"
+              {
+                nativeBuildInputs = [
+                  pkgs.jq
+                  pkgs.yq-go
+                ];
+              }
+              ''
+                bash ${./tests/agent-parity-matrix.test.sh} ${src}
+                touch $out
+              '';
           docs-guard-test = scriptTest "docs-guard" ./files/claude/hooks/docs-guard.sh;
           pr-assignee-nudge-test = scriptTest "pr-assignee-nudge" ./files/claude/hooks/pr-assignee-nudge.sh;
           lang-nudge-test = scriptTest "lang-nudge" ./files/claude/hooks/lang-nudge.sh;
@@ -630,17 +664,7 @@
                 touch $out
               '';
           bootstrap-path-shadow-test = scriptTest "bootstrap-path-shadow" ./scripts/bootstrap-path-shadow.sh;
-          pjp-google-ime-unittest =
-            pkgs.runCommand "pjp-google-ime-unittest"
-              {
-                nativeBuildInputs = [ googleIme.python ];
-                PJP_GOOGLE_IME_DESCRIPTORS = googleIme.descriptors;
-              }
-              ''
-                cd ${./pkgs/pjp-google-ime}
-                PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -p 'test_*.py'
-                touch $out
-              '';
+          pjp-google-ime-unittest = googleIme.overrideAttrs { doCheck = true; };
           bootstrap-dotfiles-private-test = scriptTest "bootstrap-dotfiles-private" ./scripts/bootstrap-dotfiles-private.sh;
           bootstrap-cc-pages-test = scriptTest "bootstrap-cc-pages" ./scripts/bootstrap-cc-pages.sh;
           bootstrap-claude-skills-test = scriptTest "bootstrap-claude-skills" ./scripts;

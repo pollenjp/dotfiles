@@ -28,7 +28,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Windows の Codex CLI の PreToolUse に登録する guard 名 (7 件。ref-review-gate は repo の ref-review の skill の PR の関門の写しで、cwd から
-/// 上の repo の `.claude/skills/*/scripts/pr_gate.py` を見る)
+/// 上の repo の `.claude/skills/*/scripts/` の pr_gate を見る)
 pub const NAMES: [&str; 7] = [
     "docs-guard",
     "gist-guard",

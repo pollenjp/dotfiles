@@ -7,6 +7,11 @@
 # (home/modules/exe-exec-trace.nix が生成し、setup の手順 exe-exec-trace が入れる)。
 # 記録を読む `--pretty` は root も bcc も要らない。
 #
+# nix/pkgs の自作の道具のうち、これだけは Go でなく Python で書いている。BPF の C を、動いているカーネルのヘッダに合わせて
+# bcc がその場でコンパイルする作りで、純 Go (cgo なし) から bcc は呼べない。Go にするには、build のときに clang で BPF を作る形
+# (CO-RE) に書き直し、外の依存を足し、WSL のカーネルで root を取って確かめることになる。読み込めなくなると記録が止まるので、
+# そこまでする理由ができるまで替えない。python と bcc が閉包に入るのは、wsl.exeExecTrace.enable のマシンだけ。
+#
 # python は -I (隔離モード) で動かす。root で動くので PYTHON* の環境変数と user site を見ない。
 {
   writeShellApplication,

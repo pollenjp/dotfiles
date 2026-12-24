@@ -2,29 +2,42 @@
 # 行き来させる CLI (ADR 015)。Windows には触らない (置くのと変換サーバーを落とすのは
 # Windows の runner の手順 google-ime。runner の試験は、この CLI と同じバイト列になるかを突き合わせる)。
 #
-# Mozc の .proto の写し (proto/) から、ビルドのときに protoc で記述子 (FileDescriptorSet) を作り、
-# Python の protobuf がそれを読む。protoc で *_pb2.py を生成しないのは、生成したコードが
-# protoc と runtime の版の組み合わせに縛られるため (記述子なら、どちらの版にもよらない)。
+# Go の標準ライブラリだけで書き、cgo も使わない。Mozc の .proto の写し (proto/) を実行ファイルに埋め込み、
+# 起動のたびに読んで protobuf の型の表を作る (protoc も、生成したコードも要らない)。
+#
+# この package の build ではテストを流さない。テストは flake の checks の pjp-google-ime-unittest
+# (この package を doCheck = true に戻したもの) と、静的解析もする CI の go (.github/workflows/go.yml) が流す。
 {
-  runCommand,
-  writeShellApplication,
-  protobuf,
-  python3,
+  lib,
+  buildGoModule,
 }:
 
-let
-  descriptors = runCommand "mozc-descriptors.pb" { nativeBuildInputs = [ protobuf ]; } ''
-    protoc --include_imports --descriptor_set_out=$out -I ${./proto} config.proto user_dictionary_storage.proto
-  '';
-  python = python3.withPackages (ps: [ ps.protobuf ]);
-in
-writeShellApplication {
-  name = "pjp-google-ime";
-  runtimeInputs = [ python ];
-  text = ''
-    export PJP_GOOGLE_IME_DESCRIPTORS=${descriptors}
-    exec python3 -I ${./google_ime.py} "$@"
-  '';
-  # flake の checks (pjp-google-ime-unittest) が、同じ python と記述子でテストを流すために使う
-  passthru = { inherit descriptors python; };
+buildGoModule {
+  pname = "pjp-google-ime";
+  version = "0.1.0";
+
+  src = lib.fileset.toSource {
+    root = ./.;
+    fileset = lib.fileset.unions [
+      ./go.mod
+      (lib.fileset.fileFilter (file: file.hasExt "go" || file.hasExt "proto") ./.)
+    ];
+  };
+
+  # 依存が無い
+  vendorHash = null;
+
+  env.CGO_ENABLED = 0;
+  ldflags = [
+    "-s"
+    "-w"
+  ];
+
+  doCheck = false;
+
+  meta = {
+    description = "Google 日本語入力の設定とユーザー辞書を、テキストと行き来させる";
+    mainProgram = "pjp-google-ime";
+    platforms = lib.platforms.linux;
+  };
 }

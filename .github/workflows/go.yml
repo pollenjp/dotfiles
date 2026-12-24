@@ -1,0 +1,73 @@
+name: go
+
+# Go の module (git が追う go.mod のあるディレクトリの全部) を、静的解析・既知の脆弱性・テスト・Windows 向けの build で確かめる
+# (nix/scripts/check-go.sh。手元でも同じものを流せる)。
+#
+# - 道具と Go は .github/mise.toml と mise.lock に固定した版を、mise で入れる。nixpkgs の Go で作る package の build とテストは nix.yml の
+#   check が見る
+# - paths には、Go のコードのほかに、テストが読む repo のファイルも並べる (3 つのエージェントの hook の登録・.proto の写し・要求元の記録を書く側)
+# - 脆弱性は、コードを変えなくても後から見つかる。毎週の定期実行でも流し、見つかれば Go の版か依存を上げる
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**/*.go"
+      - "**/go.mod"
+      - "**/go.sum"
+      - ".golangci.yml"
+      - ".github/mise.toml"
+      - ".github/mise.lock"
+      - ".claude/settings.json"
+      - ".agents/hooks.json"
+      - ".codex/hooks.json"
+      - "nix/pkgs/pjp-google-ime/proto/**"
+      - "nix/pkgs/pjp-exe-exec-trace/exe_exec_trace.py"
+      - "nix/home/modules/exe-exec-trace.nix"
+      - "nix/scripts/check-go.sh"
+      - ".github/workflows/go.yml"
+  pull_request:
+    paths:
+      - "**/*.go"
+      - "**/go.mod"
+      - "**/go.sum"
+      - ".golangci.yml"
+      - ".github/mise.toml"
+      - ".github/mise.lock"
+      - ".claude/settings.json"
+      - ".agents/hooks.json"
+      - ".codex/hooks.json"
+      - "nix/pkgs/pjp-google-ime/proto/**"
+      - "nix/pkgs/pjp-exe-exec-trace/exe_exec_trace.py"
+      - "nix/home/modules/exe-exec-trace.nix"
+      - "nix/scripts/check-go.sh"
+      - ".github/workflows/go.yml"
+  schedule:
+    # 毎週月曜 6:27 (JST)
+    - cron: "27 21 * * 0"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: gofmt・vet・golangci-lint・govulncheck・test・Windows build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          working_directory: .github
+          install_args: --locked
+          minimum_release_age: "7d"
+
+      - name: check-go.sh
+        run: ./nix/scripts/check-go.sh
