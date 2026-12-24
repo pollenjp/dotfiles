@@ -6659,6 +6659,7 @@ find -L /tmp/hm/home-files -mindepth 1     # ★ home-files は symlink なの�
 
 - `nix/tests/<名前>.test.sh`・`<名前>.test.mjs`: bash・node で流すテスト。bootstrap や hook などの script の
   振る舞いや、設定ファイルの中身を確かめる（Linux だけ）
+- `nix/tests/<名前>.toml`: テストが正本として照合する宣言仕様（3 エージェント × 2 OS のグローバル hook・機能回避策パリティ宣言マトリクス `nix/tests/agent-parity-matrix.toml`）。先頭の `#` コメントに「## 確かめること」を書く
 - `nix/tests/<名前>.nix`: home の設定が作るもの（状態ファイル・`home.file` など）を確かめる。評価時の assert は
   全 system で流れ、`--all-systems --no-build` でも落ちる（外れた項目の名前がエラーに出る）。ビルドして
   確かめる項目は、そのランナーの system だけ
@@ -6699,8 +6700,11 @@ repo の script を使うので、サンドボックスの外でも流せる（�
   落ちる。TKT-155）。読むファイルを `grep` に直に渡すか（既存のテストの `seen` / `called`）、`grep -q … <<<"$(…)"`
   で渡す。パイプの先に置いたテストは、CI の `lint` ジョブ（`check-test-grep-q.sh`）で落ちる。手元では
   `./nix/scripts/check-test-grep-q.sh` で確かめる（shfmt と jq が無ければ `nix/` の devShell に入り直す）
-- `nix/tests/` の直下にはテストだけを置く。読み方を知らない種類のファイルも `lint` で落ちる
+- `nix/tests/` の直下にはテストと宣言仕様 (`*.toml`) だけを置く。読み方を知らない種類のファイルも `lint` で落ちる
   （テストが使うデータはディレクトリに入れる）
+- グローバル hook や 3 エージェント間の機能回避策を追加・削除・変更したときは、同じ PR で
+  `nix/tests/agent-parity-matrix.toml` も更新する（`agent-parity-matrix-test` と `win-runner` の
+  `tests/agent_parity_matrix.rs` が Linux・Windows 両側の実物と双方向照合し、宣言ズレや未宣言追加を落とす）
 - `nix/flake.nix` の `checks` に載せる（`nix/tests/<名前>.test.sh` は、ほかの道具が要らなければ `scriptTest` で足りる）
 - 偽のコマンドの shebang は `$BASH` から作る。サンドボックスには `/usr/bin/env` が無い
 - 「gh が無い」場合は、要るコマンドだけを symlink で並べた PATH で作る。GitHub の runner の

@@ -1,0 +1,896 @@
+# 3 エージェント (Claude Code・Antigravity `agy`・Codex CLI) × 2 OS (Linux・Windows) の
+# グローバル hook・機能回避策パリティ宣言マトリクス。
+#
+# ## 確かめること
+#
+#   - 18 件のグローバル hook (`[[hooks]]`) と 11 件の主要機能・回避策 (`[[workarounds]]`) の全 6 セル
+#     (`linux.claude`・`linux.agy`・`linux.codex`・`win.claude`・`win.agy`・`win.codex`) が欠落なく宣言され、
+#     `status` が `supported`・`workaround`・`intentional_gap`・`not_applicable` のいずれかであること
+#   - `workaround`・`intentional_gap`・`not_applicable` には空でない `reason` が付いていること
+#   - Linux 側 (`nix/tests/agent-parity-matrix.test.sh`・flake check `agent-parity-matrix-test`) が、
+#     `nix/files/{claude,agy,codex}/hooks/`・`nix/scripts/bootstrap-*.sh`・`nix/home/modules/{agy,codex}.nix` 等の
+#     実物と `linux.{claude,agy,codex}` 列を双方向照合し、未宣言の追加・削除・イベント不一致・回避策契約抜けを落とすこと
+#   - Windows 側 (`win/runner/tests/agent_parity_matrix.rs`・CI `win-runner`) が、
+#     `win/runner/src/steps/{claude_hook,agy_hooks,codex_hooks}.rs`・`win/runner/src/hooks/` 等の
+#     実物と `win.{claude,agy,codex}` 列を双方向照合し、未宣言の追加・削除・イベント不一致・回避策契約抜けを落とすこと
+#
+# ## 状態の語彙
+#
+#   - `supported`:       その OS・エージェントでネイティブまたは標準的な形で有効・配布されている
+#   - `workaround`:      エージェントや OS の機能差・制約を回避策で補って有効にしている (`reason` 必須)
+#   - `intentional_gap`: 現時点では未対応・移植見送り中であることを理由付きで明示している (`reason` 必須)
+#   - `not_applicable`:  OS やエージェントの前提条件上、該当しない (`reason` 必須)
+#
+# ## 更新の決まり
+#
+#   グローバル hook やエージェント間の機能回避策を追加・削除・変更したときは、同じ PR でこのファイルも更新する。
+#   既存の `intentional_gap` を解消したときは、`supported` または `workaround` へ更新する (残したままだと CI が落とす)。
+
+schema_version = 1
+valid_statuses = ["supported", "workaround", "intentional_gap", "not_applicable"]
+
+# ==============================================================================
+# グローバル hook 一式
+# ==============================================================================
+
+[[hooks]]
+id = "docs-guard"
+category = "guard"
+summary = "public な dotfiles の docs/ への書き込みを阻止し、dotfiles-private の置き場を案内する"
+
+[hooks.linux.claude]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.linux.agy]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.linux.codex]
+status = "workaround"
+events = ["PreToolUse"]
+reason = "Codex CLI の apply_patch をファイルごとの Write/Edit 入力へ変換して流す"
+
+[hooks.win.claude]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.win.agy]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.win.codex]
+status = "workaround"
+events = ["PreToolUse"]
+reason = "Codex CLI の apply_patch をファイルごとの Write/Edit 入力へ変換して流す"
+
+[[hooks]]
+id = "xref-guard"
+category = "guard"
+summary = "public な repo からの他 repo 参照による timeline 汚染を push・PR 作成前に阻止する"
+
+[hooks.linux.claude]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.linux.agy]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.linux.codex]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.win.claude]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.win.agy]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.win.codex]
+status = "supported"
+events = ["PreToolUse"]
+
+[[hooks]]
+id = "gist-guard"
+category = "guard"
+summary = "Gist の作成・更新コマンドと Gist 系 MCP ツール呼び出しを阻止する"
+
+[hooks.linux.claude]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.linux.agy]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.linux.codex]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.win.claude]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.win.agy]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.win.codex]
+status = "supported"
+events = ["PreToolUse"]
+
+[[hooks]]
+id = "install-iac-guard"
+category = "guard"
+summary = "IaC 外のパッケージ直入れ (apt・pip・npm -g・winget 等) を阻止する"
+
+[hooks.linux.claude]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.linux.agy]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.linux.codex]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.win.claude]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.win.agy]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.win.codex]
+status = "supported"
+events = ["PreToolUse"]
+
+[[hooks]]
+id = "public-vocab-guard"
+category = "guard"
+summary = "public な repo へ出す前の禁止語・秘密チェックと検査印を強制する"
+
+[hooks.linux.claude]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.linux.agy]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.linux.codex]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.win.claude]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.win.agy]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.win.codex]
+status = "supported"
+events = ["PreToolUse"]
+
+[[hooks]]
+id = "nix-managed-guard"
+category = "guard"
+summary = "/nix/store 管理パスへの直接編集を阻止し、元の repo からの反映手順を案内する"
+
+[hooks.linux.claude]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.linux.agy]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.linux.codex]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.win.claude]
+status = "not_applicable"
+reason = "Windows には /nix/store が存在せず、runner はコピーと junction で配置管理する"
+
+[hooks.win.agy]
+status = "not_applicable"
+reason = "Windows には /nix/store が存在せず、runner はコピーと junction で配置管理する"
+
+[hooks.win.codex]
+status = "not_applicable"
+reason = "Windows には /nix/store が存在せず、runner はコピーと junction で配置管理する"
+
+[[hooks]]
+id = "op-reason-guard"
+category = "guard"
+summary = "1Password CLI (op/op.exe) の直打ちを阻止し、op-reason 経由の実行を促す (Linux Claude は Post の拒否・時間切れ案内も含む)"
+
+[hooks.linux.claude]
+status = "supported"
+events = ["PreToolUse", "PostToolUse", "PostToolUseFailure"]
+
+[hooks.linux.agy]
+status = "workaround"
+events = ["PreToolUse"]
+reason = "PreToolUse のみ入口で流す (PostToolUse の拒否・時間切れ案内は agy-hooks.sh 未登録)"
+
+[hooks.linux.codex]
+status = "workaround"
+events = ["PreToolUse"]
+reason = "PreToolUse のみ入口で流す (PostToolUse の拒否・時間切れ案内は codex-hooks.sh 未登録)"
+
+[hooks.win.claude]
+status = "workaround"
+impl_name = "op-guard"
+events = ["PreToolUse"]
+reason = "Windows 固有の op・op.exe 直打ち抑止として op-guard を PreToolUse のみ Rust 実装 (Post 案内は対象外)"
+
+[hooks.win.agy]
+status = "workaround"
+impl_name = "op-guard"
+events = ["PreToolUse"]
+reason = "Windows 固有の op・op.exe 直打ち抑止として op-guard を PreToolUse のみ Rust 実装"
+
+[hooks.win.codex]
+status = "workaround"
+impl_name = "op-guard"
+events = ["PreToolUse"]
+reason = "Windows 固有の op・op.exe 直打ち抑止として op-guard を PreToolUse のみ Rust 実装"
+
+[[hooks]]
+id = "ref-review-gate"
+category = "guard"
+summary = "repo 固有 ref-review の PR 作成前ゲート (pr_gate.py) の Windows 向けグローバル Rust 実装"
+
+[hooks.linux.claude]
+status = "not_applicable"
+reason = "Linux では対象 repo の .claude/settings.json が python3 で scripts/pr_gate.py を直接起動する"
+
+[hooks.linux.agy]
+status = "not_applicable"
+reason = "Linux では対象 repo の .agents/hooks.json が python3 で scripts/pr_gate.py を直接起動する"
+
+[hooks.linux.codex]
+status = "not_applicable"
+reason = "Linux では対象 repo の .codex/hooks.json が python3 で scripts/pr_gate.py を直接起動する"
+
+[hooks.win.claude]
+status = "workaround"
+events = ["PreToolUse"]
+reason = "Windows には本物の python3 が無いため、グローバル hook ref-review-gate として Rust 移植版を登録する"
+
+[hooks.win.agy]
+status = "workaround"
+events = ["PreToolUse"]
+reason = "Windows には本物の python3 が無いため、グローバル hook ref-review-gate として Rust 移植版を登録する"
+
+[hooks.win.codex]
+status = "workaround"
+events = ["PreToolUse"]
+reason = "Windows には本物の python3 が無いため、グローバル hook ref-review-gate として Rust 移植版を登録する"
+
+[[hooks]]
+id = "lang-nudge"
+category = "nudge"
+summary = "新規プロジェクト作成・依存追加時に言語別 skill とリリース猶予 skill の参照を念押しする"
+
+[hooks.linux.claude]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.linux.agy]
+status = "workaround"
+events = ["PostToolUse"]
+reason = "agy の PreToolUse には文脈差し込み口が無いため、PostToolUse で PreToolUse 入力として流し控え経由で PreInvocation 注入する"
+
+[hooks.linux.codex]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.win.claude]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.win.agy]
+status = "workaround"
+events = ["PostToolUse"]
+reason = "agy の PreToolUse には文脈差し込み口が無いため、PostToolUse で PreToolUse 入力として流し控え経由で nudge-inject 注入する"
+
+[hooks.win.codex]
+status = "supported"
+events = ["PreToolUse"]
+
+[[hooks]]
+id = "ntn-auth-nudge"
+category = "nudge"
+summary = "素の ntn 実行や認証失敗時に pjp-notion-profile の参照を念押しする"
+
+[hooks.linux.claude]
+status = "supported"
+events = ["PreToolUse", "PostToolUse", "PostToolUseFailure"]
+
+[hooks.linux.agy]
+status = "workaround"
+events = ["PostToolUse"]
+reason = "agy の PreToolUse/PostToolUse には文脈差し込み口が無いため、PostToolUse で Pre/Post 両入力を流し控え経由で PreInvocation 注入する"
+
+[hooks.linux.codex]
+status = "supported"
+events = ["PreToolUse", "PostToolUse"]
+
+[hooks.win.claude]
+status = "supported"
+events = ["PreToolUse", "PostToolUse", "PostToolUseFailure"]
+
+[hooks.win.agy]
+status = "intentional_gap"
+reason = "Windows の agy アダプタ (win/runner/src/hooks/agy.rs・steps/agy_hooks.rs) に未登録 (別回で解消予定)"
+
+[hooks.win.codex]
+status = "intentional_gap"
+reason = "Windows の Codex アダプタ (win/runner/src/hooks/codex.rs・steps/codex_hooks.rs) に未登録 (別回で解消予定)"
+
+[[hooks]]
+id = "pr-assignee-nudge"
+category = "nudge"
+summary = "gh pr create 実行後に Assignees 付け忘れの確認を念押しする"
+
+[hooks.linux.claude]
+status = "supported"
+events = ["PostToolUse", "PostToolUseFailure"]
+
+[hooks.linux.agy]
+status = "workaround"
+events = ["PostToolUse"]
+reason = "PostToolUse の結果を会話ごとの控えへ書き、次の PreInvocation で injectSteps 注入する"
+
+[hooks.linux.codex]
+status = "supported"
+events = ["PostToolUse"]
+
+[hooks.win.claude]
+status = "supported"
+events = ["PostToolUse", "PostToolUseFailure"]
+
+[hooks.win.agy]
+status = "workaround"
+events = ["PostToolUse"]
+reason = "PostToolUse の結果を会話ごとの控えへ書き、次の PreInvocation (nudge-inject) で injectSteps 注入する"
+
+[hooks.win.codex]
+status = "supported"
+events = ["PostToolUse"]
+
+[[hooks]]
+id = "video-offer-nudge"
+category = "nudge"
+summary = "PR 作成や設計文書作成後に解説動画の提案判断を念押しする"
+
+[hooks.linux.claude]
+status = "supported"
+events = ["PostToolUse"]
+
+[hooks.linux.agy]
+status = "workaround"
+events = ["PostToolUse"]
+reason = "PostToolUse の結果を控えへ書き PreInvocation 注入する (ファイル作成は write_file/write_to_file の新規作成を判定)"
+
+[hooks.linux.codex]
+status = "workaround"
+events = ["PostToolUse"]
+reason = "ファイル新規作成の検知は apply_patch の *** Add File: 行を Write 入力へ変換して流す"
+
+[hooks.win.claude]
+status = "supported"
+events = ["PostToolUse"]
+
+[hooks.win.agy]
+status = "workaround"
+events = ["PostToolUse"]
+reason = "PostToolUse の結果を控えへ書き PreInvocation (nudge-inject) で注入する"
+
+[hooks.win.codex]
+status = "workaround"
+events = ["PostToolUse"]
+reason = "ファイル新規作成の検知は apply_patch の *** Add File: 行を Write 入力へ変換して流す"
+
+[[hooks]]
+id = "run-through-nudge"
+category = "nudge"
+summary = "superpowers skill 読み込み直後に承認済み方針のまま PR まで走り切るよう念押しする"
+
+[hooks.linux.claude]
+status = "supported"
+events = ["PostToolUse"]
+
+[hooks.linux.agy]
+status = "workaround"
+events = ["PostToolUse"]
+reason = "Skill tool が無いため read_file/view_file の SKILL.md 読み込みを擬似 Skill へ変換し控え経由で PreInvocation 注入する"
+
+[hooks.linux.codex]
+status = "workaround"
+events = ["PostToolUse"]
+reason = "Skill tool が無いためシェルコマンド内の SKILL.md 読み込みを擬似 Skill へ変換して流す"
+
+[hooks.win.claude]
+status = "supported"
+events = ["PostToolUse"]
+
+[hooks.win.agy]
+status = "workaround"
+events = ["PostToolUse"]
+reason = "Skill tool が無いため read_file/view_file の SKILL.md 読み込みを擬似 Skill へ変換し控え経由で nudge-inject 注入する"
+
+[hooks.win.codex]
+status = "workaround"
+events = ["PostToolUse"]
+reason = "Skill tool が無いためシェルコマンド内の SKILL.md 読み込みを擬似 Skill へ変換して流す"
+
+[[hooks]]
+id = "ssh-agent-notice"
+category = "notice"
+summary = "WSL で 1Password SSH agent の承認画面が Windows 側へ出る旨を通知する"
+
+[hooks.linux.claude]
+status = "supported"
+events = ["PreToolUse", "PostToolUse", "PostToolUseFailure"]
+
+[hooks.linux.agy]
+status = "intentional_gap"
+reason = "agy-hooks.sh に未登録 (agy の PreToolUse/PostToolUse には画面直接通知口が無く控え経由になるため見送り中)"
+
+[hooks.linux.codex]
+status = "intentional_gap"
+reason = "codex-hooks.sh に未登録 (現状 Linux Claude Code 向けの bash-hooks.sh のみ登録)"
+
+[hooks.win.claude]
+status = "not_applicable"
+reason = "WSL の ssh.exe 連携特有の前提であり、Windows ネイティブでは承認画面が直接 Windows 画面に出る"
+
+[hooks.win.agy]
+status = "not_applicable"
+reason = "WSL の ssh.exe 連携特有の前提であり、Windows ネイティブでは承認画面が直接 Windows 画面に出る"
+
+[hooks.win.codex]
+status = "not_applicable"
+reason = "WSL の ssh.exe 連携特有の前提であり、Windows ネイティブでは承認画面が直接 Windows 画面に出る"
+
+[[hooks]]
+id = "footer-links-archive"
+category = "lifecycle"
+summary = "Claude Code の footer から溢れたリンクを Stop hook (async) で cc-pages の会話トップへ残す"
+
+[hooks.linux.claude]
+status = "supported"
+events = ["Stop"]
+
+[hooks.linux.agy]
+status = "not_applicable"
+reason = "agy には Claude Code の footerLinksRegexes 機能が無く、footer 溢れの前提が無い"
+
+[hooks.linux.codex]
+status = "not_applicable"
+reason = "Codex CLI には Claude Code の footerLinksRegexes 機能が無く、footer 溢れの前提が無い"
+
+[hooks.win.claude]
+status = "intentional_gap"
+reason = "Windows の cc-pages 手順はあるが、node スクリプトの Stop hook を Windows に移植するかは未決定 (win/README.md)"
+
+[hooks.win.agy]
+status = "not_applicable"
+reason = "agy には Claude Code の footerLinksRegexes 機能が無く、footer 溢れの前提が無い"
+
+[hooks.win.codex]
+status = "not_applicable"
+reason = "Codex CLI には Claude Code の footerLinksRegexes 機能が無く、footer 溢れの前提が無い"
+
+[[hooks]]
+id = "compact-guard"
+category = "lifecycle"
+summary = "agy の長大コンテキスト早期警告・反復ブレーキ (PreInvocation) とハブ自動 /compact (Stop)"
+
+[hooks.linux.claude]
+status = "not_applicable"
+reason = "Claude Code はネイティブの auto-compact (modelSettings.autoCompactWindow) を持つため agy 専用の安全装置は不要"
+
+[hooks.linux.agy]
+status = "workaround"
+events = ["PreInvocation", "Stop"]
+reason = "agy には Claude Code 相当の自動コンパクション制御が無いため dotfiles-compact-guard (pjp hub compact-guard) で補う"
+
+[hooks.linux.codex]
+status = "not_applicable"
+reason = "agy の自動コンパクション不足を補う agy 専用の安全装置"
+
+[hooks.win.claude]
+status = "not_applicable"
+reason = "Claude Code はネイティブの auto-compact (modelSettings.autoCompactWindow) を持つため agy 専用の安全装置は不要"
+
+[hooks.win.agy]
+status = "workaround"
+events = ["PreInvocation", "Stop"]
+reason = "agy には Claude Code 相当の自動コンパクション制御が無いため dotfiles-compact-guard (pjp-hub.exe compact-guard) で補う"
+
+[hooks.win.codex]
+status = "not_applicable"
+reason = "agy の自動コンパクション不足を補う agy 専用の安全装置"
+
+[[hooks]]
+id = "op-reason-ssh-hook"
+category = "external"
+summary = "SSH 中継ホストで op-reason --hook <agent> を条件付き登録し、SSH 理由の付与・検証を行う"
+
+[hooks.linux.claude]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.linux.agy]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.linux.codex]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.win.claude]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.win.agy]
+status = "supported"
+events = ["PreToolUse"]
+
+[hooks.win.codex]
+status = "supported"
+events = ["PreToolUse"]
+
+[[hooks]]
+id = "ask-reason-hook"
+category = "external"
+summary = "ask-reason 有効ホストで ask-reason hook <agent> を条件付き登録し、承認窓の表示・終了を行う"
+
+[hooks.linux.claude]
+status = "supported"
+events = ["PreToolUse", "PostToolUse", "PostToolUseFailure"]
+
+[hooks.linux.agy]
+status = "supported"
+events = ["PreToolUse", "PostToolUse"]
+
+[hooks.linux.codex]
+status = "supported"
+events = ["PreToolUse", "PostToolUse"]
+
+[hooks.win.claude]
+status = "supported"
+events = ["PreToolUse", "PostToolUse", "PostToolUseFailure"]
+
+[hooks.win.agy]
+status = "supported"
+events = ["PreToolUse", "PostToolUse"]
+
+[hooks.win.codex]
+status = "supported"
+events = ["PreToolUse", "PostToolUse"]
+
+# ==============================================================================
+# エージェント間・OS 間の機能および回避策
+# ==============================================================================
+
+[[workarounds]]
+id = "statusline"
+summary = "端末下部へのステータスライン (作業状態・cc-pages リンク等) 表示"
+
+[workarounds.linux.claude]
+status = "supported"
+reason = "bootstrap-claude-statusline.sh が ~/.claude/statusline-command.sh を settings.json の statusLine へ登録する"
+
+[workarounds.linux.agy]
+status = "supported"
+reason = "bootstrap-agy-settings.sh が ~/.gemini/antigravity-cli/statusline-command.sh を settings.json の statusLine へ登録する"
+
+[workarounds.linux.codex]
+status = "intentional_gap"
+reason = "Codex CLI には Claude Code・agy 相当のカスタム statusLine コマンド登録機構が無い"
+
+[workarounds.win.claude]
+status = "supported"
+reason = "claude-statusline 手順が dotfiles-claude.exe claude-statusline を settings.json の statusLine へ登録する"
+
+[workarounds.win.agy]
+status = "supported"
+reason = "agy-settings 手順が dotfiles-agy.exe agy-statusline を settings.json の statusLine へ登録する"
+
+[workarounds.win.codex]
+status = "intentional_gap"
+reason = "Codex CLI には Claude Code・agy 相当のカスタム statusLine コマンド登録機構が無い"
+
+[[workarounds]]
+id = "hook-batch-entry"
+summary = "1 回のツール呼び出しで複数 hook を 1 プロセスに束ねて並列実行し起動コストを削減する (ADR 174・176)"
+
+[workarounds.linux.claude]
+status = "supported"
+reason = "bootstrap-claude-hook.sh が Bash の hook を bash-hooks.sh <event> 1 件へ集約する"
+
+[workarounds.linux.agy]
+status = "supported"
+reason = "bootstrap-agy-hooks.sh が dotfiles-hooks キー 1 件に集約し bash-hooks.sh <event> agy から agy-hooks.sh で並列実行する"
+
+[workarounds.linux.codex]
+status = "supported"
+reason = "bootstrap-codex-hooks.sh が event ごとに 1 件へ集約し bash-hooks.sh <event> codex から codex-hooks.sh で並列実行する"
+
+[workarounds.win.claude]
+status = "supported"
+reason = "claude-hook 手順が同一 event・matcher・if の hook を dotfiles-claude.exe claude-hook <names...> 1 件へ集約する"
+
+[workarounds.win.agy]
+status = "supported"
+reason = "agy-hooks 手順が dotfiles-hooks キーにツール単位で集約し dotfiles-agy.exe agy-hook <names...> で並列実行する"
+
+[workarounds.win.codex]
+status = "supported"
+reason = "codex-hooks 手順がツール単位で 1 件へ集約し dotfiles-codex.exe codex-hook <names...> で並列実行する"
+
+[[workarounds]]
+id = "agy-nudge-preinvocation-inject"
+summary = "agy の PreToolUse/PostToolUse に文脈差し込み口が無いため、控えファイル (dotfiles-nudge.jsonl) 経由で PreInvocation 注入する"
+
+[workarounds.linux.claude]
+status = "not_applicable"
+reason = "Claude Code は PreToolUse/PostToolUse の additionalContext で直接文脈へ差し込める"
+
+[workarounds.linux.agy]
+status = "workaround"
+reason = "agy-hooks.sh が PostToolUse の出力を scratch/dotfiles-nudge.jsonl へ控え、PreInvocation の injectSteps で差し込む"
+
+[workarounds.linux.codex]
+status = "not_applicable"
+reason = "Codex CLI は PreToolUse/PostToolUse の additionalContext で直接文脈へ差し込める"
+
+[workarounds.win.claude]
+status = "not_applicable"
+reason = "Claude Code は PreToolUse/PostToolUse の additionalContext で直接文脈へ差し込める"
+
+[workarounds.win.agy]
+status = "workaround"
+reason = "hooks/agy.rs が PostToolUse の出力を scratch/dotfiles-nudge.jsonl へ控え、PreInvocation (nudge-inject) の injectSteps で差し込む"
+
+[workarounds.win.codex]
+status = "not_applicable"
+reason = "Codex CLI は PreToolUse/PostToolUse の additionalContext で直接文脈へ差し込める"
+
+[[workarounds]]
+id = "codex-apply-patch-translation"
+summary = "Codex CLI の apply_patch をファイル単位の Write/Edit 入力へ展開して編集系 hook を適用する"
+
+[workarounds.linux.claude]
+status = "not_applicable"
+reason = "Claude Code は Write・Edit ツールを直接使用する"
+
+[workarounds.linux.agy]
+status = "not_applicable"
+reason = "agy は write_file・edit_file・replace_file_content 等を直接使用する"
+
+[workarounds.linux.codex]
+status = "workaround"
+reason = "codex-hooks.sh の patch_targets が *** Add/Update/Delete File・Move to を展開し、bootstrap-codex-hooks.sh が apply_patch を matcher に含む"
+
+[workarounds.win.claude]
+status = "not_applicable"
+reason = "Claude Code は Write・Edit ツールを直接使用する"
+
+[workarounds.win.agy]
+status = "not_applicable"
+reason = "agy は write_file・edit_file・replace_file_content 等を直接使用する"
+
+[workarounds.win.codex]
+status = "workaround"
+reason = "hooks/codex.rs が apply_patch をファイル単位の Write/Edit へ展開し、codex_hooks.rs が apply_patch を matcher に含む"
+
+[[workarounds]]
+id = "skill-read-emulation"
+summary = "Skill tool が無いエージェント向けに SKILL.md 読み込みを擬似 Skill イベントへ変換し run-through-nudge を発火する"
+
+[workarounds.linux.claude]
+status = "not_applicable"
+reason = "Claude Code はネイティブの Skill tool を持つ"
+
+[workarounds.linux.agy]
+status = "workaround"
+reason = "agy-hooks.sh が read_file/view_file による ~/.gemini/config/skills/<name>/SKILL.md 読み込みを Skill へ変換する"
+
+[workarounds.linux.codex]
+status = "workaround"
+reason = "codex-hooks.sh の skill_reads がシェルコマンド内の SKILL.md 読み込みを Skill へ変換する"
+
+[workarounds.win.claude]
+status = "not_applicable"
+reason = "Claude Code はネイティブの Skill tool を持つ"
+
+[workarounds.win.agy]
+status = "workaround"
+reason = "hooks/agy.rs が read_file/view_file による SKILL.md 読み込みを Skill へ変換する"
+
+[workarounds.win.codex]
+status = "workaround"
+reason = "hooks/codex.rs の skill_inputs がシェルコマンド内の SKILL.md 読み込みを Skill へ変換する"
+
+[[workarounds]]
+id = "windows-powershell-shell-hooks"
+summary = "Windows の主シェルである PowerShell ツール向けに matcher・if 対登録・PowerShell 字句解析・winquote 呼び出しを行う"
+
+[workarounds.linux.claude]
+status = "not_applicable"
+reason = "Linux のシェルツールは Bash であり PowerShell 対応は不要"
+
+[workarounds.linux.agy]
+status = "not_applicable"
+reason = "Linux のシェルツールは Bash であり PowerShell 対応は不要"
+
+[workarounds.linux.codex]
+status = "not_applicable"
+reason = "Linux のシェルツールは Bash であり PowerShell 対応は不要"
+
+[workarounds.win.claude]
+status = "workaround"
+reason = "claude_hook.rs が Bash|PowerShell matcher と PowerShell(gh pr create *) 対を登録し、pslex.rs で PowerShell 構文を解析する"
+
+[workarounds.win.agy]
+status = "workaround"
+reason = "hooks/agy.rs が Windows 実行時に AGENT_SHELL_TOOL=PowerShell としてコマンドを渡し、pslex.rs で解析する"
+
+[workarounds.win.codex]
+status = "workaround"
+reason = "codex_hooks.rs が PowerShell を matcher に含め、winquote::powershell::join + EXIT_SUFFIX で起動し、AGENT_SHELL_TOOL=PowerShell で解析する"
+
+[[workarounds]]
+id = "disable-model-invocation-workaround"
+summary = "frontmatter の disable-model-invocation: true を読まないエージェント向けに暗黙起動を抑止する (Codex は agents/openai.yaml 生成)"
+
+[workarounds.linux.claude]
+status = "supported"
+reason = "Claude Code は frontmatter の disable-model-invocation: true をネイティブ対応する"
+
+[workarounds.linux.agy]
+status = "supported"
+reason = "agy は frontmatter の disable-model-invocation: true をネイティブ対応する"
+
+[workarounds.linux.codex]
+status = "workaround"
+reason = "nix/lib/agent-render.nix と pjp-render が agents/openai.yaml (policy.allow_implicit_invocation: false) を生成する"
+
+[workarounds.win.claude]
+status = "supported"
+reason = "Claude Code は frontmatter の disable-model-invocation: true をネイティブ対応する"
+
+[workarounds.win.agy]
+status = "supported"
+reason = "agy は frontmatter の disable-model-invocation: true をネイティブ対応する"
+
+[workarounds.win.codex]
+status = "intentional_gap"
+reason = "Windows の win/runner/src/steps/skill_deploy.rs は agents/openai.yaml を未生成 (別回で解消予定)"
+
+[[workarounds]]
+id = "skill-visibility-control"
+summary = "ホスト設定 (devTracker・ccPages・pjp-t3-hub 等) に応じた skill の有効・無効制御"
+
+[workarounds.linux.claude]
+status = "supported"
+reason = "bootstrap-claude-skill-overrides.sh が settings.json の skillOverrides で表示・有効状態を切り替える"
+
+[workarounds.linux.agy]
+status = "workaround"
+reason = "agy には skillOverrides が無いため agy.nix / bootstrap-agy-skills.sh が disabledSkills で配置自体を除外する"
+
+[workarounds.linux.codex]
+status = "workaround"
+reason = "Codex CLI には skillOverrides が無いため codex.nix / bootstrap-codex-skills.sh が disabledSkills で配置自体を除外する"
+
+[workarounds.win.claude]
+status = "supported"
+reason = "claude-skill-overrides 手順が settings.json の skillOverrides で表示・有効状態を切り替える"
+
+[workarounds.win.agy]
+status = "workaround"
+reason = "agy には skillOverrides が無いため agy_files::disabled_skills で配置自体を除外する"
+
+[workarounds.win.codex]
+status = "workaround"
+reason = "Codex CLI には skillOverrides が無いため agy_files::disabled_skills で配置自体を除外する"
+
+[[workarounds]]
+id = "codex-claude-md-fallback"
+summary = "CLAUDE.md を自動読込しない Codex CLI 向けに config.toml へ project_doc_fallback_filenames = [\"CLAUDE.md\"] を設定する"
+
+[workarounds.linux.claude]
+status = "not_applicable"
+reason = "Claude Code は CLAUDE.md をネイティブに読み込む"
+
+[workarounds.linux.agy]
+status = "not_applicable"
+reason = "agy は AGENTS.md / .gemini/AGENTS.md を読み込む"
+
+[workarounds.linux.codex]
+status = "workaround"
+reason = "bootstrap-codex-config.sh が ~/.codex/config.toml の project_doc_fallback_filenames = [\"CLAUDE.md\"] を部分管理する"
+
+[workarounds.win.claude]
+status = "not_applicable"
+reason = "Claude Code は CLAUDE.md をネイティブに読み込む"
+
+[workarounds.win.agy]
+status = "not_applicable"
+reason = "agy は AGENTS.md / .gemini/AGENTS.md を読み込む"
+
+[workarounds.win.codex]
+status = "workaround"
+reason = "codex-config 手順が ~/.codex/config.toml の project_doc_fallback_filenames = [\"CLAUDE.md\"] を部分管理する"
+
+[[workarounds]]
+id = "agy-skill-list-budget"
+summary = "agy の skill 一覧上限 (20,000 文字) 超過による説明欠落を pack 入口化と一覧サイズ警告で防ぐ"
+
+[workarounds.linux.claude]
+status = "not_applicable"
+reason = "Claude Code は skillOverrides (name-only) で一覧サイズを制御する"
+
+[workarounds.linux.agy]
+status = "workaround"
+reason = "pjp-render の agy::topic で pack 所属 skill を一覧から外し、bootstrap-agy-skills.sh / bootstrap-agent-skills.sh の check_list_size で上限近接を警告する"
+
+[workarounds.linux.codex]
+status = "not_applicable"
+reason = "agy 固有の 20,000 文字一覧上限に対する対策"
+
+[workarounds.win.claude]
+status = "not_applicable"
+reason = "Claude Code は skillOverrides (name-only) で一覧サイズを制御する"
+
+[workarounds.win.agy]
+status = "workaround"
+reason = "skill_deploy.rs の agy::topic で pack 所属 skill を一覧から外し、agy-skill-list 手順 (order 99) で上限近接を警告する"
+
+[workarounds.win.codex]
+status = "not_applicable"
+reason = "agy 固有の 20,000 文字一覧上限に対する対策"
+
+[[workarounds]]
+id = "win-agy-unquoted-cmd-path"
+summary = "Windows の Go 製 agy が cmd /c 呼び出しで二重引用符を \\\" 化して壊す制約を、引用符なしコマンド + 8.3 短縮パス/相対パスで回避する"
+
+[workarounds.linux.claude]
+status = "not_applicable"
+reason = "Linux の sh/exec 実行には Windows cmd /c の Go EscapeArg 制約が無い"
+
+[workarounds.linux.agy]
+status = "not_applicable"
+reason = "Linux の sh/exec 実行には Windows cmd /c の Go EscapeArg 制約が無い"
+
+[workarounds.linux.codex]
+status = "not_applicable"
+reason = "Linux の sh/exec 実行には Windows cmd /c の Go EscapeArg 制約が無い"
+
+[workarounds.win.claude]
+status = "not_applicable"
+reason = "Windows の Claude Code は exec form (command + args) で直接 exe を起動する"
+
+[workarounds.win.agy]
+status = "workaround"
+reason = "agy_files.rs の is_safe_unquoted_cmd_path / resolve_hook_exe が二重引用符なしパス (空白時は 8.3 短縮パスまたは相対パス) を生成する"
+
+[workarounds.win.codex]
+status = "not_applicable"
+reason = "Windows の Codex CLI は PowerShell + winquote::powershell::join で起動する"

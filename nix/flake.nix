@@ -562,6 +562,37 @@
                 bash ${./tests/agent-hooks.test.sh} nix/files
                 touch $out
               '';
+          # 3 エージェント × 2 OS パリティ宣言マトリクス (tests/agent-parity-matrix.toml) のスキーマ整合と、
+          # Linux 側の実物 (files/・scripts/・home/modules/・lib/・pjp-render) との双方向照合
+          agent-parity-matrix-test =
+            let
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./tests/agent-parity-matrix.toml
+                  ./files/claude/hooks
+                  ./files/agy/hooks
+                  ./files/codex/hooks
+                  ./scripts
+                  ./home/modules/agy.nix
+                  ./home/modules/codex.nix
+                  ./lib/agent-render.nix
+                  ./pkgs/pjp-tools/crates/pjp-render/src/skill.rs
+                  ./pkgs/pjp-tools/crates/pjp-render/src/agy.rs
+                ];
+              };
+            in
+            pkgs.runCommand "agent-parity-matrix-test"
+              {
+                nativeBuildInputs = [
+                  pkgs.jq
+                  pkgs.yq-go
+                ];
+              }
+              ''
+                bash ${./tests/agent-parity-matrix.test.sh} ${src}
+                touch $out
+              '';
           docs-guard-test = scriptTest "docs-guard" ./files/claude/hooks/docs-guard.sh;
           pr-assignee-nudge-test = scriptTest "pr-assignee-nudge" ./files/claude/hooks/pr-assignee-nudge.sh;
           lang-nudge-test = scriptTest "lang-nudge" ./files/claude/hooks/lang-nudge.sh;

@@ -82,6 +82,8 @@ on:
       - "nix/tests/video-offer-nudge.test.sh"
       - "nix/tests/lang-nudge.test.sh"
       - "nix/tests/ntn-auth-nudge.test.sh"
+      # tests/agent_parity_matrix.rs が Windows 側の 3 エージェント hook・回避策と突き合わせる 6 セルパリティ宣言マトリクス
+      - "nix/tests/agent-parity-matrix.toml"
       # runner の launcher の振る舞いの見本 (.claude.json に初めての画面を済ませた印を入れるとき。Linux と共有する仕様)
       - "nix/tests/fixtures/claude-onboarding/cases.json"
       - "nix/files/agy/**"
@@ -154,6 +156,8 @@ on:
       - "nix/tests/video-offer-nudge.test.sh"
       - "nix/tests/lang-nudge.test.sh"
       - "nix/tests/ntn-auth-nudge.test.sh"
+      # tests/agent_parity_matrix.rs が Windows 側の 3 エージェント hook・回避策と突き合わせる 6 セルパリティ宣言マトリクス
+      - "nix/tests/agent-parity-matrix.toml"
       # runner の launcher の振る舞いの見本 (.claude.json に初めての画面を済ませた印を入れるとき。Linux と共有する仕様)
       - "nix/tests/fixtures/claude-onboarding/cases.json"
       - "nix/files/agy/**"

@@ -10,7 +10,7 @@
 # ## 確かめること
 #
 #   - 先頭のコメントに「## 確かめること」で始まる行があり、その下に空でない行があれば通る。先頭のコメントは、
-#     *.test.sh と *.nix は 1 行目から続く # の行、*.test.mjs は // の行、nix/pkgs/*/test_*.py は module の
+#     *.test.sh・*.nix・*.toml は 1 行目から続く # の行、*.test.mjs は // の行、nix/pkgs/*/test_*.py は module の
 #     docstring。nix/pkgs の test_*.py でない .py は見ない
 #   - 書き方の揺れは通す: 見出しの後ろの続き (「 (script ごと)」「（script ごと）」「:」)・CRLF・末尾に改行の
 #     無いファイル・*.test.mjs と test_*.py の shebang・docstring の前の coding の行と空行
@@ -49,6 +49,7 @@ ng() {
 # 見出しを持つテスト (種類ごと)。見出しの節の後ろに、出してはいけない行 (次の節・コード) を置く
 good_sh=$'#!/usr/bin/env bash\n# shellcheck shell=bash\n#\n# 何かを確かめる。\n#\n# ## 確かめること\n#\n#   - sh の 1 つ目\n#   - sh の 2 つ目\n#\n# ## 作り\n#\n# 作りの説明\n\nset -u\necho done'
 good_nix=$'# 何かを評価時に確かめる。\n#\n# ## 確かめること\n#\n#   - nix の 1 つ目\n{ lib }:\nlib'
+good_toml=$'# 何かを宣言する。\n#\n# ## 確かめること\n#\n#   - toml の 1 つ目\n\nschema_version = 1'
 good_mjs=$'// 何かを確かめる。\n//\n// ## 確かめること\n//\n//   - mjs の 1 つ目\n\nimport fs from "node:fs";'
 good_py=$'"""何かのテスト。\n\n## 確かめること\n\n- py の 1 つ目\n"""\n\nimport unittest'
 
@@ -93,18 +94,19 @@ hint='「## 確かめること」の文字はあるが'
 
 echo "== check-test-headers.sh: ${script}"
 
-# 1. 4 種類とも見出しがあれば通る。nix/pkgs の test_*.py でない .py は数えない
+# 1. 5 種類とも見出しがあれば通る。nix/pkgs の test_*.py でない .py は数えない
 n=$(new_nix t1)
 put "${n}/tests/a.test.sh" "${good_sh}"
 put "${n}/tests/b.nix" "${good_nix}"
 put "${n}/tests/c.test.mjs" "${good_mjs}"
+put "${n}/tests/d.toml" "${good_toml}"
 put "${n}/pkgs/tool/test_tool.py" "${good_py}"
 put "${n}/pkgs/tool/tool.py" $'import sys\nprint(sys.argv)'
 run "${n}"
-if [[ $(rc "${n}") == 0 && ! -s $(errf "${n}") ]] && grep -q '4 本' "$(outf "${n}")"; then
-  ok "4 種類 (*.test.sh・*.nix・*.test.mjs・test_*.py) とも見出しがあれば通る (4 本と数える)"
+if [[ $(rc "${n}") == 0 && ! -s $(errf "${n}") ]] && grep -q '5 本' "$(outf "${n}")"; then
+  ok "5 種類 (*.test.sh・*.nix・*.test.mjs・*.toml・test_*.py) とも見出しがあれば通る (5 本と数える)"
 else
-  ng "4 種類とも見出しがある" "rc=$(rc "${n}") out=$(out "${n}") err=$(err "${n}")"
+  ng "5 種類とも見出しがある" "rc=$(rc "${n}") out=$(out "${n}") err=$(err "${n}")"
 fi
 
 # 2. 書き方の揺れは通す
@@ -231,6 +233,11 @@ want_show='== nix/tests/a.test.sh
 ## 確かめること
 
   - mjs の 1 つ目
+
+== nix/tests/d.toml
+## 確かめること
+
+  - toml の 1 つ目
 
 == nix/pkgs/tool/test_tool.py
 ## 確かめること
