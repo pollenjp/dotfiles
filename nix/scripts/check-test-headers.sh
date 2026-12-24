@@ -9,9 +9,9 @@
 # 見るのは <nix>/tests 直下のファイル全部と、<nix>/pkgs/*/ の *_test.go・test_*.py で、先頭の
 # コメントはファイルの種類で読み分ける (1 行目の shebang は飛ばす)。
 #
-#   *.test.sh・*.nix        1 行目から空行を挟まずに続く「#」の行
-#   *.test.mjs・*_test.go   1 行目から空行を挟まずに続く「//」の行
-#   test_*.py               module の docstring (""" で囲む。前に置けるのは # の行と空行だけ)
+#   *.test.sh・*.nix・*.toml  1 行目から空行を挟まずに続く「#」の行
+#   *.test.mjs・*_test.go     1 行目から空行を挟まずに続く「//」の行
+#   test_*.py                 module の docstring (""" で囲む。前に置けるのは # の行と空行だけ)
 #
 # どれにも「## 確かめること」で始まる行と、その下に空でない行があれば exit 0。無いテストがあれば、
 # その名前を全部出して exit 1。nix/tests に読み方を知らない種類のファイルがあっても exit 1 (新しい
@@ -74,7 +74,7 @@ strip_marker() {
 head_of() {
   local file=$1 marker line n=0 open=0
   case ${file##*/} in
-    *.test.sh | *.nix) marker='#' ;;
+    *.test.sh | *.nix | *.toml) marker='#' ;;
     *.test.mjs | *_test.go) marker='//' ;;
     test_*.py) marker='"""' ;;
     *) return 2 ;;
