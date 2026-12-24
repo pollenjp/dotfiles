@@ -249,34 +249,34 @@ reason = "Windows 固有の op・op.exe 直打ち抑止として op-guard を Pr
 [[hooks]]
 id = "ref-review-gate"
 category = "guard"
-summary = "repo 固有 ref-review の PR 作成前ゲート (pr_gate.py) の Windows 向けグローバル Rust 実装"
+summary = "repo 固有 ref-review の PR 作成前ゲート (scripts/ の pr_gate) の Windows 向けグローバル Rust 実装"
 
 [hooks.linux.claude]
 status = "not_applicable"
-reason = "Linux では対象 repo の .claude/settings.json が python3 で scripts/pr_gate.py を直接起動する"
+reason = "Linux では対象 repo の .claude/settings.json が go tool pr_gate で直接起動する"
 
 [hooks.linux.agy]
 status = "not_applicable"
-reason = "Linux では対象 repo の .agents/hooks.json が python3 で scripts/pr_gate.py を直接起動する"
+reason = "Linux では対象 repo の .agents/hooks.json が go tool pr_gate で直接起動する"
 
 [hooks.linux.codex]
 status = "not_applicable"
-reason = "Linux では対象 repo の .codex/hooks.json が python3 で scripts/pr_gate.py を直接起動する"
+reason = "Linux では対象 repo の .codex/hooks.json が go tool pr_gate で直接起動する"
 
 [hooks.win.claude]
 status = "workaround"
 events = ["PreToolUse"]
-reason = "Windows には本物の python3 が無いため、グローバル hook ref-review-gate として Rust 移植版を登録する"
+reason = "Go の無い Windows 環境でも PR 関門が効くよう、グローバル hook ref-review-gate として Rust 移植版を登録する"
 
 [hooks.win.agy]
 status = "workaround"
 events = ["PreToolUse"]
-reason = "Windows には本物の python3 が無いため、グローバル hook ref-review-gate として Rust 移植版を登録する"
+reason = "Go の無い Windows 環境でも PR 関門が効くよう、グローバル hook ref-review-gate として Rust 移植版を登録する"
 
 [hooks.win.codex]
 status = "workaround"
 events = ["PreToolUse"]
-reason = "Windows には本物の python3 が無いため、グローバル hook ref-review-gate として Rust 移植版を登録する"
+reason = "Go の無い Windows 環境でも PR 関門が効くよう、グローバル hook ref-review-gate として Rust 移植版を登録する"
 
 [[hooks]]
 id = "lang-nudge"

@@ -38,9 +38,9 @@ repo の root で流す。比べる起点は、毎回 `origin/main` と書く (s
    - rg: `rg -n --hidden -g '!.git' -F '<名前>' .` (語の一部に当たりすぎるなら `-w`。末尾の `.` を省くと、標準入力を待って止まる)
    - LSP の参照 (find references・呼び出し階層): Rust の 4 つの workspace (`nix/pkgs/pjp-tools`・`win/runner`・
      `nix/pkgs/agent-selector`・`nix/pkgs/pjp-ghq-pull`) は、LSP の道具があれば rust-analyzer の参照で引く (Claude Code は
-     code intelligence の plugin の findReferences・incomingCalls)。Nix・PowerShell・shell・JS・Python は、この repo に LSP の
+     code intelligence の plugin の findReferences・incomingCalls)。Nix・PowerShell・shell・JS・Go・Python は、この repo に LSP の
      用意が無いので rg で引き、7. の test で確かめる。LSP を引けない agent は、Rust も rg で引き、その workspace の
-     `cargo clippy --locked --all-targets` で消した名前・変えた引数の build の誤りを拾う
+     `cargo clippy --locked --all-targets` で消した名前・変えた引数の build の誤りを拾う (Go は 7. の `check-go.sh`)
    - 文字で結ばれた所は、名前でなく書き出す文字で引く (AGENTS.md の「どこを探すか」の探す字)
 4. **同じ diff で直したかを見る。** 参照元ごとに「直した / 直さなくてよい (わけ) / 直していない」を付ける。直していないものは
    「直すべき所」に入れる
@@ -51,15 +51,17 @@ repo の root で流す。比べる起点は、毎回 `origin/main` と書く (s
    写し、README と skill の両方に書いた手順や表) があれば、1 つの源から生成 > 両方を読む test (見本の fixture) > 印 のどれかで
    守ったかを見る。守っていなければ「直すべき所」に入れる。印は `<name>.LINT.IfChange(<塊の名前>)` と
    `<name>.LINT.ThenChange(<パス>:<塊の名前>, …)` で、組の塊は互いを指す (md・html は `<!-- … -->` に書く)。`<name>` は
-   `.claude/skills/pjp-dotfiles-ref-review/scripts/check_ifchange.py` の `NAME` (空なら、この skill の名前)。文の中では
+   `.claude/skills/pjp-dotfiles-ref-review/scripts/cmd/check_ifchange/main.go` の `Name` (空なら、この skill の名前)。文の中では
    `<name>` の置き字のまま書く
 7. **機械で確かめる。** 印の検査はいつも流し、ほかは触った所の分を流す (どれも CI と同じもの。重いものは CI に任せてよいが、
-   落ちたら直す。下のコマンドと CI がずれていたら、`.github/workflows/` の方が正)。python3 の無い Windows では、印の検査は CI の
+   落ちたら直す。下のコマンドと CI がずれていたら、`.github/workflows/` の方が正)。Go の無い PC では、印の検査は CI の
    `ref-review` に任せる
 
    ```sh
    # いつも: 印の書き方と、片方だけの変更 (CI の ref-review)
-   python3 .claude/skills/pjp-dotfiles-ref-review/scripts/check_ifchange.py --base origin/main
+   go -C .claude/skills/pjp-dotfiles-ref-review/scripts tool check_ifchange --base origin/main
+   # Go の module (git が追う go.mod の全部。CI の go。道具は mise が入れる)
+   ./nix/scripts/check-go.sh
    # nix/: flake の checks と home の build・activate (CI の nix の check)。1 本だけなら次の行
    ./nix/scripts/verify.sh
    nix build --no-link -L './nix#checks.x86_64-linux.<check の名前>'
@@ -74,7 +76,8 @@ repo の root で流す。比べる起点は、毎回 `origin/main` と書く (s
    ./nix/scripts/check-skill-docs.sh
    # win/ の PowerShell (CI の nix の lint の「win/ の PowerShell のテスト」)
    nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -NonInteractive -File win/<dir>/<名前>.Tests.ps1
-   # win/runner と、それが突き合わせる nix/ の元 (CI の win-runner。Nix・bash の版との突き合わせは DOTFILES_WIN_NIX_PARITY=1・DOTFILES_WIN_BASH_PARITY=1)
+   # win/runner と、それが突き合わせる元 (CI の win-runner。Nix・bash・Go の版との突き合わせは DOTFILES_WIN_NIX_PARITY=1・
+   # DOTFILES_WIN_BASH_PARITY=1・DOTFILES_WIN_GO_PARITY=1)
    cargo test --locked --manifest-path win/runner/Cargo.toml
    # nix/pkgs/pjp-tools (CI の nix の check の pjp-tools-test・pjp-tools-lint)
    nix build --no-link -L './nix#checks.x86_64-linux.pjp-tools-test' './nix#checks.x86_64-linux.pjp-tools-lint'
@@ -86,10 +89,10 @@ repo の root で流す。比べる起点は、毎回 `origin/main` と書く (s
 9. **印を付ける。** 直すべき所が無ければ付ける。直したら commit し、その HEAD で 1. から流し直してから付ける
 
    ```sh
-   python3 .claude/skills/pjp-dotfiles-ref-review/scripts/pr_gate.py mark --note "<確かめた結果を 1 行>"
+   go -C .claude/skills/pjp-dotfiles-ref-review/scripts tool pr_gate mark --note "<確かめた結果を 1 行>"
    ```
 
-   python3 の無い Windows では、dotfiles の runner が配る hook の exe で同じ印を付ける (Git Bash は
+   Go の無い Windows では、dotfiles の runner が配る hook の exe で同じ印を付ける (Git Bash は
    `"$USERPROFILE/.claude/hooks/dotfiles-claude.exe" ref-review mark --note "<…>"`、PowerShell は
    `& "$env:USERPROFILE\.claude\hooks\dotfiles-claude.exe" ref-review mark --note "<…>"`。`status` で印があるかを見る)
 
@@ -106,16 +109,17 @@ repo の root で流す。比べる起点は、毎回 `origin/main` と書く (s
 
 ## 印と hook
 
-- 印は `pr_gate.py mark` が、git の中 (`git rev-parse --git-common-dir` の下の `ref-review/pjp-dotfiles-ref-review/`) に HEAD の
-  SHA ごとに書く。repo には入らない。今の HEAD に印があるかは `pr_gate.py status` で見る
+- 印は `pr_gate mark` が、git の中 (`git rev-parse --git-common-dir` の下の `ref-review/pjp-dotfiles-ref-review/`) に HEAD の
+  SHA ごとに書く。repo には入らない。今の HEAD に印があるかは `pr_gate status` で見る
 - 印の無い HEAD で `gh pr create`・`gh pr new`・`gh pr ready` を打つと、hook が止める (`--head <branch>`・`gh pr ready <branch>`
   は、その branch の commit の印を見る)。hook は Claude Code・Antigravity・Codex CLI に登録してあり (`.claude/settings.json`・
-  `.agents/hooks.json`・`.codex/hooks.json`)、python3 の動かない Windows では dotfiles の runner が配る hook の exe が同じ印で止める
+  `.agents/hooks.json`・`.codex/hooks.json`。書き直すのは `pr_gate hook-config --agent <agent> --write <file>`)、`go` が動かない PC では黙って
+  通す。Windows では dotfiles の runner が配る hook の exe も、同じ印で止める
 <!-- dotfiles-ref.LINT.IfChange(skip) -->
 - 確かめの要らない PR (名前も、印の塊の中も、ほかの program が読む文も変えないもの。誤字の直しだけなど) は、コマンドの頭に
   `REF_REVIEW_SKIP='<わけ>'` (PowerShell では `$env:REF_REVIEW_SKIP='<わけ>';`) を付けて打ち、わけを PR の本文にも書く。版を
   上げるだけの PR は、版を写した所 (README の表・workflow など) があるので流す
 <!-- dotfiles-ref.LINT.ThenChange(AGENTS.md:skip) -->
-- `scripts/pr_gate.py`・`scripts/check_ifchange.py` は、公開の skill 置き場 agent-skills の `pjp-ref-review-builder` の、前の Python 版の雛形の
-  写し。今の雛形は Go なので、雛形の直しは同じ働きをここへ手で写す。`pr_gate.py` を直したら、Windows の写し (`win/runner/src/hooks/ref_review/`) も
-  見て `PORTED_SHA256` を新しくする
+- `scripts/` は、公開の skill 置き場 agent-skills の `pjp-ref-review-builder` の雛形 (`assets/review-skill/scripts/`) の写し。雛形が直ったら
+  `cmd/*/main.go` を写し直し、`check_ifchange` の `Name` だけを戻す (`go.mod` の `go` の行と、`*_test.go` はこの repo のもの)。`pr_gate` の
+  `main.go` が変わったら、Windows の写し (`win/runner/src/hooks/ref_review/`) も見て `PORTED_SHA256` を新しくする (違えば win-runner の試験が落ちる)

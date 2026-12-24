@@ -9,9 +9,11 @@ name: ref-review
 #   全部取る。fetch-depth: 0 の checkout は origin/<branch> も作る)
 # - 起点を github.event.pull_request.base.sha にしない。base.sha は PR を開いたときのまま残り、PR に main を取り込んだ後などに、base に
 #   後から入った変更 (NO_IFTTT= の commit も) を PR の変更として数え、検査ごと飛んだり片方だけの変更を通したりする
-# - 印は md・html・workflow を含むどのファイルにも置けるので、paths で絞らない。python3 (ubuntu の image にあるもの) と git だけで動く
+# - 印は md・html・workflow を含むどのファイルにも置けるので、paths で絞らない。go (ubuntu の image にあるもの。go.mod の go の行より古ければ、
+#   go がその版の toolchain を落として使う) と git だけで動く
 #
-# PR の関門の hook (3 つのエージェントの設定に登録した pr_gate.py) が、登録した形のまま止める・通すかも確かめる
+# PR の関門の hook (3 つのエージェントの設定に登録した pr_gate) が、登録した形のまま止める・通すかも確かめる。打ち方を変えた例と、この skill の
+# script 自身のテスト・静的解析は go.yml
 on:
   push:
     branches: [main]
@@ -39,8 +41,9 @@ jobs:
 
       # ${{ … }} は run: に直に埋めず env: で渡す。push・手動の run では BASE が空になり、書き方の検査だけを流す。PR で起点を引けなければ
       # (checkout が origin/<branch> を作らなかったなど)、黙って書き方だけにせず落とす
-      - name: check_ifchange.py
+      - name: check_ifchange
         env:
+          SCRIPTS: .claude/skills/pjp-dotfiles-ref-review/scripts
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
         run: |
           if [ -n "${BASE}" ]; then
@@ -49,16 +52,17 @@ jobs:
               exit 1
             fi
             echo "起点: ${BASE} ($(git rev-parse --short "${BASE}"))"
-            python3 .claude/skills/pjp-dotfiles-ref-review/scripts/check_ifchange.py --base "${BASE}"
+            go -C "${SCRIPTS}" tool check_ifchange --base "${BASE}"
           else
-            python3 .claude/skills/pjp-dotfiles-ref-review/scripts/check_ifchange.py
+            go -C "${SCRIPTS}" tool check_ifchange
           fi
 
-      # 登録 (Claude Code・Antigravity・Codex の設定) の command を agent と同じく流し、PR を出すコマンドを打ち方を変えても止め、ほかを通し、
-      # ふつうのコマンドでは python3 を起こさないか (登録の頭の字だけの確かめが、止めるべきものを見落とさないか)
-      - name: pr_gate.py check-hook
+      # 登録 (Claude Code・Antigravity・Codex の設定) の command を agent と同じく流し、PR を出すコマンドを止め、ほかを通し、ふつうのコマンドでは
+      # go を起こさないか。go が動かない PC の形でも流し、黙って通すか
+      - name: pr_gate check-hook
+        env:
+          SCRIPTS: .claude/skills/pjp-dotfiles-ref-review/scripts
         run: |
-          gate=.claude/skills/pjp-dotfiles-ref-review/scripts/pr_gate.py
-          python3 "${gate}" check-hook --agent claude --settings .claude/settings.json
-          python3 "${gate}" check-hook --agent agy --settings .agents/hooks.json
-          python3 "${gate}" check-hook --agent codex --settings .codex/hooks.json
+          go -C "${SCRIPTS}" tool pr_gate check-hook --agent claude --settings .claude/settings.json
+          go -C "${SCRIPTS}" tool pr_gate check-hook --agent agy --settings .agents/hooks.json
+          go -C "${SCRIPTS}" tool pr_gate check-hook --agent codex --settings .codex/hooks.json

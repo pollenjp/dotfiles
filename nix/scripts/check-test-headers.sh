@@ -5,12 +5,12 @@
 #
 #   check-test-headers.sh [--show] [<nix のパス>]
 #
-# 何を確かめるかは nix/README.md に写さず、各テストの先頭の「## 確かめること」にだけ書く
-# (TKT-162)。見るのは <nix>/tests 直下のファイル全部と <nix>/pkgs/*/test_*.py で、先頭の
+# 何を確かめるかは nix/README.md に写さず、各テストの先頭の「## 確かめること」にだけ書く。
+# 見るのは <nix>/tests 直下のファイル全部と、<nix>/pkgs/*/ の *_test.go・test_*.py で、先頭の
 # コメントはファイルの種類で読み分ける (1 行目の shebang は飛ばす)。
 #
 #   *.test.sh・*.nix・*.toml  1 行目から空行を挟まずに続く「#」の行
-#   *.test.mjs                1 行目から空行を挟まずに続く「//」の行
+#   *.test.mjs・*_test.go     1 行目から空行を挟まずに続く「//」の行
 #   test_*.py                 module の docstring (""" で囲む。前に置けるのは # の行と空行だけ)
 #
 # どれにも「## 確かめること」で始まる行と、その下に空でない行があれば exit 0。無いテストがあれば、
@@ -75,7 +75,7 @@ head_of() {
   local file=$1 marker line n=0 open=0
   case ${file##*/} in
     *.test.sh | *.nix | *.toml) marker='#' ;;
-    *.test.mjs) marker='//' ;;
+    *.test.mjs | *_test.go) marker='//' ;;
     test_*.py) marker='"""' ;;
     *) return 2 ;;
   esac
@@ -131,13 +131,13 @@ section_of() {
 }
 
 files=()
-for f in "${nix_dir}"/tests/* "${nix_dir}"/pkgs/*/test_*.py; do
+for f in "${nix_dir}"/tests/* "${nix_dir}"/pkgs/*/*_test.go "${nix_dir}"/pkgs/*/test_*.py; do
   if [[ -f ${f} ]]; then
     files+=("${f}")
   fi
 done
 if ((${#files[@]} == 0)); then
-  echo "!! テストが 1 つも見つかりません (${nix_dir}/tests と ${nix_dir}/pkgs/*/test_*.py)。" >&2
+  echo "!! テストが 1 つも見つかりません (${nix_dir}/tests と、${nix_dir}/pkgs/*/ の *_test.go・test_*.py)。" >&2
   exit 1
 fi
 
@@ -168,7 +168,7 @@ if ((${#missing[@]} > 0)); then
   echo "!! 先頭のコメントに「## 確かめること」が無いテストがあります:" >&2
   printf '   %s\n' "${missing[@]}" >&2
   echo "   何を確かめるかを、先頭のコメントの「## 確かめること」の下に書いてください (nix/README.md の「テスト」)。" >&2
-  echo "   先頭のコメントは、1 行目 (shebang の次) から空行を挟まずに続く「#」(*.test.mjs は「//」) の行で、" >&2
+  echo "   先頭のコメントは、1 行目 (shebang の次) から空行を挟まずに続く「#」(*.test.mjs と *_test.go は「//」) の行で、" >&2
   echo "   test_*.py は module の docstring です。" >&2
 fi
 if ((${#unknown[@]} > 0)); then

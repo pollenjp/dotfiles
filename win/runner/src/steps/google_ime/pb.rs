@@ -1,5 +1,5 @@
 //! 要るメッセージだけの protobuf (proto2) の読み書き。Google 日本語入力の `config1.db` (Mozc の `mozc.config.Config`) と `user_dictionary.db`
-//! (`mozc.user_dictionary.UserDictionaryStorage`) を、pjp-google-ime (Python の protobuf。upb) と同じバイト列で読み書きする (dotfiles-private の
+//! (`mozc.user_dictionary.UserDictionaryStorage`) を、protobuf の C の実装 (upb) と同じバイト列で読み書きする (dotfiles-private の
 //! docs/superpowers/specs/2026-11-16-win-runner-core-design.md §8 の 5: protoc の要る crate を足さず、要るメッセージだけを手で読み書きする)。
 //!
 //! - 型は Mozc の .proto の写し (`nix/pkgs/pjp-google-ime/proto/`) を手で写した表 (`CONFIG`・`STORAGE` とその下)。試験が .proto と突き合わせる
