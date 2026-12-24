@@ -13,9 +13,23 @@
 
 ## Unreleased
 
-- **repo に残っていた Python の道具を Go に替え、Go のコードを確かめる CI を足しました。** PR の関門と印の検査 (この repo の skill `pjp-dotfiles-ref-review` の `pr_gate`・`check_ifchange`)・WSL の承認ダイアログの要求元を出す `pjp-who-is-asking`・Google 日本語入力の設定とテキストを行き来させる `pjp-google-ime` を、標準ライブラリだけの Go で書き直しました。引数・出力・終了コードは前と同じです。関門は `go` で動くようになり、`go` の無い Linux・macOS では止めずに通します (Windows は今までどおり hook の exe が止めます)。Windows の関門の hook は、`pr_gate` を Go で持つほかの repo でも効くようになりました。トレーサ `pjp-exe-exec-trace` は、BPF を動いているカーネルに合わせてその場でコンパイルする bcc が要るので、Python のまま残しています。Go のコードは、新しい workflow `go` (手元では `./nix/scripts/check-go.sh`) が、静的解析・既知の脆弱性・テスト・Windows 向けの build で確かめます。反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。関門の登録が変わったので、Codex CLI ではこの repo で `/hooks` を開いて信頼し直してください。
+## 1.23.1 — 2026-12-24
 
-- **Windows の op-reason が、Windows Installer の手元の控え (`C:\Windows\Installer` の MSI) が無いと入れ直せない不具合を直しました。** 控えが外からの働き (セキュリティソフトなど) で消えると、登録を外す `msiexec /x` が 1612 (導入元が見つからない) で落ち、置き場所の `op-reason.exe` も消えていると、何度 `dotfiles apply` を流しても入れ直しまで進みませんでした。`win/op-reason/Install-OpReason.ps1` は、`/x` が 1612 を返したら、登録の版の MSI を Release から落として SHA-256 を表と確かめ (固定した版と同じなら、入れるために落とした MSI を使います)、Windows Installer が導入元を探す場所 (入れたときのフォルダーの下の、入れたときの名前) に置いて外し直し、置いた MSI を消します。そこに置けない・置いても見つからないときは隣のフォルダーに置いて MSI のパスで外し、登録の版が古くて MajorUpgrade で上がる道と、zip 方式へ切り替える道 (`-Method zip`) も同じ形で外します。控えも導入元も無いと分かっている登録の版の MSI を用意できない (表に無い・落とせない) ときは何も変えずに、置いても外せないときは前の中身に戻して止まり、手で直す手 (入れたときと同じ MSI を置く場所) を出します。導入元の場所の MSI (残っていたもの・手で置いたもの) は、途中の物の掃除で消しません。`-Check` は、控えも導入元も無い登録を ※ の行で知らせ、`op-reason.exe` が無いことを「入っている版」の行に書きます (`win/README.md` の「控えも導入元も無い登録を外す」。設計は dotfiles-private の `docs/adr/179_op_reason_msi_source_absent_20261224T180407JST/README.md`)。反映は Windows で `dotfiles --self-update apply` (`--steps op-reason` で絞れます) です。
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+- **Windows で op-reason を入れ直せずに止まっていた PC は、`dotfiles --self-update apply` (`--steps op-reason` で絞れます) で入れ直せます (#618)。** 手順 op-reason の出力が「MSI を外せなかった (終了コード 1612: 導入元が見つからない)」の後、「登録の版 (…) の MSI を導入元に置いた」「入れた (MSI)」と続けば、通っています (`win/README.md` の「控えも導入元も無い登録を外す」)。
+- **この repo で Codex CLI を使う人は、反映の後に Codex で `/hooks` を開いて信頼し直してください (#612)。** PR の関門の登録 (`.codex/hooks.json`) が変わりました。
+
+**変わったこと**
+
+- **repo に残っていた Python の道具を Go に替え、Go のコードを確かめる CI を足しました (#612)。** PR の関門と印の検査 (この repo の skill `pjp-dotfiles-ref-review` の `pr_gate`・`check_ifchange`)・WSL の承認ダイアログの要求元を出す `pjp-who-is-asking`・Google 日本語入力の設定とテキストを行き来させる `pjp-google-ime` を、標準ライブラリだけの Go で書き直しました。引数・出力・終了コードは前と同じです。関門は `go` で動くようになり、`go` の無い Linux・macOS では止めずに通します (Windows は今までどおり hook の exe が止めます)。Windows の関門の hook は、`pr_gate` を Go で持つほかの repo でも効くようになりました。トレーサ `pjp-exe-exec-trace` は、BPF を動いているカーネルに合わせてその場でコンパイルする bcc が要るので、Python のまま残しています。Go のコードは、新しい workflow `go` (手元では `./nix/scripts/check-go.sh`) が、静的解析・既知の脆弱性・テスト・Windows 向けの build で確かめます。
+
+- **3 つのエージェント (Claude Code・Antigravity・Codex CLI) と 2 つの OS (Linux・Windows) の組ごとに、グローバルな hook と機能の回避策がそろっているかを宣言する表と、それを確かめるテストを足しました (#615)。** `nix/tests/agent-parity-matrix.toml` に、hook 18 件と主な機能・回避策 11 件について、6 つの組 (`linux`・`win` × `claude`・`agy`・`codex`) の状態 (`supported`・`workaround`・`intentional_gap`・`not_applicable`) とわけを書きます。flake の check `agent-parity-matrix-test` が Linux の実物と、`win/runner/tests/agent_parity_matrix.rs` が Windows の実物と、表を両方向に突き合わせます。まだそろっていない組は直さず、わけを付けた `intentional_gap` として書いてあります。hook や回避策を足す・消す・変えるときは、同じ PR で表も直します (設計は dotfiles-private の `docs/adr/178_agent_parity_matrix_20261224T172617JST/README.md`)。配る物は変わらないので、各マシンでの反映は要りません。
+
+- **閉包の脆弱性スキャン (`closure-scan`) で検知された `sqlite` `3.54.0` の新規 CVE 4 件 (`CVE-2026-154739`・`CVE-2026-154740`・`CVE-2026-154741`・`CVE-2026-154742`) を、`nix/vulnxscan-whitelist.csv` へ外す条件つきで受け入れました (#616)。** 4 件は FTS5 拡張の脆弱性で、上流では直っていますが、直った版のリリースがまだ無く、pin を上げても外れません。閉包の `sqlite` はライブラリだけで、信頼できない SQL や外から渡された DB を FTS5 で処理するサービスを動かしていないことを確かめ、直った版 (`3.55.1` 以上か、パッチを当てた版) が nixpkgs に届いて検知されなくなったら消す条件を書いてあります。CI の閉包スキャンの基準線の更新だけなので、各マシンでの反映は要りません。
+
+- **Windows の op-reason が、Windows Installer の手元の控え (`C:\Windows\Installer` の MSI) が無いと入れ直せない不具合を直しました (#618)。** 控えが外からの働き (セキュリティソフトなど) で消えると、登録を外す `msiexec /x` が 1612 (導入元が見つからない) で落ち、置き場所の `op-reason.exe` も消えていると、何度 `dotfiles apply` を流しても入れ直しまで進みませんでした。`win/op-reason/Install-OpReason.ps1` は、`/x` が 1612 を返したら、登録の版の MSI を Release から落として SHA-256 を表と確かめ (固定した版と同じなら、入れるために落とした MSI を使います)、Windows Installer が導入元を探す場所 (入れたときのフォルダーの下の、入れたときの名前) に置いて外し直し、置いた MSI を消します。そこに置けない・置いても見つからないときは隣のフォルダーに置いて MSI のパスで外し、登録の版が古くて MajorUpgrade で上がる道と、zip 方式へ切り替える道 (`-Method zip`) も同じ形で外します。控えも導入元も無いと分かっている登録の版の MSI を用意できない (表に無い・落とせない) ときは何も変えずに、置いても外せないときは前の中身に戻して止まり、手で直す手 (入れたときと同じ MSI を置く場所) を出します。導入元の場所の MSI (残っていたもの・手で置いたもの) は、途中の物の掃除で消しません。`-Check` は、控えも導入元も無い登録を ※ の行で知らせ、`op-reason.exe` が無いことを「入っている版」の行に書きます (`win/README.md` の「控えも導入元も無い登録を外す」。設計は dotfiles-private の `docs/adr/179_op_reason_msi_source_absent_20261224T180407JST/README.md`)。
 
 ## 1.23.0 — 2026-12-24
 
