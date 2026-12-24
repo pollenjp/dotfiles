@@ -5804,9 +5804,10 @@ dotfiles が入れる版は自動では上がらない。cc-pages の repo で W
 3. 管理下の SSH 中継が動いていれば安全に止める (承認ダイアログ表示中や管理外の `op-reason.exe` が動いていれば止めずに中断)
 4. 置き場所に中身があれば (zip 環境からの自動移行も、MSI 版の入れ替えも)、旧ディレクトリを隣 (`op-reason.old-<PID>`) にバックアップ退避する。
    登録済みの MSI が新しい MSI の MajorUpgrade で上がれないとき (登録の版が固定した版と同じ・新しい・読めない、または別の置き場所の登録) は、
-   先に `msiexec /x <ProductCode> /qn /norestart /l*v <ログ>` で外す (外すのは Windows Installer の手元の控えで済み、入れたときの MSI は要らない。
-   登録がもう無い 1605 は外せたとみなす)。同じ版の MSI は同じ ProductCode なので、`/i` は入れ直し (再構成) になり、入れたときの MSI (消した
-   一時ファイル) を探して 1603 で落ちるため、同じ版の Feature を変えるときも外してから入れる
+   先に `msiexec /x <ProductCode> /qn /norestart /l*v <ログ>` で外す (外すのは、ふつう Windows Installer の手元の控えで済み、入れたときの MSI は
+   要らない。登録がもう無い 1605 は外せたとみなす。控えが無くて 1612 で落ちたら、登録の版の MSI を導入元に置いて外し直す。
+   [控えも導入元も無い登録を外す](#控えも導入元も無い登録を外す))。同じ版の MSI は同じ ProductCode なので、`/i` は入れ直し (再構成) になり、
+   入れたときの MSI (消した一時ファイル) を探して 1603 で落ちるため、同じ版の Feature を変えるときも外してから入れる
 5. `msiexec /i <msi> /qn /norestart INSTALLFOLDER="<置き場所>" ADDLOCAL=Core,PathExe,StartMenuShortcut /l*v <ログ>` (`-PowerShellEntry` 時は
    `PathPowerShellEntry` を追加) でサイレント導入し、配置後のディレクトリが表の `Tree` と一致するかを確かめる。
    `/x`・`/i` が落ちたり中身が合わなかったりしたら、入れかけた MSI の登録 (前からあって外していない登録 (MajorUpgrade の前の版) と違うもの) を
@@ -5819,7 +5820,8 @@ dotfiles が入れる版は自動では上がらない。cc-pages の repo で W
   として動いていてパスが読めないものも数える)。呼び出しが終わってから打ち直す。スクリプトは止めない (承認を待っている途中かも
   しれない)。動いているのが SSH の中継の task の中継だけなら、lock を取れたときだけ止めて入れ替え、起こし直す ([SSH の中継](#ssh-の中継))
 - 止められた実行 (runner の時間切れなど) が隣に残した途中の物 (`op-reason.download-*`・`op-reason.new-*`・`op-reason.old-*`・`op-reason.msi-*`) は、
-  次に入れるときに 10 分より古ければ消す
+  次に入れるときに 10 分より古ければ消す。今の登録の導入元の MSI (入れたときの MSI。途中の物と同じ形の名前) だけは消さない
+  ([控えも導入元も無い登録を外す](#控えも導入元も無い登録を外す))
 - Invoke-WebRequest で落とすので、展開した物に Mark of the Web (`Zone.Identifier`) は付かない。`powershell-entry` の `.ps1` も
   `Unblock-File` せずに RemoteSigned で動く (中身は SHA-256 で確かめてある)
 - 記録などの置き場 (`%LOCALAPPDATA%\op-reason`。記録の `log.jsonl`・窓で選んだ言語の `settings.json`・0.3.0 からは窓のリンクに使う
@@ -5830,6 +5832,36 @@ dotfiles が入れる版は自動では上がらない。cc-pages の repo で W
   **設定 → アプリ → インストールされているアプリ → op-reason → アンインストール** でファイル・`PATH`・ショートカットをまとめて外せる
   (zip で入れた場合は op の呼び出しが無いときに `%LOCALAPPDATA%\Programs\op-reason` を消す。記録の `%LOCALAPPDATA%\op-reason` も要らなければ消す)
 - 設計の経緯とロールバック・SAC フォールバックの細部は dotfiles-private の ADR 148 (`docs/adr/148_op_reason_msi_installer_*`)
+
+### 控えも導入元も無い登録を外す
+
+MSI の登録を外す (`msiexec /x`) のに使う MSI は、ふつう Windows Installer が手元に持つ控え (`C:\Windows\Installer\<…>.msi`) で、入れたときの
+MSI は要らない。控えが外からの働き (セキュリティソフトなど) で消えると、Windows Installer は登録の導入元 (入れたときの MSI のあった
+フォルダーと、その名前) を探す。`Install-OpReason.ps1` は入れたときの MSI (`op-reason.download-<PID>.msi`) を導入の後に消すので、そこにも無く、
+`msiexec /x` は 1612 (導入元が見つからない) で何も変えずに終わる。置き場所の `op-reason.exe` も一緒に消えていると、登録を外せないので
+入れ直しにも進めず、何度 `dotfiles apply` を流しても同じ所で止まる。そこで、次のように外す:
+
+- `msiexec /x <ProductCode>` が 1612 を返したら、登録の版の MSI を Release から落として SHA-256 が表の `Msi` と合うことを確かめ (登録の版が
+  固定した版と同じなら、入れるために落とした MSI を使う)、導入元の場所 (入れたときのフォルダーの下の、入れたときの名前。たとえば
+  `%LOCALAPPDATA%\Programs\op-reason.download-<前の PID>.msi`) に写してから、同じ `msiexec /x <ProductCode>` を打ち直す。Windows Installer は
+  導入元の一覧を最後に使った導入元から探し、見つけた MSI の PackageCode を登録と照らして使う。置いた MSI は、外せても外せなくても消す
+- 導入元の場所に置けない (フォルダーがもう無い (作らない)・同じ名前のものがある (上書きしない)・書けない・登録の事実を読めない)、
+  または置いてもまた 1612 になる (Windows Installer の探す場所が、読めた導入元と違う) ときは、置き場所の隣のフォルダー
+  (`op-reason.msi-<PID>-source`) に入れたときの名前 (読めなければ `op-reason-windows.msi`) で置き、`msiexec /x "<その MSI>"` で外す。
+  このときの 1605 (渡した MSI の製品は入っていない) は、外せたとみなさない (登録の製品は別の MSI のもので、残っている)
+- 登録の版が固定した版より古く、新しい MSI の MajorUpgrade で上がる道も、控えも導入元も無ければ先に同じ形で外す (MajorUpgrade は中で前の版を
+  外すので、外せずに落ちる)。控えの有る無しは、Windows Installer の API (COM の `ProductInfo` の `LocalPackage`) が返すパスの実体で見る
+  (パスを読めなければ、今までどおり MajorUpgrade に任せる)。入れたときの MSI が導入元に残っていれば、Windows Installer が自分で
+  見つけるので、今までどおり進める。その MSI (残っていたもの・手で置いたもの) は、古くても途中の物の掃除で消さない
+- zip 方式へ切り替えるとき (`-Method zip`) の `msiexec /x` も同じ形で外す (zip 方式は MSI を落とさないので、登録の版の MSI を別に落とす)
+- 控えも導入元も無いと分かっている登録の版が固定した版と違う (か zip 方式の) ときは、その版の MSI を、SSH の中継を止める前・置き場所に
+  触る前に落としておく。そこで用意できない (登録の版の MSI が表に無い (表より新しい版・読めない版)・落とせない・SHA-256 が合わない) なら、
+  何も変えずに止まる。置いても外せない (登録が Release の MSI のものでない) ときは、置き場所を前の中身に戻して止まる。どちらも、手で直す手を
+  1 行で出す (入れたときと同じ MSI を、出たパス (導入元の場所) に置いてから打ち直す)。署名の無い MSI は、SHA-256 が表と合うものしか
+  `msiexec` に渡さない
+- `-Check` は、入れ替えるときに外す登録の控えも導入元も無ければ、※ の行で知らせる (その版の MSI が表に無ければ、外せないことと手で置く
+  場所も出す)。置き場所の中身が表のどの版とも合わず、`op-reason.exe` が無ければ、「入っている版」の行に「op-reason.exe が無い」と書く
+- 文書で確かめた範囲と実機でしか確かめられない範囲・検討した案は dotfiles-private の ADR 179 (`docs/adr/179_op_reason_msi_source_absent_*`)
 
 ### op-reason の手引き (skill)
 
@@ -6063,7 +6095,10 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
   nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/op-reason/Install-OpReason.Tests.ps1
   ```
 
-- 落とす・動いているかを見る本物の部分は、実機で置き場所を一時ディレクトリに向けて確かめる (本物の置き場所には触らない):
+- 落とす・動いているかを見る本物の部分は、実機で置き場所を一時ディレクトリに向けて確かめる (本物の置き場所には触らない)。
+  ただし、op-reason の MSI の登録がある PC では、2 行目 (`-Check` の無い行) を既定の MSI 方式で流さない。本物の登録を「別の置き場所の
+  登録」として外してから、一時ディレクトリへ入れる (本物の置き場所の中身・`PATH`・スタートメニューも外れる。控えの無い登録も、導入元を
+  置いて外す)。その PC で触らないのは `-Check` の行と、`-Method zip` を付けた行だけ:
 
   ```powershell
   $t = Join-Path $env:TEMP 'op-reason-try'
@@ -6079,6 +6114,13 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
   relay stop/start・get の終了コードと JSON) を真似る偽物で `Install-OpReason.Tests.ps1` が確かめる。本物の op-reason の CLI と Task Scheduler
   では、実機で `Install-OpReason -Check -SshRelay per-call` が 0 を返すことで見る ([SSH の中継](#ssh-の中継)。手順は dotfiles-private の ADR 098 の §7)
 - 一時の置き場所 (`-InstallDir`) では `-SshRelay` は効かない (task と中継に触らない)
+- 控えも導入元も無い登録を外す流れ ([控えも導入元も無い登録を外す](#控えも導入元も無い登録を外す)) は、登録の事実 (本物は COM の `ProductInfo`)
+  の偽物と、偽の `msiexec` で `Install-OpReason.Tests.ps1` が確かめる。偽の `msiexec` は、控えの実体が無い登録を外すとき、導入元の MSI
+  (ProductCode で外すなら導入元の場所、MSI のパスで外すなら渡した MSI のフォルダーの、入れたときの名前のファイル) が登録の版の MSI と同じ
+  中身のときだけ外し、ほかは 1612 を返す (MSI のパスで外すときに、渡した MSI が別の製品のものなら 1605)。登録が残ったままの `/i`
+  (MajorUpgrade) は、その登録を外せなければ 1603 を返す。本物の `msiexec` が置いた MSI で外せるかは、その状態になった実機の
+  `dotfiles apply --steps op-reason` でしか確かめられない (読むだけの `ProductInfo` と `-Check` は、その状態の実機の PowerShell 7 と
+  Windows PowerShell 5.1 で確かめた)
 
 ## ask-reason
 

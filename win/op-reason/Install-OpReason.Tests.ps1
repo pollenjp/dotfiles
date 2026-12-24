@@ -1,8 +1,9 @@
 ﻿# win/op-reason/Install-OpReason.ps1 のテスト。Pester は使わない (Install-TypeClipboard.Tests.ps1 と同じ作り)。
 # 副作用の無い関数と、ファイルに触る関数 (中身の値・zip の展開・置き場所の入れ替え) を一時ディレクトリで、ネットワークと
-# Windows に触る関数 (落とす・動いているプロセス・SSH の中継の task・--status・op-reason の lock) を偽物に差し替えた流れで
-# 確かめる。落とす・動いているかを見る本物の部分は、実機で置き場所を一時ディレクトリに向けて確かめる (win/README.md の
-# 「op-reason」)。本物の Task Scheduler と中継は、実機の確かめ (win/README.md の「SSH の中継」) で見る。
+# Windows に触る関数 (落とす・動いているプロセス・msiexec・MSI の登録とその控えと導入元の事実・SSH の中継の task・--status・
+# op-reason の lock) を偽物に差し替えた流れで確かめる。落とす・動いているかを見る本物の部分は、実機で置き場所を一時ディレクトリに
+# 向けて確かめる (win/README.md の「op-reason」)。本物の Task Scheduler と中継は、実機の確かめ (win/README.md の「SSH の中継」) で見る。
+# 本物の msiexec (控えも導入元も無い登録を、置いた MSI で外せるか) は、その状態の実機でしか確かめられない。
 #
 # WSL から流す (Linux の pwsh で動かすので、Windows 側には触らない):
 #   nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/op-reason/Install-OpReason.Tests.ps1
@@ -261,6 +262,28 @@ Test-Case 'MajorUpgrade で上がれるのは登録の版が古いときだけ (
         (Test-OpReasonMsiUpgradable -Registered '' -Target '0.11.0')
     )
 }
+# 控えも導入元も無い登録 (2026-12-24。置き場所の op-reason.exe と Windows Installer の手元の控えが外からの働きで消え、入れたときの MSI は
+# 導入の後に消してあるので、msiexec /x が 1612 で落ち、何度流しても入れ直せなかった)。登録の版の MSI を、Windows Installer が導入元を
+# 探す場所 (入れたときのフォルダーの下の、入れたときの名前) に置いて外し直す。登録から読んだ名前は、パスに使う前に確かめる
+Test-Case '入れたときの MSI の名前は、フォルダーの中に置ける .msi の名前だけを通す (区切り・ドライブ・末尾の改行・ほかの拡張子は通さない)' 'True True False False False False False False False' {
+    @(
+        (Test-OpReasonMsiPackageName -Name 'op-reason.download-777.msi'),
+        (Test-OpReasonMsiPackageName -Name 'op-reason windows.MSI'),
+        (Test-OpReasonMsiPackageName -Name '..\x.msi'),
+        (Test-OpReasonMsiPackageName -Name 'C:x.msi'),
+        (Test-OpReasonMsiPackageName -Name 'a/b.msi'),
+        (Test-OpReasonMsiPackageName -Name '.msi'),
+        (Test-OpReasonMsiPackageName -Name 'x.exe'),
+        (Test-OpReasonMsiPackageName -Name ''),
+        (Test-OpReasonMsiPackageName -Name "x.msi`n")
+    )
+}
+Test-Case '手で直す手は、入れたときと同じ MSI を置く場所 (導入元の MSI のパス) と版を出す' '手で直すには: 入れたときと同じ MSI (登録の版 0.11.0 の MSI) を C:\src\a.msi に置いてから打ち直す (Windows Installer は、控えが無いと導入元をそこで探す)' {
+    Get-OpReasonMsiSourceHint -Source ([pscustomobject]@{ SourcePath = 'C:\src\a.msi' }) -Version '0.11.0'
+}
+Test-Case '手で直す手は、導入元の場所も版も読めなければ、場所を言葉で出す' '手で直すには: 入れたときと同じ MSI (登録の版の MSI) を 登録の導入元の場所 (入れたときのフォルダーと MSI の名前) に置いてから打ち直す (Windows Installer は、控えが無いと導入元をそこで探す)' {
+    Get-OpReasonMsiSourceHint -Source $null
+}
 
 function New-MsiReg {
     param([string]$Ver = $V, [string]$RegDir = $Dir, [bool]$PathExe = $true, [bool]$PsEntry = $false, [bool]$StartMenu = $true, [string]$Code = '{11111111-1111-1111-1111-111111111111}')
@@ -352,6 +375,32 @@ Test-Case '移行が要るのに動いていれば ※ で待ち方を添える'
 Test-Case '入れ替えが要らなければ動いている数は出さない' 4 { (Get-Rows (New-State @{ BusyCount = 2 })).Count }
 Test-Case '動いているのが task の中継だけなら、※ で止めて起こし直すことを添える' '※ 動いている op-reason.exe は SSH の中継だけ。入れ替えるときは中継を止め、入れ替えてから起こし直す (中継が窓を開いていれば止めない)' {
     (@(Format-OpReasonState -State (New-State ($old + @{ BusyCount = 1 })) -Target $V -InstallDir $Dir -BusyNote 'relay'))[-1].Text
+}
+# op-reason.exe が消えた置き場所と、控えも導入元も無い登録 (State.ExeMissing・State.MsiLost。Get-OpReasonState が入れる)
+$broken = @{ Tree = $H3; Installed = $null; ExeMissing = $true; Plan = 'change'; Direction = 'unknown' }
+function New-Lost {
+    param([bool]$HasRelease = $true, [string]$Ver = $V, [string]$SourcePath = 'C:\Users\u\AppData\Local\Programs\op-reason.download-777.msi')
+    [pscustomobject]@{ Version = $Ver; LocalPackage = 'C:\Windows\Installer\1a2b3c4d.msi'; SourcePath = $SourcePath; HasRelease = $HasRelease }
+}
+Test-Case '表のどの版でもない中身で op-reason.exe が無ければ、そう書く' '  入っている版     : 不明 (op-reason.exe が無い。中身が表のどの版とも合わない)' { (Get-Rows (New-State $broken))[2].Text }
+Test-Case '中身が読めないときは、op-reason.exe が無くても「読めない」のまま' '  入っている版     : 不明 (中身を読めない)' {
+    (Get-Rows (New-State @{ Tree = $null; Installed = $null; ExeMissing = $true; Plan = 'change'; Direction = 'unknown' }))[2].Text
+}
+Test-Case '外す登録の控えも導入元も無く、その版の MSI が表にあれば、※ で Release から落として導入元にすると添える (⚠ にしない)' "※ MSI の登録 ($V) を外すのに要る、Windows Installer の手元の控え (C:\Windows\Installer\1a2b3c4d.msi) も、入れたときの MSI も無い。外すときは、同じ版の MSI を Release から落として導入元にする / False" {
+    $row = (Get-Rows (New-State ($broken + @{ MsiLost = (New-Lost) })))[-1]
+    "$($row.Text) / $($row.Warn)"
+}
+Test-Case 'その版の MSI が表に無ければ、※ の行を黄色にして、外せないことと手で置く場所を添える' "※ MSI の登録 (9.9.9) を外すのに要る、Windows Installer の手元の控え (C:\Windows\Installer\1a2b3c4d.msi) も、入れたときの MSI も無い。その版の MSI の SHA-256 が表に無いので、このスクリプトでは外せない。入れたときと同じ MSI を C:\Users\u\AppData\Local\Programs\op-reason.download-777.msi に置いてから打ち直す / True" {
+    $row = (Get-Rows (New-State ($broken + @{ MsiLost = (New-Lost -HasRelease $false -Ver '9.9.9') })))[-1]
+    "$($row.Text) / $($row.Warn)"
+}
+Test-Case '登録の版も導入元の場所も読めなければ、そう書く' "※ MSI の登録 (版を読めない) を外すのに要る、Windows Installer の手元の控え (C:\Windows\Installer\1a2b3c4d.msi) も、入れたときの MSI も無い。その版の MSI の SHA-256 が表に無いので、このスクリプトでは外せない。入れたときと同じ MSI を 登録の導入元の場所 (入れたときのフォルダーと MSI の名前) に置いてから打ち直す" {
+    (Get-Rows (New-State ($broken + @{ MsiLost = (New-Lost -HasRelease $false -Ver '' -SourcePath '') })))[-1].Text
+}
+Test-Case '揃っていれば (何も外さない)、控えも導入元も無い登録の行は出さない' 4 { (Get-Rows (New-State @{ MsiLost = (New-Lost) })).Count }
+Test-Case '動いている数の ※ の後に、控えの ※ を並べる' '※ op-reason.exe が 1 個動いている* / ※ MSI の登録*' {
+    $rows = Get-Rows (New-State ($broken + @{ BusyCount = 1; MsiLost = (New-Lost) }))
+    "$(if ($rows[-2].Text -like '※ op-reason.exe が 1 個動いている*') { '※ op-reason.exe が 1 個動いている*' } else { $rows[-2].Text }) / $(if ($rows[-1].Text -like '※ MSI の登録*') { '※ MSI の登録*' } else { $rows[-1].Text })"
 }
 
 # ---------------------------------------------------------------------------
@@ -638,6 +687,173 @@ Test-Case 'zip を展開すると、中の op-reason-windows/ と下のディレ
     [IO.File]::ReadAllText((Join-Path $to 'op-reason-windows/powershell-entry/op-reason.ps1'))
 }
 
+# Get-OpReasonMsiPackageFacts・Get-OpReasonMsiSource・Get-OpReasonMsiSourcePlans: 登録の控えと導入元。事実 (本物は COM の ProductInfo) は
+# 偽物にし、控えと導入元の MSI の有る無しは一時ディレクトリの本物のファイルで見る。本物の COM は Windows の実機で確かめる
+# (win/README.md の「op-reason」)
+$srcDir = Join-Path $work 'msi-source'
+New-Item -ItemType Directory -Force -Path $srcDir | Out-Null
+$srcName = 'op-reason.download-777.msi'
+$srcPath = Join-Path $srcDir $srcName
+$cachePath = Join-Path $work 'msi-cache/1a2b3c4d.msi'
+$fallbackDir = Join-Path $work 'op-reason.msi-1-source'
+function New-Facts {
+    param([string]$Local = $cachePath, [string]$Name = $srcName, [string]$From = $srcDir)
+    [pscustomobject]@{ LocalPackage = $Local; PackageName = $Name; SourceDir = $From }
+}
+# 控えと導入元の MSI を置く・消す
+function Set-TestMsiFiles {
+    param([bool]$Cache, [bool]$Source)
+    Remove-Item -LiteralPath $cachePath, $srcPath -Force -ErrorAction SilentlyContinue
+    if ($Cache) { Write-TestFile $cachePath 'cache' }
+    if ($Source) { Write-TestFile $srcPath 'source' }
+}
+# 事実 $Facts の登録の、導入元を置く場所の並び (「Listed パス」を | でつなぐ)
+function Get-SourcePlanText {
+    param($Facts)
+    $script:TestFacts = $Facts
+    function Get-OpReasonMsiPackageFacts { param([string]$ProductCode) $script:TestFacts }
+    $plans = @(Get-OpReasonMsiSourcePlans -Source (Get-OpReasonMsiSource -ProductCode '{X}') -Fallback $fallbackDir)
+    @($plans | ForEach-Object { "$($_.Listed) $($_.Path)" }) -join ' | '
+}
+# Test-OpReasonFullPath: ドライブか UNC の頭から書いたパスだけを導入元のフォルダーとして読む (試験は Linux の pwsh でも流すので、OS で分ける)
+if ([IO.Path]::DirectorySeparatorChar -eq '\') {
+    Test-Case '導入元のフォルダーは、ドライブか UNC の頭から書いたパスだけを通す (今の場所から解かれるパスは通さない)' 'True True True False False False False' {
+        @('C:\Users\u\AppData\Local\Programs\', 'c:/x', '\\server\share\dir', '\dir', 'C:dir', 'relative\dir', '') | ForEach-Object { Test-OpReasonFullPath -Path $_ }
+    }
+} else {
+    Test-Case '導入元のフォルダーは、/ から書いたパスだけを通す (今の場所から解かれるパスは通さない)' 'True False False' {
+        @('/tmp/x', 'relative/dir', '') | ForEach-Object { Test-OpReasonFullPath -Path $_ }
+    }
+}
+Test-Case '在るかを見るとき、空のパスと無いパスは $false (種類も見る)' 'False False True False True' {
+    @(
+        (Test-OpReasonPathExists -Path ''),
+        (Test-OpReasonPathExists -Path (Join-Path $work 'no-such-path')),
+        (Test-OpReasonPathExists -Path $srcDir -Type Container),
+        (Test-OpReasonPathExists -Path $srcDir -Type Leaf),
+        (Test-OpReasonPathExists -Path $sample -Type Leaf)
+    )
+}
+Test-Case 'Windows でなければ (Linux の pwsh) 控えと導入元の事実は読まない ($null)' 'True True' {
+    function Test-OpReasonWindows { $false }
+    ($null -eq (Get-OpReasonMsiPackageFacts -ProductCode '{X}')), ($null -eq (Get-OpReasonMsiSource -ProductCode '{X}'))
+}
+Test-Case '事実を読めなければ (COM を使えない) $null' 'True' {
+    function Get-OpReasonMsiPackageFacts { param([string]$ProductCode) $null }
+    $null -eq (Get-OpReasonMsiSource -ProductCode '{X}')
+}
+Test-Case '控えの実体も導入元の MSI も無ければ Lost。どちらかがあれば Lost でない (Windows Installer が自分で外せる)' 'True False False False' {
+    function Get-OpReasonMsiPackageFacts { param([string]$ProductCode) New-Facts }
+    @($false, $false), @($true, $false), @($false, $true), @($true, $true) | ForEach-Object {
+        Set-TestMsiFiles -Cache $_[0] -Source $_[1]
+        (Get-OpReasonMsiSource -ProductCode '{X}').Lost
+    }
+}
+Test-Case '導入元の MSI のパスは、入れたときのフォルダーの下の、入れたときの名前' $srcPath {
+    function Get-OpReasonMsiPackageFacts { param([string]$ProductCode) New-Facts }
+    (Get-OpReasonMsiSource -ProductCode '{X}').SourcePath
+}
+Test-Case '控えのパスを読めなければ Lost としない (分からないので、今までどおり進める)' 'False' {
+    function Get-OpReasonMsiPackageFacts { param([string]$ProductCode) New-Facts -Local '' }
+    Set-TestMsiFiles -Cache $false -Source $false
+    (Get-OpReasonMsiSource -ProductCode '{X}').Lost
+}
+Test-Case '入れたときの名前がパスに使えない・フォルダーを読めない・絶対パスでないときは、導入元の MSI のパスを作らない (控えが無ければ Lost)' '[] True / [] True / [] True' {
+    Set-TestMsiFiles -Cache $false -Source $false
+    $out = foreach ($f in @((New-Facts -Name '..\x.msi'), (New-Facts -From ''), (New-Facts -From 'relative/dir'))) {
+        $script:TestFacts = $f
+        function Get-OpReasonMsiPackageFacts { param([string]$ProductCode) $script:TestFacts }
+        $s = Get-OpReasonMsiSource -ProductCode '{X}'
+        "[$($s.SourcePath)] $($s.Lost)"
+    }
+    $out -join ' / '
+}
+Test-Case '導入元のフォルダーがあり、同じ名前のものが無ければ、まずそこに入れたときの名前で置き (msiexec /x <ProductCode> が導入元の一覧から見つける)、次が隣のフォルダー' "True $srcPath | False $(Join-Path $fallbackDir $srcName)" {
+    Set-TestMsiFiles -Cache $false -Source $false
+    Get-SourcePlanText (New-Facts)
+}
+Test-Case '同じ名前のものがもうあれば上書きせず、隣のフォルダーに同じ名前で置くだけ (msiexec /x に MSI のパスを渡す)' "False $(Join-Path $fallbackDir $srcName)" {
+    Set-TestMsiFiles -Cache $false -Source $true
+    Get-SourcePlanText (New-Facts)
+}
+Test-Case '導入元のフォルダーが無ければ作らず、隣のフォルダーに同じ名前で置くだけ' "False $(Join-Path $fallbackDir $srcName)" {
+    Set-TestMsiFiles -Cache $false -Source $false
+    Get-SourcePlanText (New-Facts -From (Join-Path $work 'no-such-source'))
+}
+Test-Case '入れたときの名前を読めない・登録を読めないときは、隣のフォルダーに Release の MSI の名前で置くだけ' "False $(Join-Path $fallbackDir 'op-reason-windows.msi') / False $(Join-Path $fallbackDir 'op-reason-windows.msi')" {
+    Set-TestMsiFiles -Cache $false -Source $false
+    $a = Get-SourcePlanText (New-Facts -Name '')
+    $p = @(Get-OpReasonMsiSourcePlans -Source $null -Fallback $fallbackDir)
+    "$a / $(@($p | ForEach-Object { "$($_.Listed) $($_.Path)" }) -join ' | ')"
+}
+Test-Case '導入元を置く場所を並べるだけでは、隣のフォルダーを作らない' 'False' { Test-Path -LiteralPath $fallbackDir }
+
+# Remove-OpReasonLeftovers: 止められた前の実行の途中の物は 10 分より古ければ消すが、今の登録の導入元の MSI (途中の物と同じ形の名前) は消さない
+Test-Case '途中の物の掃除は、古いものを消し、新しいものと、消さないと渡したパス (今の登録の導入元の MSI) を残す' 'op-reason.download-222.msi op-reason.download-333.msi other.txt' {
+    $dir = Join-Path $work 'leftovers'
+    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    foreach ($n in 'op-reason.download-111.msi', 'op-reason.download-222.msi', 'op-reason.download-333.msi', 'op-reason.msi-111-source/x.msi', 'op-reason.old-111/y', 'other.txt') {
+        Write-TestFile (Join-Path $dir $n) 'x'
+    }
+    foreach ($n in 'op-reason.download-111.msi', 'op-reason.download-222.msi', 'op-reason.msi-111-source', 'op-reason.old-111', 'other.txt') {
+        (Get-Item -LiteralPath (Join-Path $dir $n)).LastWriteTime = (Get-Date).AddHours(-1)
+    }
+    # 222 は古いが今の登録の導入元 (消さない)。333 は新しい (同時に走っている実行の物かもしれない)。大文字小文字の違いは同じパスと見る
+    Remove-OpReasonLeftovers -Parent $dir -Leaf 'op-reason' -Keep (Join-Path $dir 'OP-REASON.download-222.msi')
+    @(Get-ChildItem -LiteralPath $dir -Force | ForEach-Object { $_.Name } | Sort-Object) -join ' '
+}
+Test-Case '途中の物の掃除は、消さないパスを渡さなければ、古い途中の物を全部消す' 'other.txt' {
+    $dir = Join-Path $work 'leftovers2'
+    foreach ($n in 'op-reason.download-111.msi', 'op-reason.download-111-source.msi', 'op-reason.msi-111-uninstall.log', 'other.txt') {
+        Write-TestFile (Join-Path $dir $n) 'x'
+        (Get-Item -LiteralPath (Join-Path $dir $n)).LastWriteTime = (Get-Date).AddHours(-1)
+    }
+    Remove-OpReasonLeftovers -Parent $dir -Leaf 'op-reason'
+    @(Get-ChildItem -LiteralPath $dir -Force | ForEach-Object { $_.Name } | Sort-Object) -join ' '
+}
+
+# Initialize-OpReasonMsiRemovalSource: 導入元にする MSI (登録の版のもの) を用意する。落とす所は偽物 (ここだけの差し替え)
+$initDir = Join-Path $work 'init-source'
+New-Item -ItemType Directory -Force -Path $initDir | Out-Null
+$initBytes = [Text.Encoding]::UTF8.GetBytes('fake msi for removal source')
+$initTable = [ordered]@{ '0.11.0' = @{ Msi = (Get-TestSha256 $initBytes); Zip = $H1; Tree = $H2 }; '0.9.0' = @{ Zip = $H1; Tree = $H2 } }
+function New-InitSource {
+    param([string]$Version, [string]$Msi = '', [string]$MsiVersion = '')
+    New-OpReasonMsiRemovalSource -Version $Version -Releases $initTable -Dir $initDir -Leaf 'op-reason' -Msi $Msi -MsiVersion $MsiVersion
+}
+Test-Case '材料の落とす先は、置き場所の親の <名前>.download-<PID>-source.msi (途中の物として掃除される形)' "$(Join-Path $initDir "op-reason.download-$PID-source.msi") True" {
+    $s = New-InitSource -Version '0.11.0'
+    "$($s.Fetched) $(Test-OpReasonLeftoverName -Name (Split-Path -Leaf $s.Fetched) -Leaf 'op-reason')"
+}
+Test-Case '隣のフォルダーの名前 (<名前>.msi-<PID>-source) も、途中の物として掃除される形' 'True' { Test-OpReasonLeftoverName -Name "op-reason.msi-$PID-source" -Leaf 'op-reason' }
+Test-Case '確かめ済みの MSI の版が登録の版と同じ (0.11.0.0 も) なら、落とさずにそれを使う' 'True 0 keep.msi' {
+    $script:InitDownloads = 0
+    function Invoke-OpReasonDownload { param([string]$Url, [string]$OutFile) $script:InitDownloads++ }
+    $s = New-InitSource -Version '0.11.0.0' -Msi 'keep.msi' -MsiVersion '0.11.0'
+    "$(Initialize-OpReasonMsiRemovalSource -Source $s 6>$null) $($script:InitDownloads) $($s.Msi)"
+}
+Test-Case '版が違えば、登録の版の MSI を落として SHA-256 を確かめ、材料の MSI をそれに替える (2 回呼んでも落とし直さない)' 'True True 1 True 0.11.0' {
+    $script:InitUrls = [System.Collections.Generic.List[string]]::new()
+    function Invoke-OpReasonDownload { param([string]$Url, [string]$OutFile) $script:InitUrls.Add($Url); [IO.File]::WriteAllBytes($OutFile, $initBytes) }
+    $s = New-InitSource -Version '0.11.0' -Msi 'other.msi' -MsiVersion '0.12.0'
+    $a = Initialize-OpReasonMsiRemovalSource -Source $s 6>$null
+    $b = Initialize-OpReasonMsiRemovalSource -Source $s 6>$null
+    $ok = ($script:InitUrls -join ' ') -eq 'https://github.com/pollenjp/op-reason/releases/download/v0.11.0/op-reason-windows.msi'
+    Remove-Item -LiteralPath $s.Fetched -Force -ErrorAction SilentlyContinue
+    "$a $b $($script:InitUrls.Count) $ok $($s.MsiVersion)"
+}
+Test-Case '登録の版の MSI が表に無い (MSI の無い版・表に無い版・読めない版) なら、落とさずに $false' 'False False False 0' {
+    $script:InitDownloads = 0
+    function Invoke-OpReasonDownload { param([string]$Url, [string]$OutFile) $script:InitDownloads++ }
+    $r = @('0.9.0', '9.9.9', '') | ForEach-Object { Initialize-OpReasonMsiRemovalSource -Source (New-InitSource -Version $_) 6>$null }
+    "$($r -join ' ') $($script:InitDownloads)"
+}
+Test-Case '落とした MSI の SHA-256 が表と合わなければ $false で、落とした物を残さず、材料の MSI を替えない' 'False False other.msi' {
+    function Invoke-OpReasonDownload { param([string]$Url, [string]$OutFile) [IO.File]::WriteAllBytes($OutFile, [Text.Encoding]::UTF8.GetBytes('tampered')) }
+    $s = New-InitSource -Version '0.11.0' -Msi 'other.msi' -MsiVersion '0.12.0'
+    "$(Initialize-OpReasonMsiRemovalSource -Source $s 6>$null) $(Test-Path -LiteralPath $s.Fetched) $($s.Msi)"
+}
+
 # 本体の入口: $env:LOCALAPPDATA が空だと置き場所を決めるところで例外になる。
 # それでも終了コード 2 で止まり、成功 (0) に見せない
 Test-Case '思わぬ例外では終了コード 2 で止まる' '2' {
@@ -707,6 +923,11 @@ $FixR7 = New-Fixture -Tag '0.7.0'
 $FixR8 = New-Fixture -Tag '0.8.0'
 $FixR11 = New-FixtureMsi -Tag '0.11.0' -ZipFixture (New-Fixture -Tag '0.11.0')
 $FixR12 = New-FixtureMsi -Tag '0.12.0' -ZipFixture (New-Fixture -Tag '0.12.0')
+# op-reason.exe と powershell-entry の ps1 が外からの働きで消えた置き場所 (README・SKILL.md だけが残る。表のどの版とも合わない)
+$FixBroken = Join-Path $work 'fixture-broken/op-reason-windows'
+Write-TestFile (Join-Path $FixBroken 'README.md') 'readme'
+Write-TestFile (Join-Path $FixBroken 'SKILL.md') 'skill'
+Write-TestFile (Join-Path $FixBroken 'powershell-entry/SKILL.md') 'skill'
 
 function New-FlowTable {
     [ordered]@{
@@ -721,14 +942,62 @@ function New-FlowTable {
 }
 function Get-OpReasonReleases { $script:Table }
 function Get-OpReasonMsiRegistration { $script:MsiReg }
+# 登録の控えと導入元の事実 (本物は COM の ProductInfo)。$script:MsiFacts は「ProductCode → スクリプトに読める事実」で、無い製品は $null
+# (読めない)。偽の Windows Installer が知っている本当の様子 ($script:MsiReal) と違ってよい (名前を読めない・導入元の一覧が、読めた
+# 導入元と別のフォルダーを指す)
+function Get-OpReasonMsiPackageFacts {
+    param([string]$ProductCode)
+    if ($script:MsiFacts.ContainsKey($ProductCode)) { return $script:MsiFacts[$ProductCode] }
+    $null
+}
+# 偽の Windows Installer が、今の登録を外すための MSI を見つけられるか。本当の様子 ($script:MsiReal の「ProductCode → LocalPackage・
+# PackageName・SourceDir」) で決める。そこに無い登録 (偽の /i が入れたものなど) と、控えの実体がある登録は、控えで外せる。控えが無ければ
+# 導入元を探す: ProductCode で外すときは導入元の一覧の場所 (SourceDir の下の PackageName)、MSI のパスで外すときは渡した MSI のフォルダーの
+# 下の PackageName (渡した MSI の名前が違えば見つからない)。そこのファイルが、登録の版の作り物の MSI と同じ中身 (本物は PackageCode を
+# 照らす。$script:MsiPackages の「版 → SHA-256」) のときだけ見つかる。見つけた場所は $script:SourceSeen に控える
+function Test-FakeMsiSource {
+    param([string]$Target)
+    if (-not $script:MsiReg) { return $true }
+    $code = "$($script:MsiReg.ProductCode)"
+    if (-not $script:MsiReal.ContainsKey($code)) { return $true }
+    $real = $script:MsiReal[$code]
+    if (Test-Path -LiteralPath $real.LocalPackage -PathType Leaf) { return $true }
+    $dir = if ($Target.StartsWith('"')) { Split-Path -Parent $Target.Trim('"') } else { $real.SourceDir }
+    $candidate = Join-Path $dir $real.PackageName
+    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { return $false }
+    $want = $script:MsiPackages["$(ConvertTo-OpReasonShortVersion -Version "$($script:MsiReg.Version)")"]
+    if (-not ($want -and ((Get-TestSha256 ([IO.File]::ReadAllBytes($candidate))) -eq $want))) { return $false }
+    $script:SourceSeen = $candidate
+    $true
+}
+# 写す: $script:CopyFails のパスへは写せない (書けないフォルダー)。ほかは本物と同じ (上書きしない)
+function Copy-OpReasonFile {
+    param([string]$Source, [string]$Destination)
+    if ($script:CopyFails -contains $Destination) { throw 'Access to the path is denied.' }
+    [IO.File]::Copy($Source, $Destination)
+}
 function Invoke-OpReasonMsiExec {
     param([string[]]$Arguments)
     $joined = $Arguments -join ' '
     $script:MsiCalls.Add($joined)
+    # /l*v のログファイルがあればダミーログを書く (本物は落ちたときも書く。失敗時のログ残置と成功時の掃除を確かめるため)
+    $writeLog = {
+        for ($i = 0; $i -lt $Arguments.Count - 1; $i++) {
+            if ($Arguments[$i] -eq '/l*v') { Write-TestFile ($Arguments[$i + 1].Trim('"')) "fake msi log: $joined" }
+        }
+    }
     if ($Arguments[0] -eq '/x') {
         $script:Calls.Add("MsiUninstall $($Arguments[1])")
+        & $writeLog
         if ($script:MsiUninstallFailCode -ne 0) {
             return [pscustomobject]@{ Code = $script:MsiUninstallFailCode; Failure = '' }
+        }
+        # 控えも導入元も無い登録は外せない (何も変えない)。ProductCode で外すときは 1612 (導入元が見つからない)。MSI のパスで外すときは、
+        # 渡した MSI が登録と同じ製品の別の作り (PackageCode が違う) か、登録の名前のファイルが無ければ 1612、別の製品
+        # ($script:SourceForeign) なら、その製品は入っていないので 1605 (登録の製品は残る)
+        if (-not (Test-FakeMsiSource -Target $Arguments[1])) {
+            $code = if ($Arguments[1].StartsWith('"') -and $script:SourceForeign) { 1605 } else { 1612 }
+            return [pscustomobject]@{ Code = $code; Failure = '' }
         }
         $script:MsiReg = $null
         if (Test-Path -LiteralPath $FlowInstallDir) {
@@ -737,13 +1006,7 @@ function Invoke-OpReasonMsiExec {
         return [pscustomobject]@{ Code = 0; Failure = '' }
     }
     $script:Calls.Add('MsiInstall')
-    # /l*v のログファイルがあればダミーログを書く (失敗時のログ残置と成功時の掃除を確かめるため)
-    for ($i = 0; $i -lt $Arguments.Count - 1; $i++) {
-        if ($Arguments[$i] -eq '/l*v') {
-            $lp = $Arguments[$i + 1].Trim('"')
-            Write-TestFile $lp "fake msi log: $joined"
-        }
-    }
+    & $writeLog
     if ($script:MsiFailMsg) {
         return [pscustomobject]@{ Code = $null; Failure = $script:MsiFailMsg }
     }
@@ -752,6 +1015,10 @@ function Invoke-OpReasonMsiExec {
             Write-TestFile (Join-Path $FlowInstallDir 'partial.tmp') 'broken'
         }
         return [pscustomobject]@{ Code = $script:MsiFailCode; Failure = '' }
+    }
+    # 登録が残ったままの /i (MajorUpgrade) は、中で前の版の登録を外す。控えも導入元も無い登録は外せず、/i ごと 1603 で落ちる
+    if ($script:MsiReg -and -not (Test-FakeMsiSource -Target "$($script:MsiReg.ProductCode)")) {
+        return [pscustomobject]@{ Code = 1603; Failure = '' }
     }
     $targetDir = $FlowInstallDir
     $addLocal = @()
@@ -778,14 +1045,18 @@ function Invoke-OpReasonMsiExec {
     [pscustomobject]@{ Code = 0; Failure = '' }
 }
 # 落とす: 頼まれた URL を記録し、$script:Serve の中身を書く ($script:DownloadError があれば例外。$script:Serve が
-# $null なら何も書かない = 落とした物が読めない)
+# $null なら何も書かない = 落とした物が読めない)。$script:ServeByUrl に URL があれば、その URL だけはその中身を書く (登録の版の MSI を
+# 別に落とす流れ)。$script:FailUrls の URL は落とせない
 function Invoke-OpReasonDownload {
     param([string]$Url, [string]$OutFile)
     $script:Downloads.Add($Url)
     $script:Calls.Add('Download')
     if ($script:DownloadError) { throw $script:DownloadError }
-    if ($null -eq $script:Serve) { return }
-    [IO.File]::WriteAllBytes($OutFile, $script:Serve)
+    if ($script:FailUrls -contains $Url) { throw 'Response status code does not indicate success: 404 (Not Found).' }
+    [byte[]]$bytes = $script:Serve
+    if ($script:ServeByUrl.ContainsKey($Url)) { $bytes = $script:ServeByUrl[$Url] }
+    if ($null -eq $bytes) { return }
+    [IO.File]::WriteAllBytes($OutFile, $bytes)
 }
 function Get-OpReasonBusyProcess { param([string]$InstallDir) @($script:Busy) }
 
@@ -801,6 +1072,9 @@ function Get-OpReasonBusyProcess { param([string]$InstallDir) @($script:Busy) }
 $RelayOldPid = 4242
 $RelayNewPid = 5151
 $LegacyPath = '\pjp\op-reason-ssh-relay'
+# 控えの無い登録の、入れたときの MSI の名前 (前の実行が落とした一時ファイルの形)。今の実行が落とす先 (op-reason.download-<PID>.msi) と
+# 重ならないよう、PID の 1 つ先にする
+$LostName = "op-reason.download-$($PID + 1).msi"
 
 function Get-OpReasonUserSid { $script:Sid }
 function Get-OpReasonDefaultInstallDir { $script:DefaultDir }
@@ -1008,6 +1282,14 @@ function Invoke-OpReasonSettings {
 #   op-reason の task の中継が動いているモード。-Terminal: task の外で起こした中継が答えている (両方の task の中継より後に決める)。
 #   -RelayElsewhere: 中継のプロセスを置き場所のものに数えない。-NotDefault: 置き場所を
 #   既定でないものにする。-LockHeld・-NoAnswer・-StopHangs・-CheckFails・-Blocked・-RegisterFails・-Drains は上の偽物の説明
+#   -MsiLost: -MsiReg の登録の控えが無い (控えのパスは無いファイル。入れたときの MSI の名前は $LostName、導入元は置き場所の親)。
+#   -LostSource: 導入元の様子。'' は入れたときの MSI も無い、gone は導入元のフォルダーが無い、occupied は同じ名前の別のファイルがある、
+#   kept は入れたときの MSI が残っている (Windows Installer が自分で見つける。kept-old は 1 時間前の日時で)、unnamed は入れたときの MSI の
+#   名前をスクリプトが読めない、moved は Windows Installer が探す導入元が、スクリプトに読めた導入元と別のフォルダー、unknown-cache は
+#   控えのパスをスクリプトが読めない (控えは無い)、unwritable は導入元の場所に写せない。
+#   -LostForeign: 登録の MSI が Release の MSI と別物 (導入元に置いても通らない。MSI のパスで外すと 1605)。-ServeByUrl: URL ごとに落とすと
+#   返る中身。-FailUrls: 落とせない URL。-MsiPackages: 偽の Windows Installer が導入元として認める MSI の「版 → SHA-256」に足すもの。
+#   -KeptBytes: kept・kept-old で導入元に残っている MSI の中身 (渡さなければ、登録の版の作り物の MSI)
 function Invoke-Flow {
     param(
         [string]$Have = '', [byte[]]$Serve = $null, [int]$Busy = 0, [string]$DownloadError = '',
@@ -1016,14 +1298,16 @@ function Invoke-Flow {
         [switch]$Terminal, [switch]$RelayElsewhere, [switch]$NotDefault, [switch]$LockHeld, [switch]$NoAnswer, [switch]$StopHangs, [switch]$CheckFails,
         [switch]$Blocked, [switch]$RegisterFails, [switch]$Drains,
         [string]$Method = 'zip', [switch]$PowerShellEntry, $MsiReg = $null,
-        [int]$MsiFailCode = 0, [string]$MsiFailMsg = '', [switch]$MsiBadTree, [switch]$MsiPartialDir, [int]$MsiUninstallFailCode = 0
+        [int]$MsiFailCode = 0, [string]$MsiFailMsg = '', [switch]$MsiBadTree, [switch]$MsiPartialDir, [int]$MsiUninstallFailCode = 0,
+        [switch]$MsiLost, [string]$LostSource = '', [switch]$LostForeign, [hashtable]$ServeByUrl = @{}, [string[]]$FailUrls = @(),
+        [hashtable]$MsiPackages = @{}, [byte[]]$KeptBytes = $null
     )
     Remove-Item -LiteralPath $FlowParent -Recurse -Force -ErrorAction SilentlyContinue
     if (-not $NoParent) { New-Item -ItemType Directory -Force -Path $FlowParent | Out-Null }
     $from = switch ($Have) {
         'V' { $FixV.Content } 'Old' { $FixOld.Content } 'Bad' { $FixBad.Content }
         'R6' { $FixR6.Content } 'R7' { $FixR7.Content } 'R8' { $FixR8.Content }
-        'R11' { $FixR11.Content } 'R12' { $FixR12.Content }
+        'R11' { $FixR11.Content } 'R12' { $FixR12.Content } 'Broken' { $FixBroken }
         default { $null }
     }
     if ($from) { Copy-Item -LiteralPath $from -Destination $FlowInstallDir -Recurse }
@@ -1051,6 +1335,42 @@ function Invoke-Flow {
     $script:MsiBadTree = [bool]$MsiBadTree
     $script:MsiPartialDir = [bool]$MsiPartialDir
     $script:MsiUninstallFailCode = $MsiUninstallFailCode
+    # 控えの無い登録。偽の Windows Installer が知っている本当の様子 ($script:MsiReal) と、スクリプトに読める事実 ($script:MsiFacts)、
+    # 導入元として認める MSI の中身 ($script:MsiPackages。偽の msiexec が導入元の MSI と照らす)
+    $script:MsiReal = @{}
+    $script:MsiFacts = @{}
+    $script:MsiPackages = @{ '0.11.0' = $FixR11.Msi; '0.12.0' = $FixR12.Msi }
+    foreach ($k in $MsiPackages.Keys) { $script:MsiPackages[$k] = $MsiPackages[$k] }
+    $script:SourceSeen = ''
+    $script:CopyFails = @()
+    if ($MsiLost -and $MsiReg) {
+        $realDir = switch ($LostSource) {
+            'gone' { Join-Path $work 'gone-source' }
+            'moved' { Join-Path $work 'last-used-source' }
+            default { $FlowParent }
+        }
+        $cache = Join-Path $work 'installer-cache/1a2b3c4d.msi'
+        $script:MsiReal["$($MsiReg.ProductCode)"] = [pscustomobject]@{ LocalPackage = $cache; PackageName = $LostName; SourceDir = $realDir }
+        $script:MsiFacts["$($MsiReg.ProductCode)"] = [pscustomobject]@{
+            LocalPackage = $(if ($LostSource -eq 'unknown-cache') { '' } else { $cache })
+            PackageName  = $(if ($LostSource -eq 'unnamed') { '' } else { $LostName })
+            SourceDir    = $(if ($LostSource -eq 'moved') { $FlowParent } else { $realDir })
+        }
+        if ($LostSource -eq 'occupied') { Write-TestFile (Join-Path $FlowParent $LostName) 'someone else' }
+        if ($LostSource -in 'kept', 'kept-old') {
+            # (PowerShell は変数の大文字小文字を区別しないので、引数 $KeptBytes と別の名前にする)
+            [byte[]]$sourceBytes = $FixR11.MsiBytes
+            if ("$($MsiReg.Version)" -like '0.12.0*') { $sourceBytes = $FixR12.MsiBytes }
+            if ($null -ne $KeptBytes) { $sourceBytes = $KeptBytes }
+            [IO.File]::WriteAllBytes((Join-Path $FlowParent $LostName), $sourceBytes)
+            if ($LostSource -eq 'kept-old') { (Get-Item -LiteralPath (Join-Path $FlowParent $LostName)).LastWriteTime = (Get-Date).AddHours(-1) }
+        }
+        if ($LostSource -eq 'unwritable') { $script:CopyFails = @((Join-Path $FlowParent $LostName)) }
+        if ($LostForeign) { $script:MsiPackages = @{ '0.11.0' = ('f' * 64); '0.12.0' = ('f' * 64) } }
+    }
+    $script:SourceForeign = [bool]$LostForeign
+    $script:ServeByUrl = $ServeByUrl
+    $script:FailUrls = @($FailUrls)
     $script:DownloadError = $DownloadError
     $script:Busy = @()
     if ($Busy -gt 0) { $script:Busy = @(1..$Busy | ForEach-Object { [pscustomobject]@{ Id = 1000 + $_; Path = $FlowExe } }) }
@@ -1107,6 +1427,8 @@ function Invoke-Flow {
         Calls        = ($script:Calls -join ' ')
         MsiCalls     = ($script:MsiCalls -join ' | ')
         MsiRegAfter  = $script:MsiReg
+        # 偽の msiexec が、控えの無い登録を外すための MSI を見つけた場所 (見つけていなければ空)
+        SourceSeen   = $script:SourceSeen
         LegacyAfter  = $(if ($script:Legacy) { "$($script:Legacy.State)/$($script:Legacy.Enabled)" } else { 'none' })
         OwnAfter     = $(if ($script:Own) { "$($script:Own.State)/$($script:Own.Enabled)" } else { 'none' })
         RelayAfter   = "$($script:RelayPid)/$($script:RelayOwner)"
@@ -1639,7 +1961,7 @@ Test-Case '同じ版の登録を /x で外せない: /i を打たずに前の中
     ($r.Code -eq 1) -and ($r.Calls -eq "Download MsiUninstall $($reg11.ProductCode)") -and
     ($r.Exe -eq $exe8) -and ($r.Tree -eq $FixR8.Tree) -and ($r.MsiRegAfter.ProductCode -eq $reg11.ProductCode) -and
     ($r.Text -like '*MSI を外せなかった (終了コード 1603)*') -and ($r.Text -like '*前の中身に戻した (ロールバック完了)*') -and
-    ($r.Leftover -eq '')
+    ($r.Text -like "*ログ: *op-reason.msi-$PID-uninstall.log*") -and ($r.Leftover -eq "op-reason.msi-$PID-uninstall.log")
 }
 Test-Case '/x が 1605 (もう登録が無い) なら外せたとみなして /i へ進む' $true {
     $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R11 -MsiReg $reg11 -PowerShellEntry -MsiUninstallFailCode 1605
@@ -1668,11 +1990,221 @@ Test-Case 'MajorUpgrade (0.11.0 → 0.12.0) の /i が落ちた: 前の版の登
     ($r.Text -like '*前の中身に戻した (ロールバック完了)*')
 }
 
+# 控えも導入元も無い登録 (2026-12-24 の 1612)。Windows Installer の手元の控えが消え、入れたときの MSI は導入の後に消してあるので、
+# msiexec /x が 1612 で落ち、何度流しても入れ直せなかった。/x が 1612 を返したら、登録の版の MSI (Release から落として SHA-256 を確かめた
+# もの) を導入元の場所に入れたときの名前で置き、外し直す。偽の msiexec は、控えも導入元の MSI も無い登録の /x に 1612 を返す
+$lostSource = Join-Path $FlowParent $LostName
+$lostFallback = Join-Path $FlowParent "op-reason.msi-$PID-source"
+$lostLog = "op-reason.msi-$PID-uninstall.log"
+$regNewer = New-MsiReg -Ver '9.9.9' -RegDir $FlowInstallDir -Code '{NEWER}'
+$treeBroken = Get-OpReasonTreeHash -Dir $FixBroken
+Test-Case '-Check は、控えも導入元も無い登録を ※ で知らせ、op-reason.exe が無いことを「入っている版」に書く (落とさない・msiexec を打たない)' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have Broken -MsiReg $reg11 -MsiLost -Check
+    ($r.Code -eq 1) -and ($r.Calls -eq '') -and ($r.Tree -eq $treeBroken) -and
+    ($r.Text -like '*  入っている版     : 不明 (op-reason.exe が無い。中身が表のどの版とも合わない)*') -and
+    ($r.Text -like '*※ MSI の登録 (0.11.0) を外すのに要る、Windows Installer の手元の控え (*1a2b3c4d.msi) も、入れたときの MSI も無い。外すときは、同じ版の MSI を Release から落として導入元にする*') -and
+    ($r.Text -like '*⚠️ 固定した版と揃っていない → Install-OpReason で揃える ⚠️*')
+}
+Test-Case '控えも導入元も無い同じ版の登録 (op-reason.exe も消えた): /x の 1612 の後、入れるために落とした MSI を導入元の場所に置いて外し直し、入れて 0' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have Broken -MsiReg $reg11 -MsiLost
+    ($r.Code -eq 0) -and ($r.Calls -eq "Download MsiUninstall $($reg11.ProductCode) MsiUninstall $($reg11.ProductCode) MsiInstall") -and
+    ($r.Downloads -eq $msiUrl11) -and ($r.SourceSeen -eq $lostSource) -and
+    ($r.Exe -eq $exe11) -and ($r.Tree -eq $FixR11.Tree) -and ($r.MsiRegAfter.ProductCode -eq '{MSI-0.11.0}') -and ($r.Leftover -eq '') -and
+    ($r.Text -like '*MSI を外せなかった (終了コード 1612: 導入元が見つからない)*') -and
+    ($r.Text -like "*登録の版 (0.11.0) の MSI を導入元に置いた: $lostSource (外した後に消す)*") -and
+    ($r.Text -like "*外し直す: msiexec /x $($reg11.ProductCode) /qn /norestart*") -and ($r.Text -like '*揃った*')
+}
+Test-Case '控えも導入元も無い新しい版の登録 (0.12.0 → 0.11.0): 登録の版の MSI も先に落として SHA-256 を確かめ、導入元にして外してから入れる' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R12 -MsiReg $reg12 -MsiLost -ServeByUrl @{ $msiUrl12 = $FixR12.MsiBytes }
+    ($r.Code -eq 0) -and ($r.Calls -eq "Download Download MsiUninstall $($reg12.ProductCode) MsiUninstall $($reg12.ProductCode) MsiInstall") -and
+    ($r.Downloads -eq "$msiUrl11 $msiUrl12") -and ($r.SourceSeen -eq $lostSource) -and
+    ($r.Exe -eq $exe11) -and ($r.MsiRegAfter.Version -eq '0.11.0') -and ($r.Leftover -eq '') -and
+    ($r.Text -like "*落とす (外すための導入元): $msiUrl12*")
+}
+Test-Case '控えも導入元も無い古い版の登録 (0.11.0 → 0.12.0): MajorUpgrade に任せず (中で前の版を外せずに落ちる)、先に導入元を置いて外してから入れる' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.12.0' -Have R11 -MsiReg $reg11 -MsiLost -ServeByUrl @{ $msiUrl11 = $FixR11.MsiBytes }
+    ($r.Code -eq 0) -and ($r.Calls -eq "Download Download MsiUninstall $($reg11.ProductCode) MsiUninstall $($reg11.ProductCode) MsiInstall") -and
+    ($r.Downloads -eq "$msiUrl12 $msiUrl11") -and ($r.Exe -eq $exe12) -and ($r.MsiRegAfter.Version -eq '0.12.0') -and ($r.Leftover -eq '') -and
+    ($r.Text -like '*登録の版 (0.11.0) の控えも導入元も無く、上げる途中で前の版を外せないので、先に外す*')
+}
+Test-Case '登録の版の MSI は、SSH の中継を止める前に落としておく (止めている間は落とさない)' "0 Get@0.12.0 Download Download Stop@0.12.0 MsiUninstall $($reg12.ProductCode) MsiUninstall $($reg12.ProductCode) MsiInstall Set@0.11.0 Check@0.11.0" {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R12 -MsiReg $reg12 -MsiLost -ServeByUrl @{ $msiUrl12 = $FixR12.MsiBytes } -SshRelay per-call -Own running
+    "$($r.Code) $($r.Calls)"
+}
+Test-Case '別の置き場所の登録の控えも導入元も無いとき: 同じ形で外してから入れる' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -MsiReg $regOther -MsiLost
+    ($r.Code -eq 0) -and ($r.Calls -eq 'Download MsiUninstall {OTHER-MSI} MsiUninstall {OTHER-MSI} MsiInstall') -and
+    ($r.SourceSeen -eq $lostSource) -and ($r.Exe -eq $exe11) -and ($r.MsiRegAfter.ProductCode -eq '{MSI-0.11.0}') -and ($r.Leftover -eq '') -and
+    ($r.Text -like '*別の置き場所の MSI の登録を外す: msiexec /x {OTHER-MSI}*')
+}
+Test-Case '控えが無くても入れたときの MSI が導入元に残っていれば、Windows Installer が自分で見つけるので、今までどおり進める (残っていた MSI は消さない)' "0 Download MsiInstall [$LostName] / 0 Download MsiUninstall $($reg11.ProductCode) MsiInstall [$LostName]" {
+    $up = Invoke-Flow -Method 'msi' -Version '0.12.0' -Have R11 -MsiReg $reg11 -MsiLost -LostSource kept
+    $same = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have Broken -MsiReg $reg11 -MsiLost -LostSource kept
+    "$($up.Code) $($up.Calls) [$($up.Leftover)] / $($same.Code) $($same.Calls) [$($same.Leftover)]"
+}
+Test-Case '導入元に残っている MSI は、古くても途中の物の掃除で消さない (消すと、Windows Installer が外せなくなる)' "0 Download MsiInstall [$LostName] / 0 Download MsiUninstall $($reg11.ProductCode) MsiInstall [$LostName] / 0 Download MsiUninstall $($reg11.ProductCode) [$LostName]" {
+    $up = Invoke-Flow -Method 'msi' -Version '0.12.0' -Have R11 -MsiReg $reg11 -MsiLost -LostSource kept-old
+    $same = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have Broken -MsiReg $reg11 -MsiLost -LostSource kept-old
+    $zip = Invoke-Flow -Method 'zip' -Version '0.11.0' -Have Broken -MsiReg $reg11 -MsiLost -LostSource kept-old
+    "$($up.Code) $($up.Calls) [$($up.Leftover)] / $($same.Code) $($same.Calls) [$($same.Leftover)] / $($zip.Code) $($zip.Calls) [$($zip.Leftover)]"
+}
+Test-Case '手で直す手のとおりに置いた MSI (表に無い版・古い日時) は、次の実行で消されずに導入元になり、外して入れ直せる' $true {
+    $mine = [Text.Encoding]::UTF8.GetBytes('fake msi payload 9.9.9')
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -MsiReg $regNewer -MsiLost -LostSource kept-old -KeptBytes $mine -MsiPackages @{ '9.9.9' = (Get-TestSha256 $mine) }
+    ($r.Code -eq 0) -and ($r.Calls -eq 'Download MsiUninstall {NEWER} MsiInstall') -and ($r.SourceSeen -eq $lostSource) -and
+    ($r.Exe -eq $exe11) -and ($r.MsiRegAfter.ProductCode -eq '{MSI-0.11.0}') -and ($r.Text -notlike '*MSI の登録 (9.9.9) を外すのに要る*')
+}
+Test-Case '導入元のフォルダーがもう無ければ作らず、置き場所の隣のフォルダーに同じ名前で置き、msiexec /x に MSI のパスを渡す (フォルダーは消す)' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have Broken -MsiReg $reg11 -MsiLost -LostSource gone
+    $placed = Join-Path $lostFallback $LostName
+    ($r.Code -eq 0) -and ($r.Calls -eq "Download MsiUninstall $($reg11.ProductCode) MsiUninstall `"$placed`" MsiInstall") -and
+    ($r.SourceSeen -eq $placed) -and ($r.Exe -eq $exe11) -and ($r.Leftover -eq '') -and
+    (-not (Test-Path -LiteralPath (Join-Path $work 'gone-source')))
+}
+Test-Case '導入元の場所に同じ名前の別のファイルがあれば上書きも消しもせず、隣のフォルダーに置いて MSI のパスで外す' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have Broken -MsiReg $reg11 -MsiLost -LostSource occupied
+    $placed = Join-Path $lostFallback $LostName
+    ($r.Code -eq 0) -and ($r.Calls -eq "Download MsiUninstall $($reg11.ProductCode) MsiUninstall `"$placed`" MsiInstall") -and
+    ($r.Leftover -eq $LostName) -and ([IO.File]::ReadAllText($lostSource) -eq 'someone else')
+}
+Test-Case '導入元の場所に写せなければ (書けないフォルダー)、隣のフォルダーに置いて MSI のパスで外す' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have Broken -MsiReg $reg11 -MsiLost -LostSource unwritable
+    $placed = Join-Path $lostFallback $LostName
+    ($r.Code -eq 0) -and ($r.Calls -eq "Download MsiUninstall $($reg11.ProductCode) MsiUninstall `"$placed`" MsiInstall") -and
+    ($r.SourceSeen -eq $placed) -and ($r.Leftover -eq '') -and
+    ($r.Text -like "*外すための導入元を置けなかった ($lostSource): Access to the path is denied.*")
+}
+Test-Case '導入元の場所に置いてもまた 1612 (Windows Installer が探す場所が、読めた導入元と違う) なら、隣のフォルダーに置いて MSI のパスで外す' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have Broken -MsiReg $reg11 -MsiLost -LostSource moved
+    $placed = Join-Path $lostFallback $LostName
+    ($r.Code -eq 0) -and ($r.Calls -eq "Download MsiUninstall $($reg11.ProductCode) MsiUninstall $($reg11.ProductCode) MsiUninstall `"$placed`" MsiInstall") -and
+    ($r.SourceSeen -eq $placed) -and ($r.Exe -eq $exe11) -and ($r.Leftover -eq '') -and
+    ($r.Text -like '*導入元の場所に置いても見つからなかった (終了コード 1612)。置き場所の隣に置いて、MSI のパスで外す*')
+}
+Test-Case '入れたときの MSI の名前を読めなければ、隣のフォルダーに Release の MSI の名前で置いて試す。Windows Installer が登録の名前で探して見つけられなければ、前の中身に戻して 1' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have Broken -MsiReg $reg11 -MsiLost -LostSource unnamed
+    $placed = Join-Path $lostFallback 'op-reason-windows.msi'
+    ($r.Code -eq 1) -and ($r.Calls -eq "Download MsiUninstall $($reg11.ProductCode) MsiUninstall `"$placed`"") -and
+    ($r.Tree -eq $treeBroken) -and ($r.MsiRegAfter.ProductCode -eq $reg11.ProductCode) -and ($r.Leftover -eq $lostLog) -and
+    ($r.Text -like '*導入元を置いても MSI を外せなかった (終了コード 1612)*') -and
+    ($r.Text -like '*手で直すには: 入れたときと同じ MSI (登録の版 0.11.0 の MSI) を 登録の導入元の場所 (入れたときのフォルダーと MSI の名前) に置いてから打ち直す*') -and
+    ($r.Text -like '*前の中身に戻した (ロールバック完了)*')
+}
+Test-Case '控えのパスを読めない登録 (控えも導入元も無いと先に分からない) でも、/x が 1612 なら、そこで登録の版の MSI を落として外し直す' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R12 -MsiReg $reg12 -MsiLost -LostSource unknown-cache -ServeByUrl @{ $msiUrl12 = $FixR12.MsiBytes }
+    ($r.Code -eq 0) -and ($r.Calls -eq "Download MsiUninstall $($reg12.ProductCode) Download MsiUninstall $($reg12.ProductCode) MsiInstall") -and
+    ($r.Downloads -eq "$msiUrl11 $msiUrl12") -and ($r.Exe -eq $exe11) -and ($r.Leftover -eq '') -and ($r.Text -notlike '*※ MSI の登録*')
+}
+Test-Case '控えのパスを読めない古い版の登録は、MajorUpgrade に任せて落ちる (先に分からないので、今までどおり。前の中身に戻して 1)' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.12.0' -Have R11 -MsiReg $reg11 -MsiLost -LostSource unknown-cache
+    ($r.Code -eq 1) -and ($r.Calls -eq 'Download MsiInstall') -and ($r.Exe -eq $exe11) -and ($r.MsiRegAfter.ProductCode -eq $reg11.ProductCode) -and
+    ($r.Text -like '*MSI の導入が失敗した (終了コード 1603)*') -and ($r.Text -like '*前の中身に戻した (ロールバック完了)*')
+}
+Test-Case '登録の版の MSI が表に無い (9.9.9): 導入元を用意できないので、中継も置き場所も触らずに 1 (何も変えない。手で直す手を出す)' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -MsiReg $regNewer -MsiLost -SshRelay per-call -Own running
+    ($r.Code -eq 1) -and ($r.Calls -eq 'Get@0.8.0 Download') -and ($r.Downloads -eq $msiUrl11) -and
+    ($r.Exe -eq $exe8) -and ($r.Tree -eq $FixR8.Tree) -and ($r.MsiRegAfter.ProductCode -eq '{NEWER}') -and ($r.OwnAfter -eq 'Running/True') -and ($r.Leftover -eq '') -and
+    ($r.Text -like '*登録の版 (9.9.9) の MSI の SHA-256 が表 (Get-OpReasonReleases) に無いので、外すための導入元を用意できない*') -and
+    ($r.Text -like "*手で直すには: 入れたときと同じ MSI (登録の版 9.9.9 の MSI) を $lostSource に置いてから打ち直す*") -and
+    ($r.Text -like '*MSI の登録の控えも導入元も無く、外せない (何も変えていない)*') -and ($r.Text -notlike '*バックアップ退避した*')
+}
+Test-Case '-Check は、登録の版の MSI が表に無ければ、※ の行で外せないことと手で置く場所を知らせる' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -MsiReg $regNewer -MsiLost -Check
+    ($r.Code -eq 1) -and ($r.Calls -eq '') -and
+    ($r.Text -like "*※ MSI の登録 (9.9.9) を外すのに要る*その版の MSI の SHA-256 が表に無いので、このスクリプトでは外せない。入れたときと同じ MSI を $lostSource に置いてから打ち直す*")
+}
+Test-Case '登録の版を読めない: 導入元を用意できないので、何も変えずに 1' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -MsiReg (New-MsiReg -Ver '' -RegDir $FlowInstallDir -Code '{NO-VERSION}') -MsiLost
+    ($r.Code -eq 1) -and ($r.Calls -eq 'Download') -and ($r.Exe -eq $exe8) -and ($r.Leftover -eq '') -and
+    ($r.Text -like '*登録の版 (読めない) の MSI の SHA-256 が表 (Get-OpReasonReleases) に無い*') -and ($r.Text -like '*手で直すには: 入れたときと同じ MSI (登録の版の MSI) を *')
+}
+Test-Case '登録の MSI が Release の MSI と別物: 導入元の場所でも隣のフォルダーでも外せず、置いた MSI を消し、前の中身に戻して 1 (登録はそのまま)' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have Broken -MsiReg $reg11 -MsiLost -LostForeign
+    $placed = Join-Path $lostFallback $LostName
+    ($r.Code -eq 1) -and ($r.Calls -eq "Download MsiUninstall $($reg11.ProductCode) MsiUninstall $($reg11.ProductCode) MsiUninstall `"$placed`"") -and
+    ($r.Exe -eq 'none') -and ($r.Tree -eq $treeBroken) -and ($r.MsiRegAfter.ProductCode -eq $reg11.ProductCode) -and ($r.Leftover -eq $lostLog) -and
+    ($r.Text -like '*置いた MSI は、登録の製品のものではなかった (終了コード 1605*') -and ($r.Text -like '*手で直すには: *') -and
+    ($r.Text -like "*ログ: *$lostLog*") -and ($r.Text -like '*前の中身に戻した (ロールバック完了)*')
+}
+Test-Case 'MSI のパスで外すときの 1605 (渡した MSI の製品は入っていない) は、外せたとみなさない (登録の製品は別の MSI のもので、残っている)' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have Broken -MsiReg $reg11 -MsiLost -LostSource gone -LostForeign
+    $placed = Join-Path $lostFallback $LostName
+    ($r.Code -eq 1) -and ($r.Calls -eq "Download MsiUninstall $($reg11.ProductCode) MsiUninstall `"$placed`"") -and
+    ($r.Tree -eq $treeBroken) -and ($r.MsiRegAfter.ProductCode -eq $reg11.ProductCode) -and ($r.Leftover -eq $lostLog) -and
+    ($r.Text -like '*置いた MSI は、登録の製品のものではなかった (終了コード 1605*') -and ($r.Text -like '*前の中身に戻した (ロールバック完了)*')
+}
+Test-Case '登録の版の MSI を落とせない: 中継も置き場所も触らずに 1 (何も変えない。途中の物を残さない)' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R12 -MsiReg $reg12 -MsiLost -FailUrls @($msiUrl12)
+    ($r.Code -eq 1) -and ($r.Calls -eq 'Download Download') -and
+    ($r.Exe -eq $exe12) -and ($r.MsiRegAfter.ProductCode -eq $reg12.ProductCode) -and ($r.Leftover -eq '') -and
+    ($r.Text -like '*落とせなかった: *404 (Not Found)*') -and ($r.Text -like '*手で直すには: *') -and ($r.Text -like '*外せない (何も変えていない)*')
+}
+Test-Case '登録の版の MSI の SHA-256 が表と合わない: 導入元にせず (msiexec に渡さず)、何も変えずに 1' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R12 -MsiReg $reg12 -MsiLost -ServeByUrl @{ $msiUrl12 = [Text.Encoding]::UTF8.GetBytes('tampered msi') }
+    ($r.Code -eq 1) -and ($r.Calls -eq 'Download Download') -and
+    ($r.Exe -eq $exe12) -and ($r.SourceSeen -eq '') -and ($r.Leftover -eq '') -and
+    ($r.Text -like '*落とした MSI の SHA-256 が表の値と合わないので、導入元にしない*') -and ($r.Text -like "*$($FixR12.Msi)*")
+}
+Test-Case '登録の事実を読めなくても (COM を使えない)、/x が 1612 なら隣のフォルダーに置いて外し直す。それでも外せなければ言葉で場所を出して 1' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -MsiReg $reg11 -MsiUninstallFailCode 1612
+    $placed = Join-Path $lostFallback 'op-reason-windows.msi'
+    ($r.Code -eq 1) -and ($r.Calls -eq "Download MsiUninstall $($reg11.ProductCode) MsiUninstall `"$placed`"") -and
+    ($r.Exe -eq $exe8) -and ($r.Leftover -eq $lostLog) -and
+    ($r.Text -like '*導入元を置いても MSI を外せなかった (終了コード 1612)*') -and
+    ($r.Text -like '*手で直すには: 入れたときと同じ MSI (登録の版 0.11.0 の MSI) を 登録の導入元の場所 (入れたときのフォルダーと MSI の名前) に置いてから打ち直す*')
+}
+Test-Case '入れかけた MSI を外すとき (控えも入れたときの MSI もある) は、1612 でも導入元を置かない' $true {
+    $r = Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -MsiBadTree -MsiUninstallFailCode 1612
+    ($r.Code -eq 1) -and ($r.Calls -eq 'Download MsiInstall MsiUninstall {MSI-0.11.0}') -and
+    ($r.Text -like '*MSI を外せなかった (終了コード 1612)*') -and ($r.Text -notlike '*導入元に置いた*') -and
+    ($r.Text -like '*入れかけた MSI の登録 ({MSI-0.11.0}) が残った*')
+}
+
 # SAC フォールバック (-Method zip): MSI から zip への切り替えと他 Dir 登録隔離
 Test-Case 'MSI から -Method zip へ切り替え: 先に /x で MSI を外してから zip を展開して 0' $true {
     $r = Invoke-Flow -Method 'zip' -Version '0.11.0' -Have R11 -MsiReg $reg11
     ($r.Code -eq 0) -and ($r.Calls -eq "Download MsiUninstall $($reg11.ProductCode)") -and
     ($r.Exe -eq $exe11) -and ($null -eq $r.MsiRegAfter) -and ($r.Leftover -eq '')
+}
+Test-Case 'MSI から -Method zip へ切り替え: /x が落ちたら置き場所を変えずに 1 (登録もそのまま。ログを残す)' $true {
+    $r = Invoke-Flow -Method 'zip' -Version '0.11.0' -Have R11 -MsiReg $reg11 -MsiUninstallFailCode 1603
+    ($r.Code -eq 1) -and ($r.Calls -eq "Download MsiUninstall $($reg11.ProductCode)") -and
+    ($r.Exe -eq $exe11) -and ($r.MsiRegAfter.ProductCode -eq $reg11.ProductCode) -and ($r.Leftover -eq $lostLog) -and
+    ($r.Text -like '*MSI から zip へ切り替えるため既存の MSI を外す: msiexec /x *') -and
+    ($r.Text -like '*MSI を外せなかった (終了コード 1603)*') -and ($r.Text -like "*ログ: *$lostLog*") -and ($r.Text -like '*置き場所は何も変えていない*')
+}
+Test-Case 'MSI から -Method zip へ切り替え: /x が 1605 (もう登録が無い) なら外せたとみなして zip を置く (ログは残さない)' $true {
+    $r = Invoke-Flow -Method 'zip' -Version '0.11.0' -Have R11 -MsiReg $reg11 -MsiUninstallFailCode 1605
+    ($r.Calls -eq "Download MsiUninstall $($reg11.ProductCode)") -and ($r.Exe -eq $exe11) -and ($r.Text -like '*置いた: *') -and ($r.Leftover -eq '')
+}
+# zip 方式は MSI を落とさないので、控えも導入元も無い登録を外すときは、登録の版の MSI を別に落として導入元にする
+$zipUrl11 = 'https://github.com/pollenjp/op-reason/releases/download/v0.11.0/op-reason-windows.zip'
+Test-Case 'MSI から -Method zip へ切り替え (控えも導入元も無い登録): 登録の版の MSI も先に落とし、導入元に置いて外してから zip を置いて 0' $true {
+    $r = Invoke-Flow -Method 'zip' -Version '0.11.0' -Have Broken -MsiReg $reg11 -MsiLost -ServeByUrl @{ $msiUrl11 = $FixR11.MsiBytes }
+    ($r.Code -eq 0) -and ($r.Calls -eq "Download Download MsiUninstall $($reg11.ProductCode) MsiUninstall $($reg11.ProductCode)") -and
+    ($r.Downloads -eq "$zipUrl11 $msiUrl11") -and ($r.SourceSeen -eq $lostSource) -and
+    ($r.Exe -eq $exe11) -and ($r.Tree -eq $FixR11.Tree) -and ($null -eq $r.MsiRegAfter) -and ($r.Leftover -eq '') -and ($r.Text -like '*揃った*')
+}
+Test-Case 'MSI から -Method zip へ切り替え: 登録の版の MSI は、SSH の中継を止める前に落としておく' "0 Get@0.11.0 Download Download Stop@0.11.0 MsiUninstall $($reg11.ProductCode) MsiUninstall $($reg11.ProductCode) Set@0.11.0 Check@0.11.0" {
+    $r = Invoke-Flow -Method 'zip' -Version '0.11.0' -Have R11 -MsiReg $reg11 -MsiLost -ServeByUrl @{ $msiUrl11 = $FixR11.MsiBytes } -SshRelay per-call -Own running
+    "$($r.Code) $($r.Calls)"
+}
+Test-Case 'MSI から -Method zip へ切り替え (控えも導入元も無く、登録の版の MSI が表に無い): 何も変えずに 1 (手で直す手を出す)' $true {
+    $r = Invoke-Flow -Method 'zip' -Version '0.11.0' -Have Broken -MsiReg $regNewer -MsiLost
+    ($r.Code -eq 1) -and ($r.Calls -eq 'Download') -and
+    ($r.Tree -eq $treeBroken) -and ($r.MsiRegAfter.ProductCode -eq '{NEWER}') -and ($r.Leftover -eq '') -and
+    ($r.Text -like '*登録の版 (9.9.9) の MSI の SHA-256 が表 (Get-OpReasonReleases) に無い*') -and ($r.Text -like '*手で直すには: *') -and
+    ($r.Text -like '*外せない (何も変えていない)*')
+}
+Test-Case 'MSI から -Method zip へ切り替え (導入元を置いても外せない): 置き場所を変えずに 1 (置いた MSI を消し、ログを残す)' $true {
+    $r = Invoke-Flow -Method 'zip' -Version '0.11.0' -Have Broken -MsiReg $reg11 -MsiLost -LostSource gone -LostForeign -ServeByUrl @{ $msiUrl11 = $FixR11.MsiBytes }
+    ($r.Code -eq 1) -and ($r.Tree -eq $treeBroken) -and ($r.MsiRegAfter.ProductCode -eq $reg11.ProductCode) -and ($r.Leftover -eq $lostLog) -and
+    ($r.Text -like '*置いた MSI は、登録の製品のものではなかった (終了コード 1605*') -and ($r.Text -like '*置き場所は何も変えていない*')
+}
+Test-Case '-Check (-Method zip) も、控えも導入元も無い登録を ※ で知らせる' $true {
+    $r = Invoke-Flow -Method 'zip' -Version '0.11.0' -Have Broken -MsiReg $reg11 -MsiLost -Check
+    ($r.Code -eq 1) -and ($r.Calls -eq '') -and ($r.Text -like '*⚠ 導入方式         : msi → zip (SAC フォールバック) (切り替え)*') -and
+    ($r.Text -like '*※ MSI の登録 (0.11.0) を外すのに要る*外すときは、同じ版の MSI を Release から落として導入元にする*')
 }
 Test-Case '別ディレクトリに MSI 登録があっても、対象ディレクトリが無ければ -Check は 3 (未導入)' '3 1' {
     $c1 = Invoke-Flow -Method 'msi' -Version '0.11.0' -MsiReg $regOther -Check
@@ -1686,6 +2218,16 @@ Test-Case 'MSI のどの流れでも、パイプラインに出すのは終了�
         (Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8).Outputs,
         (Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -MsiFailCode 1625).Outputs,
         (Invoke-Flow -Method 'zip' -Version '0.11.0' -Have R11 -MsiReg $reg11).Outputs
+    )
+}
+Test-Case '控えも導入元も無い登録を外す流れでも、パイプラインに出すのは終了コードの 1 つだけ' '1 1 1 1 1 1' {
+    @(
+        (Invoke-Flow -Method 'msi' -Version '0.11.0' -Have Broken -MsiReg $reg11 -MsiLost -Check).Outputs,
+        (Invoke-Flow -Method 'msi' -Version '0.11.0' -Have Broken -MsiReg $reg11 -MsiLost).Outputs,
+        (Invoke-Flow -Method 'msi' -Version '0.11.0' -Have Broken -MsiReg $reg11 -MsiLost -LostSource gone).Outputs,
+        (Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R8 -MsiReg $regNewer -MsiLost).Outputs,
+        (Invoke-Flow -Method 'msi' -Version '0.11.0' -Have R12 -MsiReg $reg12 -MsiLost -FailUrls @($msiUrl12)).Outputs,
+        (Invoke-Flow -Method 'zip' -Version '0.11.0' -Have Broken -MsiReg $reg11 -MsiLost -ServeByUrl @{ $msiUrl11 = $FixR11.MsiBytes }).Outputs
     )
 }
 
