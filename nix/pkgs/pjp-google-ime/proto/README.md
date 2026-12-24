@@ -2,6 +2,7 @@
 
 `pjp-google-ime` が Google 日本語入力の `config1.db` と `user_dictionary.db` を読み書きするための、
 Mozc の protobuf の定義。手を加えずに写している (ライセンスは `LICENSE`、BSD-3-Clause)。
+`pjp-google-ime` はこの写しを実行ファイルに埋め込み、読んで型の表を作る (`schema.go`)。
 
 | ファイル | 写した元 |
 | --- | --- |
@@ -24,5 +25,8 @@ for f in src/protocol/config.proto src/protocol/user_dictionary_storage.proto LI
 done
 ```
 
-辞書の品詞の名前 (`google_ime.py` の `POS_NAMES`) は `user_dictionary_storage.proto` のコメントと
-突き合わせてある (`test_google_ime.py`)。品詞が増えたらテストが落ちるので、`POS_NAMES` を足す。
+- 辞書の品詞の名前 (`ime.go` の `posNames`) は `user_dictionary_storage.proto` のコメントと
+  突き合わせてある (`schema_test.go`)。品詞が増えたらテストが落ちるので、`posNames` を足す
+- 写しに新しい書き方 (`oneof`・`import` など) が増えたら、テストが行を出して落ちるので、`schema.go` の読み手に足す
+- Windows の runner は型の表を手で写している (`win/runner/src/steps/google_ime/pb.rs`)。runner の試験が
+  この写しと突き合わせて落ちるので、表も直す

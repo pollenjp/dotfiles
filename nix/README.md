@@ -6625,8 +6625,18 @@ git が追う `Cargo.lock` の既知の脆弱性は、別の workflow `.github/w
 `nix/flake.lock` を変える PR と main への push、毎朝 6:17 (JST) の定期実行で確かめる (`check-cargo-lock-vulns.sh`。
 [前述](#cargolock-の既知の脆弱性-osv-scanner))。
 
+Go の module (git が追う `go.mod` のあるディレクトリの全部) は、別の workflow `.github/workflows/go.yml` が、Go のコードと、そのテストが読む
+ファイルを変える PR と main への push、毎週月曜 6:27 (JST) の定期実行で確かめる。中身は `./nix/scripts/check-go.sh` で、手元でも同じものを流せる
+(要るのは mise だけ):
+
+- `gofmt`・`go vet`・`golangci-lint` (設定は repo の root の `.golangci.yml`)・`govulncheck`・`go test`・Windows 向けの build を module ごとに流し、
+  1 つ落ちても残りを流して、最後に落ちたものを並べる
+- Go と道具の版は `.github/mise.toml` と `mise.lock` に固定する (root に置かないわけは、そのファイルの先頭)。上げるのは依存の更新の skill
+- `go.mod` の `go` の行は下限なので、固定した版に合わせて上げない。nixpkgs の Go (package の build に使う) より新しくすると build が落ち、
+  手元の Go より新しくすると、go がその版を落としに行く
+
 文字で結ばれた所に付けた印 (`<name>.LINT.IfChange`・`<name>.LINT.ThenChange`) は、別の workflow `.github/workflows/ref-review.yml` が、
-すべての PR と main への push で確かめる (repo の skill `pjp-dotfiles-ref-review` の `check_ifchange.py`。印の書き方と、PR で片方の塊
+すべての PR と main への push で確かめる (repo の skill `pjp-dotfiles-ref-review` の `check_ifchange`。印の書き方と、PR で片方の塊
 だけを変えていないか。決まりは repo の root の `AGENTS.md` の「コメント」「review」)。
 
 ## 検証
@@ -6655,14 +6665,16 @@ find -L /tmp/hm/home-files -mindepth 1     # ★ home-files は symlink なの�
 
 ### テスト
 
-置き場所は次の 4 つで、どれも flake の `checks` に載せる。CI の `check` ジョブの `nix flake check` が毎回通す。
+置き場所は次の 5 つで、どれも flake の `checks` に載せる。CI の `check` ジョブの `nix flake check` が毎回通す。
 
 - `nix/tests/<名前>.test.sh`・`<名前>.test.mjs`: bash・node で流すテスト。bootstrap や hook などの script の
   振る舞いや、設定ファイルの中身を確かめる（Linux だけ）
 - `nix/tests/<名前>.nix`: home の設定が作るもの（状態ファイル・`home.file` など）を確かめる。評価時の assert は
   全 system で流れ、`--all-systems --no-build` でも落ちる（外れた項目の名前がエラーに出る）。ビルドして
   確かめる項目は、そのランナーの system だけ
-- `nix/pkgs/<道具>/test_*.py`: `nix/pkgs/` の道具の unittest（ADR 012。Linux だけ）
+- `nix/pkgs/<道具>/*_test.go`: Go の道具のテスト（`<道具>-unittest` が、package を `doCheck = true` に戻して流す。Linux だけ）。静的解析は
+  [CI](#ci) の `go.yml`
+- `nix/pkgs/pjp-exe-exec-trace/test_*.py`: Python で書いたトレーサの unittest（ADR 012。Linux だけ）
 - `nix/pkgs/pjp-ghq-pull/tests/*.rs`: Rust の pjp-ghq-pull のテスト。package の build の中の `cargo test` が流す
   （`pjp-ghq-pull-test`。全 system）。先頭の `//!` に「## 確かめること」を書くが、`check-test-headers.sh` は `*.rs` を
   読まない
@@ -6692,7 +6704,7 @@ repo の script を使うので、サンドボックスの外でも流せる（�
 - 先頭のコメントに、check の名前と「## 確かめること」を書く（`*.test.sh` と `*.test.mjs` は流し方の 1 行も）。
   同じ種類の既存のテストの先頭を写すとよい。件数は書かない
 - 「## 確かめること」の見出しと、その下の中身が無いテストは、CI の `lint` ジョブ（`check-test-headers.sh`）で
-  落ちる。先頭のコメントは、1 行目（shebang の次）から空行を挟まずに続く `#`（`*.test.mjs` は `//`）の行で、
+  落ちる。先頭のコメントは、1 行目（shebang の次）から空行を挟まずに続く `#`（`*.test.mjs` と `*_test.go` は `//`）の行で、
   unittest は module の docstring。手元では `./nix/scripts/check-test-headers.sh` で確かめる
 - 判定の `grep -q` はパイプの先に置かない。`outerr "${d}" | grep -q …` は、grep が合って先に抜けると前の `cat` が
   SIGPIPE で終わり、pipefail で「合わない」に見える（前のコマンドが 2 回以上書くときだけ当たり、混んだ CI でたまに

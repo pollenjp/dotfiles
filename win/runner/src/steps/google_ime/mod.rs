@@ -1,6 +1,6 @@
 //! google-ime (order 98): Google 日本語入力の設定 (`config1.db`) とユーザー辞書 (`user_dictionary.db`) を、repo のテキストから組み立てて
 //! `%USERPROFILE%\AppData\LocalLow\Google\Google Japanese Input\` に置く。もとは WSL の script (今は無い) と、それが呼ぶ
-//! pjp-google-ime (`nix/pkgs/pjp-google-ime/`。Python と protobuf) を写したもの (組み立てるバイト列・digest・判定・記録の名前と形・退避・衝突・
+//! pjp-google-ime (`nix/pkgs/pjp-google-ime/`) を写したもの (組み立てるバイト列・digest・判定・記録の名前と形・退避・衝突・
 //! `--force`・取り込み・変換サーバーの落とし方と落とし直しの印・文言をそろえる。前に WSL の script が置いたものを
 //! 同じものとして引き継ぐため)。決めごとは dotfiles-private の docs/adr/015_win_google_ime_powertoys_*、移し方は docs/adr/060_win_runner_core_* の
 //! spec §8 の 5 (protobuf は要るメッセージだけを手で読み書きする。`pb.rs`・`textpb.rs`・`ime.rs`)。

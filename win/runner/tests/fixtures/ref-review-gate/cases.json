@@ -1,8 +1,8 @@
 {
   "about": [
     "hook ref-review-gate の見本: 印の無い HEAD の repo の root を cwd にして、tool (Bash・PowerShell) ごとに流したときに止める (deny)・通す (allow) コマンド。",
-    "写した元の pr_gate.py (hook --agent claude) でも同じ答えになる。",
-    "例の多くは agent-skills の pjp-ref-review-builder の試験 (tests/test_pr_gate.py) の写し。元の試験に例が増えたら、ここにも足す。",
+    "写した元の pr_gate (hook --agent claude) でも同じ答えになる。",
+    "例の多くは agent-skills の pjp-ref-review-builder の試験 (tests/pr_gate_test.go) の写し。元の試験に例が増えたら、ここにも足す。",
     "語は一般的な架空の語だけにする (public な repo)。"
   ],
   "Bash": {

@@ -1,13 +1,13 @@
-//! pjp-google-ime (`nix/pkgs/pjp-google-ime/google_ime.py`) を写したもの: Google 日本語入力の設定 (`config1.db`) とユーザー辞書
+//! pjp-google-ime (`nix/pkgs/pjp-google-ime/`。Go) と同じことをする Rust の版: Google 日本語入力の設定 (`config1.db`) とユーザー辞書
 //! (`user_dictionary.db`) を、repo のテキストと行き来させる。Windows には触らない (読み書きするのは渡されたパスのファイルだけ)。
 //!
-//! テキストの形・組み立て・digest・取り込みの決まりと文は google_ime.py と同じ (同じテキストからは同じバイト列を組み立て、同じ digest を出す。
+//! テキストの形・組み立て・digest・取り込みの決まりと文は pjp-google-ime と同じ (同じテキストからは同じバイト列を組み立て、同じ digest を出す。
 //! 試験が pjp-google-ime と突き合わせる)。辞書の語 (読み・単語・品詞・コメント) は、どの誤りの文にも出さない。
 //!
-//! - ファイルは UTF-8 で読み、改行を LF にそろえる (Python の `Path.read_text` と同じく、CRLF も単独の CR も LF にする)
-//! - 辞書の名前が UTF-8 でない・語に UTF-8 でない字がある `user_dictionary.db` は、テキストにできないものとして止める (Python は TypeError で
-//!   落ちる)。比べる digest は、名前が UTF-8 のものとそうでないものが混ざるときだけ出せない (Python の並べ替えが落ちる)
-//! - 辞書の名前は Windows のファイル名にできるものだけにする (google_ime.py の決まりに、`<>:"|?*`・制御文字・装置の名前 (CON・NUL・COM1 など) と、
+//! - ファイルは UTF-8 で読み、改行を LF にそろえる (CRLF も単独の CR も LF にする)
+//! - 辞書の名前が UTF-8 でない・語に UTF-8 でない字がある `user_dictionary.db` は、テキストにできないものとして止める。
+//!   比べる digest は、名前が UTF-8 のものとそうでないものが混ざるときだけ出せない
+//! - 辞書の名前は Windows のファイル名にできるものだけにする (pjp-google-ime の決まりに、`<>:"|?*`・制御文字・装置の名前 (CON・NUL・COM1 など) と、
 //!   大文字小文字だけが違う 2 つの名前を足して止める。`:` はドライブからの相対のパスや代替データストリームになり、置き場の外へ書いてしまう)
 //! - 取り込みは、書くものを全部決めてから書く (今のテキストが読めなければ何も書かない)。大文字小文字だけを変えた辞書の TSV は、名前を替えてから
 //!   比べる (Windows では同じファイルで、替えずに書くと古い名前のまま残り、「無くなった辞書」として消してしまう)
@@ -24,7 +24,7 @@ pub const TXTPB: &str = "config.txtpb";
 pub const KEYMAP: &str = "keymap.tsv";
 pub const ROMAJI: &str = "romaji.tsv";
 
-/// `config.txtpb` の頭 (google_ime.py の TXTPB_HEADER と同じ字。変えるなら google_ime.py と repo の config.txtpb も同じ字にそろえる)
+/// `config.txtpb` の頭 (pjp-google-ime の `ime.go` の txtpbHeader と同じ字で、試験が比べる。変えるなら repo の config.txtpb も同じ字にそろえる)
 pub const TXTPB_HEADER: &str = "# Google 日本語入力の設定 (config1.db) のうち、キー設定 (keymap.tsv)・ローマ字テーブル (romaji.tsv)・\n\
 # general_config を除いた全項目。protobuf のテキスト形式 (Mozc の mozc.config.Config)。\n\
 # 画面で変えたら Windows で dotfiles import google-ime を打って書き直す (ADR 015)。\n";
@@ -42,7 +42,7 @@ pub const KEYMAP_STATES: &[&str] = &[
     "Prediction",
 ];
 
-/// 辞書の品詞の名前。添え字が PosType の値 (google_ime.py の POS_NAMES と同じ並び。試験が .proto のコメントと突き合わせる)
+/// 辞書の品詞の名前。添え字が PosType の値 (試験が .proto のコメントと突き合わせる)
 pub const POS_NAMES: [&str; 45] = [
     "品詞なし",
     "名詞",
@@ -99,7 +99,7 @@ const CUSTOM: i32 = 0;
 /// 語の品詞の既定 (NOUN = 名詞)
 const DEFAULT_POS: i32 = 1;
 
-/// テキストかバイナリが、組み立て・取り込みの決まりに合わない (google_ime.py の TextError)。
+/// テキストかバイナリが、組み立て・取り込みの決まりに合わない。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextError(pub String);
 
@@ -144,7 +144,7 @@ pub fn py_repr(s: &str) -> String {
 
 // ------------------------------------------------------------------ 設定 (config1.db)
 
-/// CRLF を LF にそろえ、末尾の改行を除いた行の並びにする (google_ime.py の split_lines)
+/// CRLF を LF にそろえ、末尾の改行を除いた行の並びにする
 pub fn split_lines(text: &str) -> Vec<String> {
     let text = text.replace("\r\n", "\n");
     let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
@@ -372,7 +372,7 @@ const RESERVED_NAMES: &[&str] = &[
     "LPT\u{b3}",
 ];
 
-/// 辞書の名前が TSV のファイル名にできるか (google_ime.py の check_dictionary_name に、Windows のファイル名にできない字 (`<>:"|?*` と制御文字) と
+/// 辞書の名前が TSV のファイル名にできるか (pjp-google-ime の決まりに、Windows のファイル名にできない字 (`<>:"|?*` と制御文字) と
 /// 装置の名前 (CON・NUL・COM1 など) を足したもの。`:` はドライブからの相対のパスや代替データストリームになり、置き場の外へ書いてしまう)
 pub fn check_dictionary_name(name: &str) -> Result<(), TextError> {
     let stem = name
@@ -550,7 +550,7 @@ pub fn dictionaries_to_tsv(storage: &Message) -> Result<BTreeMap<String, String>
 }
 
 /// 比べるための sha256 (辞書の id と辞書の並びを外し、読みか単語が空の語を外し、空のコメントは「無い」にそろえる)。名前が UTF-8 の辞書と
-/// そうでない辞書が混ざると出せない (Python の並べ替えが str と bytes を比べて落ちる)
+/// そうでない辞書が混ざると出せない (pjp-google-ime と同じ)
 pub fn dictionary_digest(storage: &Message) -> Result<String, TextError> {
     let dicts = storage.values("dictionaries");
     let names: Vec<&[u8]> = dicts
@@ -564,7 +564,7 @@ pub fn dictionary_digest(storage: &Message) -> Result<String, TextError> {
     if valid != 0 && valid != names.len() {
         return err("辞書の名前に UTF-8 のものとそうでないものが混ざっていて、比べられない");
     }
-    // UTF-8 のバイト列の順は字の順と同じ (Python の str の並べ替え)。並べ替えは安定
+    // UTF-8 のバイト列の順は字の順と同じ。並べ替えは安定
     let mut order: Vec<usize> = (0..dicts.len()).collect();
     order.sort_by(|a, b| names[*a].cmp(names[*b]));
     let mut s = storage.clone();
@@ -693,7 +693,7 @@ pub fn add_public_words(windows: Option<&Message>, public: &Message) -> Result<A
 
 // ------------------------------------------------------------------ ファイル
 
-/// UTF-8 で読み、改行を LF にそろえる (Python の `Path.read_text(encoding="utf-8")`: CRLF も単独の CR も LF にする)
+/// UTF-8 で読み、改行を LF にそろえる (CRLF も単独の CR も LF にする)
 pub fn read_text(path: &Path) -> Result<String, TextError> {
     let bytes = std::fs::read(path)
         .map_err(|e| TextError(format!("{} を読めない ({e})", path.display())))?;
@@ -724,8 +724,8 @@ pub fn read_config_dir(dir: &Path) -> Result<ConfigTexts, TextError> {
     })
 }
 
-/// ディレクトリの `*.tsv` (ファイルだけ。名前の大小文字はそのまま見る) を、名前の順に (辞書の名前, パス) で並べる (Python の
-/// `sorted(Path(d).glob("*.tsv"))` の `is_file()`。`.` で始まる名前も拾う)
+/// ディレクトリの `*.tsv` (ファイルだけ。名前の大小文字はそのまま見る) を、名前の順に (辞書の名前, パス) で並べる
+/// (`.` で始まる名前も拾う)
 pub fn tsv_files(dir: &Path) -> Result<Vec<(String, std::path::PathBuf)>, TextError> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
@@ -1132,8 +1132,7 @@ pub fn import(
 
 #[cfg(test)]
 mod tests {
-    //! ## 確かめること (nix/pkgs/pjp-google-ime/test_google_ime.py のケースを写したもの。値は pjp-google-ime と突き合わせる試験 (mod.rs の
-    //! parity) でも比べる)
+    //! ## 確かめること (値は、pjp-google-ime と突き合わせる試験 (tests.rs の parity) でも比べる)
     //!
     //! - 品詞の名前が .proto のコメントと同じ並び
     //! - 設定: テキストとバイナリを行き来して戻る・同じテキストから同じバイト列・general_config を書かない・CRLF と末尾の改行の有無で同じ
@@ -1451,7 +1450,7 @@ mod tests {
     }
 
     #[test]
-    fn read_text_normalizes_newlines_like_python() {
+    fn read_text_normalizes_newlines() {
         let t = TempDir::new("ime-read-text");
         let p = t.path().join("a.tsv");
         std::fs::write(&p, b"a\r\nb\rc\n").unwrap();
@@ -1461,7 +1460,7 @@ mod tests {
     }
 
     #[test]
-    fn tsv_files_like_pathlib_glob() {
+    fn tsv_files_lists_files_in_name_order() {
         let t = TempDir::new("ime-glob");
         for n in [
             ".hidden.tsv",

@@ -42,8 +42,8 @@ pub const NAMES: [&str; 12] = [
     "xref-guard",
 ];
 
-/// `NAMES` のうち、Linux の `nix/files/claude/hooks/` に同じ名前の bash の版が無いもの。ref-review-gate は repo の skill の `pr_gate.py` の写しで、
-/// Linux では repo の `.claude/settings.json` が python3 で同じものを起こす (Windows には本物の python3 が無い)。op-guard は Linux の
+/// `NAMES` のうち、Linux の `nix/files/claude/hooks/` に同じ名前の bash の版が無いもの。ref-review-gate は repo の skill の pr_gate (Go) の写しで、
+/// repo の `.claude/settings.json` が同じものを起こす (Go が動かない PC では黙って通るので、Windows では exe にも持つ)。op-guard は Linux の
 /// op-reason-guard.sh の「打つ前」に当たる Windows の guard (Windows の op は op.exe そのもので、止める名前と打ち直し方が違う)
 pub const WINDOWS_ONLY: [&str; 2] = [ref_review::NAME, guard::op::NAME];
 

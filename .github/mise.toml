@@ -1,0 +1,18 @@
+# Go のコード (git が追う go.mod の module の全部) を確かめる道具と、その固定した版。CI (.github/workflows/go.yml) と手元が
+# nix/scripts/check-go.sh から mise exec -C .github で使う。
+#
+# repo の root に置かない: [settings] のある mise.toml は、mise trust していない checkout では mise がエラーにし、その下で起こす shim (go・node
+# など) が全部落ちる。PR の関門の hook (go で動く) は黙って通り、node を使う hook も落ち、setup の中の mise も止まる。ここなら、
+# 効くのは .github/ の中だけで、mise exec -C が自分で trust する。
+#
+# 版は全部の桁まで書き、公開から 7 日以上たったものにする。上げるときは .github で mise upgrade --bump <道具> を打ち、mise.lock も一緒に
+# commit する (mise lock --platform linux-x64,linux-arm64,macos-arm64,windows-x64 で、ほかの OS の分も書く)
+
+[tools]
+go = "1.27.5"
+golangci-lint = "2.16.0"
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
+
+[settings]
+lockfile = true
+minimum_release_age = "7d"

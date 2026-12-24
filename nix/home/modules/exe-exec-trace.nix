@@ -20,7 +20,8 @@
 # (ずれが残れば setup の最後に知らせる)。
 #
 # 生成する場所 (~/.local/share/dotfiles/systemd/) と unit の名前は scripts/setup.sh と
-# 揃えている。変えるなら両方。unit の名前は pjp-who-is-asking (who_is_asking.py の UNIT) も持つ。
+# 揃えている。変えるなら両方。unit の名前は pjp-who-is-asking (journal.go の traceUnit。
+# テストが下の unit と比べる) も持つ。
 {
   config,
   lib,

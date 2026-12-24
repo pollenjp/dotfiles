@@ -1,19 +1,19 @@
 //! ref-review-gate (PreToolUse・matcher Bash|PowerShell) と、その印の CLI (`ref-review mark|status`): repo の ref-review の skill
-//! (`.claude/skills/<skill>/scripts/pr_gate.py` と `SKILL.md`) がある project で、確かめた印の無い commit から PR を出すコマンド
+//! (`.claude/skills/<skill>/scripts/` の pr_gate と `SKILL.md`) がある project で、確かめた印の無い commit から PR を出すコマンド
 //! (`gh pr create`・`gh pr new`・`gh pr ready`) を止める。
 //!
-//! repo の skill の `pr_gate.py hook --agent claude` (repo の `.claude/settings.json` が python3 で起こす) を写したもの。Windows には本物の
-//! python3 が無い (WindowsApps の stub だけ) ので、repo の hook は動かない。そこで同じ見分け (`scan`) と同じ印 (git の共通ディレクトリの下の
+//! repo の skill の `go -C <scripts> tool pr_gate hook --agent claude` (repo の `.claude/settings.json` が起こす) を写したもの。repo の hook は、
+//! Go が動かない PC では黙って通る。Go を入れていない Windows でも門が効くように、同じ見分け (`scan`) と同じ印 (git の共通ディレクトリの下の
 //! `ref-review/<skill>/<commit の SHA>.json`) を、runner の exe (`dotfiles-claude.exe`) に持つ (dotfiles-private の docs/adr/165_win_ref_review_gate_*)。
 //!
 //! - 効かせる project: `CLAUDE_PROJECT_DIR` (無ければ hook の入力の cwd から上へ、git の root まで探す) の `.claude/skills/*/` のうち、
-//!   `scripts/pr_gate.py` と `SKILL.md` があるもの (repo の hook が `"$CLAUDE_PROJECT_DIR"/<skill の置き場>/scripts/pr_gate.py` を起こすのと
-//!   同じ所)。skill の名前は元と同じく、pr_gate.py の実体の 2 つ上のディレクトリの名前
+//!   `scripts/` の pr_gate と `SKILL.md` があるもの (repo の hook が起こすのと同じ所)。pr_gate は `scripts/cmd/pr_gate/main.go` か、前の版の
+//!   `scripts/pr_gate.py` (Go に替える前の commit から切った branch でも門が開かないように残す。印の形は同じ)。skill の名前は元と同じく、
+//!   scripts/ の実体の 1 つ上のディレクトリの名前
 //! - 止める: 見る commit (`--head <branch>`・`gh pr ready <branch>` はその branch、ほかは HEAD) が skill の repo (git の共通ディレクトリが同じ)
-//!   にあり、印が無いとき。止める文は元と同じ形で、印の付け方だけを exe の CLI (`ref-review mark`) にする (python3 が要らない)
+//!   にあり、印が無いとき。止める文は元と同じ形で、印の付け方だけを exe の CLI (`ref-review mark`) にする (Go が要らない)
 //! - 落ちても止めない: 元は Claude Code に終了コード 1 (止めない失敗) を返す。この exe の hook はいつも 0 で終えるので、確かめられなかった
-//!   ことは `systemMessage` で人に知らせて通す (git が無い・時間切れ・読めない字・思わぬ panic)。入力の JSON が壊れていれば、ほかの hook と
-//!   同じく黙る
+//!   ことは `systemMessage` で人に知らせて通す (git が無い・時間切れ・思わぬ panic)。入力の JSON が壊れていれば、ほかの hook と同じく黙る
 //!
 //! 元と食い違わないことは `tests/ref_review_gate.rs` が確かめる (写した元の sha256・定数の表・見本の fixture・同じ入力を元にも流す突き合わせ)。
 
@@ -28,10 +28,10 @@ use std::time::{Duration, SystemTime};
 
 /// hook の名前 (`claude-hook ref-review-gate`)
 pub const NAME: &str = "ref-review-gate";
-/// 写した元 (この repo の `.claude/skills/pjp-dotfiles-ref-review/scripts/pr_gate.py`。agent-skills の雛形の写し) の中身 (改行を LF に
+/// 写した元 (この repo の `.claude/skills/pjp-dotfiles-ref-review/scripts/cmd/pr_gate/main.go`。agent-skills の雛形の写し) の中身 (改行を LF に
 /// そろえたもの) の sha256。元を写し直したら試験が落ちるので、差分を見て、見分け・印・止める文に関わる変更ならここの写しを直してから
 /// 新しい値にする
-pub const PORTED_SHA256: &str = "bda00374d968a327f6087e10563deecd4eb3308bd6195710335940ea41a1fd60";
+pub const PORTED_SHA256: &str = "18d41f94d3ae86d762b24f3e8951a8d8d2532c69b8bc89c8f05542c92473d27b";
 /// 印の置き場 (git の共通ディレクトリの下)
 pub const MARK_DIR: &str = "ref-review";
 /// 印を残す日数 (印を付けるときに、これより古い印を消す)
@@ -75,7 +75,7 @@ fn notice(why: &str) -> String {
     format!("{}\n", Value::Object(top))
 }
 
-/// 元の _commands_from_payload (claude): hook の入力から (コマンドの並び, cwd) を取り出す。コマンドは文字列か argv の並び
+/// 元の commandsFromPayload (claude): hook の入力から (コマンドの並び, cwd) を取り出す。コマンドは文字列か argv の並び
 fn commands_from_payload(input: &Value) -> (Vec<Input>, String) {
     let Value::Object(top) = input else {
         return (Vec::new(), String::new());
@@ -102,7 +102,7 @@ fn commands_from_payload(input: &Value) -> (Vec<Input>, String) {
     }
 }
 
-/// `~` の行き先 (元の os.path.expanduser が読むもの: Linux は HOME、Windows は USERPROFILE)
+/// `~` の行き先 (Linux は HOME。Windows は、Git Bash の外で起きても在る USERPROFILE)
 fn home_for_paths(sys: &dyn Sys) -> Option<String> {
     sys.env(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
 }
@@ -130,8 +130,7 @@ fn decide(input: &Value, sys: &dyn Sys) -> Result<Option<String>, String> {
     };
     let cwd = native(cwd);
     let paths = Paths::native(home_for_paths(sys));
-    let scan = scan::scan_commands(&commands, Some(&cwd), &paths)
-        .map_err(|e| format!("コマンドを読めない: {}", e.0))?;
+    let scan = scan::scan_commands(&commands, Some(&cwd), &paths);
     if scan.gated.is_empty() || scan.skip {
         return Ok(None);
     }
@@ -191,12 +190,16 @@ fn deny_reason(
         format!("{rev} ({short})")
     };
     let skill_md = relative(&skill.dir.join("SKILL.md"), top);
-    let gate = relative(&skill.gate, top);
+    let scripts = relative(&skill.dir.join("scripts"), top);
+    let (original, needs) = match skill.gate {
+        Gate::Go => (format!("go -C {scripts} tool pr_gate mark"), "Go"),
+        Gate::Python => (format!("python3 {scripts}/pr_gate.py mark"), "python3"),
+    };
     let mark = mark_command(sys, powershell);
     format!(
         "{name}: {what} は、まだ review の skill {name} で確かめていません (変えた名前の参照元と、文字で結ばれた所)。\
          {skill_md} の手順を流し、最後に印を付けてから打ち直してください。印は {mark} で付けます \
-         (python3 {gate} mark と同じ印を書く。python3 は要らない)。\
+         ({original} と同じ印を書く。{needs} は要らない)。\
          確かめの要らない PR (文書だけなど) なら、コマンドの頭に {SKIP_VAR}='<わけ>' を付けて打ってください \
          (PowerShell では $env:{SKIP_VAR}='<わけ>'; を前に置く)。"
     )
@@ -224,17 +227,25 @@ fn mark_command(sys: &dyn Sys, powershell: bool) -> String {
 
 // ---- skill と印 (元の「skill と印」)
 
-/// ref-review の skill (pr_gate.py の実体の 2 つ上のディレクトリ)
+/// skill の scripts/ にある pr_gate の版 (止める文に書く、元の印の付け方が違う)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Gate {
+    /// `scripts/cmd/pr_gate/main.go`
+    Go,
+    /// 前の版の `scripts/pr_gate.py`
+    Python,
+}
+
+/// ref-review の skill (pr_gate のある scripts/ の実体の 1 つ上のディレクトリ)
 #[derive(Clone, Debug)]
 struct Skill {
     name: String,
     /// skill のディレクトリ (実体のパス)
     dir: PathBuf,
-    /// pr_gate.py (実体のパス)
-    gate: PathBuf,
+    gate: Gate,
 }
 
-/// project の `.claude/skills/*/scripts/pr_gate.py` のうち、実体の 2 つ上に SKILL.md があるもの (名前の順)
+/// project の `.claude/skills/*/` のうち、scripts/ に pr_gate があり、その実体の 1 つ上に SKILL.md があるもの (名前の順)
 fn discover(project: &Path) -> Vec<Skill> {
     let Ok(entries) = std::fs::read_dir(project.join(".claude").join("skills")) else {
         return Vec::new();
@@ -242,12 +253,15 @@ fn discover(project: &Path) -> Vec<Skill> {
     let mut found: Vec<Skill> = entries
         .flatten()
         .filter_map(|e| {
-            let gate = e.path().join("scripts").join("pr_gate.py");
-            if !gate.is_file() {
+            let scripts = e.path().join("scripts");
+            let gate = if scripts.join("cmd/pr_gate/main.go").is_file() {
+                Gate::Go
+            } else if scripts.join("pr_gate.py").is_file() {
+                Gate::Python
+            } else {
                 return None;
-            }
-            let gate = canon(&gate);
-            let dir = gate.parent()?.parent()?.to_path_buf();
+            };
+            let dir = canon(&scripts).parent()?.to_path_buf();
             if !dir.join("SKILL.md").is_file() {
                 return None;
             }
@@ -275,7 +289,7 @@ fn search_up(start: &Path) -> Option<PathBuf> {
     None
 }
 
-/// 元の _mark_path
+/// 元の markPath
 fn mark_path(common: &Path, skill: &str, sha: &str) -> PathBuf {
     common
         .join(MARK_DIR)
@@ -311,7 +325,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// base から見た path (`/` 区切り)。base の下でなければ path のまま (元は relpath で `../` を付ける)
+/// base から見た path (`/` 区切り)。base の下でなければ path のまま (元は `../` を付ける)
 fn relative(path: &Path, base: &Path) -> String {
     match path.strip_prefix(base) {
         Ok(rel) => rel
@@ -326,7 +340,7 @@ fn relative(path: &Path, base: &Path) -> String {
     }
 }
 
-// ---- git の道 (元の _git・_common_dir・_commit)
+// ---- git の道 (元の gitOut・commonDir・commitSHA)
 
 struct Git<'a> {
     sys: &'a dyn Sys,
@@ -411,14 +425,14 @@ const CLI_USAGE: &str = "\
   dotfiles-claude.exe ref-review mark [--note <文>] [--skill <名前>]
   dotfiles-claude.exe ref-review status [--skill <名前>]
 
-repo の ref-review の skill (.claude/skills/<skill>/scripts/pr_gate.py) の mark・status と同じ印を、python3 なしで付ける・見る。
-今の dir から上へ、git の root まで、.claude/skills/*/scripts/pr_gate.py と SKILL.md のある skill を探す (2 つ以上なら --skill で選ぶ)。
+repo の ref-review の skill (.claude/skills/<skill>/scripts/) の pr_gate の mark・status と同じ印を、Go なしで付ける・見る。
+今の dir から上へ、git の root まで、.claude/skills/*/ の scripts/ に pr_gate があり SKILL.md のある skill を探す (2 つ以上なら --skill で選ぶ)。
   mark    今の HEAD に「確かめ終えた」印を付ける (commit していない変更があれば付けない。終了コード 1)
   status  今の HEAD に印があるかを出す (あれば 0、無ければ 1)
 誤り (repo の外・skill が無い・HEAD が無い) は終了コード 2
 ";
 
-/// 印を付ける・見る所 (元の _here の答え)
+/// 印を付ける・見る所 (元の resolveHere の答え)
 struct Here {
     skill: Skill,
     common: PathBuf,
@@ -495,14 +509,14 @@ pub fn cli(args: &[String], sys: &dyn Sys, out: &mut dyn Write, err: &mut dyn Wr
     }
 }
 
-/// 元の _here: (skill, git の共通ディレクトリ, HEAD)。cwd が skill の repo の中でなければ Err
+/// 元の resolveHere: (skill, git の共通ディレクトリ, HEAD)。cwd が skill の repo の中でなければ Err
 fn locate(git: &Git, cwd: &Path, want: Option<&str>) -> Result<Here, String> {
     let common = git
         .common_dir(cwd)?
         .ok_or("git の repo の中で流してください")?;
     let project = search_up(cwd).ok_or_else(|| {
         format!(
-            "ref-review の skill (.claude/skills/<skill>/scripts/pr_gate.py と SKILL.md) が見つかりません ({} から git の root まで探した)",
+            "ref-review の skill (.claude/skills/<skill>/ の scripts/ の pr_gate と SKILL.md) が見つかりません ({} から git の root まで探した)",
             plain(cwd)
         )
     })?;
@@ -539,7 +553,7 @@ fn locate(git: &Git, cwd: &Path, want: Option<&str>) -> Result<Here, String> {
     })
 }
 
-/// 元の run_mark
+/// 元の runMark
 fn mark(
     git: &Git,
     cwd: &Path,
@@ -585,7 +599,7 @@ fn mark(
     Ok(0)
 }
 
-/// 元の run_status
+/// 元の runStatus
 fn status(here: &Here, out: &mut dyn Write) -> i32 {
     let name = &here.skill.name;
     let short: String = here.head.chars().take(12).collect();
@@ -599,15 +613,15 @@ fn status(here: &Here, out: &mut dyn Write) -> i32 {
     }
 }
 
-/// 印の中身 (元の json.dumps(data, ensure_ascii=False, indent=2) と同じ並びと字下げ)
+/// 印の中身 (元の markRecord を字下げ 2 で書いたものと同じ並びと字下げ)
 fn mark_json(head: &str, skill: &str, reviewed_at: &str, note: &str) -> String {
     let js = |s: &str| Value::String(s.to_string()).to_string();
     format!(
-        "{{\n  \"head\": {},\n  \"skill\": {},\n  \"reviewed_at\": {},\n  \"note\": {}\n}}\n",
+        "{{\n  \"head\": {},\n  \"note\": {},\n  \"reviewed_at\": {},\n  \"skill\": {}\n}}\n",
         js(head),
-        js(skill),
+        js(note),
         js(reviewed_at),
-        js(note)
+        js(skill)
     )
 }
 
@@ -620,7 +634,7 @@ fn reviewed_at(now: SystemTime) -> String {
     )
 }
 
-/// 元の _prune: 印の dir の `*.json` のうち、KEEP_DAYS 日より古いものを消す
+/// 元の pruneOldMarks: 印の dir の `*.json` のうち、KEEP_DAYS 日より古いものを消す
 fn prune(dir: &Path, now: SystemTime) {
     let Some(limit) = now.checked_sub(Duration::from_secs(KEEP_DAYS * 86_400)) else {
         return;
@@ -651,7 +665,7 @@ fn prune(dir: &Path, now: SystemTime) {
 mod tests {
     //! ## 確かめること
     //!
-    //! - hook の入力: tool_input.command の文字列と argv の並びを読み、cwd が無ければ空 (元の _commands_from_payload)
+    //! - hook の入力: tool_input.command の文字列と argv の並びを読み、cwd が無ければ空 (元の commandsFromPayload)
     //! - 止める文: 1 文目は元と同じ形。印の付け方は exe の `ref-review mark` で、PowerShell の tool なら `& '<exe>'`、ほかは Git Bash の形
     //!   (パスの `'` は shell ごとに逃がす)
     //! - 知らせ: systemMessage だけで、許す・止めるを決めない
@@ -695,7 +709,7 @@ mod tests {
         let skill = Skill {
             name: "demo-ref-review".to_string(),
             dir: PathBuf::from("/r/.claude/skills/demo-ref-review"),
-            gate: PathBuf::from("/r/.claude/skills/demo-ref-review/scripts/pr_gate.py"),
+            gate: Gate::Go,
         };
         let sha = "0123456789abcdef0123456789abcdef01234567";
         let bash = deny_reason(&skill, "HEAD", sha, Path::new("/r"), false, &sys);
@@ -706,8 +720,21 @@ mod tests {
         );
         assert!(bash.contains("'C:\\Users\\o'\\''neil\\.claude\\hooks\\dotfiles-claude.exe' ref-review mark --note"), "{bash}");
         assert!(
-            bash.contains("python3 .claude/skills/demo-ref-review/scripts/pr_gate.py mark"),
+            bash.contains(
+                "(go -C .claude/skills/demo-ref-review/scripts tool pr_gate mark と同じ印を書く。Go は要らない)"
+            ),
             "{bash}"
+        );
+        let old = Skill {
+            gate: Gate::Python,
+            ..skill.clone()
+        };
+        let old = deny_reason(&old, "HEAD", sha, Path::new("/r"), false, &sys);
+        assert!(
+            old.contains(
+                "(python3 .claude/skills/demo-ref-review/scripts/pr_gate.py mark と同じ印を書く。python3 は要らない)"
+            ),
+            "{old}"
         );
         assert!(
             bash.contains("REF_REVIEW_SKIP='<わけ>'")
@@ -745,7 +772,7 @@ mod tests {
         let text = mark_json("abc", "demo", "2026-12-14T03:04:05+00:00", "見た \"x\"");
         assert_eq!(
             text,
-            "{\n  \"head\": \"abc\",\n  \"skill\": \"demo\",\n  \"reviewed_at\": \"2026-12-14T03:04:05+00:00\",\n  \"note\": \"見た \\\"x\\\"\"\n}\n"
+            "{\n  \"head\": \"abc\",\n  \"note\": \"見た \\\"x\\\"\",\n  \"reviewed_at\": \"2026-12-14T03:04:05+00:00\",\n  \"skill\": \"demo\"\n}\n"
         );
         let v: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(v["note"], "見た \"x\"");
