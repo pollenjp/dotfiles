@@ -964,7 +964,6 @@ hm_managed_paths=(
   ".vim/common.vim"
   ".vim/clipboard.vim"
   ".config/starship.toml"
-  ".config/zellij/config.kdl"
   ".config/nvim/init.vim"
   ".config/tmux/interactive_shell.tmux.conf"
 )

@@ -177,14 +177,6 @@ in
       sa = "screen -r";
       sd = "screen -d";
       skill-sess = "screen-kill-session";
-
-      zls = "z list-sessions";
-      za = "z attach";
-      zkill = "z kill-session";
-      zkill-all = "z kill-all-sessions";
-      zdel = "z delete-session";
-      zdel-all = "z delete-all-sessions";
-
     }
     # Claude Code を入れるホスト (dotfiles.claude.enable。既定はグループで決まり、all で on) だけに置く
     // lib.optionalAttrs config.dotfiles.claude.enable {
@@ -391,34 +383,6 @@ in
 
       screen-kill-session() {
         screen -X -S "$1" kill
-      }
-
-      z() {
-        local _shell_path=""
-        if _shell_path=$(command -v fish); then
-          : # do nothing
-        elif _shell_path=$(command -v zsh); then
-          : # do nothing
-        else
-          zellij "$@"
-          return
-        fi
-        SHELL="''${_shell_path}" zellij "$@"
-      }
-
-      zss() {
-        local session_name="''${1:?}"
-        local _session_line
-        if _session_line=$(zellij list-sessions | grep "''${session_name}"); then
-          if [[ "''${_session_line}" =~ EXITED ]]; then
-            zellij delete-session "''${session_name}"
-            z -s "''${session_name}"
-          else
-            echo "Already running! Run 'zellij attach ''${session_name}' to attach to it."
-          fi
-        else
-          z -s "''${session_name}"
-        fi
       }
 
       ##############################################################

@@ -3490,7 +3490,7 @@ bash (readline) でよく使う行の中の移動と消し方を、挿入モー�
   Ctrl+w は空白だけを区切りにし、`cd foo/bar` の行末で押すと `foo/bar` を丸ごと消す
 - 複数行の入力では、Ctrl+a・Ctrl+e はカーソルのある行の頭・終わりへ動き、もう一度押すと入力の頭・終わりへ動く。Ctrl+k・Ctrl+u は
   入力の終わり・頭まで消す (ほかの行も消える)
-- Ctrl+k は、herdr-app・旧 herdr・tmux・zellij の中ではそれぞれの prefix に取られる。Ctrl+k を 2 回押すと PowerShell に届く
+- Ctrl+k は、herdr-app・旧 herdr・tmux の中ではそれぞれの prefix に取られる。Ctrl+k を 2 回押すと PowerShell に届く
   (行の終わりまで消す。herdr-app は [herdr-app のキー](#herdr-app-のキー)の prefix → `Ctrl+K`)
 - 消した字 (Ctrl+w・Alt+d・Ctrl+k・Ctrl+u) は、bash と同じく PSReadLine の kill ring に入る (続けて消すとつながる。クリップボードとは別)。
   ただし bash と違い、Vi モードには kill ring から貼るキー (bash の Ctrl+y の `yank`。PSReadLine の `Yank`) が無く、貼り戻せない

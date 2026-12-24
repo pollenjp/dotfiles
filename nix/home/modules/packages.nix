@@ -40,7 +40,6 @@
       ghq
       jq
       watchexec
-      zellij
 
       # リソースモニタ。btop・htop・bottom (コマンド名は btm) を使い比べる。
       # programs.btop / programs.htop の settings は使わない。どちらも TUI の設定画面で

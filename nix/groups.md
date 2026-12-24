@@ -25,7 +25,7 @@
 - git
 - ssh
 - vim と neovim
-- tmux と zellij
+- tmux
 - CLI (rg・fd・jq・fzf・gh・ghq など)
 - mise
 - direnv

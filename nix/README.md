@@ -1322,7 +1322,7 @@ pwsh.exe -NoProfile -Command '$env:USERNAME'
 
 | グループ | 入る道具 |
 | --- | --- |
-| `minimum`（既定） | どの PC にも初めからあってほしいもの: switch の無い基本の道具（shell（fish・bash）・starship・git・ssh・vim と neovim・tmux と zellij・CLI（rg・fd・jq・fzf・gh・ghq など）・mise・direnv・python）と、証明書の束（`osCaBundle.enable`）・掃除（`cleanup.enable`） |
+| `minimum`（既定） | どの PC にも初めからあってほしいもの: switch の無い基本の道具（shell（fish・bash）・starship・git・ssh・vim と neovim・tmux・CLI（rg・fd・jq・fzf・gh・ghq など）・mise・direnv・python）と、証明書の束（`osCaBundle.enable`）・掃除（`cleanup.enable`） |
 | `almost` | `all` から `all` だけの Windows 道具（`windowsCuaDriver`・`windowsPjpd`）を除いた全部（Linux 側で入る道具は `all` と同じ。Windows のホストでこれらを入れずに他の全部を入れたい PC 向け） |
 | `all` | 道具を全部（`minimum`・`almost` の全部と、Windows の `windowsCuaDriver`・`windowsPjpd` を含むほかの道具の switch の全部） |
 
@@ -1874,7 +1874,6 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | 配置先 | 実体 |
 | --- | --- |
 | `~/.config/starship.toml` | `nix/files/starship.toml` (Windows へも `win/manifest.toml` の `base = "nix"` で `%USERPROFILE%\.config\starship.toml` に配る。Windows の starship 本体と `$PROFILE` の init の 1 行は Windows の runner が入れる。[`win/README.md`「starship」](../win/README.md#starship)) |
-| `~/.config/zellij/config.kdl` | `nix/files/zellij/config.kdl` |
 | `~/.config/nvim/init.vim` | `nix/files/nvim/init.vim` |
 | `~/.config/tmux/interactive_shell.tmux.conf` | `nix/files/tmux/interactive_shell.tmux.conf` |
 | `~/.tmux.conf` | `nix/files/tmux/home.tmux.conf` |
@@ -2417,7 +2416,7 @@ Windows (Git for Windows) 用の `bin/ssh-*-git-for-win.sh` は移さず、旧�
 
 上のラッパーで、WSL の `ssh` は Windows の `ssh.exe` として 1Password に届く。そのため
 **1Password の承認ダイアログは要求元を「Windows Terminal」としか出さない。** しかも承認は
-タブ（`wsl.exe`）単位で効くので、一度承認すると同じタブのどのプロセス（tmux・zellij の別ペインや
+タブ（`wsl.exe`）単位で効くので、一度承認すると同じタブのどのプロセス（tmux の別ペインや
 Claude Code など）もダイアログ無しで鍵を使える。要求元が分かるのは Linux 側で `.exe` の
 起動を見たときだけなので、そのための道具を 2 つ置く（経緯は
 [ADR 012](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/012_wsl_exe_exec_trace_service_20260930T153253JST/README.md)）。
