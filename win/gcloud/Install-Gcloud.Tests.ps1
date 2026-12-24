@@ -181,6 +181,32 @@ try {
         $m = Read-GcloudMeta -InstallDir $installTarget
         "$(Read-GcloudVersionFile -InstallDir $installTarget)|$($m.ZipSha256)"
     }
+
+    # Get-GcloudState の Busy と MissingFiles は、0 件でも 1 件でも配列。StrictMode では $null の .Count が例外になり、1 件の中身だけの
+    # .Count も、文字列と Windows PowerShell 5.1 の pscustomobject で例外になる。置き場所が既定でないので、ユーザーの PATH は読まない
+    $script:BusyStub = @()
+    function Get-GcloudBusyProcess {
+        param([string]$InstallDir)
+        $script:BusyStub
+    }
+    function Get-StateSummary {
+        param([string]$InstallDir)
+        $stateLocs = Get-GcloudLocations -InstallDir $InstallDir -LocalAppData $tmpRoot
+        $s = Get-GcloudState -Locations $stateLocs -Target $V -Releases @{ $V = $fakeSha } -Architecture 'AMD64'
+        $code = Get-GcloudExitCode -State $s -Problems (Get-GcloudProblems -State $s)
+        "plan=$($s.Plan) busy=$($s.BusyCount)/$($s.Busy.Count) missing=$($s.MissingFiles.Count) code=$code"
+    }
+    Test-Case '入っていなければ、動いているプロセスは 0 件で install' "plan=install busy=0/0 missing=$(@(Get-GcloudExpectedFiles).Count) code=3" {
+        Get-StateSummary -InstallDir (Join-Path $tmpRoot 'absent')
+    }
+    Test-Case '入っていて、動いているプロセスも足りないファイルも無ければ、0 件のまま揃っている' 'plan=none busy=0/0 missing=0 code=0' {
+        Get-StateSummary -InstallDir $installTarget
+    }
+    Remove-Item -LiteralPath (Join-GcloudPath -Root $installTarget -Relative 'bin\bq.cmd') -Force
+    $script:BusyStub = @([pscustomobject]@{ Id = 1000; Name = 'python.exe'; Path = 'stub' })
+    Test-Case '動いているプロセスと足りないファイルが 1 件ずつなら、1 件と数えて repair' 'plan=repair busy=1/1 missing=1 code=1' {
+        Get-StateSummary -InstallDir $installTarget
+    }
 } finally {
     Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
