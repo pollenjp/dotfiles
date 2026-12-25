@@ -484,6 +484,8 @@ pub struct State {
     pub runs: Vec<Vec<String>>,
     /// `hc run` が落ちる文 (None なら通る)。
     pub hc_run_error: Option<String>,
+    /// `hc label` が落ちる文 (None なら通る)。
+    pub hc_label_error: Option<String>,
     /// `hc run` が時間切れになる。
     pub hc_run_timeout: bool,
     /// `hc run` の直後に、道具の process が落ちる。
@@ -1030,6 +1032,32 @@ impl State {
                     r#"{"error":{"kind":"not_found","message":"no such terminal"}}"#,
                 ),
             },
+            ["hc", "label", addr, pairs @ .., "--json"] => {
+                if let Some(e) = &s.hc_label_error {
+                    return fail(
+                        1,
+                        &json!({"error": {"kind": "failed", "message": e}}).to_string(),
+                    );
+                }
+                let Some(term) = s.terminals.get_mut(*addr) else {
+                    return fail(
+                        3,
+                        r#"{"error":{"kind":"not_found","message":"no such terminal"}}"#,
+                    );
+                };
+                if let Some(labels) = term["labels"].as_object_mut() {
+                    for pair in pairs {
+                        if let Some((k, v)) = pair.split_once('=') {
+                            if v.is_empty() {
+                                labels.remove(k);
+                            } else {
+                                labels.insert(k.to_owned(), Value::String(v.to_owned()));
+                            }
+                        }
+                    }
+                }
+                ok("{}")
+            }
             ["hc", "send", "--json", addr, "--", text] => {
                 s.sent.push(((*addr).to_owned(), (*text).to_owned()));
                 if s.crash_on_send {

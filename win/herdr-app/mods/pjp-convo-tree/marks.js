@@ -25,7 +25,9 @@
 //   🔄       子か孫 (子をたどる) のどれかが working。🌳[N] の直後に出す
 //   👀       裏の作業が動いている: 記録 (records) に working がある (subagent) か、自分が立てた手伝いの端末 (pjp.role の無い
 //            生きている端末。hc run --bg) が working。会話の状態は問わない。子孫の 👀 も上の親へ伝える
-//   🗑️       pjp.finished があり、子が 0 人で、working でもなく、❓ でも 👀 でもなく、作っている解説動画 (🎬⏳) も無い
+//   🚦/🚀/⚠️ pjp mq のキュー状態 (label pjp.mq の JSON: {"state":"waiting"|"running"|"action","count":N,"text":"…"})。
+//            ⚠️ (action: 要対応) は ❓ の直後に、🚀 (running: 実行中)・🚦 (waiting: 待機中) は 👀 の後ろに出す
+//   🗑️       pjp.finished があり、子が 0 人で、working でもなく、❓ でも 👀 でも pjp.mq でもなく、作っている解説動画 (🎬⏳) も無い
 //   ↑ TKT-n  親の端末の pjp.ticket (無ければ親の space の名前。チケットの ID で始まる名前なら ID だけ)
 //
 // 3 行目から、解説動画を 1 本 1 行で出す (claude-skills の docs/superpowers/specs/2026-11-21-spaces-video-mark-design.md の §11):
@@ -52,7 +54,20 @@
 //   herdr.tab はそのマシンの中の id なので、ほかのマシンの端末では頭に <machine>/ を足して spaces() の id と比べる。label の
 //   無い端末は、映っているペイン (panes()) から space を引く
 // making・made は動画の行の頭 (後ろに「:<名前>」)
-export const MARKS = { ask: "❓", child: "🌱", parent: "🌳", busy: "🔄", watch: "👀", making: "🎬⏳", made: "🎬✅", trash: "🗑\uFE0F", up: "↑" };
+export const MARKS = {
+  ask: "❓",
+  child: "🌱",
+  parent: "🌳",
+  busy: "🔄",
+  watch: "👀",
+  mqWait: "🚦",
+  mqRun: "🚀",
+  mqAct: "⚠️",
+  making: "🎬⏳",
+  made: "🎬✅",
+  trash: "🗑\uFE0F",
+  up: "↑",
+};
 export const ROLES = new Set(["hub", "child"]);
 const TICKET = /^([A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)*-[0-9]+)(?: |$)/;
 const SEPARATOR = " │ ";
@@ -60,6 +75,11 @@ const SEPARATOR = " │ ";
 const ASK_MAX = 60;
 // pjp-spaces: 解説動画の印の label の名前の頭 (後ろは作り始めた日時。pjp mark video の LABEL_PREFIX)
 const VIDEO_PREFIX = "pjp.video.";
+// dotfiles-ref.LINT.IfChange(mq-label)
+// pjp-spaces: pjp mq のキュー状態の label ({"state":"waiting"|"running"|"action","count":N,"text":"…"})
+const MQ_LABEL = "pjp.mq";
+const MQ_STATES = new Set(["waiting", "running", "action"]);
+// dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/src/labels.rs:mq-label)
 // pjp-spaces: 2 行の行 (会話の端末がいる space) の高さ。1 行の行は元の rowHeight のまま
 export const rowHeight2 = ({ tree }) => (tree ? 42 : 44);
 // pjp-spaces: 3 行目からの動画の行 1 本ぶんの高さ (2 行目と同じ、行の高さ 16 と行の間 1)。2 行の行に本数ぶん足す
@@ -112,6 +132,27 @@ export function videosOf(x) {
   return out.sort(byVideo);
 }
 const hasVideoLabel = (x) => Object.keys(labelsOf(x)).some((k) => k.startsWith(VIDEO_PREFIX));
+
+/**
+ * pjp-spaces: 端末の pjp.mq label ({"state":"waiting"|"running"|"action","count":N,"text":"…"}) を安全に読む。
+ * 不正 JSON・空文字・知らない state は null を返す。
+ * @param {any} x terminals() の 1 件
+ * @returns {{ state: "waiting" | "running" | "action", count: number, text: string } | null}
+ */
+export function mqOf(x) {
+  const raw = labelsOf(x)[MQ_LABEL];
+  if (typeof raw !== "string" || raw.trim() === "") return null;
+  let v;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!v || typeof v !== "object" || Array.isArray(v) || !MQ_STATES.has(v.state)) return null;
+  const count = typeof v.count === "number" && Number.isFinite(v.count) && v.count > 0 ? Math.floor(v.count) : 0;
+  const text = typeof v.text === "string" ? v.text.replace(/\s+/g, " ").trim() : "";
+  return { state: v.state, count, text };
+}
 // 3 行目からの動画の行の文字 (🎬⏳:<名前>・🎬✅:<名前>。ユーザーが書いた形のまま、「:」の後ろに空白を置かない)
 export const videoText = (v) => `${v.state === "making" ? MARKS.making : MARKS.made}:${v.name}`;
 // 同じ動画 (名前・作り始めた日時・状態が同じ) を 1 本にする。先に来たものを残す (videoOf で items の 1 件から動画を引く)
@@ -268,7 +309,7 @@ export function spaceMarks(ts, sp, ps) {
   };
   const convos = new Map();
   for (const x of all) {
-    if (!isLive(x) || !(convoBase(x) || (videosAt(x).length > 0 && !helperOfConvo(x)))) continue;
+    if (!isLive(x) || !(convoBase(x) || ((videosAt(x).length > 0 || mqOf(x) !== null) && !helperOfConvo(x)))) continue;
     const at = placeOf(x);
     if (!at?.space || !spaceById.has(at.space)) continue;
     if (!convos.has(at.space)) convos.set(at.space, []);
@@ -296,12 +337,15 @@ export function spaceMarks(ts, sp, ps) {
       const videos = videosBelow(x);
       const makingN = videos.filter((v) => v.state === "making").length;
       const madeN = videos.length - makingN;
-      const finished = Boolean(labelsOf(x)["pjp.finished"]) && n === 0 && word !== "working" && waits.length === 0 && !watched && makingN === 0;
+      const mq = mqOf(x);
+      const finished = Boolean(labelsOf(x)["pjp.finished"]) && n === 0 && word !== "working" && waits.length === 0 && !watched && makingN === 0 && !mq;
       const stat =
         (waits.length > 0 ? MARKS.ask : "") +
+        (mq?.state === "action" ? MARKS.mqAct : "") +
         (x.parent ? MARKS.child : "") +
         (n > 0 ? `${MARKS.parent}[${n}]${busy ? MARKS.busy : ""}` : "") +
         (watched ? MARKS.watch : "") +
+        (mq?.state === "running" ? MARKS.mqRun : mq?.state === "waiting" ? MARKS.mqWait : "") +
         (finished ? MARKS.trash : "");
       const own = [stat, upOf(x)].filter(Boolean).join(" ");
       // 頭に会話の端末の address (印の有無を問わない)。会話が 2 つ以上なら、その後ろに名札 (address しか無ければ二重に出さない)
@@ -319,6 +363,11 @@ export function spaceMarks(ts, sp, ps) {
         facts.push(`裏の作業が動いている (${parts.filter(Boolean).join("・")})`);
       } else if (watched) facts.push("裏の作業が動いている子孫がいる");
       if (videos.length > 0) facts.push(`解説動画 (${[makingN ? `作っている ${makingN}` : null, madeN ? `見ていない ${madeN}` : null].filter(Boolean).join("・")})`);
+      if (mq) {
+        const label = mq.state === "action" ? "MQ 要対応" : mq.state === "running" ? "MQ 実行中" : "MQ 待機中";
+        const detail = [mq.count > 0 ? `${mq.count} 件` : null, mq.text ? clip(mq.text) : null].filter(Boolean).join("・");
+        facts.push(detail ? `${label} (${detail})` : label);
+      }
       if (finished) facts.push(`済んだ (${labelsOf(x)["pjp.finished"]})`);
       tips.push(`${whoOf(x)}: ${facts.length ? facts.join("、") : "印なし"}`);
       // 動画ごとの行 (状態・名前・どの端末か・時刻)。会話の行の下に字下げして 1 本 1 行
@@ -356,7 +405,7 @@ export function debugLines(ts, sp) {
   const parents = new Set(all.filter((x) => labelsOf(x)["pjp.role"] === "child" && x.parent).map((x) => x.parent));
   for (const x of all) {
     const l = labelsOf(x);
-    if (!ROLES.has(l["pjp.role"]) && !parents.has(x.address) && !hasVideoLabel(x)) continue;
+    if (!ROLES.has(l["pjp.role"]) && !parents.has(x.address) && !hasVideoLabel(x) && !l[MQ_LABEL]) continue;
     lines.push(JSON.stringify({ address: x.address, state: x.state, parent: x.parent ?? null, status: x.status ?? null, report: x.report ?? null, records: x.records ?? null, labels: l }));
     // 読んだ動画 (読めない値の label は上の labels にだけ出る)
     for (const v of videosOf(x)) lines.push(`video ${x.address} ${v.key}: ${v.state} ${v.started}${v.ended ? `〜${v.ended}` : ""}${v.from ? ` from ${v.from}` : ""} ${v.name}`);

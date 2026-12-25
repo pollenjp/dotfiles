@@ -1019,3 +1019,58 @@ test("名前が絵文字で始まる space は avatar にその絵文字を丸�
   // 絵文字で始まらない名前は、今までどおり頭の字の大文字
   assert.deepEqual(texts(findId(root, "space-spg")), ["P", "plain", "g · x"]);
 });
+
+// ---- pjp.mq の印 (mqOf・spaceMarks) --------------------------------------------------------------------------------
+
+test("pjp.mq: waiting (🚦)・running (🚀)・action (⚠️) の印とホバー tip を出し、action は ❓ の直後に置く", () => {
+  const mk = (mqVal, extra = {}) => ({
+    spaces: [space("sph", "h")],
+    terminals: [
+      {
+        ...term("t1m", { space: "sph", role: "hub", ticket: "ABC-1", ...extra }),
+        labels: {
+          "herdr.space": "sph",
+          "herdr.tab": "sph-tab1",
+          "pjp.role": "hub",
+          "pjp.ticket": "ABC-1",
+          ...(extra.asking ? { "pjp.asking": extra.asking } : {}),
+          ...(extra.finished ? { "pjp.finished": extra.finished } : {}),
+          ...(mqVal !== undefined ? { "pjp.mq": mqVal } : {}),
+        },
+      },
+    ],
+    panes: [],
+  });
+
+  // waiting -> 🚦
+  const wWait = mk(JSON.stringify({ state: "waiting", count: 2, text: "dotfiles#12 merge待ち" }));
+  const mWait = marksOf(wWait).get("sph");
+  assert.equal(mWait.text, `t1m ${mod.MARKS.mqWait}`);
+  assert.match(mWait.tip, /MQ 待機中 \(2 件・dotfiles#12 merge待ち\)/);
+
+  // running -> 🚀
+  const wRun = mk(JSON.stringify({ state: "running", count: 1, text: "dotfiles release中" }));
+  const mRun = marksOf(wRun).get("sph");
+  assert.equal(mRun.text, `t1m ${mod.MARKS.mqRun}`);
+  assert.match(mRun.tip, /MQ 実行中 \(1 件・dotfiles release中\)/);
+
+  // action -> ⚠️ (❓ の直後、🌳 より前)
+  const wAct = mk(JSON.stringify({ state: "action", count: 1, text: "dotfiles release番" }), { asking: "確認して" });
+  wAct.terminals.push(term("wsl1/t32", { space: "spk", parent: "t1m", role: "child", letter: "A", status: "idle" }));
+  const mAct = marksOf(wAct).get("sph");
+  assert.equal(mAct.text, `t1m ${mod.MARKS.ask}${mod.MARKS.mqAct}${mod.MARKS.parent}[1]`);
+  assert.match(mAct.tip, /MQ 要対応 \(1 件・dotfiles release番\)/);
+
+  // pjp.mq がある間は 🗑️ (finished) を出さない
+  const wFin = mk(JSON.stringify({ state: "waiting", count: 1, text: "dotfiles#5 merge待ち" }), { finished: "2026-12-26T08:00+09:00" });
+  assert.equal(marksOf(wFin).get("sph").text, `t1m ${mod.MARKS.mqWait}`);
+});
+
+test("pjp.mq: 不正 JSON・空文字・知らない state は無視して壊れない", () => {
+  for (const bad of ["", "   ", "{not json", "[]", "null", "42", JSON.stringify({ state: "unknown", count: 1, text: "x" }), JSON.stringify({})]) {
+    const w = today({ kStatus: "idle", lStatus: "idle" });
+    w.terminals[0].labels["pjp.mq"] = bad;
+    assert.equal(mod.mqOf(w.terminals[0]), null, String(bad));
+    assert.equal(textOf(w, "sph"), "t1m 🌳[2]", String(bad));
+  }
+});

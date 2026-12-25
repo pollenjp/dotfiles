@@ -178,6 +178,7 @@ git -c credential.https://github.com.helper= -c 'credential.https://github.com.h
 | `pjp.ticket` | チケットの ID | `pjp mark name 'TKT-n …'` |
 | `pjp.letter` | 子の英字 | `pjp child new` |
 | `pjp.asking` | 問いの要旨 | `pjp mark asking` が付け、ユーザーの発言が届くとハブの hook が外す (手で外すなら `pjp mark answered`。`pjp-hc-hub` の 1.) |
+| `pjp.mq` | `pjp mq` のキュー状態 (JSON: `state`・`count`・`text`) | `pjp mq` が未完了依頼・占有札・未読の要対応がある端末に付け、ゼロになったら外す (`🚦`・`🚀`・`⚠️`) |
 | `pjp.finished` | 済んだ日時 | `pjp mark finished`・`unfinished` (worktree の会話だけ。チケットを閉じても付く) |
 | `pjp.panel`・`pjp.panel.nudged` | panel の正本のパス・知らせた hook | `pjp hub panel open`・`push` と hook |
 | `pjp.video.<日時>` | 解説動画 (名前・`making`/`done`) | `pjp mark video start`・`done`・`stop`・`watched` (足し分の動画の手) |

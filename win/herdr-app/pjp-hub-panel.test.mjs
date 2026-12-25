@@ -2550,3 +2550,90 @@ test("欄の検査: 読み直すたびに確かめ、panel の頭に警告を出
   kids = plainKids(real.render(fakeCx()));
   assert.ok(!kids.some((k) => k.startsWith("⚠ ")), inspect(kids));
 });
+
+// ---- pjp mq キュー節 (type "mq") -----------------------------------------------------------------------------------
+
+test("mq 節: repo カード (paused・lease・waiting・merges・releases・actions) を描画し、ボタン押下で send-check 経由送信する", async () => {
+  const hcCalls = [];
+  const data = {
+    version: 1,
+    title: "ハブ",
+    sections: [
+      {
+        type: "mq",
+        id: "mq-auto",
+        title: "merge・release キュー",
+        repos: [
+          {
+            repo: "example/demo",
+            paused: true,
+            lease: "release (mq-worker)",
+            waiting: "残り 42s",
+            merges: [{ id: "pr-12", label: "#12", state: "CI 待ち", note: "ABC-1 (t8)" }],
+            releases: [{ id: "r1", label: "release (#12)", state: "#12 の merge を待つ", note: "ABC-1 (t8)" }],
+            actions: [
+              { label: "resume", answer: "pjp mq resume --repo example/demo して" },
+              { label: "今すぐ流す", answer: "pjp mq flush --repo example/demo して" },
+              { label: "壊れた行", answer: "line1\nline2" },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  assert.deepEqual(pc.checkPanel(PANEL_SCHEMA, data).map(pc.problemLine), []);
+
+  const { v } = memoPanel(data, {
+    hc: async (args) => {
+      hcCalls.push(args);
+      if (args[0] === "send") return { code: 0, stdout: JSON.stringify({ started: true }), stderr: "" };
+      if (args[0] === "get") return { code: 0, stdout: JSON.stringify({ state: "live", status: { state: "working" } }), stderr: "" };
+      if (args[0] === "read") return { code: 0, stdout: JSON.stringify({ text: "❯ \n", complete: true }), stderr: "" };
+      return { code: 0, stdout: "{}", stderr: "" };
+    },
+  });
+  v.mqMsg = {};
+  v.mqSending = null;
+  const root = v.render(fakeCx());
+  const shown = plainKids(root);
+  assert.ok(shown.includes("example/demo"), inspect(shown));
+  assert.ok(shown.includes("paused"), inspect(shown));
+  assert.ok(shown.includes("占有: release (mq-worker)"), inspect(shown));
+  assert.ok(shown.includes("残り 42s"), inspect(shown));
+  assert.ok(shown.includes("#12"), inspect(shown));
+  assert.ok(shown.includes("CI 待ち"), inspect(shown));
+  assert.ok(shown.includes("ABC-1 (t8)"), inspect(shown));
+  assert.ok(shown.includes("release (#12)"), inspect(shown));
+  assert.ok(shown.includes("resume"), inspect(shown));
+  assert.ok(shown.includes("今すぐ流す"), inspect(shown));
+  // 改行を含む answer は choicesOf が弾き、ボタンを出さない
+  assert.ok(!shown.includes("壊れた行"), inspect(shown));
+
+  // resume ボタンをクリック -> hc send + send-check (hc get / hc read) が走る
+  const btn = findById(root, "hp-mqa-mq-auto-0-0");
+  assert.ok(btn, "resume ボタンが存在する");
+  const clickCall = btn.calls.find(([k]) => k === "on_click");
+  assert.ok(clickCall, "on_click が付いている");
+  const cx = fakeCx();
+  clickCall[1]({ click_count: 1 }, cx);
+  await cx.done();
+
+  assert.deepEqual(hcCalls[0], ["send", "--", "t1", "pjp mq resume --repo example/demo して"]);
+  assert.ok(hcCalls.some((a) => a[0] === "get"), inspect(hcCalls));
+  assert.ok(hcCalls.some((a) => a[0] === "read"), inspect(hcCalls));
+
+  const afterShown = plainKids(v.render(fakeCx()));
+  assert.ok(
+    afterShown.some((s) => s.includes("✓ 「resume」を送った (pjp mq resume --repo example/demo して)")),
+    inspect(afterShown),
+  );
+  assert.equal(v.busy, false);
+});
+
+test("mq 節: repos が空なら「(キューはありません)」を出す", () => {
+  const data = { version: 1, sections: [{ type: "mq", id: "mq-auto", title: "merge・release キュー", repos: [] }] };
+  assert.deepEqual(pc.checkPanel(PANEL_SCHEMA, data).map(pc.problemLine), []);
+  const { v } = memoPanel(data);
+  const shown = plainKids(v.render(fakeCx()));
+  assert.ok(shown.includes("(キューはありません)"), inspect(shown));
+});

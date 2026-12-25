@@ -503,7 +503,8 @@
 //         marks: [{ kind: "flow", x1, y1, x2, y2, speed, color }      (x1,y1 から x2,y2 へ一方向に流れる点。speed は px/s で、既定 40)
 //                 | { kind: "pulse", x, y, w, h, radius, period, color } (点滅する枠。period は 1 往復のミリ秒で、既定 1600)
 //                 | { kind: "dot", x1, y1, x2, y2, period, size, color }  (行って戻る点。period は 1 往復のミリ秒で、既定 2200)
-//                 | { kind: "label", x, y, text, size, color }] } ] }   (period と speed の読み方は下の「marks の period」)
+//                 | { kind: "label", x, y, text, size, color }] },   (period と speed の読み方は下の「marks の period」)
+//       { type: "mq", id, title, repos: [{ repo, paused, waiting, lease, merges: [{ id, label, state, note }], releases: [{ id, label, state, note }], actions: [{ label, answer }] }], collapsed, done } ] }   (pjp mq のキュー状態)
 //   collapsed と done は、どの type の節にも書ける。collapsed が真なら初めに畳み、done が true なら済んだ節 (小さく出して初めに畳む)。
 //   どちらも、初めの開け閉めの決まりは上の「済んだもの」の「節の初めの開け閉め」、その後の開け閉めは上の「開け閉めの覚え」。
 //   marks の座標は画像の px (width・height と同じ空間) で、図と同じ倍率で置く。color は "#rrggbb" か
@@ -1530,6 +1531,9 @@ export default class HubPanel extends View {
     // 段の answer: 押した段の確かめに出すわけ (押した印の鍵 → 字。「送っています…」と送れなかったわけ) と、送っている段の印の鍵
     this.stepMsg = {};
     this.sending = null;
+    // mq 節のアクションボタンの送信状態 (repo の鍵 → { ok, sending, text }) と、送信中の鍵
+    this.mqMsg = {};
+    this.mqSending = null;
     // ID を写すボタン: 最後に押したボタン ({ eid, text, state: "ok" | "fail", why }。✓・✗ を出し終えたら null) と、写さなかったわけ
     // (わけの行に出したもの。次に写せたら消す)。closed は、herdr-app がこの写しを閉じたか (閉じた後は描き直さない)
     this.copied = null;
@@ -1623,6 +1627,8 @@ export default class HubPanel extends View {
         // 確かめのわけの字は消す (送っている段の「送っています…」は残す)
         const keep = this.sending != null && this.sending in this.stepMsg ? { [this.sending]: this.stepMsg[this.sending] } : {};
         this.stepMsg = keep;
+        const keepMq = this.mqSending != null && this.mqSending in this.mqMsg ? { [this.mqSending]: this.mqMsg[this.mqSending] } : {};
+        this.mqMsg = keepMq;
         // 開け閉めの覚えは捨てない (頭のコメントの「開け閉めの覚え」。閉じたトグルは version が替わっても閉じたまま)
       }
       this.data = next.data;
@@ -2166,6 +2172,7 @@ export default class HubPanel extends View {
       else if (s.type === "tickets") body = this.ticketList(s, id, c, inner, sn);
       else if (s.type === "prs") body = this.prList(s, id, c, inner, sn);
       else if (s.type === "work") body = this.workTree(s, id, c, inner, sn);
+      else if (s.type === "mq") body = this.mqBody(s, id, c);
       else body = div().text_color(c.dim).child(`知らない節: ${s.type ?? "(type が無い)"}`);
     }
     if (node && body) {
@@ -4272,6 +4279,131 @@ export default class HubPanel extends View {
       } finally {
         this.busy = false;
         this.sending = null;
+        cx.notify();
+      }
+    });
+    cx.notify();
+  }
+
+  // pjp mq のキュー状態の節 (type "mq"): repo ごとのカードに paused バッジ・lease・waiting・merges・releases・actions ボタンを並べる。
+  // actions のボタンは既存の段の選択肢 (choicesOf) と同じく安全な 1 行の answer だけを受け付け、sendToTerminal (send-check 経由) でハブ端末へ送る
+  mqBody(s, id, c) {
+    const repos = listOf(s.repos).map(objOr);
+    if (repos.length === 0) return div().text_color(c.muted).child("(キューはありません)");
+    const once = (fn) => (e, cx) => {
+      if ((e?.click_count ?? 1) > 1) return;
+      fn(cx);
+    };
+    const msgMap = this.mqMsg ?? {};
+    const cards = repos.map((r, ri) => {
+      const repoName = str(r.repo).trim() || "(repo 不明)";
+      const paused = r.paused === true;
+      const lease = str(r.lease).trim();
+      const waiting = str(r.waiting).trim();
+      const merges = listOf(r.merges).map(objOr);
+      const releases = listOf(r.releases).map(objOr);
+      const actions = choicesOf(r.actions);
+      const rk = `${str(s.id || id)}:${ri}:${repoName}`;
+      const feedback = msgMap[rk];
+      const head = h_flex()
+        .flex_wrap()
+        .gap_x(6)
+        .gap_y(4)
+        .items_center()
+        .child(div().text_size(this.ts(12)).font_semibold().text_color(c.fg).child(repoName))
+        .when(paused, (el) => el.child(this.chip("paused", c.warn)))
+        .when(lease !== "", (el) => el.child(this.chip(`占有: ${lease}`, c.accent)))
+        .when(waiting !== "", (el) => el.child(this.chip(waiting, c.working)));
+      return v_flex()
+        .id(`hp-mq-${id}-${ri}`)
+        .min_w(0)
+        .px(this.bs(8))
+        .py(this.bs(6))
+        .gap(this.bs(4))
+        .rounded(this.bs(6))
+        .border_1()
+        .border_color(paused ? c.warn : c.border)
+        .bg(c.surface)
+        .child(head)
+        .when(merges.length > 0, (el) => el.child(this.mqItemList("merge", merges, c)))
+        .when(releases.length > 0, (el) => el.child(this.mqItemList("release", releases, c)))
+        .when(actions.length > 0, (el) =>
+          el.child(
+            h_flex()
+              .flex_wrap()
+              .gap_x(6)
+              .gap_y(4)
+              .pt(2)
+              .items_center()
+              .children(
+                actions.map((act, ai) =>
+                  this.button(`hp-mqa-${id}-${ri}-${ai}`, act.label, ai === 0, !this.busy, c, once((cx) => this.sendMqAction(rk, act, cx)), true).tooltip(
+                    `「${act.answer}」を送る`,
+                  ),
+                ),
+              ),
+          ),
+        )
+        .when(!!feedback?.text, (el) =>
+          el.child(
+            div()
+              .min_w(0)
+              .text_size(this.ts(11))
+              .text_color(feedback.sending ? c.dim : feedback.ok ? c.ok : c.warn)
+              .child(this.lines(feedback.text)),
+          ),
+        );
+    });
+    return v_flex().min_w(0).gap(8).children(cards);
+  }
+
+  // mq 節の merges / releases 一覧 (項目 1 つに label・state の札・note)
+  mqItemList(heading, items, c) {
+    const rows = items.map((it) => {
+      const label = str(it.label).trim() || str(it.id).trim() || "-";
+      const state = str(it.state).trim();
+      const note = str(it.note).trim();
+      return h_flex()
+        .min_w(0)
+        .flex_wrap()
+        .gap_x(6)
+        .gap_y(2)
+        .items_center()
+        .child(div().text_size(this.ts(12)).text_color(c.fg).child(label))
+        .when(state !== "", (el) => el.child(this.chip(state, c.muted)))
+        .when(note !== "", (el) => el.child(div().min_w(0).text_size(this.ts(11)).text_color(c.muted).child(note)));
+    });
+    return v_flex()
+      .min_w(0)
+      .gap(2)
+      .child(div().text_size(this.ts(10)).text_color(c.dim).child(heading))
+      .children(rows);
+  }
+
+  // mq 節のアクションボタン押下: 既存の段・問いと同じ安全な sendToTerminal (hc send + send-check) で回答文をハブ端末へ送る
+  sendMqAction(rk, action, cx) {
+    if (this.busy || !action?.answer) return;
+    if (!this.mqMsg) this.mqMsg = {};
+    const text = action.answer;
+    this.busy = true;
+    this.mqSending = rk;
+    this.mqMsg[rk] = { ok: false, sending: true, text: "送っています…" };
+    cx.spawn(async (cx) => {
+      try {
+        const res = await this.sendToTerminal(text, cx, (msg) => {
+          this.mqMsg[rk] = { ok: false, sending: true, text: msg };
+        });
+        if (!res.ok) {
+          this.mqMsg[rk] = { ok: false, sending: false, text: res.msg };
+          return;
+        }
+        const suffix = res.note ? ` · ${res.note}` : "";
+        this.mqMsg[rk] = { ok: true, sending: false, text: `✓ 「${action.label}」を送った (${text})${suffix}` };
+      } catch (e) {
+        this.mqMsg[rk] = { ok: false, sending: false, text: `止まった: ${e}` };
+      } finally {
+        this.busy = false;
+        this.mqSending = null;
         cx.notify();
       }
     });

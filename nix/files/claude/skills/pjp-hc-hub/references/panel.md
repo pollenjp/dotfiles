@@ -48,7 +48,7 @@ panel は、ハブの端末の横に開く herdr-app の mod `pjp-hub-panel`。�
 | 全体 | **sections**・title・updated・questions・version (`1` と書いて替えない) |
 | 問い (questions) | **id**・**options**・short (`#12`)・title・body (markdown) |
 | 選択肢 (options) | **label**・desc・recommended・answer |
-| 節 (sections) の共通 | **type** (`work`・`qa`・`memo`・`markdown`・`image`)・id・title・collapsed・done |
+| 節 (sections) の共通 | **type** (`work`・`qa`・`memo`・`markdown`・`image`・`mq`)・id・title・collapsed・done |
 | `work` | **rows** |
 | 木の行 (rows・children) | kind (`ticket`・`pr`・`task`・`item`。省くと ticket)・id・title・url・status・state・ci・who・note・steps・children・related・source・done |
 | 段 (steps) | **label**・state (`done`・`active`・`todo`・`blocked`)・answer・choices (**label**・**answer** の並び) |
@@ -56,6 +56,9 @@ panel は、ハブの端末の横に開く herdr-app の mod `pjp-hub-panel`。�
 | `memo` | **items**: **id**・**label**・value・kind (`path`・`url`・`text`)・at・detail (markdown)・open |
 | `markdown` | **text** |
 | `image` | **src**・width・height・caption・marks (`panel-figures.md`) |
+| `mq` | **id**・**title**・**repos** (`pjp hub panel push` が関係する active な repo を `mq-auto` で自動注入。正本に `mq` 節があれば正本を優先) |
+| `mq` の repo (`repos`) | **repo**・paused・waiting・lease・merges・releases・actions (`choice` の **label**・**answer** の並び) |
+| `mq` の項目 (`merges`・`releases`) | id・**label**・state・note |
 
 - 欄の名前・型・要る欄は push が確かめ、誤りと警告を 1 行ずつ出す。警告は決まりに無い欄で、mod は読まずに捨てる (メモの中身を `text` に
   書くと、中身が空に出る)。正は dotfiles の `nix/pkgs/pjp-tools/crates/pjp-panel-schema/panel.schema.json`
