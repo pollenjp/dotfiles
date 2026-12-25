@@ -45,7 +45,7 @@ func newPhase2TestBackend(
 	return b, reg, msi, tasks
 }
 
-func TestProviderRegistersAllNineResources(t *testing.T) {
+func TestProviderRegistersAllResources(t *testing.T) {
 	p := provider.New("test")()
 	resources := p.Resources(context.Background())
 	got := make(map[string]bool, len(resources))
@@ -65,6 +65,7 @@ func TestProviderRegistersAllNineResources(t *testing.T) {
 		"windotfiles_msi_package",
 		"windotfiles_scheduled_task",
 		"windotfiles_skill_deploy",
+		"windotfiles_json_merge",
 	}
 	for _, name := range want {
 		if !got[name] {

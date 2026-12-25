@@ -11,7 +11,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/pollenjp/dotfiles/win/tofu/provider/internal/backend"
 )
 
 var (
@@ -30,11 +33,31 @@ type wingetPackageModel struct {
 	ID                  types.String `tfsdk:"id"`
 	PackageID           types.String `tfsdk:"package_id"`
 	Version             types.String `tfsdk:"version"`
+	VersionPolicy       types.String `tfsdk:"version_policy"`
 	Source              types.String `tfsdk:"source"`
 	Scope               types.String `tfsdk:"scope"`
 	ForceDestroyAdopted types.Bool   `tfsdk:"force_destroy_adopted"`
 	Origin              types.String `tfsdk:"origin"`
 	InstalledVersion    types.String `tfsdk:"installed_version"`
+}
+
+type versionPolicyValidator struct{}
+
+func (v versionPolicyValidator) Description(_ context.Context) string {
+	return `value must be "exact" or "at_least"`
+}
+
+func (v versionPolicyValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v versionPolicyValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	if err := backend.ValidateVersionPolicy(req.ConfigValue.ValueString()); err != nil {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid version_policy", err.Error())
+	}
 }
 
 func NewWingetPackageResource() resource.Resource {
@@ -47,7 +70,7 @@ func (r *WingetPackageResource) Metadata(_ context.Context, req resource.Metadat
 
 func (r *WingetPackageResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Manages a winget package with shared sync.Once list caching and origin ownership protection.",
+		Description: "Manages a winget package with shared sync.Once list caching, version_policy support, and origin ownership protection.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed: true,
@@ -64,7 +87,16 @@ func (r *WingetPackageResource) Schema(_ context.Context, _ resource.SchemaReque
 			},
 			"version": schema.StringAttribute{
 				Optional:    true,
-				Description: "Optional pinned package version.",
+				Description: "Optional pinned (exact) or minimum (at_least) package version.",
+			},
+			"version_policy": schema.StringAttribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     stringdefault.StaticString(backend.VersionPolicyExact),
+				Description: "Version convergence policy: 'exact' (default, exact match) or 'at_least' (install/upgrade when installed_version < version, never downgrade self-updated versions >= version).",
+				Validators: []validator.String{
+					versionPolicyValidator{},
+				},
 			},
 			"source": schema.StringAttribute{
 				Optional:    true,
@@ -111,6 +143,28 @@ func (r *WingetPackageResource) Configure(_ context.Context, req resource.Config
 	r.cfg = cfg
 }
 
+func effectiveVersionPolicy(v types.String) string {
+	if v.IsNull() || v.IsUnknown() || v.ValueString() == "" {
+		return backend.VersionPolicyExact
+	}
+	return v.ValueString()
+}
+
+func wingetNeedsVersionInstall(installedVer, wantVer, policy string) bool {
+	if wantVer == "" {
+		return false
+	}
+	if policy == backend.VersionPolicyAtLeast {
+		ok, err := backend.VersionAtLeast(installedVer, wantVer)
+		if err == nil {
+			return !ok
+		}
+		// Fallback if winget reported an unparseable version string (e.g. "Unknown").
+		return installedVer != wantVer
+	}
+	return installedVer != wantVer
+}
+
 func (r *WingetPackageResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() {
 		if req.State.Raw.IsNull() {
@@ -130,6 +184,60 @@ func (r *WingetPackageResource) ModifyPlan(ctx context.Context, req resource.Mod
 		}
 		return
 	}
+
+	var plan wingetPackageModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if plan.VersionPolicy.IsUnknown() || plan.Version.IsUnknown() {
+		return
+	}
+
+	policy := effectiveVersionPolicy(plan.VersionPolicy)
+	if err := backend.ValidateVersionPolicy(policy); err != nil {
+		resp.Diagnostics.AddError("Invalid version_policy", err.Error())
+		return
+	}
+	wantVer := ""
+	if !plan.Version.IsNull() {
+		wantVer = plan.Version.ValueString()
+	}
+	if policy == backend.VersionPolicyAtLeast && wantVer != "" {
+		if _, err := backend.ParseVersion(wantVer); err != nil {
+			resp.Diagnostics.AddError("Invalid version for version_policy=at_least", err.Error())
+			return
+		}
+	}
+
+	// Create plan: leave computed attributes unknown for Create to populate.
+	if req.State.Raw.IsNull() {
+		return
+	}
+
+	// Update / Drift check plan
+	var state wingetPackageModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	installedVer := state.InstalledVersion.ValueString()
+	versionChanged := !plan.Version.Equal(state.Version)
+	needsInstall := wingetNeedsVersionInstall(installedVer, wantVer, policy)
+	if policy == backend.VersionPolicyExact && state.Origin.ValueString() == "adopted" && !versionChanged {
+		// Preserve existing exact-policy behavior for pre-existing adopted packages unless version config changes.
+		needsInstall = false
+	}
+
+	plan.ID = state.ID
+	plan.Origin = state.Origin
+	if needsInstall {
+		plan.InstalledVersion = types.StringUnknown()
+	} else {
+		plan.InstalledVersion = state.InstalledVersion
+	}
+	resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
 }
 
 func (r *WingetPackageResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -139,9 +247,20 @@ func (r *WingetPackageResource) Create(ctx context.Context, req resource.CreateR
 		return
 	}
 	pkgID := plan.PackageID.ValueString()
+	policy := effectiveVersionPolicy(plan.VersionPolicy)
+	if err := backend.ValidateVersionPolicy(policy); err != nil {
+		resp.Diagnostics.AddError("Invalid version_policy", err.Error())
+		return
+	}
 	wantVer := ""
 	if !plan.Version.IsNull() && !plan.Version.IsUnknown() {
 		wantVer = plan.Version.ValueString()
+	}
+	if policy == backend.VersionPolicyAtLeast && wantVer != "" {
+		if _, err := backend.ParseVersion(wantVer); err != nil {
+			resp.Diagnostics.AddError("Invalid version for version_policy=at_least", err.Error())
+			return
+		}
 	}
 
 	entry, found, err := r.cfg.Backend.Winget.FindInstalled(ctx, pkgID)
@@ -152,10 +271,16 @@ func (r *WingetPackageResource) Create(ctx context.Context, req resource.CreateR
 
 	origin := "installed"
 	installedVer := ""
+	needInstall := !found
 	if found {
 		origin = "adopted"
 		installedVer = entry.Version
-	} else {
+		if policy == backend.VersionPolicyAtLeast && wingetNeedsVersionInstall(entry.Version, wantVer, policy) {
+			needInstall = true
+		}
+	}
+
+	if needInstall {
 		if err := r.cfg.Backend.Winget.Install(ctx, pkgID, wantVer, plan.Source.ValueString(), plan.Scope.ValueString()); err != nil {
 			resp.Diagnostics.AddError("winget install failed", err.Error())
 			return
@@ -173,6 +298,7 @@ func (r *WingetPackageResource) Create(ctx context.Context, req resource.CreateR
 	}
 
 	plan.ID = types.StringValue(strings.ToLower(pkgID))
+	plan.VersionPolicy = types.StringValue(policy)
 	plan.Origin = types.StringValue(origin)
 	plan.InstalledVersion = types.StringValue(installedVer)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
@@ -205,13 +331,24 @@ func (r *WingetPackageResource) Update(ctx context.Context, req resource.UpdateR
 		return
 	}
 	pkgID := plan.PackageID.ValueString()
+	policy := effectiveVersionPolicy(plan.VersionPolicy)
+	if err := backend.ValidateVersionPolicy(policy); err != nil {
+		resp.Diagnostics.AddError("Invalid version_policy", err.Error())
+		return
+	}
 	wantVer := ""
 	if !plan.Version.IsNull() && !plan.Version.IsUnknown() {
 		wantVer = plan.Version.ValueString()
 	}
+	if policy == backend.VersionPolicyAtLeast && wantVer != "" {
+		if _, err := backend.ParseVersion(wantVer); err != nil {
+			resp.Diagnostics.AddError("Invalid version for version_policy=at_least", err.Error())
+			return
+		}
+	}
 
 	installedVer := state.InstalledVersion.ValueString()
-	if wantVer != "" && wantVer != installedVer {
+	if wingetNeedsVersionInstall(installedVer, wantVer, policy) {
 		if err := r.cfg.Backend.Winget.Install(ctx, pkgID, wantVer, plan.Source.ValueString(), plan.Scope.ValueString()); err != nil {
 			resp.Diagnostics.AddError("winget update failed", err.Error())
 			return
@@ -224,6 +361,7 @@ func (r *WingetPackageResource) Update(ctx context.Context, req resource.UpdateR
 	}
 
 	plan.ID = state.ID
+	plan.VersionPolicy = types.StringValue(policy)
 	plan.Origin = state.Origin
 	plan.InstalledVersion = types.StringValue(installedVer)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
