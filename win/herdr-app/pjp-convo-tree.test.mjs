@@ -1287,3 +1287,14 @@ test("pjp-convo-tree: handleCommand も render() と同じ worktreeDir・home �
     ["space.select", { id: "scust" }],
   ]);
 });
+
+test("pjp.mq ラベルを持つハブ端末の 2 行目の印とホバーに 🚦/🚀/⚠️ が出る (不正 JSON は無視)", () => {
+  const w = world();
+  w.terminals[0].labels["pjp.mq"] = JSON.stringify({ state: "action", count: 2, text: "dotfiles#12 conflict" });
+  const shown = texts(nodeOf(draw(w).root)).join("\n");
+  assert.ok(shown.includes("⚠️"), shown);
+  // 不正 JSON でも壊れずに描画できる
+  w.terminals[0].labels["pjp.mq"] = "{broken";
+  const safe = texts(nodeOf(draw(w).root)).join("\n");
+  assert.ok(!safe.includes("⚠️"), safe);
+});

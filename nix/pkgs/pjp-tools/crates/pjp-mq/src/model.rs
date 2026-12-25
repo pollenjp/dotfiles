@@ -817,6 +817,7 @@ pub struct View {
     pub next_eval_at: Option<Timestamp>,
 }
 
+// dotfiles-ref.LINT.IfChange(mq-view)
 impl View {
     pub fn to_json(&self) -> Value {
         json!({
@@ -849,6 +850,7 @@ impl View {
         })
     }
 }
+// dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-hc-child/src/push/mq.rs:mq-view)
 
 /// merge を誰がするか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

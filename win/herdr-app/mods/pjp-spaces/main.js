@@ -20,8 +20,8 @@ import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, terminals, props } from "herdr";
 // pjp-spaces: 会話の印 (❓・🌱・🌳[N]・🔄・👀・🗑️・↑ TKT-n と解説動画の行) の決まりと計算は隣の marks.js (mod pjp-convo-tree にも同じ中身の
 // 写しがある。marks.js の頭のコメント)。試験 (win/herdr-app/pjp-spaces.test.mjs) が読むものは、ここからも export する
-import { MARKS, RULERS, VIDEO_LINE, debugLines, rowHeight2, spaceMarks, videoText, videosOf } from "./marks.js";
-export { MARKS, RULERS, debugLines, spaceMarks, videosOf };
+import { MARKS, RULERS, VIDEO_LINE, debugLines, mqOf, rowHeight2, spaceMarks, videoText, videosOf } from "./marks.js";
+export { MARKS, RULERS, debugLines, mqOf, spaceMarks, videosOf };
 
 function find(node, id) {
   if (node?.id === id) return node;

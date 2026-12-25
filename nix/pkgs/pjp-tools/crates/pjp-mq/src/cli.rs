@@ -417,6 +417,9 @@ fn submit_merge(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<
     }
     for repo in &repos {
         notes.extend(go_on(r, &store, repo));
+        if let Ok(now) = r.now() {
+            crate::labels::sync_for_repo(r, &store, repo, now);
+        }
     }
     let merged: Vec<Value> = merged
         .iter()
@@ -508,6 +511,9 @@ fn submit_release(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Resul
         );
     }
     notes.extend(go_on(r, &store, &repo));
+    if let Ok(now) = r.now() {
+        crate::labels::sync_for_repo(r, &store, &repo, now);
+    }
     let ids =
         [json!({"id": rec.id, "repo": key.slug(), "requires": requires, "mode": mode.name()})];
     tell_wait(out, &ids, &[], &notes, p.flag("--json"));
@@ -767,7 +773,9 @@ fn events(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
             tail: None,
         };
         let unread = if ack {
-            repo.files.claim(&who)?.events
+            let claimed = repo.files.claim(&who)?.events;
+            crate::labels::sync_for_repo(r, &store, &repo, now);
+            claimed
         } else {
             repo.files.unread(&who)?
         };
@@ -915,6 +923,7 @@ fn cancel(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
         if !who::off(r) {
             notes.extend(go_on(r, &store, &repo));
         }
+        crate::labels::sync_for_repo(r, &store, &repo, now);
         for l in notes {
             let _ = writeln!(out, "  {l}");
         }
@@ -986,6 +995,9 @@ fn lease_acquire(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result
     })?;
     match taken {
         Ok(l) => {
+            if let Ok(now) = r.now() {
+                crate::labels::sync_for_repo(r, &store, &repo, now);
+            }
             let _ = writeln!(
                 out,
                 "{}: {} の札を取った ({} まで。持ち主 {})。済んだら pjp mq lease release {0}",
@@ -1109,6 +1121,9 @@ fn lease_release(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result
         for l in go_on(r, &store, &repo) {
             let _ = writeln!(out, "  {l}");
         }
+    }
+    if let Ok(now) = r.now() {
+        crate::labels::sync_for_repo(r, &store, &repo, now);
     }
     Ok(exit::OK)
 }
@@ -1293,6 +1308,26 @@ fn switch(r: &dyn Runner, rest: &[String], out: &mut dyn Write, pause: bool) -> 
         })?;
         let what = if pause { "pause" } else { "resume" };
         store.audit(now, Some(&repo.key), what, json!({"reason": reason}))?;
+        // view.json の paused もすぐ反映する (pjp hub panel push が次の tick を待たずに見られるように)
+        if let Ok(state) = repo.load(&store, now) {
+            let view = crate::decide::decide_local(now, &state)
+                .map(|d| d.view)
+                .unwrap_or(crate::model::View {
+                    updated_at: now,
+                    repo: repo.key.slug(),
+                    paused: pause,
+                    lease: state.lease.filter(|l| l.alive(now)),
+                    pending_merges: Vec::new(),
+                    pending_releases: Vec::new(),
+                    waiting_reason: if pause {
+                        Some("止めてある (pause)".to_owned())
+                    } else {
+                        None
+                    },
+                    next_eval_at: None,
+                });
+            let _ = repo.write_view(&view);
+        }
         let _ = writeln!(
             out,
             "{}: {}",
@@ -1308,6 +1343,7 @@ fn switch(r: &dyn Runner, rest: &[String], out: &mut dyn Write, pause: bool) -> 
                 let _ = writeln!(out, "  {l}");
             }
         }
+        crate::labels::sync_for_repo(r, &store, &repo, now);
     }
     Ok(exit::OK)
 }

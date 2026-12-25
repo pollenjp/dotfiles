@@ -75,6 +75,22 @@
               { "kind": "dot", "x1": 0, "y1": 0, "x2": 1, "y2": 1, "period": 2200, "size": 4 },
               { "kind": "label", "x": 5, "y": 5, "text": 12, "size": 10 }
             ]
+          },
+          {
+            "type": "mq",
+            "id": "mq-auto",
+            "title": "merge・release キュー",
+            "repos": [
+              {
+                "repo": "example/demo",
+                "paused": false,
+                "waiting": "CI 待ち",
+                "lease": "merge #12",
+                "merges": [{ "id": "pr-12", "label": "#12", "state": "CI 待ち", "note": "ABC-1 (t8)" }],
+                "releases": [{ "id": "r1", "label": "release (#12)", "state": "#12 の merge を待つ", "note": "ABC-1 (t8)" }],
+                "actions": [{ "label": "pause", "answer": "pjp mq pause --repo example/demo して" }]
+              }
+            ]
           }
         ]
       },
@@ -125,7 +141,7 @@
         ]
       },
       "want": [
-        "誤り sections[c1].type: 知らない type \"chart\" (type は work・qa・memo・markdown・flow・tickets・prs・image)",
+        "誤り sections[c1].type: 知らない type \"chart\" (type は work・qa・memo・markdown・flow・tickets・prs・image・mq)",
         "誤り sections[x].type: 要る欄が無い",
         "誤り sections[2].type: 型が違う (string のはず。今は number)",
         "誤り sections[3]: 型が違う (object のはず。今は null)"
@@ -198,6 +214,31 @@
         "誤り sections[fig].marks[0].kind: 知らない kind \"spark\" (kind は flow・pulse・dot・label)",
         "警告 sections[fig].marks[1].x1: 知らない欄 (図の動きの欄は kind・color・x・y・w・h・radius・period)",
         "誤り sections[fig].marks[2].kind: 要る欄が無い"
+      ]
+    },
+    {
+      "name": "mq の節の必須欄と型",
+      "panel": {
+        "sections": [
+          {
+            "type": "mq",
+            "repos": [
+              {
+                "paused": "yes",
+                "merges": [{ "id": "m1" }],
+                "actions": [{ "label": "pause" }]
+              }
+            ]
+          }
+        ]
+      },
+      "want": [
+        "誤り sections[0].id: 要る欄が無い",
+        "誤り sections[0].title: 要る欄が無い",
+        "誤り sections[0].repos[0].repo: 要る欄が無い",
+        "誤り sections[0].repos[0].paused: 型が違う (boolean のはず。今は string)",
+        "誤り sections[0].repos[0].merges[m1].label: 要る欄が無い",
+        "誤り sections[0].repos[0].actions[0].answer: 要る欄が無い"
       ]
     }
   ]

@@ -19,6 +19,7 @@
 pub mod cli;
 pub mod decide;
 pub mod execute;
+pub mod labels;
 pub mod model;
 pub mod observe;
 pub mod release_worker;

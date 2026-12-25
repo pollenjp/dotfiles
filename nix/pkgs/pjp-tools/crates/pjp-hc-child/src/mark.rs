@@ -124,6 +124,8 @@ pub const LABEL_TICKET: &str = "pjp.ticket";
 pub const LABEL_LETTER: &str = "pjp.letter";
 pub const LABEL_FINISHED: &str = "pjp.finished";
 pub const LABEL_ASKING: &str = "pjp.asking";
+/// `pjp mq` のキュー状態 (`{"state":"waiting"|"running"|"action","count":N,"text":"…"}`)。pjp-spaces / pjp-convo-tree が 2 行目の印に出す。
+pub const LABEL_MQ: &str = "pjp.mq";
 /// panel の正本 (ハブの会話が書く panel.json) の絶対パス。付いていれば、この会話は panel を開いた (か正本を出した) とみなし、正本は
 /// このパスから読む (木の漏れと欄の比べ・出し忘れの出し直し)。mod のペインが読む写しではない。pjp-spaces は読まない。
 pub const LABEL_PANEL: &str = "pjp.panel";

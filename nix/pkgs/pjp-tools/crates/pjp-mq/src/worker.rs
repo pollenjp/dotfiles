@@ -371,6 +371,9 @@ pub fn wait(
             events.extend(states.iter().filter_map(|s| held_turn(s, me, now)));
         }
         if !events.is_empty() {
+            for repo in &readable {
+                crate::labels::sync_for_repo(r, &store, repo, now);
+            }
             let code = exit_code_of(events.iter().map(|e| e.kind));
             show(out, &events, &left, code, opts.json);
             return Ok(code);

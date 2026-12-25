@@ -96,6 +96,7 @@ pub fn tick(
     report.lines.extend(deliver(r, store, repo)?);
     let now = r.now()?;
     let after = repo.load(store, now)?;
+    crate::labels::sync_for_repo(r, store, repo, now);
     // 止めてある repo は、動かす (resume) まで見なくてよい
     let working = after.has_pending() || after.lease.as_ref().is_some_and(|l| l.alive(now));
     report.busy = (working && !after.circuit.paused) || undelivered(repo, &after.events, now)?;

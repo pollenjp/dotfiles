@@ -62,6 +62,11 @@
           "height": { "type": "number" },
           "caption": { "type": "string" },
           "marks": { "type": "array", "of": "mark" }
+        },
+        "mq": {
+          "id": { "type": "string", "required": true },
+          "title": { "type": "string", "required": true },
+          "repos": { "type": "array", "of": "mqRepo", "required": true }
         }
       }
     },
@@ -156,6 +161,27 @@
         "url": { "type": "string" },
         "state": { "type": "string" },
         "ci": { "type": "string" },
+        "note": { "type": "string" }
+      }
+    },
+    "mqRepo": {
+      "name": "mq の repo",
+      "fields": {
+        "repo": { "type": "string", "required": true },
+        "paused": { "type": "boolean" },
+        "waiting": { "type": "string" },
+        "lease": { "type": "string" },
+        "merges": { "type": "array", "of": "mqItem" },
+        "releases": { "type": "array", "of": "mqItem" },
+        "actions": { "type": "array", "of": "choice" }
+      }
+    },
+    "mqItem": {
+      "name": "mq の項目",
+      "fields": {
+        "id": { "type": "string" },
+        "label": { "type": "string", "required": true },
+        "state": { "type": "string" },
         "note": { "type": "string" }
       }
     },
