@@ -13,7 +13,19 @@
 
 ## Unreleased
 
-- **Windows の手順 `gcloud` がエラーで止まり、Google Cloud CLI (`gcloud`) を入れられない不具合を直しました。** `win/gcloud/Install-Gcloud.ps1` が、置き場所で動いているプロセスを数える所で、0 件のときに空の配列でなく `$null` を受け取り、`.Count` の例外で止まっていました (PowerShell の `if` の式は、中の `@( )` をほどいて返します)。gcloud の入っていない PC では必ず起きるので、1.21.0 で手順を足してから、この手順では入れられませんでした。0 件でも 1 件でも配列のまま数えるようにし、「入っていない」「揃っている」「ファイルが 1 つ欠けていて、プロセスが 1 つ動いている」の 3 つの場面の試験を足しました。反映すると、`windowsGcloud` が on の PC (グループ `almost`・`all` の既定) に gcloud が入ります (落とす zip は約 107 MB。UAC は出ません)。
+## 2.0.0 — 2026-12-25
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+- **Linux・WSL・macOS では zellij のパッケージ・設定 (`~/.config/zellij/config.kdl`)・bash / fish の関数と alias / abbr (`z`・`zss`・`zls`・`za`・`zkill`・`zkill-all`・`zdel`・`zdel-all`)・Vim の `:ClipRegister` コマンドが dotfiles の管理対象から外れます (#617)。** 反映後は `zellij` コマンドと関連コマンドが使えなくなります。引き続き zellij を使いたい場合は、各マシンで別途インストールし、`~/.config/zellij/config.kdl` などを個別に用意してください。
+- **Windows で `windowsGcloud` が on の PC (グループ `almost`・`all` の既定) は、`dotfiles --self-update apply` (`--steps gcloud` で絞れます) で Google Cloud CLI (`gcloud`) が入ります (#620)。** 落とす zip は約 107 MB で、UAC は出ません。
+
+**変わったこと**
+
+- **zellij 関連のパッケージ・設定・シェル関数 / alias・Vim 連携を管理対象から撤去しました (#617)。** `nix/home/modules/packages.nix` の `zellij`、`nix/files/zellij/config.kdl` と `nix/home/modules/files.nix` の配置、`nix/home/modules/bash.nix`・`nix/home/modules/fish.nix` の `z`・`zss`・`zls`・`za`・`zkill`・`zkill-all`・`zdel`・`zdel-all`、`nix/files/vim/clipboard.vim` の zellij 節 (`SaveToClipboardFile` 関数と `:ClipRegister` コマンド。後半の OSC 52 節は維持) を削除しました。あわせて `nix/lib/groups.nix`・`nix/groups.md` の基本の道具ラベル (`tmux と zellij` → `tmux`)、`nix/tests/fixtures/group-minimum/{packages,files}.txt`、`nix/scripts/setup.sh`・`nix/scripts/preflight-unlink.sh`、`nix/README.md`・`win/README.md`、および `nix/vulnxscan-whitelist.csv` の `sqlite` 直接依存の記述 (`python3`・`nix-store` の 2 つ) を更新しました。後方互換性のない撤去のため、MAJOR 版 (`2.0.0`) としています。
+
+- **Windows の手順 `gcloud` がエラーで止まり、Google Cloud CLI (`gcloud`) を入れられない不具合を直しました (#620)。** `win/gcloud/Install-Gcloud.ps1` が、置き場所で動いているプロセスを数える所で、0 件のときに空の配列でなく `$null` を受け取り、`.Count` の例外で止まっていました (PowerShell の `if` の式は、中の `@( )` をほどいて返します)。gcloud の入っていない PC では必ず起きるので、1.21.0 で手順を足してから、この手順では入れられませんでした。0 件でも 1 件でも配列のまま数えるようにし、「入っていない」「揃っている」「ファイルが 1 つ欠けていて、プロセスが 1 つ動いている」の 3 つの場面の試験を足しました。
 
 ## 1.23.1 — 2026-12-24
 
