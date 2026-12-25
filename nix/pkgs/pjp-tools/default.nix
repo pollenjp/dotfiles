@@ -1,4 +1,4 @@
-# ハブと子の道具 (pjp hub・pjp child・pjp mark・pjp pack)・skill と共通指示の render (pjp render) と入口 pjp (dotfiles-private の ADR 124)。使い方は nix/README.md・win/README.md の
+# ハブと子の道具 (pjp hub・pjp child・pjp mark・pjp pack・pjp mq)・skill と共通指示の render (pjp render) と入口 pjp (dotfiles-private の ADR 124)。使い方は nix/README.md・win/README.md の
 # 「ハブと子の道具 (pjp-tools)」と、この dir の README.md。
 #
 # Linux と Windows の両方に、この 1 つの workspace を置く: Linux はこの package (home には modules/pjp-tools.nix が、hc が入るホスト
@@ -61,7 +61,7 @@ rustPlatform.buildRustPackage {
   meta = {
     description =
       if crate == null then
-        "ハブと子の道具 (pjp hub・child・mark・pack・render) と入口 pjp"
+        "ハブと子の道具 (pjp hub・child・mark・pack・render・mq) と入口 pjp"
       else
         "pjp-tools の crate ${crate}";
     mainProgram = if crate == null then "pjp" else crate;

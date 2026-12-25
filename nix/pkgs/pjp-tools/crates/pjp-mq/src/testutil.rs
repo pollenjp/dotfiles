@@ -1,0 +1,745 @@
+//! テストの道具: 偽の [`Runner`] (時計は sleep で進む)・依頼と観測の作り手・偽の GitHub と hc ([`World`])。
+
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use pjp_core::process::{Cmd, Output};
+use pjp_core::time::Timestamp;
+use pjp_core::{Error, Result};
+use pjp_hc_child::hc::Runner;
+use serde_json::{Value, json};
+
+use crate::model::{CallerInfo, Intent, IntentRecord, MergeMethod, ReleaseMode, iso};
+use crate::observe::{
+    CheckObs, CheckResult, MergeState, Mergeable, Observation, OpenPr, PrObs, PrState, Review,
+    TagObs,
+};
+
+/// 偽の時計の始まり (2026-11-16T10:05:00+09:00)。
+pub const START: i64 = 1_794_791_100;
+
+/// 始まりから `secs` 秒後。
+pub fn at(secs: i64) -> Timestamp {
+    Timestamp {
+        secs: START + secs,
+        nanos: 0,
+    }
+}
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+/// テストごとの一時ディレクトリ。Drop で消す。
+pub struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    pub fn new(name: &str) -> Self {
+        let n = NEXT.fetch_add(1, Ordering::SeqCst);
+        let path =
+            std::env::temp_dir().join(format!("pjp-mq-test-{}-{n}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("一時ディレクトリを作れない");
+        Self { path }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+pub fn ok(stdout: &str) -> Output {
+    Output {
+        code: Some(0),
+        stdout: stdout.to_owned(),
+        stderr: String::new(),
+        timed_out: false,
+    }
+}
+
+pub fn fail(code: i32, stderr: &str) -> Output {
+    Output {
+        code: Some(code),
+        stdout: String::new(),
+        stderr: stderr.to_owned(),
+        timed_out: false,
+    }
+}
+
+type Respond = Box<dyn Fn(&[String]) -> Output>;
+
+/// 偽の Runner。打たれた argv (stdin を渡したものは、その中身を最後に足す) を控え、閉包で答える。`sleep` は待たずに時計を進める。
+pub struct Fake {
+    respond: Respond,
+    calls: RefCell<Vec<Vec<String>>>,
+    cwds: RefCell<Vec<Option<PathBuf>>>,
+    missing: HashSet<String>,
+    /// PATH の `pjp` の場所 (置いた exe が替わるのを見る試験)。
+    entry: Option<PathBuf>,
+    env: RefCell<HashMap<String, String>>,
+    clock: Rc<Cell<i64>>,
+    dir: Rc<TempDir>,
+}
+
+impl Fake {
+    pub fn new(respond: impl Fn(&[String]) -> Output + 'static) -> Self {
+        Self {
+            respond: Box::new(respond),
+            calls: RefCell::default(),
+            cwds: RefCell::default(),
+            missing: HashSet::new(),
+            entry: None,
+            env: RefCell::new(HashMap::from([(
+                "HOSTNAME".to_owned(),
+                "host-a".to_owned(),
+            )])),
+            clock: Rc::default(),
+            dir: Rc::new(TempDir::new("fake")),
+        }
+    }
+
+    /// 何も打たれないはずの Runner。
+    pub fn quiet() -> Self {
+        Self::new(|argv| panic!("打つはずのないコマンド: {argv:?}"))
+    }
+
+    /// `other` と同じ砂場と時計を使う (落ちた process の後を、別の process が続ける)。
+    pub fn beside(mut self, other: &Fake) -> Self {
+        self.dir = Rc::clone(&other.dir);
+        self.clock = Rc::clone(&other.clock);
+        self
+    }
+
+    /// PATH の `pjp` を `path` にする。
+    pub fn entry(mut self, path: PathBuf) -> Self {
+        self.entry = Some(path);
+        self
+    }
+
+    pub fn without(mut self, program: &str) -> Self {
+        self.missing.insert(program.to_owned());
+        self
+    }
+
+    pub fn env(self, key: &str, value: &str) -> Self {
+        self.env
+            .borrow_mut()
+            .insert(key.to_owned(), value.to_owned());
+        self
+    }
+
+    pub fn advance(&self, secs: i64) {
+        self.clock.set(self.clock.get() + secs);
+    }
+
+    pub fn calls(&self) -> Vec<Vec<String>> {
+        self.calls.borrow().clone()
+    }
+
+    /// 打たれた argv を空白でつないだもののうち、`head` で始まるもの。
+    pub fn lines(&self, head: &str) -> Vec<String> {
+        self.calls
+            .borrow()
+            .iter()
+            .map(|c| c.join(" "))
+            .filter(|l| l.starts_with(head))
+            .collect()
+    }
+
+    /// 打たれたコマンドごとの今のフォルダ (`calls` と同じ順)。
+    pub fn cwds(&self) -> Vec<Option<PathBuf>> {
+        self.cwds.borrow().clone()
+    }
+
+    /// 偽の `<pjp の state>`。
+    pub fn state(&self) -> PathBuf {
+        self.dir.path().join("state").join("pjp")
+    }
+
+    /// 偽の `<pjp の設定>`。
+    pub fn config(&self) -> PathBuf {
+        self.dir.path().join("config").join("pjp")
+    }
+}
+
+impl Runner for Fake {
+    fn run(&self, cmd: &Cmd) -> Result<Output> {
+        let program = cmd.program().to_string_lossy().into_owned();
+        let mut argv = vec![program.clone()];
+        argv.extend(
+            cmd.get_args()
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned()),
+        );
+        if let Some(input) = cmd.get_stdin() {
+            argv.push(String::from_utf8_lossy(input).into_owned());
+        }
+        self.calls.borrow_mut().push(argv.clone());
+        self.cwds
+            .borrow_mut()
+            .push(cmd.get_cwd().map(Path::to_path_buf));
+        if self.missing.contains(&program) {
+            return Err(Error::config(format!("{program} が見つかりません")));
+        }
+        // hc は、端末の中から送った文に、その端末の札を付ける (打った端末を知らせなければ付けない)
+        let unnamed = cmd
+            .get_envs()
+            .any(|(k, v)| k == "HC_TERMINAL_ID" && v.is_none());
+        if argv.starts_with(&["hc".to_owned(), "send".to_owned()])
+            && !unnamed
+            && let (Some(from), Some(text)) = (self.env("HC_TERMINAL_ID"), argv.last_mut())
+        {
+            *text = format!("<hc from=\"{from}\">{text}</hc>");
+        }
+        Ok((self.respond)(&argv))
+    }
+
+    fn which(&self, name: &str) -> Option<PathBuf> {
+        if name == "pjp" && self.entry.is_some() {
+            return self.entry.clone();
+        }
+        (!self.missing.contains(name)).then(|| PathBuf::from(format!("/fake/bin/{name}")))
+    }
+
+    fn env(&self, key: &str) -> Option<String> {
+        self.env
+            .borrow()
+            .get(key)
+            .filter(|v| !v.is_empty())
+            .cloned()
+    }
+
+    fn cwd(&self) -> Result<PathBuf> {
+        Ok(self.dir.path().join("cwd"))
+    }
+
+    fn now(&self) -> Result<Timestamp> {
+        Ok(at(self.clock.get()))
+    }
+
+    fn sleep(&self, d: Duration) {
+        // 1 秒に満たない待ちも、待ち続ける loop が終わるよう 1 秒進める
+        self.advance(i64::try_from(d.as_secs()).unwrap_or(i64::MAX).max(1));
+    }
+
+    fn state_dir(&self) -> Result<PathBuf> {
+        Ok(self.state())
+    }
+
+    fn config_dir(&self) -> Result<PathBuf> {
+        Ok(self.config())
+    }
+
+    fn skill_roots(&self) -> Result<Vec<PathBuf>> {
+        Ok(Vec::new())
+    }
+
+    fn read_stdin(&self) -> Result<Option<Vec<u8>>> {
+        Ok(None)
+    }
+
+    fn extras(&self) -> bool {
+        false
+    }
+}
+
+// ---- 依頼 ----
+
+pub fn caller(ticket: &str, terminal: &str) -> CallerInfo {
+    CallerInfo {
+        via: "hc".to_owned(),
+        ticket: Some(ticket.to_owned()),
+        terminal: Some(terminal.to_owned()),
+        machine: Some("host-a".to_owned()),
+        ..CallerInfo::default()
+    }
+}
+
+/// `c` を 40 個並べた SHA。
+pub fn sha(c: char) -> String {
+    c.to_string().repeat(40)
+}
+
+/// `head` (SHA の字) の PR `pr` の merge の依頼 (期限は始まりから `until` 秒後)。
+pub fn merge(pr: u64, head: char, until: i64) -> Intent {
+    Intent::Merge {
+        pr,
+        head: sha(head),
+        method: None,
+        expires_at: at(until),
+    }
+}
+
+pub fn release(requires: &[u64], mode: ReleaseMode, until: i64) -> Intent {
+    Intent::Release {
+        requires: requires.to_vec(),
+        mode,
+        max_level: None,
+        expires_at: at(until),
+    }
+}
+
+/// 始まりから `secs` 秒後に出した依頼。
+pub fn record(id: &str, secs: i64, caller: CallerInfo, intent: Intent) -> IntentRecord {
+    IntentRecord {
+        id: id.to_owned(),
+        at: at(secs),
+        caller,
+        evidence: None,
+        intent,
+    }
+}
+
+// ---- 観測 ----
+
+/// check が 1 つ通った、進められる PR (head は `head` の SHA、branch は `feat/<番号>`)。
+pub fn open_pr(number: u64, head: char) -> PrObs {
+    PrObs {
+        number,
+        url: format!("https://github.com/owner/demo-repo/pull/{number}"),
+        state: PrState::Open,
+        is_draft: false,
+        base_ref: "main".to_owned(),
+        head_ref: format!("feat/{number}"),
+        head_oid: sha(head),
+        mergeable: Mergeable::Yes,
+        merge_state: MergeState::Open,
+        review: Review::Fine,
+        merge_commit: None,
+        merged_at: None,
+        checks: vec![check("test", CheckResult::Pass)],
+        checks_truncated: false,
+    }
+}
+
+/// merge された PR (merge の commit は `commit` の SHA)。
+pub fn merged_pr(number: u64, head: char, commit: char, merged_at: i64) -> PrObs {
+    PrObs {
+        state: PrState::Merged,
+        merge_commit: Some(sha(commit)),
+        merged_at: Some(at(merged_at)),
+        mergeable: Mergeable::Unknown,
+        merge_state: MergeState::Unknown,
+        ..open_pr(number, head)
+    }
+}
+
+pub fn check(name: &str, result: CheckResult) -> CheckObs {
+    CheckObs {
+        workflow: Some("ci".to_owned()),
+        name: name.to_owned(),
+        result,
+        started_at: Some(at(-600)),
+        finished_at: (result != CheckResult::Pending).then(|| at(-300)),
+    }
+}
+
+pub fn observation(prs: Vec<PrObs>) -> Observation {
+    Observation {
+        url: "https://github.com/owner/demo-repo".to_owned(),
+        default_branch: "main".to_owned(),
+        head_oid: sha('0'),
+        allowed_methods: MergeMethod::ALL.to_vec(),
+        default_method: Some(MergeMethod::Squash),
+        prs: prs.into_iter().map(|p| (p.number, p)).collect(),
+        ..Observation::default()
+    }
+}
+
+/// `commit` を指す版のタグ。
+pub fn tag(name: &str, commit: char) -> TagObs {
+    TagObs {
+        name: name.to_owned(),
+        commit: sha(commit),
+    }
+}
+
+pub fn other_pr(number: u64, head_ref: &str, files: &[&str]) -> OpenPr {
+    OpenPr {
+        number,
+        head_ref: head_ref.to_owned(),
+        files: files.iter().map(|f| (*f).to_owned()).collect(),
+    }
+}
+
+// ---- 偽の GitHub と hc ----
+
+/// 偽の GitHub の PR。
+#[derive(Debug, Clone)]
+pub struct FakePr {
+    pub head: String,
+    pub state: &'static str,
+    pub draft: bool,
+    pub mergeable: &'static str,
+    pub merge_state: &'static str,
+    pub branch: String,
+    pub files: Vec<String>,
+    /// check の結果 (`SUCCESS`・`FAILURE`・`PENDING`)。
+    pub check: &'static str,
+    pub merge_commit: Option<String>,
+    pub merged_at: Option<i64>,
+}
+
+/// 偽の GitHub と hc の core の今。
+#[derive(Default)]
+pub struct State {
+    pub prs: BTreeMap<u64, FakePr>,
+    /// 版のタグと、その commit が含む merge の commit。
+    pub tags: Vec<(String, String, Vec<String>)>,
+    pub config: Option<String>,
+    /// した merge (番号・方法・head)。
+    pub merges: Vec<(u64, String, String)>,
+    /// `gh pr merge` が落ちる文 (None なら通る)。
+    pub merge_error: Option<String>,
+    /// `gh pr merge` が merge した直後に、道具の process が落ちる。
+    pub crash_after_merge: bool,
+    /// GraphQL が落ちる回数。
+    pub graphql_errors: u32,
+    /// hc の端末 (住所 → `hc get` の答え)。
+    pub terminals: BTreeMap<String, Value>,
+    /// `hc send` の (住所, 文)。
+    pub sent: Vec<(String, String)>,
+    /// `hc send` の途中で、道具の process が落ちる。
+    pub crash_on_send: bool,
+    /// `hc run` の argv。
+    pub runs: Vec<Vec<String>>,
+    /// 使われている hc の端末の名前 (`hc run --name` が断る)。
+    pub names: Vec<String>,
+    /// 時刻 (始まりからの秒) が来たら、次に gh が打たれたときに起きること。
+    pub later: Vec<(i64, Later)>,
+    /// GraphQL に答える直前に起きること (道具が GitHub を読んでいる間の、ほかの process の動き)。
+    pub during_read: Option<Box<dyn FnOnce()>>,
+    commits: u32,
+}
+
+/// 後で起きること。
+pub type Later = Box<dyn FnOnce(&mut State)>;
+
+/// 偽の GitHub と hc。[`World::fake`] の Runner がこれに答えさせる。
+#[derive(Clone, Default)]
+pub struct World(Rc<RefCell<State>>);
+
+impl World {
+    pub fn with<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
+        f(&mut self.0.borrow_mut())
+    }
+
+    /// check の通った開いている PR を置く (head は `head` の SHA)。
+    pub fn put(&self, number: u64, head: char) {
+        self.with(|s| {
+            s.prs.insert(
+                number,
+                FakePr {
+                    head: sha(head),
+                    state: "OPEN",
+                    draft: false,
+                    mergeable: "MERGEABLE",
+                    merge_state: "CLEAN",
+                    branch: format!("feat/{number}"),
+                    files: vec!["src/a.rs".to_owned()],
+                    check: "SUCCESS",
+                    merge_commit: None,
+                    merged_at: None,
+                },
+            );
+        });
+    }
+
+    pub fn edit(&self, number: u64, f: impl FnOnce(&mut FakePr)) {
+        self.with(|s| f(s.prs.get_mut(&number).expect("無い PR")));
+    }
+
+    /// 人が Web で merge する (`now` は始まりからの秒)。
+    pub fn merge_by_hand(&self, number: u64, now: i64) -> String {
+        self.with(|s| s.do_merge(number, now))
+    }
+
+    /// 始まりから `secs` 秒たったら `f` を起こす。
+    pub fn later(&self, secs: i64, f: impl FnOnce(&mut State) + 'static) {
+        self.with(|s| s.later.push((secs, Box::new(f))));
+    }
+
+    /// 送った文の宛先と文。
+    pub fn sent(&self) -> Vec<(String, String)> {
+        self.with(|s| s.sent.clone())
+    }
+
+    /// エージェントの動いている hc の端末を置く。
+    pub fn terminal(&self, address: &str, ticket: &str, role: &str) {
+        self.with(|s| {
+            s.terminals.insert(
+                address.to_owned(),
+                json!({
+                    "address": address,
+                    "state": "live",
+                    "foreground": {"name": "claude", "argv": ["claude"]},
+                    "status": {"app": "claude-code", "state": "idle"},
+                    "labels": {"pjp.ticket": ticket, "pjp.role": role},
+                }),
+            );
+        });
+    }
+
+    /// 端末のエージェントの様子を替える (`hc get` の `status.state`。None は、様子を報せていない)。
+    pub fn agent(&self, address: &str, state: Option<&str>) {
+        self.with(|s| {
+            s.terminals.get_mut(address).expect("無い端末")["status"]["state"] = json!(state);
+        });
+    }
+
+    /// この世界に答えさせる Runner。
+    pub fn fake(&self) -> Fake {
+        let state = Rc::clone(&self.0);
+        let clock: Rc<Cell<i64>> = Rc::default();
+        let now = Rc::clone(&clock);
+        let mut f = Fake::new(move |argv| State::answer(&state, argv, now.get()));
+        f.clock = clock;
+        f
+    }
+
+    /// `other` の後を続ける、別の process の Runner (同じ砂場と時計)。
+    pub fn fake_after(&self, other: &Fake) -> Fake {
+        let state = Rc::clone(&self.0);
+        let now = Rc::clone(&other.clock);
+        Fake::new(move |argv| State::answer(&state, argv, now.get())).beside(other)
+    }
+}
+
+impl State {
+    pub fn do_merge(&mut self, number: u64, now: i64) -> String {
+        self.commits += 1;
+        let commit = format!("{:040x}", 0xc000 + self.commits);
+        let p = self.prs.get_mut(&number).expect("無い PR");
+        p.state = "MERGED";
+        p.merge_commit = Some(commit.clone());
+        p.merged_at = Some(now);
+        commit
+    }
+
+    /// 今ある merge の commit を全部含む版のタグを付ける。
+    pub fn do_tag(&mut self, name: &str) {
+        let all: Vec<String> = self
+            .prs
+            .values()
+            .filter_map(|p| p.merge_commit.clone())
+            .collect();
+        self.commits += 1;
+        let commit = format!("{:040x}", 0xf000 + self.commits);
+        self.tags.insert(0, (name.to_owned(), commit, all));
+    }
+
+    fn pr_json(&self, n: u64) -> Value {
+        let Some(p) = self.prs.get(&n) else {
+            return Value::Null;
+        };
+        let run = |status: &str, conclusion: Value| {
+            json!({"__typename": "CheckRun", "name": "test", "status": status, "conclusion": conclusion,
+                   "startedAt": iso(at(-600)), "completedAt": iso(at(-300)),
+                   "checkSuite": {"workflowRun": {"event": "pull_request", "workflow": {"name": "ci"}}}})
+        };
+        let checks = match p.check {
+            "PENDING" => vec![run("IN_PROGRESS", Value::Null)],
+            "NONE" => Vec::new(),
+            done => vec![run("COMPLETED", json!(done))],
+        };
+        json!({
+            "number": n,
+            "url": format!("https://github.com/owner/demo-repo/pull/{n}"),
+            "state": p.state,
+            "isDraft": p.draft,
+            "baseRefName": "main",
+            "headRefName": p.branch,
+            "headRefOid": p.head,
+            "mergeable": if p.state == "OPEN" { p.mergeable } else { "UNKNOWN" },
+            "mergeStateStatus": if p.state == "OPEN" { p.merge_state } else { "UNKNOWN" },
+            "reviewDecision": null,
+            "mergedAt": p.merged_at.map(|t| iso(at(t))),
+            "mergeCommit": p.merge_commit.as_ref().map(|c| json!({"oid": c})),
+            "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {
+                "pageInfo": {"hasNextPage": false}, "nodes": checks,
+            }}}}]},
+        })
+    }
+
+    fn graphql(&mut self, body: &str) -> Output {
+        if self.graphql_errors > 0 {
+            self.graphql_errors -= 1;
+            return fail(1, "error connecting to api.github.com\n");
+        }
+        let v: Value = serde_json::from_str(body).expect("問いが JSON でない");
+        let q = v["query"].as_str().expect("query が無い").to_owned();
+        let mut repo = json!({});
+        if q.contains("compare(headRef:") {
+            for part in q.split("ref(qualifiedName:").skip(1).enumerate() {
+                let (i, text) = part;
+                let words: Vec<&str> = text.split('"').collect();
+                let (tag, commit) = (words[1].trim_start_matches("refs/tags/"), words[3]);
+                let has = self
+                    .tags
+                    .iter()
+                    .any(|(t, _, all)| t == tag && all.iter().any(|c| c == commit));
+                repo[format!("c{i}")] =
+                    json!({"compare": {"status": if has { "BEHIND" } else { "AHEAD" }}});
+            }
+            return ok(&json!({"data": {"repository": repo}}).to_string());
+        }
+        let tags: Vec<Value> = self
+            .tags
+            .iter()
+            .map(|(name, commit, _)| json!({"name": name, "target": {"__typename": "Commit", "oid": commit}}))
+            .collect();
+        repo = json!({
+            "url": "https://github.com/owner/demo-repo",
+            "defaultBranchRef": {"name": "main", "target": {"oid": sha('0')}},
+            "viewerDefaultMergeMethod": "SQUASH",
+            "mergeCommitAllowed": true,
+            "squashMergeAllowed": true,
+            "rebaseMergeAllowed": true,
+            "tags": {"nodes": tags},
+            "versions": {"nodes": tags},
+            "open": {"nodes": self.prs.iter().filter(|(_, p)| p.state == "OPEN").map(|(n, p)| json!({
+                "number": n, "headRefName": p.branch,
+                "files": {"nodes": p.files.iter().map(|f| json!({"path": f})).collect::<Vec<_>>()},
+            })).collect::<Vec<_>>()},
+            "config": self.config.as_ref().map(|c| json!({"text": c, "isTruncated": false})),
+        });
+        let mut errors = Vec::new();
+        for part in q.split("pr_").skip(1) {
+            let n: u64 = part
+                .split(':')
+                .next()
+                .and_then(|d| d.parse().ok())
+                .expect("PR の番号");
+            repo[format!("pr_{n}")] = self.pr_json(n);
+            if !self.prs.contains_key(&n) {
+                errors.push(json!({"type": "NOT_FOUND", "path": ["repository", format!("pr_{n}")], "message": "Could not resolve"}));
+            }
+        }
+        let mut v = json!({"data": {"repository": repo}});
+        if errors.is_empty() {
+            return ok(&v.to_string());
+        }
+        v["errors"] = json!(errors);
+        let mut out = fail(1, "gh: Could not resolve\n");
+        out.stdout = v.to_string();
+        out
+    }
+
+    fn answer(cell: &Rc<RefCell<State>>, argv: &[String], now: i64) -> Output {
+        let a: Vec<&str> = argv.iter().map(String::as_str).collect();
+        if a[0] == "gh" {
+            let due: Vec<Later> = {
+                let mut s = cell.borrow_mut();
+                let (due, rest) = std::mem::take(&mut s.later)
+                    .into_iter()
+                    .partition(|(at, _)| *at <= now);
+                s.later = rest;
+                due.into_iter().map(|(_, f)| f).collect()
+            };
+            for f in due {
+                f(&mut cell.borrow_mut());
+            }
+        }
+        if a.get(2) == Some(&"graphql") {
+            // 借用を外してから起こす (閉包が World を触る)
+            let during = cell.borrow_mut().during_read.take();
+            if let Some(f) = during {
+                f();
+            }
+        }
+        let mut s = cell.borrow_mut();
+        match a.as_slice() {
+            ["gh", "api", "graphql", "--input", "-", body] => s.graphql(body),
+            [
+                "gh",
+                "pr",
+                "merge",
+                n,
+                "--repo",
+                _,
+                method,
+                "--match-head-commit",
+                head,
+            ] => {
+                let n: u64 = n.parse().unwrap();
+                if let Some(e) = &s.merge_error {
+                    return fail(1, e);
+                }
+                if s.prs[&n].head != *head {
+                    return fail(
+                        1,
+                        "GraphQL: Head branch was modified. Review and try the merge again.",
+                    );
+                }
+                s.merges.push((
+                    n,
+                    method.trim_start_matches("--").to_owned(),
+                    (*head).to_owned(),
+                ));
+                s.do_merge(n, now);
+                if s.crash_after_merge {
+                    s.crash_after_merge = false;
+                    drop(s);
+                    panic!("偽の落下: merge の直後");
+                }
+                ok("")
+            }
+            ["gh", "pr", "view", n, "--repo", _, "--json", _] => {
+                let n: u64 = n.parse().unwrap();
+                match s.prs.get(&n) {
+                    None => fail(1, "GraphQL: Could not resolve to a PullRequest\n"),
+                    Some(p) => ok(&json!({
+                        "number": n,
+                        "state": p.state,
+                        "headRefOid": p.head,
+                        "url": format!("https://github.com/owner/demo-repo/pull/{n}"),
+                        "mergeCommit": p.merge_commit.as_ref().map(|c| json!({"oid": c})),
+                    })
+                    .to_string()),
+                }
+            }
+            ["hc", "get", addr, "--json"] => match s.terminals.get(*addr) {
+                Some(t) => ok(&t.to_string()),
+                None => fail(
+                    3,
+                    r#"{"error":{"kind":"not_found","message":"no such terminal"}}"#,
+                ),
+            },
+            ["hc", "send", "--json", addr, "--", text] => {
+                s.sent.push(((*addr).to_owned(), (*text).to_owned()));
+                if s.crash_on_send {
+                    s.crash_on_send = false;
+                    drop(s);
+                    panic!("偽の落下: 送っている途中");
+                }
+                ok(r#"{"started":true,"status":"working","turn":1}"#)
+            }
+            ["hc", "read", _, "--lines", "0", "--json"] => ok(r#"{"text":"❯ ","complete":true}"#),
+            ["hc", "server", "status", "--json"] => ok(r#"{"pid":1,"version":"0.1.23"}"#),
+            ["hc", "run", ..] => {
+                s.runs.push(argv.to_vec());
+                let name = a.iter().position(|x| *x == "--name").map(|i| a[i + 1]);
+                if name.is_some_and(|n| s.names.iter().any(|x| x == n)) {
+                    return fail(
+                        1,
+                        r#"{"error":{"kind":"name_taken","message":"a live terminal is already named"}}"#,
+                    );
+                }
+                ok(r#"{"address":"t99"}"#)
+            }
+            ["gh", "auth", "status", ..] => ok(""),
+            ["git", ..] => fail(1, ""),
+            _ => fail(127, &format!("偽物が知らないコマンド: {}", a.join(" "))),
+        }
+    }
+}

@@ -1,0 +1,28 @@
+[package]
+name = "pjp-mq"
+version = "0.1.0"
+description = "pjp mq: 同じ repo の PR の merge と release を、複数の会話から 1 本ずつ進める中央調停 (GitHub を正とし、手元の承認の集まりから次の 1 手を決める)"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+# bin は下に並べたものだけ
+autobins = false
+
+[lib]
+name = "pjp_mq"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pjp-mq"
+path = "src/main.rs"
+
+# 外のコマンド (gh・hc・git) と端末への送り方は pjp-hc-child のもの (Runner・deliver) を使う。HTTP・TLS・DB の crate は入れない
+# (GitHub とのやりとりは gh、手元の置き場は JSON のファイル)
+[dependencies]
+pjp-core.workspace = true
+pjp-hc-child.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

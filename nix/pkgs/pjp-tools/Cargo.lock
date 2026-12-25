@@ -86,6 +86,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pjp-mq"
+version = "0.1.0"
+dependencies = [
+ "pjp-core",
+ "pjp-hc-child",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "pjp-panel-schema"
 version = "0.1.0"
 dependencies = [

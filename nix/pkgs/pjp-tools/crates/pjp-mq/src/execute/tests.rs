@@ -1,0 +1,558 @@
+//! 1 手の実行と届け方を、偽の GitHub・hc・時計で通す (故障の注入も)。
+//!
+//! ## 確かめること
+//!
+//! - A・B の merge と、まとめの release 1 回を最後まで進め、両方の会話に 1 回ずつ知らせる
+//! - merge の直後・送っている途中で落ちても、次の process は 2 度目の merge も 2 度目の知らせも打たない
+//! - 人が Web で merge した PR は、merge を打たずに済んだと知らせる。読んだ後に head が替わった PR は merge されず、次の回に聞き直しになる
+//! - 読んでいる間に取り消された・止められた PR は merge せず、番も渡さない
+//! - 同じ失敗が 2 回続くと遮断器が開いて 1 回だけ知らせ、resume まで merge を打たない
+//! - 開いている版上げ PR の間は待ち、GitHub を読めない回は何も変えない。形の版の新しいファイルには触らない
+//! - 待っている会話には端末へ送らず、エージェントのいない端末・替わった端末には送らない。届かない番は別の会話に回す
+//! - ターンの途中の会話には、ターンが終わるまで (長くても 120 秒) 送らずに残す
+//! - 端末へ送る文は `<hc from="pjp-mq">` で包む
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use super::*;
+use crate::model::{Intent, IntentRecord, ReleaseMode};
+use crate::testutil::{Fake, World, at, caller, merge as merge_intent, record, release, sha};
+
+const DAY: i64 = 86_400;
+
+struct Bench {
+    store: Store,
+    repo: RepoStore,
+}
+
+/// 機械で merge する repo と、会話 ABC-1 (t1)・ABC-2 (t2) の端末。
+fn bench(f: &Fake, world: &World) -> Bench {
+    world.with(|s| s.config = Some("schema = 1\n[merge]\nmode = \"mechanical\"\n".to_owned()));
+    for n in 1..=2 {
+        world.terminal(&format!("t{n}"), &format!("ABC-{n}"), "hub");
+    }
+    let store = Store::open(f).unwrap();
+    let repo = store.repo(&RepoKey::parse("owner/demo-repo").unwrap());
+    Bench { store, repo }
+}
+
+fn who(n: u32) -> CallerInfo {
+    caller(&format!("ABC-{n}"), &format!("t{n}"))
+}
+
+impl Bench {
+    fn submit(&self, id: &str, secs: i64, n: u32, intent: Intent) {
+        self.repo
+            .append_intent(&record(id, secs, who(n), intent))
+            .unwrap();
+    }
+
+    fn tick(&self, f: &Fake) -> Report {
+        match tick(
+            f,
+            &self.store,
+            &self.repo,
+            &mut Contains::new(),
+            Duration::ZERO,
+        )
+        .unwrap()
+        {
+            Tick::Done(r) => r,
+            Tick::Busy => panic!("錠を取れない"),
+        }
+    }
+
+    /// `want` 秒まで、15 秒ごとに進める。
+    fn run_until(&self, f: &Fake, want: i64) {
+        while f.now().unwrap() < at(want) {
+            self.tick(f);
+            f.advance(15);
+        }
+    }
+
+    fn events(&self) -> Vec<(&'static str, Vec<String>)> {
+        self.repo
+            .files
+            .events(None)
+            .unwrap()
+            .0
+            .iter()
+            .map(|e| (e.kind.name(), e.intent_ids.clone()))
+            .collect()
+    }
+
+    fn kinds(&self) -> Vec<&'static str> {
+        self.events().into_iter().map(|(k, _)| k).collect()
+    }
+}
+
+#[test]
+fn two_merges_and_one_release_with_one_notice_each() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.put(12, 'a');
+    w.put(13, 'b');
+    w.edit(13, |p| p.check = "PENDING");
+    b.submit("a1", 0, 1, merge_intent(12, 'a', DAY));
+    b.submit("a2", 0, 1, release(&[12], ReleaseMode::Train, DAY));
+    b.submit("b1", 30, 2, merge_intent(13, 'b', DAY));
+    b.submit("b2", 30, 2, release(&[13], ReleaseMode::Train, DAY));
+    w.later(300, |s| s.prs.get_mut(&13).unwrap().check = "SUCCESS");
+    b.run_until(&f, 330);
+    // 12 はすぐ、13 は check が通ってから。release は 13 を待つ
+    assert_eq!(b.kinds(), ["merged", "merged"]);
+    b.run_until(&f, 420);
+    // 13 の merge から 60 秒で、番を 1 つだけ渡す (後から承認した会話)
+    assert_eq!(
+        b.events().last().unwrap(),
+        &("release-turn", vec!["a2".to_owned(), "b2".to_owned()])
+    );
+    let l = b.repo.lease().unwrap().unwrap();
+    assert_eq!(
+        (l.owner.as_str(), l.purpose),
+        ("hc:host-a/t2", LeasePurpose::Release)
+    );
+    // 番の会話が版のタグを付けたら、両方に知らせて札を外す
+    w.later(900, |s| s.do_tag("v1.3.0"));
+    b.run_until(&f, 1000);
+    assert_eq!(
+        b.kinds(),
+        ["merged", "merged", "release-turn", "released", "released"]
+    );
+    assert_eq!(b.repo.lease().unwrap(), None);
+    let merges: Vec<u64> = w.with(|s| s.merges.iter().map(|m| m.0).collect());
+    assert_eq!(merges, [12, 13]);
+    // 端末へは、宛先ごとに 1 件 1 回。札で包む
+    let sent = w.sent();
+    let to = |t: &str| sent.iter().filter(|(a, _)| a == t).count();
+    assert_eq!((to("t1"), to("t2")), (2, 3), "{sent:?}");
+    for (_, text) in &sent {
+        assert!(
+            text.starts_with("<hc from=\"pjp-mq\">[pjp mq] owner/demo-repo ")
+                && text.ends_with("</hc>"),
+            "{text}"
+        );
+    }
+    assert!(
+        sent.iter()
+            .any(|(_, t)| t.contains("v1.3.0 で release した (#12 を含む)"))
+    );
+    // 済んだ後は、することも GitHub を読むことも無い
+    let before = f.calls().len();
+    let rep = b.tick(&f);
+    assert!(!rep.busy && rep.lines.is_empty(), "{rep:?}");
+    assert_eq!(f.calls().len(), before);
+}
+
+#[test]
+fn a_crash_right_after_the_merge_neither_merges_nor_tells_twice() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.put(12, 'a');
+    b.submit("a1", 0, 1, merge_intent(12, 'a', DAY));
+    w.with(|s| s.crash_after_merge = true);
+    let crashed = catch_unwind(AssertUnwindSafe(|| b.tick(&f)));
+    assert!(crashed.is_err());
+    assert!(b.kinds().is_empty(), "知らせを書く前に落ちている");
+    // 別の process が続ける (落ちた process の錠は外れている)
+    let next = w.fake_after(&f);
+    b.tick(&next);
+    b.tick(&next);
+    assert_eq!(b.kinds(), ["merged"]);
+    assert_eq!(w.with(|s| s.merges.len()), 1);
+    assert_eq!(w.sent().len(), 1);
+    assert!(next.lines("gh pr merge").is_empty());
+}
+
+#[test]
+fn a_crash_while_sending_is_not_sent_again() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.put(12, 'a');
+    b.submit("a1", 0, 1, merge_intent(12, 'a', DAY));
+    w.with(|s| s.crash_on_send = true);
+    assert!(catch_unwind(AssertUnwindSafe(|| b.tick(&f))).is_err());
+    assert_eq!(b.kinds(), ["merged"]);
+    let next = w.fake_after(&f);
+    b.tick(&next);
+    assert_eq!(w.sent().len(), 1, "送り直さない");
+    // 読む側は、しばらく後に拾う
+    let me = who(1);
+    let read = |now| {
+        b.repo
+            .files
+            .claim(&pjp_hc_child::mqbox::Reader {
+                me: &me,
+                ids: &[],
+                now: at(now),
+                by: "hook",
+                limit: None,
+                tail: None,
+            })
+            .unwrap()
+            .events
+            .len()
+    };
+    assert_eq!(read(60), 0);
+    assert_eq!(read(3600), 1);
+}
+
+#[test]
+fn a_merge_by_hand_is_absorbed() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.put(12, 'a');
+    w.edit(12, |p| p.check = "PENDING");
+    b.submit("a1", 0, 1, merge_intent(12, 'a', DAY));
+    b.tick(&f);
+    assert!(b.kinds().is_empty());
+    // 人が push した後に Web で merge した
+    w.edit(12, |p| p.head = sha('d'));
+    let commit = w.merge_by_hand(12, 20);
+    b.tick(&f);
+    let (events, _) = b.repo.files.events(None).unwrap();
+    assert_eq!(b.kinds(), ["merged"]);
+    assert_eq!(events[0].merge_sha.as_deref(), Some(commit.as_str()));
+    assert!(
+        events[0]
+            .detail
+            .as_deref()
+            .unwrap()
+            .contains("人が GitHub で merge した")
+    );
+    assert!(f.lines("gh pr merge").is_empty());
+}
+
+/// GitHub を読んだ後、次の gh (merge) が打たれる直前に `f` を起こす。
+fn after_the_read(w: &World, f: impl FnOnce(&mut crate::testutil::State) + 'static) {
+    let world = w.clone();
+    w.with(|s| s.during_read = Some(Box::new(move || world.later(0, f))));
+}
+
+#[test]
+fn a_push_between_reading_and_merging_is_caught_by_github() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.put(12, 'a');
+    b.submit("a1", 0, 1, merge_intent(12, 'a', DAY));
+    after_the_read(&w, |s| s.prs.get_mut(&12).unwrap().head = sha('d'));
+    let rep = b.tick(&f);
+    // --match-head-commit に合わないので GitHub が断り、merge されない
+    assert!(rep.lines[0].contains("Head branch was modified"), "{rep:?}");
+    assert!(b.kinds().is_empty());
+    let line = &f.lines("gh pr merge")[0];
+    assert!(
+        line.ends_with(&format!("--match-head-commit {}", sha('a'))),
+        "{line}"
+    );
+    b.tick(&f);
+    assert_eq!(b.kinds(), ["stale-approval"]);
+    assert!(w.with(|s| s.merges.is_empty()));
+}
+
+#[test]
+fn a_cancel_or_pause_during_the_read_stops_the_merge() {
+    // 機械の merge でも、会話に渡す番でも
+    for (pause, by_turn) in [(false, false), (true, false), (false, true), (true, true)] {
+        let w = World::default();
+        let f = w.fake();
+        let b = bench(&f, &w);
+        if by_turn {
+            w.with(|s| s.config = None);
+        }
+        w.put(12, 'a');
+        b.submit("a1", 0, 1, merge_intent(12, 'a', DAY));
+        let repo = b.repo.clone();
+        w.with(|s| {
+            s.during_read = Some(Box::new(move || {
+                if pause {
+                    repo.update_circuit(|c| c.paused = true).unwrap();
+                } else {
+                    repo.append_intent(&IntentRecord {
+                        id: "x".to_owned(),
+                        at: at(0),
+                        caller: who(1),
+                        evidence: None,
+                        intent: Intent::Cancel {
+                            intent_ids: vec!["a1".to_owned()],
+                        },
+                    })
+                    .unwrap();
+                }
+            }));
+        });
+        let rep = b.tick(&f);
+        let want = if by_turn {
+            "渡さない"
+        } else {
+            "merge しない"
+        };
+        assert!(rep.lines[0].contains(want), "{rep:?}");
+        assert!(w.with(|s| s.merges.is_empty()));
+        assert_eq!(b.repo.lease().unwrap(), None);
+        b.tick(&f);
+        let want: &[&str] = if pause { &[] } else { &["canceled"] };
+        assert_eq!(b.kinds(), want, "pause={pause} by_turn={by_turn}");
+    }
+}
+
+#[test]
+fn the_same_failure_twice_opens_the_breaker_until_resume() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.put(12, 'a');
+    w.put(13, 'b');
+    b.submit("a1", 0, 1, merge_intent(12, 'a', DAY));
+    b.submit("b1", 1, 2, merge_intent(13, 'b', DAY));
+    w.with(|s| {
+        s.merge_error = Some("GraphQL: Repository rule violations found for #12\n".to_owned())
+    });
+    b.tick(&f);
+    assert!(b.kinds().is_empty());
+    for _ in 0..3 {
+        f.advance(15);
+        b.tick(&f);
+    }
+    assert_eq!(b.kinds(), ["escalated"], "開いたときに 1 回だけ知らせる");
+    assert_eq!(f.lines("gh pr merge").len(), 2);
+    let (events, _) = b.repo.files.events(None).unwrap();
+    assert!(events[0].summary.contains("Repository rule violations"));
+    assert_eq!(events[0].targets.len(), 2, "待っている会話の全部に");
+    assert!(b.repo.circuit().unwrap().merge_breaker.open);
+    // 依頼は残っていて、resume で続く
+    w.with(|s| s.merge_error = None);
+    b.repo
+        .update_circuit(|c| c.merge_breaker.resume(at(60)))
+        .unwrap();
+    b.tick(&f);
+    b.tick(&f);
+    assert_eq!(b.kinds(), ["escalated", "merged", "merged"]);
+}
+
+#[test]
+fn a_failed_command_whose_merge_went_through_counts_as_merged() {
+    // gh が時間切れなどで落ちても、GitHub で merge されていれば済んだとみる
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.put(12, 'a');
+    b.submit("a1", 0, 1, merge_intent(12, 'a', DAY));
+    w.with(|s| s.merge_error = Some("error connecting to api.github.com".to_owned()));
+    after_the_read(&w, |s| {
+        s.do_merge(12, 5);
+    });
+    b.tick(&f);
+    assert_eq!(b.kinds(), ["merged"]);
+    assert_eq!(b.repo.circuit().unwrap().merge_breaker.count, 0);
+}
+
+#[test]
+fn an_open_bump_pr_waits_and_trouble_changes_nothing() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.put(12, 'a');
+    w.put(30, 'c');
+    w.edit(30, |p| p.branch = "chore/release-v1-3-0".to_owned());
+    b.submit("a1", 0, 1, merge_intent(12, 'a', DAY));
+    let rep = b.tick(&f);
+    assert!(rep.waiting.unwrap().contains("版上げ PR #30"));
+    assert!(w.with(|s| s.merges.is_empty()));
+    // GitHub を読めない回
+    w.with(|s| s.graphql_errors = 1);
+    let rep = b.tick(&f);
+    assert!(rep.busy);
+    assert!(rep.trouble.as_deref().unwrap().contains("error connecting"));
+    assert!(b.kinds().is_empty());
+    // 版上げ PR が merge されたら進む
+    w.merge_by_hand(30, 30);
+    b.tick(&f);
+    assert_eq!(b.kinds(), ["merged"]);
+}
+
+#[test]
+fn broken_or_newer_settings_stop_the_repo() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.put(12, 'a');
+    b.submit("a1", 0, 1, merge_intent(12, 'a', DAY));
+    w.with(|s| s.config = Some("schema = 1\n[merge]\nmode = \"auto\"\n".to_owned()));
+    let rep = b.tick(&f);
+    assert!(
+        rep.trouble.unwrap().contains(".pjp/mq.toml"),
+        "{:?}",
+        rep.lines
+    );
+    assert!(w.with(|s| s.merges.is_empty()));
+    // 手元の設定で機械の merge を止められる (緩めることはできない)
+    w.with(|s| s.config = Some("schema = 1\n[merge]\nmode = \"mechanical\"\n".to_owned()));
+    let path = f.config().join("mq.toml");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "schema = 1\n[merge]\nmode = \"shadow\"\n").unwrap();
+    b.tick(&f);
+    assert_eq!(b.kinds(), ["merge-turn"]);
+    assert!(w.with(|s| s.merges.is_empty()));
+    let log = std::fs::read_to_string(b.store.log_file(None).unwrap()).unwrap();
+    assert!(log.contains("\"what\":\"shadow-merge\""), "{log}");
+    // 新しい道具の書いたファイルは、読まずに失敗し、書き換えない
+    let path = b.repo.files.dir.join("circuit.json");
+    std::fs::write(&path, "{\"schema\": 2}\n").unwrap();
+    let e = tick(&f, &b.store, &b.repo, &mut Contains::new(), Duration::ZERO).unwrap_err();
+    assert!(e.message().contains("道具が古い"), "{e}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"schema\": 2}\n");
+}
+
+#[test]
+fn waiting_conversations_read_and_others_get_a_push() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.put(12, 'a');
+    w.put(13, 'b');
+    b.submit("a1", 0, 1, merge_intent(12, 'a', DAY));
+    b.submit("b1", 1, 2, merge_intent(13, 'b', DAY));
+    let standing = b.store.register_waiter(&who(1).key()).unwrap();
+    b.tick(&f);
+    b.tick(&f);
+    let to: Vec<String> = w.sent().into_iter().map(|(a, _)| a).collect();
+    assert_eq!(to, ["t2"], "待っている t1 には送らない");
+    assert!(b.tick(&f).busy, "まだ読まれていない知らせがある");
+    // 待つのをやめたら送る
+    drop(standing);
+    b.tick(&f);
+    assert_eq!(w.sent().len(), 2);
+    assert!(!b.tick(&f).busy);
+}
+
+#[test]
+fn a_conversation_in_the_middle_of_a_turn_is_told_when_it_ends() {
+    for (state, held) in [("working", true), ("blocked", true), ("idle", false)] {
+        let w = World::default();
+        let f = w.fake();
+        let b = bench(&f, &w);
+        w.put(12, 'a');
+        w.agent("t1", Some(state));
+        b.submit("a1", 0, 1, merge_intent(12, 'a', DAY));
+        // 残しているうちは、続けて見る (常駐を終わらせない)
+        let rep = b.tick(&f);
+        assert_eq!((w.sent().is_empty(), rep.busy), (held, held), "{state}");
+        f.advance(60);
+        b.tick(&f);
+        assert_eq!(w.sent().is_empty(), held, "{state}");
+        w.agent("t1", Some("idle"));
+        b.tick(&f);
+        b.tick(&f);
+        assert_eq!(w.sent().len(), 1, "{state}: 終わったところで 1 回だけ送る");
+    }
+    // 終わらないターンには、しばらくして送る
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.put(12, 'a');
+    w.agent("t1", Some("working"));
+    b.submit("a1", 0, 1, merge_intent(12, 'a', DAY));
+    b.run_until(&f, MID_TURN_SECS);
+    assert!(w.sent().is_empty());
+    b.run_until(&f, MID_TURN_SECS + 15);
+    assert_eq!(w.sent().len(), 1);
+}
+
+#[test]
+fn terminals_without_the_conversation_get_nothing() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    for (n, edit) in [
+        (1, None),
+        (2, Some(("labels", json!({"pjp.ticket": "ABC-9"})))),
+    ] {
+        let addr = format!("t{n}");
+        match edit {
+            // t1: Claude が終わって shell に替わった
+            None => w.with(|s| {
+                let t = s.terminals.get_mut(&addr).unwrap();
+                t["foreground"] = json!({"name": "bash", "argv": ["/bin/bash"]});
+                t["status"] = Value::Null;
+            }),
+            // t2: 別の会話の端末になった
+            Some((k, v)) => w.with(|s| s.terminals.get_mut(&addr).unwrap()[k] = v),
+        }
+    }
+    w.put(12, 'a');
+    b.submit("a1", 0, 1, merge_intent(12, 'a', DAY));
+    b.submit("a2", 0, 2, merge_intent(12, 'a', DAY));
+    let rep = b.tick(&f);
+    assert!(w.sent().is_empty());
+    assert!(
+        rep.lines
+            .iter()
+            .any(|l| l.contains("エージェントが動いていない")),
+        "{rep:?}"
+    );
+    assert!(
+        rep.lines.iter().any(|l| l.contains("替わっている (ABC-9)")),
+        "{rep:?}"
+    );
+    // 送れなかった知らせは、もう送らない (読む側が拾う)
+    assert!(!b.tick(&f).busy);
+}
+
+#[test]
+fn an_undelivered_turn_moves_to_another_conversation() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.with(|s| {
+        s.config = None;
+        s.terminals.remove("t2");
+    });
+    w.put(12, 'a');
+    b.submit("a1", 0, 1, merge_intent(12, 'a', DAY));
+    b.submit("a2", 1, 2, merge_intent(12, 'a', DAY));
+    b.tick(&f);
+    assert_eq!(b.repo.lease().unwrap(), None, "届かなかった番の札は外す");
+    b.tick(&f);
+    let l = b.repo.lease().unwrap().unwrap();
+    assert_eq!(l.owner, "hc:host-a/t1");
+    assert_eq!(b.kinds(), ["merge-turn", "merge-turn"]);
+    assert_eq!(w.sent().len(), 1);
+    // 番の会話が merge したら、札を外して両方に知らせる (届かない t2 には読む側で)
+    w.merge_by_hand(12, 40);
+    f.advance(40);
+    b.tick(&f);
+    assert_eq!(b.kinds().last(), Some(&"merged"));
+    assert_eq!(b.repo.lease().unwrap(), None);
+}
+
+#[test]
+fn another_process_in_the_step_is_busy() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    let held = b.repo.exec_lock(Duration::ZERO).unwrap().unwrap();
+    let got = tick(&f, &b.store, &b.repo, &mut Contains::new(), Duration::ZERO).unwrap();
+    assert_eq!(got, Tick::Busy);
+    drop(held);
+    assert!(matches!(
+        tick(&f, &b.store, &b.repo, &mut Contains::new(), Duration::ZERO).unwrap(),
+        Tick::Done(_)
+    ));
+}
+
+#[test]
+fn fingerprints_ignore_numbers_and_hashes() {
+    assert_eq!(
+        fingerprint("GraphQL: Pull request #12 is not mergeable at 0123abcd (1.5s)"),
+        fingerprint("GraphQL: Pull request #345 is not mergeable at fedcba9876 (20.1s)")
+    );
+    assert_ne!(fingerprint("rate limit"), fingerprint("rule violations"));
+    // 英単語は hash とみない
+    assert_eq!(fingerprint("the branch is behind"), "the branch is behind");
+}

@@ -676,7 +676,7 @@ HEAD の runner に合う exe を落として起こす。minimum の PC に Visu
 
 ### ハブと子の道具 (pjp-tools)
 
-ハブと子の道具 (入口 `pjp` と、`pjp hub`・`pjp child`・`pjp mark`・`pjp pack`・`pjp render` が起こす `pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`) は、public な
+ハブと子の道具 (入口 `pjp` と、`pjp hub`・`pjp child`・`pjp mark`・`pjp pack`・`pjp render`・`pjp mq` が起こす `pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`・`pjp-mq`) は、public な
 dotfiles の workspace `nix/pkgs/pjp-tools` にある。Windows には、CI ([`.github/workflows/pjp-tools-release.yml`](../.github/workflows/pjp-tools-release.yml)) が作って
 GitHub の Release に置いた exe を、runner の手順 `pjp-tools` (order 54。`herdrHub`・`privateSkills`・`windowsAgy` のいずれかのホスト) が確かめて置く。形は [runner の exe (Release)](#runner-の-exe-release) と同じで、cargo の無い PC (Build Tools と
 rustup を入れない minimum の PC) でも入る。Linux は Nix の package (`nix/pkgs/pjp-tools/default.nix`)。経緯は dotfiles-private の ADR 124 (`docs/adr/124_*`)。
@@ -691,14 +691,14 @@ pjp --version                                # pjp <版>・key=<key>・pjp-skill
 
 - **key**: clone の HEAD の `nix/pkgs/pjp-tools` の git の tree の hash (`git rev-parse HEAD:nix/pkgs/pjp-tools`)。exe の中身は workspace の中身だけで
   決まる (workspace の外のファイルを exe に埋めない)
-- **Release**: tag `pjp-tools-<key の頭 12 字>` (prerelease)。asset は `pjp-tools-windows-x86_64.zip` (6 つの exe `pjp.exe`・`pjp-hub.exe`・`pjp-child.exe`・
-  `pjp-mark.exe`・`pjp-pack.exe`・`pjp-render.exe` を zip の root に。C ランタイムを静的にリンクし、`pjp.exe` に key を埋める) と `pjp-tools-windows-x86_64.zip.sha256`
+- **Release**: tag `pjp-tools-<key の頭 12 字>` (prerelease)。asset は `pjp-tools-windows-x86_64.zip` (7 つの exe `pjp.exe`・`pjp-hub.exe`・`pjp-child.exe`・
+  `pjp-mark.exe`・`pjp-pack.exe`・`pjp-render.exe`・`pjp-mq.exe` を zip の root に。C ランタイムを静的にリンクし、`pjp.exe` に key を埋める) と `pjp-tools-windows-x86_64.zip.sha256`
   (`<64 字の 16 進>  pjp-tools-windows-x86_64.zip`)。URL は `https://github.com/pollenjp/dotfiles/releases/download/<tag>/<asset>` で、REST API は呼ばない
 - **置き場**: 使う exe は `%LOCALAPPDATA%\dotfiles\bin\` (agent-selector・claude-<名前>・agy-git・codex-git と同じ。置き場をユーザーの PATH の末尾に足す)。key ごとの写しは
-  `%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に、6 つの exe と印 `verified` (key・出どころ (`release` か `cargo`)・6 つの exe の sha256 の行) を置く。
+  `%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に、7 つの exe と印 `verified` (key・出どころ (`release` か `cargo`)・7 つの exe の sha256 の行) を置く。
   印は写しの `pjp.exe --version` が `key=<key>` を名乗るのを確かめてから付け、写しの exe を替えたら効かない (落とし直す)。新しい方 (印の時刻) から、
   今の key を含めて 3 つの key の写しを残し、ほかは消す
-- **bin に写す**: 写しと sha256 が違う exe だけを写す (動いている exe も、退けてから置く)。入口の `pjp.exe` は最後に写す (ほかの 5 つが置けてから
+- **bin に写す**: 写しと sha256 が違う exe だけを写す (動いている exe も、退けてから置く)。入口の `pjp.exe` は最後に写す (ほかの 6 つが置けてから
   入口が現れる。隣の `pjp-<道具>.exe` が無い入口は終了コード 127 で終わり、ハブの hook の `pjp hub guard` が黙って効かなくなるため)。退けられずに書けなければ ⚠
   (pjp を使っている端末・会話を閉じてから流し直す)
 - 落とすのと解くのは PowerShell (`Invoke-WebRequest -UseBasicParsing`・`Expand-Archive`。launcher と同じ道具)
@@ -729,8 +729,8 @@ pjp --version                                # pjp <版>・key=<key>・pjp-skill
 
 公開 (CI) の決まりは runner の exe と同じ (上の「公開 (CI)」)。違うのは次だけ:
 
-- build の job は 6 つの exe を作り、Visual C++ の runtime の DLL を読まないこと (`dumpbin /dependents`)・zip を解いた `pjp.exe --version` の key・
-  `pjp-hub.exe --help` と `pjp.exe render --version` が 0 で終わることを確かめ、zip と `.sha256` を artifact (`pjp-tools-<key>`) に上げる。公開の script は
+- build の job は 7 つの exe を作り、Visual C++ の runtime の DLL を読まないこと (`dumpbin /dependents`)・zip を解いた `pjp.exe --version` の key・
+  `pjp-hub.exe --help` と `pjp.exe render --version`・`pjp.exe mq --version` が 0 で終わることを確かめ、zip と `.sha256` を artifact (`pjp-tools-<key>`) に上げる。公開の script は
   `.github/scripts/bin-release-publish.sh --id pjp-tools` (agent-selector 等と共通)
 - 公開の job が動くのは、repo の変数 `PJP_TOOLS_PUBLISH` が `true` の main の push か、main での手動の実行 (Actions の画面の「Run workflow」で `publish`
   に印) のときだけ。最初の Release は手動の実行で作り、PC で確かめてから変数を入れる (`gh variable set PJP_TOOLS_PUBLISH --body true -R pollenjp/dotfiles`)
@@ -1056,7 +1056,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 51 | `codex-agent-skills` | 同じく `%USERPROFILE%\.codex\skills\` へ (codex 向け。無効 skill は `codex-skills` と同じく除く) ([後述](#公開の-skill-置き場-agent-skills)) | `windowsCodex` | 有る |
 | 52 | `agy-superpowers` | superpowers の skill (版は `nix/pkgs/superpowers/release.json`) を `%USERPROFILE%\.gemini\config\skills\` へ中身を変えずに写す。写しが無ければ apply で tag の zip を落とし、SHA-256 と skill の名前を照らして `%LOCALAPPDATA%\dotfiles\superpowers\` に置く ([後述](#superpowers-の-skill-agycodex)) | `windowsAgy` | 有る |
 | 52 | `codex-superpowers` | 同じく `%USERPROFILE%\.codex\skills\` へ ([後述](#superpowers-の-skill-agycodex)) | `windowsCodex` | 有る |
-| 54 | `pjp-tools` | ハブと子の道具 (`pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`) の exe を、clone の HEAD の `nix/pkgs/pjp-tools` に合う key の Release から落とし (sha256 と `pjp.exe --version` の key を確かめ、`%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に写しと印を置く)、`%LOCALAPPDATA%\dotfiles\bin\` に置いて (入口の `pjp.exe` は最後に) ユーザーの PATH に足す。Release が無く cargo があれば手元で作る。sha256・key が合わない Release・写しの `pjp.exe` を起こせないときは止まる (cargo に戻らない。[後述](#ハブと子の道具-pjp-tools)) | `herdrHub`・`privateSkills`・`windowsAgy` のいずれか | 有る |
+| 54 | `pjp-tools` | ハブと子の道具 (`pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`・`pjp-mq`) の exe を、clone の HEAD の `nix/pkgs/pjp-tools` に合う key の Release から落とし (sha256 と `pjp.exe --version` の key を確かめ、`%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に写しと印を置く)、`%LOCALAPPDATA%\dotfiles\bin\` に置いて (入口の `pjp.exe` は最後に) ユーザーの PATH に足す。Release が無く cargo があれば手元で作る。sha256・key が合わない Release・写しの `pjp.exe` を起こせないときは止まる (cargo に戻らない。[後述](#ハブと子の道具-pjp-tools)) | `herdrHub`・`privateSkills`・`windowsAgy` のいずれか | 有る |
 | 55 | `notion-tokens` | ホストの値の `[notion.tokens]` (旧 `[claude.notion.tokens]`) から `%USERPROFILE%\.local\state\dotfiles\notion-tokens.json` を書き、宣言したプロファイルごとに `~/.config/pjp/env` の変数の行と、env の ACL を値を出さずに確かめて知らせる (Linux の home-manager と `bootstrap-notion-tokens` を 1 つにしたもの。env と ACL は書き換えない。[後述](#notion-の-api-キーの宣言-notiontokens)) | `windowsClaudeCode`・`windowsAgy`・`windowsCodex`・`privateSkills` のいずれか | 有る |
 | 55 | `pjp` | agent-skills-private (旧 claude-skills) の shim を (要れば) `cargo install` して `<CARGO_HOME>\bin\pjp-skills.exe` に置き、`pjp-skills --build` で道具を作る。前の手順が入れた `<CARGO_HOME>\bin\pjp.exe` (cargo の記録で pjp-shim のもの) は、公開の入口 `pjp` を覆うので外す。外すのは、公開の入口 (手順 `pjp-tools` が置く `pjp.exe` と `pjp-hub.exe`) が置かれていて、新しい shim を作れてから ([後述](#claude-skills-と-windows-のハブ-w0-2)) | `privateSkills` | 有る |
 | 60 | `child-rules` | 子の運用ルールの既定 (`nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md`) を、手順 `pjp-tools` が置いた `pjp-child.exe rules sync` で `%USERPROFILE%\.config\pjp\child-rules.md` に配る。手で直していなければ既定で書き換え、PC の側だけが変わっていれば残し、両方が変わっていれば書かずに差分と取り込み方を出す (衝突)。`--force` は元を `child-rules.md.dotfiles-bak-<日時>` に退避して既定に戻す ([後述](#子の運用ルールの既定-child-rulesmd)) | `herdrHub` | 有る |
@@ -4586,7 +4586,8 @@ repo の `custom-layouts.json` のレイアウトを、PC の `custom-layouts.js
   `custom-layouts.json` に commit していない変更があると、何も書かずに止まる。PC のファイルと記録には書かない (次の apply が、同じ中身と見て記録する)
 - **runner の clone (main の checkout) には取り込まない。** `--into` を省くと runner の clone に書き、commit していない変更が clone に残って、
   `dotfiles --self-update` の pull などの邪魔になる。省いて書いたときは、runner が clone の変更を戻す行 (`git -C $clone restore -- …`) と上の手順を出す
-- 取り込んだ PR には、ほかの PC の反映 (`dotfiles --self-update apply`) が要るので、`CHANGELOG.md` の `## Unreleased` にも 1 項足す
+- 取り込んだ PR には、ほかの PC の反映 (`dotfiles --self-update apply`) が要るので、PR の本文の「反映のときにすること」に書く (`CHANGELOG.md` は
+  版上げの PR で書く)
 - `chore/fancyzones-layouts` の branch か worktree が前の取り込みで残っていると `worktree add` が止まる。merge 済みなら上の片付けの行で消し、
   まだなら別の名前で切る
 - 中身は JSON として読んだ値で比べる (キーの順・字下げ・改行・エスケープの違いは同じとみなす)。エディターは閉じるたびに 5 つのファイルを

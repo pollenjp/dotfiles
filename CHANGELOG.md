@@ -8,8 +8,11 @@
 
 版を切る時機と手順:
 
-- 利用者の手元で反映 (Linux・WSL・macOS の `~/dotfiles/setup --self-update --update`・Windows の `dotfiles --self-update apply`) が要る変更 (新機能・修正) が main に入ったら、`## Unreleased` に溜めずに、その日のうちか作業の区切りで版を切ります。反映の要らない変更 (文書・CI など) は、次の版まで `## Unreleased` に溜めてかまいません。
-- 版上げの PR は `VERSION`・`nix/lib/version.nix`・`CHANGELOG.md` だけを変えます (`## Unreleased` を `## <版> — <YYYY-MM-DD>` へ上げ、頭に空の `## Unreleased` を残す)。merge の後に、merge の commit へタグ `v<版>` を付けて push すると、`.github/workflows/release.yml` が公式 Release を作ります。
+- **機能・修正の PR では、原則この `CHANGELOG.md` を書き換えません。** 並行して開いている PR どうしが `## Unreleased` で競合するためです。反映の要る変更なら、その PR の本文に「反映のときにすること」(利用者が打つコマンド・手で直すもの) を書いておきます。
+- 利用者の手元で反映 (Linux・WSL・macOS の `~/dotfiles/setup --self-update --update`・Windows の `dotfiles --self-update apply`) が要る変更 (新機能・修正) が main に入ったら、その日のうちか作業の区切りで版を切ります。反映の要らない変更 (文書・CI など) だけなら、次の版まで待ってかまいません。
+- 版上げの PR は `VERSION`・`nix/lib/version.nix`・`CHANGELOG.md` だけを変えます。前の版のタグより後に merge した PR を全部読み (`git log --first-parent v<前の版>..origin/main` の PR と、その本文)、頭の空の `## Unreleased` のすぐ下に `## <版> — <YYYY-MM-DD>` の節を足して、「反映のときにすること」と「変わったこと」を PR をまたいで 1 つにまとめて書きます (反映の順や、重なる手順は 1 つにする)。`## Unreleased` に残っている項があれば、この節へ移します。
+- 版上げの PR が開いている間は、ほかの PR を merge しません (`CHANGELOG.md` と版の作り直しになるため)。複数の会話から merge・release を頼むときは、`pjp mq` が順番に進めます (`nix/README.md` の「PR の merge と release を 1 本ずつ進める (pjp mq)」)。
+- merge の後に、merge の commit へタグ `v<版>` を付けて push すると、`.github/workflows/release.yml` が公式 Release を作ります。
 
 ## Unreleased
 

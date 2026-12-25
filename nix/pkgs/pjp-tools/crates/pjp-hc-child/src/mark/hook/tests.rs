@@ -262,6 +262,106 @@ fn prompt_reads_bom_input() {
 }
 
 /// 答えの後始末でターンを続けさせない。前の版の道具が残した label `pjp.asked` があっても、何もしない
+/// 偽の Runner の砂場に、`pjp mq` の知らせの箱を置く (宛先はチケット ABC-1 の端末 t8)。
+fn put_mq_event(f: &Fake, id: &str, summary: &str) {
+    let dir = f
+        .state_dir()
+        .unwrap()
+        .join("mq/repos/github.com/owner/demo-repo");
+    std::fs::create_dir_all(&dir).unwrap();
+    let ev = json!({
+        "schema": 1,
+        "id": id,
+        "at": "2026-11-16T10:05:00+09:00",
+        "kind": "merged",
+        "repo": "github.com/owner/demo-repo",
+        "pr": 12,
+        "intent_ids": ["i1"],
+        "targets": [{"via": "hc", "terminal": "t8", "ticket": "ABC-1", "machine": "host-a"}],
+        "summary": summary,
+    });
+    let path = dir.join("outbox.jsonl");
+    let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+    text.push_str(&format!("{ev}\n"));
+    std::fs::write(path, text).unwrap();
+}
+
+#[test]
+fn prompt_brings_unread_mq_notices_once() {
+    // ユーザーの発言でなくても (子の報告が届いたときも) 差し込む
+    for text in ["こんにちは", "<hc from=\"wsl1/t13\">ABC-2: x</hc>"] {
+        let f = fake(
+            with_labels(json!({"pjp.role": "hub"})),
+            Some(&prompt_input(text)),
+        );
+        put_mq_event(&f, "e1", "owner/demo-repo #12 を merge した");
+        let (code, out, err) = hook(&f, &["prompt"]);
+        assert_eq!((code, err.as_str()), (OK, ""), "{text}");
+        let ctx = output_json(&out)["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(ctx, "pjp mq: owner/demo-repo #12 を merge した", "{text}");
+        // 2 回目は出ない
+        let (_, out, _) = hook(&f, &["prompt"]);
+        assert_eq!(out, "", "{text}");
+    }
+}
+
+#[test]
+fn prompt_brings_mq_notices_by_ticket_and_with_the_answer() {
+    // 端末が替わった会話も、チケットで受け取る。答えを待つ印の知らせと 1 つの文脈にまとめる
+    let f = fake(
+        with_labels(
+            json!({"pjp.role": "hub", "pjp.ticket": "ABC-1", "pjp.asking": "どちらにするか"}),
+        ),
+        Some(&prompt_input("A で")),
+    )
+    .env("HC_TERMINAL_ID", "t40");
+    put_mq_event(&f, "e1", "owner/demo-repo #12 を merge した");
+    let (_, out, err) = hook(&f, &["prompt"]);
+    let ctx = output_json(&out)["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(ctx.contains("答えを待つ印"), "{ctx}");
+    assert!(ctx.contains("\n\npjp mq: owner/demo-repo #12"), "{ctx}");
+    assert_eq!(err, "");
+    // 別のチケットの端末には出さない
+    let f = fake(
+        with_labels(json!({"pjp.role": "hub", "pjp.ticket": "ABC-9"})),
+        Some(&prompt_input("こんにちは")),
+    )
+    .env("HC_TERMINAL_ID", "t40");
+    put_mq_event(&f, "e1", "owner/demo-repo #12 を merge した");
+    assert_eq!(hook(&f, &["prompt"]).1, "");
+}
+
+#[test]
+fn a_pushed_mq_notice_is_not_the_user() {
+    // 常駐が端末へ送った知らせで、答えを待つ印を外さない
+    let text = crate::mqbox::tagged("[pjp mq] owner/demo-repo #12 を merge した (0123abc)");
+    assert!(!from_user(&text));
+    let f = fake(
+        with_labels(json!({"pjp.role": "hub", "pjp.asking": "どちらにするか"})),
+        Some(&prompt_input(&text)),
+    );
+    let (code, out, err) = hook(&f, &["prompt"]);
+    assert_eq!((code, out.as_str(), err.as_str()), (OK, "", ""));
+    assert!(label_calls(&f).is_empty());
+}
+
+#[test]
+fn prompt_without_the_mq_box_does_not_ask_hc() {
+    // 箱のディレクトリが無ければ、子の報告では hc も起こさない
+    let f = fake(
+        Hcs::default(),
+        Some(&prompt_input("<hc from=\"wsl1/t13\">ABC-1: x</hc>")),
+    );
+    assert_eq!(hook(&f, &["prompt"]).1, "");
+    assert!(f.calls().is_empty(), "{:?}", f.calls());
+}
+
 #[test]
 fn stop_never_continues_for_a_question() {
     for labels in [

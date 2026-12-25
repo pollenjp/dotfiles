@@ -1,4 +1,4 @@
-# ハブと子の道具 (pjp hub・pjp child・pjp mark・pjp pack) と入口 pjp の workspace (dotfiles-private の ADR 124)。使い方と配り方は
+# ハブと子の道具 (pjp hub・pjp child・pjp mark・pjp pack・pjp mq) と入口 pjp の workspace (dotfiles-private の ADR 124)。使い方と配り方は
 # nix/README.md と win/README.md の「ハブと子の道具 (pjp-tools)」、この workspace の README.md。
 #
 # Linux は default.nix の package (home には modules/pjp-tools.nix が入れる)、Windows は CI (.github/workflows/pjp-tools-release.yml) が

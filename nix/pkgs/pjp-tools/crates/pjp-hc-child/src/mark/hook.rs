@@ -19,6 +19,8 @@
 //!   `pjp hub panel check` と同じ) に照らし、まだ知らせていない誤り・警告があれば 1 回だけ続けさせる (木の漏れと同じ作り)
 //! - panel を開いていない会話 (mark/panel_open.rs): panel を使えるハブで label `pjp.panel` が無ければ、prompt は最初の発言で
 //!   開くコマンド (`pjp hub panel open`) を文脈に差し込み、stop はその会話で 1 回だけ続けさせる (ほかの文脈と 1 つにまとめる)
+//! - `pjp mq` の知らせの読み残し (mqbox.rs): prompt は、この端末 (かチケット) 宛てで届いていないものを 1〜3 行にして差し込み、読んだと
+//!   控える (子の報告が届いたときも。`pjp mq` を使っていないマシンでは、箱のディレクトリを 1 回見るだけ)
 //! - panel の出し直し (push.rs の `hook_hc`): stop は label `pjp.panel` の正本を、前に出した時から変わった出し先 (herdr-app の写し・
 //!   cc-pages) にだけ出し直す (続けさせた回も。誤りのある正本は出さない。ターンは止めない。cc-pages の session id は Claude Code の形の
 //!   入力のときだけ)
@@ -38,8 +40,9 @@ use pjp_core::exit;
 use pjp_core::text::{decode_text, json_ascii};
 use serde_json::{Value, json};
 
-use super::{LABEL_ASKING, USAGE, panel, panel_open};
+use super::{LABEL_ASKING, LABEL_TICKET, USAGE, panel, panel_open};
 use crate::hc::{Hc, Runner, label_of};
+use crate::mqbox::{self, Boxes, CallerInfo};
 
 /// hook の hc の待ち (1 回ごと)。UserPromptSubmit の hook の既定の打ち切り (30 秒) より前に終える。
 const HOOK_HC_TIMEOUT: Duration = Duration::from_secs(10);
@@ -264,7 +267,13 @@ fn prompt(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnM
         !user && panel::hc_report(text).is_some_and(|(_, body)| !panel::pr_urls(body).is_empty());
     // panel を使えるハブ (開いていなければ、最初の発言で開くコマンドを知らせる。mark/panel_open.rs)
     let open = panel_open::usable(r);
-    if !(user || report || open) {
+    // pjp mq の知らせの箱があるか (無ければここで終わり。hc も起こさない)
+    let boxes = r
+        .state_dir()
+        .ok()
+        .map(|d| Boxes::at(&d))
+        .filter(Boxes::exists);
+    if !(user || report || open || boxes.is_some()) {
         noop(out);
         return;
     }
@@ -281,6 +290,18 @@ fn prompt(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnM
     }
     if report && let Some(ctx) = panel::on_report(r, &id, &term, text, note) {
         parts.push(ctx);
+    }
+    if let Some(boxes) = &boxes {
+        // マシンの名前は渡さない (箱はこのマシンのもので、端末の住所はこの core のもの)
+        let me = CallerInfo {
+            via: "hc".to_owned(),
+            terminal: Some(id.clone()),
+            ticket: value_of(&term, LABEL_TICKET).map(ToOwned::to_owned),
+            ..CallerInfo::default()
+        };
+        if let Some(ctx) = mqbox::prompt_note(r, boxes, &me, note) {
+            parts.push(ctx);
+        }
     }
     if open
         && let Some(ctx) =

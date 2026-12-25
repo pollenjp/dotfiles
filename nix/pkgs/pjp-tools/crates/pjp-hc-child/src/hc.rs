@@ -281,6 +281,8 @@ pub struct Hc<'a> {
     r: &'a dyn Runner,
     /// `get`・`json` (`label`・`ls`)・`kill`・`rm` の待ち。
     timeout: Duration,
+    /// 打った端末を hc に知らせるか ([`Hc::unnamed`])。
+    named: bool,
 }
 
 impl<'a> Hc<'a> {
@@ -290,7 +292,19 @@ impl<'a> Hc<'a> {
 
     /// 待ちを替えた呼び口 (Claude Code の hook は、hook の打ち切りより前に終えるよう短く待つ)。
     pub fn with_timeout(r: &'a dyn Runner, timeout: Duration) -> Self {
-        Self { r, timeout }
+        Self {
+            r,
+            timeout,
+            named: true,
+        }
+    }
+
+    /// 打った端末を hc に知らせない呼び口 (`HC_TERMINAL_ID` を渡さない)。hc は、状態を報せるエージェントの端末から送った文を
+    /// `<hc from="<その端末>">` で包むので、道具が自分の札で包んだ文は、これで送る (札が二重になり、その会話からの文と読まれる)。
+    #[must_use]
+    pub fn unnamed(mut self) -> Self {
+        self.named = false;
+        self
     }
 
     /// hc が PATH にあるか。無ければ設定の誤り。
@@ -306,8 +320,12 @@ impl<'a> Hc<'a> {
 
     /// hc を打つ (ホームを今のフォルダにして起こす。[`pjp_core::herdr::command`])。
     fn call(&self, args: &[String], timeout: Duration) -> Result<Output> {
-        self.r
-            .run(&herdr::command("hc").args(args).timeout(timeout))
+        let cmd = herdr::command("hc").args(args).timeout(timeout);
+        self.r.run(&if self.named {
+            cmd
+        } else {
+            cmd.env_remove("HC_TERMINAL_ID")
+        })
     }
 
     /// hc を打ち、成功なら stdout を JSON で読む。hc が断った・落ちたら内側の Err。

@@ -1,0 +1,643 @@
+//! 決めたことを行う: 1 回の回し方 ([`tick`])・条件つきの merge・知らせの届け方 ([`deliver`])。
+//!
+//! どこで落ちても、次の回が続きを正しく進める形にしてある。
+//!
+//! - merge の後・知らせを書く前に落ちた: 依頼は待っているまま残り、次の回が GitHub の「merge 済み」を見て知らせる (2 度目の merge は
+//!   打たない)
+//! - 札を取った後・番の知らせを書く前に落ちた: 次の回が、知らせの無い番の札を見て知らせ直す
+//! - 知らせを端末へ送っている途中に落ちた: 送る前に控え (`sending`) を書くので、次の回は送り直さない。読む側 (`pjp mq wait`・hook) が
+//!   しばらく後に拾う
+
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use pjp_core::process::Cmd;
+use pjp_core::time::Timestamp;
+use pjp_core::{Error, Result};
+use pjp_hc_child::child::not_typeable;
+use pjp_hc_child::deliver::{self as typing, After};
+use pjp_hc_child::hc::{Hc, Runner, first_line, label_of};
+use pjp_hc_child::mark::LABEL_TICKET;
+use pjp_hc_child::mqbox::{AckState, tagged, turn_is_live};
+use serde_json::{Value, json};
+
+use crate::decide::{
+    Action, Decision, EventDraft, LeaseDraft, after_repair, decide, decide_local, escalation,
+    merged_event, plus, stalled,
+};
+use crate::model::{
+    CallerInfo, EventKind, Lease, LeasePurpose, MergeMethod, MqConfig, OutboxEvent, RepoKey,
+    is_full_sha, repo_config,
+};
+use crate::observe::{Contains, Observation, clean, confirm, observe};
+use crate::store::{LocalState, RepoStore, Store, new_id};
+
+/// `gh pr merge` を待つ長さ。
+const MERGE_TIMEOUT: Duration = Duration::from_secs(120);
+/// `gh pr view` を待つ長さ。
+const VIEW_TIMEOUT: Duration = Duration::from_secs(30);
+/// 知らせを送る前に hc へ聞く待ち。
+const HC_TIMEOUT: Duration = Duration::from_secs(20);
+/// 端末へ送る知らせの古さの上限 (秒)。これより古いものは、読む側だけが見せる。
+const PUSH_SECS: i64 = 86_400;
+/// ターンの途中の会話へ、送るのを控える長さ (出来事からの秒)。依頼した会話は続けて `pjp mq wait` を打つので、その前に送ると、同じ知らせが
+/// 2 度 (待ちの答えと、後から読まれる発言で) 届く。過ぎても終わらないターンには送る (発言として、次の区切りで読まれる)。
+const MID_TURN_SECS: i64 = 120;
+
+/// 1 回の結果。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Report {
+    /// したこと (1 行ずつ)。
+    pub lines: Vec<String>,
+    /// まだ見ているものがあるか (待っている依頼・生きた札・届けていない知らせ)。
+    pub busy: bool,
+    pub waiting: Option<String>,
+    pub next_eval_at: Option<Timestamp>,
+    /// GitHub か設定を読めなかったわけ (時間をおいて見直す)。
+    pub trouble: Option<String>,
+}
+
+/// [`tick`] の結果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tick {
+    /// ほかの process が 1 手を進めている。
+    Busy,
+    Done(Report),
+}
+
+/// 1 回だけ進める: 手元と GitHub を読み、次の 1 手を決めて行い、知らせを届ける。`limit` のうちに錠を取れなければ [`Tick::Busy`]。
+/// `known` は、タグが commit を含むかの控え (process の間使い回す)。
+pub fn tick(
+    r: &dyn Runner,
+    store: &Store,
+    repo: &RepoStore,
+    known: &mut Contains,
+    limit: Duration,
+) -> Result<Tick> {
+    let Some(exec) = repo.exec_lock(limit)? else {
+        return Ok(Tick::Busy);
+    };
+    let now = r.now()?;
+    let state = repo.load(store, now)?;
+    let (decision, trouble) = plan(r, store, repo, &state, known, now)?;
+    let mut report = Report {
+        waiting: decision.view.waiting_reason.clone(),
+        next_eval_at: decision.view.next_eval_at,
+        trouble,
+        ..Report::default()
+    };
+    apply(r, store, repo, &state, decision, now, &mut report.lines)?;
+    drop(exec);
+    // 送るのは時間がかかりうる (書きかけの入力を待つ) ので、1 手の錠を外してから
+    report.lines.extend(deliver(r, store, repo)?);
+    let now = r.now()?;
+    let after = repo.load(store, now)?;
+    // 止めてある repo は、動かす (resume) まで見なくてよい
+    let working = after.has_pending() || after.lease.as_ref().is_some_and(|l| l.alive(now));
+    report.busy = (working && !after.circuit.paused) || undelivered(repo, &after.events, now)?;
+    Ok(Tick::Done(report))
+}
+
+/// 次の 1 手を決めるだけで、何も書かない (`pjp mq tick --dry-run`)。
+pub fn preview(
+    r: &dyn Runner,
+    store: &Store,
+    repo: &RepoStore,
+    known: &mut Contains,
+) -> Result<(Decision, Option<String>)> {
+    let now = r.now()?;
+    let state = repo.load(store, now)?;
+    plan(r, store, repo, &state, known, now)
+}
+
+/// 決める。GitHub か設定を読めなければ、することの無い判断と、そのわけ。
+fn plan(
+    r: &dyn Runner,
+    store: &Store,
+    repo: &RepoStore,
+    state: &LocalState,
+    known: &mut Contains,
+    now: Timestamp,
+) -> Result<(Decision, Option<String>)> {
+    if let Some(d) = decide_local(now, state) {
+        return Ok((d, None));
+    }
+    let seen = look(r, store, &repo.key, state, known);
+    match seen {
+        Ok((config, obs)) => Ok((decide(now, &config, state, &obs), None)),
+        Err(e) => {
+            let why = e.message().to_owned();
+            Ok((stalled(now, state, &why), Some(why)))
+        }
+    }
+}
+
+/// GitHub の今と、使う設定。
+pub fn look(
+    r: &dyn Runner,
+    store: &Store,
+    repo: &RepoKey,
+    state: &LocalState,
+    known: &mut Contains,
+) -> Result<(MqConfig, Observation)> {
+    let mut obs = observe(r, repo, &state.watched_prs())?;
+    let (config, _) = store
+        .user_config()?
+        .apply(repo, repo_config(obs.config.as_deref())?);
+    // 版が出たかを比べるのは、要る PR が全部 merge された依頼の分だけ
+    let commits: BTreeSet<String> = state
+        .pending_releases()
+        .iter()
+        .filter_map(|q| {
+            q.requires
+                .iter()
+                .map(|n| obs.prs.get(n)?.merge_commit.clone())
+                .collect::<Option<Vec<String>>>()
+        })
+        .flatten()
+        .collect();
+    if !commits.is_empty() {
+        confirm(r, repo, &mut obs, &commits, known)?;
+    }
+    Ok((config, obs))
+}
+
+/// 決めたことを順に行い、写しを書く。
+fn apply(
+    r: &dyn Runner,
+    store: &Store,
+    repo: &RepoStore,
+    state: &LocalState,
+    decision: Decision,
+    now: Timestamp,
+    lines: &mut Vec<String>,
+) -> Result<()> {
+    for action in decision.actions {
+        match action {
+            Action::DropLease { why } => {
+                repo.drop_lease()?;
+                store.audit(now, Some(&repo.key), "lease-drop", json!({"why": why}))?;
+                lines.push(format!("{}: 札を外した ({why})", repo.key));
+            }
+            Action::EmitEvent(e) => {
+                let ev = emit(store, repo, e, now)?;
+                lines.push(ev.summary);
+            }
+            Action::ExecuteMerge { pr, head, method } => {
+                merge(r, store, repo, pr, &head, method, now, lines)?;
+            }
+            Action::LogShadowMerge { pr, head, method } => {
+                store.audit(
+                    now,
+                    Some(&repo.key),
+                    "shadow-merge",
+                    json!({"pr": pr, "head": head, "method": method.name()}),
+                )?;
+                lines.push(format!(
+                    "{} #{pr}: 機械なら --{} で merge した所 (shadow)",
+                    repo.key,
+                    method.name()
+                ));
+            }
+            Action::AcquireMergeLease(l) => {
+                if !take(store, repo, LeasePurpose::Merge, l, now, lines)? {
+                    break;
+                }
+            }
+            Action::AcquireReleaseLease(l) => {
+                if !take(store, repo, LeasePurpose::Release, l, now, lines)? {
+                    break;
+                }
+            }
+            Action::OpenReleaseBreaker { why } => {
+                repo.update_circuit(|c| c.release_breaker.trip(&why, now))?;
+                store.audit(now, Some(&repo.key), "release-breaker", json!({"why": why}))?;
+            }
+        }
+    }
+    let mut view = decision.view;
+    view.lease = repo.lease()?.filter(|l| l.alive(now));
+    view.paused = state.circuit.paused;
+    repo.write_view(&view)
+}
+
+/// 番の札を取る。GitHub を読んでいる間に止められた・当たる依頼が取り消された・ほかが先に札を取ったなら false (番の知らせも出さない)。
+fn take(
+    store: &Store,
+    repo: &RepoStore,
+    purpose: LeasePurpose,
+    l: LeaseDraft,
+    now: Timestamp,
+    lines: &mut Vec<String>,
+) -> Result<bool> {
+    let fresh = repo.load(store, now)?;
+    let pending: BTreeSet<String> = fresh
+        .pending_merges()
+        .into_iter()
+        .flat_map(|m| m.intent_ids)
+        .chain(fresh.pending_releases().into_iter().map(|q| q.id))
+        .collect();
+    if fresh.circuit.paused || !l.intent_ids.iter().all(|i| pending.contains(i)) {
+        lines.push(format!(
+            "{}: 番を渡す直前に止められたか取り消されたので、渡さない",
+            repo.key
+        ));
+        return Ok(false);
+    }
+    let want = Lease {
+        owner: l.owner,
+        purpose,
+        acquired_at: now,
+        expires_at: plus(now, l.ttl_seconds),
+        reason: l.reason,
+        intent_ids: l.intent_ids,
+    };
+    match repo.take_lease(want, now)? {
+        Ok(l) => {
+            store.audit(now, Some(&repo.key), "lease-take", l.to_json())?;
+            Ok(true)
+        }
+        Err(cur) => {
+            lines.push(format!("{}: {} が先に札を取っていた", repo.key, cur.owner));
+            Ok(false)
+        }
+    }
+}
+
+/// 知らせを 1 件書く (届けるのは [`deliver`])。
+pub fn emit(store: &Store, repo: &RepoStore, e: EventDraft, now: Timestamp) -> Result<OutboxEvent> {
+    let ev = OutboxEvent {
+        id: new_id(now),
+        at: now,
+        kind: e.kind,
+        repo: repo.key.slug(),
+        pr: e.pr,
+        intent_ids: e.intent_ids,
+        targets: e.targets,
+        summary: e.summary,
+        detail: e.detail,
+        tag: e.tag,
+        url: e.url,
+        merge_sha: e.merge_sha,
+    };
+    repo.append_event(&ev)?;
+    store.audit(now, Some(&repo.key), "event", ev.to_json())?;
+    Ok(ev)
+}
+
+/// PR `pr` を、承認した head のときだけ merge する。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "1 か所からだけ、行う事柄をそのまま渡す"
+)]
+fn merge(
+    r: &dyn Runner,
+    store: &Store,
+    repo: &RepoStore,
+    pr: u64,
+    head: &str,
+    method: MergeMethod,
+    now: Timestamp,
+    lines: &mut Vec<String>,
+) -> Result<()> {
+    // GitHub を読んでいる間に、止められた・取り消されたかもしれない
+    let fresh = repo.load(store, now)?;
+    let request = fresh
+        .pending_merges()
+        .into_iter()
+        .find(|m| m.pr == pr && m.head == head);
+    let Some(request) =
+        request.filter(|_| !fresh.circuit.paused && !fresh.circuit.merge_breaker.open)
+    else {
+        lines.push(format!(
+            "{} #{pr}: merge の直前に止められたか取り消されたので、merge しない",
+            repo.key
+        ));
+        return Ok(());
+    };
+    let name = repo.key.to_string();
+    let out = r.run(
+        &Cmd::new("gh")
+            .args([
+                "pr",
+                "merge",
+                &pr.to_string(),
+                "--repo",
+                &name,
+                &format!("--{}", method.name()),
+                "--match-head-commit",
+                head,
+            ])
+            .timeout(MERGE_TIMEOUT),
+    );
+    // 落ちた・時間切れでも、GitHub の側では merge が済んでいることがある。merge されたかは、見て決める
+    let seen = view_pr(r, &repo.key, pr);
+    let error = match &out {
+        Ok(o) if o.success() => None,
+        Ok(o) if o.timed_out => Some("gh pr merge が時間切れになった".to_owned()),
+        Ok(o) => Some(clean(first_line(&o.stderr), 200)),
+        Err(e) => Some(clean(e.message(), 200)),
+    };
+    store.audit(
+        now,
+        Some(&repo.key),
+        "merge",
+        json!({
+            "pr": pr, "head": head, "method": method.name(), "error": error,
+            "seen": seen.as_ref().map_or_else(|e| json!({"error": e.message()}), Clone::clone),
+        }),
+    )?;
+    let merged = seen
+        .as_ref()
+        .ok()
+        .filter(|v| v["state"] == "MERGED")
+        .map(|v| v["mergeCommit"]["oid"].as_str().map(ToOwned::to_owned));
+    if let Some(sha) = merged {
+        repo.update_circuit(|c| c.merge_breaker.succeed())?;
+        let url = seen
+            .ok()
+            .and_then(|v| v["url"].as_str().map(ToOwned::to_owned));
+        let e = merged_event(&repo.key, &request, sha.as_deref(), url);
+        lines.push(emit(store, repo, e, now)?.summary);
+        return Ok(());
+    }
+    let error = error.unwrap_or_else(|| {
+        "gh pr merge は通ったが、まだ merge されていない (merge queue か auto-merge の repo)"
+            .to_owned()
+    });
+    lines.push(format!("{name} #{pr}: merge できなかった ({error})"));
+    let opened =
+        repo.update_circuit(|c| c.merge_breaker.fail(&fingerprint(&error), &error, now))?;
+    if opened {
+        let why = format!("#{pr} の merge が続けて失敗したので、merge を止めた ({error})");
+        let e = escalation(&fresh, Some(pr), &why, after_repair(&repo.key));
+        lines.push(emit(store, repo, e, now)?.summary);
+    }
+    Ok(())
+}
+
+/// PR の今 (`gh pr view`)。merge の直後は GitHub の写しが遅れることがあるので、開いたままなら少し待って見直す。
+fn view_pr(r: &dyn Runner, repo: &RepoKey, pr: u64) -> Result<Value> {
+    let mut seen = look_pr(r, repo, pr)?;
+    for _ in 0..2 {
+        if seen["state"] != "OPEN" {
+            break;
+        }
+        r.sleep(Duration::from_secs(1));
+        seen = look_pr(r, repo, pr)?;
+    }
+    Ok(seen)
+}
+
+/// `gh pr view` を 1 回打つ (番号・状態・head・URL・merge の commit)。
+pub fn look_pr(r: &dyn Runner, repo: &RepoKey, pr: u64) -> Result<Value> {
+    let out = r.run(
+        &Cmd::new("gh")
+            .args([
+                "pr",
+                "view",
+                &pr.to_string(),
+                "--repo",
+                &repo.to_string(),
+                "--json",
+                "number,state,headRefOid,url,mergeCommit",
+            ])
+            .timeout(VIEW_TIMEOUT),
+    )?;
+    if !out.success() {
+        return Err(Error::failure(format!(
+            "gh pr view {pr} --repo {repo} が落ちました: {}",
+            if out.timed_out {
+                "時間切れ".to_owned()
+            } else {
+                clean(first_line(&out.stderr), 200)
+            }
+        )));
+    }
+    let v: Value = serde_json::from_str(out.stdout.trim())
+        .map_err(|e| Error::failure(format!("gh pr view の出力を読めません: {e}")))?;
+    if v["headRefOid"].as_str().is_some_and(is_full_sha) {
+        Ok(v)
+    } else {
+        Err(Error::failure(
+            "gh pr view の出力に headRefOid がありません",
+        ))
+    }
+}
+
+/// 失敗の文から、数 (番号・時間) と commit の hash を除いたもの (違う PR の同じ失敗を、同じ失敗とみる)。
+fn fingerprint(error: &str) -> String {
+    error
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let hash = w.len() >= 7 && w.bytes().all(|b| b.is_ascii_hexdigit());
+            if hash || w.starts_with(|c: char| c.is_ascii_digit()) {
+                "#".to_owned()
+            } else {
+                w.to_lowercase()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// まだ誰にも届けていない知らせがあるか。
+fn undelivered(repo: &RepoStore, events: &[OutboxEvent], now: Timestamp) -> Result<bool> {
+    for ev in events.iter().filter(|e| recent(e, now)) {
+        for t in &ev.targets {
+            if repo.files.acks(&t.key())?.get(&ev.id).is_none() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn recent(ev: &OutboxEvent, now: Timestamp) -> bool {
+    now.secs - ev.at.secs <= PUSH_SECS
+}
+
+/// 届けていない知らせを、宛先ごとに 1 回だけ届ける。`pjp mq wait` で待っている宛先には送らない (待っている方が読む)。hc の端末の
+/// 宛先には、その端末でエージェントが動いているときだけ文を送る (ターンの途中なら [`MID_TURN_SECS`] まで控え、次の回に見直す)。送れなければ
+/// 控えて、読む側に任せる。
+pub fn deliver(r: &dyn Runner, store: &Store, repo: &RepoStore) -> Result<Vec<String>> {
+    let now = r.now()?;
+    let mut lines = Vec::new();
+    let (events, _) = repo.files.events(None)?;
+    for ev in events.iter().filter(|e| recent(e, now)) {
+        for target in &ev.targets {
+            let dest = target.key();
+            if repo.files.acks(&dest)?.get(&ev.id).is_some()
+                || store
+                    .live_waiters()
+                    .contains(&pjp_hc_child::mqbox::dest_hash(&dest))
+            {
+                continue;
+            }
+            if !turn_is_live(ev, repo.files.lease()?.as_ref(), now) {
+                settle(repo, &dest, &ev.id, AckState::Read, "番が過ぎた", now)?;
+                continue;
+            }
+            let here = r.env("HC_TERMINAL_ID");
+            if here.is_some() && here == target.terminal {
+                // 会話が自分で打った tick・submit: 自分の端末には送らず、出力で知らせる
+                if settle(repo, &dest, &ev.id, AckState::Read, "tick", now)? {
+                    lines.push(format!("この会話へ: {}", message(ev)));
+                }
+                continue;
+            }
+            let term = terminal_of(r, target);
+            if now.secs - ev.at.secs < MID_TURN_SECS && term.as_ref().is_ok_and(mid_turn) {
+                continue;
+            }
+            if !settle(repo, &dest, &ev.id, AckState::Sending, "push", now)? {
+                continue;
+            }
+            let (state, note) = match term.and_then(|_| push(r, target, ev)) {
+                Ok(note) => (AckState::Pushed, note),
+                Err(why) => (AckState::Failed, why),
+            };
+            settle(repo, &dest, &ev.id, state, &note, r.now()?)?;
+            store.audit(
+                now,
+                Some(&repo.key),
+                "push",
+                json!({"event": ev.id, "to": dest, "ok": state == AckState::Pushed, "note": note}),
+            )?;
+            lines.push(format!(
+                "{} へ: {note} ({})",
+                target.label(),
+                ev.kind.name()
+            ));
+            if state == AckState::Failed && ev.kind.is_turn() {
+                // 番を渡した会話に届かなかった。札を持たせたままにせず、次の回に別の会話へ渡す
+                drop_turn(store, repo, ev, now)?;
+            }
+        }
+    }
+    Ok(lines)
+}
+
+/// 番 `ev` の札がまだあれば外す。
+fn drop_turn(store: &Store, repo: &RepoStore, ev: &OutboxEvent, now: Timestamp) -> Result<()> {
+    if repo.lease()?.is_some_and(|l| l.intent_ids == ev.intent_ids) {
+        repo.drop_lease()?;
+        store.audit(
+            now,
+            Some(&repo.key),
+            "lease-drop",
+            json!({"why": "番の知らせが届かなかった"}),
+        )?;
+    }
+    Ok(())
+}
+
+/// 控えを書く。新しく付ける控え ([`AckState::Sending`]・[`AckState::Read`]) は、まだ誰も届けていないときだけ書いて true。送った後の
+/// 結果は、いつも書く。
+fn settle(
+    repo: &RepoStore,
+    dest: &str,
+    event: &str,
+    state: AckState,
+    by: &str,
+    now: Timestamp,
+) -> Result<bool> {
+    let held = repo.files.state_lock()?;
+    let mut acks = repo.files.acks(dest)?;
+    let fresh = matches!(state, AckState::Sending | AckState::Read);
+    if fresh && acks.get(event).is_some() {
+        return Ok(false);
+    }
+    acks.set(event, state, now, by);
+    repo.files.write_acks(&held, &acks, now)?;
+    Ok(true)
+}
+
+/// 知らせ 1 件の文 (要旨と、することの行)。
+pub fn message(ev: &OutboxEvent) -> String {
+    match &ev.detail {
+        Some(d) => format!("[pjp mq] {}\n{d}", ev.summary),
+        None => format!("[pjp mq] {}", ev.summary),
+    }
+}
+
+/// 会話が後の手順 (報告・確かめ) で使う値の行: merge の commit の全部の桁・版・URL。
+pub fn facts(ev: &OutboxEvent) -> Option<String> {
+    let parts: Vec<String> = [
+        ev.merge_sha.as_ref().map(|s| format!("merge commit {s}")),
+        ev.tag.as_ref().map(|t| format!("版 {t}")),
+        ev.url.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!parts.is_empty()).then(|| parts.join("・"))
+}
+
+/// 端末へ送る文 (札つき)。
+fn pushed_text(ev: &OutboxEvent) -> String {
+    let mut text = message(ev);
+    // PR の URL は付けない (hook が、子の報告の PR とみて panel の木の漏れを知らせる)
+    if ev.kind == EventKind::Released
+        && let Some(f) = facts(ev)
+    {
+        text.push_str(&format!("\n{f}"));
+    }
+    tagged(&text)
+}
+
+/// 宛先の端末の今 (`hc get --json` の答え)。送ってよい端末でなければ、わけ。
+fn terminal_of(r: &dyn Runner, target: &CallerInfo) -> std::result::Result<Value, String> {
+    let Some(addr) = target.terminal.as_deref() else {
+        return Err("hc の端末の無い会話なので送らない".to_owned());
+    };
+    let hc = Hc::with_timeout(r, HC_TIMEOUT);
+    let text = |e: Error| e.message().to_owned();
+    hc.require().map_err(text)?;
+    let term = hc
+        .get(addr)
+        .map_err(text)?
+        .ok_or_else(|| "端末が無い (閉じた)".to_owned())?;
+    // 住所が、別の会話の端末に振り直されていないか
+    if let (Some(want), Some(has)) = (&target.ticket, label_of(&term, LABEL_TICKET))
+        && want != has
+    {
+        return Err(format!("端末の会話が替わっている ({has})"));
+    }
+    match not_typeable(r, &term) {
+        Some(why) => Err(why),
+        None => Ok(term),
+    }
+}
+
+/// 端末のエージェントが、ターンの途中か (動いているか、許可や問いの答えを待っている)。様子を報せないエージェントは false。
+fn mid_turn(term: &Value) -> bool {
+    matches!(
+        term["status"]["state"].as_str(),
+        Some("working" | "blocked")
+    )
+}
+
+/// 宛先の端末 ([`terminal_of`] で確かめたもの) へ送る。送れたら入力欄の様子、送れなければわけ。
+fn push(
+    r: &dyn Runner,
+    target: &CallerInfo,
+    ev: &OutboxEvent,
+) -> std::result::Result<String, String> {
+    let addr = target.terminal.as_deref().unwrap_or_default();
+    let hc = Hc::with_timeout(r, HC_TIMEOUT).unnamed();
+    let text = |e: Error| e.message().to_owned();
+    match typing::send(&hc, r, addr, &pushed_text(ev)).map_err(text)? {
+        Ok(sent) => Ok(match sent.after {
+            After::Taken => "送った".to_owned(),
+            After::Stuck => "送ったが、文が入力欄に残っている".to_owned(),
+            After::Blocked => "送ったが、確認の画面で止まっている".to_owned(),
+            After::Unknown(why) => format!("送った (受け取られたかは確かめられない: {why})"),
+        }),
+        Err(f) => Err(f.message),
+    }
+}
+
+#[cfg(test)]
+mod tests;

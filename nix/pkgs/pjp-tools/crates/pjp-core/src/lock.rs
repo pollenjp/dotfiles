@@ -2,6 +2,7 @@
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use crate::{Error, Result};
 
@@ -29,6 +30,24 @@ pub fn try_lock_exclusive(path: &Path) -> Result<Option<FileLock>> {
             format!("{} のロックを取れません", path.display()),
             &e,
         )),
+    }
+}
+
+/// [`lock_exclusive_for`] が見直す間隔。
+const RETRY: Duration = Duration::from_millis(25);
+
+/// `path` のロックを取る。`limit` のうちに取れなければ None (持ち主が止まっていても、待ち続けない)。
+pub fn lock_exclusive_for(path: &Path, limit: Duration) -> Result<Option<FileLock>> {
+    let deadline = Instant::now() + limit;
+    loop {
+        if let Some(lock) = try_lock_exclusive(path)? {
+            return Ok(Some(lock));
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(None);
+        }
+        std::thread::sleep(RETRY.min(left));
     }
 }
 
@@ -65,5 +84,28 @@ mod tests {
         assert!(try_lock_exclusive(&path).unwrap().is_none());
         drop(held);
         assert!(try_lock_exclusive(&path).unwrap().is_some());
+    }
+
+    #[test]
+    fn bounded_wait_gives_up_and_then_succeeds() {
+        let t = TempDir::new("lock-for");
+        let path = t.path().join("a.lock");
+        let held = lock_exclusive(&path).unwrap();
+        assert!(
+            lock_exclusive_for(&path, Duration::from_millis(60))
+                .unwrap()
+                .is_none()
+        );
+        let waiter = {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                lock_exclusive_for(&path, Duration::from_secs(20))
+                    .unwrap()
+                    .is_some()
+            })
+        };
+        std::thread::sleep(Duration::from_millis(40));
+        drop(held);
+        assert!(waiter.join().unwrap());
     }
 }
