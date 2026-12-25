@@ -954,7 +954,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 - `windowsT3Code` は、T3 Code を入れるホストが `[tools]` に `windowsT3Code = true` を書く (書かなければ `t3-code`・`t3-code-settings`・`t3-hub` の行は off。`t3-hub` は `herdrHub` も要る。[後述](#t3-code))。Claude に
   `CLAUDE_CODE_ENTRYPOINT=""` を渡すかは `[t3Code] clearClaudeEntrypoint` (書かなければ false で、`t3-code-settings` が settings.json からその要素を外す)
 - `windowsThorium` は、Thorium Reader を入れるホストが `[tools]` に `windowsThorium = true` を書く (書かなければ `thorium` の行は off。user スコープで UAC の確認は出ない。[後述](#thorium-reader))
-- `windowsOrca` は、Orca を入れるホストが `[tools]` に `windowsOrca = true` を書く (all では既定で on、minimum では書かなければ `orca`・`orca-cli-path`・`orca-settings`・`orca-update-delay`・`orca-hub` の行は off。`orca-hub` は `herdrHub` も要る。per-user の installer で UAC の確認は出ない。[後述](#orca))
+- `windowsOrca` は、Orca を入れるホストが `[tools]` に `windowsOrca = true` を書く (all では既定で on、minimum では書かなければ `orca`・`orca-agent-models`・`orca-cli-path`・`orca-settings`・`orca-update-delay`・`orca-hub` の行は off。`orca-hub` は `herdrHub` も要る。per-user の installer で UAC の確認は出ない。[後述](#orca))
 - `windowsGlab` は、GitLab CLI (`glab`) を入れるホストが `[tools]` に `windowsGlab = true` を書く (almost・all では既定で on、minimum では書かなければ `glab` の行は off。user スコープの Inno Setup で UAC の確認は出ず、版のずれも揃える。[後述](#gitlab-cli-glab))
 - `windowsAwsCli` は、AWS CLI (`aws`) を入れるホストが `[tools]` に `windowsAwsCli = true` を書く (almost・all では既定で on、minimum では書かなければ `aws-cli` の行は off。user スコープの WiX MSI で UAC の確認は出ず、版のずれも揃える。[後述](#aws-cli))
 - `windowsGcloud` は、Google Cloud CLI (`gcloud`) を入れるホストが `[tools]` に `windowsGcloud = true` を書く (almost・all では既定で on、minimum では書かなければ `gcloud` の行は off。GCS の bundled-python zip を固定 SHA-256 で展開し、UAC の確認は出ず、版のずれも揃える。[後述](#google-cloud-cli-gcloud))
@@ -1126,6 +1126,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 98 | `mise-shims-path` | mise の shims の置き場 (`%LOCALAPPDATA%\mise\shims`。環境変数 `MISE_DATA_DIR`・`XDG_DATA_HOME` があれば mise と同じくその下) を、ユーザーの PATH の頭 (最初の要素) に置く (無ければ頭に足し、ほかの所にあれば同じものを指す要素を全部抜いて頭へ移す。展開した絶対パスで、値の型と、ほかの要素の並びと `%VAR%` の書き方は変えない。`%VAR%` を展開して大文字小文字を見ずに比べる)。置き場がまだ無くても足す (mise が初めて道具を入れたときに作る)。足したら、新しく開く端末から効くことを ※ で出す。check と dry-run は読むだけ ([shims の置き場](#shims-の置き場)) | いつも | 有る |
 | 98 | `mise-tools` | `mise/dotfiles-tools.toml` の `[tools]` の道具 (go) を、固定した版で入れる。`mise where <道具>@<版>` で入っているかを見て、無ければ apply で `mise install <道具>@<版>` を打ち、読み直して確かめる (mise は `%USERPROFILE%` で起こす。PATH に無ければ winget の置き場の `mise.exe`)。版が全部の桁まで数字で書かれていなければ読まずに ⚠。mise のグローバルの設定の版が違う (`config.toml` が勝っている)・mise の `minimum_release_age` を過ぎた新しい版があるときは ※ で知らせる。check と dry-run は入れない ([mise で入れる道具 (go)](#mise-で入れる道具-go)) | いつも | 有る |
 | 98 | `op-reason-skill`・`agy-op-reason-skill`・`codex-op-reason-skill` | 手順 `op-reason` が入れた `%LOCALAPPDATA%\Programs\op-reason\SKILL.md` (op-reason の手引き。`op-reason --skill` と同じ中身) を、Claude Code・agy・Codex の skill の置き場の `op-reason\SKILL.md` に置く。違えば書き直す (op-reason を上げると写し直る)。claude-<名前> のアカウントへは `claude-accounts` が写す ([op-reason の手引き (skill)](#op-reason-の手引き-skill)) | `onePassword` と、`windowsClaudeCode`・`windowsAgy`・`windowsCodex` | 有る |
+| 98 | `orca-agent-models` | Orca の起動時デフォルトモデルと effort (TUI・Native Chat 共通の `agentLaunchChoices`) を、`agent-selector` (`nix/pkgs/agent-selector/src/choice.rs`) の既定 (`claude`・`antigravity`・`codex`) と同期する。Orca の profile の SQLite (`%APPDATA%\orca\profiles\<profile>\profile-state.db`) の settings の `agentLaunchChoices` を、`orca-update-delay` と共通の排他 (`%APPDATA%\orca\.profile-state-access` の `maintenance`)・二重チェック・バックアップ (`%LOCALAPPDATA%\dotfiles\state\orca-agent-models\backup\`) で、Orca が閉じているときだけ書く (権限設定・`defaultTuiAgent`・他エージェント・`fastMode` 等の他オプションはそのまま保持する)。Orca が動いていれば書かず、`[段 2: 画面]` の ※ で Orca を終えて流し直すよう出す。check と dry-run は読むだけ ([Orca の既定モデルと effort](#orca-の既定モデルと-effort)) | `windowsOrca` | 有る |
 | 98 | `orca-cli-path` | Orca の CLI (`orca.exe`) の置き場 `%LOCALAPPDATA%\Programs\orca\resources\bin` を、ユーザーの PATH の末尾に足す (展開した絶対パスで、値の型と、ほかの要素の `%VAR%` の書き方は変えない。`%VAR%` を展開して大文字小文字を見ずに比べ、入っていれば何もしない。`orca.exe` が無ければ足さない)。足したら、新しく開く端末から効くことを ※ で出す。check と dry-run は読むだけ ([Orca の CLI を PATH に足す](#orca-の-cli-を-path-に足す)) | `windowsOrca` | 有る |
 | 98 | `orca-hub` | Orca のハブ `%USERPROFILE%\o` を、手順 `pjp-tools` が置いた公開の `pjp-hub.exe init --dir %USERPROFILE%\o --flavor orca` で作り (作り済みなら雛形との差だけ直す。決め方は `hc-hub` と同じで、`pjp-hub.exe check` で差を見て、ほかの種類のハブなど init が止まる所では init を打たない)、Orca に登録する (2 行目。`orca repo list` に無ければ `orca repo add`。止まっている Orca は、登録を確かめた印が無いときだけ `orca open` で起こす。SSH の会話では起こさない。登録できなければ、Orca の画面で登録するよう `[段 2: 画面]` の ※ で出す。check と dry-run は `orca status`・`orca repo list` だけを打つ。[Orca のハブ](#orca-のハブ-o)) | `windowsOrca`・`herdrHub` | 有る |
 | 98 | `orca-settings` | Orca の匿名の使用状況データの送信 (テレメトリ) を切るユーザー環境変数 `ORCA_TELEMETRY_DISABLED=1` と `DO_NOT_TRACK=1` を確かめて書く (`t3-code-settings` の環境変数と同じ手。別の値が入っていれば上書きする。`DO_NOT_TRACK` はほかの道具の送信も止めうる)。書いたら Orca を終えて (タスクトレイからも) 起こし直すよう ※ で出す。check と dry-run は読むだけ ([Orca のテレメトリ](#orca-のテレメトリ)) | `windowsOrca` | 有る |
@@ -7327,7 +7328,8 @@ winget の `StablyAI.Orca` (electron-builder の per-user の nullsoft installer
   (dotfiles-private の ADR 153 (`docs/adr/153_win_orca_winget_*`))
 - dotfiles の版の猶予 (公開から 7 日) に合わせるため、Orca の Settings → Updates の「Update delay」を `7 days` にする (Orca は公開から指定の
   日数がたつまで新しい版を出さない)。runner の手順 `orca-update-delay` が、Orca が閉じているときに Orca の profile の SQLite に書く
-  ([後述](#orca-の-update-delay))。テレメトリはユーザー環境変数で切る ([後述](#orca-のテレメトリ))
+  ([後述](#orca-の-update-delay))。起動時のデフォルトモデルと effort (TUI・Native Chat 共通) も、runner の手順 `orca-agent-models` が
+  `agent-selector` の既定と同期する ([後述](#orca-の既定モデルと-effort))。テレメトリはユーザー環境変数で切る ([後述](#orca-のテレメトリ))
 
 ### Orca を入れる
 
@@ -7431,6 +7433,44 @@ Orca の profile の SQLite に書く (dotfiles-private の ADR 160 (`docs/adr/1
 | --- | --- |
 | `dotfiles check --steps orca-update-delay` | 今の値を出す (書くものがあれば、Orca が動いているか)。前に落ちた runner の印が残っていれば知らせる。何も書かない |
 | `dotfiles apply --steps orca-update-delay` | 前に落ちた runner の印があれば片付け、Orca が閉じていれば、db を写してから 7 日にする |
+
+### Orca の既定モデルと effort
+
+Orca の Settings → Agents にある各エージェント (`claude`・`antigravity`・`codex`) の起動時デフォルトモデルと effort を、`agent-selector`
+(`nix/pkgs/agent-selector/src/choice.rs`) の既定と揃える。runner の手順 `orca-agent-models` (order 98。Orca を入れる手順 `orca` の後に流れ、
+道具の switch も同じ `windowsOrca`) が、Orca が閉じているときに Orca の profile の SQLite に書く (dotfiles-private の ADR 184
+(`docs/adr/184_win_orca_agent_models_*`))。定数と `choice.rs` の既定の一致は runner の試験 (`orca_agent_models::tests::defaults_match_agent_selector`)
+が突き合わせる。
+
+値の置き場所と反映範囲は Orca 1.4.288 の実コードで確かめた:
+
+- `%APPDATA%\orca\profiles\<profile>\profile-state.db` の `profile_state_documents` (`domain = 'settings'`) の最上位キー `agentLaunchChoices` が、
+  TUI (`terminal`) と Native Chat (`chat`) の両方の既定設定の正本になる
+- TUI 起動 (`projectAgentLaunchProfile`) は `agentLaunchChoices[agent]` から `--model`・`--effort` (`codex` は `-m`・`-c model_reasoning_effort=...`)
+  を組み立て、権限設定 (`agentPermissionDefault`・`agentPermissionOverrides`) やユーザー引数 (`agentDefaultArgs`) と合成して起動する
+- Native Chat 起動 (`structuredLaunchSeedOptions`) は `[remembered(nativeChatSessionOptions), defaults(agentLaunchChoices), action, explicit]` の順で
+  重ねるため、`agentLaunchChoices` が前回のチャット選択履歴 (`nativeChatSessionOptions`) より優先される。そのため `nativeChatSessionOptions` は
+  書き換えず、チャット内での一時的なモデル切替が `dotfiles check` の差分にならない形にする
+- `antigravity` は Orca のモデルカタログ・Settings 画面・TUI 起動のいずれも family 名と effort を分ける (`gemini-4-neon` + `effort: "high"`) ため、
+  `agent-selector` の `AGY_DEFAULT_MODEL` (`gemini-4-neon-high`) を Orca の `parseAntigravityLevelModelId` と同じ規則で分解して書き込む
+
+手順がすること:
+
+- SQLite の読み書き・排他 (`participants`・`maintenance`・`orca status --json` 二重チェック)・stale maintenance の掃除・スキーマ検証は
+  `orca-update-delay` と同じ共通基盤 (`win/runner/src/steps/orca_profile_state/`) を使う。Orca が動いているときは書かず、`[段 2: 画面]` の ※ で
+  Orca を終えて (タスクトレイからも) `dotfiles apply --steps orca-agent-models` を流し直すよう出す
+- 書く前の db (と、あれば `-wal`) を `%LOCALAPPDATA%\dotfiles\state\orca-agent-models\backup\<UTC の時刻>-<pid>\` に写す (新しい方から 5 回分)
+- 書き換えるのは `agentLaunchChoices` の値のうち `claude`・`antigravity`・`codex` の `model` と `options.effort` だけ。`agentLaunchChoices` 内の
+  他エージェント、対象 3 エージェントの `fastMode`・`serviceTier` 等の他オプション、および `agentLaunchChoices` 外のトップレベル設定
+  (`defaultTuiAgent`・権限設定・`agentDefaultArgs`・`nativeChatSessionOptions` 等) のバイト列は変えない
+- 対象 3 エージェントがすでに揃っていれば書かない。確かめた形と違うときは書かず、Orca の Settings → Agents で手動設定するよう ※ で出す
+- やめるときは、ホストの値で `windowsOrca` を off にしても値は残る (runner は戻さない)。on のまま画面で変えても、次の apply で `agent-selector` の
+  既定に戻す
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles check --steps orca-agent-models` | 3 エージェントの今の設定と目標値の差を出す (書くものがあれば、Orca が動いているかも)。何も書かない |
+| `dotfiles apply --steps orca-agent-models` | 前に落ちた runner の印があれば片付け、Orca が閉じていれば、db を写してから `agentLaunchChoices` を揃える |
 
 ### Orca のハブ (~/o)
 

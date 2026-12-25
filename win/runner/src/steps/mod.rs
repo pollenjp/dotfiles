@@ -66,8 +66,10 @@ pub mod op_reason_hook;
 mod op_reason_ps1;
 pub mod op_reason_skill;
 pub mod opentofu;
+pub mod orca_agent_models;
 pub mod orca_cli_path;
 pub mod orca_hub;
+pub mod orca_profile_state;
 pub mod orca_settings;
 pub mod orca_update_delay;
 pub mod pending;
@@ -575,6 +577,9 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // Orca の Update delay を dotfiles の版の猶予にする (Orca が閉じているときだけ Orca の profile の SQLite を書く。Windows にしか無い
         // 手順。dotfiles-private の docs/adr/160_win_orca_update_delay_*)
         Box::new(orca_update_delay::OrcaUpdateDelay),
+        // Orca の起動時デフォルトモデルと effort を agent-selector の既定と同期する (Orca が閉じているときだけ Orca の profile の SQLite を
+        // 書く。Windows にしか無い手順。dotfiles-private の docs/adr/184_win_orca_agent_models_*)
+        Box::new(orca_agent_models::OrcaAgentModels),
         // T3 Code のハブ ~/t3-hub を公開の pjp-hub.exe init --flavor t3 で作る (Windows にしか無い手順。dotfiles-private の
         // docs/superpowers/specs/2026-12-16-t3-hub-split-design.md)
         Box::new(t3_hub::T3Hub),
@@ -732,6 +737,7 @@ mod tests {
                 (98, "mise-shims-path"),
                 (98, "mise-tools"),
                 (98, "op-reason-skill"),
+                (98, "orca-agent-models"),
                 (98, "orca-cli-path"),
                 (98, "orca-hub"),
                 (98, "orca-settings"),
@@ -1153,10 +1159,20 @@ mod tests {
             ApplyDecision::Run
         );
 
-        // 7. orca-update-delay: Ok のみ Skip、Manual は Lock::Stale 掃除のため Run
-        let oud = step_of("orca-update-delay");
-        assert_eq!(oud.apply_decision(&ctx, false, &ok), ApplyDecision::Skip);
-        assert_eq!(oud.apply_decision(&ctx, false, &manual), ApplyDecision::Run);
+        // 7. orca-update-delay・orca-agent-models: Ok のみ Skip、Manual は Lock::Stale 掃除のため Run
+        for id in ["orca-update-delay", "orca-agent-models"] {
+            let s = step_of(id);
+            assert_eq!(
+                s.apply_decision(&ctx, false, &ok),
+                ApplyDecision::Skip,
+                "{id}"
+            );
+            assert_eq!(
+                s.apply_decision(&ctx, false, &manual),
+                ApplyDecision::Run,
+                "{id}"
+            );
+        }
 
         // 8. herdr-app-keys・claude-skill-overrides: 記録破損の note が付いた Ok は Run
         let ok_with_note = [Outcome::new(Kind::Ok, "ok").note("記録が読めない")];
@@ -1455,6 +1471,7 @@ mod tests {
             "pin_updates/mod.rs",
             "fancyzones/mod.rs",
             "google_ime/mod.rs",
+            "orca_agent_models/mod.rs",
             "orca_update_delay/mod.rs",
             "cc_pages.rs",
             "superpowers_skills.rs",
