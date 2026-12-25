@@ -44,21 +44,27 @@ type WingetClient interface {
 // Backend aggregates OS-interacting dependencies so every resource can run natively on Windows
 // and deterministically in cross-platform unit tests.
 type Backend struct {
-	Env        EnvStore
-	Path       PathStore
-	Winget     WingetClient
-	HTTPClient *http.Client
-	Now        func() time.Time
+	Env           EnvStore
+	Path          PathStore
+	Winget        WingetClient
+	Registry      RegistryStore
+	Msi           MsiClient
+	TaskScheduler TaskSchedulerClient
+	HTTPClient    *http.Client
+	Now           func() time.Time
 }
 
 // NewDefault returns the production Backend for the current OS.
 func NewDefault() *Backend {
 	return &Backend{
-		Env:        newPlatformEnvStore(),
-		Path:       newPlatformPathStore(),
-		Winget:     NewExecWingetClient(nil),
-		HTTPClient: &http.Client{Timeout: 5 * time.Minute},
-		Now:        time.Now,
+		Env:           newPlatformEnvStore(),
+		Path:          newPlatformPathStore(),
+		Winget:        NewExecWingetClient(nil),
+		Registry:      newPlatformRegistryStore(),
+		Msi:           newPlatformMsiClient(),
+		TaskScheduler: newPlatformTaskSchedulerClient(),
+		HTTPClient:    &http.Client{Timeout: 5 * time.Minute},
+		Now:           time.Now,
 	}
 }
 
