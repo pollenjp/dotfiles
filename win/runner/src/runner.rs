@@ -574,8 +574,8 @@ fn execute_two_phase_apply(
     let mode = Mode::Apply { force };
     let mut rows = host_rows(&ctx.host);
     let mut active_earlier: Vec<&dyn Step> = Vec::new();
-    // Phase 2 で Apply して何かを変えた手順 (下流の手順に確かめ直させる)
-    let mut changed_ids: HashSet<&'static str> = HashSet::new();
+    // Phase 2 で Apply して何かを変えた手順 (下流の手順に確かめ直させる。tofu 等の移管元手順が変えたときは移管された手順 ID も含める)
+    let mut changed_ids: HashSet<String> = HashSet::new();
 
     for (step, slot) in steps.iter().zip(slots) {
         let info = step.info();
@@ -586,7 +586,7 @@ fn execute_two_phase_apply(
         let stale = step
             .apply_after_steps()
             .iter()
-            .any(|dep| changed_ids.contains(dep));
+            .any(|dep| changed_ids.contains(*dep));
         let checked = if slot.skipped_phase1 {
             None
         } else if stale {
@@ -614,12 +614,14 @@ fn execute_two_phase_apply(
                     .is_none_or(|c| step.apply_changed(&c.outcomes, &applied));
                 push_rows(&mut rows, &info, applied);
                 if changed {
-                    changed_ids.insert(info.id);
+                    changed_ids.insert(info.id.to_string());
+                    changed_ids.extend(step.delegated_step_ids(ctx));
                 }
                 for earlier in &active_earlier {
                     if earlier.rerun_after(ctx, info.id) {
                         rerun(ctx, mode, *earlier, info.id, &mut rows);
-                        changed_ids.insert(earlier.info().id);
+                        changed_ids.insert(earlier.info().id.to_string());
+                        changed_ids.extend(earlier.delegated_step_ids(ctx));
                     }
                 }
             }
@@ -2615,5 +2617,255 @@ mod tests {
         assert_eq!(recorded.len(), 2);
         assert!(recorded.contains(&("normal", Mode::Check)));
         assert!(recorded.contains(&("always-step", Mode::Check)));
+    }
+
+    /// OpenTofu 層へ移管された手順 (`delegated_step_ids`) は直列・並列 Check/DryRun・2 フェーズ Apply のいずれでも
+    /// `Kind::Info` ("OpenTofu 層へ移管済み (手順 tofu で管理)") として旧手順の `run()` を一切呼ばずにスキップされ、
+    /// かつ `tofu` が Phase 2 で変更を適用したときは移管手順を `apply_after_steps` に持つ後続手順が `recheck` される。
+    #[test]
+    fn delegated_steps_skip_legacy_execution_and_trigger_downstream_recheck() {
+        type Seen = std::sync::Arc<TrackedMutex<Vec<(&'static str, Mode)>>>;
+
+        struct LegacyProbe {
+            id: &'static str,
+            order: u16,
+            seen: Seen,
+        }
+        impl Step for LegacyProbe {
+            fn info(&self) -> StepInfo {
+                StepInfo {
+                    id: self.id,
+                    order: self.order,
+                    title: "legacy",
+                    gate: Gate::Always,
+                    ported: true,
+                }
+            }
+            fn run(&self, _ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
+                self.seen.lock().push((self.id, mode));
+                vec![Outcome::new(Kind::Ok, "legacy ran")]
+            }
+            fn apply_decision(
+                &self,
+                _ctx: &Ctx,
+                _force: bool,
+                check_outcomes: &[Outcome],
+            ) -> ApplyDecision {
+                crate::steps::skip_if_no_action(check_outcomes)
+            }
+        }
+
+        struct FakeTofu {
+            delegated: Vec<&'static str>,
+            installed_flag: std::sync::Arc<AtomicBool>,
+            will_change: bool,
+            seen: Seen,
+        }
+        impl Step for FakeTofu {
+            fn info(&self) -> StepInfo {
+                StepInfo {
+                    id: "tofu",
+                    order: 89,
+                    title: "fake tofu",
+                    gate: Gate::Always,
+                    ported: true,
+                }
+            }
+            fn delegated_step_ids(&self, _ctx: &Ctx) -> Vec<String> {
+                self.delegated.iter().map(|s| (*s).to_string()).collect()
+            }
+            fn run(&self, _ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
+                self.seen.lock().push(("tofu", mode));
+                if !self.will_change {
+                    return vec![Outcome::new(Kind::Ok, "no diff")];
+                }
+                match mode {
+                    Mode::Check | Mode::DryRun { .. } => {
+                        vec![Outcome::new(Kind::Missing, "plan +1")]
+                    }
+                    Mode::Apply { .. } => {
+                        self.installed_flag.store(true, Ordering::SeqCst);
+                        vec![Outcome::new(Kind::Ok, "applied +1")]
+                    }
+                }
+            }
+            fn apply_decision(
+                &self,
+                _ctx: &Ctx,
+                _force: bool,
+                check_outcomes: &[Outcome],
+            ) -> ApplyDecision {
+                crate::steps::skip_if_no_action(check_outcomes)
+            }
+        }
+
+        struct DownstreamOfMise {
+            installed_flag: std::sync::Arc<AtomicBool>,
+            seen: Seen,
+        }
+        impl Step for DownstreamOfMise {
+            fn info(&self) -> StepInfo {
+                StepInfo {
+                    id: "mise-tools",
+                    order: 98,
+                    title: "downstream",
+                    gate: Gate::Always,
+                    ported: true,
+                }
+            }
+            fn run(&self, _ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
+                self.seen.lock().push(("mise-tools", mode));
+                if !self.installed_flag.load(Ordering::SeqCst) {
+                    // mise 未導入の間は一旦 Info で待機しているケースを模擬
+                    return vec![Outcome::new(Kind::Info, "waiting for mise")];
+                }
+                match mode {
+                    Mode::Check | Mode::DryRun { .. } => {
+                        vec![Outcome::new(Kind::Missing, "go missing")]
+                    }
+                    Mode::Apply { .. } => vec![Outcome::new(Kind::Ok, "go installed")],
+                }
+            }
+            fn apply_decision(
+                &self,
+                _ctx: &Ctx,
+                _force: bool,
+                check_outcomes: &[Outcome],
+            ) -> ApplyDecision {
+                crate::steps::skip_if_no_action(check_outcomes)
+            }
+            fn apply_after_steps(&self) -> &'static [&'static str] {
+                &["mise"]
+            }
+        }
+
+        let build_steps = |will_change: bool| {
+            let seen: Seen = std::sync::Arc::new(TrackedMutex::new(Vec::new()));
+            let installed = std::sync::Arc::new(AtomicBool::new(!will_change));
+            let steps: Vec<Box<dyn Step>> = vec![
+                Box::new(LegacyProbe {
+                    id: "claude-t3",
+                    order: 50,
+                    seen: std::sync::Arc::clone(&seen),
+                }),
+                Box::new(FakeTofu {
+                    delegated: vec!["claude-t3", "mise", "orca-settings"],
+                    installed_flag: std::sync::Arc::clone(&installed),
+                    will_change,
+                    seen: std::sync::Arc::clone(&seen),
+                }),
+                Box::new(LegacyProbe {
+                    id: "mise",
+                    order: 97,
+                    seen: std::sync::Arc::clone(&seen),
+                }),
+                Box::new(LegacyProbe {
+                    id: "ntn",
+                    order: 97,
+                    seen: std::sync::Arc::clone(&seen),
+                }),
+                Box::new(DownstreamOfMise {
+                    installed_flag: std::sync::Arc::clone(&installed),
+                    seen: std::sync::Arc::clone(&seen),
+                }),
+                Box::new(LegacyProbe {
+                    id: "orca-settings",
+                    order: 98,
+                    seen: std::sync::Arc::clone(&seen),
+                }),
+            ];
+            (steps, seen)
+        };
+
+        let sys = FakeSys::new(|_| unreachable!());
+
+        // 1. 直列 Check (jobs=1) と並列 Check / DryRun (jobs=4): 移管された 3 手順は 1 度も実行されず Kind::Info
+        for (mode, jobs) in [
+            (Mode::Check, 1usize),
+            (Mode::Check, 4usize),
+            (Mode::DryRun { force: false }, 4usize),
+        ] {
+            let (steps, seen) = build_steps(true);
+            let mut out = Vec::new();
+            let rows = {
+                let mut ctx = Ctx {
+                    repo: "/r".into(),
+                    roots: Roots::from_home(Path::new("/h")),
+                    state_dir: "/s".into(),
+                    host: host_of(Some("group = \"minimum\"\n")),
+                    sys: &sys,
+                    out: &mut out,
+                };
+                execute_with_jobs(&mut ctx, mode, &steps, jobs)
+            };
+            for delegated_id in ["claude-t3", "mise", "orca-settings"] {
+                let row = rows.iter().find(|r| r.id == delegated_id).unwrap();
+                assert_eq!(row.kind, Kind::Info, "{mode:?} jobs={jobs} {delegated_id}");
+                assert_eq!(row.text, "OpenTofu 層へ移管済み (手順 tofu で管理)");
+            }
+            let ran_ids: Vec<&str> = seen.lock().iter().map(|(id, _)| *id).collect();
+            assert!(!ran_ids.contains(&"claude-t3"));
+            assert!(!ran_ids.contains(&"mise"));
+            assert!(!ran_ids.contains(&"orca-settings"));
+            assert!(ran_ids.contains(&"tofu"));
+            assert!(ran_ids.contains(&"ntn"));
+        }
+
+        // 2. 2 フェーズ Apply (jobs=4, tofu が変更あり): tofu 適用後に下流 mise-tools が recheck → Apply される
+        let (steps, seen) = build_steps(true);
+        let mut out = Vec::new();
+        let rows = {
+            let mut ctx = Ctx {
+                repo: "/r".into(),
+                roots: Roots::from_home(Path::new("/h")),
+                state_dir: "/s".into(),
+                host: host_of(Some("group = \"minimum\"\n")),
+                sys: &sys,
+                out: &mut out,
+            };
+            execute_with_jobs(&mut ctx, Mode::Apply { force: false }, &steps, 4)
+        };
+        let mt_row = rows.iter().find(|r| r.id == "mise-tools").unwrap();
+        assert_eq!(mt_row.kind, Kind::Ok);
+        assert_eq!(mt_row.text, "go installed");
+        let events = seen.lock().clone();
+        assert!(
+            !events
+                .iter()
+                .any(|(id, _)| matches!(*id, "claude-t3" | "mise" | "orca-settings")),
+            "移管対象は一切実行されない: {events:?}"
+        );
+        let mt_modes: Vec<Mode> = events
+            .iter()
+            .filter(|(id, _)| *id == "mise-tools")
+            .map(|(_, m)| *m)
+            .collect();
+        assert_eq!(
+            mt_modes,
+            vec![Mode::Check, Mode::Check, Mode::Apply { force: false }],
+            "Phase 1 Check → tofu Apply 後の recheck → Phase 2 Apply"
+        );
+
+        // 3. 2 フェーズ Apply (jobs=4, tofu が差分なしで Skip): 下流 mise-tools は無駄に recheck されない
+        let (steps_clean, seen_clean) = build_steps(false);
+        let mut out = Vec::new();
+        {
+            let mut ctx = Ctx {
+                repo: "/r".into(),
+                roots: Roots::from_home(Path::new("/h")),
+                state_dir: "/s".into(),
+                host: host_of(Some("group = \"minimum\"\n")),
+                sys: &sys,
+                out: &mut out,
+            };
+            let _ = execute_with_jobs(&mut ctx, Mode::Apply { force: false }, &steps_clean, 4);
+        }
+        let clean_tofu_modes: Vec<Mode> = seen_clean
+            .lock()
+            .iter()
+            .filter(|(id, _)| *id == "tofu")
+            .map(|(_, m)| *m)
+            .collect();
+        assert_eq!(clean_tofu_modes, vec![Mode::Check]);
     }
 }

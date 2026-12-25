@@ -8315,7 +8315,56 @@ Windows dotfiles に宣言的な設定削除 → 自動撤去 (uninstall) を取
 - ローカルで始めるには `dotfiles tofu init` で `%USERPROFILE%\.config\dotfiles\tofu\main.tf` を生成し、`dotfiles check` / `dotfiles apply` を実行する（`dotfiles-private` 管理ホストでは `win/hosts/<ユーザー>@<PC>/main.tf` を配置）。
 - ローカル State・キャッシュ・`.tofurc` はすべて `%LOCALAPPDATA%\dotfiles\tofu\` に置き、git 作業ツリーには書き込まない。
 - 3-way 衝突で停止したときは、`dotfiles import tofu <resource_address>`（現地変更の逆取り込み）・`dotfiles apply --steps tofu --force`（`.dotfiles-bak-<日時>` 退避後の強制適用/撤去）・`removed { from = <addr>; lifecycle { destroy = false } }`（実物残存のまま管理外へ離脱）の 3 択から選ぶ。
-- `main.tf` の `pilot_steps` に移管した手順 ID (例: `["orca-settings", "cua-driver"]`) は、現行 `win/runner` 側が自動スキップ (`· OpenTofu 層へ移管済み`) して二重管理を防ぐ。
+- `main.tf` の `pilot_steps` に移管した手順 ID (例: `["orca-settings", "mise-shims-path", "ntn"]`) は、現行 `win/runner` 側が自動スキップ (`· OpenTofu 層へ移管済み (手順 tofu で管理)`) して二重管理を防ぐ。未対応の ID を指定したときは `check.pilot_steps_known` と `win/runner` の両方がエラーで止め、旧手順の誤スキップを防ぐ。
+
+### `pilot_steps` で移管できる手順
+
+`module "base"` の `pilot_steps` (既定値 `[]` の opt-in) には、`win/runner` の手順 ID と 1:1 対応する以下の 21 手順を指定できる。各手順の有効/無効 (`Gate`) は `win/runner/groups.json` のグループ既定と `tools` 上書きから `win/runner` と同じ条件で決まり、`tools` で off にするか `pilot_steps` から外して `dotfiles apply` を流すと OpenTofu の state に基づいて自動撤去される。
+
+| カテゴリ | `pilot_steps` ID | 有効条件 (`Gate`) | 管理内容・使うリソース・主な module 変数 |
+| --- | --- | --- | --- |
+| 環境変数 (Tier 1) | `orca-settings` | `windowsOrca` | `windotfiles_env_var`: `ORCA_TELEMETRY_DISABLED=1`・`DO_NOT_TRACK=1` |
+| ユーザー PATH (Tier 1) | `mise-shims-path` | いつも | `windotfiles_user_path` (`prepend`): `%LOCALAPPDATA%\mise\shims` (`mise_shims_dir` で上書き可) |
+| ユーザー PATH (Tier 1) | `orca-cli-path` | `windowsOrca` | `windotfiles_user_path` (`append`): `%LOCALAPPDATA%\Programs\orca\resources\bin` |
+| 状態・設定ファイル (Tier 1) | `pr-assignee` | `windowsClaudeCode`・`windowsAgy`・`windowsCodex`・`privateSkills` のいずれか | `windotfiles_managed_file`: `%USERPROFILE%\.local\state\dotfiles\pr-assignee.json` (`pr_assignee`: `null` / `"@me"` / GitHub ユーザー名) |
+| 状態・設定ファイル (Tier 1) | `claude-tokens` | `windowsClaudeAccounts` かつ `windowsClaudeCode` | `windotfiles_managed_file`: `%USERPROFILE%\.local\state\dotfiles\claude-tokens.json` (`claude_tokens` マップ) |
+| 状態・設定ファイル (Tier 1) | `github-tokens` | いつも | `windotfiles_managed_file`: `%USERPROFILE%\.local\state\dotfiles\github-tokens.json` (`github_tokens` マップ) |
+| 状態・設定ファイル (Tier 1) | `claude-t3` | `windowsClaudeCode` | `windotfiles_managed_file`: `win/claude-code/t3/` の `settings.json`・`CLAUDE.t3.md` を LF 正規化して `%USERPROFILE%\.claude\t3\` に配置 |
+| Release バイナリ + PATH + 設定 (Tier 1) | `cua-driver` | `windowsCuaDriver` | `windotfiles_release_binary` + `windotfiles_user_path` + `windotfiles_managed_file`: `cua-driver/Install-CuaDriver.ps1` の固定版・SHA-256 を参照して展開し、`%USERPROFILE%\.config\cua-driver\dotfiles-gui.yaml` を生成 (`cua_driver_version` / `cua_driver_sha256` / `cua_driver_url` で上書き可) |
+| 版固定 user-scope winget CLI (Tier 2) | `ntn`・`ghq`・`fzf`・`starship`・`mise`・`glab`・`aws-cli` | `ghq`・`fzf`・`starship`・`mise` はいつも、ほかは `windowsNtn`・`windowsGlab`・`windowsAwsCli` | `windotfiles_winget_package` (`scope = "user"`, `source = "winget"`): 各 `win/*/Install-*.ps1` の `$Version` を直接読んで版を同期 (`Notion.ntn`・`x-motemen.ghq`・`junegunn.fzf`・`Starship.Starship`・`jdx.mise`・`GLab.GLab`・`Amazon.AWSCLI`) |
+| 版非固定 user-scope winget アプリ (Tier 2) | `notion-app`・`discord`・`slack`・`gemini-desktop`・`treesize`・`line` | `windowsNotionApp`・`windowsDiscord`・`windowsSlack`・`windowsGeminiDesktop`・`windowsTreeSize`・`windowsLine` | `windotfiles_winget_package` (`version = null`): 未導入時のみ導入し、不要時は撤去 (`Notion.Notion`・`Discord.Discord`・`SlackTechnologies.Slack`・`Google.GeminiDesktop`・`JAMSoftware.TreeSize.Free`・Microsoft Store `msstore` の `XPFCC4CD725961`) |
+
+`main.tf` での有効化例:
+
+```hcl
+module "base" {
+  source         = "C:/Users/example/ghq/github.com/pollenjp/dotfiles/win/tofu/modules/base"
+  repo_root      = "C:/Users/example/ghq/github.com/pollenjp/dotfiles"
+  group          = "almost"
+  user_profile   = "C:\\Users\\example"
+  local_app_data = "C:\\Users\\example\\AppData\\Local"
+
+  pilot_steps = [
+    "orca-settings",
+    "mise-shims-path",
+    "orca-cli-path",
+    "pr-assignee",
+    "github-tokens",
+    "claude-t3",
+    "ntn",
+    "ghq",
+    "fzf",
+    "starship",
+    "mise",
+    "discord",
+  ]
+
+  pr_assignee = "alice"
+  tools = {
+    windowsOrca = true
+  }
+}
+```
 
 ### OpenTofu 管理ファイルの取り込みを PR にする手順
 

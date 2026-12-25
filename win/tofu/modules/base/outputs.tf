@@ -8,9 +8,19 @@ output "effective_tools" {
   value       = local.effective_tools
 }
 
+output "supported_pilot_steps" {
+  description = "Sorted list of all win/runner step IDs supported by this OpenTofu base module."
+  value       = local.supported_pilot_steps
+}
+
 output "managed_step_ids" {
   description = "win/runner step IDs delegated to OpenTofu (skipped by legacy runner to prevent dual management)."
   value       = local.managed_step_ids
+}
+
+output "active_pilot_steps" {
+  description = "Subset of managed_step_ids whose host Gate condition is currently active."
+  value       = local.active_pilot_steps
 }
 
 output "manage_orca_settings" {

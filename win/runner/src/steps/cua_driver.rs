@@ -128,6 +128,7 @@ pub fn mcp_config(roots: &Roots) -> McpConfig {
     }
 }
 
+// dotfiles-ref.LINT.IfChange(cua-driver-manifest-yaml)
 /// Capability Manifest (`dotfiles-gui.yaml`) を UTF-8 (BOM なし・LF) で生成する。
 ///
 /// 実機検証済みの制約:
@@ -247,6 +248,7 @@ pub fn manifest_yaml(local_app_data: &Path) -> Vec<u8> {
 
     out.into_bytes()
 }
+// dotfiles-ref.LINT.ThenChange(win/tofu/modules/base/locals.tf:cua-driver-manifest-yaml)
 
 /// subagent 共通の本文 (Claude Code / Antigravity で同じ安全規約・手順を共有)
 const SUBAGENT_BODY: &str = "\
