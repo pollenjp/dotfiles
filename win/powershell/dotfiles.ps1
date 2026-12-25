@@ -670,6 +670,10 @@ function Install-TypeClipboard { & "$HOME\.config\powershell\Install-TypeClipboa
 # GitHub の Release の zip を SHA-256 で確かめて %LOCALAPPDATA%\Programs\cua-driver に展開し、ユーザーの PATH に足す (UAC・常駐タスク・AGPL 拡張なし)。
 function Install-CuaDriver { & "$HOME\.config\powershell\Install-CuaDriver.ps1" @args }
 
+# Windows の OpenTofu (tofu.exe。Windows dotfiles の IaC エンジン層) を、dotfiles で固定した版に揃える。
+# 中身は同じ場所へ配る Install-OpenTofu.ps1 (win/README.md の「OpenTofu」)。-Check なら確かめるだけ。
+function Install-OpenTofu { & "$HOME\.config\powershell\Install-OpenTofu.ps1" @args }
+
 # Windows の op-reason (WSL の op の Windows の部品。1Password CLI の wrapper の自作の OSS) を、dotfiles で固定した版に揃える。
 # 中身は同じ場所へ配る Install-OpReason.ps1 (win/README.md の「op-reason」)。-Check なら確かめるだけ。
 # GitHub の Release の zip を、SHA-256 が合うときだけ %LOCALAPPDATA%\Programs\op-reason に展開する。op の呼び出しの途中

@@ -65,6 +65,7 @@ pub mod op_reason_hook;
 #[cfg(test)]
 mod op_reason_ps1;
 pub mod op_reason_skill;
+pub mod opentofu;
 pub mod orca_cli_path;
 pub mod orca_hub;
 pub mod orca_settings;
@@ -94,6 +95,8 @@ pub mod superpowers_skills;
 pub mod t3_code_settings;
 pub mod t3_hub;
 pub mod terminal;
+pub mod tofu;
+pub mod tofu_provider;
 pub mod tool_skill;
 pub mod user_env;
 pub mod user_path;
@@ -404,13 +407,22 @@ pub trait Step: Send + Sync {
     fn apply_changed(&self, checked: &[Outcome], _applied: &[Outcome]) -> bool {
         changed_unless_record_only(checked)
     }
+    /// この手順が引き受けて管理するため、現行 runner 側では二重実行を避けてスキップすべき他手順の id 一覧
+    /// (OpenTofu 層のストランギュラー移行用。既定は空)。
+    fn delegated_step_ids(&self, _ctx: &Ctx) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// 手順に渡す引数 (手順が 1 つだけで使うもの)。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Options {
     /// google-ime の辞書の衝突で、語の diff も出す (`--show-words`)
     pub show_words: bool,
+    /// OpenTofu ホスト構成 (`main.tf`) のディレクトリ (`--tofu-dir`)
+    pub tofu_dir: Option<std::path::PathBuf>,
+    /// `--steps` で明示指定された手順 id (空なら全手順)
+    pub explicit_steps: Vec<String>,
 }
 
 /// 手順の一覧 (順番どおり)。
@@ -509,6 +521,18 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // 手順。読むのは claude-account audit。dotfiles-private の docs/adr/123_claude_token_watch_*)
         Box::new(claude_tokens::ClaudeTokens),
         Box::new(github_tokens::GithubTokens),
+        // OpenTofu + 自前 Go Provider ハイブリッド層 (order 87〜89。ホスト別 main.tf 未配置の未移行ホストでは待機)
+        Box::new(opentofu::OpenTofu {
+            tofu_dir: options.tofu_dir.clone(),
+            explicit_selected: options.explicit_steps.iter().any(|s| s == "opentofu"),
+        }),
+        Box::new(tofu_provider::TofuProvider {
+            tofu_dir: options.tofu_dir.clone(),
+            explicit_selected: options.explicit_steps.iter().any(|s| s == "tofu-provider"),
+        }),
+        Box::new(tofu::Tofu {
+            tofu_dir: options.tofu_dir,
+        }),
         Box::new(files::Files),
         // $PROFILE に starship の init の 1 行を、dotfiles.ps1 を読む行より前に足す (Windows にしか無い手順。starship を入れるのは ps1 の手順
         // starship。dotfiles-private の docs/superpowers/specs/2026-11-25-win-starship-install-design.md)
@@ -638,6 +662,9 @@ mod tests {
                 (60, "child-rules"),
                 (60, "claude-skill-overrides"),
                 (60, "hc-hub"),
+                (87, "opentofu"),
+                (88, "tofu-provider"),
+                (89, "tofu"),
                 (90, "files"),
                 (90, "op-reason"),
                 (91, "powertoys"),

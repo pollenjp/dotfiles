@@ -1,0 +1,106 @@
+name: win-tofu
+
+# Windows dotfiles の OpenTofu 共通モジュール (win/tofu/modules/) と自前 Go Provider (win/tofu/provider/) の
+# フォーマット・バリデーション・tofu test・受け入れテストを検証する。
+on:
+  push:
+    branches: [main]
+    paths:
+      - "win/tofu/**"
+      - "win/opentofu/**"
+      - "win/runner/groups.json"
+      - ".github/mise.toml"
+      - ".github/mise.lock"
+      - ".github/workflows/win-tofu.yml"
+  pull_request:
+    paths:
+      - "win/tofu/**"
+      - "win/opentofu/**"
+      - "win/runner/groups.json"
+      - ".github/mise.toml"
+      - ".github/mise.lock"
+      - ".github/workflows/win-tofu.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  tofu-test:
+    name: OpenTofu fmt・validate・tofu test (v1.13.12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          working_directory: .github
+          install_args: --locked
+          minimum_release_age: "7d"
+
+      - name: Install OpenTofu v1.13.12 (SHA-256 verified)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # dotfiles-ref.LINT.IfChange(opentofu-version)
+          ver="1.13.12"
+          # dotfiles-ref.LINT.ThenChange(win/opentofu/Install-OpenTofu.ps1:opentofu-version)
+          want="8b3aaaedb04ee0744419d9af85b19f86f7c2e9573c1624bb6cadd3d7ed4634db"
+          zip="${RUNNER_TEMP}/tofu_${ver}_linux_amd64.zip"
+          curl -fsSL -o "${zip}" "https://github.com/opentofu/opentofu/releases/download/v${ver}/tofu_${ver}_linux_amd64.zip"
+          got=$(sha256sum "${zip}" | awk '{print $1}')
+          if [[ "${got}" != "${want}" ]]; then
+            echo "SHA-256 mismatch: expected ${want}, got ${got}" >&2
+            exit 1
+          fi
+          mkdir -p "${RUNNER_TEMP}/tofu-bin"
+          unzip -q "${zip}" tofu -d "${RUNNER_TEMP}/tofu-bin"
+          chmod +x "${RUNNER_TEMP}/tofu-bin/tofu"
+          echo "${RUNNER_TEMP}/tofu-bin" >> "${GITHUB_PATH}"
+          "${RUNNER_TEMP}/tofu-bin/tofu" version
+
+      - name: Build local Go Provider into filesystem mirror
+        shell: bash
+        run: |
+          set -euo pipefail
+          # dotfiles-ref.LINT.IfChange(windotfiles-provider-version)
+          mirror="${RUNNER_TEMP}/mirror/registry.opentofu.org/pollenjp/windotfiles/0.1.0/linux_amd64"
+          mkdir -p "${mirror}"
+          (cd win/tofu/provider && CGO_ENABLED=0 mise exec -C "${GITHUB_WORKSPACE}/.github" -- go build -o "${mirror}/terraform-provider-windotfiles_v0.1.0" .)
+          # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/tofu.rs:windotfiles-provider-version, win/tofu/modules/base/versions.tf:windotfiles-provider-version, win/tofu/templates/minimum/main.tf.tmpl:windotfiles-provider-version)
+          cat > "${RUNNER_TEMP}/tofurc" <<EOF
+          provider_installation {
+            filesystem_mirror {
+              path    = "${RUNNER_TEMP}/mirror"
+              include = ["registry.opentofu.org/pollenjp/*"]
+            }
+            direct {
+              exclude = ["registry.opentofu.org/pollenjp/*"]
+            }
+          }
+          EOF
+
+      - name: tofu fmt -check
+        shell: bash
+        run: tofu fmt -check -recursive win/tofu
+
+      - name: tofu validate and tofu test (base module)
+        shell: bash
+        env:
+          TF_CLI_CONFIG_FILE: ${{ runner.temp }}/tofurc
+          TF_DATA_DIR: ${{ runner.temp }}/tfdata
+        run: |
+          set -euo pipefail
+          work="${RUNNER_TEMP}/base-work"
+          cp -R . "${work}"
+          cd "${work}/win/tofu/modules/base"
+          tofu init -input=false -no-color
+          tofu validate -no-color
+          tofu test -no-color

@@ -179,6 +179,11 @@ name = "win-gcloud"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/gcloud/Install-Gcloud.Tests.ps1"]
 when = ["win/gcloud/"]
 
+[[checks]]
+name = "win-opentofu"
+run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/opentofu/Install-OpenTofu.Tests.ps1"]
+when = ["win/opentofu/"]
+
 # bootstrap の 5 つ (git・gh・pwsh・vs-buildtools・rustup) の版は、どれも win/bootstrap/Install-Bootstrap.ps1 の param の既定値
 [[checks]]
 name = "win-bootstrap"

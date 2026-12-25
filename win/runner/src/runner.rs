@@ -120,10 +120,23 @@ pub fn host_rows(host: &HostValues) -> Vec<Row> {
 /// もう一度流すか (`Step::rerun_after`) を聞き、流すならその場で流し直して、その手順の行を流し直した行に置き換える (`rerun`)。
 pub fn execute(ctx: &mut Ctx, mode: Mode, steps: &[Box<dyn Step>]) -> Vec<Row> {
     let mut rows = host_rows(&ctx.host);
+    let delegated: HashSet<String> = steps
+        .iter()
+        .flat_map(|s| s.delegated_step_ids(ctx))
+        .collect();
     // apply で流した手順 (後ろの手順の後に流し直すかを聞く)
     let mut ran: Vec<&dyn Step> = Vec::new();
     for step in steps {
         let info = step.info();
+        if delegated.contains(info.id) {
+            rows.push(Row::new(
+                Some(info.order),
+                info.id,
+                Kind::Info,
+                "OpenTofu 層へ移管済み (手順 tofu で管理)",
+            ));
+            continue;
+        }
         if let Some(reason) = info.gate.off_reason(&ctx.host) {
             rows.push(Row::new(Some(info.order), info.id, Kind::Off, reason));
             continue;
@@ -235,6 +248,10 @@ fn run_parallel_slots(
     );
     let results: Vec<Mutex<Option<SlotResult>>> =
         (0..steps.len()).map(|_| Mutex::new(None)).collect();
+    let delegated: HashSet<String> = steps
+        .iter()
+        .flat_map(|s| s.delegated_step_ids(ctx))
+        .collect();
     let mut total_winget_needs = WingetNeeds::default();
     let mut pin_updates_idx: Vec<usize> = Vec::new();
     let mut non_winget_idx: Vec<usize> = Vec::new();
@@ -242,6 +259,20 @@ fn run_parallel_slots(
 
     for (idx, step) in steps.iter().enumerate() {
         let info = step.info();
+        if delegated.contains(info.id) {
+            *results[idx].lock().unwrap_or_else(|e| e.into_inner()) = Some(SlotResult {
+                off_row: Some(Row::new(
+                    Some(info.order),
+                    info.id,
+                    Kind::Info,
+                    "OpenTofu 層へ移管済み (手順 tofu で管理)",
+                )),
+                skipped_phase1: false,
+                buf: Vec::new(),
+                outcomes: Vec::new(),
+            });
+            continue;
+        }
         if let Some(reason) = info.gate.off_reason(&ctx.host) {
             *results[idx].lock().unwrap_or_else(|e| e.into_inner()) = Some(SlotResult {
                 off_row: Some(Row::new(Some(info.order), info.id, Kind::Off, reason)),
@@ -676,6 +707,7 @@ pub fn import(ctx: &mut Ctx, id: &str, names: &[String], into: Option<&Path>) ->
         "fancyzones" => crate::steps::fancyzones::import(ctx, names, into),
         "international" => crate::steps::international::import(ctx, into),
         "google-ime" => crate::steps::google_ime::import(ctx, into),
+        "tofu" => crate::steps::tofu::import_resource(ctx, names, into),
         other => Outcome::new(Kind::Failed, format!("{other} は取り込めない")),
     };
     rows.push(Row::new(order, id, o.kind, o.text).with_notes(o.notes));
