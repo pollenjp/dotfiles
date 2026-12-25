@@ -80,13 +80,13 @@ Capability Manifest のホワイトリスト）経由で自動操作する。Cla
 1. `launch_app` で T3 Code を開く。
 2. ワークスペース／プロジェクト追加画面から `%USERPROFILE%\t3-hub` を登録する。
 
-### 6. Orca ハブ (`~/o`) の登録・Update delay 確認
+### 6. Orca ハブ (`~/o`) の登録・Update delay・既定モデルの確認
 
-対象: `orca-hub`・`orca-update-delay`。アプリは `Orca.exe`
+対象: `orca-hub`・`orca-update-delay`・`orca-agent-models`。アプリは `Orca.exe`
 
 1. `launch_app` で Orca を開き、`get_window_state` で設定・リポジトリ一覧を確認する。
 2. `~/o` が未登録ならリポジトリ追加から `%USERPROFILE%\o` を登録する。
-3. Update delay は、Orca を閉じた状態で `dotfiles apply --steps orca-update-delay` を流すと自動適用できるので、可能なら Orca 終了後の CLI 適用を優先する。画面で確認・設定する場合は設定画面の更新設定を開く。
+3. Update delay と既定モデル・effort は、Orca を閉じた状態で `dotfiles apply --steps orca-update-delay,orca-agent-models` を流すと自動適用できるので、可能なら Orca 終了後の CLI 適用を優先する。画面で確認・設定する場合は設定画面の更新設定・Agents 設定を開く。
 
 ### 7. OneDrive のリンク解除
 

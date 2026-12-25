@@ -522,6 +522,9 @@ pub fn parse_write(code: i32, lines: &[String]) -> Result<Written, String> {
 }
 
 #[cfg(test)]
+pub(crate) use tests::{create_orca_db, real_pwsh};
+
+#[cfg(test)]
 mod tests {
     //! ## 確かめること
     //!

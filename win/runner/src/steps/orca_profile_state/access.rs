@@ -19,6 +19,18 @@ use std::path::{Path, PathBuf};
 /// Orca の userData の下の、排他のディレクトリ
 pub const ACCESS_DIR: &str = ".profile-state-access";
 
+/// この runner の Orca SQLite 手順が `dotfilesStep` に書く目印の一覧。
+/// 前に落ちた runner の印を次の apply が見分けて片付けるために照合する。
+pub const KNOWN_STEP_MARKS: [&str; 2] = [
+    super::super::orca_update_delay::ID,
+    super::super::orca_agent_models::ID,
+];
+
+/// `dotfilesStep` の値が、この runner の Orca SQLite 手順の目印か
+pub fn is_known_step_mark(step: Option<&str>) -> bool {
+    step.is_some_and(|s| KNOWN_STEP_MARKS.contains(&s))
+}
+
 /// participants の下の印 1 つ
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Participant {
@@ -40,19 +52,22 @@ pub struct Owner {
     pub start_ms: Option<i64>,
 }
 
-/// 印の目印に書く、この手順の名前
-pub const STEP_MARK: &str = super::ID;
-
 /// 印の JSON (Orca の `publishAccessOwner` と同じ key の順。`pidNamespace` は Orca が必ず読むので null でも書く)。後ろに、Orca が
-/// 読み飛ばす目印 (この手順の名前と、`start_ms` があれば作られた時刻) を足す
-pub fn owner_json(token: &str, pid: u32, host: &str, start_ms: Option<i64>) -> String {
+/// 読み飛ばす目印 (手順の名前 `step_mark` と、`start_ms` があれば作られた時刻) を足す
+pub fn owner_json(
+    token: &str,
+    pid: u32,
+    host: &str,
+    start_ms: Option<i64>,
+    step_mark: &str,
+) -> String {
     let s = |v: &str| serde_json::to_string(v).expect("str は JSON にいつも書ける");
     let start = start_ms.map_or(String::new(), |ms| format!(r#","dotfilesStartMs":{ms}"#));
     format!(
         r#"{{"token":{},"pid":{pid},"host":{},"platform":"win32","pidNamespace":null,"dotfilesStep":{}{start}}}"#,
         s(token),
         s(host),
-        s(STEP_MARK)
+        s(step_mark)
     )
 }
 
@@ -190,13 +205,14 @@ pub struct Maintenance {
 }
 
 impl Maintenance {
-    /// `token` (36 字の小文字の 16 進と `-`)・`pid`・`host`・作られた時刻 (`start_ms`) の印で maintenance を取る
+    /// `token` (36 字の小文字の 16 進と `-`)・`pid`・`host`・作られた時刻 (`start_ms`)・手順の目印 (`step_mark`) の印で maintenance を取る
     pub fn acquire(
         access: &Path,
         token: &str,
         pid: u32,
         host: &str,
         start_ms: Option<i64>,
+        step_mark: &str,
     ) -> Result<Maintenance, AcquireError> {
         let io = |what: &str, p: &Path, e: std::io::Error| {
             AcquireError::Io(format!("{what} {} ({e})", p.display()))
@@ -221,7 +237,7 @@ impl Maintenance {
             .open(&file)
             .and_then(|mut f| {
                 use std::io::Write;
-                f.write_all(owner_json(token, pid, host, start_ms).as_bytes())?;
+                f.write_all(owner_json(token, pid, host, start_ms, step_mark).as_bytes())?;
                 f.sync_all()
             });
         if let Err(e) = written {
@@ -285,12 +301,14 @@ mod tests {
     //! - 取ると maintenance に印だけが入り、candidates に残りが無い。手放す (drop でも) と印と maintenance が消える
     //! - maintenance が既にあれば取らず、ある印に触らず、candidates も残さない。token の形が違えば取らない
     //! - participants の印を読む: 名前・JSON の形・欠けた key・ディレクトリでない物はわけを付けて返す。無ければ空
+    //! - `is_known_step_mark` は runner の Orca SQLite 手順の目印だけを受け入れる
 
     use super::*;
     use crate::testutil::TempDir;
 
     const TOKEN: &str = "0123abcd-4567-89ef-0123-456789abcdef";
     const OTHER: &str = "fedcba98-7654-3210-fedc-ba9876543210";
+    const STEP: &str = "orca-update-delay";
 
     fn access(t: &TempDir) -> PathBuf {
         t.path().join("orca").join(ACCESS_DIR)
@@ -311,28 +329,32 @@ mod tests {
     #[test]
     fn owner_record_has_every_key_orca_reads() {
         assert_eq!(
-            owner_json(TOKEN, 4321, "pc-01", Some(1765500000123)),
+            owner_json(TOKEN, 4321, "pc-01", Some(1765500000123), STEP),
             r#"{"token":"0123abcd-4567-89ef-0123-456789abcdef","pid":4321,"host":"pc-01","platform":"win32","pidNamespace":null,"dotfilesStep":"orca-update-delay","dotfilesStartMs":1765500000123}"#
         );
         // host の引用符と日本語も JSON の字にする。作られた時刻が分からなければ書かない
         assert_eq!(
-            owner_json(TOKEN, 1, r#"a"山"#, None),
-            r#"{"token":"0123abcd-4567-89ef-0123-456789abcdef","pid":1,"host":"a\"山","platform":"win32","pidNamespace":null,"dotfilesStep":"orca-update-delay"}"#
+            owner_json(TOKEN, 1, r#"a"山"#, None, "orca-agent-models"),
+            r#"{"token":"0123abcd-4567-89ef-0123-456789abcdef","pid":1,"host":"a\"山","platform":"win32","pidNamespace":null,"dotfilesStep":"orca-agent-models"}"#
         );
+        assert!(is_known_step_mark(Some("orca-update-delay")));
+        assert!(is_known_step_mark(Some("orca-agent-models")));
+        assert!(!is_known_step_mark(Some("other-step")));
+        assert!(!is_known_step_mark(None));
     }
 
     #[test]
     fn acquire_publishes_only_the_owner_and_release_removes_it() {
         let t = TempDir::new("orca-access-acquire");
         let a = access(&t);
-        let m = Maintenance::acquire(&a, TOKEN, 4321, "pc-01", Some(5)).unwrap();
+        let m = Maintenance::acquire(&a, TOKEN, 4321, "pc-01", Some(5), STEP).unwrap();
         assert_eq!(
             names(&a.join("maintenance")),
             vec![format!("{TOKEN}.owner")]
         );
         assert_eq!(
             std::fs::read_to_string(a.join("maintenance").join(format!("{TOKEN}.owner"))).unwrap(),
-            owner_json(TOKEN, 4321, "pc-01", Some(5))
+            owner_json(TOKEN, 4321, "pc-01", Some(5), STEP)
         );
         assert_eq!(
             m.owner_path(),
@@ -345,7 +367,7 @@ mod tests {
         assert!(!a.join("maintenance").exists());
         // 手放さずに drop しても消える
         {
-            let _m = Maintenance::acquire(&a, TOKEN, 4321, "pc-01", None).unwrap();
+            let _m = Maintenance::acquire(&a, TOKEN, 4321, "pc-01", None, STEP).unwrap();
             assert!(a.join("maintenance").is_dir());
         }
         assert!(!a.join("maintenance").exists());
@@ -359,7 +381,7 @@ mod tests {
             &format!("orca/{ACCESS_DIR}/maintenance/{OTHER}.owner"),
             r#"{"token":"x"}"#,
         );
-        let e = Maintenance::acquire(&a, TOKEN, 4321, "pc-01", None).unwrap_err();
+        let e = Maintenance::acquire(&a, TOKEN, 4321, "pc-01", None, STEP).unwrap_err();
         assert_eq!(e, AcquireError::Held(a.join("maintenance")));
         assert_eq!(std::fs::read_to_string(&held).unwrap(), r#"{"token":"x"}"#);
         assert_eq!(
@@ -370,7 +392,7 @@ mod tests {
         // 空の maintenance (手放す途中で落ちた残り) も取らない
         std::fs::remove_file(&held).unwrap();
         assert!(matches!(
-            Maintenance::acquire(&a, TOKEN, 4321, "pc-01", None),
+            Maintenance::acquire(&a, TOKEN, 4321, "pc-01", None, STEP),
             Err(AcquireError::Held(_))
         ));
         // token の形が違えば取らない (Orca が読めない印を置かない)
@@ -378,7 +400,7 @@ mod tests {
         for bad in ["0123ABCD-4567-89EF-0123-456789ABCDEF", "short", "../x"] {
             assert!(
                 matches!(
-                    Maintenance::acquire(&a, bad, 4321, "pc-01", None),
+                    Maintenance::acquire(&a, bad, 4321, "pc-01", None, STEP),
                     Err(AcquireError::Io(_))
                 ),
                 "{bad}"
@@ -398,7 +420,7 @@ mod tests {
         assert_eq!(maintenance_owners(&a).unwrap(), Some(Vec::new()));
         let ours = t.write(
             &format!("orca/{ACCESS_DIR}/maintenance/{TOKEN}.owner"),
-            &owner_json(TOKEN, 7000, "pc-01", Some(5)),
+            &owner_json(TOKEN, 7000, "pc-01", Some(5), STEP),
         );
         let got = maintenance_owners(&a).unwrap().unwrap();
         assert_eq!(got.len(), 1);
