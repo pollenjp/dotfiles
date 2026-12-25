@@ -16,6 +16,31 @@
 
 ## Unreleased
 
+## 1.25.0 — 2026-12-26
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+- Linux・WSL・macOS では、反映で `curl` `8.24.0` (`CVE-2026-125701` など 18 件の修正)・`openssl` `3.5.10`・`starship` `1.28.1`・`python3` `3.14.11`・`inetutils` `2.8` 等が入ります (#629)。
+- Windows では、`dotfiles --self-update apply` で更新された `dotfiles-win.exe` (撤去前提ガード・`dotfiles tofu state list` / `rm`・改善版 `dotfiles import tofu`) が入り (#631)、OpenTofu 層を使うホストでは手順 `tofu-provider` がソースハッシュ更新を検知して自前 Go Provider (`windotfiles`) を自動再ビルドします (#628・#632)。
+- 既存の Windows ホストでは `module "base"` の `pilot_steps = []` が既定のため、そのまま反映しても挙動は変わりません (#630)。OpenTofu 層へ段階移行するホストでは、ホスト別 `main.tf` の `module "base"` の `pilot_steps` に移管したい手順 ID を追加してから `dotfiles check` / `dotfiles apply` を実行してください。
+
+**変わったこと**
+
+- **Windows OpenTofu 自前 Go Provider (`win/tofu/provider/`・`windotfiles`) に Phase 2a の 4 リソース (#628) と Phase 3a の 2 機能 (#632) を追加し、計 10 リソース構成へ拡充しました (#628・#632)。** 新規の Go 依存を増やさず純 Go (`CGO_ENABLED=0`) のまま、以下のプリミティブとポリシーを実装・登録し、Backend 抽象化と単体・実機・`TF_ACC=1` 受け入れテストを追加しました (設計は dotfiles-private の `docs/superpowers/specs/2026-12-25-win-tofu-provider-hybrid-design.md`・`docs/adr/180_win_tofu_provider_hybrid_20261225T180627JST/README.md`)。
+  - `windotfiles_registry_value` (#628): `HKCU` 配下のレジストリ値 (`REG_SZ` / `REG_EXPAND_SZ` / `REG_DWORD` / `REG_QWORD`) の宣言的管理・既存値保存と元値復元・`origin = "adopted"` 保護・`ModifyPlan` 3-way 衝突ガード (`[DOTFILES_CONFLICT_3WAY]`)。
+  - `windotfiles_msi_package` (#628): per-user MSI の SHA-256 検証付きダウンロード (`https://` / `http://` / `file://`)・`msiexec.exe` 引数配列実行・`HKCU\...\Uninstall` 走査による既存検出 (`origin = "adopted"` 保護)。
+  - `windotfiles_scheduled_task` (#628): ユーザー権限の Windows Task Scheduler タスク (`logon` / `daily` / `interval`) の宣言的管理・正規化スペック SHA-256 による `adopted` 判定と 3-way 衝突ガード・UTF-8 JSON 標準入力渡しによるコマンドインジェクション防止。
+  - `windotfiles_skill_deploy` (#628): `source_dir` 配下の再帰走査 (シンボリックリンク脱出・Path Traversal 拒否、`exclude_patterns` 対応)・ファイル単位 SHA-256 manifest 管理・3-way 衝突停止と `force` 時 `.dotfiles-bak-<timestamp>` 退避バックアップ・管理ファイルと空サブディレクトリのみの安全撤去。
+  - `windotfiles_json_merge` (#632): JSON オブジェクトファイル内の管理対象リーフのみを再帰マージ・復元・撤去 (管理外キーを完全保持)、管理対象リーフ単位の 3-way 衝突検知・`force` 時退避バックアップ・決定論的書き出し (2 スペース・末尾 LF・キー昇順・HTML 非エスケープ)。
+  - `windotfiles_winget_package` の `version_policy` (#632): 純 Go バージョン比較 (`ParseVersion` / `CompareVersion` / `VersionAtLeast`) に基づく `version_policy` (`"exact"` 既定 / `"at_least"`) を追加し、`"at_least"` 指定時はアプリ自己更新等で `installed_version >= version` の場合にダウングレードを抑止します。
+
+- **OpenTofu `module "base"` (`win/tofu/modules/base/`) で Tier 1・Tier 2 の計 21 手順を段階移管できるようにし、`win/runner` のストランギュラー連携を堅牢化しました (#630)。** `var.pilot_steps` (既定 `[]` の opt-in・`StepInfo::id` と 1:1 対応) で環境変数 (`orca-settings`)・ユーザー PATH (`mise-shims-path`・`orca-cli-path`)・状態/設定ファイル (`pr-assignee`・`claude-tokens`・`github-tokens`・`claude-t3`)・Release バイナリ (`cua-driver`)・版固定 winget CLI (`ntn`・`ghq`・`fzf`・`starship`・`mise`・`glab`・`aws-cli`)・版非固定 winget アプリ (`notion-app`・`discord`・`slack`・`gemini-desktop`・`treesize`・`line`) の 21 手順をサポートし、`win/*/Install-*.ps1` の固定版・SHA-256 を単一情報源として参照します。あわせて `local.supported_pilot_steps`・`check "pilot_steps_known"`・`base.tftest.hcl` (17 テストケース) を追加し、`win/runner` 側では `extract_pilot_steps` を軽量 HCL トークナイザへ置換して未知 ID 時の誤スキップ防止と `Kind::Failed` 停止、2 フェーズ `apply` での `delegated_step_ids` 変更伝播、実行時横断照合テスト、`win/README.md` の対応表を追加しました。
+
+- **OpenTofu ステップに `[段 2: 画面]` 撤去前提ガード機構と `dotfiles tofu state` サブコマンドを追加し、`win-tofu.yml` の発火条件を拡張しました (#631)。** `win/runner/src/steps/tofu.rs` で全モード (`Check` / `DryRun` / `Apply`) の実行前に `tofu plan -out` → `tofu show -json` から純粋な削除 (`actions == ["delete"]` のみ、`replace`・`forget`・data source は除外) を抽出し、`DestroyGuard` trait と `LinkPickerDefaultBrowserGuard` により Link Picker (`LinkPickerURL`) が HTTP/HTTPS 既定ブラウザ (`UserChoice` / `UserChoiceLatest\ProgId`) のままなら `--force` 指定時を含めて `Kind::Manual` でフェイルクローズ停止するようにしました。あわせて補助 CLI に `dotfiles tofu state list` (管理リソースと `origin` 一覧)・`dotfiles tofu state rm <address>…` (実物を残したまま管理外へ切り離し)・`dotfiles import tofu [<resource_address>]` (省略時候補一覧と `for_each` / `count` 対応)・`--repo` 差し込み対応を追加し、`.github/workflows/win-tofu.yml` の `paths:` へ `win/*/Install-*.ps1`・`win/claude-code/t3/**` を追加、`win/README.md` を更新しました。
+
+- **`nix/release-age.nix` の期間付き全体例外で `curl` `8.24.0` 等の脆弱性修正版を取り込み、`nix/vulnxscan-whitelist.csv` を更新しました (#629)。** `exceptions.all` に `2026-12-25T16:01:16+09:00` までの例外を追加して `nix/flake.lock` の `nixpkgs` / `nixpkgs-exceptions` を `nixpkgs-27.05pre1151133.c6886d43ba48` へ更新し、`curl` `8.23.0` の新規 CVE 18 件 (`CVE-2026-125701`・`125700`・`124335`・`124334`・`124332`・`115529`・`115528`・`111954`〜`111950`・`111878`・`111484`〜`111480`) を解消するとともに `openssl` `3.5.10`・`starship` `1.28.1`・`python3` `3.14.11`・`inetutils` `2.8` 等を取り込みました。あわせて `nix/vulnxscan-whitelist.csv` に未到達・未リリース修正の `sqlite` `3.54.1` 9 件 (`CVE-2026-156335`〜`CVE-2026-156327`) と `libxml2` `2.15.4` 1 件 (`CVE-2026-156182`) を閉包到達性の確認結果・削除条件つきで追加し、解消済みの stale 28 件 (`openssl` `3.5.9` 14 件・`unbound` `1.26.2` 11 件・`python3` `3.14.10` 2 件・`inetutils` 1 件) を削除しました。
+
 ## 1.24.0 — 2026-12-25
 
 **反映のときにすること**
