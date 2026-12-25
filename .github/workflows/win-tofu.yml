@@ -8,6 +8,8 @@ on:
     paths:
       - "win/tofu/**"
       - "win/opentofu/**"
+      - "win/*/Install-*.ps1"
+      - "win/claude-code/t3/**"
       - "win/runner/groups.json"
       - ".github/mise.toml"
       - ".github/mise.lock"
@@ -16,6 +18,8 @@ on:
     paths:
       - "win/tofu/**"
       - "win/opentofu/**"
+      - "win/*/Install-*.ps1"
+      - "win/claude-code/t3/**"
       - "win/runner/groups.json"
       - ".github/mise.toml"
       - ".github/mise.lock"

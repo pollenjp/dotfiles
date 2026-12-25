@@ -1064,7 +1064,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 60 | `hc-hub` | ハブ `%USERPROFILE%\h` を、手順 `pjp-tools` が置いた公開の `%LOCALAPPDATA%\dotfiles\bin\pjp-hub.exe init` で作る (作り済みなら雛形との差だけ直す。claude-skills の shim は使わない。[後述](#claude-skills-と-windows-のハブ-w0-2)) | `herdrHub` | 有る |
 | 87 | `opentofu` | `Install-OpenTofu.ps1`: ホスト別 `main.tf` があるマシン (または `--steps opentofu`) で OpenTofu (`tofu.exe` v1.13.12) を SHA-256 検証付きで `%LOCALAPPDATA%\Programs\opentofu` に揃えてユーザー PATH に足す。未移行ホストでは待機 (`·`) ([OpenTofu](#opentofu)) | いつも (main.tf 未配置時は待機) | 有る |
 | 88 | `tofu-provider` | 自前 Go Provider (`win/tofu/provider`、`terraform-provider-windotfiles`) をソースハッシュ比較のうえ `%LOCALAPPDATA%\dotfiles\tofu\mirror\` へ純 Go (`CGO_ENABLED=0`) ビルド・配置する (`DOTFILES_TOFU_PROVIDER_BIN` で事前ビルド済み exe も可)。未移行ホストでは待機 (`·`) ([OpenTofu](#opentofu)) | いつも (main.tf 未配置時は待機) | 有る |
-| 89 | `tofu` | ホスト別 `main.tf` をローカル配線 (`%LOCALAPPDATA%\dotfiles\tofu\` の `tofurc`・`TF_DATA_DIR`・`terraform.tfstate`) で `tofu init` / `plan` / `apply` する。3-way 衝突 (`[DOTFILES_CONFLICT_3WAY]`) 時は `⚠` で diff と解決 3 択を案内する。`pilot_steps` で移管済みの旧手順は自動スキップ (`·`) し二重管理を防ぐ ([OpenTofu](#opentofu)) | いつも (main.tf 未配置時は待機) | 有る |
+| 89 | `tofu` | ホスト別 `main.tf` をローカル配線 (`%LOCALAPPDATA%\dotfiles\tofu\` の `tofurc`・`TF_DATA_DIR`・`terraform.tfstate`) で `tofu init` / `plan` / `show -json` / `apply` する。純粋な削除予定 (`actions == ["delete"]`) があるときは撤去前提ガード (`DestroyGuard`。例: `link-picker` 削除時の既定ブラウザ検査) を実行し、前提未解除なら `--force` を含めて `⚠` (`[段 2: 画面]`) で安全停止する。3-way 衝突 (`[DOTFILES_CONFLICT_3WAY]`) 時は `⚠` で diff と解決 3 択を案内する。`pilot_steps` で移管済みの旧手順は自動スキップ (`·`) し二重管理を防ぐ ([OpenTofu](#opentofu)) | いつも (main.tf 未配置時は待機) | 有る |
 | 90 | `files` | `manifest.toml` のファイルを配る ([配る](#配る)と同じ判定。記録は `%LOCALAPPDATA%\dotfiles\state\windows-files.deployed.json`)。runner の clone の `core.autocrlf` が true なら ⚠ (テキストが CRLF で取り出され、前に置いた LF のファイルと合わずに衝突になる。bootstrap の clone は false) | いつも | 有る |
 | 90 | `op-reason` | `Install-OpReason.ps1 -SshRelay <モード\|off>` (非既定時のみ `-Method zip`・`-PowerShellEntry` を付与): Windows の op-reason (既定は Per-User MSI インストーラー、SAC 向け zip フォールバックあり) を、入っていなければ入れ、既存 zip からの自動移行や版・Feature のずれも揃える (ps1 は `-IfMissing` を持たない)。`-SshRelay` は `-Check` にも揃える流れにも渡し、ホストの値の `opReasonSshRelay` が on なら `[opReason] sshRelayMode` のモード (op-reason の CLI で op-reason 自身の task と中継を揃える。0.6.0 までの task `\pjp\op-reason-ssh-relay` は 1 回だけ消して移す)、off なら `off` (残った task を止めて消す。どちらの task も無ければ `op-reason.exe` を起こさない)。動いている `op-reason.exe` が中継だけなら、中継を止めて入れ替えて起こし直す (ほかの `op-reason.exe` が動いている・中継が窓を開いていれば、ps1 が何も変えずに止まる) ([op-reason](#op-reason)・[SSH の中継](#ssh-の中継)) | `onePassword` | 有る |
 | 91 | `powertoys` | PowerToys を入れ (`Install-PowerToys.ps1 -IfMissing`)、Keyboard Manager と自動起動がオフならオンにして PowerToys を起動し直し、Keyboard Manager に `default.json` を読み直させる ([PowerToys](#powertoys) と同じ順と判定。check と dry-run は止めない・起こさない・イベントを送らない)。記録は `%LOCALAPPDATA%\dotfiles\state\powertoys-keyboard-manager.reloaded` | いつも | 有る |
@@ -8314,8 +8314,28 @@ Windows dotfiles に宣言的な設定削除 → 自動撤去 (uninstall) を取
 - 既存の `host.toml` のみのホストでは OpenTofu 層 (`opentofu`・`tofu-provider`・`tofu`、order 87〜89) は待機 (`·`) し、既存手順に影響しない。
 - ローカルで始めるには `dotfiles tofu init` で `%USERPROFILE%\.config\dotfiles\tofu\main.tf` を生成し、`dotfiles check` / `dotfiles apply` を実行する（`dotfiles-private` 管理ホストでは `win/hosts/<ユーザー>@<PC>/main.tf` を配置）。
 - ローカル State・キャッシュ・`.tofurc` はすべて `%LOCALAPPDATA%\dotfiles\tofu\` に置き、git 作業ツリーには書き込まない。
-- 3-way 衝突で停止したときは、`dotfiles import tofu <resource_address>`（現地変更の逆取り込み）・`dotfiles apply --steps tofu --force`（`.dotfiles-bak-<日時>` 退避後の強制適用/撤去）・`removed { from = <addr>; lifecycle { destroy = false } }`（実物残存のまま管理外へ離脱）の 3 択から選ぶ。
+- 3-way 衝突で停止したときは、`dotfiles import tofu [<resource_address>]`（現地変更の逆取り込み。アドレス省略時は取り込み可能な候補を一覧表示）・`dotfiles apply --steps tofu --force`（`.dotfiles-bak-<日時>` 退避後の強制適用/撤去）・`removed { from = <addr>; lifecycle { destroy = false } }` または `dotfiles tofu state rm <address>`（実物残存のまま管理外へ離脱）の 3 択から選ぶ。
+- 管理中のリソースと所有権 (`origin = installed | adopted`) の確認には `dotfiles tofu state list`、実物を残したまま管理外へ切り離すには `dotfiles tofu state rm <address>` を使う。
 - `main.tf` の `pilot_steps` に移管した手順 ID (例: `["orca-settings", "mise-shims-path", "ntn"]`) は、現行 `win/runner` 側が自動スキップ (`· OpenTofu 層へ移管済み (手順 tofu で管理)`) して二重管理を防ぐ。未対応の ID を指定したときは `check.pilot_steps_known` と `win/runner` の両方がエラーで止め、旧手順の誤スキップを防ぐ。
+
+### 撤去前提ガード (`[段 2: 画面]`)
+
+ホストの `main.tf` からツールを削除して `dotfiles check` / `dotfiles apply` するとき、Windows 画面設定 (`[段 2: 画面]`) の前提条件が残ったまま本体をアンインストールすると OS の既定動作が壊れるケースがある。手順 `tofu` は `tofu plan -out=%LOCALAPPDATA%\dotfiles\tofu\plan.tfplan` に続けて `tofu show -json` で変更計画を解析し、**純粋な削除 (`actions == ["delete"]`)** に対して拡張可能な撤去前提ガード (`DestroyGuard`) を実行する (`plan.tfplan` は終了時に自動掃除)。
+
+- **更新・再導入 (`replace`: `["delete", "create"]` / `["create", "delete"]`) は対象外**: バージョン更新や再導入時は撤去前提ガードを誤発火させない。
+- **`link-picker` 既定ブラウザ撤去前提ガード**: 削除予定に `link-picker` (`link_picker` を含むリソース名・アドレス、または `display_name_prefix` / `name` 等に `link-picker` / `Link Picker` を持つリソース) が含まれる場合、Windows レジストリの `HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\{http,https}\UserChoice`（および Windows 11 24H2 以降の `UserChoiceLatest\ProgId`）の `ProgId` を検査する。HTTP または HTTPS のいずれかが Link Picker (`LinkPickerURL`) のままなら以下で安全停止する:
+  - `dotfiles check` / `dotfiles apply --dry-run`: 締めの表に `⚠` (`[段 2: 画面]`) として「既定のアプリから HTTP/HTTPS を別のブラウザ (Chrome 等) へ戻してから `dotfiles apply` を再実行してください」を表示する。
+  - `dotfiles apply` (**`--force` 指定時も含む**): `tofu apply` を実行せずに `⚠` (`[段 2: 画面]`) で停止する（`UserChoice` は OS ハッシュ保護のためバックアップから自動復旧できないため、`--force` でも解除しない）。実物を残したまま OpenTofu 管理外へ切り離す場合は `dotfiles tofu state rm <address>` を使う。
+  - `tofu show -json` やレジストリ読み取り自体に失敗した場合もフェイルクローズで `tofu apply` を実行せず停止する。
+
+### state 管理・補助サブコマンド
+
+| コマンド | 動作 |
+| --- | --- |
+| `dotfiles tofu init [--tofu-dir <dir>] [--force]` | `dotfiles-private` が無い PC (`minimum`) 向けにローカル `main.tf` 雛形を生成する |
+| `dotfiles tofu state list [--tofu-dir <dir>]` | ローカル `terraform.tfstate` (`%LOCALAPPDATA%\dotfiles\tofu\terraform.tfstate`) を読み込み、管理中の全リソースアドレスと `origin` (`installed` = 削除時自動撤去 / `adopted` = 削除時実物保護) を一覧表で表示する。state 未作成時は案内を表示する |
+| `dotfiles tofu state rm <address>… [--tofu-dir <dir>]` | `.tofurc` (`TF_CLI_CONFIG_FILE`)・`TF_DATA_DIR`・`-state=...` を自動配線して `tofu state rm` を実行し、実物を残したまま OpenTofu の管理外へ安全に切り離す |
+| `dotfiles import tofu [<resource_address>] [--into <dir>]` | `windotfiles_managed_file` の現地変更を repo 側の元ファイルへ逆取り込みする。アドレスを省略した場合や state に見つからない場合は、取り込み可能な `windotfiles_managed_file` 候補を一覧表示して案内する |
 
 ### `pilot_steps` で移管できる手順
 
