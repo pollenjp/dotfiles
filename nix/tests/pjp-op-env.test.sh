@@ -858,8 +858,8 @@ start_args=$(jq -c '.args' <<<"${start_rec}" 2>/dev/null)
 start_reason=$(jq -r '.reason' <<<"${start_rec}" 2>/dev/null)
 start_refs=$(jq -c '.refs // empty' <<<"${start_rec}" 2>/dev/null)
 end_how=$(jq -r '.result + " " + .runner' <<<"${end_rec}" 2>/dev/null)
-if [[ ${start_args} == '["inject"]' && ${start_reason} == "${want_reason}" && ${start_refs} == "${want_refs}" &&
-  ${end_how} == 'approved exe' ]] && ! grep -qaF S3CR3T "${log}"; then
+if [[ ${start_args} == '["inject"]' && ${start_reason} == "${want_reason}" && ${start_refs} == "${want_refs}"
+  && ${end_how} == 'approved exe' ]] && ! grep -qaF S3CR3T "${log}"; then
   ok "op-reason の記録に値は無く、start の args は [\"inject\"]、reason は program と理由だけ、refs に読む参照が全部入り、end は op-reason.exe で動いた approved"
 else
   ng "op-reason の記録に値は無く、start の args は [\"inject\"]、reason は program と理由だけ、refs に読む参照が全部入り、end は op-reason.exe で動いた approved" \
@@ -891,9 +891,9 @@ window_reason=$(jq -r '.facts.reason // empty' "${FAKE_DIR}/runner.payload" 2>/d
 window_refs=$(jq -c '.facts.refs | [.total, (.list | length), .list[0], .list[-1]]' "${FAKE_DIR}/runner.payload" 2>/dev/null)
 log_refs=$(jq -c 'select(.event == "start") | .refs | [.total, (.list | length), .list[0], .list[-1]]' "${opr_state}/log.jsonl" \
   2>/dev/null | tail -n 1)
-if [[ ${rc} == 0 && ${window_reason} == '[pjp-op-env: prog に渡す] 10 のサービスに入る bot を起こすのにそれぞれの credential を読む' &&
-  ${window_refs} == '[10,8,"op://Private/service-1/credential","op://Private/service-8/credential"]' &&
-  ${log_refs} == '[10,10,"op://Private/service-1/credential","op://Private/service-10/credential"]' ]]; then
+if [[ ${rc} == 0 && ${window_reason} == '[pjp-op-env: prog に渡す] 10 のサービスに入る bot を起こすのにそれぞれの credential を読む'
+  && ${window_refs} == '[10,8,"op://Private/service-1/credential","op://Private/service-8/credential"]'
+  && ${log_refs} == '[10,10,"op://Private/service-1/credential","op://Private/service-10/credential"]' ]]; then
   ok "参照が 10 件なら、窓 (facts.refs) は total 10 で 8 件を並べ、記録 (start.refs) には 10 件全部が入る。理由は切れない"
 else
   ng "参照が 10 件なら、窓 (facts.refs) は total 10 で 8 件を並べ、記録 (start.refs) には 10 件全部が入る。理由は切れない" \

@@ -130,8 +130,8 @@ for c in 'op.exe vault list' '/mnt/c/x/op.exe item get a' 'OP.EXE item get a' 't
 done
 pre 'op.exe vault list'
 why=$(jq -r '.hookSpecificOutput.permissionDecisionReason // empty' "${work}/stdout")
-if [[ ${why} == *'op --reason'* && ${why} == *'op-reason --skill'* && ${why} == *'vault list --format json'* &&
-  ${why} == *呼ぶ回数を減らす* && ${why} == *600000* && ${why} == *"(止めたもの: op.exe vault list)"* ]]; then
+if [[ ${why} == *'op --reason'* && ${why} == *'op-reason --skill'* && ${why} == *'vault list --format json'*
+  && ${why} == *呼ぶ回数を減らす* && ${why} == *600000* && ${why} == *"(止めたもの: op.exe vault list)"* ]]; then
   ok "返す文に op --reason と、op-reason --skill の勧めと、呼ぶ回数を減らす例と、Bash の timeout の勧めと、止めたコマンドがある"
 else
   ng "返す文に op --reason と、op-reason --skill の勧めと、呼ぶ回数を減らす例と、Bash の timeout の勧めと、止めたコマンドがある" "${why}"
@@ -185,10 +185,10 @@ reset_log
 put_call a s1 denied 1000
 post PostToolUseFailure
 ctx=$(context)
-if [[ ${ctx} == *打ち直さない* && ${ctx} == *①* && ${ctx} == *②* && ${ctx} == *③* && ${ctx} == *10:11:20* &&
-  ${ctx} == *設定を読む* && ${ctx} == *"op item get a"* && ${ctx} == *"どこから (この会話)"* && ${ctx} != *workspace「* &&
-  $(jq -r '.systemMessage // empty' "${work}/stdout") == *拒否* &&
-  $(jq -r '.hookSpecificOutput.hookEventName' "${work}/stdout") == PostToolUseFailure ]]; then
+if [[ ${ctx} == *打ち直さない* && ${ctx} == *①* && ${ctx} == *②* && ${ctx} == *③* && ${ctx} == *10:11:20*
+  && ${ctx} == *設定を読む* && ${ctx} == *"op item get a"* && ${ctx} == *"どこから (この会話)"* && ${ctx} != *workspace「*
+  && $(jq -r '.systemMessage // empty' "${work}/stdout") == *拒否*
+  && $(jq -r '.hookSpecificOutput.hookEventName' "${work}/stdout") == PostToolUseFailure ]]; then
   ok "この会話の denied で、打ち直さない指示と ①②③ の問い・時刻・理由・コマンド・どこから (この会話。記録の旧 herdr の workspace は出さない) を出す"
 else
   ng "この会話の denied で、打ち直さない指示と ①②③ の問い・時刻・理由・コマンド・どこから (この会話。記録の旧 herdr の workspace は出さない) を出す" "$(detail)"
@@ -235,8 +235,8 @@ reset_log
 put_call l s1 lock-timeout 3550
 post PostToolUseFailure
 ctx=$(context)
-if [[ ${ctx} == *"ほかの op (WSL か Windows) の承認待ちが終わらず"* && ${ctx} == *"op item get a"* &&
-  ${ctx} == *設定を読む* && ${ctx} == *"前の承認の画面に応えてもらってから"* ]]; then
+if [[ ${ctx} == *"ほかの op (WSL か Windows) の承認待ちが終わらず"* && ${ctx} == *"op item get a"*
+  && ${ctx} == *設定を読む* && ${ctx} == *"前の承認の画面に応えてもらってから"* ]]; then
   ok "end の lock-timeout (Windows の mutex) でも、ほかの op の承認待ちが終わらない文と、start の理由・コマンドを出す"
 else
   ng "end の lock-timeout (Windows の mutex) でも、ほかの op の承認待ちが終わらない文と、start の理由・コマンドを出す" "$(detail)"
@@ -269,10 +269,10 @@ reset_log
 put_refused s1 no-exe 3650
 post PostToolUseFailure
 ctx=$(context)
-if [[ ${ctx} == *"Windows の部品 (op-reason.exe と、動かないときに回る launcher.ps1) が見つからず"* && ${ctx} == *①* &&
-  ${ctx} == *'~/dotfiles/setup --update'* && ${ctx} == *Install-OpReason* && ${ctx} == *"op item get b"* &&
-  ${ctx} == *"打ち直さない (部品を入れるまでは、打ち直しても同じく断られる)"* && ${ctx} != *承認の画面がまた出て* &&
-  $(jq -r '.systemMessage // empty' "${work}/stdout") == *'Windows の部品'* ]]; then
+if [[ ${ctx} == *"Windows の部品 (op-reason.exe と、動かないときに回る launcher.ps1) が見つからず"* && ${ctx} == *①*
+  && ${ctx} == *'~/dotfiles/setup --update'* && ${ctx} == *Install-OpReason* && ${ctx} == *"op item get b"*
+  && ${ctx} == *"打ち直さない (部品を入れるまでは、打ち直しても同じく断られる)"* && ${ctx} != *承認の画面がまた出て*
+  && $(jq -r '.systemMessage // empty' "${work}/stdout") == *'Windows の部品'* ]]; then
   ok "refused の no-exe なら、無い部品と、zip の入れ方 (setup --update か Install-OpReason) を ① にした問いを出させる (打ち直さないわけも部品の話)"
 else
   ng "refused の no-exe なら、無い部品と、zip の入れ方 (setup --update か Install-OpReason) を ① にした問いを出させる (打ち直さないわけも部品の話)" "$(detail)"
@@ -316,8 +316,8 @@ reset_log
 put_call e s1 denied 5000
 post PostToolUse
 ctx=$(context)
-if [[ ${ctx} == *"hc の指揮役から依頼を受けて動いている子は"* && ${ctx} == *"それ以外は AskUserQuestion で聞く"* &&
-  ${ctx} != *"指揮役の子 ("* && ${ctx} != *herdr* ]]; then
+if [[ ${ctx} == *"hc の指揮役から依頼を受けて動いている子は"* && ${ctx} == *"それ以外は AskUserQuestion で聞く"*
+  && ${ctx} != *"指揮役の子 ("* && ${ctx} != *herdr* ]]; then
   ok "hc の端末でない会話では、子の決まりを条件つきで書く (herdr の名を出さない)"
 else
   ng "hc の端末でない会話では、子の決まりを条件つきで書く (herdr の名を出さない)" "$(detail)"
@@ -375,8 +375,8 @@ export HERDR_ENV=1 HERDR_WORKSPACE_ID=wX HERDR_PANE_ID=wX:p1
 post PostToolUse
 unset HERDR_ENV HERDR_WORKSPACE_ID HERDR_PANE_ID
 ctx=$(context)
-if [[ ${ctx} == *"hc の指揮役から依頼を受けて動いている子は"* && ${ctx} != *"指揮役の子 ("* && ${ctx} != *herdr* &&
-  ! -s ${work}/herdr.calls ]]; then
+if [[ ${ctx} == *"hc の指揮役から依頼を受けて動いている子は"* && ${ctx} != *"指揮役の子 ("* && ${ctx} != *herdr*
+  && ! -s ${work}/herdr.calls ]]; then
   ok "旧 herdr の pane の env が漏れていて、PATH の herdr が子の印のある workspace を返しても、herdr を呼ばずに条件つきで書く"
 else
   ng "旧 herdr の pane の env が漏れていて、PATH の herdr が子の印のある workspace を返しても、herdr を呼ばずに条件つきで書く" \

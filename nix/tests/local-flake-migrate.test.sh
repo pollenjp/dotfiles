@@ -1065,9 +1065,9 @@ cp "${dir}/private-host.sh" "${r}/nix/scripts/"
 mkdir -p "${work}/p28-clone/nix"
 DOTFILES_PRIVATE_DIR="${work}/p28-clone" run "${r}" render --file "${r}/nix/scripts/setup-local-flake.sh" --nix-dir /N
 r_clone=$(out "${r}")
-if [[ ${r_given} == '  inputs.dotfiles-private.url = "path:/P";' &&
-  ${r_nohelper} == '  inputs.dotfiles-private.url = "path:/N/private-stub";' &&
-  ${r_clone} == "  inputs.dotfiles-private.url = \"path:${work}/p28-clone/nix\";" ]]; then
+if [[ ${r_given} == '  inputs.dotfiles-private.url = "path:/P";'
+  && ${r_nohelper} == '  inputs.dotfiles-private.url = "path:/N/private-stub";'
+  && ${r_clone} == "  inputs.dotfiles-private.url = \"path:${work}/p28-clone/nix\";" ]]; then
   ok "render は \${private_nix_dir} を --private-dir で描き、省けば input-dir (private-host.sh が無ければ <nix-dir>/private-stub)"
 else
   ng "render (\${private_nix_dir})" "given=${r_given} / なし=${r_nohelper} / clone=${r_clone} $(err "${r}")"

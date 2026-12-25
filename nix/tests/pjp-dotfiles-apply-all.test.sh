@@ -122,8 +122,8 @@ echo "== 起こして待ってログを拾う"
 h=$(new_home basic)
 drive "${h}"
 ts=$(field started | cut -d' ' -f1)
-if [[ ${rc} == 0 && $(field result) == rc && $(field rc) == 0 && $(field started) == "${ts} setsid" && $(field lost_line) == 0 &&
-$(field remote_log) == "${h}/.cache/dotfiles-apply/${ts}.log" && $(field local_log) == "${work}/out/m1-${ts}.log" ]] \
+if [[ ${rc} == 0 && $(field result) == rc && $(field rc) == 0 && $(field started) == "${ts} setsid" && $(field lost_line) == 0
+  && $(field remote_log) == "${h}/.cache/dotfiles-apply/${ts}.log" && $(field local_log) == "${work}/out/m1-${ts}.log" ]] \
   && grep -qF '取得 (fetch) に失敗' "${work}/out/m1-${ts}.log" && [[ $(cat "${h}/.cache/dotfiles-apply/${ts}.rc") == 0 ]]; then
   ok "result: rc・rc: 0・setsid・ログを拾う"
 else
