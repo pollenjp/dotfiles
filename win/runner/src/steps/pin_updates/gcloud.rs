@@ -388,7 +388,7 @@ mod tests {
             out: &mut out,
         };
         let local = read_local(&ctx).unwrap();
-        assert_eq!(local.pinned, "596.0.0");
+        assert_eq!(local.pinned, "596.0.1");
         assert!(local.skipped.is_empty());
     }
 }

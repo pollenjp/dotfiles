@@ -176,7 +176,7 @@ if [[ -f ${repo_dir}/win/gcloud/Install-Gcloud.ps1 ]]; then
   d_real="${work}/t6"
   mkdir -p "${d_real}"
   run_script "${d_real}" --json --offline "${repo_dir}/win/gcloud/Install-Gcloud.ps1" "${repo_dir}/win/gcloud/skipped-versions.txt"
-  if [[ $(<"${d_real}/rc") == 0 ]] && jq -e '.name == "gcloud" and .pinned == "596.0.0"' "${d_real}/out" >/dev/null; then
+  if [[ $(<"${d_real}/rc") == 0 ]] && jq -e '.name == "gcloud" and .pinned == "596.0.1"' "${d_real}/out" >/dev/null; then
     ok "本物の repo の win/gcloud/Install-Gcloud.ps1 を読める"
   else
     ng "本物の repo" "rc=$(<"${d_real}/rc") out=$(cat "${d_real}/out") err=$(cat "${d_real}/err")"

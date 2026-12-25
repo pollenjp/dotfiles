@@ -7581,7 +7581,7 @@ nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -NonI
 (`https://storage.googleapis.com/cloud-sdk-release/google-cloud-sdk-<版>-windows-x86_64-bundled-python.zip`。ホストの Python は不要) を
 `curl.exe` で取得し、dotfiles 側の固定 SHA-256 と厳格に照合したうえで Path Traversal を検査してから
 `%LOCALAPPDATA%\Programs\google-cloud-sdk` に展開し、その `bin` をユーザーの PATH の末尾に追加する。
-版と SHA-256 は `Install-Gcloud.ps1` の `-Version` の既定値と `Get-GcloudReleases` (今は `596.0.0`。GCS に 2026-12-15 に公開された版) で固定する。
+版と SHA-256 は `Install-Gcloud.ps1` の `-Version` の既定値と `Get-GcloudReleases` (今は `596.0.1`。GCS に 2026-12-18 に公開された版) で固定する。
 ユーザー領域への配置のため管理者の権限は要らず、UAC の確認は出ない (`Policy::Sync`。dotfiles-private の ADR 172 (`docs/adr/172_win_aws_gcloud_cli_*`))。
 
 - 入れるのは Windows の runner (手順 `gcloud`)。道具の switch `windowsGcloud` は `almost`・`all` で既定 on、`minimum` で既定 off。minimum のホストで入れるなら、
@@ -7595,7 +7595,7 @@ nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -NonI
 - zip には `platform\bundledpython\python.exe`・`.install\` manifest・`properties` (`disable_usage_reporting = True`) がすべて同梱されており、
   `bin\gcloud.cmd` / `bin\gcloud.ps1` が相対パスで bundled Python を自動選択するため、`install.bat` は実行せずにオフライン・非対話で配置する
 - zip の中のシンボリックリンクは置かず、置かなかった数を 1 行出す。管理者の権限か開発者モードが無いと作れず、`tar.exe` が 1 つでも作れないと失敗を
-  返すため (権限で中身が変わらないよう、作れる PC でも置かない)。`596.0.0` では 6 つで、gsutil に同梱されたライブラリの文書と試験用の証明書だけなので、
+  返すため (権限で中身が変わらないよう、作れる PC でも置かない)。`596.0.1` では 6 つで、gsutil に同梱されたライブラリの文書と試験用の証明書だけなので、
   `gcloud`・`gsutil`・`bq` を動かすのには要らない
 - 置き場所配下のプロセス (`python.exe`・`gcloud-crc32c.exe` 等) が動いているときは入れ替えずに止まって知らせる。また PATH 上で dotfiles 以外の
   `gcloud` (公式 Windows インストーラ等) が先に引かれるときは ⚠ と ※ で案内する

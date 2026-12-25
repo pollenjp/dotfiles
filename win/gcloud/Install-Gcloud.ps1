@@ -41,7 +41,7 @@ Windows PowerShell 5.1 と PowerShell 7 の両方で動く書き方にする。
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '596.0.0',
+    [string]$Version = '596.0.1',
     [switch]$Check,
     [switch]$IfMissing,
     [string]$InstallDir = ''
@@ -56,6 +56,7 @@ param(
 function Get-GcloudReleases {
     [ordered]@{
         '596.0.0' = 'd3ec9c13944f990fc63069251175f5a431141152255ba3deac224dc1d9019bc7'
+        '596.0.1' = '8be90bd934a9b0f896f18ac287bddbbd57ff67ba8a0017ba851968d09aac027f'
     }
 }
 
