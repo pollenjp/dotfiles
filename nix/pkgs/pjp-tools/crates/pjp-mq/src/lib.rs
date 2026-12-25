@@ -10,7 +10,7 @@
 //! - **次の 1 手は純関数 [`decide::decide`] が決める。** 1 回の GraphQL で読んだ GitHub の今 ([`observe`]) と、手元の承認の集まり
 //!   ([`store`]) だけを見る。副作用 (merge・知らせ・札) は [`execute`] に閉じる
 //! - **書き込みは条件つき。** merge は `gh pr merge --match-head-commit <承認した head>` だけ。承認の後に中身が替わった PR は merge しない
-//! - **会話に任せる所は番を渡す。** 機械で merge してよいと repo が言っていないとき (既定) と、release (Step 1 はいつも) は、代表の
+//! - **会話に任せる所は番を渡す。** 機械で merge・release してよいと repo が言っていないとき (既定) は、代表の
 //!   会話に占有札つきの番 (`merge-turn`・`release-turn`) を渡し、札がある間はほかを止める
 //!
 //! 錠は 2 つで、両方取るときは `lock` (1 手を進める間。[`store::RepoStore::exec_lock`]) → `state.lock` (手元のファイルを読み書きする間。

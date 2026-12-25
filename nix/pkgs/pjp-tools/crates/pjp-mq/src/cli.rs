@@ -974,6 +974,7 @@ fn lease_acquire(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result
                 expires_at: plus(now, ttl),
                 reason,
                 intent_ids: Vec::new(),
+                dispatch: None,
             },
             now,
         )?;

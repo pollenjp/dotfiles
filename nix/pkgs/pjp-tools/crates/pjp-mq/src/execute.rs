@@ -23,19 +23,23 @@ use serde_json::{Value, json};
 
 use crate::decide::{
     Action, Decision, EventDraft, LeaseDraft, after_repair, decide, decide_local, escalation,
-    merged_event, plus, stalled,
+    merged_event, numbers, plus, stalled,
 };
 use crate::model::{
-    CallerInfo, EventKind, Lease, LeasePurpose, MergeMethod, MqConfig, OutboxEvent, RepoKey,
-    is_full_sha, repo_config,
+    CallerInfo, DispatchRecord, EventKind, GITHUB, Lease, LeasePurpose, MergeMethod, MqConfig,
+    OutboxEvent, ReleaseStrategy, RepoKey, is_full_sha, repo_config,
 };
-use crate::observe::{Contains, Observation, clean, confirm, observe};
+use crate::observe::{Contains, Observation, clean, confirm, observe, observe_workflow_runs};
 use crate::store::{LocalState, RepoStore, Store, new_id};
 
 /// `gh pr merge` を待つ長さ。
 const MERGE_TIMEOUT: Duration = Duration::from_secs(120);
 /// `gh pr view` を待つ長さ。
 const VIEW_TIMEOUT: Duration = Duration::from_secs(30);
+/// `gh api` (タグ作成・確認) と `gh workflow run` を待つ長さ。
+const API_TIMEOUT: Duration = Duration::from_secs(60);
+/// `workflow-dispatch` 機械 release 用の占有札の持ち主名。
+pub const DISPATCH_LEASE_OWNER: &str = "pjp-mq:workflow-dispatch";
 /// 知らせを送る前に hc へ聞く待ち。
 const HC_TIMEOUT: Duration = Duration::from_secs(20);
 /// 端末へ送る知らせの古さの上限 (秒)。これより古いものは、読む側だけが見せる。
@@ -144,9 +148,9 @@ pub fn look(
     let (config, _) = store
         .user_config()?
         .apply(repo, repo_config(obs.config.as_deref())?);
-    // 版が出たかを比べるのは、要る PR が全部 merge された依頼の分だけ
-    let commits: BTreeSet<String> = state
-        .pending_releases()
+    // 版が出たか・defaultBranch に含まれるかを比べるのは、要る PR が全部 merge された依頼の分だけ
+    let pending_releases = state.pending_releases();
+    let mut commits: BTreeSet<String> = pending_releases
         .iter()
         .filter_map(|q| {
             q.requires
@@ -156,8 +160,39 @@ pub fn look(
         })
         .flatten()
         .collect();
+    if config.release.strategy == ReleaseStrategy::BumpPr && !commits.is_empty() {
+        for mp in &obs.recent_merged {
+            if Observation::is_bump_pr_fields(&mp.head_ref, &mp.files, &config)
+                && let Some(mc) = &mp.merge_commit
+            {
+                commits.insert(mc.oid.clone());
+            }
+        }
+    }
     if !commits.is_empty() {
         confirm(r, repo, &mut obs, &commits, known)?;
+    }
+    // workflow-dispatch の起動済み札があるか、release_workflow 指定時にタグが見えていれば run を観測する
+    let mut workflows: BTreeSet<String> = BTreeSet::new();
+    if let Some(d) = state.lease.as_ref().and_then(|l| l.dispatch.as_ref()) {
+        workflows.insert(d.workflow.clone());
+    }
+    if let Some(wf) = &config.release.release_workflow {
+        let any_tagged = pending_releases.iter().any(|q| {
+            let cs: Option<Vec<&str>> = q
+                .requires
+                .iter()
+                .map(|n| obs.prs.get(n)?.merge_commit.as_deref())
+                .collect();
+            cs.is_some_and(|c| obs.tag_with(&c).is_some())
+        });
+        if any_tagged {
+            workflows.insert(wf.clone());
+        }
+    }
+    for wf in workflows {
+        obs.workflow_runs
+            .extend(observe_workflow_runs(r, repo, &wf)?);
     }
     Ok((config, obs))
 }
@@ -185,6 +220,70 @@ fn apply(
             }
             Action::ExecuteMerge { pr, head, method } => {
                 merge(r, store, repo, pr, &head, method, now, lines)?;
+            }
+            Action::ExecuteReleasePrMerge {
+                pr,
+                head,
+                method,
+                kind,
+                intent_ids,
+                targets,
+            } => {
+                merge_release_pr(
+                    r,
+                    store,
+                    repo,
+                    pr,
+                    &head,
+                    method,
+                    kind,
+                    &intent_ids,
+                    &targets,
+                    now,
+                    lines,
+                )?;
+            }
+            Action::CreateTag {
+                tag,
+                commit,
+                intent_ids,
+                targets,
+                release_workflow,
+                repo_url,
+            } => {
+                create_tag(
+                    r,
+                    store,
+                    repo,
+                    &tag,
+                    &commit,
+                    &intent_ids,
+                    &targets,
+                    release_workflow.as_deref(),
+                    &repo_url,
+                    now,
+                    lines,
+                )?;
+            }
+            Action::DispatchReleaseWorkflow {
+                workflow,
+                git_ref,
+                head_oid,
+                intent_ids,
+                targets,
+            } => {
+                dispatch_workflow(
+                    r,
+                    store,
+                    repo,
+                    &workflow,
+                    &git_ref,
+                    &head_oid,
+                    &intent_ids,
+                    &targets,
+                    now,
+                    lines,
+                )?;
             }
             Action::LogShadowMerge { pr, head, method } => {
                 store.audit(
@@ -251,6 +350,7 @@ fn take(
         expires_at: plus(now, l.ttl_seconds),
         reason: l.reason,
         intent_ids: l.intent_ids,
+        dispatch: None,
     };
     match repo.take_lease(want, now)? {
         Ok(l) => {
@@ -371,6 +471,473 @@ fn merge(
     if opened {
         let why = format!("#{pr} の merge が続けて失敗したので、merge を止めた ({error})");
         let e = escalation(&fresh, Some(pr), &why, after_repair(&repo.key));
+        lines.push(emit(store, repo, e, now)?.summary);
+    }
+    Ok(())
+}
+
+/// 版上げ PR または bot release PR を `--match-head-commit` つきで機械 merge する。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "1 か所からだけ、行う事柄をそのまま渡す"
+)]
+fn merge_release_pr(
+    r: &dyn Runner,
+    store: &Store,
+    repo: &RepoStore,
+    pr: u64,
+    head: &str,
+    method: MergeMethod,
+    kind: &str,
+    intent_ids: &[String],
+    targets: &[CallerInfo],
+    now: Timestamp,
+    lines: &mut Vec<String>,
+) -> Result<()> {
+    let fresh = repo.load(store, now)?;
+    let pending: BTreeSet<String> = fresh.pending_releases().into_iter().map(|q| q.id).collect();
+    if fresh.circuit.paused
+        || fresh.circuit.release_breaker.open
+        || !intent_ids.iter().any(|i| pending.contains(i))
+    {
+        lines.push(format!(
+            "{} #{pr}: release PR の merge 直前に止められたか取り消されたので、merge しない",
+            repo.key
+        ));
+        return Ok(());
+    }
+    let name = repo.key.to_string();
+    let out = r.run(
+        &Cmd::new("gh")
+            .args([
+                "pr",
+                "merge",
+                &pr.to_string(),
+                "--repo",
+                &name,
+                &format!("--{}", method.name()),
+                "--match-head-commit",
+                head,
+            ])
+            .timeout(MERGE_TIMEOUT),
+    );
+    let seen = view_pr(r, &repo.key, pr);
+    let error = match &out {
+        Ok(o) if o.success() => None,
+        Ok(o) if o.timed_out => Some("gh pr merge が時間切れになった".to_owned()),
+        Ok(o) => Some(clean(first_line(&o.stderr), 200)),
+        Err(e) => Some(clean(e.message(), 200)),
+    };
+    store.audit(
+        now,
+        Some(&repo.key),
+        "release-pr-merge",
+        json!({
+            "kind": kind, "pr": pr, "head": head, "method": method.name(), "error": error,
+            "seen": seen.as_ref().map_or_else(|e| json!({"error": e.message()}), Clone::clone),
+        }),
+    )?;
+    if seen.as_ref().is_ok_and(|v| v["state"] == "MERGED") {
+        repo.update_circuit(|c| c.release_breaker.succeed())?;
+        lines.push(format!("{name} #{pr}: {kind} の PR を機械 merge した"));
+        return Ok(());
+    }
+    let error = error.unwrap_or_else(|| {
+        "gh pr merge は通ったが、まだ merge されていない (merge queue か auto-merge の repo)"
+            .to_owned()
+    });
+    lines.push(format!(
+        "{name} #{pr}: {kind} の merge に失敗した ({error})"
+    ));
+    let opened =
+        repo.update_circuit(|c| c.release_breaker.fail(&fingerprint(&error), &error, now))?;
+    if opened {
+        let why =
+            format!("{kind} PR #{pr} の merge が続けて失敗したので、release を止めた ({error})");
+        let mut e = escalation(&fresh, Some(pr), &why, after_repair(&repo.key));
+        if !targets.is_empty() {
+            e.targets = targets.to_vec();
+        }
+        lines.push(emit(store, repo, e, now)?.summary);
+    }
+    Ok(())
+}
+
+/// 既定 branch の `commit` を指す注釈つきタグを作成し、完了を確認する (force push はしない)。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "1 か所からだけ、行う事柄をそのまま渡す"
+)]
+fn create_tag(
+    r: &dyn Runner,
+    store: &Store,
+    repo: &RepoStore,
+    tag: &str,
+    commit: &str,
+    intent_ids: &[String],
+    targets: &[CallerInfo],
+    release_workflow: Option<&str>,
+    repo_url: &str,
+    now: Timestamp,
+    lines: &mut Vec<String>,
+) -> Result<()> {
+    let fresh = repo.load(store, now)?;
+    let pending: Vec<_> = fresh
+        .pending_releases()
+        .into_iter()
+        .filter(|q| intent_ids.contains(&q.id))
+        .collect();
+    if fresh.circuit.paused || fresh.circuit.release_breaker.open || pending.is_empty() {
+        lines.push(format!(
+            "{}: タグ {tag} 作成の直前に止められたか取り消されたので、作成しない",
+            repo.key
+        ));
+        return Ok(());
+    }
+    let outcome = create_annotated_tag(r, &repo.key, tag, commit);
+    store.audit(
+        now,
+        Some(&repo.key),
+        "create-tag",
+        json!({
+            "tag": tag,
+            "commit": commit,
+            "ok": outcome.is_ok(),
+            "error": outcome.as_ref().err(),
+        }),
+    )?;
+    match outcome {
+        Ok(already_existed) => {
+            repo.update_circuit(|c| c.release_breaker.succeed())?;
+            lines.push(format!(
+                "{}: タグ {tag} を{} ({})",
+                repo.key,
+                if already_existed {
+                    "確認した (同じ commit で作成済み)"
+                } else {
+                    "作成した"
+                },
+                crate::model::short(commit)
+            ));
+            // release_workflow が無ければ全対象 PR を含む commit に打てたので即通知する
+            if release_workflow.is_none() {
+                let url = (!repo_url.is_empty()).then(|| format!("{repo_url}/releases/tag/{tag}"));
+                for q in &pending {
+                    let ev = EventDraft {
+                        kind: EventKind::Released,
+                        pr: None,
+                        intent_ids: vec![q.id.clone()],
+                        targets: vec![q.caller.clone()],
+                        summary: format!(
+                            "{} を {tag} で release した ({} を含む)",
+                            repo.key,
+                            numbers(&q.requires)
+                        ),
+                        detail: None,
+                        tag: Some(tag.to_owned()),
+                        url: url.clone(),
+                        merge_sha: None,
+                    };
+                    lines.push(emit(store, repo, ev, now)?.summary);
+                }
+            }
+        }
+        Err(err) => {
+            lines.push(format!(
+                "{}: タグ {tag} を作成できなかった ({err})",
+                repo.key
+            ));
+            let protected = is_tag_protection_error(&err);
+            let opened = if protected {
+                repo.update_circuit(|c| c.release_breaker.trip(&err, now))?;
+                true
+            } else {
+                repo.update_circuit(|c| c.release_breaker.fail(&fingerprint(&err), &err, now))?
+            };
+            if opened {
+                let why = if protected {
+                    format!("タグ保護ルール等により {tag} を作成できないため停止した ({err})")
+                } else {
+                    format!("タグ {tag} の作成が続けて失敗したので、release を止めた ({err})")
+                };
+                let mut e = escalation(&fresh, None, &why, after_repair(&repo.key));
+                if !targets.is_empty() {
+                    e.targets = targets.to_vec();
+                }
+                lines.push(emit(store, repo, e, now)?.summary);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn gh_api_cmd(repo: &RepoKey) -> Cmd {
+    let mut cmd = Cmd::new("gh").args(["api"]);
+    if repo.host() != GITHUB {
+        cmd = cmd.args(["--hostname", repo.host()]);
+    }
+    cmd
+}
+
+/// 既存タグを確認しつつ、無ければ GitHub REST API で注釈つきタグと `refs/tags/<tag>` を作成する (force push はしない)。
+/// 返りの bool は、既に同じ commit を指すタグがあったか (冪等再開)。
+fn create_annotated_tag(
+    r: &dyn Runner,
+    repo: &RepoKey,
+    tag: &str,
+    commit: &str,
+) -> std::result::Result<bool, String> {
+    if let Some(existing) = lookup_tag_commit(r, repo, tag)? {
+        if existing == commit {
+            return Ok(true);
+        }
+        return Err(format!(
+            "タグ {tag} は既に別の commit ({}) を指している",
+            crate::model::short(&existing)
+        ));
+    }
+    // 1. 注釈つきタグの git object を作成
+    let tags_ep = format!("repos/{}/{}/git/tags", repo.owner(), repo.name());
+    let tag_obj = r
+        .run(
+            &gh_api_cmd(repo)
+                .args([
+                    "--method",
+                    "POST",
+                    &tags_ep,
+                    "-f",
+                    &format!("tag={tag}"),
+                    "-f",
+                    &format!("message=Release {tag}"),
+                    "-f",
+                    &format!("object={commit}"),
+                    "-f",
+                    "type=commit",
+                ])
+                .timeout(API_TIMEOUT),
+        )
+        .map_err(|e| clean(e.message(), 200))?;
+    if !tag_obj.success() {
+        return Err(if tag_obj.timed_out {
+            "gh api git/tags が時間切れになった".to_owned()
+        } else {
+            clean(first_line(&tag_obj.stderr), 200)
+        });
+    }
+    let v: Value = serde_json::from_str(tag_obj.stdout.trim())
+        .map_err(|e| format!("git/tags の出力を読めません: {e}"))?;
+    let tag_sha = v["sha"]
+        .as_str()
+        .filter(|s| is_full_sha(s))
+        .ok_or_else(|| "git/tags の出力に sha がありません".to_owned())?;
+    // 2. refs/tags/<tag> を作成 (POST のみ。PATCH/force はしない)
+    let refs_ep = format!("repos/{}/{}/git/refs", repo.owner(), repo.name());
+    let created = r
+        .run(
+            &gh_api_cmd(repo)
+                .args([
+                    "--method",
+                    "POST",
+                    &refs_ep,
+                    "-f",
+                    &format!("ref=refs/tags/{tag}"),
+                    "-f",
+                    &format!("sha={tag_sha}"),
+                ])
+                .timeout(API_TIMEOUT),
+        )
+        .map_err(|e| clean(e.message(), 200))?;
+    if created.success() {
+        return Ok(false);
+    }
+    let err_msg = if created.timed_out {
+        "gh api git/refs が時間切れになった".to_owned()
+    } else {
+        clean(first_line(&created.stderr), 200)
+    };
+    // 競合や時間切れで実際には作られていた場合、同じ commit を指していれば冪等成功
+    if let Ok(Some(existing)) = lookup_tag_commit(r, repo, tag) {
+        if existing == commit {
+            return Ok(true);
+        }
+        return Err(format!(
+            "タグ {tag} は別の commit ({}) を指している",
+            crate::model::short(&existing)
+        ));
+    }
+    Err(err_msg)
+}
+
+/// `refs/tags/<tag>` の指す commit SHA を取得 (無ければ None)。
+fn lookup_tag_commit(
+    r: &dyn Runner,
+    repo: &RepoKey,
+    tag: &str,
+) -> std::result::Result<Option<String>, String> {
+    let ep = format!("repos/{}/{}/git/ref/tags/{tag}", repo.owner(), repo.name());
+    let out = r
+        .run(&gh_api_cmd(repo).args([&ep]).timeout(API_TIMEOUT))
+        .map_err(|e| clean(e.message(), 200))?;
+    if !out.success() {
+        if out.timed_out {
+            return Err("gh api git/ref/tags が時間切れになった".to_owned());
+        }
+        let msg = format!("{} {}", out.stderr, out.stdout);
+        if msg.contains("404") || msg.contains("Not Found") {
+            return Ok(None);
+        }
+        return Err(clean(first_line(&out.stderr), 200));
+    }
+    let v: Value = serde_json::from_str(out.stdout.trim())
+        .map_err(|e| format!("git/ref/tags の出力を読めません: {e}"))?;
+    let obj_type = v["object"]["type"].as_str().unwrap_or_default();
+    let sha = v["object"]["sha"]
+        .as_str()
+        .filter(|s| is_full_sha(s))
+        .ok_or_else(|| "git/ref/tags の出力に object.sha がありません".to_owned())?;
+    if obj_type == "commit" {
+        return Ok(Some(sha.to_owned()));
+    }
+    if obj_type == "tag" {
+        let tag_ep = format!("repos/{}/{}/git/tags/{sha}", repo.owner(), repo.name());
+        let tout = r
+            .run(&gh_api_cmd(repo).args([&tag_ep]).timeout(API_TIMEOUT))
+            .map_err(|e| clean(e.message(), 200))?;
+        if !tout.success() {
+            return Err(clean(first_line(&tout.stderr), 200));
+        }
+        let tv: Value = serde_json::from_str(tout.stdout.trim())
+            .map_err(|e| format!("git/tags/<sha> の出力を読めません: {e}"))?;
+        let target = tv["object"]["sha"]
+            .as_str()
+            .filter(|s| is_full_sha(s))
+            .ok_or_else(|| "git/tags/<sha> の出力に object.sha がありません".to_owned())?;
+        return Ok(Some(target.to_owned()));
+    }
+    Err(format!("想定外のタグ参照種別: {obj_type}"))
+}
+
+fn is_tag_protection_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("protected")
+        || lower.contains("rule violation")
+        || lower.contains("repository rule")
+        || lower.contains("403")
+}
+
+/// `strategy = "workflow-dispatch"`: 先に release lease に起動済みを記録してから `gh workflow run` を 1 回だけ起動する。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "1 か所からだけ、行う事柄をそのまま渡す"
+)]
+fn dispatch_workflow(
+    r: &dyn Runner,
+    store: &Store,
+    repo: &RepoStore,
+    workflow: &str,
+    git_ref: &str,
+    head_oid: &str,
+    intent_ids: &[String],
+    targets: &[CallerInfo],
+    now: Timestamp,
+    lines: &mut Vec<String>,
+) -> Result<()> {
+    let fresh = repo.load(store, now)?;
+    let pending: BTreeSet<String> = fresh.pending_releases().into_iter().map(|q| q.id).collect();
+    if fresh.circuit.paused
+        || fresh.circuit.release_breaker.open
+        || !intent_ids.iter().any(|i| pending.contains(i))
+    {
+        lines.push(format!(
+            "{}: workflow {workflow} 起動の直前に止められたか取り消されたので、起動しない",
+            repo.key
+        ));
+        return Ok(());
+    }
+    // 二重発火防止のため、gh workflow run を打つ前に lease.json に起動済みを書く
+    let lease = Lease {
+        owner: DISPATCH_LEASE_OWNER.to_owned(),
+        purpose: LeasePurpose::Release,
+        acquired_at: now,
+        expires_at: plus(now, LeasePurpose::Release.default_ttl()),
+        reason: format!("workflow {workflow} の release を実行中"),
+        intent_ids: intent_ids.to_vec(),
+        dispatch: Some(DispatchRecord {
+            workflow: workflow.to_owned(),
+            git_ref: git_ref.to_owned(),
+            head_oid: head_oid.to_owned(),
+            dispatched_at: now,
+        }),
+    };
+    match repo.take_lease(lease, now)? {
+        Ok(l) => {
+            store.audit(now, Some(&repo.key), "lease-take", l.to_json())?;
+        }
+        Err(cur) => {
+            lines.push(format!("{}: {} が先に札を取っていた", repo.key, cur.owner));
+            return Ok(());
+        }
+    }
+    let name = repo.key.to_string();
+    let out = r.run(
+        &Cmd::new("gh")
+            .args([
+                "workflow", "run", workflow, "--repo", &name, "--ref", git_ref,
+            ])
+            .timeout(API_TIMEOUT),
+    );
+    let (ok, timed_out, error) = match &out {
+        Ok(o) if o.success() => (true, false, None),
+        Ok(o) if o.timed_out => (
+            false,
+            true,
+            Some("gh workflow run が時間切れになった".to_owned()),
+        ),
+        Ok(o) => (false, false, Some(clean(first_line(&o.stderr), 200))),
+        Err(e) => (false, false, Some(clean(e.message(), 200))),
+    };
+    store.audit(
+        now,
+        Some(&repo.key),
+        "workflow-dispatch",
+        json!({
+            "workflow": workflow,
+            "ref": git_ref,
+            "head_oid": head_oid,
+            "ok": ok,
+            "timed_out": timed_out,
+            "error": error,
+        }),
+    )?;
+    if ok {
+        repo.update_circuit(|c| c.release_breaker.succeed())?;
+        lines.push(format!(
+            "{name}: release workflow {workflow} (--ref {git_ref}) を起動した"
+        ));
+        return Ok(());
+    }
+    if timed_out {
+        // GitHub 側で起動された可能性があるため、二重発火防止のため札は残して完了観測へ任せる
+        lines.push(format!(
+            "{name}: workflow {workflow} の起動応答が時間切れ (二重起動を防ぐため完了を観測する)"
+        ));
+        return Ok(());
+    }
+    // 明確に起動失敗したときだけ札を外して遮断器に計上する
+    repo.drop_lease()?;
+    let err = error.unwrap_or_else(|| "gh workflow run が失敗した".to_owned());
+    lines.push(format!(
+        "{name}: workflow {workflow} を起動できなかった ({err})"
+    ));
+    let opened = repo.update_circuit(|c| c.release_breaker.fail(&fingerprint(&err), &err, now))?;
+    if opened {
+        let why = format!(
+            "release workflow {workflow} の起動が続けて失敗したので、release を止めた ({err})"
+        );
+        let mut e = escalation(&fresh, None, &why, after_repair(&repo.key));
+        if !targets.is_empty() {
+            e.targets = targets.to_vec();
+        }
         lines.push(emit(store, repo, e, now)?.summary);
     }
     Ok(())
