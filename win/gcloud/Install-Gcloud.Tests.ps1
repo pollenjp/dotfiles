@@ -31,11 +31,11 @@ function Test-Case {
     }
 }
 
-$V = '596.0.0'
-$Sha = 'd3ec9c13944f990fc63069251175f5a431141152255ba3deac224dc1d9019bc7'
+$V = '596.0.1'
+$Sha = '8be90bd934a9b0f896f18ac287bddbbd57ff67ba8a0017ba851968d09aac027f'
 
 # Get-GcloudReleases / Get-GcloudDownloadUrl
-Test-Case '既定版 596.0.0 が表にあり SHA-256 が 64 桁 hex' $true {
+Test-Case '既定版 596.0.1 が表にあり SHA-256 が 64 桁 hex' $true {
     $r = Get-GcloudReleases
     $r.Contains($V) -and ($r[$V] -cmatch '^[0-9a-f]{64}$')
 }
@@ -180,6 +180,82 @@ try {
     Test-Case '展開後の VERSION とメタデータが一致' "$V|$fakeSha" {
         $m = Read-GcloudMeta -InstallDir $installTarget
         "$(Read-GcloudVersionFile -InstallDir $installTarget)|$($m.ZipSha256)"
+    }
+
+    # シンボリックリンクの項目が混ざった zip (本物と同じ形: どの項目にも Unix のモードが付き、リンクの項目の中身は行き先の文字)。
+    # そのまま展開すると、リンクを作れないアカウントでは tar.exe が落ち、作れるアカウント (管理者。CI の Windows の runner も) ではリンクができ、
+    # .NET では行き先の文字だけのファイルができる。どれも、置いたものの一覧が違って落ちる
+    $files = [ordered]@{}
+    foreach ($rel in (Get-GcloudExpectedFiles)) {
+        $files[$rel.Replace('\', '/')] = if ($rel -eq 'VERSION') { "$V`n" } else { 'stub' }
+    }
+    foreach ($rel in @('lib/sample/README.rst', 'lib/sample/docs/a.rst', 'lib/sample/certs/expired/ca/a.crt')) { $files[$rel] = 'stub' }
+    $links = [ordered]@{
+        'lib/sample/docs/index.rst' = '../README.rst'
+        'lib/sample/certs/valid/ca' = '../expired/ca'
+        # [ ] は tar.exe の模様の字。逃がさずに渡すと、このリンクでなく隣の a.rst に当たる
+        'lib/sample/docs/[a].rst'   = '../README.rst'
+    }
+    $linkZip = Join-Path $tmpRoot 'links.zip'
+    $archive = [System.IO.Compression.ZipFile]::Open($linkZip, 'Create')
+    try {
+        foreach ($set in @(@{ Items = $files; Mode = 0x81A4 }, @{ Items = $links; Mode = 0xA1FF })) {
+            foreach ($rel in $set.Items.Keys) {
+                $entry = $archive.CreateEntry("google-cloud-sdk/$rel")
+                $entry.ExternalAttributes = $set.Mode -shl 16
+                $writer = [IO.StreamWriter]::new($entry.Open())
+                try { $writer.Write($set.Items[$rel]) } finally { $writer.Dispose() }
+            }
+        }
+    } finally {
+        $archive.Dispose()
+    }
+    # tar.exe がリンクと見るのは、作った OS が Unix (3) の項目だけ。Windows の .NET は別の値を書くので、中央ディレクトリの見出しを順に直す
+    $bytes = [IO.File]::ReadAllBytes($linkZip)
+    $at = [BitConverter]::ToInt32($bytes, $bytes.Length - 6)
+    while ([BitConverter]::ToUInt32($bytes, $at) -eq 0x02014b50) {
+        $bytes[$at + 5] = 3
+        $at += 46 + [BitConverter]::ToUInt16($bytes, $at + 28) + [BitConverter]::ToUInt16($bytes, $at + 30) + [BitConverter]::ToUInt16($bytes, $at + 32)
+    }
+    [IO.File]::WriteAllBytes($linkZip, $bytes)
+    $linkSha = Get-GcloudFileHash -Path $linkZip
+
+    # リンクの混ざった zip を $Name へ入れ、置いたもの (ふつうのディレクトリは除く) の一覧を返す
+    function Get-PlacedTree {
+        param([string]$Name)
+        $zipPath = $linkZip
+        $dir = Join-Path $tmpRoot $Name
+        if (-not (Save-GcloudPackage -Url 'https://example.invalid/links.zip' -Expected $linkSha -Version $V -InstallDir $dir)) { return '入らなかった' }
+        Get-ChildItem -LiteralPath $dir -Recurse -Force | ForEach-Object {
+            $isLink = [bool]($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+            $rel = $_.FullName.Substring($dir.Length + 1).Replace('\', '/')
+            if ($isLink) { "$rel(リンク)" } elseif (-not $_.PSIsContainer) { $rel }
+        } | Sort-Object
+    }
+    $expectedTree = @(@($files.Keys) + '.dotfiles-version.json' | Sort-Object)
+    Test-Case 'リンクの項目は置かず、ほかの項目は全部置く' $expectedTree { Get-PlacedTree -Name 'links' }
+    $systemRoot = $env:SystemRoot
+    $env:SystemRoot = ''
+    try {
+        Test-Case 'tar.exe の無い環境 (.NET で展開) でも、置くものは同じ' $expectedTree { Get-PlacedTree -Name 'links-dotnet' }
+    } finally {
+        $env:SystemRoot = $systemRoot
+    }
+    Test-Case '置かなかったリンクの数を 1 行で知らせる' 1 {
+        @(Expand-GcloudZip -ZipPath $linkZip -ExtractRoot (Join-Path $tmpRoot 'notice') 6>&1 | Where-Object { "$_" -like '*シンボリックリンク 3 個*' }).Count
+    }
+    Test-Case 'リンクの無い zip では何も知らせない' 0 {
+        @(Expand-GcloudZip -ZipPath $zipPath -ExtractRoot (Join-Path $tmpRoot 'no-notice') 6>&1).Count
+    }
+
+    # 入れ替えた前の中身は、隣に残さない。Windows PowerShell 5.1 は、260 字を超えるパスを \\?\ 無しでは作れず、消すときもそこで止まる
+    Test-Case '入れ替えた前の中身は、260 字を超えるパスが混ざっていても残らない' $true {
+        $dir = Join-Path $tmpRoot 'links'
+        $deep = Join-Path (Join-Path (Join-Path $dir ('d' * 100)) ('d' * 100)) ('d' * 100)
+        if ($env:SystemRoot) { $deep = "\\?\$deep" }
+        [IO.Directory]::CreateDirectory($deep) | Out-Null
+        Save-GcloudPackage -Url 'https://example.invalid/gcloud.zip' -Expected $fakeSha -Version $V -InstallDir $dir
+        Get-ChildItem -LiteralPath $tmpRoot -Force | Where-Object { $_.PSIsContainer -and ($_.Name -like 'links.*') } | ForEach-Object { $_.Name }
     }
 
     # Get-GcloudState の Busy と MissingFiles は、0 件でも 1 件でも配列。StrictMode では $null の .Count が例外になり、1 件の中身だけの

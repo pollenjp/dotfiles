@@ -12,7 +12,8 @@ GCS (storage.googleapis.com/cloud-sdk-release) に公開されている bundled 
 (google-cloud-sdk-<版>-windows-x86_64-bundled-python.zip。ホストの Python は不要) を curl.exe で落とし、
 SHA-256 が表 (Get-GcloudReleases) の値と完全一致するときだけ、Path Traversal を検査したうえで
 %LOCALAPPDATA%\Programs\google-cloud-sdk へ展開・入れ替えし、その bin (%LOCALAPPDATA%\Programs\google-cloud-sdk\bin) を
-ユーザーの PATH の末尾に追加する。SHA-256 が合わなければ何も置かずに止まる。
+ユーザーの PATH の末尾に追加する。SHA-256 が合わなければ何も置かずに止まる。zip の中のシンボリックリンクは、どの PC でも置かない
+(管理者の権限か開発者モードが無いと作れないため)。
 
 zip には platform\bundledpython\python.exe・.install\ manifest・properties (disable_usage_reporting = True) が
 すべて同梱されており、bin\gcloud.cmd / bin\gcloud.ps1 は相対パスで bundled Python を自動選択するため、
@@ -40,7 +41,7 @@ Windows PowerShell 5.1 と PowerShell 7 の両方で動く書き方にする。
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '596.0.0',
+    [string]$Version = '596.0.1',
     [switch]$Check,
     [switch]$IfMissing,
     [string]$InstallDir = ''
@@ -55,6 +56,7 @@ param(
 function Get-GcloudReleases {
     [ordered]@{
         '596.0.0' = 'd3ec9c13944f990fc63069251175f5a431141152255ba3deac224dc1d9019bc7'
+        '596.0.1' = '8be90bd934a9b0f896f18ac287bddbbd57ff67ba8a0017ba851968d09aac027f'
     }
 }
 
@@ -153,6 +155,12 @@ function Test-GcloudSafeZipEntryName {
         if ($seg -eq '..') { return $false }
     }
     $true
+}
+
+# tar.exe の --exclude に渡す模様。その名前のエントリだけに当たるよう、頭を ^、末尾を $ で留め、模様の字は \ で逃がす
+function ConvertTo-GcloudTarExclude {
+    param([string]$Name)
+    '^' + ($Name -replace '[\\*?\[\]]', '\$0') + '$'
 }
 
 # することを決める: install (gcloud.cmd が無い) / repair (ファイル欠損・版が読めない・VERSION とメタデータ不一致・SHA-256 不一致) / change (版が違う) / none
@@ -401,7 +409,7 @@ function Save-GcloudDownload {
     }
 }
 
-# zip の全エントリに Path Traversal・google-cloud-sdk/ 外への飛び出しが無いことを展開前に検査する
+# zip の全エントリに Path Traversal・google-cloud-sdk/ 外への飛び出しが無いことを展開前に検査し、シンボリックリンクのエントリの名前を返す
 function Assert-GcloudZipEntriesSafe {
     param([string]$ZipPath)
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -412,6 +420,8 @@ function Assert-GcloudZipEntriesSafe {
             if (-not (Test-GcloudSafeZipEntryName -Name $entry.FullName)) {
                 throw "zip に想定外のパスがある: $($entry.FullName)"
             }
+            # 外部属性の上 16 bit は Unix のモードで、その上 4 bit (種類) の 0xA000 がシンボリックリンク
+            if ((($entry.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000) { $entry.FullName }
         }
     } finally {
         $archive.Dispose()
@@ -419,14 +429,20 @@ function Assert-GcloudZipEntriesSafe {
 }
 
 # zip を $ExtractRoot へ展開する (展開後に $ExtractRoot\google-cloud-sdk ができる)。
-# Windows では 34,000 ファイル超を高速展開するため System32\tar.exe を優先し、無い環境では .NET の ZipFile を使う
+# Windows では 34,000 ファイル超を高速展開するため System32\tar.exe を優先し、無い環境では .NET の ZipFile を使う。
+# シンボリックリンクは、作るのに管理者の権限か開発者モードが要り、tar.exe は 1 つでも作れないと終了コード 1 を返す。権限の有る無しで
+# 結果が変わらないよう、作れる PC でも置かない
 function Expand-GcloudZip {
     param([string]$ZipPath, [string]$ExtractRoot)
-    Assert-GcloudZipEntriesSafe -ZipPath $ZipPath
+    $links = @(Assert-GcloudZipEntriesSafe -ZipPath $ZipPath)
+    if ($links.Count -gt 0) {
+        Write-Host "zip の中のシンボリックリンク $($links.Count) 個は置かない (管理者の権限か開発者モードが無いと作れないため。どの PC でも同じ)"
+    }
     New-Item -ItemType Directory -Force -Path $ExtractRoot | Out-Null
     $tar = if ($env:SystemRoot) { Join-Path $env:SystemRoot 'System32\tar.exe' } else { '' }
     if ($tar -and (Test-Path -LiteralPath $tar -PathType Leaf)) {
-        $res = Invoke-GcloudNative -FilePath $tar -Arguments @('-xf', $ZipPath, '-C', $ExtractRoot)
+        $excludes = @($links | ForEach-Object { '--exclude'; ConvertTo-GcloudTarExclude -Name $_ })
+        $res = Invoke-GcloudNative -FilePath $tar -Arguments (@('-xf', $ZipPath, '-C', $ExtractRoot) + $excludes)
         if ($res.ExitCode -ne 0) {
             throw "zip を展開できなかった (tar.exe の終了コード $($res.ExitCode)) $($res.Lines -join ' ')"
         }
@@ -434,6 +450,10 @@ function Expand-GcloudZip {
     }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [System.IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $ExtractRoot)
+    # .NET はリンクを作らず、行き先の文字だけのファイルを置く。消して、tar.exe で展開したときと同じ中身にする
+    foreach ($name in $links) {
+        Remove-Item -LiteralPath (Join-GcloudPath -Root $ExtractRoot -Relative ($name -replace '/', '\')) -Force
+    }
 }
 
 function Read-GcloudVersionFile {
@@ -560,6 +580,14 @@ function Move-GcloudDirectory {
             $waited += $policy.IntervalMs
         }
     }
+}
+
+# ディレクトリを丸ごと消す (消せなくても例外にしない)。Windows PowerShell 5.1 は、260 字を超えるパスに当たると残りを置いたまま止まるので、
+# 長いパスも通る \\?\ を付けて渡す (付けられるのはドライブのパスだけ)
+function Remove-GcloudDirectory {
+    param([string]$Path)
+    $target = if ($Path -match '^[A-Za-z]:\\') { "\\?\$Path" } else { $Path }
+    Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 function Get-GcloudState {
@@ -702,9 +730,9 @@ function Save-GcloudPackage {
         return $true
     } finally {
         Remove-Item -LiteralPath $zipFile -Force -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $extractRoot -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-GcloudDirectory -Path $extractRoot
         if ($swappedOld -and (Test-Path -LiteralPath $InstallDir)) {
-            Remove-Item -LiteralPath $oldDir -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-GcloudDirectory -Path $oldDir
         }
     }
 }

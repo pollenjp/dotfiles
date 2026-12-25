@@ -96,7 +96,8 @@ CI の `cargo-lock-vulns` は、git が追う `Cargo.lock` に受け入れてい
 - Google 日本語入力: Windows で上げて設定を読み書きできるかを確かめてから merge する (`win/README.md` の「Google 日本語入力」の「版を上げる」の
   2〜4)。読み書きできなければ見送る
 - OpenSSH: 入れずに試す手順がある (`win/README.md` の「OpenSSH の新しい版が出たとき」)
-- この 2 つは Windows の手元でしかできないので、上げた PR の本文に書いて人に任せる (日本語入力は「merge の前に Windows で確かめる」と書く。
+- Google Cloud CLI (gcloud): 本物の zip を一時の置き場所へ入れて確かめる (`win/README.md` の「Google Cloud CLI (gcloud) の新しい版が出たとき」)
+- この 3 つは Windows の手元でしかできないので、上げた PR の本文に書いて人に任せる (日本語入力は「merge の前に Windows で確かめる」と書く。
   Claude はこの PC の Windows 側を書き換えない)
 - 閉包スキャンは、flake.lock を上げる `update` が挟むゲートだけ (別には流さない)
 - PR を出すと、CI の `nix` (lint・lock-age・閉包スキャン) と、触った所に応じて `winget-versions`・`herdr-app-installers`・`codex-version`・

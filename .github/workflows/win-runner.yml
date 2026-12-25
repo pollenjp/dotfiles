@@ -247,6 +247,20 @@ jobs:
           DOTFILES_WIN_GO_PARITY: ${{ runner.os == 'Linux' && '1' || '0' }}
         run: cargo test --locked --no-fail-fast
 
+      # win/gcloud/Install-Gcloud.ps1 は zip を System32\tar.exe で展開する。nix の workflow の lint は Linux の pwsh で同じ試験を流すが、そこでは
+      # .NET で展開する道しか通らないので、tar.exe の道はここで見る。pwsh の無い PC の Windows PowerShell 5.1 でも流す
+      - name: Install-Gcloud (test)
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: pwsh
+        working-directory: win/gcloud
+        run: |
+          $failed = 0
+          pwsh -NoProfile -NonInteractive -File Install-Gcloud.Tests.ps1
+          if ($LASTEXITCODE -ne 0) { $failed = 1 }
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File Install-Gcloud.Tests.ps1
+          if ($LASTEXITCODE -ne 0) { $failed = 1 }
+          exit $failed
+
       # agent-selector (nix/pkgs/agent-selector) を、runner の手順 agent-selector が作るのと同じ toolchain (この dir の rust-toolchain.toml)
       # で Windows でも確かめる (cfg(windows) の起こし方と Ctrl+C の handler・PowerShell の引用・.exe の探し方)。Linux は nix の checks
       - name: agent-selector (clippy)
