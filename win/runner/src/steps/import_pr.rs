@@ -323,12 +323,13 @@ mod tests {
     }
 
     /// 取り込める手順の全部の値
-    fn plans() -> [&'static PrPlan; 4] {
+    fn plans() -> [&'static PrPlan; 5] {
         [
             &super::super::fancyzones::PR,
             &super::super::terminal::PR,
             &super::super::international::PR,
             &super::super::google_ime::PR,
+            &super::super::tofu::PR,
         ]
     }
 

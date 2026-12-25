@@ -63,6 +63,8 @@ PowerShell の `Install-*`。
 | `international/managed.json` | ユーザーのレジストリ `HKCU\Control Panel\International` の一部の値 | Windows の日付と時刻の形式のうち、dotfiles が持つ値だけ (短い日付・長い時刻・短い時刻)。manifest では配らず、runner の `international` が SetLocaleInfoW で書く ([後述](#日付と時刻の形式)) |
 | `type-clipboard/Install-TypeClipboard.ps1` | `%USERPROFILE%\.config\powershell\Install-TypeClipboard.ps1` | 自作の type-clipboard を、GitHub の Release から固定した版 (SHA-256 も固定) で入れる。PowerShell の `Install-TypeClipboard` から呼ぶ。入れるのは runner の `type-clipboard` で、ホストの値の `[tools] windowsTypeClipboard` が on のマシンだけ ([後述](#type-clipboard)) |
 | `cua-driver/Install-CuaDriver.ps1` | `%USERPROFILE%\.config\powershell\Install-CuaDriver.ps1` | Cua Driver (`trycua/cua` の `cua-driver-rs-v<版>`) を GitHub の Release の binary zip から固定した版 (SHA-256 も固定) で `%LOCALAPPDATA%\Programs\cua-driver` に展開し、ユーザー PATH に足す (UAC・常駐タスク・AGPL 拡張なし)。PowerShell の `Install-CuaDriver` から呼ぶ。入れて揃えるのは runner の `cua-driver` で、ホストの値の `[tools] windowsCuaDriver` が on (グループ `all` の既定。`almost`・`minimum` では off) のマシンだけ ([後述](#cua-driver)) |
+| `opentofu/Install-OpenTofu.ps1` | `%USERPROFILE%\.config\powershell\Install-OpenTofu.ps1` | OpenTofu (`opentofu/opentofu` の `v<版>`) を GitHub Release の zip から固定した版 (SHA-256 も固定、公開 7 日猶予遵守) で `%LOCALAPPDATA%\Programs\opentofu` に展開し、ユーザー PATH に足す (UAC なし)。PowerShell の `Install-OpenTofu` から呼ぶ。ホスト別 `main.tf` を配置したマシンで runner の `opentofu` が揃える ([後述](#opentofu)) |
+| `tofu/` | (配らない。runner の `tofu-provider` / `tofu` と `dotfiles tofu init` が読む) | Windows dotfiles の OpenTofu + 自前 Go Provider ハイブリッド層 (`provider/` の `terraform-provider-windotfiles`、`modules/base/` の共通モジュール、`templates/minimum/main.tf.tmpl` の雛形。[後述](#opentofu)) |
 | `op-reason/Install-OpReason.ps1` | `%USERPROFILE%\.config\powershell\Install-OpReason.ps1` | Windows の op-reason (自作の OSS。1Password CLI の wrapper) を、GitHub の Release から固定した版 (SHA-256 も固定) で `%LOCALAPPDATA%\Programs\op-reason` に入れる (v0.11.0 から既定は Per-User MSI インストーラー `op-reason-windows.msi` で、ユーザーの `PATH` とスタートメニューも登録。既存 zip 環境からの自動移行と Smart App Control 向けの `-Method zip` フォールバックを持つ)。PowerShell の `Install-OpReason` から呼ぶ。入れて揃えるのは runner の `op-reason` で、ホストの値の `[tools] onePassword` が on のマシンだけ ([後述](#op-reason)) |
 | `ask-reason/Install-AskReason.ps1` | `%USERPROFILE%\.config\powershell\Install-AskReason.ps1` | Windows の ask-reason (自作の OSS。エージェントが人に何かを求めるコマンドの前に理由の窓を出す) を、GitHub の Release から固定した版 (SHA-256 も固定) の per-user の MSI で `%LOCALAPPDATA%\Programs\ask-reason` に入れる (ユーザーの `PATH` とスタートメニューにも登録。UAC は出ない)。PowerShell の `Install-AskReason` から呼ぶ。入れて揃えるのは runner の `ask-reason` で、ホストの値の `[tools] windowsAskReason` が on のマシンだけ ([後述](#ask-reason)) |
 | (`nix/files/ask-reason/rules.json`) | `%LOCALAPPDATA%\ask-reason\rules.json` | ask-reason の追加の規則 (Playwright Extension 接続許可の 2 段階承認 `playwright-cli-attach` など)。Linux (WSL) の home-manager も同じファイルを `~/.config/ask-reason/rules.json` に置くので `nix/` に置き、manifest の `base = "nix"` で配る ([後述](#ask-reason)) |
@@ -1060,6 +1062,9 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 60 | `child-rules` | 子の運用ルールの既定 (`nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md`) を、手順 `pjp-tools` が置いた `pjp-child.exe rules sync` で `%USERPROFILE%\.config\pjp\child-rules.md` に配る。手で直していなければ既定で書き換え、PC の側だけが変わっていれば残し、両方が変わっていれば書かずに差分と取り込み方を出す (衝突)。`--force` は元を `child-rules.md.dotfiles-bak-<日時>` に退避して既定に戻す ([後述](#子の運用ルールの既定-child-rulesmd)) | `herdrHub` | 有る |
 | 60 | `claude-skill-overrides` | `settings.json` の `skillOverrides` (pjp-cc-pages-tracker・pjp-dev-tracker の on/off・pjp-t3-hub の off・pack の skill を名前だけ・同期された skill を隠す) を書く | `windowsClaudeCode` | 有る |
 | 60 | `hc-hub` | ハブ `%USERPROFILE%\h` を、手順 `pjp-tools` が置いた公開の `%LOCALAPPDATA%\dotfiles\bin\pjp-hub.exe init` で作る (作り済みなら雛形との差だけ直す。claude-skills の shim は使わない。[後述](#claude-skills-と-windows-のハブ-w0-2)) | `herdrHub` | 有る |
+| 87 | `opentofu` | `Install-OpenTofu.ps1`: ホスト別 `main.tf` があるマシン (または `--steps opentofu`) で OpenTofu (`tofu.exe` v1.13.12) を SHA-256 検証付きで `%LOCALAPPDATA%\Programs\opentofu` に揃えてユーザー PATH に足す。未移行ホストでは待機 (`·`) ([OpenTofu](#opentofu)) | いつも (main.tf 未配置時は待機) | 有る |
+| 88 | `tofu-provider` | 自前 Go Provider (`win/tofu/provider`、`terraform-provider-windotfiles`) をソースハッシュ比較のうえ `%LOCALAPPDATA%\dotfiles\tofu\mirror\` へ純 Go (`CGO_ENABLED=0`) ビルド・配置する (`DOTFILES_TOFU_PROVIDER_BIN` で事前ビルド済み exe も可)。未移行ホストでは待機 (`·`) ([OpenTofu](#opentofu)) | いつも (main.tf 未配置時は待機) | 有る |
+| 89 | `tofu` | ホスト別 `main.tf` をローカル配線 (`%LOCALAPPDATA%\dotfiles\tofu\` の `tofurc`・`TF_DATA_DIR`・`terraform.tfstate`) で `tofu init` / `plan` / `apply` する。3-way 衝突 (`[DOTFILES_CONFLICT_3WAY]`) 時は `⚠` で diff と解決 3 択を案内する。`pilot_steps` で移管済みの旧手順は自動スキップ (`·`) し二重管理を防ぐ ([OpenTofu](#opentofu)) | いつも (main.tf 未配置時は待機) | 有る |
 | 90 | `files` | `manifest.toml` のファイルを配る ([配る](#配る)と同じ判定。記録は `%LOCALAPPDATA%\dotfiles\state\windows-files.deployed.json`)。runner の clone の `core.autocrlf` が true なら ⚠ (テキストが CRLF で取り出され、前に置いた LF のファイルと合わずに衝突になる。bootstrap の clone は false) | いつも | 有る |
 | 90 | `op-reason` | `Install-OpReason.ps1 -SshRelay <モード\|off>` (非既定時のみ `-Method zip`・`-PowerShellEntry` を付与): Windows の op-reason (既定は Per-User MSI インストーラー、SAC 向け zip フォールバックあり) を、入っていなければ入れ、既存 zip からの自動移行や版・Feature のずれも揃える (ps1 は `-IfMissing` を持たない)。`-SshRelay` は `-Check` にも揃える流れにも渡し、ホストの値の `opReasonSshRelay` が on なら `[opReason] sshRelayMode` のモード (op-reason の CLI で op-reason 自身の task と中継を揃える。0.6.0 までの task `\pjp\op-reason-ssh-relay` は 1 回だけ消して移す)、off なら `off` (残った task を止めて消す。どちらの task も無ければ `op-reason.exe` を起こさない)。動いている `op-reason.exe` が中継だけなら、中継を止めて入れ替えて起こし直す (ほかの `op-reason.exe` が動いている・中継が窓を開いていれば、ps1 が何も変えずに止まる) ([op-reason](#op-reason)・[SSH の中継](#ssh-の中継)) | `onePassword` | 有る |
 | 91 | `powertoys` | PowerToys を入れ (`Install-PowerToys.ps1 -IfMissing`)、Keyboard Manager と自動起動がオフならオンにして PowerToys を起動し直し、Keyboard Manager に `default.json` を読み直させる ([PowerToys](#powertoys) と同じ順と判定。check と dry-run は止めない・起こさない・イベントを送らない)。記録は `%LOCALAPPDATA%\dotfiles\state\powertoys-keyboard-manager.reloaded` | いつも | 有る |
@@ -8289,3 +8294,40 @@ Windows のホストの値の `[sshd.tailnetTcpPorts]` に、ポートと、そ�
   COM の規則の `Enabled` で書く (COM の規則は `Get-NetFirewallRule` の `Name` を持たない)。規則ごとに `Get-NetFirewallPortFilter` を引く形は、管理者で
   なくても通るが、有効な受信の許可に絞っても 10 秒を超え、毎回の apply に乗る
 - サービス・ファイル・権限・Windows Firewall・winget・msiexec に触る本物の部分は、実機で `-Check` と本番を打って確かめる
+
+## OpenTofu
+
+Windows dotfiles に宣言的な設定削除 → 自動撤去 (uninstall) を取り入れるための **OpenTofu + 自前 Go Provider (`terraform-provider-windotfiles`) + 補助 CLI (`dotfiles`) ハイブリッド層** (設計経緯・ADR は dotfiles-private の `docs/adr/180_win_tofu_provider_hybrid_*` と `docs/superpowers/specs/2026-12-25-win-tofu-provider-hybrid-design.md`)。
+
+### 構成
+
+- `opentofu/Install-OpenTofu.ps1`: OpenTofu `v1.13.12` (SHA-256 固定・公開 7 日猶予遵守) を `%LOCALAPPDATA%\Programs\opentofu\tofu.exe` へ配置し、ユーザー PATH に追加 (UAC なし)。
+- `tofu/provider/`: 純 Go (`CGO_ENABLED=0`) の自前 Provider (`registry.opentofu.org/pollenjp/windotfiles` v0.1.0)。ローカル `filesystem_mirror` (`%LOCALAPPDATA%\dotfiles\tofu\mirror\`) から完全オフライン解決する。
+  - 共通機能: `origin = "installed" | "adopted"` 所有権保護、`ModifyPlan` 3-way 衝突ガード (`[DOTFILES_CONFLICT_3WAY]` + diff + 解決 3 択)、`sync.Once` 共有 `winget list` キャッシュ。
+  - Phase 1 基本 5 リソース: `windotfiles_release_binary`・`windotfiles_managed_file`・`windotfiles_env_var`・`windotfiles_user_path`・`windotfiles_winget_package`。
+- `tofu/modules/base/`: `win/runner/groups.json` を `jsondecode` で読み込み、グループ (`minimum` / `almost` / `all`) と `[tools]` 上書きを扱う共通モジュール。
+- `tofu/templates/minimum/main.tf.tmpl`: `dotfiles-private` を持たない PC (`minimum`) 向けの薄いホスト別 `main.tf` 雛形。
+
+### 使い方
+
+- 既存の `host.toml` のみのホストでは OpenTofu 層 (`opentofu`・`tofu-provider`・`tofu`、order 87〜89) は待機 (`·`) し、既存手順に影響しない。
+- ローカルで始めるには `dotfiles tofu init` で `%USERPROFILE%\.config\dotfiles\tofu\main.tf` を生成し、`dotfiles check` / `dotfiles apply` を実行する（`dotfiles-private` 管理ホストでは `win/hosts/<ユーザー>@<PC>/main.tf` を配置）。
+- ローカル State・キャッシュ・`.tofurc` はすべて `%LOCALAPPDATA%\dotfiles\tofu\` に置き、git 作業ツリーには書き込まない。
+- 3-way 衝突で停止したときは、`dotfiles import tofu <resource_address>`（現地変更の逆取り込み）・`dotfiles apply --steps tofu --force`（`.dotfiles-bak-<日時>` 退避後の強制適用/撤去）・`removed { from = <addr>; lifecycle { destroy = false } }`（実物残存のまま管理外へ離脱）の 3 択から選ぶ。
+- `main.tf` の `pilot_steps` に移管した手順 ID (例: `["orca-settings", "cua-driver"]`) は、現行 `win/runner` 側が自動スキップ (`· OpenTofu 層へ移管済み`) して二重管理を防ぐ。
+
+### OpenTofu 管理ファイルの取り込みを PR にする手順
+
+```powershell
+$clone = "$HOME\ghq\github.com\pollenjp\dotfiles"
+$wt = "$HOME\.herdr\worktrees\dotfiles\tofu-import"
+git -C $clone fetch origin
+git -C $clone worktree add $wt -b chore/tofu-import origin/main
+dotfiles import tofu windotfiles_managed_file.demo --into $wt
+git -C $wt diff -- win/tofu
+git -C $wt add -A -- win/tofu
+git -C $wt commit -m 'chore: OpenTofu 管理ファイルの現地変更を取り込む'
+git -C $wt push -u origin HEAD
+Push-Location $wt; gh pr create --fill; Pop-Location
+git -C $clone worktree remove $wt
+```

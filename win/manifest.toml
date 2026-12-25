@@ -113,6 +113,11 @@ dst = "%USERPROFILE%/.config/powershell/Install-CuaDriver.ps1"
 hint = "PowerShell で Install-CuaDriver -Check を打つと、固定した版との差が分かる (dotfiles apply の手順 cua-driver が入れて揃えるのは、ホストの値の [tools] windowsCuaDriver が on のホストだけ (既定はグループ all だけ on、almost・minimum では off)。cua-driver.exe が動いていれば上書きせずに知らせる)"
 
 [[files]]
+src = "opentofu/Install-OpenTofu.ps1"
+dst = "%USERPROFILE%/.config/powershell/Install-OpenTofu.ps1"
+hint = "PowerShell で Install-OpenTofu -Check を打つと、固定した版との差が分かる (dotfiles apply の手順 opentofu がホスト別 main.tf のあるホストで揃える。tofu.exe が動いていれば上書きせずに知らせる)"
+
+[[files]]
 src = "ask-reason/Install-AskReason.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-AskReason.ps1"
 hint = "PowerShell で Install-AskReason -Check を打つと、固定した版との差が分かる (dotfiles apply の手順 ask-reason が入れて揃えるのは、ホストの値の [tools] windowsAskReason が on のホストだけで、そのホストでだけ手順 claude-hook・codex-hooks・agy-hooks が hook を登録する。ほかのホストでも Install-AskReason で入れられる)"

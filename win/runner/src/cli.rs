@@ -17,11 +17,14 @@ pub const USAGE: &str = "\
 dotfiles の Windows 側の runner (win/README.md の「runner」)。
 
 使い方:
-  dotfiles check   [--steps <id>,…] [--jobs <N>] [--show-words] [--host-file <path>]
+  dotfiles check   [--steps <id>,…] [--jobs <N>] [--show-words] [--host-file <path>] [--tofu-dir <dir>]
                                                           手順を確かめる (何も書かない。既定は並列、--jobs 1 で直列)
-  dotfiles apply   [--dry-run] [--force] [--steps <id>,…] [--jobs <N>] [--show-words] [--host-file <path>]
+  dotfiles apply   [--dry-run] [--force] [--steps <id>,…] [--jobs <N>] [--show-words] [--host-file <path>] [--tofu-dir <dir>]
                                                           手順を揃える (ホストの値が無ければ止まる。既定は並列 Check → 差分・要実行のみ直列 Apply の 2 フェーズ、--jobs 1 で従来の 1 フェーズ直列)
-  dotfiles list    [--host-file <path>]                   手順と、このホストでの on/off を出す
+  dotfiles list    [--host-file <path>] [--tofu-dir <dir>] 手順と、このホストでの on/off を出す
+  dotfiles tofu init [--tofu-dir <dir>] [--force]         dotfiles-private が無い PC (minimum) 向けに OpenTofu 雛形 main.tf をローカル生成する
+  dotfiles import tofu <resource_address> [--into <dir>] [--host-file <path>]
+                                                          OpenTofu 管理下の windotfiles_managed_file の現地変更を repo 側の元ファイルへ逆取り込みする
   dotfiles import terminal [--into <dir>] [--host-file <path>]
                                                           Windows Terminal の settings.json の、衝突したキーの値を --into の checkout の
                                                           win/windows-terminal/managed.json へ取り込む (settings.json には書かない。
@@ -89,6 +92,8 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
                     並列に確かめる間は、stderr が端末なら進み具合を 1 行で出し、終えたら消す)
   --host-file <path> ホストの値のファイル (既定は %USERPROFILE%\\.config\\dotfiles\\host.toml、無ければ dotfiles-private の
                     win/hosts/<ユーザー>@<PC>.toml。両方あれば check は ⚠ を出し、apply は止まる)
+  --tofu-dir <dir>  OpenTofu のホスト別 main.tf ディレクトリ (既定は %USERPROFILE%\\.config\\dotfiles\\tofu、無ければ dotfiles-private の
+                    win/hosts/<ユーザー>@<PC>)
   --windows-home <path> manifest の置き先を、この Windows のホストの下として解く (既定は環境変数)
   --into <dir>      import の書き先の dotfiles の checkout か worktree (既定は runner の clone (--repo)。runner の clone (main の checkout) に
                     書くと commit していない変更が残るので、worktree を切って渡す。google-ime の辞書は、公開の辞書 (--into の checkout に同じ名前の TSV
@@ -106,13 +111,20 @@ pub enum Command {
     List,
     Manifest,
     Import,
+    TofuInit,
     Help,
     /// この exe の版と、作った key・commit (`build_info`)
     Version,
 }
 
-/// 取り込める手順 (WSL の script の `--import` を写したもの)
-pub const IMPORTABLE: &[&str] = &["terminal", "fancyzones", "international", "google-ime"];
+/// 取り込める手順 (WSL の script の `--import` を写したもの + OpenTofu 層の逆取り込み)
+pub const IMPORTABLE: &[&str] = &[
+    "terminal",
+    "fancyzones",
+    "international",
+    "google-ime",
+    "tofu",
+];
 
 /// `--self-update` が runner に来たときの誤り (開いている PowerShell の dotfiles 関数が古い)
 const SELF_UPDATE_OLD_FUNCTION: &str = "--self-update は PowerShell の dotfiles 関数が受け持つが、この PowerShell の dotfiles 関数は --self-update を\
@@ -130,6 +142,8 @@ pub struct Args {
     /// 並列実行数 (`--jobs <N>`。`None` は既定の並列数、`Some(1)` は直列)
     pub jobs: Option<usize>,
     pub host_file: Option<PathBuf>,
+    /// OpenTofu ホスト別 main.tf ディレクトリ (`--tofu-dir`)
+    pub tofu_dir: Option<PathBuf>,
     pub json: bool,
     pub windows_home: Option<PathBuf>,
     pub repo: Option<PathBuf>,
@@ -151,6 +165,7 @@ impl Args {
             steps: None,
             jobs: None,
             host_file: None,
+            tofu_dir: None,
             json: false,
             windows_home: None,
             repo: None,
@@ -173,6 +188,15 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
         "list" => Command::List,
         "manifest" => Command::Manifest,
         "import" => Command::Import,
+        "tofu" => match iter.next().map(String::as_str) {
+            Some("init") => Command::TofuInit,
+            Some(sub) => {
+                return Err(format!(
+                    "知らない tofu サブコマンドです: {sub} (使えるサブコマンド: init)"
+                ));
+            }
+            None => return Err("tofu にはサブコマンド (init) を付けてください".to_string()),
+        },
         "help" | "-h" | "--help" => return Ok(Args::new(Command::Help)),
         // 後ろの引数は基本読まないが、launcher が差し込む --repo だけ拾って VERSION の読み取りに使う
         "version" | "--version" => {
@@ -238,7 +262,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
                 a.dry_run = true;
             }
             "--force" => {
-                allowed(&[Command::Apply])?;
+                allowed(&[Command::Apply, Command::TofuInit])?;
                 a.force = true;
             }
             "--show-words" => {
@@ -284,8 +308,19 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
                     Command::Apply,
                     Command::List,
                     Command::Import,
+                    Command::TofuInit,
                 ])?;
                 a.host_file = Some(PathBuf::from(value(name)?));
+            }
+            "--tofu-dir" => {
+                allowed(&[
+                    Command::Check,
+                    Command::Apply,
+                    Command::List,
+                    Command::Import,
+                    Command::TofuInit,
+                ])?;
+                a.tofu_dir = Some(PathBuf::from(value(name)?));
             }
             "--windows-home" => {
                 allowed(&[Command::Manifest])?;
@@ -336,6 +371,11 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
                     "import fancyzones には、取り込むレイアウトの名前 (PC のエディターに出る名前) を付けてください".to_string(),
                 );
             }
+            Some("tofu") if a.names.is_empty() => {
+                return Err(
+                    "import tofu には、取り込むリソースアドレス (例: windotfiles_managed_file.demo) を付けてください".to_string(),
+                );
+            }
             Some(_) => {}
         }
     }
@@ -349,6 +389,7 @@ fn command_name(c: Command) -> &'static str {
         Command::List => "list",
         Command::Manifest => "manifest",
         Command::Import => "import",
+        Command::TofuInit => "tofu init",
         Command::Help => "help",
         Command::Version => "version",
     }
@@ -705,7 +746,7 @@ pub fn run(args: &[String], sys: &dyn Sys, out: &mut dyn Write, err: &mut dyn Wr
     match a.command {
         Command::Help | Command::Version => 0,
         Command::Manifest => manifest_command(&a, &repo, sys, out, err),
-        Command::Check | Command::Apply | Command::List | Command::Import => {
+        Command::Check | Command::Apply | Command::List | Command::Import | Command::TofuInit => {
             match steps_command(&a, repo, sys, out, err) {
                 Ok(code) => code,
                 Err(e) => {
@@ -761,6 +802,8 @@ fn steps_command(
     };
     let all = steps::all_with(steps::Options {
         show_words: a.show_words,
+        tofu_dir: a.tofu_dir.clone(),
+        explicit_steps: a.steps.clone().unwrap_or_default(),
     });
     let selected: Vec<Box<dyn Step>> = match &a.steps {
         None => all,
@@ -832,6 +875,15 @@ fn steps_command(
             runner::describe_host(&mut ctx);
             let rows = runner::import(&mut ctx, target, &a.names, a.into.as_deref());
             Ok(runner::finish(&mut ctx, "import", &rows))
+        }
+        Command::TofuInit => {
+            ctx.heading("==> dotfiles tofu init (OpenTofu ホスト別 main.tf 雛形を生成する)");
+            runner::describe_host(&mut ctx);
+            let o = steps::tofu::init_minimum_template(&mut ctx, a.tofu_dir.as_deref(), a.force);
+            let rows = vec![
+                crate::report::Row::new(None, "tofu-init", o.kind, o.text).with_notes(o.notes),
+            ];
+            Ok(runner::finish(&mut ctx, "tofu init", &rows))
         }
         Command::Check => {
             ctx.heading("==> dotfiles check (確かめるだけ。何も書かない)");

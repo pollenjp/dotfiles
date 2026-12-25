@@ -1,0 +1,56 @@
+# Windows dotfiles: ホスト別 OpenTofu 構成 (minimum 雛形)
+#
+# dotfiles-private を使わない PC (minimum) 向けの薄いホスト定義。
+# 共通設定は module "base" (win/runner/groups.json を参照) に任せ、
+# この PC 固有のツール・設定ファイル・removed {} ブロックをこのファイルの下に直接書ける。
+#
+# 使い方:
+#   dotfiles check   # 差分と衝突・[段 2: 画面] / [段 3: 人] を確認
+#   dotfiles apply   # OpenTofu 層と既存 win/runner 層をまとめて適用
+#
+# 実験ツールを追加し、不要になったらブロックごと消して dotfiles apply を実行すれば
+# OpenTofu の state と DAG により依存の逆順で自動撤去 (uninstall) される。
+
+terraform {
+  required_version = ">= 1.13.0"
+
+  required_providers {
+    windotfiles = {
+      source = "registry.opentofu.org/pollenjp/windotfiles"
+      # dotfiles-ref.LINT.IfChange(windotfiles-provider-version)
+      version = "0.1.0"
+      # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/tofu.rs:windotfiles-provider-version, win/tofu/modules/base/versions.tf:windotfiles-provider-version, .github/workflows/win-tofu.yml:windotfiles-provider-version)
+    }
+  }
+}
+
+provider "windotfiles" {}
+
+module "base" {
+  source         = "__DOTFILES_REPO_ROOT__/win/tofu/modules/base"
+  repo_root      = "__DOTFILES_REPO_ROOT__"
+  group          = "minimum"
+  user_profile   = "__USER_PROFILE__"
+  local_app_data = "__LOCAL_APP_DATA__"
+
+  # 既存の win/runner 手順から OpenTofu 層へ移管するパイロット手順 (例: ["orca-settings"])
+  pilot_steps = []
+
+  # グループ既定値からの個別上書き
+  tools = {}
+}
+
+# ホスト固有リソースの例 (必要なときだけコメントを外して利用):
+#
+# resource "windotfiles_managed_file" "local_note" {
+#   path    = "__USER_PROFILE__\\.config\\dotfiles\\local-note.txt"
+#   content = "managed by OpenTofu\n"
+# }
+#
+# 実物を PC に残したまま OpenTofu 管理から外す例:
+# removed {
+#   from = windotfiles_managed_file.local_note
+#   lifecycle {
+#     destroy = false
+#   }
+# }
