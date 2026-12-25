@@ -32,6 +32,7 @@ fn state(intents: Vec<IntentRecord>) -> LocalState {
         waiting: BTreeSet::new(),
         unreachable: BTreeSet::new(),
         bad_lines: 0,
+        mirror_has_work: false,
     }
 }
 
@@ -135,6 +136,11 @@ fn brief(a: &Action) -> String {
             format!("take release {} {}", l.owner, l.intent_ids.join(","))
         }
         Action::OpenReleaseBreaker { .. } => "open-breaker".to_owned(),
+        Action::AddMirrorLabel { pr, label } => format!("add-label #{pr} {label}"),
+        Action::RemoveMirrorLabel { pr, label } => format!("remove-label #{pr} {label}"),
+        Action::WarnMirrorLabel(r) => {
+            format!("warn-mirror #{} {} {}", r.pr, r.label, r.code.name())
+        }
     }
 }
 
@@ -979,6 +985,7 @@ fn release_cfg(strategy: ReleaseStrategy) -> MqConfig {
             strategy,
             ..MqConfig::default().release
         },
+        ..MqConfig::default()
     }
 }
 
@@ -1455,6 +1462,7 @@ fn strategy_bump_pr_open_and_same_tree_vs_diff_tree() {
                 checks_truncated: false,
             }],
         }),
+        timeline: crate::observe::MirrorTimeline::default(),
     };
 
     // 同 tree + PR CI 通過 + 第 1 親 CI 通過 → main CI が PENDING でも即 CreateTag
@@ -1720,4 +1728,202 @@ fn strategy_bump_pr_release_worker_table() {
         let (acts, _) = run(secs, &cfg, &st, &obs);
         assert_eq!(acts.join(";"), want, "{name}");
     }
+}
+
+// ---- Step 3b: PR label 承認ミラーリング ----
+
+#[test]
+fn mirror_merges_and_trains_with_local_intents_without_duplication() {
+    use crate::observe::{LabeledEventObs, MergeCommitObs, MergedPr, MirrorTimeline};
+
+    let mut cfg = release_cfg(ReleaseStrategy::Tag);
+    cfg.mirror.enabled = true;
+
+    let label_tl = |labels: &[&str], actor: &str, labeled_at: i64| MirrorTimeline {
+        labeled_events: labels
+            .iter()
+            .map(|l| LabeledEventObs {
+                label: (*l).to_owned(),
+                actor: Some(actor.to_owned()),
+                actor_is_user: true,
+                created_at: at(labeled_at),
+            })
+            .collect(),
+        latest_force_push_at: None,
+        latest_commit_pushed_at: Some(at(labeled_at - 30)),
+        latest_commit_committed_at: Some(at(labeled_at - 60)),
+    };
+
+    // ケース 1: ローカルには PR #10 だけがあり、別マシン承認の PR #11 に検証済み merge + release-train が付いている
+    let s1 = state(vec![
+        record("a1", 0, who(1), merge(10, 'a', DAY)),
+        record("a2", 0, who(1), release(&[10], ReleaseMode::Train, DAY)),
+    ]);
+    let mut pr11 = other_pr(11, "feat/11", &["src/b.rs"]);
+    pr11.title = "feat: pr 11".to_owned();
+    pr11.head_oid = sha('b');
+    pr11.labels = vec!["pjp-mq:merge".to_owned(), "pjp-mq:release-train".to_owned()];
+    pr11.timeline = label_tl(&["pjp-mq:merge", "pjp-mq:release-train"], "alice", 5);
+
+    let mut obs1 = observation(vec![open_pr(10, 'a')]);
+    obs1.viewer_login = Some("alice".to_owned());
+    obs1.tags = vec![tag("v1.2.0", '9')];
+    obs1.open_prs = vec![pr11.clone()];
+
+    // 1 手目: ローカル先頭の #10 を merge し、#10 に release-train ラベルを付与 (#10 は今 merge するので merge ラベルは不要)
+    let (acts, view) = run(10, &cfg, &s1, &obs1);
+    assert_eq!(
+        acts,
+        ["merge #10 a squash", "add-label #10 pjp-mq:release-train"]
+    );
+    assert_eq!(
+        view.pending_merges.iter().map(|m| m.pr).collect::<Vec<_>>(),
+        [10, 11]
+    );
+
+    // 2 手目: #10 が MERGED になり、#11 がまだ OPEN → まとめ release は #11 を待ち、#11 を直列 merge する
+    let mut s2 = s1.clone();
+    s2.events
+        .push(event(EventKind::Merged, 10, &["a1"], &[who(1)]));
+    let mut pr10_merged = merged_pr(10, 'a', 'c', 10);
+    pr10_merged.labels = vec!["pjp-mq:release-train".to_owned()];
+    let mut obs2 = observation(vec![pr10_merged.clone()]);
+    obs2.viewer_login = Some("alice".to_owned());
+    obs2.tags = vec![tag("v1.2.0", '9')];
+    obs2.open_prs = vec![pr11.clone()];
+    let (acts, _) = run(20, &cfg, &s2, &obs2);
+    assert_eq!(acts, ["merge #11 b squash"]);
+
+    // 3 手目: #10 と #11 の両方が MERGED → debounce (60 秒) 後に 1 回のまとめ release (v1.3.0: #11 が feat なので minor) へ合流
+    let mut obs3 = observation(vec![pr10_merged.clone()]);
+    obs3.viewer_login = Some("alice".to_owned());
+    obs3.tags = vec![tag("v1.2.0", '9')];
+    obs3.default_branch_contains.insert(sha('d'));
+    obs3.recent_merged = vec![MergedPr {
+        number: 11,
+        url: "https://github.com/owner/demo-repo/pull/11".to_owned(),
+        title: "feat: pr 11".to_owned(),
+        base_ref: "main".to_owned(),
+        head_ref: "feat/11".to_owned(),
+        head_oid: sha('b'),
+        head_tree_oid: Some(sha('b')),
+        author: Some("alice".to_owned()),
+        labels: vec!["pjp-mq:merge".to_owned(), "pjp-mq:release-train".to_owned()],
+        merged_at: Some(at(20)),
+        files: vec!["src/b.rs".to_owned()],
+        files_truncated: false,
+        head_checks: vec![check("test", CheckResult::Pass)],
+        head_checks_truncated: false,
+        merge_commit: Some(MergeCommitObs {
+            oid: sha('d'),
+            tree_oid: Some(sha('b')),
+            parents: Vec::new(),
+        }),
+        timeline: label_tl(&["pjp-mq:merge", "pjp-mq:release-train"], "alice", 5),
+    }];
+    // debounce 経過前は待つ (同時に MERGED 済みの #11 から不要な pjp-mq:merge を削除)
+    let (acts, _) = run(50, &cfg, &s2, &obs3);
+    assert_eq!(acts, ["remove-label #11 pjp-mq:merge"]);
+    // debounce 経過後 (20 + 60 = 80 秒) → #10 + #11 を 1 回の CreateTag v1.3.0 で出す
+    obs3.recent_merged[0].labels.retain(|l| l != "pjp-mq:merge");
+    let d3 = decide(at(80), &cfg, &s2, &obs3);
+    assert_eq!(
+        d3.actions.iter().map(brief).collect::<Vec<_>>(),
+        ["create-tag v1.3.0 0"]
+    );
+    match &d3.actions[0] {
+        Action::CreateTag { intent_ids, .. } => {
+            assert_eq!(intent_ids, &["a2", "mirror:release:train:11"]);
+        }
+        other => panic!("想定外: {other:?}"),
+    }
+
+    // ケース 2: ローカル依頼と重複する PR #10 に検証済みラベルも付いている場合 → ローカル優先・二重実行しない
+    let mut pr10_dup = open_pr(10, 'a');
+    pr10_dup.labels = vec!["pjp-mq:merge".to_owned(), "pjp-mq:release-train".to_owned()];
+    pr10_dup.timeline = label_tl(&["pjp-mq:merge", "pjp-mq:release-train"], "alice", 5);
+    let mut s_dup = state(vec![
+        record(
+            "a1",
+            0,
+            who(1),
+            Intent::Merge {
+                pr: 10,
+                head: sha('a'),
+                method: Some(MergeMethod::Rebase),
+                expires_at: at(DAY),
+            },
+        ),
+        record("a2", 0, who(1), release(&[10], ReleaseMode::Now, DAY)),
+    ]);
+    s_dup.intents.shrink_to_fit();
+    let mut obs_dup = observation(vec![pr10_dup]);
+    obs_dup.viewer_login = Some("alice".to_owned());
+    let (acts, view) = run(10, &cfg, &s_dup, &obs_dup);
+    assert_eq!(
+        acts,
+        ["merge #10 a rebase", "add-label #10 pjp-mq:release-now"],
+        "ローカル指定 method・mode (now) を優先し二重作成しない"
+    );
+    assert_eq!(view.pending_merges.len(), 1, "重複しない");
+    assert_eq!(view.pending_releases.len(), 1, "重複しない");
+    assert_eq!(view.pending_releases[0].mode, ReleaseMode::Now);
+
+    // ケース 2b: CLOSED PR に残っている <prefix>* ラベルは自動削除される
+    let mut pr_closed = open_pr(14, 'a');
+    pr_closed.state = PrState::Closed;
+    pr_closed.labels = vec![
+        "pjp-mq:merge".to_owned(),
+        "pjp-mq:release-train".to_owned(),
+        "other".to_owned(),
+    ];
+    let mut obs_closed = observation(vec![pr_closed]);
+    obs_closed.viewer_login = Some("alice".to_owned());
+    let empty_st = state(Vec::new());
+    let (acts, _) = run(10, &cfg, &empty_st, &obs_closed);
+    assert_eq!(
+        acts,
+        [
+            "remove-label #14 pjp-mq:merge",
+            "remove-label #14 pjp-mq:release-train",
+        ]
+    );
+
+    // ケース 3: mirror.enabled = false なら許可ユーザーの新鮮なラベルが付いていても完全無視
+    let mut cfg_off = cfg.clone();
+    cfg_off.mirror.enabled = false;
+    let empty = state(Vec::new());
+    let mut obs_only11 = observation(Vec::new());
+    obs_only11.viewer_login = Some("alice".to_owned());
+    obs_only11.open_prs = vec![pr11.clone()];
+    let d_off = decide(at(10), &cfg_off, &empty, &obs_only11);
+    assert!(d_off.actions.is_empty());
+    assert!(d_off.view.pending_merges.is_empty());
+    assert!(!d_off.mirror_has_work);
+
+    // ケース 4: 第三者ラベル / push 後の古いラベルは承認無視 + 警告 (push 後は不要ラベル削除も)
+    let mut pr_evil = other_pr(12, "feat/12", &["src/c.rs"]);
+    pr_evil.head_oid = sha('e');
+    pr_evil.labels = vec!["pjp-mq:merge".to_owned()];
+    pr_evil.timeline = label_tl(&["pjp-mq:merge"], "mallory", 5);
+    let mut pr_stale = other_pr(13, "feat/13", &["src/d.rs"]);
+    pr_stale.head_oid = sha('f');
+    pr_stale.labels = vec!["pjp-mq:merge".to_owned()];
+    pr_stale.timeline = MirrorTimeline {
+        latest_commit_pushed_at: Some(at(8)),
+        ..label_tl(&["pjp-mq:merge"], "alice", 5)
+    };
+    let mut obs_bad = observation(Vec::new());
+    obs_bad.viewer_login = Some("alice".to_owned());
+    obs_bad.open_prs = vec![pr_evil, pr_stale];
+    let (acts, view) = run(10, &cfg, &empty, &obs_bad);
+    assert!(view.pending_merges.is_empty(), "どちらも承認しない");
+    assert_eq!(
+        acts,
+        [
+            "warn-mirror #12 pjp-mq:merge unauthorized_actor",
+            "warn-mirror #13 pjp-mq:merge commit_pushed_after_label",
+            "remove-label #13 pjp-mq:merge",
+        ]
+    );
 }

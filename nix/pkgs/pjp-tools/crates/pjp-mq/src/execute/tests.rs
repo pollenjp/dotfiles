@@ -1057,3 +1057,159 @@ fn bump_pr_release_worker_falls_back_without_space_and_escalates_on_hc_failure()
     b3.tick(&next);
     assert_eq!(w3.with(|s| s.runs.len()), 1, "クラッシュ後も二重起動しない");
 }
+
+#[test]
+fn mirror_end_to_end_label_sync_join_dedup_and_fault_tolerance() {
+    use crate::testutil::FakeLabeledEvent;
+
+    // 1. ローカル #10 + 別マシン承認 #11 (検証済み merge + release-train):
+    //    ラベル自動作成 -> 直列 merge -> まとめ release (1 回) -> 不要ラベル自動削除 -> busy = false
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.with(|s| {
+        s.config = Some(
+            "schema = 1\n[merge]\nmode = \"mechanical\"\n[release]\nstrategy = \"tag\"\n[mirror]\nenabled = true\n"
+                .to_owned(),
+        );
+        s.do_tag("v1.2.0");
+        s.missing_labels.insert("pjp-mq:release-train".to_owned());
+    });
+    w.put(10, 'a');
+    w.put(11, 'b');
+    w.edit(11, |p| {
+        p.title = "feat: remote approved pr".to_owned();
+        p.labels = vec!["pjp-mq:merge".to_owned(), "pjp-mq:release-train".to_owned()];
+        p.labeled_events = vec![
+            FakeLabeledEvent {
+                label: "pjp-mq:merge".to_owned(),
+                actor: Some(("alice".to_owned(), "User")),
+                created_at: 0,
+            },
+            FakeLabeledEvent {
+                label: "pjp-mq:release-train".to_owned(),
+                actor: Some(("alice".to_owned(), "User")),
+                created_at: 0,
+            },
+        ];
+    });
+    b.submit("a1", 0, 1, merge_intent(10, 'a', DAY));
+    b.submit("a2", 0, 1, release(&[10], ReleaseMode::Train, DAY));
+
+    b.run_until(&f, 120);
+
+    // #10 -> #11 が直列で merge され、1 回のタグ v1.3.0 でまとめ release された
+    assert_eq!(
+        w.with(|s| s.merges.iter().map(|m| m.0).collect::<Vec<_>>()),
+        [10, 11]
+    );
+    assert_eq!(
+        w.with(|s| s
+            .created_tags
+            .iter()
+            .map(|t| t.0.clone())
+            .collect::<Vec<_>>()),
+        ["v1.3.0"]
+    );
+    assert!(
+        w.with(|s| s
+            .created_labels
+            .contains(&"pjp-mq:release-train".to_owned())),
+        "未定義ラベルを自動作成した"
+    );
+    assert_eq!(b.kinds(), ["merged", "released"]);
+    // 完了後、両 PR のミラーラベルがすべて外れている
+    assert!(
+        w.with(|s| s.prs[&10].labels.is_empty()),
+        "PR #10 のラベル削除済み"
+    );
+    assert!(
+        w.with(|s| s.prs[&11].labels.is_empty()),
+        "PR #11 のラベル削除済み"
+    );
+    // 収束後は idle
+    let rep = b.tick(&f);
+    assert!(!rep.busy, "{rep:?}");
+
+    // 2. 第三者ラベルは拒否・警告 dedup (複数 tick で 1 回だけ監査ログに出る) & cancel 時は不要ラベル削除
+    let w2 = World::default();
+    let f2 = w2.fake();
+    let b2 = bench(&f2, &w2);
+    w2.with(|s| {
+        s.config = Some(
+            "schema = 1\n[merge]\nmode = \"mechanical\"\n[mirror]\nenabled = true\n".to_owned(),
+        );
+    });
+    w2.put(20, 'a');
+    w2.edit(20, |p| {
+        p.check = "PENDING";
+        p.labels = vec!["pjp-mq:merge".to_owned()];
+        p.labeled_events = vec![FakeLabeledEvent {
+            label: "pjp-mq:merge".to_owned(),
+            actor: Some(("alice".to_owned(), "User")),
+            created_at: 0,
+        }];
+    });
+    w2.put(21, 'b');
+    w2.edit(21, |p| {
+        p.labels = vec!["pjp-mq:merge".to_owned()];
+        p.labeled_events = vec![FakeLabeledEvent {
+            label: "pjp-mq:merge".to_owned(),
+            actor: Some(("mallory".to_owned(), "User")),
+            created_at: 0,
+        }];
+    });
+    b2.submit("m1", 0, 1, merge_intent(20, 'a', DAY));
+    b2.tick(&f2);
+    f2.advance(15);
+    b2.tick(&f2);
+    assert!(
+        w2.with(|s| s.merges.is_empty()),
+        "第三者ラベル #21 は絶対に merge しない"
+    );
+    let log = std::fs::read_to_string(b2.store.log_file(None).unwrap()).unwrap();
+    let warn_count = log.matches("\"what\":\"mirror-label-rejected\"").count();
+    assert_eq!(warn_count, 1, "同じ警告は dedup されて 1 回だけ: {log}");
+
+    // cancel すると #20 の pjp-mq:merge が自動削除される
+    b2.submit(
+        "c1",
+        20,
+        1,
+        Intent::Cancel {
+            intent_ids: vec!["m1".to_owned()],
+        },
+    );
+    b2.tick(&f2);
+    assert!(
+        w2.with(|s| s.prs[&20].labels.is_empty()),
+        "cancel でラベル削除"
+    );
+
+    // 3. 権限不足・ネットワーク失敗でラベル付与/削除に失敗してもローカル処理 (merge) は壊れない
+    let w3 = World::default();
+    let f3 = w3.fake();
+    let b3 = bench(&f3, &w3);
+    w3.with(|s| {
+        s.config = Some(
+            "schema = 1\n[merge]\nmode = \"mechanical\"\n[mirror]\nenabled = true\n".to_owned(),
+        );
+        s.label_add_error = Some("HTTP 403: Resource not accessible".to_owned());
+        s.label_remove_error = Some("error connecting to api.github.com".to_owned());
+    });
+    w3.put(30, 'a');
+    w3.edit(30, |p| p.check = "PENDING");
+    b3.submit("m1", 0, 1, merge_intent(30, 'a', DAY));
+    let rep = b3.tick(&f3);
+    assert!(
+        rep.lines.iter().any(|l| l.contains("付与に失敗")),
+        "{:?}",
+        rep.lines
+    );
+    // ラベル付与が失敗してもローカル依頼は残っており、check 通過後にそのまま merge できる
+    w3.edit(30, |p| p.check = "SUCCESS");
+    f3.advance(15);
+    b3.tick(&f3);
+    assert_eq!(w3.with(|s| s.merges.len()), 1);
+    assert_eq!(b3.kinds(), ["merged"]);
+}

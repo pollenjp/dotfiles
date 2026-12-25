@@ -596,6 +596,7 @@ mod tests {
             waiting: BTreeSet::new(),
             unreachable: BTreeSet::new(),
             bad_lines: 0,
+            mirror_has_work: false,
         };
 
         let decision = decide(at(20), &cfg, &state, &obs);

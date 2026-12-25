@@ -6325,6 +6325,14 @@ pjp child rules sync --accept-local   # 手元を残す・手でマージした�
   プロンプトには検証済みデータ（repo・既定 branch・PR 番号整数・`max_level`・基準 SemVer タグ・`bump_pr_patterns`）のみを渡し、PR タイトルや本文・`evidence` 生文字列は注入しない。
   ワーカーは版上げ PR 作成と push までを行い、以降の自動 merge・タグ作成は `bump-pr` 後半機械化が引き取る。起動上限超過や起動失敗時は `escalated` で元会話へ返し、自己修正 PR は自動起動しない
 <!-- dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml:mq-release-worker) -->
+<!-- dotfiles-ref.LINT.IfChange(mq-mirror) -->
+- **PR ラベル承認ミラーリング（`[mirror]`）**: `enabled = true`（既定 `false`・明示オプトイン。手元設定では `false` への厳格化のみ）のとき、
+  ローカルの承認を `<label_prefix>merge`・`<label_prefix>release-train`・`<label_prefix>release-now`（既定の接頭辞 `pjp-mq:`。repo 設定を優先）の
+  PR ラベルへ反映し、`cancel`・`MERGED`・`RELEASED`・`CLOSED`・承認失効後は不要な `<label_prefix>*` ラベルを自動削除する。
+  別マシンから付与されたラベルは、最新の `LABELED_EVENT` の付与者が `allowed_actors`（空なら GraphQL `viewer.login` 本人のみ。手元は積集合または縮小のみ）に
+  一致する通常ユーザーであり、付与後の新 commit push・force push が無く、承認有効期限 (`approval_ttl_seconds`) 内であることを検証できた場合のみ合成承認として
+  `decide` に合流させる（`major` は自動実行せず、ローカル依頼がある PR はローカルを優先）。検証不合格のラベルは承認として完全に無視し、重複排除して監査ログへ警告を残す
+<!-- dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml:mq-mirror) -->
 - **手を動かす会話**: 既定では、道具は merge も release もせず、番の回ってきた会話に占有札つきで知らせる。repo の
   `.pjp/mq.toml` で `merge.mode = "mechanical"` や `release.strategy`（`tag`・`bump-pr`・`release-pr-bot`・`workflow-dispatch`）を指定すると、
   道具が機械で進める。設定の見本と既定は
@@ -6348,7 +6356,8 @@ pjp mq doctor owner/repo                     # gh・hc・設定を確かめ、�
 
 - 進み具合の正は GitHub。手元（`~/.local/state/pjp/mq/`。Windows も同じ相対パス）には、承認の追記・占有札・知らせ・したことの控え
   （`log/`。`pjp mq log`）だけを置く。人が Web で merge しても、途中で道具が落ちても、次の回が GitHub を見て続ける
-- 調停はマシンごと。別のマシンの会話の承認とは、GitHub で見えるもの（開いている版上げ PR・merge 済み・タグ）でだけ噛み合う
+- 調停は既定ではマシンごと（GitHub で見える開いている版上げ PR・merge 済み・タグで噛み合う）。`[mirror] enabled = true` を設定した repo では、
+  検証済みの PR ラベル経由で別マシンからの承認も直列 merge・まとめ release に合流できる
 - 会話の側の手順は、agent-skills の skill `pjp-merge-pr`・`pjp-release` が持つ（打つ形は `crates/pjp-mq` の試験が見る）。使わないときは、
   端末に `PJP_MQ=off` を立てると依頼を断る（前からの手順で進める）
 - 同じ失敗が 2 回続くと止まって知らせる。直したら `pjp mq resume`
