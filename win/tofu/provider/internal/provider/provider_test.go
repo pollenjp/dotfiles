@@ -450,6 +450,7 @@ func TestWingetPackageOriginProtectionAndUninstall(t *testing.T) {
 			"id":                    tftypes.NewValue(tftypes.String, tftypes.UnknownValue),
 			"package_id":            tftypes.NewValue(tftypes.String, pkgID),
 			"version":               verVal,
+			"version_policy":        tftypes.NewValue(tftypes.String, "exact"),
 			"source":                tftypes.NewValue(tftypes.String, "winget"),
 			"scope":                 tftypes.NewValue(tftypes.String, "user"),
 			"force_destroy_adopted": tftypes.NewValue(tftypes.Bool, forceAdopted),
