@@ -73,7 +73,7 @@ jobs:
           # dotfiles-ref.LINT.IfChange(windotfiles-provider-version)
           mirror="${RUNNER_TEMP}/mirror/registry.opentofu.org/pollenjp/windotfiles/0.1.0/linux_amd64"
           mkdir -p "${mirror}"
-          (cd win/tofu/provider && CGO_ENABLED=0 mise exec -C "${GITHUB_WORKSPACE}/.github" -- go build -o "${mirror}/terraform-provider-windotfiles_v0.1.0" .)
+          CGO_ENABLED=0 mise exec -C "${GITHUB_WORKSPACE}/.github" -- go -C "${GITHUB_WORKSPACE}/win/tofu/provider" build -o "${mirror}/terraform-provider-windotfiles_v0.1.0" .
           # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/tofu.rs:windotfiles-provider-version, win/tofu/modules/base/versions.tf:windotfiles-provider-version, win/tofu/templates/minimum/main.tf.tmpl:windotfiles-provider-version)
           cat > "${RUNNER_TEMP}/tofurc" <<EOF
           provider_installation {
