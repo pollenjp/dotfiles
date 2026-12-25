@@ -724,6 +724,7 @@ mod tests {
             expires_at: at(until),
             reason: String::new(),
             intent_ids: Vec::new(),
+            dispatch: None,
         };
         assert_eq!(repo.lease().unwrap(), None);
         assert!(repo.take_lease(lease("a", 100), at(0)).unwrap().is_ok());

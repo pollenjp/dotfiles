@@ -307,11 +307,13 @@ pub fn open_pr(number: u64, head: char) -> PrObs {
     PrObs {
         number,
         url: format!("https://github.com/owner/demo-repo/pull/{number}"),
+        title: format!("fix: pr {number}"),
         state: PrState::Open,
         is_draft: false,
         base_ref: "main".to_owned(),
         head_ref: format!("feat/{number}"),
         head_oid: sha(head),
+        head_tree_oid: Some(sha(head)),
         mergeable: Mergeable::Yes,
         merge_state: MergeState::Open,
         review: Review::Fine,
@@ -345,13 +347,24 @@ pub fn check(name: &str, result: CheckResult) -> CheckObs {
 }
 
 pub fn observation(prs: Vec<PrObs>) -> Observation {
+    let mut default_branch_contains = std::collections::BTreeSet::new();
+    for p in &prs {
+        if p.state == PrState::Merged
+            && let Some(c) = &p.merge_commit
+        {
+            default_branch_contains.insert(c.clone());
+        }
+    }
     Observation {
         url: "https://github.com/owner/demo-repo".to_owned(),
         default_branch: "main".to_owned(),
         head_oid: sha('0'),
+        head_tree_oid: Some(sha('0')),
+        head_checks: vec![check("test", CheckResult::Pass)],
         allowed_methods: MergeMethod::ALL.to_vec(),
         default_method: Some(MergeMethod::Squash),
         prs: prs.into_iter().map(|p| (p.number, p)).collect(),
+        default_branch_contains,
         ..Observation::default()
     }
 }
@@ -367,8 +380,22 @@ pub fn tag(name: &str, commit: char) -> TagObs {
 pub fn other_pr(number: u64, head_ref: &str, files: &[&str]) -> OpenPr {
     OpenPr {
         number,
+        url: format!("https://github.com/owner/demo-repo/pull/{number}"),
+        title: String::new(),
+        is_draft: false,
+        base_ref: "main".to_owned(),
         head_ref: head_ref.to_owned(),
+        head_oid: sha('e'),
+        head_tree_oid: Some(sha('e')),
+        mergeable: Mergeable::Yes,
+        merge_state: MergeState::Open,
+        review: Review::Fine,
+        author: None,
+        labels: Vec::new(),
         files: files.iter().map(|f| (*f).to_owned()).collect(),
+        files_truncated: false,
+        checks: vec![check("test", CheckResult::Pass)],
+        checks_truncated: false,
     }
 }
 
@@ -377,32 +404,74 @@ pub fn other_pr(number: u64, head_ref: &str, files: &[&str]) -> OpenPr {
 /// 偽の GitHub の PR。
 #[derive(Debug, Clone)]
 pub struct FakePr {
+    pub title: String,
     pub head: String,
+    pub head_tree: String,
     pub state: &'static str,
     pub draft: bool,
     pub mergeable: &'static str,
     pub merge_state: &'static str,
     pub branch: String,
+    pub author: Option<(String, bool)>,
+    pub labels: Vec<String>,
     pub files: Vec<String>,
-    /// check の結果 (`SUCCESS`・`FAILURE`・`PENDING`)。
+    /// check の結果 (`SUCCESS`・`FAILURE`・`PENDING`・`NONE`)。
     pub check: &'static str,
     pub merge_commit: Option<String>,
+    pub merge_tree: Option<String>,
+    pub first_parent_oid: Option<String>,
+    pub first_parent_check: &'static str,
     pub merged_at: Option<i64>,
+}
+
+/// 偽の workflow run。
+#[derive(Debug, Clone)]
+pub struct FakeWorkflowRun {
+    pub workflow: String,
+    pub head_branch: Option<String>,
+    pub head_sha: Option<String>,
+    pub event: String,
+    pub status: &'static str,
+    pub conclusion: Option<&'static str>,
+    pub created_at: i64,
+    pub url: String,
 }
 
 /// 偽の GitHub と hc の core の今。
 #[derive(Default)]
 pub struct State {
     pub prs: BTreeMap<u64, FakePr>,
+    /// 既定 branch の head SHA (空なら `sha('0')`)。
+    pub head_oid: String,
+    /// 既定 branch の check (`""` は `"SUCCESS"` と同じ)。
+    pub head_check: &'static str,
     /// 版のタグと、その commit が含む merge の commit。
     pub tags: Vec<(String, String, Vec<String>)>,
+    /// GitHub Release (tag_name, is_prerelease)。
+    pub releases: Vec<(String, bool)>,
     pub config: Option<String>,
     /// した merge (番号・方法・head)。
     pub merges: Vec<(u64, String, String)>,
+    /// 作成したタグ (tag, commit)。
+    pub created_tags: Vec<(String, String)>,
+    /// 起動した workflow (workflow, ref)。
+    pub dispatches: Vec<(String, String)>,
+    /// `gh run list` が返す run 一覧。
+    pub workflow_runs: Vec<FakeWorkflowRun>,
     /// `gh pr merge` が落ちる文 (None なら通る)。
     pub merge_error: Option<String>,
+    /// タグ作成 API が落ちる文 (None なら通る)。
+    pub tag_error: Option<String>,
+    /// `gh workflow run` が落ちる文 (None なら通る)。
+    pub dispatch_error: Option<String>,
+    /// `gh workflow run` が時間切れになる。
+    pub dispatch_timeout: bool,
     /// `gh pr merge` が merge した直後に、道具の process が落ちる。
     pub crash_after_merge: bool,
+    /// タグ ref 作成の直後に、道具の process が落ちる。
+    pub crash_after_tag: bool,
+    /// `gh workflow run` の直後に、道具の process が落ちる。
+    pub crash_after_dispatch: bool,
     /// GraphQL が落ちる回数。
     pub graphql_errors: u32,
     /// hc の端末 (住所 → `hc get` の答え)。
@@ -419,6 +488,8 @@ pub struct State {
     pub later: Vec<(i64, Later)>,
     /// GraphQL に答える直前に起きること (道具が GitHub を読んでいる間の、ほかの process の動き)。
     pub during_read: Option<Box<dyn FnOnce()>>,
+    /// REST で作成した注釈つきタグ object (tag_sha -> commit_sha)。
+    tag_objects: HashMap<String, String>,
     commits: u32,
 }
 
@@ -440,15 +511,22 @@ impl World {
             s.prs.insert(
                 number,
                 FakePr {
+                    title: format!("fix: pr {number}"),
                     head: sha(head),
+                    head_tree: sha(head),
                     state: "OPEN",
                     draft: false,
                     mergeable: "MERGEABLE",
                     merge_state: "CLEAN",
                     branch: format!("feat/{number}"),
+                    author: None,
+                    labels: Vec::new(),
                     files: vec!["src/a.rs".to_owned()],
                     check: "SUCCESS",
                     merge_commit: None,
+                    merge_tree: None,
+                    first_parent_oid: None,
+                    first_parent_check: "SUCCESS",
                     merged_at: None,
                 },
             );
@@ -517,13 +595,29 @@ impl World {
 
 impl State {
     pub fn do_merge(&mut self, number: u64, now: i64) -> String {
+        let prev_head = self.current_head();
         self.commits += 1;
         let commit = format!("{:040x}", 0xc000 + self.commits);
         let p = self.prs.get_mut(&number).expect("無い PR");
         p.state = "MERGED";
         p.merge_commit = Some(commit.clone());
+        if p.merge_tree.is_none() {
+            p.merge_tree = Some(p.head_tree.clone());
+        }
+        if p.first_parent_oid.is_none() {
+            p.first_parent_oid = Some(prev_head);
+        }
         p.merged_at = Some(now);
+        self.head_oid = commit.clone();
         commit
+    }
+
+    pub fn current_head(&self) -> String {
+        if self.head_oid.is_empty() {
+            sha('0')
+        } else {
+            self.head_oid.clone()
+        }
     }
 
     /// 今ある merge の commit を全部含む版のタグを付ける。
@@ -538,23 +632,39 @@ impl State {
         self.tags.insert(0, (name.to_owned(), commit, all));
     }
 
-    fn pr_json(&self, n: u64) -> Value {
-        let Some(p) = self.prs.get(&n) else {
-            return Value::Null;
-        };
+    fn checks_json(state: &str) -> Vec<Value> {
         let run = |status: &str, conclusion: Value| {
             json!({"__typename": "CheckRun", "name": "test", "status": status, "conclusion": conclusion,
                    "startedAt": iso(at(-600)), "completedAt": iso(at(-300)),
                    "checkSuite": {"workflowRun": {"event": "pull_request", "workflow": {"name": "ci"}}}})
         };
-        let checks = match p.check {
+        match state {
             "PENDING" => vec![run("IN_PROGRESS", Value::Null)],
             "NONE" => Vec::new(),
+            "" => vec![run("COMPLETED", json!("SUCCESS"))],
             done => vec![run("COMPLETED", json!(done))],
+        }
+    }
+
+    fn author_json(author: &Option<(String, bool)>) -> Value {
+        match author {
+            Some((login, is_bot)) => json!({
+                "__typename": if *is_bot { "Bot" } else { "User" },
+                "login": login,
+            }),
+            None => Value::Null,
+        }
+    }
+
+    fn pr_json(&self, n: u64) -> Value {
+        let Some(p) = self.prs.get(&n) else {
+            return Value::Null;
         };
+        let checks = Self::checks_json(p.check);
         json!({
             "number": n,
             "url": format!("https://github.com/owner/demo-repo/pull/{n}"),
+            "title": p.title,
             "state": p.state,
             "isDraft": p.draft,
             "baseRefName": "main",
@@ -565,9 +675,12 @@ impl State {
             "reviewDecision": null,
             "mergedAt": p.merged_at.map(|t| iso(at(t))),
             "mergeCommit": p.merge_commit.as_ref().map(|c| json!({"oid": c})),
-            "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {
-                "pageInfo": {"hasNextPage": false}, "nodes": checks,
-            }}}}]},
+            "commits": {"nodes": [{"commit": {
+                "tree": {"oid": p.head_tree},
+                "statusCheckRollup": {"contexts": {
+                    "pageInfo": {"hasNextPage": false}, "nodes": checks,
+                }}
+            }}]},
         })
     }
 
@@ -583,11 +696,19 @@ impl State {
             for part in q.split("ref(qualifiedName:").skip(1).enumerate() {
                 let (i, text) = part;
                 let words: Vec<&str> = text.split('"').collect();
-                let (tag, commit) = (words[1].trim_start_matches("refs/tags/"), words[3]);
-                let has = self
-                    .tags
-                    .iter()
-                    .any(|(t, _, all)| t == tag && all.iter().any(|c| c == commit));
+                let (qref, commit) = (words[1], words[3]);
+                let has = if let Some(tag) = qref.strip_prefix("refs/tags/") {
+                    self.tags
+                        .iter()
+                        .any(|(t, _, all)| t == tag && all.iter().any(|c| c == commit))
+                } else if qref.starts_with("refs/heads/") {
+                    self.current_head() == commit
+                        || self.prs.values().any(|p| {
+                            p.state == "MERGED" && p.merge_commit.as_deref() == Some(commit)
+                        })
+                } else {
+                    false
+                };
                 repo[format!("c{i}")] =
                     json!({"compare": {"status": if has { "BEHIND" } else { "AHEAD" }}});
             }
@@ -598,19 +719,80 @@ impl State {
             .iter()
             .map(|(name, commit, _)| json!({"name": name, "target": {"__typename": "Commit", "oid": commit}}))
             .collect();
+        let releases: Vec<Value> = self
+            .releases
+            .iter()
+            .map(|(tag_name, is_pre)| json!({"tagName": tag_name, "isDraft": false, "isPrerelease": is_pre}))
+            .collect();
+        let head_oid = self.current_head();
+        let head_checks = Self::checks_json(self.head_check);
         repo = json!({
             "url": "https://github.com/owner/demo-repo",
-            "defaultBranchRef": {"name": "main", "target": {"oid": sha('0')}},
+            "defaultBranchRef": {
+                "name": "main",
+                "target": {
+                    "__typename": "Commit",
+                    "oid": head_oid,
+                    "tree": {"oid": head_oid},
+                    "statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": head_checks}},
+                }
+            },
             "viewerDefaultMergeMethod": "SQUASH",
             "mergeCommitAllowed": true,
             "squashMergeAllowed": true,
             "rebaseMergeAllowed": true,
             "tags": {"nodes": tags},
             "versions": {"nodes": tags},
+            "releases": {"nodes": releases},
             "open": {"nodes": self.prs.iter().filter(|(_, p)| p.state == "OPEN").map(|(n, p)| json!({
-                "number": n, "headRefName": p.branch,
-                "files": {"nodes": p.files.iter().map(|f| json!({"path": f})).collect::<Vec<_>>()},
+                "number": n,
+                "url": format!("https://github.com/owner/demo-repo/pull/{n}"),
+                "title": p.title,
+                "isDraft": p.draft,
+                "baseRefName": "main",
+                "headRefName": p.branch,
+                "headRefOid": p.head,
+                "mergeable": p.mergeable,
+                "mergeStateStatus": p.merge_state,
+                "reviewDecision": null,
+                "author": Self::author_json(&p.author),
+                "labels": {"nodes": p.labels.iter().map(|l| json!({"name": l})).collect::<Vec<_>>()},
+                "files": {"pageInfo": {"hasNextPage": false}, "nodes": p.files.iter().map(|f| json!({"path": f})).collect::<Vec<_>>()},
+                "commits": {"nodes": [{"commit": {
+                    "tree": {"oid": p.head_tree},
+                    "statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": Self::checks_json(p.check)}}
+                }}]},
             })).collect::<Vec<_>>()},
+            "recentMerged": {"nodes": self.prs.iter().filter(|(_, p)| p.state == "MERGED").map(|(n, p)| {
+                let mc_oid = p.merge_commit.clone().unwrap_or_else(|| sha('c'));
+                let mc_tree = p.merge_tree.clone().unwrap_or_else(|| p.head_tree.clone());
+                let p1_oid = p.first_parent_oid.clone().unwrap_or_else(|| sha('0'));
+                json!({
+                    "number": n,
+                    "url": format!("https://github.com/owner/demo-repo/pull/{n}"),
+                    "title": p.title,
+                    "baseRefName": "main",
+                    "headRefName": p.branch,
+                    "headRefOid": p.head,
+                    "mergedAt": p.merged_at.map(|t| iso(at(t))),
+                    "author": Self::author_json(&p.author),
+                    "labels": {"nodes": p.labels.iter().map(|l| json!({"name": l})).collect::<Vec<_>>()},
+                    "files": {"pageInfo": {"hasNextPage": false}, "nodes": p.files.iter().map(|f| json!({"path": f})).collect::<Vec<_>>()},
+                    "commits": {"nodes": [{"commit": {
+                        "tree": {"oid": p.head_tree},
+                        "statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": Self::checks_json(p.check)}}
+                    }}]},
+                    "mergeCommit": {
+                        "oid": mc_oid,
+                        "tree": {"oid": mc_tree},
+                        "parents": {"nodes": [{
+                            "oid": p1_oid,
+                            "tree": {"oid": p1_oid},
+                            "statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": Self::checks_json(p.first_parent_check)}}
+                        }]}
+                    }
+                })
+            }).collect::<Vec<_>>()},
             "config": self.config.as_ref().map(|c| json!({"text": c, "isTruncated": false})),
         });
         let mut errors = Vec::new();
@@ -660,6 +842,127 @@ impl State {
         let mut s = cell.borrow_mut();
         match a.as_slice() {
             ["gh", "api", "graphql", "--input", "-", body] => s.graphql(body),
+            ["gh", "api", ep] if ep.contains("/git/ref/tags/") => {
+                let tag = ep.rsplit("/git/ref/tags/").next().unwrap_or_default();
+                match s.tags.iter().find(|(t, _, _)| t == tag) {
+                    Some((_, commit, _)) => ok(&json!({
+                        "ref": format!("refs/tags/{tag}"),
+                        "object": {"type": "commit", "sha": commit},
+                    })
+                    .to_string()),
+                    None => fail(1, "gh: Not Found (HTTP 404)\n"),
+                }
+            }
+            ["gh", "api", ep] if ep.contains("/git/tags/") => {
+                let tsha = ep.rsplit("/git/tags/").next().unwrap_or_default();
+                match s.tag_objects.get(tsha) {
+                    Some(commit) => {
+                        ok(&json!({"object": {"type": "commit", "sha": commit}}).to_string())
+                    }
+                    None => fail(1, "gh: Not Found (HTTP 404)\n"),
+                }
+            }
+            ["gh", "api", "--method", "POST", ep, ..] if ep.ends_with("/git/tags") => {
+                if let Some(e) = &s.tag_error {
+                    return fail(1, e);
+                }
+                let commit = a
+                    .iter()
+                    .find_map(|x| x.strip_prefix("object="))
+                    .unwrap_or_default()
+                    .to_owned();
+                s.commits += 1;
+                let tsha = format!("{:040x}", 0xd000 + s.commits);
+                s.tag_objects.insert(tsha.clone(), commit);
+                ok(&json!({"sha": tsha}).to_string())
+            }
+            ["gh", "api", "--method", "POST", ep, ..] if ep.ends_with("/git/refs") => {
+                if let Some(e) = &s.tag_error {
+                    return fail(1, e);
+                }
+                let ref_name = a
+                    .iter()
+                    .find_map(|x| x.strip_prefix("ref="))
+                    .unwrap_or_default();
+                let tag = ref_name.strip_prefix("refs/tags/").unwrap_or(ref_name);
+                let tsha = a
+                    .iter()
+                    .find_map(|x| x.strip_prefix("sha="))
+                    .unwrap_or_default();
+                if s.tags.iter().any(|(t, _, _)| t == tag) {
+                    return fail(1, "gh: Reference already exists (HTTP 422)\n");
+                }
+                let commit = s
+                    .tag_objects
+                    .get(tsha)
+                    .cloned()
+                    .unwrap_or_else(|| tsha.to_owned());
+                let all: Vec<String> = s
+                    .prs
+                    .values()
+                    .filter_map(|p| p.merge_commit.clone())
+                    .collect();
+                s.tags.insert(0, (tag.to_owned(), commit.clone(), all));
+                s.created_tags.push((tag.to_owned(), commit));
+                if s.crash_after_tag {
+                    s.crash_after_tag = false;
+                    drop(s);
+                    panic!("偽の落下: タグ作成の直後");
+                }
+                ok(&json!({"ref": ref_name}).to_string())
+            }
+            ["gh", "workflow", "run", wf, "--repo", _, "--ref", git_ref] => {
+                if s.dispatch_timeout {
+                    return Output {
+                        code: None,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        timed_out: true,
+                    };
+                }
+                if let Some(e) = &s.dispatch_error {
+                    return fail(1, e);
+                }
+                s.dispatches.push(((*wf).to_owned(), (*git_ref).to_owned()));
+                if s.crash_after_dispatch {
+                    s.crash_after_dispatch = false;
+                    drop(s);
+                    panic!("偽の落下: workflow dispatch の直後");
+                }
+                ok("")
+            }
+            [
+                "gh",
+                "run",
+                "list",
+                "--repo",
+                _,
+                "--workflow",
+                wf,
+                "--limit",
+                _,
+                "--json",
+                _,
+            ] => {
+                let items: Vec<Value> = s
+                    .workflow_runs
+                    .iter()
+                    .filter(|r| r.workflow == *wf)
+                    .map(|r| {
+                        json!({
+                            "workflowName": r.workflow,
+                            "headBranch": r.head_branch,
+                            "headSha": r.head_sha,
+                            "event": r.event,
+                            "status": r.status,
+                            "conclusion": r.conclusion,
+                            "createdAt": iso(at(r.created_at)),
+                            "url": r.url,
+                        })
+                    })
+                    .collect();
+                ok(&json!(items).to_string())
+            }
             [
                 "gh",
                 "pr",

@@ -556,3 +556,296 @@ fn fingerprints_ignore_numbers_and_hashes() {
     // 英単語は hash とみない
     assert_eq!(fingerprint("the branch is behind"), "the branch is behind");
 }
+
+#[test]
+fn tag_strategy_creates_tag_and_survives_crash_without_double_tag() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.with(|s| {
+        s.config = Some(
+            "schema = 1\n[merge]\nmode = \"mechanical\"\n[release]\nstrategy = \"tag\"\n"
+                .to_owned(),
+        );
+        s.do_tag("v1.2.0");
+    });
+    w.put(12, 'a');
+    w.edit(12, |p| p.title = "feat: mechanical tag".to_owned());
+    w.merge_by_hand(12, 10);
+    b.submit("r1", 10, 1, release(&[12], ReleaseMode::Now, DAY));
+    // タグ作成直後に落ちる
+    w.with(|s| s.crash_after_tag = true);
+    assert!(catch_unwind(AssertUnwindSafe(|| b.tick(&f))).is_err());
+    assert!(b.kinds().is_empty(), "通知を書く前に落ちている");
+    assert_eq!(w.with(|s| s.created_tags.len()), 1);
+    assert_eq!(w.with(|s| s.created_tags[0].0.clone()), "v1.3.0");
+    // 別の process が再開しても 2 度目のタグは打たず、released を 1 回だけ通知
+    let next = w.fake_after(&f);
+    b.tick(&next);
+    b.tick(&next);
+    assert_eq!(b.kinds(), ["released"]);
+    assert_eq!(w.with(|s| s.created_tags.len()), 1, "二重タグなし");
+    assert_eq!(w.sent().len(), 1);
+    assert!(w.sent()[0].1.contains("v1.3.0 で release した"));
+}
+
+#[test]
+fn tag_protection_error_trips_breaker_and_escalates_at_once() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.with(|s| {
+        s.config = Some("schema = 1\n[release]\nstrategy = \"tag\"\n".to_owned());
+        s.do_tag("v1.2.0");
+        s.tag_error = Some("gh: Repository rule violations found (HTTP 422)".to_owned());
+    });
+    w.put(12, 'a');
+    w.merge_by_hand(12, 10);
+    b.submit("r1", 10, 1, release(&[12], ReleaseMode::Now, DAY));
+    b.tick(&f);
+    assert!(b.repo.circuit().unwrap().release_breaker.open);
+    assert_eq!(b.kinds(), ["escalated"]);
+    // 遮断器が開いているので、次の tick ではタグ API を打たない
+    let before = f.calls().len();
+    b.tick(&f);
+    assert_eq!(
+        f.calls()[before..]
+            .iter()
+            .filter(|c| c.iter().any(|a| a.contains("/git/tags")))
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn release_pr_bot_merges_once_even_after_crash_and_notifies_on_tag() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.with(|s| {
+        s.config = Some("schema = 1\n[release]\nstrategy = \"release-pr-bot\"\n".to_owned());
+        s.do_tag("v1.2.0");
+    });
+    w.put(12, 'a');
+    w.merge_by_hand(12, 10);
+    w.put(50, 'e');
+    w.edit(50, |p| {
+        p.title = "chore(main): release 1.3.0".to_owned();
+        p.branch = "release-please--branches--main".to_owned();
+        p.author = Some(("release-please".to_owned(), true));
+        p.labels = vec!["autorelease: pending".to_owned()];
+        p.files = vec!["CHANGELOG.md".to_owned(), "VERSION".to_owned()];
+    });
+    b.submit("r1", 10, 1, release(&[12], ReleaseMode::Now, DAY));
+    w.with(|s| s.crash_after_merge = true);
+    assert!(catch_unwind(AssertUnwindSafe(|| b.tick(&f))).is_err());
+    assert_eq!(w.with(|s| s.merges.len()), 1);
+    // 再開しても 2 度目の merge は起きず、bot がタグを付けるまで待つ
+    let next = w.fake_after(&f);
+    next.advance(20);
+    let rep = b.tick(&next);
+    assert_eq!(w.with(|s| s.merges.len()), 1, "二重 merge なし");
+    assert!(
+        rep.waiting
+            .as_deref()
+            .is_some_and(|m| m.contains("タグが出るのを待つ"))
+    );
+    // bot がタグを付けたら released
+    w.with(|s| s.do_tag("v1.3.0"));
+    next.advance(20);
+    b.tick(&next);
+    assert_eq!(b.kinds(), ["released"]);
+    assert_eq!(w.sent().len(), 1);
+}
+
+#[test]
+fn workflow_dispatch_runs_once_even_after_crash_or_timeout() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.with(|s| {
+        s.config = Some(
+            "schema = 1\n[release]\nstrategy = \"workflow-dispatch\"\nworkflow = \"release.yml\"\n"
+                .to_owned(),
+        );
+    });
+    w.put(12, 'a');
+    w.merge_by_hand(12, 10);
+    b.submit("r1", 10, 1, release(&[12], ReleaseMode::Now, DAY));
+    // gh workflow run 直後にクラッシュしても、write-ahead lease が残っている
+    w.with(|s| s.crash_after_dispatch = true);
+    assert!(catch_unwind(AssertUnwindSafe(|| b.tick(&f))).is_err());
+    assert_eq!(w.with(|s| s.dispatches.len()), 1);
+    assert!(b.repo.lease().unwrap().unwrap().is_dispatch());
+    // 再開しても 2 回目の dispatch は打たない
+    let next = w.fake_after(&f);
+    next.advance(20);
+    b.tick(&next);
+    assert_eq!(w.with(|s| s.dispatches.len()), 1, "二重 dispatch なし");
+    // workflow run が成功したら lease を外して released
+    w.with(|s| {
+        s.workflow_runs.push(crate::testutil::FakeWorkflowRun {
+            workflow: "release.yml".to_owned(),
+            head_branch: Some("main".to_owned()),
+            head_sha: Some(s.current_head()),
+            event: "workflow_dispatch".to_owned(),
+            status: "completed",
+            conclusion: Some("success"),
+            created_at: 15,
+            url: "https://github.com/owner/demo-repo/actions/runs/42".to_owned(),
+        });
+    });
+    next.advance(20);
+    b.tick(&next);
+    assert_eq!(b.repo.lease().unwrap(), None);
+    assert_eq!(b.kinds(), ["released"]);
+    assert_eq!(w.with(|s| s.dispatches.len()), 1);
+
+    // 明確な起動失敗 2 回で release_breaker が開く
+    let w2 = World::default();
+    let f2 = w2.fake();
+    let b2 = bench(&f2, &w2);
+    w2.with(|s| {
+        s.config = Some(
+            "schema = 1\n[release]\nstrategy = \"workflow-dispatch\"\nworkflow = \"release.yml\"\n"
+                .to_owned(),
+        );
+        s.dispatch_error = Some("gh: workflow not found".to_owned());
+    });
+    w2.put(12, 'a');
+    w2.merge_by_hand(12, 10);
+    b2.submit("r1", 10, 1, release(&[12], ReleaseMode::Now, DAY));
+    b2.tick(&f2);
+    assert!(!b2.repo.circuit().unwrap().release_breaker.open);
+    assert_eq!(b2.repo.lease().unwrap(), None, "明確な起動失敗時は札を外す");
+    b2.tick(&f2);
+    assert!(b2.repo.circuit().unwrap().release_breaker.open);
+    assert_eq!(b2.kinds(), ["escalated"]);
+}
+
+#[test]
+fn bump_pr_second_half_merges_and_tags_with_same_tree_skip() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.with(|s| {
+        s.config = Some(
+            "schema = 1\n[release]\nstrategy = \"bump-pr\"\nbump_pr_patterns = [\"VERSION\", \"CHANGELOG.md\"]\n"
+                .to_owned(),
+        );
+        s.do_tag("v1.2.0");
+        // main の CI が PENDING のまま (同 tree 最適化で二重待ちを省略できることを確かめる)
+        s.head_check = "PENDING";
+    });
+    w.put(12, 'a');
+    w.merge_by_hand(12, 10);
+    w.put(30, 'e');
+    w.edit(30, |p| {
+        p.title = "chore: release v1.3.0".to_owned();
+        p.branch = "chore/release-v1-3-0".to_owned();
+        p.files = vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()];
+    });
+    b.submit("r1", 10, 1, release(&[12], ReleaseMode::Train, DAY));
+    b.submit("r2", 12, 2, release(&[12], ReleaseMode::Train, DAY));
+    // 1 回目の tick: open な版上げ PR #30 を自動 merge
+    b.tick(&f);
+    assert_eq!(w.with(|s| s.merges.len()), 1);
+    assert_eq!(w.with(|s| s.merges[0].0), 30);
+    assert!(b.kinds().is_empty(), "タグ作成はまだ");
+    // 2 回目の tick: merge commit の tree == head tree かつ PR・第 1 親 CI 通過なので main CI PENDING を飛ばして即 v1.3.0 作成 → 両会話へ released
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(w.with(|s| s.created_tags.len()), 1);
+    assert_eq!(w.with(|s| s.created_tags[0].0.clone()), "v1.3.0");
+    assert_eq!(b.kinds(), ["released", "released"]);
+    assert_eq!(w.sent().len(), 2);
+}
+
+#[test]
+fn bump_pr_diff_tree_waits_for_main_ci_and_release_workflow() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.with(|s| {
+        s.config = Some(
+            "schema = 1\n[release]\nstrategy = \"bump-pr\"\nbump_pr_patterns = [\"VERSION\"]\nrelease_workflow = \"release.yml\"\n"
+                .to_owned(),
+        );
+        s.do_tag("v1.2.0");
+        s.head_check = "PENDING";
+    });
+    w.put(12, 'a');
+    w.merge_by_hand(12, 10);
+    w.put(30, 'e');
+    w.edit(30, |p| {
+        p.title = "chore: release v1.3.0".to_owned();
+        p.branch = "chore/release-v1-3-0".to_owned();
+        p.files = vec!["VERSION".to_owned()];
+        // merge 時に他 commit と結合した想定で tree が異なる
+        p.merge_tree = Some(sha('9'));
+    });
+    w.merge_by_hand(30, 15);
+    b.submit("r1", 10, 1, release(&[12], ReleaseMode::Now, DAY));
+    // 異 tree のため main CI が PENDING の間はタグ作成せず待機
+    let rep = b.tick(&f);
+    assert!(w.with(|s| s.created_tags.is_empty()));
+    assert!(
+        rep.waiting
+            .as_deref()
+            .is_some_and(|m| m.contains("main CI を待つ")),
+        "{rep:?}"
+    );
+    // main CI が通過したらタグを作成 (release_workflow があるためまだ released 通知は出さない)
+    w.with(|s| s.head_check = "SUCCESS");
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(w.with(|s| s.created_tags.len()), 1);
+    assert!(b.kinds().is_empty(), "release_workflow 完了待ち");
+    // release_workflow が成功したら released を通知
+    w.with(|s| {
+        s.workflow_runs.push(crate::testutil::FakeWorkflowRun {
+            workflow: "release.yml".to_owned(),
+            head_branch: Some("v1.3.0".to_owned()),
+            head_sha: Some(s.current_head()),
+            event: "push".to_owned(),
+            status: "completed",
+            conclusion: Some("success"),
+            created_at: 20,
+            url: "https://github.com/owner/demo-repo/actions/runs/99".to_owned(),
+        });
+    });
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(b.kinds(), ["released"]);
+    assert_eq!(w.with(|s| s.created_tags.len()), 1);
+}
+
+#[test]
+fn workflow_dispatch_timeout_keeps_lease_and_avoids_double_dispatch() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.with(|s| {
+        s.config = Some(
+            "schema = 1\n[release]\nstrategy = \"workflow-dispatch\"\nworkflow = \"release.yml\"\n"
+                .to_owned(),
+        );
+        s.dispatch_timeout = true;
+    });
+    w.put(12, 'a');
+    w.merge_by_hand(12, 10);
+    b.submit("r1", 10, 1, release(&[12], ReleaseMode::Now, DAY));
+    b.tick(&f);
+    assert!(
+        b.repo.lease().unwrap().is_some_and(|l| l.is_dispatch()),
+        "時間切れでも二重発火防止のため札を保持"
+    );
+    w.with(|s| s.dispatch_timeout = false);
+    f.advance(20);
+    b.tick(&f);
+    assert_eq!(
+        f.lines("gh workflow run").len(),
+        1,
+        "2 回目の dispatch を打たない"
+    );
+}

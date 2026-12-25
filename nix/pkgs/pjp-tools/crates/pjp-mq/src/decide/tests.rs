@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::model::{CircuitState, MergeConfig, OutboxEvent, ReleaseConfig};
-use crate::observe::{CheckResult, Mergeable};
+use crate::observe::{CheckResult, Mergeable, TagObs};
 use crate::testutil::{
     at, caller, check, merge, merged_pr, observation, open_pr, other_pr, record, release, sha, tag,
 };
@@ -71,6 +71,7 @@ fn lease(purpose: LeasePurpose, until: i64, ids: &[&str]) -> Lease {
         expires_at: at(until),
         reason: "番".to_owned(),
         intent_ids: ids.iter().map(|s| (*s).to_owned()).collect(),
+        dispatch: None,
     }
 }
 
@@ -93,6 +94,27 @@ fn brief(a: &Action) -> String {
         }
         Action::ExecuteMerge { pr, head, method } => {
             format!("merge #{pr} {} {}", &head[..1], method.name())
+        }
+        Action::ExecuteReleasePrMerge {
+            pr,
+            head,
+            method,
+            kind,
+            ..
+        } => {
+            format!(
+                "release-merge {kind} #{pr} {} {}",
+                &head[..1],
+                method.name()
+            )
+        }
+        Action::CreateTag { tag, commit, .. } => {
+            format!("create-tag {tag} {}", &commit[..1])
+        }
+        Action::DispatchReleaseWorkflow {
+            workflow, git_ref, ..
+        } => {
+            format!("dispatch {workflow} {git_ref}")
         }
         Action::LogShadowMerge { pr, method, .. } => format!("shadow #{pr} {}", method.name()),
         Action::AcquireMergeLease(l) => {
@@ -932,4 +954,566 @@ fn defaults_of_the_release_window() {
     // 既定の値は、文書 (nix/README.md) と同じ
     let r: ReleaseConfig = MqConfig::default().release;
     assert_eq!((r.debounce_seconds, r.max_hold_seconds), (60, 900));
+}
+
+// ---- Step 2a: 機械 release 4 戦略の表駆動テスト ----
+
+fn release_cfg(strategy: ReleaseStrategy) -> MqConfig {
+    MqConfig {
+        merge: MergeConfig {
+            mode: MergeMode::Mechanical,
+            ..MqConfig::default().merge
+        },
+        release: ReleaseConfig {
+            strategy,
+            ..MqConfig::default().release
+        },
+    }
+}
+
+fn release_with_level(requires: &[u64], mode: ReleaseMode, max_level: Option<Level>) -> Intent {
+    Intent::Release {
+        requires: requires.to_vec(),
+        mode,
+        max_level,
+        expires_at: at(DAY),
+    }
+}
+
+#[test]
+fn strategy_tag_table() {
+    struct Case {
+        name: &'static str,
+        title: &'static str,
+        head_ref: &'static str,
+        tags: Vec<TagObs>,
+        prerelease_tags: Vec<TagObs>,
+        max_level: Option<Level>,
+        head_check: CheckResult,
+        on_default_branch: bool,
+        tag_prefix: &'static str,
+        want: &'static str,
+    }
+    let cases = [
+        Case {
+            name: "patch 正常",
+            title: "fix: null pointer",
+            head_ref: "fix/12",
+            tags: vec![tag("v1.2.0", '9')],
+            prerelease_tags: vec![],
+            max_level: Some(Level::Patch),
+            head_check: CheckResult::Pass,
+            on_default_branch: true,
+            tag_prefix: "v",
+            want: "create-tag v1.2.1 0",
+        },
+        Case {
+            name: "minor 正常",
+            title: "feat: add tag strategy",
+            head_ref: "feat/12",
+            tags: vec![tag("v1.2.0", '9')],
+            prerelease_tags: vec![],
+            max_level: Some(Level::Minor),
+            head_check: CheckResult::Pass,
+            on_default_branch: true,
+            tag_prefix: "v",
+            want: "create-tag v1.3.0 0",
+        },
+        Case {
+            name: "空 prefix 正常",
+            title: "fix: typo",
+            head_ref: "fix/12",
+            tags: vec![tag("1.2.0", '9')],
+            prerelease_tags: vec![],
+            max_level: None,
+            head_check: CheckResult::Pass,
+            on_default_branch: true,
+            tag_prefix: "",
+            want: "create-tag 1.2.1 0",
+        },
+        Case {
+            name: "初回 release は escalated",
+            title: "fix: first",
+            head_ref: "fix/12",
+            tags: vec![],
+            prerelease_tags: vec![],
+            max_level: None,
+            head_check: CheckResult::Pass,
+            on_default_branch: true,
+            tag_prefix: "v",
+            want: "escalated r1 → ABC-1",
+        },
+        Case {
+            name: "major 上げは escalated",
+            title: "feat!: breaking change",
+            head_ref: "feat/12",
+            tags: vec![tag("v1.2.0", '9')],
+            prerelease_tags: vec![],
+            max_level: Some(Level::Major),
+            head_check: CheckResult::Pass,
+            on_default_branch: true,
+            tag_prefix: "v",
+            want: "escalated r1 → ABC-1",
+        },
+        Case {
+            name: "--max-level 超過は escalated",
+            title: "feat: new feature",
+            head_ref: "feat/12",
+            tags: vec![tag("v1.2.0", '9')],
+            prerelease_tags: vec![],
+            max_level: Some(Level::Patch),
+            head_check: CheckResult::Pass,
+            on_default_branch: true,
+            tag_prefix: "v",
+            want: "escalated r1 → ABC-1",
+        },
+        Case {
+            name: "より新しい pre-release タグがあれば escalated",
+            title: "fix: bug",
+            head_ref: "fix/12",
+            tags: vec![tag("v1.2.0", '9')],
+            prerelease_tags: vec![tag("v1.3.0-rc.1", '8')],
+            max_level: None,
+            head_check: CheckResult::Pass,
+            on_default_branch: true,
+            tag_prefix: "v",
+            want: "escalated r1 → ABC-1",
+        },
+        Case {
+            name: "defaultBranch の祖先でないなら escalated",
+            title: "fix: bug",
+            head_ref: "fix/12",
+            tags: vec![tag("v1.2.0", '9')],
+            prerelease_tags: vec![],
+            max_level: None,
+            head_check: CheckResult::Pass,
+            on_default_branch: false,
+            tag_prefix: "v",
+            want: "escalated r1 → ABC-1",
+        },
+        Case {
+            name: "head CI 失敗は escalated",
+            title: "fix: bug",
+            head_ref: "fix/12",
+            tags: vec![tag("v1.2.0", '9')],
+            prerelease_tags: vec![],
+            max_level: None,
+            head_check: CheckResult::Fail,
+            on_default_branch: true,
+            tag_prefix: "v",
+            want: "escalated r1 → ABC-1",
+        },
+        Case {
+            name: "head CI 実行中は待機",
+            title: "fix: bug",
+            head_ref: "fix/12",
+            tags: vec![tag("v1.2.0", '9')],
+            prerelease_tags: vec![],
+            max_level: None,
+            head_check: CheckResult::Pending,
+            on_default_branch: true,
+            tag_prefix: "v",
+            want: "",
+        },
+    ];
+    for tc in cases {
+        let mut c = release_cfg(ReleaseStrategy::Tag);
+        c.release.tag_prefix = tc.tag_prefix.to_owned();
+        let s = state(vec![record(
+            "r1",
+            0,
+            who(1),
+            release_with_level(&[12], ReleaseMode::Now, tc.max_level),
+        )]);
+        let mut p = merged_pr(12, 'a', 'c', 10);
+        p.title = tc.title.to_owned();
+        p.head_ref = tc.head_ref.to_owned();
+        let mut obs = observation(vec![p]);
+        obs.tags = tc.tags;
+        obs.prerelease_tags = tc.prerelease_tags;
+        obs.head_checks = vec![check("test", tc.head_check)];
+        if !tc.on_default_branch {
+            obs.default_branch_contains.clear();
+        }
+        let (acts, _) = run(20, &c, &s, &obs);
+        let got = acts.join(";");
+        assert_eq!(got, tc.want, "{}", tc.name);
+    }
+}
+
+#[test]
+fn strategy_release_pr_bot_table() {
+    let base_bot = || {
+        let mut p = other_pr(
+            50,
+            "release-please--branches--main",
+            &["CHANGELOG.md", "VERSION"],
+        );
+        p.title = "chore(main): release 1.3.0".to_owned();
+        p.author = Some("release-please[bot]".to_owned());
+        p.labels = vec!["autorelease: pending".to_owned()];
+        p
+    };
+    type EditObs = fn(&mut Observation);
+    let cases: &[(&str, EditObs, Option<Level>, &str)] = &[
+        (
+            "正常: bot PR を機械 merge",
+            |_| {},
+            Some(Level::Minor),
+            "release-merge release-pr-bot #50 e squash",
+        ),
+        (
+            "label のみ一致でも検出",
+            |o| o.open_prs[0].author = Some("other-app[bot]".to_owned()),
+            Some(Level::Minor),
+            "release-merge release-pr-bot #50 e squash",
+        ),
+        (
+            "想定外ファイル変更は escalated",
+            |o| o.open_prs[0].files.push("src/main.rs".to_owned()),
+            None,
+            "escalated r1 → ABC-1",
+        ),
+        (
+            "major 上げは escalated",
+            |o| o.open_prs[0].title = "chore(main): release 2.0.0".to_owned(),
+            Some(Level::Major),
+            "escalated r1 → ABC-1",
+        ),
+        (
+            "--max-level 超過は escalated",
+            |_| {},
+            Some(Level::Patch),
+            "escalated r1 → ABC-1",
+        ),
+        (
+            "pre-release は escalated",
+            |o| o.open_prs[0].title = "chore(main): release 1.3.0-rc.1".to_owned(),
+            None,
+            "escalated r1 → ABC-1",
+        ),
+        (
+            "初回 release は escalated",
+            |o| o.tags.clear(),
+            None,
+            "escalated r1 → ABC-1",
+        ),
+        (
+            "draft は escalated",
+            |o| o.open_prs[0].is_draft = true,
+            None,
+            "escalated r1 → ABC-1",
+        ),
+        (
+            "競合は escalated",
+            |o| o.open_prs[0].mergeable = Mergeable::Conflicting,
+            None,
+            "escalated r1 → ABC-1",
+        ),
+        (
+            "CI 失敗は escalated",
+            |o| o.open_prs[0].checks = vec![check("test", CheckResult::Fail)],
+            None,
+            "escalated r1 → ABC-1",
+        ),
+        (
+            "CI 実行中は待機",
+            |o| o.open_prs[0].checks = vec![check("test", CheckResult::Pending)],
+            None,
+            "",
+        ),
+        (
+            "bot PR が複数あると escalated",
+            |o| {
+                let mut second = o.open_prs[0].clone();
+                second.number = 51;
+                o.open_prs.push(second);
+            },
+            None,
+            "escalated r1 → ABC-1",
+        ),
+    ];
+    for &(name, edit, max_level, want) in cases {
+        let c = release_cfg(ReleaseStrategy::ReleasePrBot);
+        let s = state(vec![record(
+            "r1",
+            0,
+            who(1),
+            release_with_level(&[12], ReleaseMode::Now, max_level),
+        )]);
+        let mut obs = observation(vec![merged_pr(12, 'a', 'c', 10)]);
+        obs.tags = vec![tag("v1.2.0", '9')];
+        obs.open_prs = vec![base_bot()];
+        edit(&mut obs);
+        let (acts, _) = run(20, &c, &s, &obs);
+        assert_eq!(acts.join(";"), want, "{name}");
+    }
+    // bot PR が開いていても、通常の merge 依頼は止まらない
+    let c = release_cfg(ReleaseStrategy::ReleasePrBot);
+    let s = state(vec![record("m1", 0, who(1), merge(13, 'b', DAY))]);
+    let mut obs = observation(vec![open_pr(13, 'b')]);
+    obs.open_prs = vec![base_bot()];
+    assert_eq!(run(20, &c, &s, &obs).0, ["merge #13 b squash"]);
+}
+
+#[test]
+fn strategy_workflow_dispatch_and_no_double_fire() {
+    let mut c = release_cfg(ReleaseStrategy::WorkflowDispatch);
+    let s = state(vec![record(
+        "r1",
+        0,
+        who(1),
+        release(&[12], ReleaseMode::Now, DAY),
+    )]);
+    let obs = observation(vec![merged_pr(12, 'a', 'c', 10)]);
+    // workflow 未設定は escalated
+    assert_eq!(run(20, &c, &s, &obs).0, ["escalated r1 → ABC-1"]);
+    // workflow 設定済みなら 1 回起動 (workflow_ref 省略時は defaultBranch)
+    c.release.workflow = Some("release.yml".to_owned());
+    assert_eq!(run(20, &c, &s, &obs).0, ["dispatch release.yml main"]);
+    // workflow_ref 指定時はその ref
+    c.release.workflow_ref = Some("release".to_owned());
+    assert_eq!(run(20, &c, &s, &obs).0, ["dispatch release.yml release"]);
+    // dispatch 済み lease がある間は二重起動しない
+    let mut dispatched = s.clone();
+    dispatched.lease = Some(Lease {
+        owner: "pjp-mq:workflow-dispatch".to_owned(),
+        purpose: LeasePurpose::Release,
+        acquired_at: at(20),
+        expires_at: at(3620),
+        reason: "workflow release.yml".to_owned(),
+        intent_ids: vec!["r1".to_owned()],
+        dispatch: Some(DispatchRecord {
+            workflow: "release.yml".to_owned(),
+            git_ref: "main".to_owned(),
+            head_oid: sha('0'),
+            dispatched_at: at(20),
+        }),
+    });
+    let (acts, view) = run(100, &c, &dispatched, &obs);
+    assert!(acts.is_empty(), "二重起動しない: {acts:?}");
+    assert!(view.waiting_reason.unwrap().contains("release.yml"));
+    // workflow run 成功で DropLease + released
+    let mut done_obs = obs.clone();
+    done_obs.workflow_runs.push(crate::observe::WorkflowRunObs {
+        workflow: "release.yml".to_owned(),
+        head_branch: Some("main".to_owned()),
+        head_sha: Some(sha('0')),
+        event: Some("workflow_dispatch".to_owned()),
+        result: CheckResult::Pass,
+        created_at: Some(at(25)),
+        url: Some("https://github.com/owner/demo-repo/actions/runs/1".to_owned()),
+    });
+    assert_eq!(
+        run(120, &c, &dispatched, &done_obs).0,
+        [
+            "drop-lease workflow-dispatch の release が終わった",
+            "released r1 → ABC-1"
+        ]
+    );
+    // workflow run 失敗で DropLease + OpenReleaseBreaker + escalated
+    let mut fail_obs = obs.clone();
+    fail_obs.workflow_runs.push(crate::observe::WorkflowRunObs {
+        workflow: "release.yml".to_owned(),
+        head_branch: Some("main".to_owned()),
+        head_sha: Some(sha('0')),
+        event: Some("workflow_dispatch".to_owned()),
+        result: CheckResult::Fail,
+        created_at: Some(at(25)),
+        url: None,
+    });
+    assert_eq!(
+        run(120, &c, &dispatched, &fail_obs).0,
+        [
+            "drop-lease workflow-dispatch が失敗した",
+            "open-breaker",
+            "escalated  → ABC-1"
+        ]
+    );
+    // 期限切れでも二重起動せず breaker を開く
+    assert_eq!(
+        run(4000, &c, &dispatched, &obs).0,
+        [
+            "drop-lease 期限が切れた",
+            "open-breaker",
+            "escalated  → ABC-1"
+        ]
+    );
+}
+
+#[test]
+fn strategy_bump_pr_open_and_same_tree_vs_diff_tree() {
+    let mut c = release_cfg(ReleaseStrategy::BumpPr);
+    c.release.bump_pr_patterns = vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()];
+    let s = state(vec![record(
+        "r1",
+        0,
+        who(1),
+        release_with_level(&[12], ReleaseMode::Now, Some(Level::Minor)),
+    )]);
+
+    // 1. 版上げ PR が無ければ従来どおり代表会話へ release-turn
+    let mut obs = observation(vec![merged_pr(12, 'a', 'c', 10)]);
+    obs.tags = vec![tag("v1.2.0", '9')];
+    let (acts, _) = run(20, &c, &s, &obs);
+    assert_eq!(
+        acts,
+        ["take release hc:host-a/t1 r1", "release-turn r1 → ABC-1"]
+    );
+
+    // 2. open な版上げ PR あり: 正常 / 異常 (表駆動)
+    let make_open_bump = || {
+        let mut p = other_pr(30, "chore/release-v1-3-0", &["VERSION", "CHANGELOG.md"]);
+        p.title = "chore: release v1.3.0".to_owned();
+        p
+    };
+    type EditBump = fn(&mut MqConfig, &mut Observation);
+    let open_cases: &[(&str, EditBump, &str)] = &[
+        (
+            "正常: 自動 merge",
+            |_, _| {},
+            "release-merge bump-pr #30 e squash",
+        ),
+        (
+            "bump_pr_auto_merge = false は待機",
+            |cfg, _| cfg.release.bump_pr_auto_merge = false,
+            "",
+        ),
+        (
+            "想定外ファイル変更は escalated",
+            |_, o| o.open_prs[0].files.push("src/lib.rs".to_owned()),
+            "escalated r1 → ABC-1",
+        ),
+        (
+            "major 上げは escalated",
+            |_, o| {
+                o.open_prs[0].title = "chore: release v2.0.0".to_owned();
+                o.open_prs[0].head_ref = "chore/release-v2-0-0".to_owned();
+            },
+            "escalated r1 → ABC-1",
+        ),
+        (
+            "初回 release は escalated",
+            |_, o| o.tags.clear(),
+            "escalated r1 → ABC-1",
+        ),
+        (
+            "pre-release は escalated",
+            |_, o| o.open_prs[0].title = "chore: release v1.3.0-rc.1".to_owned(),
+            "escalated r1 → ABC-1",
+        ),
+        ("draft は待機", |_, o| o.open_prs[0].is_draft = true, ""),
+        (
+            "CI 失敗は escalated",
+            |_, o| o.open_prs[0].checks = vec![check("test", CheckResult::Fail)],
+            "escalated r1 → ABC-1",
+        ),
+    ];
+    for &(name, edit, want) in open_cases {
+        let mut cfg = c.clone();
+        let mut o = obs.clone();
+        o.open_prs = vec![make_open_bump()];
+        edit(&mut cfg, &mut o);
+        assert_eq!(run(20, &cfg, &s, &o).0.join(";"), want, "{name}");
+    }
+
+    // 3. merged 版上げ PR あり & 未タグ: 同 tree 省略 vs 異 tree 待機 vs skip_main_ci_on_same_tree=false
+    let make_merged_bump = |mc_tree: char, p1_check: CheckResult| crate::observe::MergedPr {
+        number: 30,
+        url: "https://github.com/owner/demo-repo/pull/30".to_owned(),
+        title: "chore: release v1.3.0".to_owned(),
+        base_ref: "main".to_owned(),
+        head_ref: "chore/release-v1-3-0".to_owned(),
+        head_oid: sha('e'),
+        head_tree_oid: Some(sha('7')),
+        author: None,
+        labels: Vec::new(),
+        merged_at: Some(at(15)),
+        files: vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()],
+        files_truncated: false,
+        head_checks: vec![check("test", CheckResult::Pass)],
+        head_checks_truncated: false,
+        merge_commit: Some(crate::observe::MergeCommitObs {
+            oid: sha('0'),
+            tree_oid: Some(sha(mc_tree)),
+            parents: vec![crate::observe::ParentCommitObs {
+                oid: sha('6'),
+                tree_oid: Some(sha('6')),
+                checks: vec![check("test", p1_check)],
+                checks_truncated: false,
+            }],
+        }),
+    };
+
+    // 同 tree + PR CI 通過 + 第 1 親 CI 通過 → main CI が PENDING でも即 CreateTag
+    let mut same_obs = obs.clone();
+    same_obs.head_checks = vec![check("test", CheckResult::Pending)];
+    same_obs.recent_merged = vec![make_merged_bump('7', CheckResult::Pass)];
+    assert_eq!(run(20, &c, &s, &same_obs).0, ["create-tag v1.3.0 0"]);
+
+    // skip_main_ci_on_same_tree = false なら main CI を待つ
+    let mut no_skip = c.clone();
+    no_skip.release.skip_main_ci_on_same_tree = false;
+    assert!(run(20, &no_skip, &s, &same_obs).0.is_empty());
+
+    // 異 tree なら main CI が PENDING の間は待機し、Pass になったら CreateTag
+    let mut diff_obs = obs.clone();
+    diff_obs.head_checks = vec![check("test", CheckResult::Pending)];
+    diff_obs.recent_merged = vec![make_merged_bump('8', CheckResult::Pass)];
+    let (acts, view) = run(20, &c, &s, &diff_obs);
+    assert!(acts.is_empty(), "{acts:?}");
+    assert!(view.waiting_reason.unwrap().contains("main CI を待つ"));
+    diff_obs.head_checks = vec![check("test", CheckResult::Pass)];
+    assert_eq!(run(25, &c, &s, &diff_obs).0, ["create-tag v1.3.0 0"]);
+
+    // 第 1 親の CI が未通過なら同 tree でも省略せず main CI を待つ
+    let mut p1_pending = obs.clone();
+    p1_pending.head_checks = vec![check("test", CheckResult::Pending)];
+    p1_pending.recent_merged = vec![make_merged_bump('7', CheckResult::Pending)];
+    assert!(run(20, &c, &s, &p1_pending).0.is_empty());
+
+    // merged 版上げ PR が未タグの間、別の承認済み機能 PR の merge を止めてタグ作成を優先する
+    let mut s_with_other = s.clone();
+    s_with_other
+        .intents
+        .push(record("m2", 16, who(2), merge(13, 'b', DAY)));
+    same_obs.prs.insert(13, open_pr(13, 'b'));
+    assert_eq!(
+        run(20, &c, &s_with_other, &same_obs).0,
+        ["create-tag v1.3.0 0"]
+    );
+}
+
+#[test]
+fn release_workflow_delays_released_until_workflow_succeeds() {
+    let mut c = release_cfg(ReleaseStrategy::Tag);
+    c.release.release_workflow = Some("release.yml".to_owned());
+    let s = state(vec![record(
+        "r1",
+        0,
+        who(1),
+        release(&[12], ReleaseMode::Now, DAY),
+    )]);
+    let mut obs = observation(vec![merged_pr(12, 'a', 'c', 10)]);
+    obs.tags = vec![tag("v1.2.1", '0'), tag("v1.2.0", '9')];
+    obs.contains.insert((sha('0'), sha('c')));
+    // タグは出たが workflow run がまだ Pending → 二重タグ作成せず待機
+    obs.workflow_runs.push(crate::observe::WorkflowRunObs {
+        workflow: "release".to_owned(),
+        head_branch: Some("v1.2.1".to_owned()),
+        head_sha: Some(sha('0')),
+        event: Some("push".to_owned()),
+        result: CheckResult::Pending,
+        created_at: Some(at(15)),
+        url: None,
+    });
+    let (acts, view) = run(20, &c, &s, &obs);
+    assert!(acts.is_empty(), "{acts:?}");
+    assert!(view.waiting_reason.unwrap().contains("release.yml"));
+    // workflow 成功で released
+    obs.workflow_runs[0].result = CheckResult::Pass;
+    assert_eq!(run(30, &c, &s, &obs).0, ["released r1 → ABC-1"]);
+    // workflow 失敗で escalated
+    obs.workflow_runs[0].result = CheckResult::Fail;
+    assert_eq!(run(30, &c, &s, &obs).0, ["escalated r1 → ABC-1"]);
 }

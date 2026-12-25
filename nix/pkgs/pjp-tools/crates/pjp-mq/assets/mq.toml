@@ -23,8 +23,13 @@ allow_no_checks = false
 approval_ttl_seconds = 21600
 
 [release]
-# release を誰がどう出すか。none (この repo では release しない) のほかは、今の版ではどれも番の回ってきた会話が repo の手順で出す
-# (none・ai・tag・bump-pr・release-pr-bot・workflow-dispatch)
+# release を誰がどう出すか
+#   none               この repo では release しない
+#   ai                 代表の会話に番を渡す (既定)
+#   tag                既定の branch に注釈つきタグを機械で打つ (初回・major・pre-release・--max-level 超過は会話へ返す)
+#   bump-pr            版上げ PR の自動 merge と merge 後のタグ作成を機械で行う (未作成なら代表の会話へ番を渡す)
+#   release-pr-bot     bot の release PR を機械で merge し、タグの出現を待つ
+#   workflow-dispatch  workflow を機械で 1 回起動し、完了を待つ
 strategy = "ai"
 # dotfiles-ref.LINT.IfChange(mq-release-rules)
 # まとめの release を、最後の依頼・merge からこれだけ待って出す (秒)
@@ -34,6 +39,20 @@ max_hold_seconds = 900
 # 版上げ PR の merge を、release の承認に含めるか
 bump_pr_auto_merge = true
 # 開いている間、ほかの merge と release を止める版上げ PR を見分けるファイル (`*` は / を含まない並び、`**` は含む並び)。branch の名前が
-# release/… か chore/release-… の PR は、これに関わらず版上げ PR とみる
+# release/… か chore/release-… の PR は、これに関わらず版上げ PR とみる。bump-pr の自動 merge では、変更ファイル全部がこれに合うことを見る
 bump_pr_patterns = ["VERSION"]
+# タグの頭に付ける字 (空文字列でプレフィックス無し)
+tag_prefix = "v"
+# strategy = "workflow-dispatch" で起動する workflow のファイル名または ID
+# workflow = "release.yml"
+# strategy = "workflow-dispatch" で渡す ref (省略時は既定の branch)
+# workflow_ref = "main"
+# strategy = "release-pr-bot" で bot release PR とみなす作者の login
+bot_pr_authors = ["release-please[bot]", "github-actions[bot]", "changeset-bot[bot]"]
+# strategy = "release-pr-bot" で bot release PR とみなす PR の label
+bot_pr_labels = ["autorelease: pending"]
+# strategy = "bump-pr" で merge commit の tree が版上げ PR head の tree と同じとき、main の CI 二重待ちを省くか (手元は false のみ)
+skip_main_ci_on_same_tree = true
+# タグ作成後に完了を確かめる workflow の名前またはファイル名 (省略可)
+# release_workflow = "release.yml"
 # dotfiles-ref.LINT.ThenChange(nix/README.md:mq-release-rules, nix/pkgs/pjp-tools/crates/pjp-mq/src/observe.rs:mq-release-rules)

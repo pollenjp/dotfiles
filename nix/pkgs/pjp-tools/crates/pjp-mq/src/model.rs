@@ -411,22 +411,57 @@ impl LeasePurpose {
     }
 }
 
+/// workflow-dispatch で起動した機械 release の控え (二重発火防止)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DispatchRecord {
+    pub workflow: String,
+    pub git_ref: String,
+    /// 起動時の既定 branch の commit SHA。
+    pub head_oid: String,
+    pub dispatched_at: Timestamp,
+}
+
+impl DispatchRecord {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "workflow": self.workflow,
+            "ref": self.git_ref,
+            "head_oid": self.head_oid,
+            "dispatched_at": iso(self.dispatched_at),
+        })
+    }
+
+    pub fn from_json(v: &Value) -> Option<Self> {
+        Some(Self {
+            workflow: v["workflow"].as_str().filter(|s| !s.is_empty())?.to_owned(),
+            git_ref: v["ref"].as_str().filter(|s| !s.is_empty())?.to_owned(),
+            head_oid: v["head_oid"]
+                .as_str()
+                .filter(|s| is_full_sha(s))?
+                .to_owned(),
+            dispatched_at: parse_time(v["dispatched_at"].as_str()?).ok()?,
+        })
+    }
+}
+
 /// 占有札 (`lease.json`。repo に 1 枚)。期限が過ぎれば無いのと同じ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lease {
-    /// 持ち主 ([`CallerInfo::key`] か、人が決めた名前)。
+    /// 持ち主 ([`CallerInfo::key`] か、人が決めた名前、または機械 release の固定名)。
     pub owner: String,
     pub purpose: LeasePurpose,
     pub acquired_at: Timestamp,
     pub expires_at: Timestamp,
     pub reason: String,
-    /// 番として渡した札なら、番に当たる依頼の id。会話が自分で取った札なら空。
+    /// 番として渡した札、または機械 release の札なら、当たる依頼の id。会話が自分で取った札なら空。
     pub intent_ids: Vec<String>,
+    /// workflow-dispatch 起動済みの控え (None は通常の札)。
+    pub dispatch: Option<DispatchRecord>,
 }
 
 impl Lease {
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut v = json!({
             "schema": SCHEMA,
             "owner": self.owner,
             "purpose": self.purpose.name(),
@@ -434,10 +469,19 @@ impl Lease {
             "expires_at": iso(self.expires_at),
             "reason": self.reason,
             "intent_ids": self.intent_ids,
-        })
+        });
+        if let Some(d) = &self.dispatch {
+            v["dispatch"] = d.to_json();
+        }
+        v
     }
 
     pub fn from_json(v: &Value) -> Option<Self> {
+        let dispatch = if v.get("dispatch").is_some_and(|d| !d.is_null()) {
+            Some(DispatchRecord::from_json(&v["dispatch"])?)
+        } else {
+            None
+        };
         Some(Self {
             owner: v["owner"].as_str()?.to_owned(),
             purpose: LeasePurpose::from_name(v["purpose"].as_str()?)?,
@@ -445,6 +489,7 @@ impl Lease {
             expires_at: parse_time(v["expires_at"].as_str()?).ok()?,
             reason: v["reason"].as_str().unwrap_or_default().to_owned(),
             intent_ids: str_list(&v["intent_ids"]),
+            dispatch,
         })
     }
 
@@ -452,9 +497,14 @@ impl Lease {
         self.expires_at > now
     }
 
-    /// 番として渡した札か。
+    /// 会話へ番として渡した札か (機械 release の札は false)。
     pub fn is_turn(&self) -> bool {
-        !self.intent_ids.is_empty()
+        !self.intent_ids.is_empty() && self.dispatch.is_none()
+    }
+
+    /// 機械が workflow-dispatch の完了を待つ札か。
+    pub fn is_dispatch(&self) -> bool {
+        self.dispatch.is_some()
     }
 }
 
@@ -687,16 +737,20 @@ impl MergeMode {
     }
 }
 
-/// release を誰がどう出すか。Step 1 では、`none` のほかはどれも会話に番を渡す (`ai` と同じ)。
+/// release を誰がどう出すか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReleaseStrategy {
     /// release しない repo。
     None,
     /// 代表の会話に番を渡す (既定)。
     Ai,
+    /// 既定の branch に注釈つきタグを機械で打つ。
     Tag,
+    /// 版上げ PR の自動 merge と merge 後のタグ作成を機械で行う (未作成なら代表の会話へ番を渡す)。
     BumpPr,
+    /// bot の release PR を機械で merge し、タグ出現を待つ。
     ReleasePrBot,
+    /// release 用の GitHub Actions workflow を機械で 1 回起動し、完了を待つ。
     WorkflowDispatch,
 }
 
@@ -752,7 +806,31 @@ pub struct ReleaseConfig {
     pub bump_pr_auto_merge: bool,
     /// 版上げ PR とみなすファイルのパス (`*` は `/` を含まない並び、`**` は含む並び)。
     pub bump_pr_patterns: Vec<String>,
+    /// タグの頭に付ける字 (既定 `"v"`。空文字列でプレフィックス無し)。
+    pub tag_prefix: String,
+    /// `strategy = "workflow-dispatch"` で起動する workflow のファイル名または ID。
+    pub workflow: Option<String>,
+    /// `strategy = "workflow-dispatch"` で渡す ref (省略時は既定の branch)。
+    pub workflow_ref: Option<String>,
+    /// `strategy = "release-pr-bot"` で bot release PR とみなす作者の login。
+    pub bot_pr_authors: Vec<String>,
+    /// `strategy = "release-pr-bot"` で bot release PR とみなす PR の label。
+    pub bot_pr_labels: Vec<String>,
+    /// `strategy = "bump-pr"` で merge commit の tree が版上げ PR head の tree と同じとき、main の CI 二重待ちを省くか。
+    pub skip_main_ci_on_same_tree: bool,
+    /// タグ作成後に完了を確かめる workflow の名前またはファイル名 (省略可)。
+    pub release_workflow: Option<String>,
 }
+
+/// 既定の bot release PR の作者。
+pub const DEFAULT_BOT_PR_AUTHORS: [&str; 3] = [
+    "release-please[bot]",
+    "github-actions[bot]",
+    "changeset-bot[bot]",
+];
+
+/// 既定の bot release PR の label。
+pub const DEFAULT_BOT_PR_LABELS: [&str; 1] = ["autorelease: pending"];
 
 /// repo の設定 (`.pjp/mq.toml` に、手元の `~/.config/pjp/mq.toml` を重ねたもの)。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -777,6 +855,19 @@ impl Default for MqConfig {
                 max_hold_seconds: 900,
                 bump_pr_auto_merge: true,
                 bump_pr_patterns: vec!["VERSION".to_owned()],
+                tag_prefix: "v".to_owned(),
+                workflow: None,
+                workflow_ref: None,
+                bot_pr_authors: DEFAULT_BOT_PR_AUTHORS
+                    .into_iter()
+                    .map(ToOwned::to_owned)
+                    .collect(),
+                bot_pr_labels: DEFAULT_BOT_PR_LABELS
+                    .into_iter()
+                    .map(ToOwned::to_owned)
+                    .collect(),
+                skip_main_ci_on_same_tree: true,
+                release_workflow: None,
             },
         }
     }
@@ -791,12 +882,19 @@ const MERGE_KEYS: [&str; 5] = [
     "approval_ttl_seconds",
 ];
 /// `[release]` に書けるキー。
-const RELEASE_KEYS: [&str; 5] = [
+const RELEASE_KEYS: [&str; 12] = [
     "strategy",
     "debounce_seconds",
     "max_hold_seconds",
     "bump_pr_auto_merge",
     "bump_pr_patterns",
+    "tag_prefix",
+    "workflow",
+    "workflow_ref",
+    "bot_pr_authors",
+    "bot_pr_labels",
+    "skip_main_ci_on_same_tree",
+    "release_workflow",
 ];
 
 /// 時間のキーの上限 (秒)。書き間違い (分とミリ秒など) で、いつまでも終わらない待ちを作らない。
@@ -815,6 +913,13 @@ struct Layer {
     max_hold_seconds: Option<i64>,
     bump_pr_auto_merge: Option<bool>,
     bump_pr_patterns: Option<Vec<String>>,
+    tag_prefix: Option<String>,
+    workflow: Option<String>,
+    workflow_ref: Option<String>,
+    bot_pr_authors: Option<Vec<String>>,
+    bot_pr_labels: Option<Vec<String>>,
+    skip_main_ci_on_same_tree: Option<bool>,
+    release_workflow: Option<String>,
 }
 
 /// 表 `t` (場所 `at`) のキーが `allowed` だけか。知らないキーは失敗 (書き間違いを黙って既定にしない)。
@@ -899,6 +1004,46 @@ fn texts(t: &toml::Table, at: &str, key: &str) -> Result<Option<Vec<String>>> {
         .transpose()
 }
 
+fn non_empty_text(t: &toml::Table, at: &str, key: &str) -> Result<Option<String>> {
+    text(t, at, key)?
+        .map(|s| {
+            let s = s.trim();
+            if s.is_empty()
+                || s.starts_with('-')
+                || s.contains("..")
+                || s.chars().any(char::is_control)
+            {
+                Err(bad_value(
+                    at,
+                    key,
+                    "空でない文字列 (先頭の -・..・制御文字は不可) にする",
+                ))
+            } else {
+                Ok(s.to_owned())
+            }
+        })
+        .transpose()
+}
+
+fn tag_prefix_text(t: &toml::Table, at: &str, key: &str) -> Result<Option<String>> {
+    text(t, at, key)?
+        .map(|s| {
+            let bad = s.contains("..")
+                || s.starts_with('/')
+                || s.chars().any(|c| {
+                    c.is_control()
+                        || c.is_whitespace()
+                        || matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
+                });
+            if bad {
+                Err(bad_value(at, key, "git のタグに使える文字列にする"))
+            } else {
+                Ok(s.to_owned())
+            }
+        })
+        .transpose()
+}
+
 impl Layer {
     fn read(t: &toml::Table, at: &str) -> Result<Self> {
         let mut out = Self::default();
@@ -937,6 +1082,13 @@ impl Layer {
             out.max_hold_seconds = seconds(r, at, "max_hold_seconds")?;
             out.bump_pr_auto_merge = flag(r, at, "bump_pr_auto_merge")?;
             out.bump_pr_patterns = texts(r, at, "bump_pr_patterns")?;
+            out.tag_prefix = tag_prefix_text(r, at, "tag_prefix")?;
+            out.workflow = non_empty_text(r, at, "workflow")?;
+            out.workflow_ref = non_empty_text(r, at, "workflow_ref")?;
+            out.bot_pr_authors = texts(r, at, "bot_pr_authors")?;
+            out.bot_pr_labels = texts(r, at, "bot_pr_labels")?;
+            out.skip_main_ci_on_same_tree = flag(r, at, "skip_main_ci_on_same_tree")?;
+            out.release_workflow = non_empty_text(r, at, "release_workflow")?;
         }
         Ok(out)
     }
@@ -975,6 +1127,9 @@ pub fn repo_config(content: Option<&str>) -> Result<MqConfig> {
         ($($from:ident => $to:expr),* $(,)?) => { $( if let Some(v) = l.$from { $to = v; } )* };
     }
     c.merge.method = l.method;
+    c.release.workflow = l.workflow;
+    c.release.workflow_ref = l.workflow_ref;
+    c.release.release_workflow = l.release_workflow;
     take!(
         mode => c.merge.mode,
         advisory_checks => c.merge.advisory_checks,
@@ -985,6 +1140,10 @@ pub fn repo_config(content: Option<&str>) -> Result<MqConfig> {
         max_hold_seconds => c.release.max_hold_seconds,
         bump_pr_auto_merge => c.release.bump_pr_auto_merge,
         bump_pr_patterns => c.release.bump_pr_patterns,
+        tag_prefix => c.release.tag_prefix,
+        bot_pr_authors => c.release.bot_pr_authors,
+        bot_pr_labels => c.release.bot_pr_labels,
+        skip_main_ci_on_same_tree => c.release.skip_main_ci_on_same_tree,
     );
     Ok(c)
 }
@@ -1132,6 +1291,54 @@ fn tighten(c: &mut MqConfig, l: &Layer, from: &str, notes: &mut Vec<String>) {
             }
         }
     }
+    if let Some(v) = &l.tag_prefix
+        && *v != c.release.tag_prefix
+    {
+        loose("release.tag_prefix", "repo の設定で決める");
+    }
+    if let Some(v) = &l.workflow
+        && c.release.workflow.as_ref() != Some(v)
+    {
+        loose("release.workflow", "repo の設定で決める");
+    }
+    if let Some(v) = &l.workflow_ref
+        && c.release.workflow_ref.as_ref() != Some(v)
+    {
+        loose("release.workflow_ref", "repo の設定で決める");
+    }
+    if let Some(list) = &l.bot_pr_authors {
+        if list.iter().any(|n| !c.release.bot_pr_authors.contains(n)) {
+            loose(
+                "release.bot_pr_authors",
+                "repo の一覧に無い作者は足せない。両方にあるものだけを使う",
+            );
+        }
+        c.release.bot_pr_authors.retain(|n| list.contains(n));
+    }
+    if let Some(list) = &l.bot_pr_labels {
+        if list.iter().any(|n| !c.release.bot_pr_labels.contains(n)) {
+            loose(
+                "release.bot_pr_labels",
+                "repo の一覧に無い label は足せない。両方にあるものだけを使う",
+            );
+        }
+        c.release.bot_pr_labels.retain(|n| list.contains(n));
+    }
+    match l.skip_main_ci_on_same_tree {
+        Some(true) if !c.release.skip_main_ci_on_same_tree => loose(
+            "release.skip_main_ci_on_same_tree = true",
+            "repo は同 tree による main CI 省略を使わない",
+        ),
+        Some(false) => c.release.skip_main_ci_on_same_tree = false,
+        _ => {}
+    }
+    match (&l.release_workflow, &c.release.release_workflow) {
+        (Some(w), None) => c.release.release_workflow = Some(w.clone()),
+        (Some(w), Some(r)) if w != r => {
+            loose("release.release_workflow", "repo が workflow を決めている");
+        }
+        _ => {}
+    }
 }
 
 /// パス `path` が `pattern` に合うか。`*` は `/` のほかの並び、`**` は `/` を含む並び、ほかの字はそのまま。
@@ -1178,6 +1385,245 @@ fn is_plain_version(s: &str) -> bool {
         && parts
             .iter()
             .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// SemVer (major.minor.patch)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SemVer {
+    pub major: u64,
+    pub minor: u64,
+    pub patch: u64,
+}
+
+impl fmt::Display for SemVer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+    }
+}
+
+impl SemVer {
+    /// `major.minor.patch` (余計な接頭・接尾無し) を読む。
+    pub fn parse_plain(s: &str) -> Option<Self> {
+        let mut it = s.split('.');
+        let major = it.next()?.parse().ok()?;
+        let minor = it.next()?.parse().ok()?;
+        let patch = it.next()?.parse().ok()?;
+        if it.next().is_some() {
+            return None;
+        }
+        Some(Self {
+            major,
+            minor,
+            patch,
+        })
+    }
+
+    /// `prefix` の後に `major.minor.patch` (+build は無視、`-pre` は None) が続く本番タグを読む。
+    pub fn parse_tag(name: &str, prefix: &str) -> Option<Self> {
+        let rest = name.strip_prefix(prefix)?;
+        let rest = rest.split('+').next()?;
+        if rest.contains('-') {
+            return None;
+        }
+        Self::parse_plain(rest)
+    }
+
+    /// `prefix` の後に `major.minor.patch-<pre>` が続くプレリリースのタグを読む。
+    pub fn parse_prerelease_tag(name: &str, prefix: &str) -> Option<Self> {
+        let rest = name.strip_prefix(prefix)?;
+        let rest = rest.split('+').next()?;
+        let (core, pre) = rest.split_once('-')?;
+        if pre.is_empty() {
+            return None;
+        }
+        Self::parse_plain(core)
+    }
+
+    /// `level` だけ上げた次の版。
+    pub fn bump(self, level: Level) -> Option<Self> {
+        Some(match level {
+            Level::Patch => Self {
+                patch: self.patch.checked_add(1)?,
+                ..self
+            },
+            Level::Minor => Self {
+                minor: self.minor.checked_add(1)?,
+                patch: 0,
+                ..self
+            },
+            Level::Major => Self {
+                major: self.major.checked_add(1)?,
+                minor: 0,
+                patch: 0,
+            },
+        })
+    }
+
+    /// `self` から `next` への上げ幅。`next <= self` なら None。
+    pub fn diff_level(self, next: Self) -> Option<Level> {
+        if next <= self {
+            return None;
+        }
+        if next.major > self.major {
+            Some(Level::Major)
+        } else if next.minor > self.minor {
+            Some(Level::Minor)
+        } else {
+            Some(Level::Patch)
+        }
+    }
+}
+
+/// PR のタイトル・branch 名から読み取った版。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtractedVersion {
+    Release(SemVer),
+    Prerelease,
+    None,
+}
+
+/// PR のタイトルと branch 名から次版を読む (例: `chore: release v1.3.0`・`chore(main): release 1.3.0`・`chore/release-v1-3-0`・`release/v1.3.0`)。
+pub fn extract_version_from_pr(title: &str, head_ref: &str, prefix: &str) -> ExtractedVersion {
+    let from_title = scan_version_tokens(title, prefix, false);
+    if from_title != ExtractedVersion::None {
+        return from_title;
+    }
+    scan_version_tokens(head_ref, prefix, true)
+}
+
+fn scan_version_tokens(text: &str, prefix: &str, allow_hyphen_sep: bool) -> ExtractedVersion {
+    let mut found: Option<SemVer> = None;
+    for raw in text.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '(' | ')' | '[' | ']' | ':' | ',' | ';' | '/' | '"' | '\''
+            )
+    }) {
+        let tok = raw.trim_matches(|c: char| matches!(c, '.' | '-' | '_'));
+        if tok.is_empty() {
+            continue;
+        }
+        // `prefix` (`v` など) か、branch 名の `release-v1-2-3` / `release-1-2-3` の後ろを見る
+        let candidates: Vec<&str> = {
+            let mut v = vec![tok];
+            if let Some(rest) = tok.strip_prefix("release-") {
+                v.push(rest);
+            }
+            if let Some(rest) = tok.strip_prefix("bump-") {
+                v.push(rest);
+            }
+            v
+        };
+        for cand in candidates {
+            let stripped = if !prefix.is_empty() {
+                cand.strip_prefix(prefix)
+                    .or_else(|| cand.strip_prefix('v'))
+                    .unwrap_or(cand)
+            } else {
+                cand.strip_prefix('v').unwrap_or(cand)
+            };
+            let core_no_build = stripped.split('+').next().unwrap_or(stripped);
+            if let Some((ver, pre)) = core_no_build.split_once('-') {
+                if SemVer::parse_plain(ver).is_some() && !pre.is_empty() {
+                    return ExtractedVersion::Prerelease;
+                }
+            } else if let Some(v) = SemVer::parse_plain(core_no_build) {
+                found = Some(v);
+                continue;
+            }
+            if allow_hyphen_sep {
+                // `v1-3-0` や `1-3-0-rc-1` の形
+                let parts: Vec<&str> = core_no_build.split('-').collect();
+                if parts.len() >= 3
+                    && let (Ok(major), Ok(minor), Ok(patch)) = (
+                        parts[0].parse::<u64>(),
+                        parts[1].parse::<u64>(),
+                        parts[2].parse::<u64>(),
+                    )
+                {
+                    if parts.len() > 3 {
+                        return ExtractedVersion::Prerelease;
+                    }
+                    found = Some(SemVer {
+                        major,
+                        minor,
+                        patch,
+                    });
+                }
+            }
+        }
+    }
+    found.map_or(ExtractedVersion::None, ExtractedVersion::Release)
+}
+
+/// PR のタイトルと branch 名から必要な上げ幅 (patch・minor・major) を推定する。
+pub fn infer_pr_level(title: &str, head_ref: &str) -> Level {
+    let trimmed = title.trim();
+    if trimmed.contains("BREAKING CHANGE") || trimmed.contains("BREAKING-CHANGE") {
+        return Level::Major;
+    }
+    if let Some((head, _)) = trimmed.split_once(':') {
+        let head = head.trim();
+        let breaking = head.ends_with('!');
+        let base = head.trim_end_matches('!');
+        let kind = base.split_once('(').map_or(base, |(k, _)| k).trim();
+        let is_cc = matches!(
+            kind,
+            "feat"
+                | "fix"
+                | "chore"
+                | "docs"
+                | "refactor"
+                | "perf"
+                | "ci"
+                | "build"
+                | "style"
+                | "test"
+                | "revert"
+        );
+        if is_cc {
+            if breaking {
+                return Level::Major;
+            }
+            return if kind == "feat" {
+                Level::Minor
+            } else {
+                Level::Patch
+            };
+        }
+    }
+    if head_ref.starts_with("breaking/") || head_ref.starts_with("major/") {
+        Level::Major
+    } else if head_ref.starts_with("feat/") {
+        Level::Minor
+    } else {
+        Level::Patch
+    }
+}
+
+/// bot release PR で変更を許すファイル (設定の `bump_pr_patterns` か、版・CHANGELOG 系の標準ファイル)。
+const BOT_RELEASE_FILES: [&str; 15] = [
+    "CHANGELOG.md",
+    "**/CHANGELOG.md",
+    "VERSION",
+    "**/VERSION",
+    "Cargo.toml",
+    "**/Cargo.toml",
+    "Cargo.lock",
+    "package.json",
+    "**/package.json",
+    "package-lock.json",
+    "pyproject.toml",
+    "**/pyproject.toml",
+    ".release-please-manifest.json",
+    "release-please-config.json",
+    ".changeset/**",
+];
+
+pub fn is_bot_release_file(path: &str, bump_pr_patterns: &[String]) -> bool {
+    bump_pr_patterns.iter().any(|p| path_matches(p, path))
+        || BOT_RELEASE_FILES.iter().any(|p| path_matches(p, path))
 }
 
 #[cfg(test)]
@@ -1305,6 +1751,7 @@ mod tests {
             expires_at: at(10),
             reason: "番".to_owned(),
             intent_ids: vec!["i1".to_owned()],
+            dispatch: None,
         };
         assert_eq!(Lease::from_json(&lease.to_json()), Some(lease.clone()));
         assert!(lease.alive(at(9)) && !lease.alive(at(10)));
@@ -1523,5 +1970,183 @@ mod tests {
         assert_eq!(exit_code_of([]), 0);
         let codes: Vec<u8> = EventKind::ALL.into_iter().map(exit_code).collect();
         assert_eq!(codes, [0, 0, 20, 21, 22, 23, 24, 24, 24, 30, 31]);
+    }
+
+    #[test]
+    fn release_extension_keys_and_tighten_rules() {
+        let repo = RepoKey::parse("owner/demo-repo").unwrap();
+        let c = repo_config(Some(
+            r#"
+schema = 1
+[release]
+strategy = "workflow-dispatch"
+tag_prefix = "app/v"
+workflow = "release.yml"
+workflow_ref = "release"
+bot_pr_authors = ["release-please[bot]", "custom-bot[bot]"]
+bot_pr_labels = ["autorelease: pending", "release"]
+skip_main_ci_on_same_tree = true
+release_workflow = "publish.yml"
+"#,
+        ))
+        .unwrap();
+        assert_eq!(c.release.tag_prefix, "app/v");
+        assert_eq!(c.release.workflow.as_deref(), Some("release.yml"));
+        assert_eq!(c.release.workflow_ref.as_deref(), Some("release"));
+        assert_eq!(
+            c.release.bot_pr_authors,
+            ["release-please[bot]", "custom-bot[bot]"]
+        );
+        assert_eq!(c.release.bot_pr_labels, ["autorelease: pending", "release"]);
+        assert!(c.release.skip_main_ci_on_same_tree);
+        assert_eq!(c.release.release_workflow.as_deref(), Some("publish.yml"));
+        // 空の tag_prefix も許す
+        let empty = repo_config(Some("schema = 1\n[release]\ntag_prefix = \"\"\n")).unwrap();
+        assert_eq!(empty.release.tag_prefix, "");
+        // 不正値は弾く
+        for bad in [
+            "schema = 1\n[release]\ntag_prefix = \"v..1\"\n",
+            "schema = 1\n[release]\ntag_prefix = \"v 1\"\n",
+            "schema = 1\n[release]\nworkflow = \"-flag\"\n",
+            "schema = 1\n[release]\nworkflow = \"\"\n",
+            "schema = 1\n[release]\nrelease_workflow = \"../evil.yml\"\n",
+            "schema = 1\n[release]\nskip_main_ci_on_same_tree = \"yes\"\n",
+        ] {
+            assert!(repo_config(Some(bad)).is_err(), "{bad}");
+        }
+        // 手元設定の厳格化: false への厳格化・bot リストの縮小・release_workflow 未設定 repo への追加だけ効く
+        let u = UserConfig::parse(
+            r#"
+schema = 1
+[release]
+skip_main_ci_on_same_tree = false
+bot_pr_authors = ["release-please[bot]"]
+bot_pr_labels = ["autorelease: pending"]
+"#,
+            "mq.toml",
+        )
+        .unwrap();
+        let (tight, notes) = u.apply(&repo, c.clone());
+        assert!(!tight.release.skip_main_ci_on_same_tree);
+        assert_eq!(tight.release.bot_pr_authors, ["release-please[bot]"]);
+        assert_eq!(tight.release.bot_pr_labels, ["autorelease: pending"]);
+        assert!(notes.is_empty(), "{notes:?}");
+        // 緩める方向は使わない
+        let mut strict_base = c.clone();
+        strict_base.release.skip_main_ci_on_same_tree = false;
+        let loose = UserConfig::parse(
+            r#"
+schema = 1
+[release]
+tag_prefix = "v"
+workflow = "other.yml"
+workflow_ref = "main"
+bot_pr_authors = ["release-please[bot]", "extra[bot]"]
+bot_pr_labels = ["autorelease: pending", "extra"]
+skip_main_ci_on_same_tree = true
+release_workflow = "other-pub.yml"
+"#,
+            "mq.toml",
+        )
+        .unwrap();
+        let (got, notes) = loose.apply(&repo, strict_base.clone());
+        assert_eq!(got.release.tag_prefix, "app/v");
+        assert_eq!(got.release.workflow.as_deref(), Some("release.yml"));
+        assert_eq!(got.release.workflow_ref.as_deref(), Some("release"));
+        assert_eq!(got.release.bot_pr_authors, ["release-please[bot]"]);
+        assert_eq!(got.release.bot_pr_labels, ["autorelease: pending"]);
+        assert!(!got.release.skip_main_ci_on_same_tree);
+        assert_eq!(got.release.release_workflow.as_deref(), Some("publish.yml"));
+        assert_eq!(notes.len(), 7, "{notes:?}");
+        // release_workflow が未設定の repo に手元から追加するのは許可
+        let add_wf = UserConfig::parse(
+            "schema = 1\n[release]\nrelease_workflow = \"release.yml\"\n",
+            "mq.toml",
+        )
+        .unwrap();
+        let (got, notes) = add_wf.apply(&repo, MqConfig::default());
+        assert_eq!(got.release.release_workflow.as_deref(), Some("release.yml"));
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    #[test]
+    fn dispatch_lease_round_trips_and_is_not_a_turn() {
+        let l = Lease {
+            owner: "pjp-mq:workflow-dispatch".to_owned(),
+            purpose: LeasePurpose::Release,
+            acquired_at: at(0),
+            expires_at: at(3600),
+            reason: "workflow release.yml".to_owned(),
+            intent_ids: vec!["r1".to_owned()],
+            dispatch: Some(DispatchRecord {
+                workflow: "release.yml".to_owned(),
+                git_ref: "main".to_owned(),
+                head_oid: SHA.to_owned(),
+                dispatched_at: at(0),
+            }),
+        };
+        assert!(l.is_dispatch() && !l.is_turn());
+        assert_eq!(Lease::from_json(&l.to_json()), Some(l));
+    }
+
+    #[test]
+    fn semver_and_pr_extraction() {
+        let v = SemVer::parse_tag("v1.2.3", "v").unwrap();
+        assert_eq!(v.to_string(), "1.2.3");
+        assert_eq!(v.bump(Level::Patch).unwrap().to_string(), "1.2.4");
+        assert_eq!(v.bump(Level::Minor).unwrap().to_string(), "1.3.0");
+        assert_eq!(v.bump(Level::Major).unwrap().to_string(), "2.0.0");
+        assert_eq!(
+            v.diff_level(SemVer::parse_plain("1.2.4").unwrap()),
+            Some(Level::Patch)
+        );
+        assert_eq!(
+            v.diff_level(SemVer::parse_plain("1.3.0").unwrap()),
+            Some(Level::Minor)
+        );
+        assert_eq!(
+            v.diff_level(SemVer::parse_plain("2.0.0").unwrap()),
+            Some(Level::Major)
+        );
+        assert_eq!(v.diff_level(v), None);
+        assert_eq!(SemVer::parse_tag("v1.2.3-rc.1", "v"), None);
+        assert_eq!(SemVer::parse_prerelease_tag("v1.2.3-rc.1", "v"), Some(v));
+        assert_eq!(
+            extract_version_from_pr(
+                "chore(main): release 1.3.0",
+                "release-please--branches--main",
+                "v"
+            ),
+            ExtractedVersion::Release(SemVer {
+                major: 1,
+                minor: 3,
+                patch: 0
+            })
+        );
+        assert_eq!(
+            extract_version_from_pr("chore: bump version", "chore/release-v1-25-0", "v"),
+            ExtractedVersion::Release(SemVer {
+                major: 1,
+                minor: 25,
+                patch: 0
+            })
+        );
+        assert_eq!(
+            extract_version_from_pr("Release v2.0.0-rc.1", "release/v2.0.0-rc.1", "v"),
+            ExtractedVersion::Prerelease
+        );
+        assert_eq!(
+            extract_version_from_pr("chore: update docs", "chore/docs", "v"),
+            ExtractedVersion::None
+        );
+        assert_eq!(infer_pr_level("fix: bug", "fix/1"), Level::Patch);
+        assert_eq!(infer_pr_level("feat(mq): auto tag", "feat/1"), Level::Minor);
+        assert_eq!(infer_pr_level("feat!: drop old", "feat/1"), Level::Major);
+        assert_eq!(
+            infer_pr_level("chore: BREAKING CHANGE", "chore/1"),
+            Level::Major
+        );
+        assert_eq!(infer_pr_level("update readme", "feat/new"), Level::Minor);
+        assert_eq!(infer_pr_level("update readme", "fix/typo"), Level::Patch);
     }
 }

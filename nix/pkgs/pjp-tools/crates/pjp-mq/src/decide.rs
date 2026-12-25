@@ -22,14 +22,23 @@ use std::collections::{BTreeMap, BTreeSet};
 use pjp_core::time::Timestamp;
 
 use crate::model::{
-    CallerInfo, EventKind, Intent, IntentRecord, Lease, LeasePurpose, MergeMethod, MergeMode,
-    MergeView, MqConfig, ReleaseMode, ReleaseStrategy, ReleaseView, RepoKey, View, iso, short,
+    CallerInfo, DispatchRecord, EventKind, ExtractedVersion, Intent, IntentRecord, Lease,
+    LeasePurpose, Level, MergeMethod, MergeMode, MergeView, MqConfig, ReleaseMode, ReleaseStrategy,
+    ReleaseView, RepoKey, SemVer, View, extract_version_from_pr, infer_pr_level,
+    is_bot_release_file, iso, path_matches, short,
 };
-use crate::observe::{MergeState, Mergeable, Observation, PrObs, PrState, Review, clean};
+use crate::observe::{
+    CheckObs, CheckResult, MergeState, Mergeable, MergedPr, Observation, OpenPr, PrObs, PrState,
+    Review, clean, summarize_checks,
+};
 use crate::store::{LocalState, MergeRequest, ReleaseRequest};
 
 /// check も保護の状態も落ち着くのを待つ長さ (秒)。push の直後は check がまだ並んでいないので、無い・止められているとすぐには決めない。
 const SETTLE_SECS: i64 = 180;
+/// bot release PR が merge された後、bot が版のタグを付けるのを待つ上限 (秒)。
+const BOT_TAG_WAIT_SECS: i64 = 600;
+/// workflow-dispatch 起動直後の時計ズレ許容幅 (秒)。
+const DISPATCH_CLOCK_SKEW_SECS: i64 = 30;
 /// 同じ依頼に番を渡す回数の上限 (札の期限が切れても進んでいなければ、人の判断に回す)。
 const MAX_TURNS: usize = 2;
 
@@ -45,6 +54,33 @@ pub enum Action {
         pr: u64,
         head: String,
         method: MergeMethod,
+    },
+    /// release の承認で版上げ PR または bot release PR を機械 merge する (`--match-head-commit` つき)。
+    ExecuteReleasePrMerge {
+        pr: u64,
+        head: String,
+        method: MergeMethod,
+        /// 監査・ログ用の種別 (`"bump-pr"`・`"release-pr-bot"`)。
+        kind: &'static str,
+        intent_ids: Vec<String>,
+        targets: Vec<CallerInfo>,
+    },
+    /// 既定の branch の commit を指す注釈つきタグを作成する (force push はしない)。
+    CreateTag {
+        tag: String,
+        commit: String,
+        intent_ids: Vec<String>,
+        targets: Vec<CallerInfo>,
+        release_workflow: Option<String>,
+        repo_url: String,
+    },
+    /// release 用の workflow を release lease 下で 1 回だけ起動する。
+    DispatchReleaseWorkflow {
+        workflow: String,
+        git_ref: String,
+        head_oid: String,
+        intent_ids: Vec<String>,
+        targets: Vec<CallerInfo>,
     },
     /// 機械ならこう merge した、と控えるだけ。
     LogShadowMerge {
@@ -191,10 +227,25 @@ pub fn decide(
             return d.finish();
         }
         Bump::Wait(why) => {
+            if round.config.release.strategy == ReleaseStrategy::BumpPr
+                && round.config.release.bump_pr_auto_merge
+                && d.start_bump_pr_open(&round, &left)
+            {
+                d.view.waiting_reason = None;
+                d.describe(&round, &left, "");
+                return d.finish();
+            }
             d.wait(why.clone());
             d.describe(&round, &left, &why);
             return d.finish();
         }
+    }
+    // bump-pr で版上げ PR が merge 済みかつ未タグのときは、新しい merge より先にタグ作成を終わらせる (同 tree 最適化を守る)
+    if round.config.release.strategy == ReleaseStrategy::BumpPr
+        && d.handle_merged_bump_pr(&round, &left)
+    {
+        d.describe(&round, &left, "");
+        return d.finish();
     }
     // 3. 単独の release → 4. merge → 5. まとめの release のうち、始められる最初の 1 つ
     let started = d.start_now(&round, &left)
@@ -269,11 +320,53 @@ impl<'a> Round<'a> {
 
     /// 要る PR の merge を全部含む版のタグ。
     fn released_in(&self, requires: &[u64]) -> Option<&'a str> {
+        self.released_tag(requires).map(|t| t.name.as_str())
+    }
+
+    fn released_tag(&self, requires: &[u64]) -> Option<&'a crate::observe::TagObs> {
         let commits: Option<Vec<&str>> = requires
             .iter()
             .map(|n| self.merged(*n).map(|(sha, _)| sha))
             .collect();
-        self.obs.tag_with(&commits?).map(|t| t.name.as_str())
+        self.obs.tag_with(&commits?)
+    }
+
+    /// `tag` 作成後の `release_workflow` 完了確認 (設定が無ければ Pass)。
+    fn release_workflow_state(&self, tag: &crate::observe::TagObs) -> CheckResult {
+        let Some(wf) = self.config.release.release_workflow.as_deref() else {
+            return CheckResult::Pass;
+        };
+        let matching = self
+            .obs
+            .workflow_runs
+            .iter()
+            .filter(|run| {
+                let tag_hit = run.head_branch.as_deref() == Some(tag.name.as_str())
+                    || run.head_sha.as_deref() == Some(tag.commit.as_str());
+                let wf_hit = run.workflow == wf
+                    || wf.rsplit('/').next().is_some_and(|f| {
+                        f.strip_suffix(".yml")
+                            .or_else(|| f.strip_suffix(".yaml"))
+                            .is_some_and(|stem| stem.eq_ignore_ascii_case(&run.workflow))
+                    });
+                tag_hit
+                    && (wf_hit
+                        || self
+                            .obs
+                            .workflow_runs
+                            .iter()
+                            .all(|r| r.workflow == run.workflow))
+            })
+            .max_by_key(|run| run.created_at);
+        matching.map_or(CheckResult::Pending, |run| run.result)
+    }
+
+    /// 要る PR の merge commit がすべて既定の branch の祖先か。
+    fn all_on_default_branch(&self, prs: &[u64]) -> bool {
+        prs.iter().all(|n| {
+            self.merged(*n)
+                .is_some_and(|(sha, _)| self.obs.default_branch_has(sha))
+        })
     }
 
     /// 1. の見分け。
@@ -391,6 +484,8 @@ struct Deciding<'a> {
     view: View,
     next: Option<Timestamp>,
     lease_reason: Option<String>,
+    /// 今回の判断の中で既に終わらせた release 依頼の id (二重通知防止)。
+    closed_releases: BTreeSet<String>,
 }
 
 impl<'a> Deciding<'a> {
@@ -411,6 +506,7 @@ impl<'a> Deciding<'a> {
             },
             next: None,
             lease_reason: None,
+            closed_releases: BTreeSet::new(),
         }
     }
 
@@ -452,6 +548,9 @@ impl<'a> Deciding<'a> {
             });
             d.view.lease = None;
         };
+        if let Some(dispatch) = l.dispatch.clone() {
+            return self.gate_dispatch_lease(&l, &dispatch, round);
+        }
         if !l.alive(self.now) {
             drop(self, "期限が切れた");
             return None;
@@ -480,6 +579,133 @@ impl<'a> Deciding<'a> {
         Some(l)
     }
 
+    /// `strategy = "workflow-dispatch"` の起動済み札を観測する (二重起動しない)。
+    fn gate_dispatch_lease(
+        &mut self,
+        l: &Lease,
+        dispatch: &DispatchRecord,
+        round: Option<&Round<'_>>,
+    ) -> Option<Lease> {
+        let drop = |d: &mut Self, why: &str| {
+            d.actions.push(Action::DropLease {
+                why: why.to_owned(),
+            });
+            d.view.lease = None;
+        };
+        let Some(r) = round else {
+            drop(self, "札の仕事が済んだ");
+            return None;
+        };
+        let batch: Vec<&ReleaseRequest> = r
+            .releases
+            .iter()
+            .filter(|q| l.intent_ids.contains(&q.id))
+            .collect();
+        if batch.is_empty() {
+            drop(self, "札の仕事が済んだ");
+            return None;
+        }
+        // 版のタグが全依頼の PR を含んでいれば (release_workflow も含めて) 完了
+        let all_tagged = batch.iter().all(|q| {
+            r.released_tag(&q.requires)
+                .is_some_and(|t| r.release_workflow_state(t) == CheckResult::Pass)
+        });
+        if all_tagged {
+            drop(self, "workflow-dispatch の版タグが出た");
+            return None;
+        }
+        // workflow run の結果を観測
+        let min_created = plus(dispatch.dispatched_at, -DISPATCH_CLOCK_SKEW_SECS);
+        let latest_run = r
+            .obs
+            .workflow_runs
+            .iter()
+            .filter(|run| {
+                run.created_at.is_none_or(|t| t >= min_created)
+                    && run
+                        .event
+                        .as_deref()
+                        .is_none_or(|e| e == "workflow_dispatch")
+            })
+            .max_by_key(|run| run.created_at);
+        if let Some(run) = latest_run {
+            match run.result {
+                CheckResult::Pass => {
+                    drop(self, "workflow-dispatch の release が終わった");
+                    for q in &batch {
+                        let tag = r.released_in(&q.requires).map(ToOwned::to_owned);
+                        let url = tag
+                            .as_ref()
+                            .map(|t| format!("{}/releases/tag/{t}", r.obs.url))
+                            .or_else(|| run.url.clone());
+                        let summary = match &tag {
+                            Some(t) => format!(
+                                "{} を {t} で release した ({} を含む)",
+                                self.repo(),
+                                numbers(&q.requires)
+                            ),
+                            None => format!(
+                                "{} を workflow {} で release した ({} を含む)",
+                                self.repo(),
+                                clean(&dispatch.workflow, 60),
+                                numbers(&q.requires)
+                            ),
+                        };
+                        self.closed_releases.insert(q.id.clone());
+                        self.emit(EventDraft {
+                            kind: EventKind::Released,
+                            pr: None,
+                            intent_ids: vec![q.id.clone()],
+                            targets: vec![q.caller.clone()],
+                            summary,
+                            detail: None,
+                            tag,
+                            url,
+                            merge_sha: None,
+                        });
+                    }
+                    return None;
+                }
+                CheckResult::Fail => {
+                    let why = format!(
+                        "release workflow {} が失敗した (二重起動を防ぐため停止)",
+                        clean(&dispatch.workflow, 60)
+                    );
+                    drop(self, "workflow-dispatch が失敗した");
+                    self.actions
+                        .push(Action::OpenReleaseBreaker { why: why.clone() });
+                    let mut e = escalation(self.state, None, &why, after_repair(self.repo()));
+                    e.targets = callers(&batch);
+                    self.emit(e);
+                    self.lease_reason = Some(why);
+                    return None;
+                }
+                CheckResult::Pending => {}
+            }
+        }
+        if !l.alive(self.now) {
+            let why = format!(
+                "release workflow {} が期限内に終わらなかった (二重起動を防ぐため停止)",
+                clean(&dispatch.workflow, 60)
+            );
+            drop(self, "期限が切れた");
+            self.actions
+                .push(Action::OpenReleaseBreaker { why: why.clone() });
+            let mut e = escalation(self.state, None, &why, after_repair(self.repo()));
+            e.targets = callers(&batch);
+            self.emit(e);
+            self.lease_reason = Some(why);
+            return None;
+        }
+        self.look_again(l.expires_at);
+        self.lease_reason = Some(format!(
+            "release workflow {} の完了を待つ ({} まで)",
+            clean(&dispatch.workflow, 60),
+            clock(l.expires_at)
+        ));
+        Some(l.clone())
+    }
+
     fn blocked_by_lease(&mut self) -> Option<String> {
         let why = self.lease_reason.clone()?;
         self.wait(why.clone());
@@ -503,7 +729,10 @@ impl<'a> Deciding<'a> {
                 .releases
                 .iter()
                 .filter(|q| l.intent_ids.contains(&q.id))
-                .all(|q| r.released_in(&q.requires).is_some()),
+                .all(|q| {
+                    r.released_tag(&q.requires)
+                        .is_some_and(|t| r.release_workflow_state(t) == CheckResult::Pass)
+                }),
         }
     }
 
@@ -525,6 +754,9 @@ impl<'a> Deciding<'a> {
             }
         }
         for q in &r.releases {
+            if self.closed_releases.contains(&q.id) {
+                continue;
+            }
             match self.release_news(r, q, covered(&q.id)) {
                 Some(e) => self.emit(e),
                 None => left.releases.push(q),
@@ -635,14 +867,40 @@ impl<'a> Deciding<'a> {
             url: None,
             merge_sha: None,
         };
-        if let Some(tag) = r.released_in(&q.requires) {
-            e.summary = format!(
-                "{repo} を {tag} で release した ({} を含む)",
-                numbers(&q.requires)
-            );
-            e.tag = Some(tag.to_owned());
-            e.url = Some(format!("{}/releases/tag/{tag}", r.obs.url));
-            return Some(e);
+        if let Some(tag) = r.released_tag(&q.requires) {
+            match r.release_workflow_state(tag) {
+                CheckResult::Pass => {
+                    e.summary = format!(
+                        "{repo} を {} で release した ({} を含む)",
+                        tag.name,
+                        numbers(&q.requires)
+                    );
+                    e.tag = Some(tag.name.clone());
+                    e.url = Some(format!("{}/releases/tag/{}", r.obs.url, tag.name));
+                    return Some(e);
+                }
+                CheckResult::Fail => {
+                    let wf = r
+                        .config
+                        .release
+                        .release_workflow
+                        .as_deref()
+                        .unwrap_or("release");
+                    e.kind = EventKind::Escalated;
+                    e.summary = format!(
+                        "{repo} の {} の release workflow ({}) が失敗した",
+                        tag.name,
+                        clean(wf, 60)
+                    );
+                    e.detail = Some(
+                        "Actions のログを確認して対処し、必要なら手で release を完了させる"
+                            .to_owned(),
+                    );
+                    e.tag = Some(tag.name.clone());
+                    return Some(e);
+                }
+                CheckResult::Pending => return None,
+            }
         }
         if r.config.release.strategy == ReleaseStrategy::None {
             e.kind = EventKind::Blocked;
@@ -947,8 +1205,552 @@ impl<'a> Deciding<'a> {
             .any(|(order, i)| first.is_some_and(|f| order > f) && used.is_none_or(|u| i.at >= u))
     }
 
-    /// release の番を渡す。遮断器が開いている・渡せる会話が無いなら始めない。
+    /// release を始める (戦略に応じて機械実行または代表会話への番)。
     fn start_release(&mut self, r: &Round<'_>, batch: &[&ReleaseRequest]) -> bool {
+        let breaker = &self.state.circuit.release_breaker;
+        if breaker.open {
+            self.wait(self.breaker_reason(LeasePurpose::Release));
+            return false;
+        }
+        // すでにタグが出ていて release_workflow 完了待ちなら、二重に release を始めない
+        if batch.iter().all(|q| r.released_tag(&q.requires).is_some()) {
+            let wf = r
+                .config
+                .release
+                .release_workflow
+                .as_deref()
+                .unwrap_or("release");
+            self.wait(format!(
+                "タグ作成後の workflow {} の完了を待つ",
+                clean(wf, 60)
+            ));
+            return false;
+        }
+        match r.config.release.strategy {
+            ReleaseStrategy::None => false,
+            ReleaseStrategy::Ai => self.start_release_turn(r, batch),
+            ReleaseStrategy::Tag => self.start_release_tag(r, batch),
+            ReleaseStrategy::ReleasePrBot => self.start_release_bot_pr(r, batch),
+            ReleaseStrategy::WorkflowDispatch => self.start_release_workflow_dispatch(r, batch),
+            // bump-pr で open な版上げ PR も未タグの merged 版上げ PR も無いときは代表会話へ番を渡す
+            ReleaseStrategy::BumpPr => self.start_release_turn(r, batch),
+        }
+    }
+
+    /// `strategy = "tag"`: 既定の branch へ注釈つきタグを機械作成する。
+    fn start_release_tag(&mut self, r: &Round<'_>, batch: &[&ReleaseRequest]) -> bool {
+        let prs = merged_union(batch);
+        if !r.all_on_default_branch(&prs) {
+            self.escalate_batch(
+                batch,
+                &format!(
+                    "{} の merge commit が既定の branch ({}) の祖先でないため自動タグを打てない",
+                    numbers(&prs),
+                    clean(&r.obs.default_branch, 60)
+                ),
+            );
+            return false;
+        }
+        let next_tag = match compute_next_tag_for_prs(r, batch, &prs) {
+            Ok(t) => t,
+            Err(why) => {
+                self.escalate_batch(batch, &why);
+                return false;
+            }
+        };
+        let last_merged = latest_merge_time(r, batch).unwrap_or(self.now);
+        match check_head_ci(r.obs, r.config, self.now, last_merged) {
+            CiGate::Pass => {
+                self.actions.push(Action::CreateTag {
+                    tag: next_tag,
+                    commit: r.obs.head_oid.clone(),
+                    intent_ids: batch.iter().map(|q| q.id.clone()).collect(),
+                    targets: callers(batch),
+                    release_workflow: r.config.release.release_workflow.clone(),
+                    repo_url: r.obs.url.clone(),
+                });
+                true
+            }
+            CiGate::Wait(why, until) => {
+                if let Some(at) = until {
+                    self.look_again(at);
+                }
+                self.wait(why);
+                false
+            }
+            CiGate::Escalate(why) => {
+                self.escalate_batch(batch, &why);
+                false
+            }
+        }
+    }
+
+    /// `strategy = "release-pr-bot"`: bot release PR を特定して機械 merge する。
+    fn start_release_bot_pr(&mut self, r: &Round<'_>, batch: &[&ReleaseRequest]) -> bool {
+        let prs = merged_union(batch);
+        if !r.all_on_default_branch(&prs) {
+            self.escalate_batch(
+                batch,
+                &format!(
+                    "{} の merge commit が既定の branch ({}) の祖先でない",
+                    numbers(&prs),
+                    clean(&r.obs.default_branch, 60)
+                ),
+            );
+            return false;
+        }
+        let bots = r.obs.open_bot_release_prs(r.config);
+        if bots.len() > 1 {
+            let nums: Vec<u64> = bots.iter().map(|p| p.number).collect();
+            self.escalate_batch(
+                batch,
+                &format!(
+                    "bot の release PR が複数開いている ({}) ため自動 merge できない",
+                    numbers(&nums)
+                ),
+            );
+            return false;
+        }
+        let Some(bot) = bots.first().copied() else {
+            // 直近に merge された bot release PR があれば、タグ出現を待つ
+            if let Some(mp) = r
+                .obs
+                .recent_merged
+                .iter()
+                .find(|p| r.obs.is_merged_bot_release_pr(p, r.config))
+            {
+                let merged_at = mp.merged_at.unwrap_or(self.now);
+                let deadline = plus(merged_at, BOT_TAG_WAIT_SECS);
+                if self.now < deadline {
+                    self.look_again(deadline);
+                    self.wait(format!(
+                        "bot release PR #{} は merge 済み。版のタグが出るのを待つ",
+                        mp.number
+                    ));
+                } else {
+                    self.escalate_batch(
+                        batch,
+                        &format!(
+                            "bot release PR #{} の merge 後に版のタグが出なかった",
+                            mp.number
+                        ),
+                    );
+                }
+                return false;
+            }
+            let base_time = latest_merge_time(r, batch)
+                .max(batch.iter().map(|q| q.approved_at).max())
+                .unwrap_or(self.now);
+            let settled = plus(base_time, SETTLE_SECS);
+            if self.now < settled {
+                self.look_again(settled);
+                self.wait("bot の release PR が開くのを待つ");
+            } else {
+                self.escalate_batch(batch, "bot の release PR が見つからない");
+            }
+            return false;
+        };
+        // 変更ファイルが版/CHANGELOG 系のみか
+        if bot.files_truncated || bot.files.is_empty() {
+            self.escalate_batch(
+                batch,
+                &format!(
+                    "bot release PR #{} の変更ファイル一覧を確かめられない",
+                    bot.number
+                ),
+            );
+            return false;
+        }
+        if let Some(bad) = bot
+            .files
+            .iter()
+            .find(|f| !is_bot_release_file(f, &r.config.release.bump_pr_patterns))
+        {
+            self.escalate_batch(
+                batch,
+                &format!(
+                    "bot release PR #{} に版・CHANGELOG 以外の変更がある ({})",
+                    bot.number,
+                    clean(bad, 60)
+                ),
+            );
+            return false;
+        }
+        // 版の安全性確認
+        let extracted =
+            extract_version_from_pr(&bot.title, &bot.head_ref, &r.config.release.tag_prefix);
+        if let Err(why) = verify_extracted_version(r.obs, r.config, batch, extracted) {
+            self.escalate_batch(batch, &format!("bot release PR #{}: {why}", bot.number));
+            return false;
+        }
+        let base_time = latest_merge_time(r, batch).unwrap_or(self.now);
+        match check_release_pr_ready(r.obs, r.config, bot, self.now, base_time, true) {
+            CiGate::Pass => {}
+            CiGate::Wait(why, until) => {
+                if let Some(at) = until {
+                    self.look_again(at);
+                }
+                self.wait(why);
+                return false;
+            }
+            CiGate::Escalate(why) => {
+                self.escalate_batch(batch, &why);
+                return false;
+            }
+        }
+        let method = match release_merge_method(r.config, r.obs) {
+            Ok(m) => m,
+            Err(why) => {
+                self.escalate_batch(batch, &why);
+                return false;
+            }
+        };
+        self.actions.push(Action::ExecuteReleasePrMerge {
+            pr: bot.number,
+            head: bot.head_oid.clone(),
+            method,
+            kind: "release-pr-bot",
+            intent_ids: batch.iter().map(|q| q.id.clone()).collect(),
+            targets: callers(batch),
+        });
+        true
+    }
+
+    /// `strategy = "workflow-dispatch"`: 既定 branch の CI 全通過を確認し、workflow を 1 回起動する。
+    fn start_release_workflow_dispatch(
+        &mut self,
+        r: &Round<'_>,
+        batch: &[&ReleaseRequest],
+    ) -> bool {
+        let Some(workflow) = r.config.release.workflow.clone() else {
+            self.escalate_batch(
+                batch,
+                "release.strategy = workflow-dispatch だが release.workflow が設定されていない",
+            );
+            return false;
+        };
+        let prs = merged_union(batch);
+        if !r.all_on_default_branch(&prs) {
+            self.escalate_batch(
+                batch,
+                &format!(
+                    "{} の merge commit が既定の branch ({}) の祖先でない",
+                    numbers(&prs),
+                    clean(&r.obs.default_branch, 60)
+                ),
+            );
+            return false;
+        }
+        let last_merged = latest_merge_time(r, batch).unwrap_or(self.now);
+        match check_head_ci(r.obs, r.config, self.now, last_merged) {
+            CiGate::Pass => {
+                let git_ref = r
+                    .config
+                    .release
+                    .workflow_ref
+                    .clone()
+                    .unwrap_or_else(|| r.obs.default_branch.clone());
+                self.actions.push(Action::DispatchReleaseWorkflow {
+                    workflow,
+                    git_ref,
+                    head_oid: r.obs.head_oid.clone(),
+                    intent_ids: batch.iter().map(|q| q.id.clone()).collect(),
+                    targets: callers(batch),
+                });
+                true
+            }
+            CiGate::Wait(why, until) => {
+                if let Some(at) = until {
+                    self.look_again(at);
+                }
+                self.wait(why);
+                false
+            }
+            CiGate::Escalate(why) => {
+                self.escalate_batch(batch, &why);
+                false
+            }
+        }
+    }
+
+    /// `strategy = "bump-pr"` で open な版上げ PR があるときの自動 merge 判定。
+    /// 実行または escalate したら true (呼び出し元は Bump::Wait に戻らず終了する)。待機なら false ではなく waiting_reason を設定して true。
+    fn start_bump_pr_open(&mut self, r: &Round<'_>, left: &Left<'_>) -> bool {
+        let batch = ready_release_batch(r, left);
+        if batch.is_empty() {
+            return false;
+        }
+        if self.state.circuit.release_breaker.open {
+            self.wait(self.breaker_reason(LeasePurpose::Release));
+            return false;
+        }
+        if batch.iter().all(|q| r.released_tag(&q.requires).is_some()) {
+            return false;
+        }
+        let open = r.obs.open_bump_pr_details(r.config);
+        if open.len() > 1 {
+            let nums: Vec<u64> = open.iter().map(|p| p.number).collect();
+            self.escalate_batch(
+                &batch,
+                &format!(
+                    "版上げ PR が複数開いている ({}) ため自動 merge できない",
+                    numbers(&nums)
+                ),
+            );
+            return true;
+        }
+        let Some(pr) = open.first().copied() else {
+            return false;
+        };
+        let prs = merged_union(&batch);
+        if !r.all_on_default_branch(&prs) {
+            self.escalate_batch(
+                &batch,
+                &format!(
+                    "{} の merge commit が既定の branch ({}) の祖先でない",
+                    numbers(&prs),
+                    clean(&r.obs.default_branch, 60)
+                ),
+            );
+            return true;
+        }
+        if !pr.base_ref.is_empty() && pr.base_ref != r.obs.default_branch {
+            self.escalate_batch(
+                &batch,
+                &format!(
+                    "版上げ PR #{} の base が既定の branch でない ({})",
+                    pr.number,
+                    clean(&pr.base_ref, 60)
+                ),
+            );
+            return true;
+        }
+        // 変更ファイルがすべて bump_pr_patterns に一致すること
+        if pr.files_truncated || pr.files.is_empty() {
+            self.escalate_batch(
+                &batch,
+                &format!(
+                    "版上げ PR #{} の変更ファイル一覧を確かめられない",
+                    pr.number
+                ),
+            );
+            return true;
+        }
+        if let Some(bad) = pr.files.iter().find(|f| {
+            !r.config
+                .release
+                .bump_pr_patterns
+                .iter()
+                .any(|pat| path_matches(pat, f))
+        }) {
+            self.escalate_batch(
+                &batch,
+                &format!(
+                    "版上げ PR #{} に bump_pr_patterns 外のファイル変更がある ({})",
+                    pr.number,
+                    clean(bad, 60)
+                ),
+            );
+            return true;
+        }
+        // 版の安全性確認
+        let extracted =
+            extract_version_from_pr(&pr.title, &pr.head_ref, &r.config.release.tag_prefix);
+        if let Err(why) = verify_extracted_version(r.obs, r.config, &batch, extracted) {
+            self.escalate_batch(&batch, &format!("版上げ PR #{}: {why}", pr.number));
+            return true;
+        }
+        let base_time = latest_merge_time(r, &batch).unwrap_or(self.now);
+        match check_release_pr_ready(r.obs, r.config, pr, self.now, base_time, false) {
+            CiGate::Pass => {}
+            CiGate::Wait(why, until) => {
+                if let Some(at) = until {
+                    self.look_again(at);
+                }
+                self.wait(why);
+                return false;
+            }
+            CiGate::Escalate(why) => {
+                self.escalate_batch(&batch, &why);
+                return true;
+            }
+        }
+        let method = match release_merge_method(r.config, r.obs) {
+            Ok(m) => m,
+            Err(why) => {
+                self.escalate_batch(&batch, &why);
+                return true;
+            }
+        };
+        self.actions.push(Action::ExecuteReleasePrMerge {
+            pr: pr.number,
+            head: pr.head_oid.clone(),
+            method,
+            kind: "bump-pr",
+            intent_ids: batch.iter().map(|q| q.id.clone()).collect(),
+            targets: callers(&batch),
+        });
+        true
+    }
+
+    /// `strategy = "bump-pr"` で版上げ PR が MERGED かつ対応する版タグがまだ無いとき、同 tree 最適化または main CI 通過後にタグを作成する。
+    /// 処理 (タグ作成・待機・escalate) を引き受けたら true (この tick で他 PR を merge しない)。
+    fn handle_merged_bump_pr(&mut self, r: &Round<'_>, left: &Left<'_>) -> bool {
+        let batch = ready_release_batch(r, left);
+        if batch.is_empty() {
+            return false;
+        }
+        if self.state.circuit.release_breaker.open {
+            return false;
+        }
+        if batch.iter().all(|q| r.released_tag(&q.requires).is_some()) {
+            return false;
+        }
+        // 直近の merged 版上げ PR (既定 branch 宛て・次版が読める・まだタグが無い) を探す
+        let Some((mp, extracted)) = r.obs.recent_merged.iter().find_map(|p| {
+            if !p.base_ref.is_empty() && p.base_ref != r.obs.default_branch {
+                return None;
+            }
+            if !Observation::is_bump_pr_fields(&p.head_ref, &p.files, r.config) {
+                return None;
+            }
+            let ext = extract_version_from_pr(&p.title, &p.head_ref, &r.config.release.tag_prefix);
+            match ext {
+                ExtractedVersion::Release(v) => {
+                    let tag = format!("{}{v}", r.config.release.tag_prefix);
+                    if r.obs.tags.iter().any(|t| t.name == tag) {
+                        // 既にタグがある過去の版上げ PR は無視
+                        return None;
+                    }
+                    // merge commit が既定 branch の祖先 (または head) であるものだけ対象
+                    let mc_oid = p.merge_commit.as_ref().map(|m| m.oid.as_str())?;
+                    if mc_oid != r.obs.head_oid && !r.obs.default_branch_has(mc_oid) {
+                        return None;
+                    }
+                    Some((p, ext))
+                }
+                ExtractedVersion::Prerelease => {
+                    let mc_oid = p.merge_commit.as_ref().map(|m| m.oid.as_str())?;
+                    if mc_oid != r.obs.head_oid {
+                        return None;
+                    }
+                    Some((p, ext))
+                }
+                ExtractedVersion::None => None,
+            }
+        }) else {
+            return false;
+        };
+        let prs = merged_union(&batch);
+        if !r.all_on_default_branch(&prs) {
+            self.escalate_batch(
+                &batch,
+                &format!(
+                    "{} の merge commit が既定の branch ({}) の祖先でないためタグを打てない",
+                    numbers(&prs),
+                    clean(&r.obs.default_branch, 60)
+                ),
+            );
+            return true;
+        }
+        // 変更ファイル確認
+        if mp.files_truncated || mp.files.is_empty() {
+            self.escalate_batch(
+                &batch,
+                &format!(
+                    "版上げ PR #{} の変更ファイル一覧を確かめられない",
+                    mp.number
+                ),
+            );
+            return true;
+        }
+        if let Some(bad) = mp.files.iter().find(|f| {
+            !r.config
+                .release
+                .bump_pr_patterns
+                .iter()
+                .any(|pat| path_matches(pat, f))
+        }) {
+            self.escalate_batch(
+                &batch,
+                &format!(
+                    "merge 済みの版上げ PR #{} に bump_pr_patterns 外の変更がある ({})",
+                    mp.number,
+                    clean(bad, 60)
+                ),
+            );
+            return true;
+        }
+        let next_tag = match verify_extracted_version(r.obs, r.config, &batch, extracted) {
+            Ok(t) => t,
+            Err(why) => {
+                self.escalate_batch(&batch, &format!("版上げ PR #{}: {why}", mp.number));
+                return true;
+            }
+        };
+        // 同 tree 最適化: merge commit の tree が版上げ PR head の tree と一致し、PR 時点と第 1 親の CI が全通過なら main CI 二重待ちを省略
+        if same_tree_ci_ok(r.obs, mp, r.config) {
+            self.actions.push(Action::CreateTag {
+                tag: next_tag,
+                commit: r.obs.head_oid.clone(),
+                intent_ids: batch.iter().map(|q| q.id.clone()).collect(),
+                targets: callers(&batch),
+                release_workflow: r.config.release.release_workflow.clone(),
+                repo_url: r.obs.url.clone(),
+            });
+            return true;
+        }
+        let base_time = mp.merged_at.unwrap_or(self.now);
+        match check_head_ci(r.obs, r.config, self.now, base_time) {
+            CiGate::Pass => {
+                self.actions.push(Action::CreateTag {
+                    tag: next_tag,
+                    commit: r.obs.head_oid.clone(),
+                    intent_ids: batch.iter().map(|q| q.id.clone()).collect(),
+                    targets: callers(&batch),
+                    release_workflow: r.config.release.release_workflow.clone(),
+                    repo_url: r.obs.url.clone(),
+                });
+                true
+            }
+            CiGate::Wait(why, until) => {
+                if let Some(at) = until {
+                    self.look_again(at);
+                }
+                self.wait(format!(
+                    "版上げ PR #{} merge 後の main CI を待つ ({why})",
+                    mp.number
+                ));
+                true
+            }
+            CiGate::Escalate(why) => {
+                self.escalate_batch(&batch, &why);
+                true
+            }
+        }
+    }
+
+    /// 機械 release が自動処理できない理由を元会話へ返し、該当依頼を終える。
+    fn escalate_batch(&mut self, batch: &[&ReleaseRequest], why: &str) {
+        let ids: Vec<String> = batch.iter().map(|q| q.id.clone()).collect();
+        self.emit(EventDraft {
+            kind: EventKind::Escalated,
+            pr: None,
+            intent_ids: ids,
+            targets: callers(batch),
+            summary: format!("{}: {why}", self.repo()),
+            detail: Some(
+                "自動で release を進められないため元会話へ返した。条件を確認して手で進めるか、修正後に依頼し直す"
+                    .to_owned(),
+            ),
+            tag: None,
+            url: None,
+            merge_sha: None,
+        });
+    }
+
+    /// release の番を代表会話へ渡す。遮断器が開いている・渡せる会話が無いなら始めない。
+    fn start_release_turn(&mut self, r: &Round<'_>, batch: &[&ReleaseRequest]) -> bool {
         let breaker = &self.state.circuit.release_breaker;
         if breaker.open {
             self.wait(self.breaker_reason(LeasePurpose::Release));
@@ -1384,6 +2186,345 @@ fn callers(batch: &[&ReleaseRequest]) -> Vec<CallerInfo> {
         }
     }
     out
+}
+
+/// CI 待ち・通過・escalate の判定結果。
+enum CiGate {
+    Pass,
+    Wait(String, Option<Timestamp>),
+    Escalate(String),
+}
+
+/// 対象 PR がすべて merge 済みの release 依頼群 (`now` があればその先頭、無ければ `train` の全部)。
+fn ready_release_batch<'a>(r: &Round<'_>, left: &Left<'a>) -> Vec<&'a ReleaseRequest> {
+    if let Some(now_req) = left
+        .releases
+        .iter()
+        .copied()
+        .find(|q| q.mode == ReleaseMode::Now && r.all_merged(q))
+    {
+        return vec![now_req];
+    }
+    left.releases
+        .iter()
+        .copied()
+        .filter(|q| q.mode == ReleaseMode::Train && r.all_merged(q))
+        .collect()
+}
+
+fn latest_merge_time(r: &Round<'_>, batch: &[&ReleaseRequest]) -> Option<Timestamp> {
+    batch
+        .iter()
+        .flat_map(|q| q.requires.iter())
+        .filter_map(|n| r.merged(*n).and_then(|(_, at)| at))
+        .max()
+}
+
+fn max_level_of(batch: &[&ReleaseRequest]) -> Option<Level> {
+    batch.iter().filter_map(|q| q.max_level).min()
+}
+
+/// `tag_prefix` に合う最新の本番 SemVer タグ。
+fn latest_semver(obs: &Observation, prefix: &str) -> Option<SemVer> {
+    obs.tags
+        .iter()
+        .filter_map(|t| SemVer::parse_tag(&t.name, prefix))
+        .max()
+}
+
+/// 最新本番タグより新しい pre-release タグまたは Release が存在するか。
+fn has_newer_prerelease(obs: &Observation, prefix: &str, current: SemVer) -> bool {
+    let pre_tag = obs
+        .prerelease_tags
+        .iter()
+        .filter_map(|t| SemVer::parse_prerelease_tag(&t.name, prefix))
+        .any(|v| v > current);
+    let pre_rel = obs
+        .releases
+        .iter()
+        .filter(|r| r.is_prerelease)
+        .filter_map(|r| {
+            SemVer::parse_prerelease_tag(&r.tag_name, prefix)
+                .or_else(|| SemVer::parse_tag(&r.tag_name, prefix))
+        })
+        .any(|v| v > current);
+    pre_tag || pre_rel
+}
+
+/// `strategy = "tag"` 用: 対象 PR 群から次版タグを計算する。
+fn compute_next_tag_for_prs(
+    r: &Round<'_>,
+    batch: &[&ReleaseRequest],
+    prs: &[u64],
+) -> std::result::Result<String, String> {
+    let prefix = &r.config.release.tag_prefix;
+    let Some(current) = latest_semver(r.obs, prefix) else {
+        return Err("初回 release (既存の版タグが無い) のため自動では出せない".to_owned());
+    };
+    if has_newer_prerelease(r.obs, prefix, current) {
+        return Err("pre-release のタグまたは Release があるため自動では出せない".to_owned());
+    }
+    let needed = prs
+        .iter()
+        .filter_map(|n| r.obs.prs.get(n))
+        .map(|p| infer_pr_level(&p.title, &p.head_ref))
+        .max()
+        .unwrap_or(Level::Patch);
+    if needed == Level::Major {
+        return Err("major 上げが含まれるため自動では出せない".to_owned());
+    }
+    if let Some(max) = max_level_of(batch)
+        && needed > max
+    {
+        return Err(format!(
+            "必要な上げ幅 ({}) が --max-level {} を超える",
+            needed.name(),
+            max.name()
+        ));
+    }
+    let next = current
+        .bump(needed)
+        .ok_or_else(|| "次の版の計算が上限を超えた".to_owned())?;
+    let tag_name = format!("{prefix}{next}");
+    if r.obs.has_tag_or_release(&tag_name) {
+        return Err(format!("同名のタグまたは Release ({tag_name}) が既にある"));
+    }
+    Ok(tag_name)
+}
+
+/// PR から抽出した次版を検証し、作成するタグ名を返す。
+fn verify_extracted_version(
+    obs: &Observation,
+    config: &MqConfig,
+    batch: &[&ReleaseRequest],
+    extracted: ExtractedVersion,
+) -> std::result::Result<String, String> {
+    let prefix = &config.release.tag_prefix;
+    let Some(current) = latest_semver(obs, prefix) else {
+        return Err("初回 release (既存の版タグが無い) のため自動では出せない".to_owned());
+    };
+    if has_newer_prerelease(obs, prefix, current) {
+        return Err("pre-release のタグまたは Release があるため自動では出せない".to_owned());
+    }
+    let next = match extracted {
+        ExtractedVersion::Release(v) => v,
+        ExtractedVersion::Prerelease => {
+            return Err("pre-release の版のため自動では出せない".to_owned());
+        }
+        ExtractedVersion::None => {
+            return Err("タイトル・branch 名から次版を読み取れない".to_owned());
+        }
+    };
+    let Some(level) = current.diff_level(next) else {
+        return Err(format!("次版 {next} が最新タグ {current} より新しくない"));
+    };
+    if level == Level::Major {
+        return Err(format!(
+            "major 上げ ({current} → {next}) は自動では出せない"
+        ));
+    }
+    if let Some(max) = max_level_of(batch)
+        && level > max
+    {
+        return Err(format!(
+            "上げ幅 ({}: {current} → {next}) が --max-level {} を超える",
+            level.name(),
+            max.name()
+        ));
+    }
+    let tag_name = format!("{prefix}{next}");
+    if obs.has_tag_or_release(&tag_name) {
+        return Err(format!("同名のタグまたは Release ({tag_name}) が既にある"));
+    }
+    Ok(tag_name)
+}
+
+/// 既定 branch head の非 advisory check の合否判定。
+fn check_head_ci(obs: &Observation, config: &MqConfig, now: Timestamp, since: Timestamp) -> CiGate {
+    if obs.head_checks_truncated {
+        return CiGate::Escalate(
+            "既定の branch の check が 100 件を超え、全部は確かめられない".to_owned(),
+        );
+    }
+    let sum = obs.head_check_summary(&config.merge.advisory_checks);
+    if !sum.failed.is_empty() {
+        return CiGate::Escalate(format!(
+            "既定の branch の check が落ちている ({})",
+            few(&sum.failed)
+        ));
+    }
+    if !sum.pending.is_empty() {
+        return CiGate::Wait(
+            format!("既定の branch の check を待つ ({})", few(&sum.pending)),
+            None,
+        );
+    }
+    if sum.total == 0 && !config.merge.allow_no_checks {
+        let settled = plus(since, SETTLE_SECS);
+        return if now < settled {
+            CiGate::Wait(
+                "既定の branch の check が出そろうのを待つ".to_owned(),
+                Some(settled),
+            )
+        } else {
+            CiGate::Escalate("既定の branch に check が 1 つも無い".to_owned())
+        };
+    }
+    CiGate::Pass
+}
+
+/// 版上げ PR / bot release PR の自動 merge 条件判定。
+fn check_release_pr_ready(
+    obs: &Observation,
+    config: &MqConfig,
+    pr: &OpenPr,
+    now: Timestamp,
+    since: Timestamp,
+    draft_is_escalate: bool,
+) -> CiGate {
+    if pr.is_draft {
+        return if draft_is_escalate {
+            CiGate::Escalate(format!("release PR #{} が draft のまま", pr.number))
+        } else {
+            CiGate::Wait(
+                format!("版上げ PR #{} が draft のため待つ", pr.number),
+                None,
+            )
+        };
+    }
+    if pr.mergeable == Mergeable::Conflicting || pr.merge_state == MergeState::Dirty {
+        return CiGate::Escalate(format!("release PR #{} が base と競合している", pr.number));
+    }
+    if pr.merge_state == MergeState::Behind {
+        return CiGate::Escalate(format!(
+            "release PR #{} が {} に追いついていない",
+            pr.number,
+            clean(&obs.default_branch, 60)
+        ));
+    }
+    match pr.review {
+        Review::ChangesRequested => {
+            return CiGate::Escalate(format!(
+                "release PR #{} がレビューで直しを求められている",
+                pr.number
+            ));
+        }
+        Review::Required => {
+            return CiGate::Escalate(format!("release PR #{} にレビューの承認が要る", pr.number));
+        }
+        Review::Fine => {}
+    }
+    if pr.checks_truncated {
+        return CiGate::Escalate(format!(
+            "release PR #{} の check が 100 件を超え、全部は確かめられない",
+            pr.number
+        ));
+    }
+    let sum = pr.check_summary(&config.merge.advisory_checks);
+    if !sum.failed.is_empty() {
+        return CiGate::Escalate(format!(
+            "release PR #{} の check が落ちた ({})",
+            pr.number,
+            few(&sum.failed)
+        ));
+    }
+    if !sum.pending.is_empty() {
+        return CiGate::Wait(
+            format!(
+                "release PR #{} の check を待つ ({})",
+                pr.number,
+                few(&sum.pending)
+            ),
+            None,
+        );
+    }
+    if pr.mergeable == Mergeable::Unknown || pr.merge_state == MergeState::Unknown {
+        return CiGate::Wait(format!("release PR #{} の競合を計算中", pr.number), None);
+    }
+    let settled = plus(
+        sum.last_finished.map_or(since, |t| t.max(since)),
+        SETTLE_SECS,
+    );
+    if pr.merge_state == MergeState::Blocked {
+        return if now < settled {
+            CiGate::Wait(
+                format!(
+                    "release PR #{} の保護の決まりの check が出そろうのを待つ",
+                    pr.number
+                ),
+                Some(settled),
+            )
+        } else {
+            CiGate::Escalate(format!(
+                "release PR #{} が保護の決まりで止められている",
+                pr.number
+            ))
+        };
+    }
+    if sum.total == 0 && !config.merge.allow_no_checks {
+        return if now < settled {
+            CiGate::Wait(
+                format!("release PR #{} の check が 1 つも出ていない", pr.number),
+                Some(settled),
+            )
+        } else {
+            CiGate::Escalate(format!("release PR #{} に check が 1 つも無い", pr.number))
+        };
+    }
+    CiGate::Pass
+}
+
+/// 版上げ PR / bot release PR の merge 方法。
+fn release_merge_method(
+    config: &MqConfig,
+    obs: &Observation,
+) -> std::result::Result<MergeMethod, String> {
+    let want = config.merge.method.or(obs.default_method);
+    match want {
+        Some(w) if obs.allowed_methods.contains(&w) => Ok(w),
+        Some(w) => Err(format!("repo が {} を許していない", w.name())),
+        None => obs
+            .allowed_methods
+            .first()
+            .copied()
+            .ok_or_else(|| "repo が merge の方法を 1 つも許していない".to_owned()),
+    }
+}
+
+fn checks_all_passed(checks: &[CheckObs], truncated: bool, config: &MqConfig) -> bool {
+    if truncated {
+        return false;
+    }
+    let sum = summarize_checks(checks, &config.merge.advisory_checks);
+    sum.failed.is_empty()
+        && sum.pending.is_empty()
+        && (sum.total > 0 || config.merge.allow_no_checks)
+}
+
+/// 同 tree 最適化判定: merge commit の tree が版上げ PR head の tree と一致し、PR 時点の check と第 1 親 (merge 前 main) の必須 check が全通過しているか。
+fn same_tree_ci_ok(obs: &Observation, mp: &MergedPr, config: &MqConfig) -> bool {
+    if !config.release.skip_main_ci_on_same_tree {
+        return false;
+    }
+    let Some(mc) = &mp.merge_commit else {
+        return false;
+    };
+    if mc.oid != obs.head_oid {
+        return false;
+    }
+    let (Some(mc_tree), Some(head_tree)) = (&mc.tree_oid, &mp.head_tree_oid) else {
+        return false;
+    };
+    if mc_tree != head_tree {
+        return false;
+    }
+    if !checks_all_passed(&mp.head_checks, mp.head_checks_truncated, config) {
+        return false;
+    }
+    let Some(first_parent) = mc.parents.first() else {
+        return false;
+    };
+    checks_all_passed(&first_parent.checks, first_parent.checks_truncated, config)
 }
 
 #[cfg(test)]
