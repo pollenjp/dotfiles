@@ -231,6 +231,9 @@ echo "==> claude (前は mise。今は home-manager の nix/pkgs/claude-code)"
 # 引かれる。そこで Claude Code を入れるホストでは、home-manager の profile に claude があるときだけ [tools] から外す
 # (mise unuse -g --no-prune claude)。入れた版は消さない (動いている claude の実体を消さない。mise prune や週 1 回の掃除で消える)。profile に
 # claude がまだ無い (switch の前に --steps bootstrap-mise だけを流した) なら外さずに警告する (外すと claude が無くなる)。
+# 入れた版が残っている間は mise の shim (shims/claude) も残り、対話のシェルでは mise activate が shim の置き場を PATH の頭へ置き直すので、
+# profile の claude より先に引かれる。shim は版の決まらない claude を PATH の shim の置き場の外の最初の claude (素の claude の wrapper か
+# profile の claude) へ渡すので、起きるのは固定した版だが、mise を通る (信頼していない mise.toml のある dir では mise の確認で止まる)。
 #
 # Claude Code を入れないホスト (dotfiles.claude.enable が false。グループ minimum で Claude Code を足していないホストなど) では
 # 外さない。値は ~/.local/state/dotfiles/group.json (nix/home/modules/group.nix) の tools.claude で、ファイル・欄が無い

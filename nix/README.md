@@ -5262,11 +5262,21 @@ token で起きる。`~/.claude` のまま（`CLAUDE_CONFIG_DIR` は付けない
   に足す。package の中（profile の bin）に置かないのは、本物の claude の package（`nix/pkgs/claude-code`）とぶつかり、対話のシェルでは
   `mise activate` が前に足す dir より後ろになるため
 - wrapper は、`CLAUDE_CONFIG_DIR` を付けずに起こされたら token を渡し（受け継いだ `ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN`・
-  `CLAUDE_CODE_OAUTH_TOKEN` は外す）、本物の claude（PATH の claude のうち wrapper でない最初のもの。無ければ home-manager の profile の claude）を
-  起こす。`CLAUDE_CONFIG_DIR` を付けて起こされたら（`claude-<名前>` の launcher・T3 Code・bootstrap）、何もせずに本物の claude を起こす。
-  `claude-<名前>` の launcher と bootstrap の plugin の手順は、wrapper を飛ばして本物の claude を引く
+  `CLAUDE_CODE_OAUTH_TOKEN` は外す）、本物の claude（PATH の claude のうち wrapper でも mise の shim でもない最初のもの。無ければ
+  home-manager の profile の claude）を起こす。`CLAUDE_CONFIG_DIR` を付けて起こされたら（`claude-<名前>` の launcher・T3 Code・bootstrap）、
+  何もせずに本物の claude を起こす。`claude-<名前>` の launcher と bootstrap の plugin の手順も、wrapper と mise の shim を飛ばして
+  本物の claude を引く
+- mise の shim（`~/.local/share/mise/shims/claude`。mise の実行ファイルへの symlink で、辿った先の名前が `mise` のもの）を本物の claude に
+  選ばない。mise に claude の版が残っている（前の setup は claude を mise で入れていた）と shim が出来、対話のシェルでは `mise activate` が
+  shim の置き場を PATH の頭へ置き直すので、profile の本物の claude より先に来る。shim は、版の決まらない claude を PATH の shim の置き場の外の
+  最初の claude へ渡す（mise の設定 `not_found_system_fallback` の既定）ので、選ぶと wrapper に戻ってきて回り、mise が
+  `shim fallback recursion detected for claude` で止める。mise が claude の版を決めている所では、`mise activate` がその版の置き場も PATH に
+  足す（home-manager の profile より前。ふつうは shim の置き場のすぐ前）ので、shim を飛ばしても、shim が起こすのと同じ版が先に見つかる。
+  残った版は `mise prune --yes claude` で消せる（週 1 回の掃除 `dotfiles.cleanup.enable` でも消える。消えると shim も無くなる）。
+  設計は dotfiles-private の ADR 181（`docs/adr/181_claude_wrapper_skip_mise_shim_*`）
 - token が無い・形が違う・権限が緩いと、claude を起こさずに置き方を出して止まる（`claude --version` も止まる。token を使わずに本物の
-  claude を起こすなら `type -a claude` の 2 つ目（wrapper の後ろの、home-manager が入れた本物の claude）のパスを直に打つ）。読み方（ローカル・`op://`）は token のアカウントと同じ
+  claude を起こすなら、`type -a claude` の、wrapper と mise の shim より後ろの claude（home-manager が入れた本物の claude）のパスを
+  直に打つ）。読み方（ローカル・`op://`）は token のアカウントと同じ
 - `claude-account check default` は token のファイルと wrapper の有る無しを見る（宣言の無いホストは `~/.claude/.credentials.json`）。
   `claude-account set-token default` は宣言のあるホストでだけ打てる。`add`・`remove` に `default` は使えない
 - 宣言して switch した後は、立っている hc の core を login の環境で立て直す（core は PATH を立てたときに 1 回だけ読むので、立て直すまで
@@ -6388,8 +6398,10 @@ process の env を写し、SSH で立った Linux の core だけが login 環�
   `~/.cargo/bin` (agent-skills-private の shim の `pjp-skills`。`privateSkills.enable` のホスト) を前に、mise の shim (`~/.local/share/mise/shims`。mise で入れる
   `agy`・`node` など。`herdrCore.enable` のホスト) を最後に足す。`mise activate` は対話のシェルでだけ効くので、前は hc の子から mise の道具 (claude を
   mise で入れていたころの `claude` も。今の claude は home-manager の profile にある) を名前で引けなかった。shim を最後に置くのは、project で mise に入れた道具の shim が Nix の同じ名前の道具を隠さないため (mise の shim は、
-  cwd に版の無い道具だと「No version is set for shim」で落ちる)。対話のシェルでは `mise activate` が install の場所を前に足すので、
-  今までどおり mise の版が先に来る
+  cwd に版の無い道具を PATH の shim の置き場の外の同じ名前の実行ファイルへ渡す (設定 `not_found_system_fallback` の既定) が、先に来ると
+  mise を通ってから渡る: 信頼していない `mise.toml` のある dir では確認で止まり、渡った先が shim を選び直すと回る)。対話のシェルでは
+  `mise activate` が install の場所を前に足すので、今までどおり mise の版が先に来る (`mise activate` は shim の置き場も PATH の頭へ
+  置き直す。設定 `activate_shims` と `not_found_auto_install` の既定。ここで最後に足した並びは、対話のシェルには残らない)
 - 旧 herdr の pane で打った最初の hc (WSL を立ち上げ直した後の `hc ls`・pane の中の `hc server restart --fresh`) から core が立つと、
   pane の `HERDR_*` が hc の子に漏れ、旧 herdr を相手にする道具 (前の hook の `ssh-agent-notice.sh`・`op-reason-guard.sh`、claude-skills の
   `ticket.sh`) が古い herdr を呼んでいた。対話のシェルから立つと、mise の全体の rust の `RUSTUP_TOOLCHAIN` も子に付き、子が claude-skills の

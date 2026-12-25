@@ -22,6 +22,8 @@
 #   - 素の claude の wrapper (~/.local/share/claude-account/bin/claude。dotfiles.claude.tokens.default のホスト) が PATH の先にあっても、
 #     それを飛ばして本物の claude で入れる (plugin の出し入れに token は要らず、token の無い wrapper は止まる)。別の綴りの dir から辿った
 #     先が …/bin/claude-account (claude-account の script) の claude も飛ばす
+#   - mise の shim (mise の実行ファイルへの link。版の決まらない claude は、PATH の shim の置き場の外の最初の claude へ渡す) が wrapper と
+#     一緒に PATH の先にあっても、どちらも通らずに本物の claude で入れる (shim を選ぶと、飛ばしたはずの wrapper に渡る)
 #
 # 偽の claude は、受けた CLAUDE_CONFIG_DIR (無ければ <unset>) と引数を「<env>|<引数>」の形で $HOME/claude.log に 1 行ずつ
 # 残す。FAKE_CLAUDE_FAIL に plugin の名前を空白区切りで渡すと、その plugin install だけ「not found in marketplace」で
@@ -202,6 +204,40 @@ if [[ $(cat "${h}/rc") == 0 && $(cat "${h}/claude.log") == "${want_log}" && ! -e
   ok "辿った先が claude-account の script の claude (別の綴りの dir の wrapper) も飛ばして、本物の claude で入れる"
 else
   ng "別の綴りの wrapper があるとき" "$(detail "${h}")"
+fi
+
+# 8. wrapper と mise の shim が PATH の先にある (setup を対話のシェルから流した並び): どちらも通らずに本物の claude で入れる。
+# 偽の mise は、shim (偽の mise への link) の名前で呼ばれると、その名前を $HOME/mise.log に 1 行残し、本物の mise の shim が版を
+# 決められないときと同じく、PATH の shim の置き場の外の最初の同名の実行ファイル (ここでは偽の wrapper) へ exec する
+shim_home="${work}/mise-shim"
+mkdir -p "${shim_home}/.local/share/claude-account/bin" "${shim_home}/.local/share/mise/shims" "${work}/mise-pkg/bin"
+cp "${bare_home}/.local/share/claude-account/bin/claude" "${shim_home}/.local/share/claude-account/bin/claude"
+{
+  printf '#!%s\n' "${BASH}"
+  cat <<'EOF'
+called=${0##*/}
+shims=${0%/*}
+printf '%s\n' "${called}" >>"${HOME}/mise.log"
+rest="${PATH}:"
+while [[ -n ${rest} ]]; do
+  d=${rest%%:*}
+  rest=${rest#*:}
+  [[ -n ${d} && ${d} != "${shims}" && -f ${d}/${called} && -x ${d}/${called} ]] || continue
+  exec "${d}/${called}" "$@"
+done
+echo "mise ERROR No version is set for shim: ${called}" >&2
+exit 1
+EOF
+} >"${work}/mise-pkg/bin/mise"
+chmod +x "${work}/mise-pkg/bin/mise"
+ln -s "${work}/mise-pkg/bin/mise" "${shim_home}/.local/share/mise/shims/claude"
+h=$(run mise-shim "${shim_home}/.local/share/claude-account/bin:${shim_home}/.local/share/mise/shims:${fakebin}:${coreutils_bin}")
+if [[ $(cat "${h}/rc") == 0 && $(cat "${h}/claude.log") == "${want_log}" && ! -e ${h}/mise.log && ! -e ${h}/warnings ]]; then
+  ok "wrapper と mise の shim が PATH の先にあっても、どちらも通らずに本物の claude で入れる"
+else
+  ng "wrapper と mise の shim があるとき" "$(detail "${h}")
+--- mise.log
+$(cat "${h}/mise.log" 2>/dev/null)"
 fi
 
 echo "== ${pass} passed, ${fail} failed"

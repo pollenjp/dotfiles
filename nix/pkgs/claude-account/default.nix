@@ -1,6 +1,7 @@
 # アカウントを足す管理のコマンド claude-account と、そのアカウントで Claude Code を起こす launcher claude-<名前> と、素の claude を token で
 # 起こす wrapper claude を兼ねる 1 本の script (claude-account.sh)。呼ばれた名前 ($0) で振り分ける。設計は dotfiles-private の
-# docs/adr/082_claude_token_accounts_*・docs/adr/123_claude_token_watch_*・docs/adr/136_default_account_token_*。
+# docs/adr/082_claude_token_accounts_*・docs/adr/123_claude_token_watch_*・docs/adr/136_default_account_token_*・
+# docs/adr/181_claude_wrapper_skip_mise_shim_* (本物の claude を探すとき、mise の shim を選ばない)。
 #
 #   bin/claude-account       script そのもの
 #   bin/claude-<既定の名前>   claude-account への link (claude.nix の accounts。今は personal・work)

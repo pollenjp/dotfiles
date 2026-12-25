@@ -13,6 +13,8 @@
 
 ## Unreleased
 
+- **素の claude を token で起こすホスト (`dotfiles.claude.tokens.default` の宣言のあるホスト) で、対話のシェルの `claude` が `mise ERROR shim fallback recursion detected for claude` で起きない不具合を直しました。** mise に claude の版が残っている (前の setup は claude を mise で入れていました) と mise の shim (`~/.local/share/mise/shims/claude`) が出来、対話のシェルでは `mise activate` が shim の置き場を PATH の頭へ置き直すので、home-manager が入れた本物の claude より先に来ます。素の claude の wrapper (`nix/pkgs/claude-account`) は「PATH の claude のうち自分でない最初のもの」を本物として起こすので shim を選び、shim は版の決まらない claude を PATH の shim の置き場の外の最初の claude (wrapper) へ渡すので、wrapper と shim の間で回っていました。wrapper と `claude-<名前>` の launcher、plugin を入れる `bootstrap-claude-plugins.sh`・`bootstrap-claude-accounts.sh` は、mise の shim (mise の実行ファイルへの symlink) を本物の claude に選ばなくなります。login の環境 (hc の子・`hc exec`) と Windows の起動は変わりません。mise に残った claude の版は `mise prune --yes claude` で消せます (週 1 回の掃除 `dotfiles.cleanup.enable` でも消えます)。
+
 ## 1.23.1 — 2026-12-24
 
 **反映のときにすること**

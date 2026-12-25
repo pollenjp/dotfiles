@@ -76,6 +76,11 @@
 #     - CLAUDE_CONFIG_DIR を付けて起こすと、env に手を出さずに本物の claude を起こす。PATH に自分しか claude が無ければ 127
 #     - check default は token のファイルと wrapper の link を見る。set-token default は default.env に書いて時刻を控える。list は token
 #     - claude-<名前> の launcher は、PATH の先の wrapper を飛ばして本物の claude を起こす
+#     - mise の shim (mise の実行ファイルへの link。版の決まらない claude は、PATH の shim の置き場の外の最初の claude へ渡す) が PATH で
+#       本物の claude より先にあっても、wrapper (token で起こすとき・CLAUDE_CONFIG_DIR を付けたとき) と claude-<名前> の launcher は
+#       shim を通らずに本物の claude を起こす (shim から wrapper に戻って回らない)。PATH の claude が自分と shim だけなら 127
+#     - bootstrap-claude-accounts.sh は、wrapper と mise の shim が PATH で本物の claude より先にあっても、どちらも通らずに本物の
+#       claude で plugin を入れる (token を渡さない)
 #     - audit は宣言した default を「default (素の claude)」として並べ、token が無ければ入れる
 #   宣言で token にした既定のアカウント (6 つ目の引数の package。tokenDefaults = personal。dotfiles-private の ADR 136)
 #     - list は personal を token・既定として出し、work は subscription のまま (token-push は list の種類で流すかを決める)
@@ -89,7 +94,10 @@
 #
 # 偽の claude は受けた env (CLAUDE_CONFIG_DIR・CLAUDE_CODE_OAUTH_TOKEN・ANTHROPIC_API_KEY・ANTHROPIC_AUTH_TOKEN) と引数を
 # $HOME/claude.log に書き、FAKE_CLAUDE_EXIT で終わる。偽の op は inject の stdin の {{ … }} を dummy-op-value に替え、呼ばれた
-# 引数を $HOME/op.log に書く (FAKE_OP_EXIT があれば何も出さずにその値で終わる)。どちらの shebang も $BASH から作る。
+# 引数を $HOME/op.log に書く (FAKE_OP_EXIT があれば何も出さずにその値で終わる)。偽の mise は、shim (偽の mise への link) の名前で
+# 呼ばれると、その名前を $HOME/mise.log に 1 行残し、本物の mise の shim が版を決められないときと同じく、PATH の shim の置き場の外の
+# 最初の同名の実行ファイルへ exec する (同じ process に 8 回目に戻ってきたら、本物と同じ文を出して 1 で終わる)。どの shebang も
+# $BASH から作る。
 
 set -u -o pipefail
 
@@ -154,7 +162,38 @@ while IFS= read -r line; do
 done
 EOF
 } >"${fakebin}/op"
-chmod +x "${fakebin}/claude" "${fakebin}/op"
+# 偽の mise (本物なら store の bin/mise)。shim は shims/<名前> からこのファイルへの link で、呼ばれた名前 ($0) で振り分ける。
+# FAKE_MISE_CHAIN は「<PID>:<戻ってきた回数>」(exec の連鎖は PID が同じ。本物の mise も同じ process の中の繰り返しを数える)
+misebin="${work}/mise-pkg/bin"
+mkdir -p "${misebin}"
+{
+  printf '#!%s\n' "${BASH}"
+  cat <<'EOF'
+called=${0##*/}
+shims=${0%/*}
+printf '%s\n' "${called}" >>"${HOME}/mise.log"
+count=0
+if [[ ${FAKE_MISE_CHAIN-} == "$$:"* ]]; then
+  count=${FAKE_MISE_CHAIN#*:}
+fi
+count=$((count + 1))
+rest="${PATH}:"
+while [[ -n ${rest} ]]; do
+  d=${rest%%:*}
+  rest=${rest#*:}
+  [[ -n ${d} && ${d} != "${shims}" && -f ${d}/${called} && -x ${d}/${called} ]] || continue
+  if ((count >= 8)); then
+    echo "mise ERROR shim fallback recursion detected for ${called}: ${d}/${called} keeps resolving back through mise. Set a version for ${called}, or remove mise's shim for it." >&2
+    exit 1
+  fi
+  export FAKE_MISE_CHAIN="$$:${count}"
+  exec "${d}/${called}" "$@"
+done
+echo "mise ERROR No version is set for shim: ${called}" >&2
+exit 1
+EOF
+} >"${misebin}/mise"
+chmod +x "${fakebin}/claude" "${fakebin}/op" "${misebin}/mise"
 
 # 名前ごとの launcher (package の claude-account への link。$0 の名前で振り分ける)
 linkbin="${work}/link-bin"
@@ -173,6 +212,12 @@ reset_home() {
   printf '# 指示\n' >"${home}/.claude/CLAUDE.md"
   printf '["personal","work"]\n' >"${home}/.local/state/dotfiles/claude-accounts.json"
 }
+# mise の shim の置き場 (mise の既定の場所) と、そこに claude の shim を置く関数 (reset_home が消すので、場面ごとに置き直す)
+mise_shims="${home}/.local/share/mise/shims"
+put_mise_shim() {
+  mkdir -p "${mise_shims}"
+  ln -s "${misebin}/mise" "${mise_shims}/claude"
+}
 
 # $1: 呼ぶ名前 (link-bin の中)、残り: 引数。stdin は STDIN_TEXT (無ければ /dev/null)。out・err・rc を $work に残す
 run() {
@@ -183,14 +228,19 @@ run() {
     printf '%s' "${STDIN_TEXT}" >"${work}/stdin"
     input="${work}/stdin"
   fi
-  rm -f "${home}/claude.log" "${home}/op.log"
+  rm -f "${home}/claude.log" "${home}/op.log" "${home}/mise.log"
   # RUN_NO_CONFIG_DIR: CLAUDE_CONFIG_DIR を渡さない (素の claude の wrapper)。RUN_NO_FAKE_CLAUDE: PATH に偽の claude・op を置かない。
+  # RUN_MISE_SHIM: PATH の、呼ぶ名前の dir のすぐ後ろ (偽の claude より前) に mise の shim の置き場を置く。
   # CLAUDE_ACCOUNT_NOW: 今の時刻 (控えと棚卸し)
-  local path="${linkbin}:${fakebin}:${coreutils_bin}:${jq_bin}:${home}/.local/bin"
+  local path="${linkbin}"
   local -a extra=()
-  if [[ -n ${RUN_NO_FAKE_CLAUDE-} ]]; then
-    path="${linkbin}:${coreutils_bin}:${jq_bin}:${home}/.local/bin"
+  if [[ -n ${RUN_MISE_SHIM-} ]]; then
+    path+=":${mise_shims}"
   fi
+  if [[ -z ${RUN_NO_FAKE_CLAUDE-} ]]; then
+    path+=":${fakebin}"
+  fi
+  path+=":${coreutils_bin}:${jq_bin}:${home}/.local/bin"
   if [[ -z ${RUN_NO_CONFIG_DIR-} ]]; then
     extra+=(CLAUDE_CONFIG_DIR=/somewhere/else)
   fi
@@ -206,8 +256,8 @@ run() {
 }
 rc() { cat "${work}/rc"; }
 detail() {
-  printf 'rc=%s\n--- out\n%s\n--- err\n%s\n--- claude.log\n%s' "$(rc)" "$(cat "${work}/out")" "$(cat "${work}/err")" \
-    "$(cat "${home}/claude.log" 2>/dev/null)"
+  printf 'rc=%s\n--- out\n%s\n--- err\n%s\n--- claude.log\n%s\n--- mise.log\n%s' "$(rc)" "$(cat "${work}/out")" "$(cat "${work}/err")" \
+    "$(cat "${home}/claude.log" 2>/dev/null)" "$(cat "${home}/mise.log" 2>/dev/null)"
 }
 # 出力 (out・err) にダミーの値が無い
 no_values() {
@@ -1243,6 +1293,74 @@ $(cat "${home}/op.log" 2>/dev/null)"
     ok "claude-<名前> の launcher は、PATH の先の wrapper を飛ばして本物の claude を起こす"
   else
     ng "launcher と wrapper" "$(detail)"
+  fi
+  # mise の shim が PATH で本物の claude より先にある (対話のシェルの並び。mise activate が shim の置き場を profile より前に置く)
+  reset_bare
+  put_mise_shim
+  put_bare 'CLAUDE_CODE_OAUTH_TOKEN=dummy-bare-1
+' 600
+  RUN_MISE_SHIM=1 RUN_NO_CONFIG_DIR=1 FAKE_CLAUDE_EXIT=3 run claude -p hi
+  if [[ $(rc) == 3 && ! -e ${home}/mise.log ]] && grep -Fxq 'oauth=dummy-bare-1' "${home}/claude.log" \
+    && grep -Fxq 'dir=<unset>' "${home}/claude.log" && grep -Fxq 'arg=-p' "${home}/claude.log" && grep -Fxq 'arg=hi' "${home}/claude.log" \
+    && no_values; then
+    ok "wrapper: mise の shim が本物の claude より先にあっても、shim を通らずに本物の claude を token で起こす (回らない)"
+  else
+    ng "wrapper (mise の shim。token)" "$(detail)"
+  fi
+  RUN_MISE_SHIM=1 run claude -p hi
+  if [[ $(rc) == 0 && ! -e ${home}/mise.log ]] && grep -Fxq 'dir=/somewhere/else' "${home}/claude.log" \
+    && grep -Fxq 'oauth=dummy-inherited-oauth' "${home}/claude.log"; then
+    ok "wrapper: CLAUDE_CONFIG_DIR を付けて起こしたときも、mise の shim を通らずに本物の claude を起こす"
+  else
+    ng "wrapper (mise の shim。CLAUDE_CONFIG_DIR あり)" "$(detail)"
+  fi
+  RUN_MISE_SHIM=1 RUN_NO_CONFIG_DIR=1 RUN_NO_FAKE_CLAUDE=1 run claude -p hi
+  if [[ $(rc) == 127 && ! -e ${home}/mise.log ]] && grep -Fq 'claude: claude が見つかりません' "${work}/err"; then
+    ok "wrapper: PATH の claude が自分と mise の shim だけなら 127 (shim を起こして自分に戻らない)"
+  else
+    ng "wrapper (mise の shim だけ)" "$(detail)"
+  fi
+  mkdir -p "${home}/.claude-personal"
+  ln -s "${home}/.claude/settings.json" "${home}/.claude-personal/settings.json"
+  RUN_MISE_SHIM=1 run claude-personal -p hi
+  if [[ $(rc) == 0 && ! -e ${home}/mise.log ]] && grep -Fxq "dir=${home}/.claude-personal" "${home}/claude.log" \
+    && grep -Fxq 'oauth=<unset>' "${home}/claude.log"; then
+    ok "claude-<名前> の launcher は、PATH の先の wrapper と mise の shim を通らずに本物の claude を起こす"
+  else
+    ng "launcher と mise の shim" "$(detail)"
+  fi
+  # bootstrap-claude-accounts.sh を、wrapper と mise の shim が本物の claude より先にある PATH (setup を対話のシェルから流した並び) で
+  # 流す。入れる plugin が 1 つあり、~/.claude と既定の 2 つのアカウントの dir に claude plugin … を打つ。wrapper を通ると、
+  # CLAUDE_CONFIG_DIR を付けない ~/.claude の分で token を渡し、~/.claude.json に初めての画面を済ませた印を入れる
+  reset_bare
+  put_mise_shim
+  put_bare 'CLAUDE_CODE_OAUTH_TOKEN=dummy-bare-1
+' 600
+  printf '%s\n' '{"enabledPlugins":{"demo@sample-market":true},"extraKnownMarketplaces":{"sample-market":{"source":{"source":"github","repo":"example-org/sample-market"}}}}' \
+    >"${home}/.claude/settings.json"
+  env -i HOME="${home}" PATH="${home}/.local/share/claude-account/bin:${mise_shims}:${fakebin}:${coreutils_bin}:${jq_bin}" \
+    "${BASH}" "${bootstrap}" >"${work}/bs.out" 2>&1
+  bs_rc=$?
+  want="dir=${home}/.claude-work
+oauth=<unset>
+key=<unset>
+auth=<unset>
+arg=plugin
+arg=install
+arg=demo@sample-market
+arg=-y"
+  if [[ ${bs_rc} == 0 && $(grep -Fc '入れた: demo@sample-market' "${work}/bs.out") == 3 && ! -e ${home}/mise.log && ! -e ${home}/.claude.json ]] \
+    && [[ $(cat "${home}/claude.log" 2>/dev/null) == "${want}" ]] && ! grep -Fq 'dummy-' "${work}/bs.out"; then
+    ok "bootstrap は、wrapper と mise の shim が本物の claude より先にあっても、どちらも通らずに本物の claude で plugin を入れる"
+  else
+    ng "bootstrap (wrapper と mise の shim)" "rc=${bs_rc}
+$(cat "${work}/bs.out")
+--- claude.log
+$(cat "${home}/claude.log" 2>/dev/null)
+--- mise.log
+$(cat "${home}/mise.log" 2>/dev/null)
+--- ~/.claude.json
+$(cat "${home}/.claude.json" 2>/dev/null)"
   fi
   # audit: 宣言した default
   reset_bare

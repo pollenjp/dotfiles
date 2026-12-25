@@ -230,13 +230,17 @@ fi
 # 素の claude の wrapper (dotfiles.claude.tokens.default のホストの ~/.local/share/claude-account/bin/claude。素の claude を token で
 # 起こす。home/modules/claude.nix) は飛ばす。plugin の出し入れに token は要らず、token がまだ無いと wrapper は claude を起こさずに止まる。
 # wrapper は claude-account の script への link なので、PATH の綴りによらず、辿った先が …/bin/claude-account なら飛ばす (readlink -f の
-# 無い古い macOS では、置き場のパスとの一致だけを見る)
+# 無い古い macOS では、置き場のパスとの一致だけを見る)。
+# mise の shim (mise の実行ファイルへの symlink。辿った先の名前が mise) も飛ばす。mise に claude の版が残っている (前の setup が mise で
+# 入れた claude) と、対話のシェルの PATH では shim が profile より前に来る。shim は、版の決まらない claude を PATH の shim の置き場の
+# 外の最初の claude へ渡すので、shim を選ぶと、上で飛ばしたはずの wrapper に渡る (readlink -f の無い古い macOS では見分けられず、
+# shim を選ぶ)
 claude=""
 bare_wrapper="${HOME}/.local/share/claude-account/bin/claude"
 while IFS= read -r c; do
   [[ -n ${c} && ${c} != "${bare_wrapper}" ]] || continue
   real=$(readlink -f -- "${c}" 2>/dev/null) || real=""
-  if [[ ${real} == */bin/claude-account ]]; then
+  if [[ ${real} == */bin/claude-account || ${real##*/} == mise ]]; then
     continue
   fi
   claude=${c}

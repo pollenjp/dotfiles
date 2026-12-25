@@ -27,8 +27,8 @@
 # 宣言のあるホスト (@bareToken@ が 1) では、home/modules/claude.nix が ~/<@bareBinRel@>/claude をこの script への link にし、login の環境と
 # 対話のシェル (mise の後) の PATH の頭に足す。CLAUDE_CONFIG_DIR を付けずに起こされたら ~/.config/claude-accounts/default.env の token を
 # 渡して本物の claude を起こし (CLAUDE_CONFIG_DIR は付けない)、CLAUDE_CONFIG_DIR を付けて起こされたら (claude-<名前> の launcher・T3 Code・
-# bootstrap) 何もせずに本物の claude を起こす。本物の claude は、PATH の claude のうちこの script でない最初のもの (無ければ home-manager の
-# profile の claude。nix/pkgs/claude-code)。
+# bootstrap) 何もせずに本物の claude を起こす。本物の claude は、PATH の claude のうちこの script でも mise の shim でもない最初のもの
+# (無ければ home-manager の profile の claude。nix/pkgs/claude-code)。mise の shim を選ばないわけは find_claude。
 #
 # ## 初めての画面を済ませた印 (.claude.json の hasCompletedOnboarding)
 #
@@ -607,7 +607,7 @@ guidance() {
       "       (Claude Code の会話の中では打たない。token は画面に出るだけで、どこにも保存されない)" \
       "    2. このマシンの端末で claude-account set-token ${bare_name} を打ち、token を貼る (見えない入力。${f} に権限 600 で書く)" \
       "    3. token は 1Password にも入れておく (このマシンから消したときに入れ直せる)" \
-      "  token を使わずに本物の claude を起こすなら (/login の資格情報): type -a claude の 2 つ目 (この wrapper の後ろの、home-manager が入れた本物の claude) のパスを直に打つ。"
+      "  token を使わずに本物の claude を起こすなら (/login の資格情報): type -a claude の、この wrapper と mise の shim (…/mise/shims/claude) より後ろの claude (home-manager が入れた本物の claude) のパスを直に打つ。"
     return 0
   fi
   if is_default "${name}"; then
@@ -1461,7 +1461,15 @@ manager() {
 # --- launcher
 
 # 本物の claude を探して claude に入れる (home-manager が nix/pkgs/claude-code で profile に入れる)。PATH の claude のうち、この script
-# (素の claude の wrapper) でない最初のもの。シェルを通さずに起こされた (PATH に無い) ときは profile の置き場所を直に見る。無ければ 1
+# (素の claude の wrapper) でも mise の shim でもない最初のもの。シェルを通さずに起こされた (PATH に無い) ときは profile の置き場所を
+# 直に見る。無ければ 1
+#
+# mise の shim (mise の実行ファイルへの symlink。辿りきった実体の名前が mise) を本物に選ばない。shim は、版の決まらない道具を PATH の
+# shim の置き場の外の最初の同名の実行ファイルへ渡す (mise の設定 not_found_system_fallback の既定) ので、PATH の頭に wrapper があると
+# 自分に戻ってきて回る。対話のシェルでは mise activate が shim の置き場を home-manager の profile より前に置くので、mise に claude の
+# 版が残っているだけ (前の setup が mise で入れた claude) で、shim が本物より先に来る。mise が claude の版を決めている所では、
+# mise activate がその版の置き場も PATH に足す (home-manager の profile より前。ふつうは shim の置き場のすぐ前) ので、shim を飛ばしても、
+# shim が起こすのと同じ版が先に見つかる
 find_claude() {
   local self c real
   claude=""
@@ -1470,6 +1478,9 @@ find_claude() {
     [[ -n ${c} ]] || continue
     real=$("${cu}/readlink" -f -- "${c}" 2>/dev/null) || real=${c}
     if [[ -n ${self} && ${real} == "${self}" ]]; then
+      continue
+    fi
+    if [[ ${real##*/} == mise ]]; then
       continue
     fi
     claude=${c}

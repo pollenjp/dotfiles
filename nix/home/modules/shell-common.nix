@@ -37,8 +37,11 @@
   # mise.toml の版も選ぶ。
   #
   # 前ではなく最後に足すのは、project で mise に入れた道具の shim が、Nix の同じ名前の道具を隠さないため (mise の shim は、
-  # cwd に版の無い道具だと「No version is set for shim」で落ち、PATH の後ろへは落ちない)。対話のシェルでは mise activate が
-  # install の場所を前に足すので、今までどおり mise の版が先に来る。
+  # cwd に版の無い道具を PATH の shim の置き場の外の同じ名前の実行ファイルへ渡す (設定 not_found_system_fallback の既定) が、
+  # 先に来ると mise を通ってから渡る: 信頼していない mise.toml のある dir では確認で止まり、渡った先が shim を選び直すと回る)。
+  # 対話のシェルでは mise activate が install の場所を前に足すので、今までどおり mise の版が先に来る (mise activate は shim の
+  # 置き場も PATH の頭へ置き直す。設定 activate_shims と not_found_auto_install の既定。ここで最後に足した並びは、対話の
+  # シェルには残らない)。
   #
   # sessionPath ではなく sessionVariablesExtra に書くのは、sessionPath が前に足す形しか持たないため。hm-session-vars.sh の
   # 最後に置かれ、fish には home-manager が babelfish で写す (tests/login-path.nix が bash と fish で読んで確かめる)。
