@@ -274,8 +274,8 @@ FAKE_GHQ_ROOT=/g PATH_EXTRA=${extra_bin} run "${c}" dir
 r2=$(out "${c}")
 FAKE_GHQ_ROOT='' PATH_EXTRA=${extra_bin} run "${c}" dir
 r3=$(out "${c}")
-if [[ ${r1} == /x/y && ${r2} == /g/github.com/pollenjp/dotfiles-private &&
-  ${r3} == "${c}/home/ghq/github.com/pollenjp/dotfiles-private" ]]; then
+if [[ ${r1} == /x/y && ${r2} == /g/github.com/pollenjp/dotfiles-private
+  && ${r3} == "${c}/home/ghq/github.com/pollenjp/dotfiles-private" ]]; then
   ok "dir は \$DOTFILES_PRIVATE_DIR → \$(ghq root)/github.com/pollenjp/dotfiles-private → ~/ghq/… の順"
 else
   ng "dir" "env: ${r1} / ghq: ${r2} / 既定: ${r3}"
@@ -729,9 +729,9 @@ d2=$(cat "${c}/draft/keep.nix")
 run_nix "${c}" draft --base alice@x86_64-linux --flake "${c}/local" --out "${c}/draft/keep.nix" --force
 d3_rc=$(rc "${c}")
 d3=$(cat "${c}/draft/keep.nix")
-if [[ ${d1_rc} == 0 && ${d1} == *"DRAFT base=alice@x86_64-linux name=alice@box"* &&
-  ${d1} == *'programs.git.settings.user.email = "alice@example.test";'* &&
-  ${d2_rc} == 2 && ${d2} == keep && ${d3_rc} == 0 && ${d3} == *DRAFT* ]]; then
+if [[ ${d1_rc} == 0 && ${d1} == *"DRAFT base=alice@x86_64-linux name=alice@box"*
+  && ${d1} == *'programs.git.settings.user.email = "alice@example.test";'*
+  && ${d2_rc} == 2 && ${d2} == keep && ${d3_rc} == 0 && ${d3} == *DRAFT* ]]; then
   ok "draft: 元のホスト・この PC の名前・local の dotfiles の外の行を渡して --out に書き、在れば --force なしで 2"
 else
   ng "draft (--out)" "rc=${d1_rc}/${d2_rc}/${d3_rc} d1=${d1} d2=${d2} $(err "${c}")"
@@ -790,9 +790,9 @@ run_nix "${c}" inspect --flake "${c}/local"
 inspect_new_rc=$(rc "${c}")
 inspect_new=$(out "${c}")
 run_nix "${c}" draft --base alice@x86_64-linux --flake "${c}/local"
-if [[ ${inspect_new_rc} == 0 && ${inspect_new} == *"local: 無い (今の雛形"* && ${inspect_new} == *"手で足したホスト: なし"* &&
-  ${inspect_new} == *"setup が --host なしで選ぶホスト: 決まらない (setup は止まる"* &&
-  ${inspect_new} == *"一致するホスト: alice@x86_64-linux"* && ${inspect_new} != *"local のコメントでない行"* ]] \
+if [[ ${inspect_new_rc} == 0 && ${inspect_new} == *"local: 無い (今の雛形"* && ${inspect_new} == *"手で足したホスト: なし"*
+  && ${inspect_new} == *"setup が --host なしで選ぶホスト: 決まらない (setup は止まる"*
+  && ${inspect_new} == *"一致するホスト: alice@x86_64-linux"* && ${inspect_new} != *"local のコメントでない行"* ]] \
   && [[ $(rc "${c}") == 0 ]] && grep -qF 'DRAFT base=alice@x86_64-linux name=alice@box' "${c}/out" \
   && ! grep -qF 'option の外の行' "${c}/out"; then
   ok "今の雛形の形の flake: inspect は local が無いことと setup の選ぶホストが決まらないことを出し、draft は notes なしで描く"
@@ -840,8 +840,8 @@ r_old=$(rc "${c}")
 e_old=$(err "${c}")
 run_nix "${c}" compare --base alice@x86_64-linux --private "${c}/pw" --flake "${c}/local" --name nobody@box
 r_missing=$(rc "${c}")
-if [[ ${r_differ} == 1 && ${o_differ} == *"ccPages.port: 7801 → 7802"* && ${r_new} == 4 && ${e_new} == *"新しい形の誤り"* &&
-  ${r_old} == 3 && ${e_old} == *"旧い形の誤り"* && ${r_missing} == 2 ]]; then
+if [[ ${r_differ} == 1 && ${o_differ} == *"ccPages.port: 7801 → 7802"* && ${r_new} == 4 && ${e_new} == *"新しい形の誤り"*
+  && ${r_old} == 3 && ${e_old} == *"旧い形の誤り"* && ${r_missing} == 2 ]]; then
   ok "compare: 違えば 1 と config.dotfiles の違い、新しい形が落ちれば 4、旧い形が落ちれば 3、登録のファイルが無ければ 2"
 else
   ng "compare (違う・落ちる)" "違う=${r_differ} (${o_differ}) 新=${r_new} (${e_new}) 旧=${r_old} (${e_old}) 無い=${r_missing}"
@@ -881,9 +881,9 @@ r_only=$(rc "${c}")
 o_only=$(out "${c}")
 run_nix "${c}" draft --base alice@x86_64-linux --flake "${c}/local"
 d_type=$(err "${c}")
-if [[ ${r_only} == 0 && ${o_only} == *"同じ (shared/ の値だけ違う)"* && ${o_only} == *"shared/ の module: release-age.nix ("* &&
-  ${o_only} == *'mise.releaseAgeOverrides: [] → [{"reason":"全ホスト"}]'* && ${o_only} == *"登録でこの PC に増える"* &&
-  ${o_only} != *ccPages.port* && ${o_only} != *"を外して評価する"* && ${d_type} != *"を外して描いた"* ]]; then
+if [[ ${r_only} == 0 && ${o_only} == *"同じ (shared/ の値だけ違う)"* && ${o_only} == *"shared/ の module: release-age.nix ("*
+  && ${o_only} == *'mise.releaseAgeOverrides: [] → [{"reason":"全ホスト"}]'* && ${o_only} == *"登録でこの PC に増える"*
+  && ${o_only} != *ccPages.port* && ${o_only} != *"を外して評価する"* && ${d_type} != *"を外して描いた"* ]]; then
   ok "compare: shared/ を外した新しい形が旧い形と同じなら 0 (同じ。shared/ の値だけ違う) とし、shared/ が足す値を別に出す"
 else
   ng "compare (shared/ の値だけ違う)" "rc=${r_only} ${o_only} $(err "${c}") draft: ${d_type}"
@@ -897,8 +897,8 @@ run_nix "${c}" compare --base alice@x86_64-linux --private "${c}/pw" --flake "${
 r_split=$(rc "${c}")
 host_part=$(sed -n '/^→/,/shared\/ が足す値/p' "${c}/out")
 shared_part=$(sed -n '/shared\/ が足す値/,$p' "${c}/out")
-if [[ ${r_split} == 1 && ${host_part} == *"ccPages.port: 7801 → 7802"* && ${host_part} != *releaseAgeOverrides* &&
-  ${shared_part} == *'mise.releaseAgeOverrides: [] → [{"reason":"全ホスト"}]'* && ${shared_part} != *ccPages.port* ]]; then
+if [[ ${r_split} == 1 && ${host_part} == *"ccPages.port: 7801 → 7802"* && ${host_part} != *releaseAgeOverrides*
+  && ${shared_part} == *'mise.releaseAgeOverrides: [] → [{"reason":"全ホスト"}]'* && ${shared_part} != *ccPages.port* ]]; then
   ok "compare: shared/ を外しても違えば 1。ホストのファイルの違いと、shared/ が足す値を分けて出す"
 else
   ng "compare (shared/ を外しても違う)" "rc=${r_split} $(out "${c}") $(err "${c}")"
@@ -928,9 +928,9 @@ printf '# FAKE_NEEDS_SHARED: shared/ の option が無い\n' >>"${c}/pw/nix/host
 run_nix "${c}" compare --base alice@x86_64-linux --private "${c}/pw" --flake "${c}/local"
 r_needs=$(rc "${c}")
 o_needs=$(out "${c}")
-if [[ ${r_conflict} == 4 && ${e_conflict} == *"定義がぶつかる"* && ${r_needs} == 1 &&
-  ${o_needs} == *"shared/ を外した新しい形を評価できない"* && ${o_needs} == *"shared/ の option が無い"* &&
-  ${o_needs} == *'mise.releaseAgeOverrides: [] → [{"reason":"全ホスト"}]'* ]]; then
+if [[ ${r_conflict} == 4 && ${e_conflict} == *"定義がぶつかる"* && ${r_needs} == 1
+  && ${o_needs} == *"shared/ を外した新しい形を評価できない"* && ${o_needs} == *"shared/ の option が無い"*
+  && ${o_needs} == *'mise.releaseAgeOverrides: [] → [{"reason":"全ホスト"}]'* ]]; then
   ok "compare: shared/ を足した形が落ちれば 4。shared/ を外した形だけが落ちれば、原因を出して shared/ を含めた形で比べる"
 else
   ng "compare (shared/ の形が落ちる)" "衝突=${r_conflict} (${e_conflict}) 外すと落ちる=${r_needs} (${o_needs} $(err "${c}"))"
@@ -966,8 +966,8 @@ cp -R "${c}/private/nix" "${c}/clone.before"
 run_nix "${c}" compare --base alice@box --private "${c}/pw" --flake "${c}/local"
 r_reg=$(rc "${c}")
 o_reg=$(out "${c}")
-if [[ ${r_reg} == 1 && ${o_reg} == *"shared/ (release-age.nix) を外して評価する"* && ${o_reg} == *"ccPages.port: 7801 → 7802"* &&
-  ${o_reg} == *"shared/ は clone と作業ツリーで同じ"* && ${o_reg} != *releaseAgeOverrides* && ${o_reg} != *"登録でこの PC に増える"* ]]; then
+if [[ ${r_reg} == 1 && ${o_reg} == *"shared/ (release-age.nix) を外して評価する"* && ${o_reg} == *"ccPages.port: 7801 → 7802"*
+  && ${o_reg} == *"shared/ は clone と作業ツリーで同じ"* && ${o_reg} != *releaseAgeOverrides* && ${o_reg} != *"登録でこの PC に増える"* ]]; then
   ok "compare: 元のホストが登録したホストなら、旧い形からも clone の shared/ を外してホストのファイルどうしで比べ、shared/ が同じならそう出す"
 else
   ng "compare (元のホストが登録したホスト)" "rc=${r_reg} ${o_reg} $(err "${c}")"
@@ -981,8 +981,8 @@ o_same=$(out "${c}")
 run_nix "${c}" compare --base alice@box --private "${c}/private" --flake "${c}/local"
 r_clone=$(rc "${c}")
 o_clone=$(out "${c}")
-if [[ ${r_same} == 0 && ${o_same} == *"世代の中身は変わらない"* && ${o_same} != *"shared/ の値だけ違う"* &&
-  ${o_same} != *releaseAgeOverrides* && ${r_clone} == 0 && ${o_clone} == *"世代の中身は変わらない"* ]]; then
+if [[ ${r_same} == 0 && ${o_same} == *"世代の中身は変わらない"* && ${o_same} != *"shared/ の値だけ違う"*
+  && ${o_same} != *releaseAgeOverrides* && ${r_clone} == 0 && ${o_clone} == *"世代の中身は変わらない"* ]]; then
   ok "compare: 登録したホストを元に、ホストのファイルも shared/ も同じなら 0 で「世代の中身は変わらない」(clone との比べ直しも)"
 else
   ng "compare (登録したホスト・同じ)" "作業ツリー: rc=${r_same} ${o_same} / clone: rc=${r_clone} ${o_clone} $(err "${c}")"
@@ -994,8 +994,8 @@ printf '# FAKE_DOTFILES: mise.releaseAgeOverrides [{"reason":"全ホスト"},{"r
 run_nix "${c}" compare --base alice@box --private "${c}/pw" --flake "${c}/local"
 r_moved=$(rc "${c}")
 o_moved=$(out "${c}")
-if [[ ${r_moved} == 0 && ${o_moved} == *"同じ (shared/ の値だけ違う)"* && ${o_moved} == *"clone と作業ツリーの shared/ が違う"* &&
-  ${o_moved} == *'mise.releaseAgeOverrides: [] → [{"reason":"全ホスト"},{"reason":"新しい項目"}]'* ]]; then
+if [[ ${r_moved} == 0 && ${o_moved} == *"同じ (shared/ の値だけ違う)"* && ${o_moved} == *"clone と作業ツリーの shared/ が違う"*
+  && ${o_moved} == *'mise.releaseAgeOverrides: [] → [{"reason":"全ホスト"},{"reason":"新しい項目"}]'* ]]; then
   ok "compare: 登録したホストを元に、作業ツリーの shared/ だけが clone と違えば 0 (shared/ の値だけ違う) とし、作業ツリーの shared/ の値を出す"
 else
   ng "compare (登録したホスト・shared/ だけ違う)" "rc=${r_moved} ${o_moved} $(err "${c}")"
@@ -1012,8 +1012,8 @@ run_nix "${c}" compare --base alice@box --private "${c}/pw" --flake "${c}/local"
 r_cneeds=$(rc "${c}")
 e_cneeds=$(err "${c}")
 mv "${c}/needs.before" "${c}/private/nix/hosts/alice@box.nix"
-if [[ ${r_dneeds} == 3 && ${e_dneeds} == *"shared/ (release-age.nix) を外して評価した"* && ${e_dneeds} == *"shared/ の option が無い"* &&
-  ${r_cneeds} == 3 && ${e_cneeds} == *"shared/ (release-age.nix) を外して評価した"* ]]; then
+if [[ ${r_dneeds} == 3 && ${e_dneeds} == *"shared/ (release-age.nix) を外して評価した"* && ${e_dneeds} == *"shared/ の option が無い"*
+  && ${r_cneeds} == 3 && ${e_cneeds} == *"shared/ (release-age.nix) を外して評価した"* ]]; then
   ok "draft・compare: 登録したホストが shared/ に頼っていれば、3 で止まり shared/ を外して評価したことを出す"
 else
   ng "draft・compare (shared/ に頼るホスト)" "draft: rc=${r_dneeds} ${e_dneeds} / compare: rc=${r_cneeds} ${e_cneeds}"
@@ -1025,8 +1025,8 @@ e_out_pw=$(err "${c}")
 run_nix "${c}" compare --base alice@box --private "${c}/pw" --flake "${c}/local" --out "${c}/private/nix/cw"
 r_out_clone=$(rc "${c}")
 e_out_clone=$(err "${c}")
-if [[ ${r_out_pw} == 2 && ${e_out_pw} == *"作業ツリーの nix/ の中"* && ${r_out_clone} == 2 &&
-  ${e_out_clone} == *"dotfiles-private の nix/ の中"* && ! -e ${c}/pw/nix/cw && ! -e ${c}/private/nix/cw ]]; then
+if [[ ${r_out_pw} == 2 && ${e_out_pw} == *"作業ツリーの nix/ の中"* && ${r_out_clone} == 2
+  && ${e_out_clone} == *"dotfiles-private の nix/ の中"* && ! -e ${c}/pw/nix/cw && ! -e ${c}/private/nix/cw ]]; then
   ok "compare: --out が作業ツリーの nix/ やローカル flake の読む dotfiles-private の nix/ の中なら、作る前に 2"
 else
   ng "compare (--out の置き場所)" "作業ツリー: rc=${r_out_pw} ${e_out_pw} / clone: rc=${r_out_clone} ${e_out_clone}"
@@ -1034,8 +1034,8 @@ fi
 run_nix "${c}" draft --base alice@box --flake "${c}/local"
 d_rc=$(rc "${c}")
 d_out=$(out "${c}")
-if [[ ${d_rc} == 0 && ${d_out} == *"VALUE ccPages.port 7801"* && ${d_out} == *"VALUE mise.releaseAgeOverrides []"* &&
-  ${d_out} != *'"全ホスト"'* ]] && grep -qF 'shared/ (release-age.nix) を外して描いた' "${c}/err"; then
+if [[ ${d_rc} == 0 && ${d_out} == *"VALUE ccPages.port 7801"* && ${d_out} == *"VALUE mise.releaseAgeOverrides []"*
+  && ${d_out} != *'"全ホスト"'* ]] && grep -qF 'shared/ (release-age.nix) を外して描いた' "${c}/err"; then
   ok "draft: 元のホストが登録したホストなら、clone の shared/ を外して描く (shared/ の値をホストのファイルに書かない)"
 else
   ng "draft (元のホストが登録したホスト)" "rc=${d_rc} ${d_out} $(err "${c}")"

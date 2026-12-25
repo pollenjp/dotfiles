@@ -286,8 +286,8 @@ DOTFILES_HOST=alice@x86_64-linux run "${c}" --which-host
 r_env="$(rc "${c}") $(out "${c}")"
 DOTFILES_HOST=alice@x86_64-linux run "${c}" --which-host --host alice@wsl
 r_opt="$(rc "${c}") $(out "${c}")"
-if [[ ${r_private} == "0 alice@box"$'\t'"private" && ${r_local} == "0 tmp"$'\t'"local" &&
-  ${r_env} == "0 alice@x86_64-linux"$'\t'"DOTFILES_HOST" && ${r_opt} == "0 alice@wsl"$'\t'"--host" ]]; then
+if [[ ${r_private} == "0 alice@box"$'\t'"private" && ${r_local} == "0 tmp"$'\t'"local"
+  && ${r_env} == "0 alice@x86_64-linux"$'\t'"DOTFILES_HOST" && ${r_opt} == "0 alice@wsl"$'\t'"--host" ]]; then
   ok "--which-host: --host → DOTFILES_HOST → ローカル flake のホスト → dotfiles-private のこの PC のホスト の順"
 else
   ng "--which-host (順)" "private=${r_private} / local=${r_local} / env=${r_env} / --host=${r_opt}"

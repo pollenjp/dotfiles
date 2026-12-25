@@ -250,7 +250,7 @@ Antigravity CLI のどれか) を揃えてから private な repo を足す流�
    | --- | --- | --- | --- |
    | Git for Windows | `Git.Git` | `2.56.1.2` (`-GitVersion`) | machine の scope (`C:\Program Files\Git`)。インストーラーの選択肢は既定のまま。入れたての Windows 11 の winget (v1.11.510) は、昇格していないと machine の scope の source を開けず、`Failed to open the predefined source` (`0x80070005`) で落ちる。そのときだけ、同じ引数を昇格した winget で打ち直す (System32 の Windows PowerShell を UAC で昇格させて打つ。UAC の確認は Git の installer の代わりにそこで 1 回出る。普段のアカウントが管理者でない PC で、昇格した側のアカウントに winget が無ければ、そのアカウントと登録の手を出す) |
    | GitHub CLI (`-Gh`・`-Private` だけ) | `GitHub.cli` | `2.106.1` (`-GhVersion`) | MSI (`C:\Program Files\GitHub CLI`)。`--silent` を付けないので、UAC と進み具合の小さな窓が出る (per-machine の MSI は、quiet だと管理者でない PowerShell から UAC を出せずに落ちる) |
-   | PowerShell 7 | `Microsoft.PowerShell` | `7.6.10.0` (`-PwshVersion`) | 入っていないときだけ入れる。普段のアカウントが管理者の PC は MSIX (`--installer-type msix`。ユーザー単位に入るので UAC は出ない。`--silent`)、管理者でない PC は MSI (`--installer-type wix --custom "USE_MU=0 ENABLE_MU=0"`。`C:\Program Files\PowerShell\7`。`--silent` を付けないので、UAC で管理者の資格情報を入れる。Microsoft Update の更新には入れない)。管理者でない PC で MSIX しか無ければ MSI を `--force` で足す (入っている MSIX があると、winget は install を upgrade に替えて止まるため)。入れた直後に、7.6 の線に留める pin (`--version 7.6.*`) を足す。7.6 (LTS) の MSIX は package `Microsoft.PowerShell-LTS` で、7.7 からの MSIX (別の package `Microsoft.PowerShell`) へは上がらない。7.7 からは MSI も無い |
+   | PowerShell 7 | `Microsoft.PowerShell` | `7.6.11.0` (`-PwshVersion`) | 入っていないときだけ入れる。普段のアカウントが管理者の PC は MSIX (`--installer-type msix`。ユーザー単位に入るので UAC は出ない。`--silent`)、管理者でない PC は MSI (`--installer-type wix --custom "USE_MU=0 ENABLE_MU=0"`。`C:\Program Files\PowerShell\7`。`--silent` を付けないので、UAC で管理者の資格情報を入れる。Microsoft Update の更新には入れない)。管理者でない PC で MSIX しか無ければ MSI を `--force` で足す (入っている MSIX があると、winget は install を upgrade に替えて止まるため)。入れた直後に、7.6 の線に留める pin (`--version 7.6.*`) を足す。7.6 (LTS) の MSIX は package `Microsoft.PowerShell-LTS` で、7.7 からの MSIX (別の package `Microsoft.PowerShell`) へは上がらない。7.7 からは MSI も無い |
    | Visual Studio Build Tools 2022 (`-Rust`・`-Private` だけ) | `Microsoft.VisualStudio.2022.BuildTools` | `17.14.45` (`-VsBuildToolsVersion`) | C++ のワークロード (`Workload.VCTools`。必須の部品だけ)・x64 の MSVC (`VC.Tools.x86.x64`)・Windows SDK (`Windows11SDK.26100`)・英語の言語パック。MSVC と SDK は rustup が自分で入れるときと同じ部品。`--silent` を付けないので、UAC と進み具合の窓が出る。数 GB を落とすので 10 分以上かかることがある |
    | rustup (`-Rust`・`-Private` だけ) | `Rustlang.Rustup` | `1.29.3` (`-RustupVersion`) | 既定の host を MSVC (`--default-host x86_64-pc-windows-msvc`) にし、toolchain は入れない (`--default-toolchain none`。版は runner の `rust-toolchain.toml` が決める)。自己更新を止める (`rustup set auto-self-update disable`) |
 
@@ -365,7 +365,7 @@ MSIX は使う人ごとに登録され、実体は `C:\Program Files\WindowsApps
   ユーザーの PATH の実行エイリアスより先に当たる:
 
   ```powershell
-  winget install --id Microsoft.PowerShell --exact --source winget --version 7.6.10.0 --installer-type wix --custom "USE_MU=0 ENABLE_MU=0" --force   # UAC が出る
+  winget install --id Microsoft.PowerShell --exact --source winget --version 7.6.11.0 --installer-type wix --custom "USE_MU=0 ENABLE_MU=0" --force   # UAC が出る
   ```
 
   `--force` を付けるのは、入っている MSIX があると、winget が install を upgrade に替えて止まるため (MSIX から MSI へは替えない。`winget install --help`
@@ -3648,7 +3648,7 @@ Windows の starship (プロンプト) を、Linux と同じ形に揃える (dot
 
 | winget の ID | 固定した版 (`-Version` の既定値) | 置き場所 (`%LOCALAPPDATA%\Microsoft\WinGet\Packages\` の下) |
 | --- | --- | --- |
-| `Starship.Starship` | `1.27.0` | `Starship.Starship_Microsoft.Winget.Source_8wekyb3d8bbwe\starship.exe` |
+| `Starship.Starship` | `1.28.1` | `Starship.Starship_Microsoft.Winget.Source_8wekyb3d8bbwe\starship.exe` |
 
 | 打つもの | すること |
 | --- | --- |

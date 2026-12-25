@@ -252,8 +252,8 @@ fi
 in=$(jq -cn --arg c "sed -n '1,250p' ${HOME}/.codex/skills/brainstorming/SKILL.md" '{hook_event_name: "PostToolUse", session_id: "s", tool_name: "Bash", tool_input: {command: $c}, tool_response: "---\nname: brainstorming\n"}')
 out=$(bash "${adapter}" "${claude_hooks}/run-through-nudge.sh" <<<"${in}")
 msg=$(jq -r '.hookSpecificOutput.additionalContext' <<<"${out}")
-if [[ $(jq -r '.hookSpecificOutput.hookEventName' <<<"${out}") == PostToolUse &&
-${msg} == "[走り切り] superpowers:brainstorming を読んだ。"*"(~/.codex/AGENTS.md「方針を承認したら PR まで走り切る」)"* ]]; then
+if [[ $(jq -r '.hookSpecificOutput.hookEventName' <<<"${out}") == PostToolUse
+  && ${msg} == "[走り切り] superpowers:brainstorming を読んだ。"*"(~/.codex/AGENTS.md「方針を承認したら PR まで走り切る」)"* ]]; then
   ok "本物の run-through-nudge.sh が superpowers の skill の SKILL.md を読んだ後に、~/.codex/AGENTS.md を指す念押しを返す"
 else
   ng "run-through-nudge.sh との結合" "${out}"

@@ -108,8 +108,8 @@ echo "== bootstrap-child-rules.sh: ${script}"
 # 1. 揃った
 h=$(new_home ok $'child-rules.md: x\nstate=same\n既定と同じ')
 run "${h}"
-if [[ $(cat "${h}/rc") == 0 && $(cat "${h}/calls") == "child rules sync --source ${source_file}" &&
-$(cat "${h}/stdout") == *$'state=same\n既定と同じ'* && ! -s ${h}/stderr && ! -s ${h}/warnings ]]; then
+if [[ $(cat "${h}/rc") == 0 && $(cat "${h}/calls") == "child rules sync --source ${source_file}"
+  && $(cat "${h}/stdout") == *$'state=same\n既定と同じ'* && ! -s ${h}/stderr && ! -s ${h}/warnings ]]; then
   ok "checkout の正本を渡して 1 回打ち、出力を出して 0 で終わる"
 else
   ng "揃った" "$(detail "${h}")"

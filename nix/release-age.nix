@@ -35,13 +35,7 @@
     #    書いたら flake-lock-age.sh update で nixpkgs-exceptions を選び直す。
     #
     #   { packages = [ "foo" ]; date = "2026-10-23"; reason = "CVE-…: foo 1.2.3 の修正"; }
-    fromNixpkgs = [
-      {
-        packages = [ "neovim" ];
-        date = "2026-12-15";
-        reason = "CVE-2026-152809: neovim 0.13.0 の修正が 2026-12-15 の公開 (nixpkgs-27.05pre1142437.72a34294124e) に入った";
-      }
-    ];
+    fromNixpkgs = [ ];
 
     # 3. 一部 (upstream から): package を upstream の配布物から取る (nixpkgs のどの公開にも修正版がまだ無いとき)。
     #    中身は nix/pkgs/upstream/<package>.nix (version はその版と同じにする)。普段の pin の nixpkgs の版が
