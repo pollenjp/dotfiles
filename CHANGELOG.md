@@ -13,6 +13,8 @@
 
 ## Unreleased
 
+- **Nix の `flake.lock` と Windows の `starship`・bootstrap の `PowerShell 7` を脆弱性修正版へ更新しました。** `nix/flake.lock` を 7 日猶予 (`flake-lock-age.sh update`) で更新して `git` `2.56.1` (`CVE-2026-111760`・`CVE-2026-105437` 等の修正) と `starship` `1.28.0` (`GHSA-r2hw-7cvg-2mf3` の修正) を取り込み、`nix/release-age.nix` の期限切れの `neovim` 例外を削除、`nix/vulnxscan-whitelist.csv` から解消済み 12 行 (`git` `2.56.0` の 6 件・`sqlite` `CVE-2026-119586`・`libjpeg-turbo` `OSV-2026-1068`・`gnutls` `CVE-2026-1584`・`perl` 3 件) を削除して `sqlite` 新規 FTS5 CVE 4 件 (`CVE-2026-154739`〜`CVE-2026-154742`) の表記を `3.54.1` に揃えました。あわせて Windows の `win/starship/Install-Starship.ps1` の固定版を `1.27.0` から `1.28.1` (`GHSA-r2hw-7cvg-2mf3`・`GHSA-m9f3-8c77-j6v5` の修正。7 日猶予の nixpkgs pin が `1.28.0` までのため Windows 先行) へ、`win/bootstrap/Install-Bootstrap.ps1` の PowerShell 7 の固定版 (未導入マシンへ入れる版) を `7.6.10.0` から `7.6.11.0` (`CVE-2026-142658` の修正) へ上げ、`Install-Bootstrap.Tests.ps1` と `win/README.md` の版の写しを更新しました。反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` (手順 `starship` が揃え、PowerShell 7 が既に入っている Windows では winget 等で `7.6.11.0` 以上へ更新) です。
+
 - **Windows の手順 `gcloud` がエラーで止まり、Google Cloud CLI (`gcloud`) を入れられない不具合を直しました。** `win/gcloud/Install-Gcloud.ps1` が、置き場所で動いているプロセスを数える所で、0 件のときに空の配列でなく `$null` を受け取り、`.Count` の例外で止まっていました (PowerShell の `if` の式は、中の `@( )` をほどいて返します)。gcloud の入っていない PC では必ず起きるので、1.21.0 で手順を足してから、この手順では入れられませんでした。0 件でも 1 件でも配列のまま数えるようにし、「入っていない」「揃っている」「ファイルが 1 つ欠けていて、プロセスが 1 つ動いている」の 3 つの場面の試験を足しました。反映すると、`windowsGcloud` が on の PC (グループ `almost`・`all` の既定) に gcloud が入ります (落とす zip は約 107 MB。UAC は出ません)。
 
 ## 1.23.1 — 2026-12-24
