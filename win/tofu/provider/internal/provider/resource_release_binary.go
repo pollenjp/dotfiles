@@ -442,6 +442,10 @@ func (r *ReleaseBinaryResource) deployArtifact(ctx context.Context, plan *releas
 }
 
 func (r *ReleaseBinaryResource) fetchURL(ctx context.Context, rawURL string) ([]byte, error) {
+	return fetchURLBytes(ctx, r.cfg.Backend.HTTPClient, rawURL)
+}
+
+func fetchURLBytes(ctx context.Context, client *http.Client, rawURL string) ([]byte, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse url %s: %w", rawURL, err)
@@ -461,7 +465,6 @@ func (r *ReleaseBinaryResource) fetchURL(ctx context.Context, rawURL string) ([]
 	if err != nil {
 		return nil, err
 	}
-	client := r.cfg.Backend.HTTPClient
 	if client == nil {
 		client = http.DefaultClient
 	}

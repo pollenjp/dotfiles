@@ -96,6 +96,10 @@ func (p *WindotfilesProvider) Resources(_ context.Context) []func() resource.Res
 		NewEnvVarResource,
 		NewUserPathResource,
 		NewWingetPackageResource,
+		NewRegistryValueResource,
+		NewMsiPackageResource,
+		NewScheduledTaskResource,
+		NewSkillDeployResource,
 	}
 }
 
