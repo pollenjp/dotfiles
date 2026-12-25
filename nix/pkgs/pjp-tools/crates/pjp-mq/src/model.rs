@@ -15,6 +15,12 @@ pub use pjp_hc_child::mqbox::{
     CallerInfo, EventKind, OutboxEvent, SCHEMA, check_schema, iso, str_list,
 };
 
+/// 日本時間の日付 (`YYYY-MM-DD`)。
+pub fn jst_date(now: Timestamp) -> String {
+    let d = now.to_jst();
+    format!("{:04}-{:02}-{:02}", d.year, d.month, d.day)
+}
+
 /// host を省いたときの host。
 pub const GITHUB: &str = "github.com";
 
@@ -444,19 +450,67 @@ impl DispatchRecord {
     }
 }
 
+/// release 専用ワーカーの占有札 owner の接頭辞 (`mq-worker:<端末住所>`)。
+pub const WORKER_LEASE_PREFIX: &str = "mq-worker:";
+
+/// release 専用ワーカーの起動控え (二重起動防止)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerLeaseRecord {
+    /// hc の端末名 (`pjp-mq-rel-<short>`)。
+    pub name: String,
+    /// 起動した端末の住所 (起動中は None)。
+    pub terminal: Option<String>,
+    /// herdr-app の space ID (作成できたときのみ)。
+    pub space: Option<String>,
+    pub spawned_at: Timestamp,
+}
+
+impl WorkerLeaseRecord {
+    pub fn to_json(&self) -> Value {
+        let mut v = json!({
+            "name": self.name,
+            "spawned_at": iso(self.spawned_at),
+        });
+        if let Some(t) = &self.terminal {
+            v["terminal"] = json!(t);
+        }
+        if let Some(s) = &self.space {
+            v["space"] = json!(s);
+        }
+        v
+    }
+
+    pub fn from_json(v: &Value) -> Option<Self> {
+        Some(Self {
+            name: v["name"].as_str().filter(|s| !s.is_empty())?.to_owned(),
+            terminal: v["terminal"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned),
+            space: v["space"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned),
+            spawned_at: parse_time(v["spawned_at"].as_str()?).ok()?,
+        })
+    }
+}
+
 /// 占有札 (`lease.json`。repo に 1 枚)。期限が過ぎれば無いのと同じ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lease {
-    /// 持ち主 ([`CallerInfo::key`] か、人が決めた名前、または機械 release の固定名)。
+    /// 持ち主 ([`CallerInfo::key`] か、人が決めた名前、または機械 release / release 専用ワーカーの持ち主名)。
     pub owner: String,
     pub purpose: LeasePurpose,
     pub acquired_at: Timestamp,
     pub expires_at: Timestamp,
     pub reason: String,
-    /// 番として渡した札、または機械 release の札なら、当たる依頼の id。会話が自分で取った札なら空。
+    /// 番として渡した札、または機械 release / release 専用ワーカーの札なら、当たる依頼の id。会話が自分で取った札なら空。
     pub intent_ids: Vec<String>,
     /// workflow-dispatch 起動済みの控え (None は通常の札)。
     pub dispatch: Option<DispatchRecord>,
+    /// release 専用ワーカー起動済みの控え (None は通常の札)。
+    pub worker: Option<WorkerLeaseRecord>,
 }
 
 impl Lease {
@@ -473,12 +527,20 @@ impl Lease {
         if let Some(d) = &self.dispatch {
             v["dispatch"] = d.to_json();
         }
+        if let Some(w) = &self.worker {
+            v["worker"] = w.to_json();
+        }
         v
     }
 
     pub fn from_json(v: &Value) -> Option<Self> {
         let dispatch = if v.get("dispatch").is_some_and(|d| !d.is_null()) {
             Some(DispatchRecord::from_json(&v["dispatch"])?)
+        } else {
+            None
+        };
+        let worker = if v.get("worker").is_some_and(|w| !w.is_null()) {
+            Some(WorkerLeaseRecord::from_json(&v["worker"])?)
         } else {
             None
         };
@@ -490,6 +552,7 @@ impl Lease {
             reason: v["reason"].as_str().unwrap_or_default().to_owned(),
             intent_ids: str_list(&v["intent_ids"]),
             dispatch,
+            worker,
         })
     }
 
@@ -497,14 +560,19 @@ impl Lease {
         self.expires_at > now
     }
 
-    /// 会話へ番として渡した札か (機械 release の札は false)。
+    /// 会話へ番として渡した札か (機械 release・release 専用ワーカーの札は false)。
     pub fn is_turn(&self) -> bool {
-        !self.intent_ids.is_empty() && self.dispatch.is_none()
+        !self.intent_ids.is_empty() && self.dispatch.is_none() && !self.is_worker()
     }
 
     /// 機械が workflow-dispatch の完了を待つ札か。
     pub fn is_dispatch(&self) -> bool {
         self.dispatch.is_some()
+    }
+
+    /// release 専用ワーカー (`mq-worker`) が持っている札か。
+    pub fn is_worker(&self) -> bool {
+        self.worker.is_some() || self.owner.starts_with(WORKER_LEASE_PREFIX)
     }
 }
 
@@ -594,6 +662,50 @@ impl Breaker {
     }
 }
 
+/// release 専用ワーカーの日次自動起動回数 (日本時間の日付境界)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerDaily {
+    /// `YYYY-MM-DD` (日本時間)。
+    pub date: String,
+    pub count: u32,
+}
+
+impl WorkerDaily {
+    pub fn count_on(&self, date: &str) -> u32 {
+        if self.date == date { self.count } else { 0 }
+    }
+
+    pub fn increment(&mut self, date: &str) -> u32 {
+        if self.date != date {
+            self.date = date.to_owned();
+            self.count = 0;
+        }
+        self.count = self.count.saturating_add(1);
+        self.count
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "date": self.date,
+            "count": self.count,
+        })
+    }
+
+    pub fn from_json(v: &Value) -> Option<Self> {
+        let date = v["date"].as_str()?;
+        if !(date.len() == 10 && date.bytes().all(|b| b.is_ascii_digit() || b == b'-')) {
+            return None;
+        }
+        let count = v["count"]
+            .as_u64()
+            .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX));
+        Some(Self {
+            date: date.to_owned(),
+            count,
+        })
+    }
+}
+
 /// 止める印と遮断器 (`circuit.json`)。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CircuitState {
@@ -601,25 +713,36 @@ pub struct CircuitState {
     pub pause_reason: Option<String>,
     pub merge_breaker: Breaker,
     pub release_breaker: Breaker,
+    /// release 専用ワーカーの 1 日あたりの起動回数 (後方互換: 省略可)。
+    pub worker_daily: Option<WorkerDaily>,
 }
 
 impl CircuitState {
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut v = json!({
             "schema": SCHEMA,
             "paused": self.paused,
             "pause_reason": self.pause_reason,
             "merge_breaker": self.merge_breaker.to_json(),
             "release_breaker": self.release_breaker.to_json(),
-        })
+        });
+        if let Some(d) = &self.worker_daily {
+            v["worker_daily"] = d.to_json();
+        }
+        v
     }
 
     pub fn from_json(v: &Value) -> Self {
+        let worker_daily = v
+            .get("worker_daily")
+            .filter(|w| !w.is_null())
+            .and_then(WorkerDaily::from_json);
         Self {
             paused: v["paused"].as_bool().unwrap_or(false),
             pause_reason: v["pause_reason"].as_str().map(ToOwned::to_owned),
             merge_breaker: Breaker::from_json(&v["merge_breaker"]),
             release_breaker: Breaker::from_json(&v["release_breaker"]),
+            worker_daily,
         }
     }
 
@@ -627,6 +750,27 @@ impl CircuitState {
         match which {
             LeasePurpose::Merge => &mut self.merge_breaker,
             LeasePurpose::Release => &mut self.release_breaker,
+        }
+    }
+
+    /// `now` の日付 (日本時間) での release 専用ワーカー起動回数。日付が替わっていれば 0。
+    pub fn worker_daily_count(&self, now: Timestamp) -> u32 {
+        let today = jst_date(now);
+        self.worker_daily.as_ref().map_or(0, |d| d.count_on(&today))
+    }
+
+    /// `now` の日付 (日本時間) で release 専用ワーカー起動を 1 回記録し、新しい回数を返す。
+    pub fn record_worker_spawn(&mut self, now: Timestamp) -> u32 {
+        let today = jst_date(now);
+        match &mut self.worker_daily {
+            Some(d) => d.increment(&today),
+            None => {
+                self.worker_daily = Some(WorkerDaily {
+                    date: today,
+                    count: 1,
+                });
+                1
+            }
         }
     }
 }
@@ -794,6 +938,87 @@ pub struct MergeConfig {
     pub approval_ttl_seconds: i64,
 }
 
+/// release 専用ワーカーで使うエージェント CLI (`[release.worker].cli`)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerCli {
+    Claude,
+    Agy,
+    Codex,
+}
+
+impl WorkerCli {
+    pub const ALL: [WorkerCli; 3] = [WorkerCli::Claude, WorkerCli::Agy, WorkerCli::Codex];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            WorkerCli::Claude => "claude",
+            WorkerCli::Agy => "agy",
+            WorkerCli::Codex => "codex",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.name() == name)
+    }
+}
+
+/// release 専用ワーカーの effort (`[release.worker].effort`)。小さい順 (手元設定はより低い値への厳格化のみ可)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum WorkerEffort {
+    Medium,
+    High,
+    Max,
+}
+
+impl WorkerEffort {
+    pub const ALL: [WorkerEffort; 3] =
+        [WorkerEffort::Medium, WorkerEffort::High, WorkerEffort::Max];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            WorkerEffort::Medium => "medium",
+            WorkerEffort::High => "high",
+            WorkerEffort::Max => "max",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|e| e.name() == name)
+    }
+}
+
+/// release 専用ワーカーの日次自動起動上限の既定。
+pub const DEFAULT_WORKER_DAILY_LIMIT: u32 = 3;
+/// release 専用ワーカーの日次自動起動上限として許す最大値。
+const MAX_WORKER_DAILY_LIMIT: i64 = 1000;
+
+/// release 専用ワーカーの設定 (`[release.worker]`)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseWorkerConfig {
+    /// 自動起動を許すか (既定 false。明示オプトイン)。
+    pub enabled: bool,
+    /// 1 日あたりの自動起動上限 (既定 3。0 なら起動不可)。
+    pub daily_limit: u32,
+    /// 起動する CLI (省略時は既定/親に合わせる)。
+    pub cli: Option<WorkerCli>,
+    /// 起動時の effort (既定 high)。
+    pub effort: WorkerEffort,
+    /// 起動先の hc machine (省略時は自動/local)。
+    pub machine: Option<String>,
+}
+
+impl Default for ReleaseWorkerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            daily_limit: DEFAULT_WORKER_DAILY_LIMIT,
+            cli: None,
+            effort: WorkerEffort::High,
+            machine: None,
+        }
+    }
+}
+
 /// release の設定 (`[release]`)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleaseConfig {
@@ -820,6 +1045,8 @@ pub struct ReleaseConfig {
     pub skip_main_ci_on_same_tree: bool,
     /// タグ作成後に完了を確かめる workflow の名前またはファイル名 (省略可)。
     pub release_workflow: Option<String>,
+    /// `strategy = "bump-pr"` で自動起動する release 専用ワーカーの設定 (`[release.worker]`)。
+    pub worker: ReleaseWorkerConfig,
 }
 
 /// 既定の bot release PR の作者。
@@ -868,6 +1095,7 @@ impl Default for MqConfig {
                     .collect(),
                 skip_main_ci_on_same_tree: true,
                 release_workflow: None,
+                worker: ReleaseWorkerConfig::default(),
             },
         }
     }
@@ -881,8 +1109,8 @@ const MERGE_KEYS: [&str; 5] = [
     "allow_no_checks",
     "approval_ttl_seconds",
 ];
-/// `[release]` に書けるキー。
-const RELEASE_KEYS: [&str; 12] = [
+/// `[release]` に書けるキー (`worker` はサブテーブル `[release.worker]`)。
+const RELEASE_KEYS: [&str; 13] = [
     "strategy",
     "debounce_seconds",
     "max_hold_seconds",
@@ -895,7 +1123,10 @@ const RELEASE_KEYS: [&str; 12] = [
     "bot_pr_labels",
     "skip_main_ci_on_same_tree",
     "release_workflow",
+    "worker",
 ];
+/// `[release.worker]` に書けるキー。
+const RELEASE_WORKER_KEYS: [&str; 5] = ["enabled", "daily_limit", "cli", "effort", "machine"];
 
 /// 時間のキーの上限 (秒)。書き間違い (分とミリ秒など) で、いつまでも終わらない待ちを作らない。
 const MAX_SECONDS: i64 = 7 * 86_400;
@@ -920,6 +1151,11 @@ struct Layer {
     bot_pr_labels: Option<Vec<String>>,
     skip_main_ci_on_same_tree: Option<bool>,
     release_workflow: Option<String>,
+    worker_enabled: Option<bool>,
+    worker_daily_limit: Option<u32>,
+    worker_cli: Option<WorkerCli>,
+    worker_effort: Option<WorkerEffort>,
+    worker_machine: Option<String>,
 }
 
 /// 表 `t` (場所 `at`) のキーが `allowed` だけか。知らないキーは失敗 (書き間違いを黙って既定にしない)。
@@ -1044,6 +1280,29 @@ fn tag_prefix_text(t: &toml::Table, at: &str, key: &str) -> Result<Option<String
         .transpose()
 }
 
+fn daily_limit_num(t: &toml::Table, at: &str, key: &str) -> Result<Option<u32>> {
+    t.get(key)
+        .map(|v| {
+            v.as_integer()
+                .filter(|n| (0..=MAX_WORKER_DAILY_LIMIT).contains(n))
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or_else(|| bad_value(at, key, &format!(" 0〜{MAX_WORKER_DAILY_LIMIT} の整数")))
+        })
+        .transpose()
+}
+
+fn machine_text(t: &toml::Table, at: &str, key: &str) -> Result<Option<String>> {
+    non_empty_text(t, at, key)?
+        .map(|s| {
+            if s.chars().any(char::is_whitespace) {
+                Err(bad_value(at, key, "空白を含まない machine 名にする"))
+            } else {
+                Ok(s)
+            }
+        })
+        .transpose()
+}
+
 impl Layer {
     fn read(t: &toml::Table, at: &str) -> Result<Self> {
         let mut out = Self::default();
@@ -1089,6 +1348,27 @@ impl Layer {
             out.bot_pr_labels = texts(r, at, "bot_pr_labels")?;
             out.skip_main_ci_on_same_tree = flag(r, at, "skip_main_ci_on_same_tree")?;
             out.release_workflow = non_empty_text(r, at, "release_workflow")?;
+            if let Some(w) = sub(r, at, "worker")? {
+                let wat = &format!("{at} の [worker]");
+                only_keys(w, wat, &RELEASE_WORKER_KEYS)?;
+                out.worker_enabled = flag(w, wat, "enabled")?;
+                out.worker_daily_limit = daily_limit_num(w, wat, "daily_limit")?;
+                out.worker_cli = named(
+                    w,
+                    wat,
+                    "cli",
+                    WorkerCli::from_name,
+                    &WorkerCli::ALL.map(WorkerCli::name),
+                )?;
+                out.worker_effort = named(
+                    w,
+                    wat,
+                    "effort",
+                    WorkerEffort::from_name,
+                    &WorkerEffort::ALL.map(WorkerEffort::name),
+                )?;
+                out.worker_machine = machine_text(w, wat, "machine")?;
+            }
         }
         Ok(out)
     }
@@ -1130,6 +1410,8 @@ pub fn repo_config(content: Option<&str>) -> Result<MqConfig> {
     c.release.workflow = l.workflow;
     c.release.workflow_ref = l.workflow_ref;
     c.release.release_workflow = l.release_workflow;
+    c.release.worker.cli = l.worker_cli;
+    c.release.worker.machine = l.worker_machine;
     take!(
         mode => c.merge.mode,
         advisory_checks => c.merge.advisory_checks,
@@ -1144,6 +1426,9 @@ pub fn repo_config(content: Option<&str>) -> Result<MqConfig> {
         bot_pr_authors => c.release.bot_pr_authors,
         bot_pr_labels => c.release.bot_pr_labels,
         skip_main_ci_on_same_tree => c.release.skip_main_ci_on_same_tree,
+        worker_enabled => c.release.worker.enabled,
+        worker_daily_limit => c.release.worker.daily_limit,
+        worker_effort => c.release.worker.effort,
     );
     Ok(c)
 }
@@ -1336,6 +1621,42 @@ fn tighten(c: &mut MqConfig, l: &Layer, from: &str, notes: &mut Vec<String>) {
         (Some(w), None) => c.release.release_workflow = Some(w.clone()),
         (Some(w), Some(r)) if w != r => {
             loose("release.release_workflow", "repo が workflow を決めている");
+        }
+        _ => {}
+    }
+    match l.worker_enabled {
+        Some(true) if !c.release.worker.enabled => loose(
+            "release.worker.enabled = true",
+            "repo の .pjp/mq.toml が release.worker.enabled = true でない",
+        ),
+        Some(false) => c.release.worker.enabled = false,
+        _ => {}
+    }
+    if let Some(n) = l.worker_daily_limit {
+        if n > c.release.worker.daily_limit {
+            loose("release.worker.daily_limit", "repo の上限より大きい");
+        } else {
+            c.release.worker.daily_limit = n;
+        }
+    }
+    match (l.worker_cli, c.release.worker.cli) {
+        (Some(cli), None) => c.release.worker.cli = Some(cli),
+        (Some(cli), Some(repo_cli)) if cli != repo_cli => {
+            loose("release.worker.cli", "repo が CLI を決めている");
+        }
+        _ => {}
+    }
+    if let Some(e) = l.worker_effort {
+        if e > c.release.worker.effort {
+            loose("release.worker.effort", "repo の effort より高い");
+        } else {
+            c.release.worker.effort = e;
+        }
+    }
+    match (&l.worker_machine, &c.release.worker.machine) {
+        (Some(m), None) => c.release.worker.machine = Some(m.clone()),
+        (Some(m), Some(r)) if m != r => {
+            loose("release.worker.machine", "repo が machine を決めている");
         }
         _ => {}
     }
@@ -1752,6 +2073,7 @@ mod tests {
             reason: "番".to_owned(),
             intent_ids: vec!["i1".to_owned()],
             dispatch: None,
+            worker: None,
         };
         assert_eq!(Lease::from_json(&lease.to_json()), Some(lease.clone()));
         assert!(lease.alive(at(9)) && !lease.alive(at(10)));
@@ -1794,10 +2116,22 @@ mod tests {
             .map(|(k, _)| k)
             .filter(|k| k.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
             .collect();
-        for k in MERGE_KEYS.iter().chain(&RELEASE_KEYS).chain(&["schema"]) {
+        let scalar_release_keys: Vec<&str> = RELEASE_KEYS
+            .into_iter()
+            .filter(|k| *k != "worker")
+            .collect();
+        for k in MERGE_KEYS
+            .iter()
+            .chain(&scalar_release_keys)
+            .chain(&RELEASE_WORKER_KEYS)
+            .chain(&["schema"])
+        {
             assert!(keys.contains(k), "{k}: {keys:?}");
         }
-        assert_eq!(keys.len(), MERGE_KEYS.len() + RELEASE_KEYS.len() + 1);
+        assert_eq!(
+            keys.len(),
+            MERGE_KEYS.len() + scalar_release_keys.len() + RELEASE_WORKER_KEYS.len() + 1
+        );
         assert!(sample.contains(&format!("既定 {}", crate::worker::IDLE_SECS)));
     }
 
@@ -2084,6 +2418,7 @@ release_workflow = "other-pub.yml"
                 head_oid: SHA.to_owned(),
                 dispatched_at: at(0),
             }),
+            worker: None,
         };
         assert!(l.is_dispatch() && !l.is_turn());
         assert_eq!(Lease::from_json(&l.to_json()), Some(l));
@@ -2148,5 +2483,168 @@ release_workflow = "other-pub.yml"
         );
         assert_eq!(infer_pr_level("update readme", "feat/new"), Level::Minor);
         assert_eq!(infer_pr_level("update readme", "fix/typo"), Level::Patch);
+    }
+
+    #[test]
+    fn release_worker_config_parsing_and_tighten_rules() {
+        let repo = RepoKey::parse("owner/demo-repo").unwrap();
+        // 省略時は安全な既定値
+        let def = repo_config(Some("schema = 1\n[release]\nstrategy = \"bump-pr\"\n")).unwrap();
+        assert!(!def.release.worker.enabled);
+        assert_eq!(def.release.worker.daily_limit, 3);
+        assert_eq!(def.release.worker.cli, None);
+        assert_eq!(def.release.worker.effort, WorkerEffort::High);
+        assert_eq!(def.release.worker.machine, None);
+
+        // 明示指定を全部読む
+        let c = repo_config(Some(
+            r#"
+schema = 1
+[release]
+strategy = "bump-pr"
+[release.worker]
+enabled = true
+daily_limit = 5
+cli = "agy"
+effort = "max"
+machine = "box-a"
+"#,
+        ))
+        .unwrap();
+        assert!(c.release.worker.enabled);
+        assert_eq!(c.release.worker.daily_limit, 5);
+        assert_eq!(c.release.worker.cli, Some(WorkerCli::Agy));
+        assert_eq!(c.release.worker.effort, WorkerEffort::Max);
+        assert_eq!(c.release.worker.machine.as_deref(), Some("box-a"));
+
+        // daily_limit = 0 は許可 (起動不可として扱う)
+        let zero = repo_config(Some(
+            "schema = 1\n[release.worker]\nenabled = true\ndaily_limit = 0\n",
+        ))
+        .unwrap();
+        assert_eq!(zero.release.worker.daily_limit, 0);
+
+        // 不正値は設定エラー
+        for (bad, want) in [
+            (
+                "schema = 1\n[release.worker]\nunknown = 1\n",
+                "知らないキー",
+            ),
+            (
+                "schema = 1\n[release.worker]\nenabled = \"yes\"\n",
+                "true か false",
+            ),
+            ("schema = 1\n[release.worker]\ndaily_limit = -1\n", "0〜"),
+            (
+                "schema = 1\n[release.worker]\ncli = \"gpt\"\n",
+                "claude・agy・codex",
+            ),
+            (
+                "schema = 1\n[release.worker]\neffort = \"low\"\n",
+                "medium・high・max",
+            ),
+            ("schema = 1\n[release.worker]\nmachine = \"a b\"\n", "空白"),
+            (
+                "schema = 1\n[release.worker]\nmachine = \"-bad\"\n",
+                "先頭の -",
+            ),
+        ] {
+            let e = repo_config(Some(bad)).unwrap_err();
+            assert!(e.message().contains(want), "{bad:?}: {e}");
+        }
+
+        // 手元設定の厳格化: false・小さい daily_limit・低い effort は効く
+        let tighter = UserConfig::parse(
+            r#"
+schema = 1
+[release.worker]
+enabled = false
+daily_limit = 2
+effort = "medium"
+"#,
+            "mq.toml",
+        )
+        .unwrap();
+        let (got, notes) = tighter.apply(&repo, c.clone());
+        assert!(!got.release.worker.enabled);
+        assert_eq!(got.release.worker.daily_limit, 2);
+        assert_eq!(got.release.worker.effort, WorkerEffort::Medium);
+        assert!(notes.is_empty(), "{notes:?}");
+
+        // 手元設定の緩和は無視してわけを返す
+        let looser = UserConfig::parse(
+            r#"
+schema = 1
+[release.worker]
+enabled = true
+daily_limit = 10
+cli = "codex"
+effort = "max"
+machine = "box-b"
+"#,
+            "mq.toml",
+        )
+        .unwrap();
+        let mut base = c.clone();
+        base.release.worker.enabled = false;
+        base.release.worker.effort = WorkerEffort::High;
+        let (got, notes) = looser.apply(&repo, base.clone());
+        assert_eq!(got, base);
+        assert_eq!(notes.len(), 5, "{notes:?}");
+
+        // repo が cli / machine 未指定なら手元設定が効く
+        let fill = UserConfig::parse(
+            "schema = 1\n[release.worker]\ncli = \"codex\"\nmachine = \"box-c\"\n",
+            "mq.toml",
+        )
+        .unwrap();
+        let (got, notes) = fill.apply(&repo, def);
+        assert_eq!(got.release.worker.cli, Some(WorkerCli::Codex));
+        assert_eq!(got.release.worker.machine.as_deref(), Some("box-c"));
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    #[test]
+    fn worker_daily_and_worker_lease_round_trip() {
+        // 旧形式 (worker_daily なし) の circuit.json も後方互換で読める
+        let old = json!({
+            "schema": 1,
+            "paused": false,
+            "pause_reason": null,
+            "merge_breaker": {},
+            "release_breaker": {},
+        });
+        let mut c = CircuitState::from_json(&old);
+        assert_eq!(c.worker_daily, None);
+        assert_eq!(c.worker_daily_count(at(0)), 0);
+
+        // 同日インクリメント → 日付跨ぎでリセット
+        assert_eq!(c.record_worker_spawn(at(0)), 1);
+        assert_eq!(c.record_worker_spawn(at(60)), 2);
+        assert_eq!(c.worker_daily_count(at(120)), 2);
+        assert_eq!(CircuitState::from_json(&c.to_json()), c);
+        // 翌日 (+86400 秒) は 0 として数え、次の記録で 1 にリセット
+        assert_eq!(c.worker_daily_count(at(86_400)), 0);
+        assert_eq!(c.record_worker_spawn(at(86_400)), 1);
+        assert_eq!(c.worker_daily.as_ref().unwrap().date, "2026-11-17");
+
+        // worker lease は is_worker() = true かつ is_turn() = false
+        let l = Lease {
+            owner: format!("{WORKER_LEASE_PREFIX}t99"),
+            purpose: LeasePurpose::Release,
+            acquired_at: at(0),
+            expires_at: at(3600),
+            reason: "release 専用ワーカー".to_owned(),
+            intent_ids: vec!["r1".to_owned()],
+            dispatch: None,
+            worker: Some(WorkerLeaseRecord {
+                name: "pjp-mq-rel-demo-0001".to_owned(),
+                terminal: Some("t99".to_owned()),
+                space: Some("sp99".to_owned()),
+                spawned_at: at(0),
+            }),
+        };
+        assert!(l.is_worker() && !l.is_turn() && !l.is_dispatch());
+        assert_eq!(Lease::from_json(&l.to_json()), Some(l));
     }
 }

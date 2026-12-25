@@ -6318,6 +6318,13 @@ pjp child rules sync --accept-local   # 手元を残す・手でマージした�
   `skip_main_ci_on_same_tree` で main CI 二重待ちを省いてタグ作成）を機械で実行する。初回 release・major 上げ・pre-release・`--max-level` 超過・
   想定外ファイル変更は元会話へ返す（`escalated`）。番によらず手で release するときも、`pjp mq lease acquire <R> --purpose release` で同じく止められる
 <!-- dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml:mq-release-rules, nix/pkgs/pjp-tools/crates/pjp-mq/src/observe.rs:mq-release-rules) -->
+<!-- dotfiles-ref.LINT.IfChange(mq-release-worker) -->
+- **release 専用ワーカー（`[release.worker]`）**: `strategy = "bump-pr"` で版上げ PR がまだ無いとき、`enabled = true`（既定 `false`・明示オプトイン）かつ
+  `release_breaker` が閉じていて日次上限（`daily_limit`・既定 `3`・日本時間の日付境界・`0` は起動不可）未満、かつ `major` 以外の通常範囲なら、
+  可視 space 付きで release 専用ワーカー（`pjp.role=mq-worker`・`pjp.mq.repo=<slug>`。`cli` は `claude`/`agy`/`codex`、`effort` は `medium`/`high`/`max`（既定 `high`）、`machine` は任意）を自動起動する。
+  プロンプトには検証済みデータ（repo・既定 branch・PR 番号整数・`max_level`・基準 SemVer タグ・`bump_pr_patterns`）のみを渡し、PR タイトルや本文・`evidence` 生文字列は注入しない。
+  ワーカーは版上げ PR 作成と push までを行い、以降の自動 merge・タグ作成は `bump-pr` 後半機械化が引き取る。起動上限超過や起動失敗時は `escalated` で元会話へ返し、自己修正 PR は自動起動しない
+<!-- dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml:mq-release-worker) -->
 - **手を動かす会話**: 既定では、道具は merge も release もせず、番の回ってきた会話に占有札つきで知らせる。repo の
   `.pjp/mq.toml` で `merge.mode = "mechanical"` や `release.strategy`（`tag`・`bump-pr`・`release-pr-bot`・`workflow-dispatch`）を指定すると、
   道具が機械で進める。設定の見本と既定は

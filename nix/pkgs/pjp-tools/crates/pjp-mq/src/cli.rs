@@ -975,6 +975,7 @@ fn lease_acquire(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result
                 reason,
                 intent_ids: Vec::new(),
                 dispatch: None,
+                worker: None,
             },
             now,
         )?;
