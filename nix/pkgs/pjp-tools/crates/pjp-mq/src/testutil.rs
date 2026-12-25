@@ -482,6 +482,18 @@ pub struct State {
     pub crash_on_send: bool,
     /// `hc run` の argv。
     pub runs: Vec<Vec<String>>,
+    /// `hc run` が落ちる文 (None なら通る)。
+    pub hc_run_error: Option<String>,
+    /// `hc run` が時間切れになる。
+    pub hc_run_timeout: bool,
+    /// `hc run` の直後に、道具の process が落ちる。
+    pub crash_after_hc_run: bool,
+    /// `herdr-app do space.new` の引数 JSON。
+    pub spaces_created: Vec<Value>,
+    /// `herdr-app do space.close` の引数 JSON。
+    pub spaces_closed: Vec<Value>,
+    /// `herdr-app do space.new` が落ちる文 (None なら通る)。
+    pub space_new_error: Option<String>,
     /// 使われている hc の端末の名前 (`hc run --name` が断る)。
     pub names: Vec<String>,
     /// 時刻 (始まりからの秒) が来たら、次に gh が打たれたときに起きること。
@@ -1031,6 +1043,20 @@ impl State {
             ["hc", "server", "status", "--json"] => ok(r#"{"pid":1,"version":"0.1.23"}"#),
             ["hc", "run", ..] => {
                 s.runs.push(argv.to_vec());
+                if s.hc_run_timeout {
+                    return Output {
+                        code: None,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        timed_out: true,
+                    };
+                }
+                if let Some(e) = &s.hc_run_error {
+                    return fail(
+                        1,
+                        &json!({"error": {"kind": "failed", "message": e}}).to_string(),
+                    );
+                }
                 let name = a.iter().position(|x| *x == "--name").map(|i| a[i + 1]);
                 if name.is_some_and(|n| s.names.iter().any(|x| x == n)) {
                     return fail(
@@ -1038,7 +1064,28 @@ impl State {
                         r#"{"error":{"kind":"name_taken","message":"a live terminal is already named"}}"#,
                     );
                 }
+                if s.crash_after_hc_run {
+                    s.crash_after_hc_run = false;
+                    drop(s);
+                    panic!("偽の落下: hc run の直後");
+                }
                 ok(r#"{"address":"t99"}"#)
+            }
+            ["herdr-app", "commands"] => ok(
+                r#"[{"name":"space.new","args":[{"name":"name","required":false},{"name":"folder","required":false},{"name":"machine","required":false},{"name":"focus","required":false}]}]"#,
+            ),
+            ["herdr-app", "do", "space.new", body] => {
+                let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+                if let Some(e) = &s.space_new_error {
+                    return ok(&json!({"error": e}).to_string());
+                }
+                s.spaces_created.push(v);
+                ok(r#"{"space":"sp99","tab":"tb99"}"#)
+            }
+            ["herdr-app", "do", "space.close", body] => {
+                let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+                s.spaces_closed.push(v);
+                ok(r#"{"ok":true}"#)
             }
             ["gh", "auth", "status", ..] => ok(""),
             ["git", ..] => fail(1, ""),

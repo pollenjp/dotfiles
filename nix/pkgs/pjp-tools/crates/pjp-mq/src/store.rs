@@ -34,7 +34,7 @@ use serde_json::Value;
 
 use crate::model::{
     CallerInfo, CircuitState, EventKind, Intent, IntentRecord, Lease, LeasePurpose, Level,
-    MergeMethod, OutboxEvent, ReleaseMode, RepoKey, USER_CONFIG, UserConfig, View, iso,
+    MergeMethod, OutboxEvent, ReleaseMode, RepoKey, USER_CONFIG, UserConfig, View, iso, jst_date,
 };
 
 const INTENTS: &str = "intents.jsonl";
@@ -184,12 +184,11 @@ impl Store {
         what: &str,
         detail: Value,
     ) -> Result<()> {
-        let d = now.to_jst();
         let path = self
             .boxes
             .root
             .join("log")
-            .join(format!("{:04}-{:02}-{:02}.jsonl", d.year, d.month, d.day));
+            .join(format!("{}.jsonl", jst_date(now)));
         let mut v =
             serde_json::json!({"schema": crate::model::SCHEMA, "at": iso(now), "what": what});
         if let Some(k) = repo {
@@ -334,6 +333,13 @@ impl RepoStore {
         }
         write_json(&self.files.dir.join(LEASE), &want.to_json())?;
         Ok(Ok(want))
+    }
+
+    /// 札を上書きする (呼び出し元が `exec_lock` を持ち、直前に自分が取った札の持ち主・端末住所を確定させるとき)。
+    pub fn replace_lease(&self, want: Lease) -> Result<Lease> {
+        let _held = self.files.state_lock()?;
+        write_json(&self.files.dir.join(LEASE), &want.to_json())?;
+        Ok(want)
     }
 
     /// 札を外す (無ければ何もしない)。
@@ -725,6 +731,7 @@ mod tests {
             reason: String::new(),
             intent_ids: Vec::new(),
             dispatch: None,
+            worker: None,
         };
         assert_eq!(repo.lease().unwrap(), None);
         assert!(repo.take_lease(lease("a", 100), at(0)).unwrap().is_ok());
@@ -797,5 +804,26 @@ mod tests {
         let (lines, bad) = read_jsonl(&path, None).unwrap();
         assert_eq!((lines.len(), bad), (1, 0));
         assert_eq!(lines[0]["what"], "tick");
+    }
+
+    #[test]
+    fn worker_daily_persists_across_reload_and_resets_next_day() {
+        let f = Fake::quiet();
+        let store = Store::open(&f).unwrap();
+        let repo = store.repo(&RepoKey::parse("owner/demo-repo").unwrap());
+        assert_eq!(repo.circuit().unwrap().worker_daily_count(at(0)), 0);
+        assert_eq!(
+            repo.update_circuit(|c| c.record_worker_spawn(at(0)))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            repo.update_circuit(|c| c.record_worker_spawn(at(30)))
+                .unwrap(),
+            2
+        );
+        let loaded = repo.load(&store, at(60)).unwrap();
+        assert_eq!(loaded.circuit.worker_daily_count(at(60)), 2);
+        assert_eq!(loaded.circuit.worker_daily_count(at(86_400)), 0);
     }
 }

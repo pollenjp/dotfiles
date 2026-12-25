@@ -24,13 +24,14 @@ use pjp_core::time::Timestamp;
 use crate::model::{
     CallerInfo, DispatchRecord, EventKind, ExtractedVersion, Intent, IntentRecord, Lease,
     LeasePurpose, Level, MergeMethod, MergeMode, MergeView, MqConfig, ReleaseMode, ReleaseStrategy,
-    ReleaseView, RepoKey, SemVer, View, extract_version_from_pr, infer_pr_level,
-    is_bot_release_file, iso, path_matches, short,
+    ReleaseView, ReleaseWorkerConfig, RepoKey, SemVer, View, extract_version_from_pr,
+    infer_pr_level, is_bot_release_file, iso, path_matches, short,
 };
 use crate::observe::{
     CheckObs, CheckResult, MergeState, Mergeable, MergedPr, Observation, OpenPr, PrObs, PrState,
     Review, clean, summarize_checks,
 };
+use crate::release_worker::{is_safe_branch, is_safe_pattern, is_safe_tag};
 use crate::store::{LocalState, MergeRequest, ReleaseRequest};
 
 /// check も保護の状態も落ち着くのを待つ長さ (秒)。push の直後は check がまだ並んでいないので、無い・止められているとすぐには決めない。
@@ -82,6 +83,8 @@ pub enum Action {
         intent_ids: Vec<String>,
         targets: Vec<CallerInfo>,
     },
+    /// `strategy = "bump-pr"` で可視 space 付き release 専用ワーカーを自動起動する。
+    SpawnReleaseWorker(ReleaseWorkerPlan),
     /// 機械ならこう merge した、と控えるだけ。
     LogShadowMerge {
         pr: u64,
@@ -94,6 +97,21 @@ pub enum Action {
     AcquireReleaseLease(LeaseDraft),
     /// release の遮断器を開く。
     OpenReleaseBreaker { why: String },
+}
+
+/// `strategy = "bump-pr"` で自動起動する release 専用ワーカーの計画 (検証済み・構造化済みの値のみ)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseWorkerPlan {
+    pub repo: RepoKey,
+    pub default_branch: String,
+    pub prs: Vec<u64>,
+    pub max_level: Level,
+    /// 検証済みの基準 SemVer タグ (例: `"v1.2.0"`)。
+    pub base_tag: String,
+    pub bump_pr_patterns: Vec<String>,
+    pub worker: ReleaseWorkerConfig,
+    pub intent_ids: Vec<String>,
+    pub targets: Vec<CallerInfo>,
 }
 
 /// これから書く知らせ (id と時刻は書くときに付ける)。
@@ -551,6 +569,9 @@ impl<'a> Deciding<'a> {
         if let Some(dispatch) = l.dispatch.clone() {
             return self.gate_dispatch_lease(&l, &dispatch, round);
         }
+        if l.is_worker() {
+            return self.gate_worker_lease(&l, round);
+        }
         if !l.alive(self.now) {
             drop(self, "期限が切れた");
             return None;
@@ -701,6 +722,58 @@ impl<'a> Deciding<'a> {
         self.lease_reason = Some(format!(
             "release workflow {} の完了を待つ ({} まで)",
             clean(&dispatch.workflow, 60),
+            clock(l.expires_at)
+        ));
+        Some(l.clone())
+    }
+
+    /// `strategy = "bump-pr"` で起動した release 専用ワーカー (`mq-worker`) の札を観測する。
+    /// 生きたワーカーが作業中の間は二重起動を防いで待機し、版上げ PR が開いた・merge された・版タグが出た・期限切れになったら札を外す。
+    fn gate_worker_lease(&mut self, l: &Lease, round: Option<&Round<'_>>) -> Option<Lease> {
+        let drop = |d: &mut Self, why: &str| {
+            d.actions.push(Action::DropLease {
+                why: why.to_owned(),
+            });
+            d.view.lease = None;
+        };
+        let Some(r) = round else {
+            drop(self, "札の仕事が済んだ");
+            return None;
+        };
+        let batch: Vec<&ReleaseRequest> = r
+            .releases
+            .iter()
+            .filter(|q| l.intent_ids.contains(&q.id))
+            .collect();
+        if batch.is_empty() {
+            drop(self, "札の仕事が済んだ");
+            return None;
+        }
+        let all_tagged = batch.iter().all(|q| {
+            r.released_tag(&q.requires)
+                .is_some_and(|t| r.release_workflow_state(t) == CheckResult::Pass)
+        });
+        if all_tagged {
+            drop(self, "版タグが出た");
+            return None;
+        }
+        // ワーカーが版上げ PR を作成済みなら札を外し、bump-pr 後半機械化へ引き継ぐ
+        if !r.obs.open_bump_prs(r.config).is_empty() {
+            drop(self, "release 専用ワーカーが版上げ PR を作成した");
+            return None;
+        }
+        if find_untagged_merged_bump_pr(r).is_some() {
+            drop(self, "release 専用ワーカーの版上げ PR が merge された");
+            return None;
+        }
+        if !l.alive(self.now) {
+            drop(self, "期限が切れた");
+            return None;
+        }
+        self.look_again(l.expires_at);
+        self.lease_reason = Some(format!(
+            "release 専用ワーカー ({}) が版上げ PR を作成中 ({} まで)",
+            l.owner,
             clock(l.expires_at)
         ));
         Some(l.clone())
@@ -1232,9 +1305,135 @@ impl<'a> Deciding<'a> {
             ReleaseStrategy::Tag => self.start_release_tag(r, batch),
             ReleaseStrategy::ReleasePrBot => self.start_release_bot_pr(r, batch),
             ReleaseStrategy::WorkflowDispatch => self.start_release_workflow_dispatch(r, batch),
-            // bump-pr で open な版上げ PR も未タグの merged 版上げ PR も無いときは代表会話へ番を渡す
-            ReleaseStrategy::BumpPr => self.start_release_turn(r, batch),
+            // bump-pr で open な版上げ PR も未タグの merged 版上げ PR も無いとき:
+            // release.worker.enabled = true なら専用ワーカー自動起動、false なら従来どおり代表会話へ番を渡す
+            ReleaseStrategy::BumpPr => {
+                if r.config.release.worker.enabled {
+                    self.start_release_bump_pr_worker(r, batch)
+                } else {
+                    self.start_release_turn(r, batch)
+                }
+            }
         }
+    }
+
+    /// `strategy = "bump-pr"` + `release.worker.enabled = true`: 検証済み条件を満たせば専用ワーカー自動起動を返す。
+    fn start_release_bump_pr_worker(&mut self, r: &Round<'_>, batch: &[&ReleaseRequest]) -> bool {
+        let used = self.state.circuit.worker_daily_count(self.now);
+        let limit = r.config.release.worker.daily_limit;
+        if limit == 0 || used >= limit {
+            self.escalate_batch(
+                batch,
+                &format!(
+                    "release 専用ワーカーの 1 日の起動上限 ({used}/{limit}) に達したため自動起動できない"
+                ),
+            );
+            return false;
+        }
+        let prs = merged_union(batch);
+        if !r.all_on_default_branch(&prs) {
+            self.escalate_batch(
+                batch,
+                &format!(
+                    "{} の merge commit が既定の branch ({}) の祖先でないため release 専用ワーカーを起動できない",
+                    numbers(&prs),
+                    clean(&r.obs.default_branch, 60)
+                ),
+            );
+            return false;
+        }
+        if !is_safe_branch(&r.obs.default_branch) {
+            self.escalate_batch(
+                batch,
+                "既定の branch 名が安全な文字セットを満たさないため release 専用ワーカーを起動できない",
+            );
+            return false;
+        }
+        if r.config.release.bump_pr_patterns.is_empty()
+            || !r
+                .config
+                .release
+                .bump_pr_patterns
+                .iter()
+                .all(|p| is_safe_pattern(p))
+        {
+            self.escalate_batch(
+                batch,
+                "bump_pr_patterns が空か不正なため release 専用ワーカーを起動できない",
+            );
+            return false;
+        }
+        let requested_max = max_level_of(batch);
+        if requested_max == Some(Level::Major) {
+            self.escalate_batch(
+                batch,
+                "major 上げは release 専用ワーカーでは自動起動できない",
+            );
+            return false;
+        }
+        let needed = prs
+            .iter()
+            .filter_map(|n| r.obs.prs.get(n))
+            .map(|p| infer_pr_level(&p.title, &p.head_ref))
+            .max()
+            .unwrap_or(Level::Patch);
+        if needed == Level::Major {
+            self.escalate_batch(
+                batch,
+                "major 上げが含まれるため release 専用ワーカーを自動起動できない",
+            );
+            return false;
+        }
+        if let Some(max) = requested_max
+            && needed > max
+        {
+            self.escalate_batch(
+                batch,
+                &format!(
+                    "必要な上げ幅 ({}) が --max-level {} を超えるため release 専用ワーカーを起動できない",
+                    needed.name(),
+                    max.name()
+                ),
+            );
+            return false;
+        }
+        let prefix = &r.config.release.tag_prefix;
+        let Some(current) = latest_semver(r.obs, prefix) else {
+            self.escalate_batch(
+                batch,
+                "初回 release (既存の版タグが無い) のため release 専用ワーカーを自動起動できない",
+            );
+            return false;
+        };
+        if has_newer_prerelease(r.obs, prefix, current) {
+            self.escalate_batch(
+                batch,
+                "pre-release のタグまたは Release があるため release 専用ワーカーを自動起動できない",
+            );
+            return false;
+        }
+        let base_tag = format!("{prefix}{current}");
+        if !is_safe_tag(&base_tag) {
+            self.escalate_batch(
+                batch,
+                "基準 tag 名が安全な文字セットを満たさないため release 専用ワーカーを起動できない",
+            );
+            return false;
+        }
+        let max_level = requested_max.unwrap_or(Level::Minor);
+        self.actions
+            .push(Action::SpawnReleaseWorker(ReleaseWorkerPlan {
+                repo: self.repo().clone(),
+                default_branch: r.obs.default_branch.clone(),
+                prs,
+                max_level,
+                base_tag,
+                bump_pr_patterns: r.config.release.bump_pr_patterns.clone(),
+                worker: r.config.release.worker.clone(),
+                intent_ids: batch.iter().map(|q| q.id.clone()).collect(),
+                targets: callers(batch),
+            }));
+        true
     }
 
     /// `strategy = "tag"`: 既定の branch へ注釈つきタグを機械作成する。
@@ -1607,38 +1806,7 @@ impl<'a> Deciding<'a> {
             return false;
         }
         // 直近の merged 版上げ PR (既定 branch 宛て・次版が読める・まだタグが無い) を探す
-        let Some((mp, extracted)) = r.obs.recent_merged.iter().find_map(|p| {
-            if !p.base_ref.is_empty() && p.base_ref != r.obs.default_branch {
-                return None;
-            }
-            if !Observation::is_bump_pr_fields(&p.head_ref, &p.files, r.config) {
-                return None;
-            }
-            let ext = extract_version_from_pr(&p.title, &p.head_ref, &r.config.release.tag_prefix);
-            match ext {
-                ExtractedVersion::Release(v) => {
-                    let tag = format!("{}{v}", r.config.release.tag_prefix);
-                    if r.obs.tags.iter().any(|t| t.name == tag) {
-                        // 既にタグがある過去の版上げ PR は無視
-                        return None;
-                    }
-                    // merge commit が既定 branch の祖先 (または head) であるものだけ対象
-                    let mc_oid = p.merge_commit.as_ref().map(|m| m.oid.as_str())?;
-                    if mc_oid != r.obs.head_oid && !r.obs.default_branch_has(mc_oid) {
-                        return None;
-                    }
-                    Some((p, ext))
-                }
-                ExtractedVersion::Prerelease => {
-                    let mc_oid = p.merge_commit.as_ref().map(|m| m.oid.as_str())?;
-                    if mc_oid != r.obs.head_oid {
-                        return None;
-                    }
-                    Some((p, ext))
-                }
-                ExtractedVersion::None => None,
-            }
-        }) else {
+        let Some((mp, extracted)) = find_untagged_merged_bump_pr(r) else {
             return false;
         };
         let prs = merged_union(&batch);
@@ -2499,6 +2667,40 @@ fn checks_all_passed(checks: &[CheckObs], truncated: bool, config: &MqConfig) ->
     sum.failed.is_empty()
         && sum.pending.is_empty()
         && (sum.total > 0 || config.merge.allow_no_checks)
+}
+
+/// 直近の merged 版上げ PR (既定 branch 宛て・次版が読める・まだタグが無い) を探す。
+fn find_untagged_merged_bump_pr<'a>(r: &'a Round<'_>) -> Option<(&'a MergedPr, ExtractedVersion)> {
+    r.obs.recent_merged.iter().find_map(|p| {
+        if !p.base_ref.is_empty() && p.base_ref != r.obs.default_branch {
+            return None;
+        }
+        if !Observation::is_bump_pr_fields(&p.head_ref, &p.files, r.config) {
+            return None;
+        }
+        let ext = extract_version_from_pr(&p.title, &p.head_ref, &r.config.release.tag_prefix);
+        match ext {
+            ExtractedVersion::Release(v) => {
+                let tag = format!("{}{v}", r.config.release.tag_prefix);
+                if r.obs.tags.iter().any(|t| t.name == tag) {
+                    return None;
+                }
+                let mc_oid = p.merge_commit.as_ref().map(|m| m.oid.as_str())?;
+                if mc_oid != r.obs.head_oid && !r.obs.default_branch_has(mc_oid) {
+                    return None;
+                }
+                Some((p, ext))
+            }
+            ExtractedVersion::Prerelease => {
+                let mc_oid = p.merge_commit.as_ref().map(|m| m.oid.as_str())?;
+                if mc_oid != r.obs.head_oid {
+                    return None;
+                }
+                Some((p, ext))
+            }
+            ExtractedVersion::None => None,
+        }
+    })
 }
 
 /// 同 tree 最適化判定: merge commit の tree が版上げ PR head の tree と一致し、PR 時点の check と第 1 親 (merge 前 main) の必須 check が全通過しているか。

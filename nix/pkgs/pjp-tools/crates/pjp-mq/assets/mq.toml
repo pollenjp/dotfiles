@@ -56,3 +56,17 @@ skip_main_ci_on_same_tree = true
 # タグ作成後に完了を確かめる workflow の名前またはファイル名 (省略可)
 # release_workflow = "release.yml"
 # dotfiles-ref.LINT.ThenChange(nix/README.md:mq-release-rules, nix/pkgs/pjp-tools/crates/pjp-mq/src/observe.rs:mq-release-rules)
+
+# dotfiles-ref.LINT.IfChange(mq-release-worker)
+[release.worker]
+# strategy = "bump-pr" で版上げ PR が未作成のとき、可視 space 付き release 専用ワーカーを自動起動するか (既定 false。手元は false のみ)
+enabled = false
+# 1 日あたりの自動起動上限 (日本時間の日付境界。0 なら起動不可。手元は小さい値のみ)
+daily_limit = 3
+# ワーカーで起動する CLI (claude・agy・codex。省略時は既定に合わせる)
+# cli = "claude"
+# ワーカーの effort (medium・high・max。既定 high。手元は低い値のみ)
+effort = "high"
+# ワーカーを起動する hc の machine 名 (省略時は自動/local)
+# machine = "local"
+# dotfiles-ref.LINT.ThenChange(nix/README.md:mq-release-worker)

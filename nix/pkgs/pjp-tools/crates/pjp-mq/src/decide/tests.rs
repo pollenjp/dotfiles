@@ -72,6 +72,7 @@ fn lease(purpose: LeasePurpose, until: i64, ids: &[&str]) -> Lease {
         reason: "番".to_owned(),
         intent_ids: ids.iter().map(|s| (*s).to_owned()).collect(),
         dispatch: None,
+        worker: None,
     }
 }
 
@@ -115,6 +116,16 @@ fn brief(a: &Action) -> String {
             workflow, git_ref, ..
         } => {
             format!("dispatch {workflow} {git_ref}")
+        }
+        Action::SpawnReleaseWorker(p) => {
+            let prs: Vec<String> = p.prs.iter().map(|n| format!("#{n}")).collect();
+            format!(
+                "spawn-worker {} {} {} {}",
+                p.repo,
+                prs.join(","),
+                p.max_level.name(),
+                p.base_tag
+            )
         }
         Action::LogShadowMerge { pr, method, .. } => format!("shadow #{pr} {}", method.name()),
         Action::AcquireMergeLease(l) => {
@@ -1289,6 +1300,7 @@ fn strategy_workflow_dispatch_and_no_double_fire() {
             head_oid: sha('0'),
             dispatched_at: at(20),
         }),
+        worker: None,
     });
     let (acts, view) = run(100, &c, &dispatched, &obs);
     assert!(acts.is_empty(), "二重起動しない: {acts:?}");
@@ -1516,4 +1528,196 @@ fn release_workflow_delays_released_until_workflow_succeeds() {
     // workflow 失敗で escalated
     obs.workflow_runs[0].result = CheckResult::Fail;
     assert_eq!(run(30, &c, &s, &obs).0, ["escalated r1 → ABC-1"]);
+}
+
+#[test]
+fn strategy_bump_pr_release_worker_table() {
+    use crate::model::{
+        ReleaseWorkerConfig, WORKER_LEASE_PREFIX, WorkerCli, WorkerDaily, WorkerEffort,
+        WorkerLeaseRecord, jst_date,
+    };
+
+    let make_cfg = |enabled: bool| {
+        let mut c = release_cfg(ReleaseStrategy::BumpPr);
+        c.release.bump_pr_patterns = vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()];
+        c.release.worker = ReleaseWorkerConfig {
+            enabled,
+            daily_limit: 3,
+            cli: Some(WorkerCli::Agy),
+            effort: WorkerEffort::High,
+            machine: Some("box-a".to_owned()),
+        };
+        c
+    };
+    let make_state = |max_level: Option<Level>| {
+        state(vec![record(
+            "r1",
+            0,
+            who(1),
+            release_with_level(&[12], ReleaseMode::Now, max_level),
+        )])
+    };
+    let make_obs = || {
+        let mut obs = observation(vec![merged_pr(12, 'a', 'c', 10)]);
+        obs.tags = vec![tag("v1.2.0", '9')];
+        obs
+    };
+
+    type CaseEdit = fn(&mut MqConfig, &mut LocalState, &mut Observation, &mut i64);
+    let cases: &[(&str, CaseEdit, &str)] = &[
+        (
+            "worker.enabled = false → 従来どおり release-turn",
+            |cfg, _, _, _| cfg.release.worker.enabled = false,
+            "take release hc:host-a/t1 r1;release-turn r1 → ABC-1",
+        ),
+        (
+            "worker.enabled = true・枠内 → SpawnReleaseWorker",
+            |_, _, _, _| {},
+            "spawn-worker owner/demo-repo #12 minor v1.2.0",
+        ),
+        (
+            "worker_daily.count >= daily_limit → 起動せず escalated",
+            |_, st, _, _| {
+                st.circuit.worker_daily = Some(WorkerDaily {
+                    date: jst_date(at(20)),
+                    count: 3,
+                });
+            },
+            "escalated r1 → ABC-1",
+        ),
+        (
+            "daily_limit = 0 → 起動せず escalated",
+            |cfg, _, _, _| cfg.release.worker.daily_limit = 0,
+            "escalated r1 → ABC-1",
+        ),
+        (
+            "日付跨ぎで worker_daily リセット → 再起動許可",
+            |_, st, _, secs| {
+                st.circuit.worker_daily = Some(WorkerDaily {
+                    date: jst_date(at(20)),
+                    count: 3,
+                });
+                // 翌日 (+86400 秒) に進める (依頼の期限も延長)
+                *secs = 86_420;
+                st.intents[0].intent =
+                    release_with_level(&[12], ReleaseMode::Now, Some(Level::Minor));
+                if let Intent::Release { expires_at, .. } = &mut st.intents[0].intent {
+                    *expires_at = at(2 * DAY);
+                }
+                st.intents[0].at = at(86_400);
+            },
+            "spawn-worker owner/demo-repo #12 minor v1.2.0",
+        ),
+        (
+            "release_breaker オープン中 → 起動せず待機",
+            |_, st, _, _| st.circuit.release_breaker.trip("前の失敗", at(5)),
+            "",
+        ),
+        (
+            "max_level = major → 起動せず escalated",
+            |_, st, _, _| {
+                st.intents[0].intent =
+                    release_with_level(&[12], ReleaseMode::Now, Some(Level::Major));
+            },
+            "escalated r1 → ABC-1",
+        ),
+        (
+            "PR に breaking change → 起動せず escalated",
+            |_, _, obs, _| {
+                obs.prs.get_mut(&12).unwrap().title = "feat!: breaking".to_owned();
+            },
+            "escalated r1 → ABC-1",
+        ),
+        (
+            "初回 release (基準 tag 無し) → 起動せず escalated",
+            |_, _, obs, _| obs.tags.clear(),
+            "escalated r1 → ABC-1",
+        ),
+        (
+            "既に生きている mq-worker が release lease を保持中 → 二重起動せず Wait",
+            |_, st, _, _| {
+                st.lease = Some(Lease {
+                    owner: format!("{WORKER_LEASE_PREFIX}t99"),
+                    purpose: LeasePurpose::Release,
+                    acquired_at: at(10),
+                    expires_at: at(3610),
+                    reason: "release 専用ワーカーが版上げ PR を作成中".to_owned(),
+                    intent_ids: vec!["r1".to_owned()],
+                    dispatch: None,
+                    worker: Some(WorkerLeaseRecord {
+                        name: "pjp-mq-rel-demo-0001".to_owned(),
+                        terminal: Some("t99".to_owned()),
+                        space: Some("sp99".to_owned()),
+                        spawned_at: at(10),
+                    }),
+                });
+            },
+            "",
+        ),
+        (
+            "期限切れの mq-worker lease → DropLease して枠内なら再起動",
+            |_, st, _, secs| {
+                st.lease = Some(Lease {
+                    owner: format!("{WORKER_LEASE_PREFIX}t99"),
+                    purpose: LeasePurpose::Release,
+                    acquired_at: at(10),
+                    expires_at: at(100),
+                    reason: "release 専用ワーカーが版上げ PR を作成中".to_owned(),
+                    intent_ids: vec!["r1".to_owned()],
+                    dispatch: None,
+                    worker: Some(WorkerLeaseRecord {
+                        name: "pjp-mq-rel-demo-0001".to_owned(),
+                        terminal: Some("t99".to_owned()),
+                        space: None,
+                        spawned_at: at(10),
+                    }),
+                });
+                *secs = 200;
+            },
+            "drop-lease 期限が切れた;spawn-worker owner/demo-repo #12 minor v1.2.0",
+        ),
+        (
+            "open な版上げ PR が既に存在 → SpawnReleaseWorker を出さず Stack 1/4 後半機械化へ",
+            |_, _, obs, _| {
+                let mut bp = other_pr(30, "chore/release-v1-3-0", &["VERSION", "CHANGELOG.md"]);
+                bp.title = "chore: release v1.3.0".to_owned();
+                obs.open_prs = vec![bp];
+            },
+            "release-merge bump-pr #30 e squash",
+        ),
+        (
+            "mq-worker 保持中に版上げ PR が開いたら lease 解除して自動 merge へ引き継ぐ",
+            |_, st, obs, _| {
+                st.lease = Some(Lease {
+                    owner: format!("{WORKER_LEASE_PREFIX}t99"),
+                    purpose: LeasePurpose::Release,
+                    acquired_at: at(10),
+                    expires_at: at(3610),
+                    reason: "release 専用ワーカーが版上げ PR を作成中".to_owned(),
+                    intent_ids: vec!["r1".to_owned()],
+                    dispatch: None,
+                    worker: Some(WorkerLeaseRecord {
+                        name: "pjp-mq-rel-demo-0001".to_owned(),
+                        terminal: Some("t99".to_owned()),
+                        space: Some("sp99".to_owned()),
+                        spawned_at: at(10),
+                    }),
+                });
+                let mut bp = other_pr(30, "chore/release-v1-3-0", &["VERSION", "CHANGELOG.md"]);
+                bp.title = "chore: release v1.3.0".to_owned();
+                obs.open_prs = vec![bp];
+            },
+            "drop-lease release 専用ワーカーが版上げ PR を作成した;release-merge bump-pr #30 e squash",
+        ),
+    ];
+
+    for &(name, edit, want) in cases {
+        let mut cfg = make_cfg(true);
+        let mut st = make_state(Some(Level::Minor));
+        let mut obs = make_obs();
+        let mut secs = 20;
+        edit(&mut cfg, &mut st, &mut obs, &mut secs);
+        let (acts, _) = run(secs, &cfg, &st, &obs);
+        assert_eq!(acts.join(";"), want, "{name}");
+    }
 }

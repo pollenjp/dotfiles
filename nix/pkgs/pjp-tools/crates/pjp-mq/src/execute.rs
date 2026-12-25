@@ -285,6 +285,9 @@ fn apply(
                     lines,
                 )?;
             }
+            Action::SpawnReleaseWorker(plan) => {
+                crate::release_worker::spawn(r, store, repo, &plan, now, lines)?;
+            }
             Action::LogShadowMerge { pr, head, method } => {
                 store.audit(
                     now,
@@ -351,6 +354,7 @@ fn take(
         reason: l.reason,
         intent_ids: l.intent_ids,
         dispatch: None,
+        worker: None,
     };
     match repo.take_lease(want, now)? {
         Ok(l) => {
@@ -868,6 +872,7 @@ fn dispatch_workflow(
             head_oid: head_oid.to_owned(),
             dispatched_at: now,
         }),
+        worker: None,
     };
     match repo.take_lease(lease, now)? {
         Ok(l) => {
@@ -993,7 +998,7 @@ pub fn look_pr(r: &dyn Runner, repo: &RepoKey, pr: u64) -> Result<Value> {
 }
 
 /// 失敗の文から、数 (番号・時間) と commit の hash を除いたもの (違う PR の同じ失敗を、同じ失敗とみる)。
-fn fingerprint(error: &str) -> String {
+pub(crate) fn fingerprint(error: &str) -> String {
     error
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
