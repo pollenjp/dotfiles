@@ -3,7 +3,7 @@
 # ここで配置するのは「Nix 側で書き換えず、そのまま置くだけ」のファイル。
 # 実体は nix/files/ にある (レガシーツリーからの複製)。
 #
-# ネイティブモジュール (programs.tmux / programs.neovim / programs.zellij) を
+# ネイティブモジュール (programs.tmux / programs.neovim) を
 # あえて使っていない理由は ADR の「対象外にしたもの」を参照。
 { ... }:
 
@@ -26,7 +26,6 @@
     # Windows にも同じファイルを win/manifest.toml (base = "nix") で %USERPROFILE%\.config\starship.toml に配る
     # (win/README.md の「starship」。Windows で使えない custom module は os = 'unix' で外す)
     "starship.toml".source = ../../files/starship.toml;
-    "zellij/config.kdl".source = ../../files/zellij/config.kdl;
 
     # init.vim は ~/.vim/common.vim を source する (複製時に書き換え済み)
     "nvim/init.vim".source = ../../files/nvim/init.vim;

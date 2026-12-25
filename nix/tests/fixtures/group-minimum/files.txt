@@ -30,8 +30,6 @@
 .config/fish/functions/tmux-cwd.fish
 .config/fish/functions/touch-vscode-workspace.fish
 .config/fish/functions/tss.fish
-.config/fish/functions/z.fish
-.config/fish/functions/zss.fish
 .config/git/config
 .config/git/ignore
 .config/nvim/init.vim
@@ -45,7 +43,6 @@
 .config/systemd/user/tray.target
 .config/tmux/interactive_shell.tmux.conf
 .config/uv/uv.toml
-.config/zellij/config.kdl
 .local/share/fish/home-manager/generated_completions
 .local/state/.keep
 .local/state/dotfiles/ask-reason.json

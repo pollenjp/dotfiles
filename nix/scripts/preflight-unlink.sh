@@ -19,7 +19,6 @@ set -eu -o pipefail
 # home-manager が管理するパス (Stage 4 時点)
 targets=(
   "${HOME}/.config/starship.toml"
-  "${HOME}/.config/zellij/config.kdl"
   "${HOME}/.config/nvim"
   "${HOME}/.screenrc"
   "${HOME}/.tmux.conf"

@@ -478,8 +478,8 @@ let
     }
     {
       key = "tmux";
-      label = "tmux と zellij";
-      short = "tmux・zellij";
+      label = "tmux";
+      short = "tmux";
     }
     {
       key = "cli";
