@@ -1061,11 +1061,67 @@ pub const DEFAULT_BOT_PR_AUTHORS: [&str; 3] = [
 /// 既定の bot release PR の label。
 pub const DEFAULT_BOT_PR_LABELS: [&str; 1] = ["autorelease: pending"];
 
+/// 既定の PR ラベルミラー接頭辞。
+pub const DEFAULT_MIRROR_LABEL_PREFIX: &str = "pjp-mq:";
+/// `label_prefix` の文字数上限 (GitHub ラベル上限 50 文字から最長接尾辞 `"release-train"` 13 文字を引いた範囲)。
+const MAX_MIRROR_LABEL_PREFIX_LEN: usize = 36;
+
+/// PR ラベルによる承認ミラーリングの設定 (`[mirror]`)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MirrorConfig {
+    /// PR ラベルによる承認ミラーリングを使うか (既定 false。明示オプトイン)。
+    pub enabled: bool,
+    /// ミラーに使うラベルの接頭辞 (既定 `"pjp-mq:"`)。
+    pub label_prefix: String,
+    /// ラベル付与を承認として許す GitHub login 一覧 (空なら `viewer.login` 本人のみ許可)。
+    pub allowed_actors: Vec<String>,
+    /// 手元設定で `allowed_actors = []` を指定して `viewer.login` 本人のみに追加制限したか。
+    pub require_viewer: bool,
+    /// 手元設定との積集合が空になり、誰も許可しない状態か (`allowed_actors` 空による viewer フォールバックを防ぐ)。
+    pub denied_all: bool,
+}
+
+impl Default for MirrorConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            label_prefix: DEFAULT_MIRROR_LABEL_PREFIX.to_owned(),
+            allowed_actors: Vec::new(),
+            require_viewer: false,
+            denied_all: false,
+        }
+    }
+}
+
+impl MirrorConfig {
+    /// 付与者検証に `viewer.login` が必要か。
+    pub fn needs_viewer(&self) -> bool {
+        !self.denied_all && (self.allowed_actors.is_empty() || self.require_viewer)
+    }
+
+    /// 付与者 `actor` が設定上許可されているか (GitHub login の規則どおり ASCII 大文字小文字を区別しない)。
+    pub fn is_actor_allowed(&self, actor: &str, viewer: Option<&str>) -> bool {
+        if self.denied_all || actor.is_empty() {
+            return false;
+        }
+        let matches_viewer = viewer.is_some_and(|v| !v.is_empty() && actor.eq_ignore_ascii_case(v));
+        if self.allowed_actors.is_empty() {
+            return matches_viewer;
+        }
+        let in_list = self
+            .allowed_actors
+            .iter()
+            .any(|a| actor.eq_ignore_ascii_case(a));
+        in_list && (!self.require_viewer || matches_viewer)
+    }
+}
+
 /// repo の設定 (`.pjp/mq.toml` に、手元の `~/.config/pjp/mq.toml` を重ねたもの)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MqConfig {
     pub merge: MergeConfig,
     pub release: ReleaseConfig,
+    pub mirror: MirrorConfig,
 }
 
 impl Default for MqConfig {
@@ -1099,6 +1155,7 @@ impl Default for MqConfig {
                 release_workflow: None,
                 worker: ReleaseWorkerConfig::default(),
             },
+            mirror: MirrorConfig::default(),
         }
     }
 }
@@ -1129,6 +1186,8 @@ const RELEASE_KEYS: [&str; 13] = [
 ];
 /// `[release.worker]` に書けるキー。
 const RELEASE_WORKER_KEYS: [&str; 5] = ["enabled", "daily_limit", "cli", "effort", "machine"];
+/// `[mirror]` に書けるキー。
+const MIRROR_KEYS: [&str; 3] = ["enabled", "label_prefix", "allowed_actors"];
 
 /// 時間のキーの上限 (秒)。書き間違い (分とミリ秒など) で、いつまでも終わらない待ちを作らない。
 const MAX_SECONDS: i64 = 7 * 86_400;
@@ -1158,6 +1217,9 @@ struct Layer {
     worker_cli: Option<WorkerCli>,
     worker_effort: Option<WorkerEffort>,
     worker_machine: Option<String>,
+    mirror_enabled: Option<bool>,
+    mirror_label_prefix: Option<String>,
+    mirror_allowed_actors: Option<Vec<String>>,
 }
 
 /// 表 `t` (場所 `at`) のキーが `allowed` だけか。知らないキーは失敗 (書き間違いを黙って既定にしない)。
@@ -1305,6 +1367,72 @@ fn machine_text(t: &toml::Table, at: &str, key: &str) -> Result<Option<String>> 
         .transpose()
 }
 
+fn mirror_label_prefix_text(t: &toml::Table, at: &str, key: &str) -> Result<Option<String>> {
+    text(t, at, key)?
+        .map(|s| {
+            let bad = s.is_empty()
+                || s.chars().count() > MAX_MIRROR_LABEL_PREFIX_LEN
+                || s.starts_with('-')
+                || s.contains("..")
+                || s.chars().any(|c| {
+                    c.is_control()
+                        || c.is_whitespace()
+                        || matches!(c, ',' | '"' | '\'' | '<' | '>' | '\\')
+                });
+            if bad {
+                Err(bad_value(
+                    at,
+                    key,
+                    &format!(
+                        "空でなく空白・制御文字・不正文字を含まない {MAX_MIRROR_LABEL_PREFIX_LEN} 文字以内の文字列にする"
+                    ),
+                ))
+            } else {
+                Ok(s.to_owned())
+            }
+        })
+        .transpose()
+}
+
+fn is_valid_github_login(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 39
+        && !s.starts_with('-')
+        && !s.ends_with('-')
+        && !s.contains("--")
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+fn actor_list(t: &toml::Table, at: &str, key: &str) -> Result<Option<Vec<String>>> {
+    t.get(key)
+        .map(|v| {
+            let arr = v
+                .as_array()
+                .ok_or_else(|| bad_value(at, key, "GitHub login の配列にする"))?;
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                let s = item
+                    .as_str()
+                    .filter(|s| is_valid_github_login(s))
+                    .ok_or_else(|| {
+                        bad_value(
+                            at,
+                            key,
+                            "有効な GitHub ユーザー名 (英数字とハイフン、39 文字以内) の配列にする",
+                        )
+                    })?;
+                if !out
+                    .iter()
+                    .any(|existing: &String| existing.eq_ignore_ascii_case(s))
+                {
+                    out.push(s.to_owned());
+                }
+            }
+            Ok(out)
+        })
+        .transpose()
+}
+
 impl Layer {
     fn read(t: &toml::Table, at: &str) -> Result<Self> {
         let mut out = Self::default();
@@ -1372,6 +1500,13 @@ impl Layer {
                 out.worker_machine = machine_text(w, wat, "machine")?;
             }
         }
+        if let Some(mir) = sub(t, at, "mirror")? {
+            let at = &format!("{at} の [mirror]");
+            only_keys(mir, at, &MIRROR_KEYS)?;
+            out.mirror_enabled = flag(mir, at, "enabled")?;
+            out.mirror_label_prefix = mirror_label_prefix_text(mir, at, "label_prefix")?;
+            out.mirror_allowed_actors = actor_list(mir, at, "allowed_actors")?;
+        }
         Ok(out)
     }
 }
@@ -1403,7 +1538,7 @@ pub fn repo_config(content: Option<&str>) -> Result<MqConfig> {
         return Ok(c);
     };
     let t = read_toml(content, REPO_CONFIG)?;
-    only_keys(&t, REPO_CONFIG, &["schema", "merge", "release"])?;
+    only_keys(&t, REPO_CONFIG, &["schema", "merge", "release", "mirror"])?;
     let l = Layer::read(&t, REPO_CONFIG)?;
     macro_rules! take {
         ($($from:ident => $to:expr),* $(,)?) => { $( if let Some(v) = l.$from { $to = v; } )* };
@@ -1431,6 +1566,9 @@ pub fn repo_config(content: Option<&str>) -> Result<MqConfig> {
         worker_enabled => c.release.worker.enabled,
         worker_daily_limit => c.release.worker.daily_limit,
         worker_effort => c.release.worker.effort,
+        mirror_enabled => c.mirror.enabled,
+        mirror_label_prefix => c.mirror.label_prefix,
+        mirror_allowed_actors => c.mirror.allowed_actors,
     );
     Ok(c)
 }
@@ -1451,7 +1589,11 @@ pub const USER_CONFIG: &str = "mq.toml";
 impl UserConfig {
     pub fn parse(content: &str, at: &str) -> Result<Self> {
         let t = read_toml(content, at)?;
-        only_keys(&t, at, &["schema", "merge", "release", "repos", "worker"])?;
+        only_keys(
+            &t,
+            at,
+            &["schema", "merge", "release", "mirror", "repos", "worker"],
+        )?;
         let mut out = Self {
             all: Layer::read(&t, at)?,
             ..Self::default()
@@ -1467,7 +1609,7 @@ impl UserConfig {
             let toml::Value::Table(r) = v else {
                 return Err(Error::config(format!("{at} は表にする")));
             };
-            only_keys(r, &at, &["merge", "release"])?;
+            only_keys(r, &at, &["merge", "release", "mirror"])?;
             if out.repos.insert(key, Layer::read(r, &at)?).is_some() {
                 return Err(Error::config(format!("{at} が 2 つあります")));
             }
@@ -1661,6 +1803,58 @@ fn tighten(c: &mut MqConfig, l: &Layer, from: &str, notes: &mut Vec<String>) {
             loose("release.worker.machine", "repo が machine を決めている");
         }
         _ => {}
+    }
+    match l.mirror_enabled {
+        Some(true) if !c.mirror.enabled => loose(
+            "mirror.enabled = true",
+            "repo の .pjp/mq.toml が mirror.enabled = true でない",
+        ),
+        Some(false) => c.mirror.enabled = false,
+        _ => {}
+    }
+    if let Some(v) = &l.mirror_label_prefix
+        && *v != c.mirror.label_prefix
+    {
+        loose("mirror.label_prefix", "repo の設定で決める");
+    }
+    if let Some(list) = &l.mirror_allowed_actors {
+        if c.mirror.denied_all {
+            if !list.is_empty() {
+                loose(
+                    "mirror.allowed_actors",
+                    "すでに許可された actor が空のため手元から追加できない",
+                );
+            }
+        } else if c.mirror.allowed_actors.is_empty() {
+            // repo が省略 (= viewer.login のみ許可) のとき、手元から任意の actor は足せない
+            if !list.is_empty() {
+                loose(
+                    "mirror.allowed_actors",
+                    "repo が allowed_actors を指定していないため手元から追加できない (viewer.login のみ許可)",
+                );
+            }
+        } else if list.is_empty() {
+            // repo が一覧を指定していて手元が [] なら、viewer.login 本人かつ repo 一覧に含まれるときのみに厳格化
+            c.mirror.require_viewer = true;
+        } else {
+            if list.iter().any(|u| {
+                !c.mirror
+                    .allowed_actors
+                    .iter()
+                    .any(|a| a.eq_ignore_ascii_case(u))
+            }) {
+                loose(
+                    "mirror.allowed_actors",
+                    "repo の一覧に無い actor は足せない。両方にあるものだけを使う",
+                );
+            }
+            c.mirror
+                .allowed_actors
+                .retain(|a| list.iter().any(|u| a.eq_ignore_ascii_case(u)));
+            if c.mirror.allowed_actors.is_empty() {
+                c.mirror.denied_all = true;
+            }
+        }
     }
 }
 
@@ -2126,14 +2320,21 @@ mod tests {
             .iter()
             .chain(&scalar_release_keys)
             .chain(&RELEASE_WORKER_KEYS)
+            .chain(&MIRROR_KEYS)
             .chain(&["schema"])
         {
             assert!(keys.contains(k), "{k}: {keys:?}");
         }
-        assert_eq!(
-            keys.len(),
-            MERGE_KEYS.len() + scalar_release_keys.len() + RELEASE_WORKER_KEYS.len() + 1
-        );
+        // `enabled` は [release.worker] と [mirror] の両方で同名キーなので BTreeSet 上は 1 つ
+        let expected: BTreeSet<&str> = MERGE_KEYS
+            .iter()
+            .chain(&scalar_release_keys)
+            .chain(&RELEASE_WORKER_KEYS)
+            .chain(&MIRROR_KEYS)
+            .chain(&["schema"])
+            .copied()
+            .collect();
+        assert_eq!(keys.len(), expected.len());
         assert!(sample.contains(&format!("既定 {}", crate::worker::IDLE_SECS)));
     }
 
@@ -2648,5 +2849,123 @@ machine = "box-b"
         };
         assert!(l.is_worker() && !l.is_turn() && !l.is_dispatch());
         assert_eq!(Lease::from_json(&l.to_json()), Some(l));
+    }
+
+    #[test]
+    fn mirror_config_parsing_validation_and_tighten_rules() {
+        let repo = RepoKey::parse("owner/demo-repo").unwrap();
+
+        // 既定値: enabled = false, label_prefix = "pjp-mq:", allowed_actors = []
+        let def = repo_config(None).unwrap();
+        assert!(!def.mirror.enabled);
+        assert_eq!(def.mirror.label_prefix, DEFAULT_MIRROR_LABEL_PREFIX);
+        assert!(def.mirror.allowed_actors.is_empty());
+        assert!(def.mirror.is_actor_allowed("Alice", Some("alice")));
+        assert!(!def.mirror.is_actor_allowed("bob", Some("alice")));
+        assert!(!def.mirror.is_actor_allowed("alice", None));
+
+        // 正常パース (重複 login は大文字小文字無視で dedup)
+        let c = repo_config(Some(
+            r#"
+schema = 1
+[mirror]
+enabled = true
+label_prefix = "mq/"
+allowed_actors = ["alice", "Bob", "ALICE"]
+"#,
+        ))
+        .unwrap();
+        assert!(c.mirror.enabled);
+        assert_eq!(c.mirror.label_prefix, "mq/");
+        assert_eq!(c.mirror.allowed_actors, ["alice", "Bob"]);
+        assert!(c.mirror.is_actor_allowed("bob", None));
+        assert!(!c.mirror.is_actor_allowed("charlie", Some("charlie")));
+
+        // 不正値拒否 (label_prefix / allowed_actors / 未知キー / 型違い)
+        for bad in [
+            "schema = 1\n[mirror]\nenabled = \"yes\"\n",
+            "schema = 1\n[mirror]\nlabel_prefix = \"\"\n",
+            "schema = 1\n[mirror]\nlabel_prefix = \"pjp mq:\"\n",
+            "schema = 1\n[mirror]\nlabel_prefix = \"-pjp:\"\n",
+            "schema = 1\n[mirror]\nlabel_prefix = \"a..b:\"\n",
+            "schema = 1\n[mirror]\nlabel_prefix = \"a,b:\"\n",
+            "schema = 1\n[mirror]\nlabel_prefix = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n",
+            "schema = 1\n[mirror]\nallowed_actors = [\"\"]\n",
+            "schema = 1\n[mirror]\nallowed_actors = [\"bot[bot]\"]\n",
+            "schema = 1\n[mirror]\nallowed_actors = [\"-alice\"]\n",
+            "schema = 1\n[mirror]\nallowed_actors = [\"alice--bob\"]\n",
+            "schema = 1\n[mirror]\nallowed_actors = \"alice\"\n",
+            "schema = 1\n[mirror]\nunknown = true\n",
+        ] {
+            assert!(repo_config(Some(bad)).is_err(), "{bad}");
+        }
+
+        // 手元設定の厳格化: enabled は false への厳格化のみ、allowed_actors は積集合縮小のみ
+        let strict = UserConfig::parse(
+            r#"
+schema = 1
+[mirror]
+enabled = false
+allowed_actors = ["Alice"]
+"#,
+            "mq.toml",
+        )
+        .unwrap();
+        let (got, notes) = strict.apply(&repo, c.clone());
+        assert!(!got.mirror.enabled);
+        assert_eq!(got.mirror.allowed_actors, ["alice"]);
+        assert!(notes.is_empty(), "{notes:?}");
+
+        // repo 別の [repos."owner/demo-repo".mirror] でも縮小できる
+        let per_repo = UserConfig::parse(
+            r#"
+schema = 1
+[repos."owner/demo-repo".mirror]
+allowed_actors = ["bob", "charlie"]
+"#,
+            "mq.toml",
+        )
+        .unwrap();
+        let (got, notes) = per_repo.apply(&repo, c.clone());
+        assert_eq!(got.mirror.allowed_actors, ["Bob"]);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+
+        // 積集合が空になった場合は denied_all = true になり viewer.login へフォールバックしない
+        let disjoint = UserConfig::parse(
+            "schema = 1\n[mirror]\nallowed_actors = [\"charlie\"]\n",
+            "mq.toml",
+        )
+        .unwrap();
+        let (got, notes) = disjoint.apply(&repo, c.clone());
+        assert!(got.mirror.denied_all);
+        assert!(!got.mirror.is_actor_allowed("alice", Some("alice")));
+        assert!(!got.mirror.is_actor_allowed("charlie", Some("charlie")));
+        assert_eq!(notes.len(), 1, "{notes:?}");
+
+        // repo が一覧を指定していて手元が [] なら、viewer.login 本人かつ repo 一覧に含まれるときのみ許可
+        let only_viewer =
+            UserConfig::parse("schema = 1\n[mirror]\nallowed_actors = []\n", "mq.toml").unwrap();
+        let (got, notes) = only_viewer.apply(&repo, c.clone());
+        assert!(got.mirror.require_viewer);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert!(got.mirror.is_actor_allowed("alice", Some("alice")));
+        assert!(!got.mirror.is_actor_allowed("bob", Some("alice")));
+        assert!(!got.mirror.is_actor_allowed("charlie", Some("charlie")));
+
+        // 緩める方向 (enabled = false -> true, label_prefix 上書き, repo=[] なのに actor 追加) は拒否して notes を返す
+        let loose = UserConfig::parse(
+            r#"
+schema = 1
+[mirror]
+enabled = true
+label_prefix = "custom:"
+allowed_actors = ["charlie"]
+"#,
+            "mq.toml",
+        )
+        .unwrap();
+        let (got, notes) = loose.apply(&repo, def.clone());
+        assert_eq!(got, def);
+        assert_eq!(notes.len(), 3, "{notes:?}");
     }
 }

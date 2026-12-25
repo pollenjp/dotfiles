@@ -11,7 +11,9 @@ use pjp_hc_child::mqbox::{Reader, read_jsonl};
 use serde_json::{Value, json};
 
 use crate::decide::{EventDraft, numbers, plus, returned_event};
-use crate::execute::{Tick, emit, look, look_pr, message, preview, tick};
+use crate::execute::{
+    Tick, emit, look, look_pr, message, preview_with_observe, tick, tick_with_observe,
+};
 use crate::model::{
     CallerInfo, EventKind, Intent, IntentRecord, Lease, LeasePurpose, Level, MergeMethod, MqConfig,
     OutboxEvent, ReleaseMode, RepoKey, exit_code, iso, short,
@@ -1247,13 +1249,14 @@ fn tick_now(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> 
     };
     let mut code = exit::OK;
     let mut results = Vec::new();
+    let force_observe = p.repo.is_some();
     for repo in p.repos(&store) {
         let (lines, waiting, trouble) = if p.flag("--dry-run") {
-            let (d, trouble) = preview(r, &store, &repo, &mut known)?;
+            let (d, trouble) = preview_with_observe(r, &store, &repo, &mut known, force_observe)?;
             let lines = d.actions.iter().map(|a| format!("{a:?}")).collect();
             (lines, d.view.waiting_reason, trouble)
         } else {
-            match tick(r, &store, &repo, &mut known, limit)? {
+            match tick_with_observe(r, &store, &repo, &mut known, limit, force_observe)? {
                 Tick::Busy => (vec!["ほかの process が進めている".to_owned()], None, None),
                 Tick::Done(rep) => (rep.lines, rep.waiting, rep.trouble),
             }
@@ -1439,8 +1442,13 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
         match look(r, &store, &repo.key, &state, &mut Contains::new()) {
             Err(e) => line(false, "repo の設定", e.message()),
             Ok((c, obs)) => {
+                let mirror_desc = if c.mirror.enabled {
+                    format!("on (prefix={})", c.mirror.label_prefix)
+                } else {
+                    "off".to_owned()
+                };
                 let what = format!(
-                    "merge.mode={}・release.strategy={}・まとめる待ち {} 秒 (上限 {} 秒)・承認の期限 {} 秒・版上げ PR の merge {}",
+                    "merge.mode={}・release.strategy={}・まとめる待ち {} 秒 (上限 {} 秒)・承認の期限 {} 秒・版上げ PR の merge {}・mirror={mirror_desc}",
                     c.merge.mode.name(),
                     c.release.strategy.name(),
                     c.release.debounce_seconds,

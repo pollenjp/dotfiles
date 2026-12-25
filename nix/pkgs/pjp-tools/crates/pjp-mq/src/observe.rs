@@ -103,6 +103,26 @@ impl CheckObs {
     }
 }
 
+/// PR のラベル付与イベント (`LabeledEvent`)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LabeledEventObs {
+    pub label: String,
+    /// 付与者の login (Bot は `[bot]` 補完、取れないときは None)。
+    pub actor: Option<String>,
+    /// 付与者が通常の User (`__typename == "User"`) か。
+    pub actor_is_user: bool,
+    pub created_at: Timestamp,
+}
+
+/// PR のタイムラインのうち、ミラー承認の検証に使う情報。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MirrorTimeline {
+    pub labeled_events: Vec<LabeledEventObs>,
+    pub latest_force_push_at: Option<Timestamp>,
+    pub latest_commit_pushed_at: Option<Timestamp>,
+    pub latest_commit_committed_at: Option<Timestamp>,
+}
+
 /// 見ている PR 1 つ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrObs {
@@ -124,9 +144,11 @@ pub struct PrObs {
     pub checks: Vec<CheckObs>,
     /// check が多すぎて全部は読めていない。
     pub checks_truncated: bool,
+    pub labels: Vec<String>,
+    pub timeline: MirrorTimeline,
 }
 
-/// 開いている PR (版上げ PR・bot release PR の判定と自動 merge に見る)。
+/// 開いている PR (版上げ PR・bot release PR の判定と自動 merge、およびミラー承認の観測に見る)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenPr {
     pub number: u64,
@@ -147,11 +169,35 @@ pub struct OpenPr {
     pub files_truncated: bool,
     pub checks: Vec<CheckObs>,
     pub checks_truncated: bool,
+    pub timeline: MirrorTimeline,
 }
 
 impl OpenPr {
     pub fn check_summary(&self, advisory: &[String]) -> CheckSummary {
         summarize_checks(&self.checks, advisory)
+    }
+
+    pub fn to_pr_obs(&self) -> PrObs {
+        PrObs {
+            number: self.number,
+            url: self.url.clone(),
+            title: self.title.clone(),
+            state: PrState::Open,
+            is_draft: self.is_draft,
+            base_ref: self.base_ref.clone(),
+            head_ref: self.head_ref.clone(),
+            head_oid: self.head_oid.clone(),
+            head_tree_oid: self.head_tree_oid.clone(),
+            mergeable: self.mergeable,
+            merge_state: self.merge_state,
+            review: self.review,
+            merge_commit: None,
+            merged_at: None,
+            checks: self.checks.clone(),
+            checks_truncated: self.checks_truncated,
+            labels: self.labels.clone(),
+            timeline: self.timeline.clone(),
+        }
     }
 }
 
@@ -190,6 +236,32 @@ pub struct MergedPr {
     pub head_checks: Vec<CheckObs>,
     pub head_checks_truncated: bool,
     pub merge_commit: Option<MergeCommitObs>,
+    pub timeline: MirrorTimeline,
+}
+
+impl MergedPr {
+    pub fn to_pr_obs(&self) -> PrObs {
+        PrObs {
+            number: self.number,
+            url: self.url.clone(),
+            title: self.title.clone(),
+            state: PrState::Merged,
+            is_draft: false,
+            base_ref: self.base_ref.clone(),
+            head_ref: self.head_ref.clone(),
+            head_oid: self.head_oid.clone(),
+            head_tree_oid: self.head_tree_oid.clone(),
+            mergeable: Mergeable::Unknown,
+            merge_state: MergeState::Unknown,
+            review: Review::Fine,
+            merge_commit: self.merge_commit.as_ref().map(|m| m.oid.clone()),
+            merged_at: self.merged_at,
+            checks: self.head_checks.clone(),
+            checks_truncated: self.head_checks_truncated,
+            labels: self.labels.clone(),
+            timeline: self.timeline.clone(),
+        }
+    }
 }
 
 /// GitHub Release 1 件。
@@ -223,6 +295,8 @@ pub struct TagObs {
 /// 1 回の観測。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Observation {
+    /// GraphQL `viewer.login` (PR ラベル付与者検証の既定本人)。
+    pub viewer_login: Option<String>,
     pub url: String,
     pub default_branch: String,
     pub head_oid: String,
@@ -360,18 +434,20 @@ pub type Contains = HashMap<(String, String), bool>;
 
 const CHECKS_FRAGMENT: &str = "fragment Checks on StatusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state createdAt}}}}";
 
-const PR_FRAGMENT: &str = "fragment Pr on PullRequest{number url title state isDraft baseRefName headRefName headRefOid mergeable mergeStateStatus reviewDecision mergedAt mergeCommit{oid} commits(last:1){nodes{commit{tree{oid} statusCheckRollup{...Checks}}}}}";
+const TIMELINE_FRAGMENT: &str = "fragment MirrorTimeline on PullRequest{timelineItems(last:20,itemTypes:[LABELED_EVENT,HEAD_REF_FORCE_PUSHED_EVENT]){nodes{__typename ... on LabeledEvent{createdAt actor{__typename login} label{name}} ... on HeadRefForcePushedEvent{createdAt}}}}";
+
+const PR_FRAGMENT: &str = "fragment Pr on PullRequest{number url title state isDraft baseRefName headRefName headRefOid mergeable mergeStateStatus reviewDecision mergedAt mergeCommit{oid} labels(first:20){nodes{name}} ...MirrorTimeline commits(last:1){nodes{commit{tree{oid} committedDate pushedDate statusCheckRollup{...Checks}}}}}";
 
 /// 観測の問い (GraphQL の要求の本体)。
 pub fn request(repo: &RepoKey, prs: &BTreeSet<u64>) -> Value {
     let mut q = format!(
-        "query($owner:String!,$name:String!){{repository(owner:$owner,name:$name){{url defaultBranchRef{{name target{{__typename oid ... on Commit{{tree{{oid}} statusCheckRollup{{...Checks}}}}}}}} \
+        "query($owner:String!,$name:String!){{viewer{{login}} repository(owner:$owner,name:$name){{url defaultBranchRef{{name target{{__typename oid ... on Commit{{tree{{oid}} statusCheckRollup{{...Checks}}}}}}}} \
 viewerDefaultMergeMethod mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed \
 tags:refs(refPrefix:\"refs/tags/\",first:10,orderBy:{{field:TAG_COMMIT_DATE,direction:DESC}}){{nodes{{...Tag}}}} \
 versions:refs(refPrefix:\"refs/tags/\",query:\".\",first:10,orderBy:{{field:TAG_COMMIT_DATE,direction:DESC}}){{nodes{{...Tag}}}} \
 releases(first:10,orderBy:{{field:CREATED_AT,direction:DESC}}){{nodes{{tagName isDraft isPrerelease}}}} \
-open:pullRequests(states:OPEN,first:20,orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{number url title isDraft baseRefName headRefName headRefOid mergeable mergeStateStatus reviewDecision author{{__typename login}} labels(first:20){{nodes{{name}}}} files(first:100){{pageInfo{{hasNextPage}} nodes{{path}}}} commits(last:1){{nodes{{commit{{tree{{oid}} statusCheckRollup{{...Checks}}}}}}}}}}}} \
-recentMerged:pullRequests(states:MERGED,first:10,orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{number url title baseRefName headRefName headRefOid mergedAt author{{__typename login}} labels(first:20){{nodes{{name}}}} files(first:100){{pageInfo{{hasNextPage}} nodes{{path}}}} commits(last:1){{nodes{{commit{{tree{{oid}} statusCheckRollup{{...Checks}}}}}}}} mergeCommit{{oid tree{{oid}} parents(first:2){{nodes{{oid tree{{oid}} statusCheckRollup{{...Checks}}}}}}}}}}}} \
+open:pullRequests(states:OPEN,first:20,orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{number url title isDraft baseRefName headRefName headRefOid mergeable mergeStateStatus reviewDecision author{{__typename login}} labels(first:20){{nodes{{name}}}} ...MirrorTimeline files(first:100){{pageInfo{{hasNextPage}} nodes{{path}}}} commits(last:1){{nodes{{commit{{tree{{oid}} committedDate pushedDate statusCheckRollup{{...Checks}}}}}}}}}}}} \
+recentMerged:pullRequests(states:MERGED,first:10,orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{number url title baseRefName headRefName headRefOid mergedAt author{{__typename login}} labels(first:20){{nodes{{name}}}} ...MirrorTimeline files(first:100){{pageInfo{{hasNextPage}} nodes{{path}}}} commits(last:1){{nodes{{commit{{tree{{oid}} committedDate pushedDate statusCheckRollup{{...Checks}}}}}}}} mergeCommit{{oid tree{{oid}} parents(first:2){{nodes{{oid tree{{oid}} statusCheckRollup{{...Checks}}}}}}}}}}}} \
 config:object(expression:\"HEAD:{REPO_CONFIG}\"){{... on Blob{{text isTruncated}}}}"
     );
     for n in prs {
@@ -379,6 +455,8 @@ config:object(expression:\"HEAD:{REPO_CONFIG}\"){{... on Blob{{text isTruncated}
     }
     q.push_str("}} fragment Tag on Ref{name target{__typename oid ... on Tag{target{oid}}}} ");
     q.push_str(CHECKS_FRAGMENT);
+    q.push(' ');
+    q.push_str(TIMELINE_FRAGMENT);
     if !prs.is_empty() {
         q.push(' ');
         q.push_str(PR_FRAGMENT);
@@ -403,8 +481,8 @@ fn compare_request(repo: &RepoKey, pairs: &[(String, String)]) -> Value {
     json!({"query": q, "variables": {"owner": repo.owner(), "name": repo.name()}})
 }
 
-/// 問いを打って `data.repository` を受ける。
-fn graphql(r: &dyn Runner, repo: &RepoKey, body: &Value) -> Result<Value> {
+/// 問いを打って `data` (`viewer`・`repository`) を受ける。
+fn graphql_data(r: &dyn Runner, repo: &RepoKey, body: &Value) -> Result<Value> {
     let mut cmd = Cmd::new("gh").args(["api", "graphql"]);
     if repo.host() != GITHUB {
         cmd = cmd.args(["--hostname", repo.host()]);
@@ -439,9 +517,8 @@ fn graphql(r: &dyn Runner, repo: &RepoKey, body: &Value) -> Result<Value> {
             )));
         }
     }
-    let data = &v["data"]["repository"];
-    if data.is_object() {
-        return Ok(data.clone());
+    if v["data"]["repository"].is_object() {
+        return Ok(v["data"].clone());
     }
     Err(Error::failure(format!(
         "gh api graphql の答えを読めません ({repo}): {}",
@@ -453,9 +530,14 @@ fn graphql(r: &dyn Runner, repo: &RepoKey, body: &Value) -> Result<Value> {
     )))
 }
 
+/// 問いを打って `data.repository` を受ける。
+fn graphql(r: &dyn Runner, repo: &RepoKey, body: &Value) -> Result<Value> {
+    Ok(graphql_data(r, repo, body)?["repository"].clone())
+}
+
 /// GitHub の今を読む。
 pub fn observe(r: &dyn Runner, repo: &RepoKey, prs: &BTreeSet<u64>) -> Result<Observation> {
-    parse(&graphql(r, repo, &request(repo, prs))?)
+    parse(&graphql_data(r, repo, &request(repo, prs))?)
 }
 
 /// `commits` (merge の commit) を版のタグと既定の branch が含むかを比べ、`obs.contains` と `obs.default_branch_contains` に足す。
@@ -573,13 +655,19 @@ pub fn observe_workflow_runs(
     Ok(runs)
 }
 
-/// `data.repository` を [`Observation`] にする。
-pub fn parse(v: &Value) -> Result<Observation> {
+/// `data` (`viewer` + `repository`) または `data.repository` を [`Observation`] にする。
+pub fn parse(root: &Value) -> Result<Observation> {
+    let (viewer_login, v) = if root["repository"].is_object() {
+        (text(&root["viewer"]["login"]), &root["repository"])
+    } else {
+        (text(&root["viewer"]["login"]), root)
+    };
     let need = |what: &str| Error::failure(format!("GitHub の答えに {what} がありません"));
     let head = &v["defaultBranchRef"];
     let head_target = &head["target"];
     let (head_checks, head_checks_truncated) = parse_rollup(&head_target["statusCheckRollup"]);
     let mut obs = Observation {
+        viewer_login,
         url: text(&v["url"]).unwrap_or_default(),
         default_branch: text(&head["name"]).ok_or_else(|| need("既定の branch"))?,
         head_oid: text(&head_target["oid"]).ok_or_else(|| need("既定の branch の commit"))?,
@@ -668,6 +756,7 @@ pub fn parse(v: &Value) -> Result<Observation> {
             files_truncated: p["files"]["pageInfo"]["hasNextPage"].as_bool() == Some(true),
             checks,
             checks_truncated,
+            timeline: parse_timeline(p, last_commit),
         });
     }
     for p in nodes(&v["recentMerged"]) {
@@ -774,7 +863,46 @@ fn parse_merged_pr(p: &Value) -> Option<MergedPr> {
         head_checks,
         head_checks_truncated,
         merge_commit,
+        timeline: parse_timeline(p, last_commit),
     })
+}
+
+fn parse_timeline(pr: &Value, last_commit: &Value) -> MirrorTimeline {
+    let mut labeled_events = Vec::new();
+    let mut latest_force_push_at: Option<Timestamp> = None;
+    for node in nodes(&pr["timelineItems"]) {
+        match node["__typename"].as_str() {
+            Some("LabeledEvent") => {
+                if let (Some(label), Some(created_at)) =
+                    (text(&node["label"]["name"]), time(&node["createdAt"]))
+                {
+                    let actor_v = &node["actor"];
+                    let actor = parse_author(actor_v);
+                    // GitHub GraphQL で人間ユーザーは __typename == "User" (Bot・Mannequin・Organization 等は弾く)
+                    let actor_is_user = actor_v["__typename"].as_str() == Some("User");
+                    labeled_events.push(LabeledEventObs {
+                        label,
+                        actor,
+                        actor_is_user,
+                        created_at,
+                    });
+                }
+            }
+            Some("HeadRefForcePushedEvent") => {
+                if let Some(at) = time(&node["createdAt"]) {
+                    latest_force_push_at = Some(latest_force_push_at.map_or(at, |old| old.max(at)));
+                }
+            }
+            _ => {}
+        }
+    }
+    let commit = &last_commit["commit"];
+    MirrorTimeline {
+        labeled_events,
+        latest_force_push_at,
+        latest_commit_pushed_at: time(&commit["pushedDate"]),
+        latest_commit_committed_at: time(&commit["committedDate"]),
+    }
 }
 
 fn parse_pr(p: &Value) -> Option<PrObs> {
@@ -801,6 +929,10 @@ fn parse_pr(p: &Value) -> Option<PrObs> {
         merged_at: time(&p["mergedAt"]),
         checks,
         checks_truncated,
+        labels: nodes(&p["labels"])
+            .filter_map(|l| text(&l["name"]))
+            .collect(),
+        timeline: parse_timeline(p, last_commit),
     })
 }
 
@@ -1379,5 +1511,76 @@ mod tests {
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].result, CheckResult::Pass);
         assert_eq!(runs[0].head_branch.as_deref(), Some("v1.3.0"));
+    }
+
+    #[test]
+    fn mirror_query_and_timeline_parsing() {
+        let v = request(&repo(), &prs(&[12]));
+        let q = v["query"].as_str().unwrap();
+        for want in [
+            "viewer{login}",
+            "fragment MirrorTimeline on PullRequest",
+            "itemTypes:[LABELED_EVENT,HEAD_REF_FORCE_PUSHED_EVENT]",
+            "committedDate pushedDate",
+            "...MirrorTimeline",
+        ] {
+            assert!(q.contains(want), "{want}: {q}");
+        }
+        assert_eq!(q.matches('{').count(), q.matches('}').count(), "{q}");
+
+        let mut a = answer();
+        a["open"]["nodes"][1]["labels"] = json!({"nodes": [{"name": "pjp-mq:merge"}]});
+        a["open"]["nodes"][1]["timelineItems"] = json!({"nodes": [
+            {
+                "__typename": "LabeledEvent",
+                "createdAt": "2026-11-16T01:05:00Z",
+                "actor": {"__typename": "User", "login": "alice"},
+                "label": {"name": "pjp-mq:merge"}
+            },
+            {
+                "__typename": "LabeledEvent",
+                "createdAt": "2026-11-16T01:06:00Z",
+                "actor": {"__typename": "Bot", "login": "dependabot"},
+                "label": {"name": "pjp-mq:release-train"}
+            },
+            {
+                "__typename": "HeadRefForcePushedEvent",
+                "createdAt": "2026-11-16T01:04:00Z"
+            }
+        ]});
+        a["open"]["nodes"][1]["commits"] = json!({"nodes": [{"commit": {
+            "tree": {"oid": "a".repeat(40)},
+            "committedDate": "2026-11-16T01:02:00Z",
+            "pushedDate": "2026-11-16T01:03:00Z",
+            "statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": []}}
+        }}]});
+
+        let root = json!({"viewer": {"login": "alice"}, "repository": a});
+        let obs = parse(&root).unwrap();
+        assert_eq!(obs.viewer_login.as_deref(), Some("alice"));
+        let pr31 = &obs.open_prs[1];
+        assert_eq!(pr31.timeline.labeled_events.len(), 2);
+        assert_eq!(
+            pr31.timeline.labeled_events[0].actor.as_deref(),
+            Some("alice")
+        );
+        assert!(pr31.timeline.labeled_events[0].actor_is_user);
+        assert_eq!(
+            pr31.timeline.labeled_events[1].actor.as_deref(),
+            Some("dependabot[bot]")
+        );
+        assert!(!pr31.timeline.labeled_events[1].actor_is_user);
+        assert_eq!(
+            pr31.timeline.latest_force_push_at,
+            parse_time("2026-11-16T01:04:00Z").ok()
+        );
+        assert_eq!(
+            pr31.timeline.latest_commit_pushed_at,
+            parse_time("2026-11-16T01:03:00Z").ok()
+        );
+        assert_eq!(
+            pr31.timeline.latest_commit_committed_at,
+            parse_time("2026-11-16T01:02:00Z").ok()
+        );
     }
 }
