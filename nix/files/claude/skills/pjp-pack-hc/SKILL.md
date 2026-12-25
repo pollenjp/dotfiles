@@ -35,6 +35,7 @@ metadata:
 
 ## pjp-release
 
-- いつ: release の要る repo の子の PR を merge した後に、「release まで行うか」の問いに「する」と答えが届いた
+- いつ: release の要る repo の子の PR を merge した後に、「release まで行うか」の問いに「まとめて出す」「単独で出す」(前の形の「する」も) と
+  答えが届いた
 - 中身・使い分け: 主の入口 `pjp-pack-repo` の `pjp-release` の節を読む。release は repo を変えるので、ハブは自分でせず子に頼む
   (`pjp-hc-hub` の `references/panel-steps.md` の「merge の後の release の問い」)。呼び方は pjp-release の SKILL.md の frontmatter に従う

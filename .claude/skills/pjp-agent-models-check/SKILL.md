@@ -87,7 +87,8 @@ AskUserQuestion、指揮役から動かされる子の会話は問いと選択�
    `nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/claude-args.toml` の `--model` も合わせる
 4. 文書を直す: `nix/README.md` の「コマンドと option を矢印キーで選んで起こす (agent-selector)」の表と既定のコマンド行、
    `win/README.md` の略語の表と `Shift+G` の節、`nix/home/modules/fish.nix` と `win/powershell/dotfiles.ps1` と
-   `nix/pkgs/agent-selector/default.nix` のコメント (`git grep -n '<前の既定のモデル>'` で探す)。`CHANGELOG.md` の Unreleased に 1 項。
+   `nix/pkgs/agent-selector/default.nix` のコメント (`git grep -n '<前の既定のモデル>'` で探す)。`CHANGELOG.md` は版上げの PR で書くので触らず、
+   変わる既定を PR の本文の「反映のときにすること」に書く。
    前の値で引くと出る agent-selector の外の所 (Claude Code の `nix/files/claude/model-settings.json`・T3 Code の
    `nix/files/t3-code/managed-settings.json`) は、この PR で揃えるかをユーザーに聞く (黙って替えない)
 5. 確かめる (`nix/pkgs/agent-selector` で):
