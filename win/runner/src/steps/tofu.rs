@@ -14,8 +14,36 @@ use crate::context::{Ctx, join_segments};
 use crate::manifest::Roots;
 use crate::process::{CommandSpec, Exit, strip_ansi};
 use crate::report::Kind;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+// dotfiles-ref.LINT.IfChange(supported-pilot-steps)
+/// `win/tofu/modules/base` がサポートするストランギュラー移行対象の手順 ID 一覧 (昇順ソート済み・`StepInfo::id` と 1:1 対応)。
+pub const SUPPORTED_PILOT_STEPS: &[&str] = &[
+    "aws-cli",
+    "claude-t3",
+    "claude-tokens",
+    "cua-driver",
+    "discord",
+    "fzf",
+    "gemini-desktop",
+    "ghq",
+    "github-tokens",
+    "glab",
+    "line",
+    "mise",
+    "mise-shims-path",
+    "notion-app",
+    "ntn",
+    "orca-cli-path",
+    "orca-settings",
+    "pr-assignee",
+    "slack",
+    "starship",
+    "treesize",
+];
+// dotfiles-ref.LINT.ThenChange(win/tofu/modules/base/locals.tf:supported-pilot-steps)
 
 // dotfiles-ref.LINT.IfChange(windotfiles-provider-version)
 /// 自前 Go Provider の版
@@ -149,66 +177,275 @@ pub fn resolve_source(ctx: &Ctx, explicit: Option<&Path>) -> TofuSource {
     }
 }
 
-/// `main.tf` から `pilot_steps = [...]` の文字列配列を抽出する（二重管理防止用）。
-/// コメント行 (`#`・`//`) は読み飛ばし、`pilot_steps = [ ... ]` 内のダブルクォート文字列を返す。
-pub fn extract_pilot_steps(main_tf_text: &str) -> Vec<String> {
-    let mut cleaned = String::with_capacity(main_tf_text.len());
-    for line in main_tf_text.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with('#') || trimmed.starts_with("//") {
+/// 指定された手順 ID が `win/tofu/modules/base` の `supported_pilot_steps` に含まれるか。
+pub fn is_supported_pilot_step(id: &str) -> bool {
+    SUPPORTED_PILOT_STEPS.binary_search(&id).is_ok()
+}
+
+/// 抽出した `pilot_steps` を `(対応済み, 未対応)` に振り分ける (それぞれの出現順を維持)。
+pub fn partition_pilot_steps(ids: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut known = Vec::new();
+    let mut unknown = Vec::new();
+    for id in ids {
+        if is_supported_pilot_step(id) {
+            known.push(id.clone());
+        } else {
+            unknown.push(id.clone());
+        }
+    }
+    (known, unknown)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum HclToken<'a> {
+    Ident(&'a str),
+    Str(String),
+    Assign,
+    LBracket,
+    RBracket,
+    Other,
+}
+
+fn is_hcl_ident_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_'
+}
+
+fn is_hcl_ident_continue(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+}
+
+/// `main.tf` を軽量レキシカルスキャンし、コメント (`#`・`//`・`/* ... */`)・ヒアドキュメント (`<<EOF` / `<<-EOF`)・
+/// 文字列リテラル内の偽マッチを除外したトークン列を返す。
+fn tokenize_hcl(src: &str) -> Vec<HclToken<'_>> {
+    let bytes = src.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut tokens = Vec::new();
+
+    while i < len {
+        let b = bytes[i];
+        // 空白・改行
+        if b.is_ascii_whitespace() {
+            i += 1;
             continue;
         }
-        // 行末コメントを簡易除去 (文字列リテラル外のみ)
-        let mut in_str = false;
-        let mut prev_bs = false;
-        let bytes = line.as_bytes();
-        let mut cut = line.len();
-        for (i, &b) in bytes.iter().enumerate() {
-            if b == b'"' && !prev_bs {
-                in_str = !in_str;
+        // `#` 行コメント
+        if b == b'#' {
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
             }
-            if !in_str && b == b'#' {
-                cut = i;
-                break;
-            }
-            if !in_str && b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
-                cut = i;
-                break;
-            }
-            prev_bs = b == b'\\' && !prev_bs;
+            continue;
         }
-        cleaned.push_str(&line[..cut]);
-        cleaned.push('\n');
+        // `//` 行コメント・`/* ... */` ブロックコメント
+        if b == b'/' && i + 1 < len {
+            if bytes[i + 1] == b'/' {
+                i += 2;
+                while i < len && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if bytes[i + 1] == b'*' {
+                i += 2;
+                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(len);
+                continue;
+            }
+        }
+        // ヒアドキュメント `<<IDENT` / `<<-IDENT`
+        if b == b'<' && i + 1 < len && bytes[i + 1] == b'<' {
+            let mut j = i + 2;
+            let indented = j < len && bytes[j] == b'-';
+            if indented {
+                j += 1;
+            }
+            let marker_start = j;
+            if j < len && is_hcl_ident_start(bytes[j]) {
+                while j < len && is_hcl_ident_continue(bytes[j]) {
+                    j += 1;
+                }
+                let marker = &src[marker_start..j];
+                // 現在行の末尾まで進める
+                while j < len && bytes[j] != b'\n' {
+                    j += 1;
+                }
+                if j < len {
+                    j += 1;
+                }
+                // 終端マーカー行まで読み飛ばす
+                while j < len {
+                    let line_start = j;
+                    while j < len && bytes[j] != b'\n' {
+                        j += 1;
+                    }
+                    let line = src[line_start..j].trim_end_matches('\r');
+                    let candidate = if indented { line.trim_start() } else { line };
+                    if j < len {
+                        j += 1;
+                    }
+                    if candidate == marker {
+                        break;
+                    }
+                }
+                i = j;
+                tokens.push(HclToken::Other);
+                continue;
+            }
+        }
+        // ダブルクォート文字列リテラル (`\"`・`\\` エスケープおよび `${...}` 補間対応)
+        if b == b'"' {
+            i += 1;
+            let mut buf = String::new();
+            let mut interp_depth = 0usize;
+            while i < len {
+                let ch_b = bytes[i];
+                if interp_depth == 0 {
+                    if ch_b == b'\\' && i + 1 < len {
+                        let esc = bytes[i + 1];
+                        match esc {
+                            b'"' => buf.push('"'),
+                            b'\\' => buf.push('\\'),
+                            b'n' => buf.push('\n'),
+                            b'r' => buf.push('\r'),
+                            b't' => buf.push('\t'),
+                            other => {
+                                buf.push('\\');
+                                buf.push(char::from(other));
+                            }
+                        }
+                        i += 2;
+                        continue;
+                    }
+                    if ch_b == b'$' && i + 1 < len && bytes[i + 1] == b'{' {
+                        // `$$` エスケープでなければ補間開始
+                        if !(i > 0 && bytes[i - 1] == b'$') {
+                            interp_depth = 1;
+                            buf.push_str("${");
+                            i += 2;
+                            continue;
+                        }
+                    }
+                    if ch_b == b'"' {
+                        i += 1;
+                        break;
+                    }
+                    let ch = src[i..].chars().next().unwrap_or('\0');
+                    buf.push(ch);
+                    i += ch.len_utf8().max(1);
+                } else {
+                    if ch_b == b'"' {
+                        buf.push('"');
+                        i += 1;
+                        while i < len {
+                            if bytes[i] == b'\\' && i + 1 < len {
+                                buf.push('\\');
+                                buf.push(char::from(bytes[i + 1]));
+                                i += 2;
+                                continue;
+                            }
+                            let inner_ch = src[i..].chars().next().unwrap_or('\0');
+                            buf.push(inner_ch);
+                            i += inner_ch.len_utf8().max(1);
+                            if inner_ch == '"' {
+                                break;
+                            }
+                        }
+                        continue;
+                    }
+                    if ch_b == b'{' {
+                        interp_depth += 1;
+                    } else if ch_b == b'}' {
+                        interp_depth -= 1;
+                    }
+                    let ch = src[i..].chars().next().unwrap_or('\0');
+                    buf.push(ch);
+                    i += ch.len_utf8().max(1);
+                }
+            }
+            tokens.push(HclToken::Str(buf));
+            continue;
+        }
+        // 識別子
+        if is_hcl_ident_start(b) {
+            let start = i;
+            i += 1;
+            while i < len && is_hcl_ident_continue(bytes[i]) {
+                i += 1;
+            }
+            tokens.push(HclToken::Ident(&src[start..i]));
+            continue;
+        }
+        // 単独代入 `=` (`==`・`=>` は除外)
+        if b == b'=' {
+            if i + 1 < len && (bytes[i + 1] == b'=' || bytes[i + 1] == b'>') {
+                i += 2;
+                tokens.push(HclToken::Other);
+            } else {
+                i += 1;
+                tokens.push(HclToken::Assign);
+            }
+            continue;
+        }
+        if b == b'!' && i + 1 < len && bytes[i + 1] == b'=' {
+            i += 2;
+            tokens.push(HclToken::Other);
+            continue;
+        }
+        if b == b'[' {
+            i += 1;
+            tokens.push(HclToken::LBracket);
+            continue;
+        }
+        if b == b']' {
+            i += 1;
+            tokens.push(HclToken::RBracket);
+            continue;
+        }
+        let ch = src[i..].chars().next().unwrap_or('\0');
+        i += ch.len_utf8().max(1);
+        tokens.push(HclToken::Other);
     }
 
-    let Some(pos) = cleaned.find("pilot_steps") else {
-        return Vec::new();
-    };
-    let rest = &cleaned[pos + "pilot_steps".len()..];
-    let Some(eq) = rest.find('=') else {
-        return Vec::new();
-    };
-    let after_eq = rest[eq + 1..].trim_start();
-    if !after_eq.starts_with('[') {
-        return Vec::new();
-    }
-    let Some(close) = after_eq.find(']') else {
-        return Vec::new();
-    };
-    let inner = &after_eq[1..close];
+    tokens
+}
+
+/// `main.tf` から `pilot_steps = [...]` の文字列配列を抽出する（二重管理防止用）。
+/// - 行コメント (`#`・`//`)・ブロックコメント (`/* ... */`)・ヒアドキュメント・他属性の文字列リテラルをすべて無視する。
+/// - 複数行配列・末尾カンマ・複数ブロックに対応し、出現順を保ったまま重複を除去して返す。
+pub fn extract_pilot_steps(main_tf_text: &str) -> Vec<String> {
+    let tokens = tokenize_hcl(main_tf_text);
     let mut result = Vec::new();
-    let mut rest_inner = inner;
-    while let Some(start) = rest_inner.find('"') {
-        let after_start = &rest_inner[start + 1..];
-        let Some(end) = after_start.find('"') else {
-            break;
-        };
-        let val = after_start[..end].trim();
-        if !val.is_empty() {
-            result.push(val.to_string());
+    let mut seen = HashSet::new();
+    let mut idx = 0usize;
+
+    while idx + 2 < tokens.len() {
+        if tokens[idx] == HclToken::Ident("pilot_steps")
+            && tokens[idx + 1] == HclToken::Assign
+            && tokens[idx + 2] == HclToken::LBracket
+        {
+            idx += 3;
+            let mut bracket_depth = 1usize;
+            while idx < tokens.len() && bracket_depth > 0 {
+                match &tokens[idx] {
+                    HclToken::LBracket => bracket_depth += 1,
+                    HclToken::RBracket => bracket_depth -= 1,
+                    HclToken::Str(s) if bracket_depth == 1 => {
+                        let val = s.trim();
+                        if !val.is_empty() && seen.insert(val.to_string()) {
+                            result.push(val.to_string());
+                        }
+                    }
+                    _ => {}
+                }
+                idx += 1;
+            }
+            continue;
         }
-        rest_inner = &after_start[end + 1..];
+        idx += 1;
     }
+
     result
 }
 
@@ -360,7 +597,9 @@ impl Step for Tofu {
         let Ok(text) = std::fs::read_to_string(dir.join("main.tf")) else {
             return Vec::new();
         };
-        extract_pilot_steps(&text)
+        let extracted = extract_pilot_steps(&text);
+        let (known, _) = partition_pilot_steps(&extracted);
+        known
     }
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
@@ -387,6 +626,38 @@ impl Step for Tofu {
                 )];
             }
         };
+
+        let main_tf_path = tofu_dir.join("main.tf");
+        let main_tf_text = match std::fs::read_to_string(&main_tf_path) {
+            Ok(t) => t,
+            Err(e) => {
+                return vec![Outcome::new(
+                    Kind::Failed,
+                    format!("{} が読めない ({e})", main_tf_path.display()),
+                )];
+            }
+        };
+        let extracted_pilots = extract_pilot_steps(&main_tf_text);
+        let (_, unknown_pilots) = partition_pilot_steps(&extracted_pilots);
+        if !unknown_pilots.is_empty() {
+            let joined_unknown = unknown_pilots.join(", ");
+            ctx.say(format!(
+                "!! main.tf の pilot_steps に未対応の手順 ID が指定されています: {joined_unknown}"
+            ));
+            return vec![
+                Outcome::new(
+                    Kind::Failed,
+                    format!(
+                        "main.tf の pilot_steps に未対応の手順 ID がある: {joined_unknown}"
+                    ),
+                )
+                .note(format!(
+                    "対応している pilot_steps: {}",
+                    SUPPORTED_PILOT_STEPS.join(", ")
+                ))
+                .note("未知の手順 ID は OpenTofu 層へ移管できないため、旧手順の誤スキップを防いで停止しました"),
+            ];
+        }
 
         let Some(tofu_exe) = find_tofu_exe(ctx) else {
             return vec![
@@ -597,7 +868,7 @@ impl Step for Tofu {
     }
 
     fn apply_after_steps(&self) -> &'static [&'static str] {
-        &["opentofu", "tofu-provider"]
+        &["winget", "opentofu", "tofu-provider"]
     }
 }
 
@@ -776,7 +1047,10 @@ pub fn import_resource(ctx: &mut Ctx, names: &[String], into: Option<&Path>) -> 
 mod tests {
     //! ## 確かめること
     //!
-    //! - main.tf の pilot_steps 抽出がコメント行を無視して正確に手順 ID を拾うこと
+    //! - main.tf の pilot_steps 抽出が `#`・`//`・`/* ... */`・ヒアドキュメント・文字列リテラル・部分一致識別子・比較式を無視し、重複除去して手順 ID を拾うこと
+    //! - 未対応の pilot_steps ID は delegated_step_ids に含めず (旧手順の誤スキップ防止)、手順 tofu の run が Kind::Failed で明示エラーを返すこと
+    //! - SUPPORTED_PILOT_STEPS と win/tofu/modules/base/locals.tf の対応一覧・Gate 条件・winget 版固定スクリプト・cua-driver manifest YAML が 100% 一致すること
+    //! - 移管対象ステップが pilot_steps に含まれたときに runner::execute / execute_with_jobs で確実に Kind::Info スキップされ二重管理にならないこと
     //! - tofu plan の Plan 行・アクション行・3-way 衝突マーカー ([DOTFILES_CONFLICT_3WAY]) を正しく分類すること
     //! - dotfiles tofu init で minimum 雛形が生成され、既存ファイルは --force なしで上書きしないこと
     //! - dotfiles import tofu で windotfiles_managed_file の現地変更を source ファイルへ逆取り込みできること
@@ -787,21 +1061,514 @@ mod tests {
     use crate::testutil::{FakeSys, TempDir};
 
     #[test]
-    fn extracts_pilot_steps_ignoring_comments() {
+    fn extracts_pilot_steps_ignoring_comments_strings_heredocs_and_duplicates() {
         let tf = r#"
-module "base" {
-  # pilot_steps = ["commented-out"]
+# pilot_steps = ["line-comment"]
+// pilot_steps = ["slash-comment"]
+/*
   pilot_steps = [
-    "orca-settings", # inline comment
-    "cua-driver",
+    "block-comment-1",
+    "block-comment-2",
   ]
+*/
+locals {
+  note = "pilot_steps = [\"inside-string\"]"
+  doc  = <<-EOF
+    pilot_steps = ["inside-heredoc"]
+  EOF
+  my_pilot_steps    = ["prefix-ident"]
+  pilot_steps_extra = ["suffix-ident"]
+  cond              = var.pilot_steps == ["equality-expr"]
+}
+
+module "base" {
+  pilot_steps = [
+    "orca-settings", # inline hash comment
+    "cua-driver",    // inline slash comment
+    /* inline block */ "ntn",
+    "orca-settings", # duplicate should be removed preserving order
+    "mise-shims-path"
+  ]
+}
+
+module "extra" {
+  pilot_steps = ["cua-driver", "discord"]
 }
 "#;
         assert_eq!(
             extract_pilot_steps(tf),
-            vec!["orca-settings".to_string(), "cua-driver".to_string()]
+            vec![
+                "orca-settings".to_string(),
+                "cua-driver".to_string(),
+                "ntn".to_string(),
+                "mise-shims-path".to_string(),
+                "discord".to_string(),
+            ]
         );
         assert!(extract_pilot_steps("module \"base\" { pilot_steps = [] }").is_empty());
+        assert!(
+            extract_pilot_steps("/* unclosed block comment pilot_steps = [\"ntn\"]").is_empty()
+        );
+    }
+
+    #[test]
+    fn unknown_pilot_steps_are_excluded_from_delegation_and_fail_tofu_run() {
+        let t = TempDir::new("tofu-unknown-pilots");
+        t.write(
+            "tofu/main.tf",
+            r#"
+module "base" {
+  pilot_steps = ["orca-settings", "claude-env", "ntn", "typo-step"]
+}
+"#,
+        );
+        let roots = Roots::from_home(&t.path().join("home"));
+        // tofu.exe も外部プロセスも一切呼ばずに設定エラーで止まることを確かめる
+        let sys = FakeSys::new(|c| {
+            panic!(
+                "未知の pilot_steps があるときは外部コマンドを呼ばない: {:?}",
+                c.args_lossy()
+            )
+        });
+        let host = parse(
+            "group = \"minimum\"\n",
+            Path::new("h.toml"),
+            Groups::embedded().unwrap(),
+        )
+        .unwrap();
+        let step = Tofu {
+            tofu_dir: Some(t.path().join("tofu")),
+        };
+
+        let mut out = Vec::new();
+        let ctx = Ctx {
+            repo: t.path().join("repo"),
+            roots: roots.clone(),
+            state_dir: t.path().join("state"),
+            host: host.clone(),
+            sys: &sys,
+            out: &mut out,
+        };
+        // delegated_step_ids は対応済みの ID のみを返し、未対応 ID (claude-env, typo-step) を誤スキップさせない
+        assert_eq!(
+            step.delegated_step_ids(&ctx),
+            vec!["orca-settings".to_string(), "ntn".to_string()]
+        );
+
+        for mode in [
+            Mode::Check,
+            Mode::DryRun { force: false },
+            Mode::Apply { force: false },
+        ] {
+            let mut out = Vec::new();
+            let mut ctx = Ctx {
+                repo: t.path().join("repo"),
+                roots: roots.clone(),
+                state_dir: t.path().join("state"),
+                host: host.clone(),
+                sys: &sys,
+                out: &mut out,
+            };
+            let res = step.run(&mut ctx, mode);
+            assert_eq!(res.len(), 1, "{mode:?}");
+            assert_eq!(res[0].kind, Kind::Failed, "{mode:?}: {res:?}");
+            assert!(
+                res[0].text.contains("claude-env, typo-step"),
+                "{mode:?}: {:?}",
+                res[0]
+            );
+            assert!(
+                res[0]
+                    .notes
+                    .iter()
+                    .any(|n| n.contains("対応している pilot_steps:")),
+                "{mode:?}: {:?}",
+                res[0]
+            );
+        }
+    }
+
+    #[test]
+    fn real_runner_skips_migrated_steps_when_listed_in_pilot_steps() {
+        let t = TempDir::new("tofu-runner-skip");
+        t.write(
+            "tofu/main.tf",
+            r#"
+module "base" {
+  pilot_steps = [
+    "pr-assignee",
+    "claude-t3",
+    "ntn",
+    "orca-settings",
+    "mise-shims-path",
+  ]
+}
+"#,
+        );
+        let roots = Roots::from_home(&t.path().join("home"));
+        let prov_bin = provider_binary_path(&roots);
+        std::fs::create_dir_all(prov_bin.parent().unwrap()).unwrap();
+        std::fs::write(&prov_bin, b"fake").unwrap();
+
+        // 移管された手順がもし誤って実行されたら pwsh 等を呼びに行くかファイルを書きに行くため、tofu 以外のコマンド呼び出しは panic させる
+        let sys = FakeSys::new(|c| {
+            let prog = c.program.to_string_lossy();
+            assert!(
+                prog.contains("tofu"),
+                "移管済み手順が外部コマンドを実行してしまった: {prog} {:?}",
+                c.args_lossy()
+            );
+            let args = c.args_lossy();
+            if args.iter().any(|a| a == "init") {
+                RunResult {
+                    exit: Exit::Code(0),
+                    output: vec!["initialized".into()],
+                }
+            } else {
+                RunResult {
+                    exit: Exit::Code(0),
+                    output: vec!["No changes.".into()],
+                }
+            }
+        })
+        .with_program("tofu", "C:/tofu/tofu.exe");
+
+        let host = parse(
+            "group = \"almost\"\n[agents]\nprAssignee = \"alice\"\n",
+            Path::new("h.toml"),
+            Groups::embedded().unwrap(),
+        )
+        .unwrap();
+
+        let selected_ids = [
+            "pr-assignee",
+            "claude-t3",
+            "tofu",
+            "ntn",
+            "mise-shims-path",
+            "orca-settings",
+        ];
+        let build_subset = || -> Vec<Box<dyn Step>> {
+            crate::steps::all_with(crate::steps::Options {
+                tofu_dir: Some(t.path().join("tofu")),
+                ..Default::default()
+            })
+            .into_iter()
+            .filter(|s| selected_ids.contains(&s.info().id))
+            .collect()
+        };
+
+        for (mode, jobs) in [
+            (Mode::Check, 1usize),
+            (Mode::Check, 4usize),
+            (Mode::Apply { force: false }, 1usize),
+            (Mode::Apply { force: false }, 4usize),
+        ] {
+            let subset = build_subset();
+            let mut out = Vec::new();
+            let rows = {
+                let mut ctx = Ctx {
+                    repo: t.path().join("repo"),
+                    roots: roots.clone(),
+                    state_dir: t.path().join("state"),
+                    host: host.clone(),
+                    sys: &sys,
+                    out: &mut out,
+                };
+                crate::runner::execute_with_jobs(&mut ctx, mode, &subset, jobs)
+            };
+            for id in [
+                "pr-assignee",
+                "claude-t3",
+                "ntn",
+                "mise-shims-path",
+                "orca-settings",
+            ] {
+                let row = rows.iter().find(|r| r.id == id).unwrap();
+                assert_eq!(row.kind, Kind::Info, "{mode:?} jobs={jobs} {id}: {row:?}");
+                assert_eq!(row.text, "OpenTofu 層へ移管済み (手順 tofu で管理)");
+            }
+            let tofu_row = rows.iter().find(|r| r.id == "tofu").unwrap();
+            assert_eq!(tofu_row.kind, Kind::Ok, "{mode:?} jobs={jobs}");
+            // runner 側の pr-assignee.json や ~/.claude/t3 は一切書かれていないこと (OpenTofu 層へ完全委譲)
+            assert!(
+                !roots
+                    .user_profile
+                    .join(".local/state/dotfiles/pr-assignee.json")
+                    .exists()
+            );
+            assert!(!roots.user_profile.join(".claude/t3").exists());
+        }
+    }
+
+    #[test]
+    fn supported_pilot_steps_match_base_module_and_runner_contracts() {
+        // 1. SUPPORTED_PILOT_STEPS 自体の昇順ソート・重複なし・件数
+        assert_eq!(SUPPORTED_PILOT_STEPS.len(), 21);
+        for pair in SUPPORTED_PILOT_STEPS.windows(2) {
+            assert!(
+                pair[0] < pair[1],
+                "SUPPORTED_PILOT_STEPS が昇順ソートされていないか重複している: {pair:?}"
+            );
+        }
+
+        // 2. 全 ID が steps::all() に ported=true で実在すること
+        let all_steps = crate::steps::all();
+        let step_by_id: std::collections::BTreeMap<&str, StepInfo> =
+            all_steps.iter().map(|s| (s.info().id, s.info())).collect();
+        for &id in SUPPORTED_PILOT_STEPS {
+            let Some(info) = step_by_id.get(id) else {
+                panic!("SUPPORTED_PILOT_STEPS の {id} が steps::all() に存在しない");
+            };
+            assert!(info.ported, "{id} は ported == true でなければならない");
+            assert!(
+                !matches!(
+                    id,
+                    "bootstrap" | "winget" | "opentofu" | "tofu-provider" | "tofu"
+                ),
+                "基盤手順 {id} は pilot_steps に含めない"
+            );
+        }
+
+        // 3. 実行時に win/tofu/modules/base/locals.tf を読み、supported_pilot_steps と 100% 一致することを検証
+        //    (tests/embeds.rs の契約を守るため include_str! は使わず実行時に読む)
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let locals_path = repo_root.join("win/tofu/modules/base/locals.tf");
+        let locals_tf = std::fs::read_to_string(&locals_path)
+            .unwrap_or_else(|e| panic!("{} が読めない: {e}", locals_path.display()));
+
+        let tokens = tokenize_hcl(&locals_tf);
+        let mut hcl_supported = Vec::new();
+        for idx in 0..tokens.len().saturating_sub(2) {
+            if tokens[idx] == HclToken::Ident("supported_pilot_steps")
+                && tokens[idx + 1] == HclToken::Assign
+                && tokens[idx + 2] == HclToken::LBracket
+            {
+                let mut k = idx + 3;
+                while k < tokens.len() && tokens[k] != HclToken::RBracket {
+                    if let HclToken::Str(s) = &tokens[k] {
+                        hcl_supported.push(s.clone());
+                    }
+                    k += 1;
+                }
+                break;
+            }
+        }
+        assert_eq!(
+            hcl_supported,
+            SUPPORTED_PILOT_STEPS
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect::<Vec<_>>(),
+            "locals.tf の supported_pilot_steps と SUPPORTED_PILOT_STEPS が一致しない"
+        );
+
+        // 4. 各手順の Gate 条件が groups.json の全グループ (minimum / almost / all) と一致し、
+        //    かつ locals.tf の step_gates に全キーが定義されていること
+        for &id in SUPPORTED_PILOT_STEPS {
+            assert!(
+                locals_tf.contains(&format!("\"{id}\"")),
+                "locals.tf に \"{id}\" の定義が見当たらない"
+            );
+            let gate = step_by_id[id].gate;
+            match gate {
+                Gate::Always => {}
+                Gate::Tool(sw) => {
+                    assert!(
+                        locals_tf.contains(&format!("effective_tools[\"{sw}\"]")),
+                        "locals.tf が {id} の Gate スイッチ {sw} を参照していない"
+                    );
+                }
+                Gate::AllTools(sws) | Gate::AnyTool(sws) => {
+                    for &sw in sws {
+                        assert!(
+                            locals_tf.contains(&format!("\"{sw}\"")),
+                            "locals.tf が {id} の Gate スイッチ {sw} を参照していない"
+                        );
+                    }
+                }
+            }
+        }
+
+        // 5. locals.tf が版や中身を直接読む repo 内ファイルの実在・正規表現抽出・package_id 整合を検証
+        //    (win-runner.yml は paths: ["win/**"] で走るため、Install-*.ps1 変更時の契約破壊も検知できる)
+        let extract_ps1_ver = |rel: &str| -> String {
+            let p = repo_root.join(rel);
+            let content = std::fs::read_to_string(&p)
+                .unwrap_or_else(|e| panic!("{} が読めない: {e}", p.display()));
+            for line in content.lines() {
+                let t = line.trim();
+                if let Some(rest) = t.strip_prefix("[string]$Version") {
+                    let after_eq = rest.trim_start().strip_prefix('=').unwrap().trim();
+                    let ver = after_eq
+                        .strip_prefix('\'')
+                        .and_then(|s| s.split('\'').next())
+                        .unwrap_or("");
+                    if !ver.is_empty() {
+                        return ver.to_string();
+                    }
+                }
+            }
+            panic!(
+                "{} から [string]$Version = '...' を抽出できない",
+                p.display()
+            );
+        };
+
+        let pinned_winget = [
+            ("ntn", "win/ntn/Install-Ntn.ps1", "Notion.ntn"),
+            ("ghq", "win/ghq/Install-Ghq.ps1", "x-motemen.ghq"),
+            ("fzf", "win/fzf/Install-Fzf.ps1", "junegunn.fzf"),
+            (
+                "starship",
+                "win/starship/Install-Starship.ps1",
+                "Starship.Starship",
+            ),
+            ("mise", "win/mise/Install-Mise.ps1", "jdx.mise"),
+            ("glab", "win/glab/Install-Glab.ps1", "GLab.GLab"),
+            ("aws-cli", "win/aws-cli/Install-AwsCli.ps1", "Amazon.AWSCLI"),
+        ];
+        for (id, rel, pkg_id) in pinned_winget {
+            let ver = extract_ps1_ver(rel);
+            assert!(!ver.is_empty());
+            let spec = crate::steps::ps1::SPECS
+                .iter()
+                .find(|s| s.id == id)
+                .unwrap_or_else(|| panic!("ps1::SPECS に {id} が無い"));
+            assert_eq!(spec.script, rel);
+            assert_eq!(spec.policy, crate::steps::ps1::Policy::Sync, "{id}");
+            assert!(!spec.uac, "{id} は user-scope のはず");
+            assert!(
+                spec.package.contains(pkg_id),
+                "{id}: spec.package={} に {pkg_id} が無い",
+                spec.package
+            );
+            assert!(
+                locals_tf.contains(&format!("package_id = \"{pkg_id}\"")),
+                "locals.tf に {pkg_id} が無い"
+            );
+            assert!(
+                locals_tf.contains(rel),
+                "locals.tf が {rel} を参照していない"
+            );
+        }
+
+        let unpinned_winget = [
+            ("notion-app", "Notion.Notion", None),
+            ("discord", "Discord.Discord", None),
+            ("slack", "SlackTechnologies.Slack", None),
+            ("gemini-desktop", "Google.GeminiDesktop", None),
+            ("treesize", "JAMSoftware.TreeSize.Free", None),
+            ("line", "XPFCC4CD725961", Some("msstore")),
+        ];
+        for (id, pkg_id, src_opt) in unpinned_winget {
+            let spec = crate::steps::ensure::SPECS
+                .iter()
+                .find(|s| s.id == id)
+                .unwrap_or_else(|| panic!("ensure::SPECS に {id} が無い"));
+            assert!(!spec.uac, "{id} は user-scope のはず");
+            let id_param = spec
+                .params
+                .iter()
+                .find(|(k, _)| *k == "Id")
+                .map(|(_, v)| *v);
+            assert_eq!(id_param, Some(pkg_id), "{id}");
+            let src_param = spec
+                .params
+                .iter()
+                .find(|(k, _)| *k == "Source")
+                .map(|(_, v)| *v);
+            assert_eq!(src_param, src_opt, "{id}");
+            assert!(
+                locals_tf.contains(&format!("package_id = \"{pkg_id}\"")),
+                "locals.tf に {pkg_id} が無い"
+            );
+        }
+
+        // cua-driver の ps1 版・SHA-256 抽出確認と claude-t3 ファイル実在確認
+        let cua_ver = extract_ps1_ver("win/cua-driver/Install-CuaDriver.ps1");
+        let cua_ps1 =
+            std::fs::read_to_string(repo_root.join("win/cua-driver/Install-CuaDriver.ps1"))
+                .unwrap();
+        assert!(
+            cua_ps1.contains(&format!("'{cua_ver}'")),
+            "Install-CuaDriver.ps1 に '{cua_ver}' の SHA-256 エントリが無い"
+        );
+        for name in crate::steps::claude_t3::FILES {
+            let bytes = crate::steps::claude_t3::read_source(
+                &repo_root.join(crate::steps::claude_t3::SOURCE),
+                name,
+            )
+            .unwrap();
+            assert!(!bytes.is_empty());
+        }
+    }
+
+    #[test]
+    fn cua_driver_manifest_in_base_module_matches_runner() {
+        let local_app_data = "C:\\Users\\example\\AppData\\Local";
+        let expected = crate::steps::cua_driver::manifest_yaml(Path::new(local_app_data));
+
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let locals_tf =
+            std::fs::read_to_string(repo_root.join("win/tofu/modules/base/locals.tf")).unwrap();
+        let tokens = tokenize_hcl(&locals_tf);
+        let mut lines = Vec::new();
+        for idx in 0..tokens.len().saturating_sub(3) {
+            if tokens[idx] == HclToken::Ident("cua_driver_manifest_yaml")
+                && tokens[idx + 1] == HclToken::Assign
+                && tokens[idx + 2] == HclToken::Ident("join")
+            {
+                let mut k = idx + 3;
+                while k < tokens.len() && tokens[k] != HclToken::LBracket {
+                    k += 1;
+                }
+                k += 1;
+                while k < tokens.len() && tokens[k] != HclToken::RBracket {
+                    if let HclToken::Str(s) = &tokens[k] {
+                        lines.push(s.clone());
+                    }
+                    k += 1;
+                }
+                break;
+            }
+        }
+        assert!(
+            !lines.is_empty(),
+            "locals.tf から cua_driver_manifest_yaml の行配列を抽出できるはず"
+        );
+        let escape_yaml = |p: &str| format!("\"{}\"", p.replace('\\', "\\\\").replace('"', "\\\""));
+        let joined = lines
+            .join("\n")
+            .replace(
+                "${local.cua_app_paths_yaml.link_picker}",
+                &escape_yaml(&format!(
+                    "{local_app_data}\\Programs\\link-picker\\link-picker.exe"
+                )),
+            )
+            .replace(
+                "${local.cua_app_paths_yaml.orca}",
+                &escape_yaml(&format!("{local_app_data}\\Programs\\orca\\Orca.exe")),
+            )
+            .replace(
+                "${local.cua_app_paths_yaml.t3}",
+                &escape_yaml(&format!("{local_app_data}\\Programs\\T3 Code\\T3 Code.exe")),
+            )
+            .replace(
+                "${local.cua_app_paths_yaml.t3_beta}",
+                &escape_yaml(&format!(
+                    "{local_app_data}\\Programs\\T3 Code (Beta)\\T3 Code (Beta).exe"
+                )),
+            )
+            .replace(
+                "${local.cua_app_paths_yaml.onedrive}",
+                &escape_yaml(&format!(
+                    "{local_app_data}\\Microsoft\\OneDrive\\OneDrive.exe"
+                )),
+            );
+
+        let expected_str = String::from_utf8(expected).unwrap();
+        assert_eq!(joined, expected_str);
     }
 
     #[test]
