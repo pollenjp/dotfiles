@@ -5,9 +5,11 @@
 //!   - `data/`: `TF_DATA_DIR`
 //!   - `terraform.tfstate`: マシン固有ローカル State (`-state=...`)
 //! - `ModifyPlan` が `[DOTFILES_CONFLICT_3WAY]` を返したときは `Kind::Manual` として diff と解決 3 択を案内する。
+//! - `tofu plan -out=<work_root>/plan.tfplan` + `tofu show -json` で純粋な削除予定 (`actions == ["delete"]`) を抽出し、
+//!   拡張可能な [`DestroyGuard`] 機構で `[段 2: 画面]` 撤去前提条件（例: Link Picker が既定ブラウザのまま）を検証する。
 //! - ホスト別 `main.tf` で `pilot_steps = [...]` に宣言された既存手順 ID を抽出し、
 //!   `runner` 側で該当手順を自動スキップ (`Kind::Info`) することで二重管理を構造的に防止する。
-//! - `dotfiles tofu init`（`minimum` 雛形生成）と `dotfiles import tofu <addr>`（現地値逆取り込み）の実装もここに集約する。
+//! - `dotfiles tofu init`（`minimum` 雛形生成）・`dotfiles tofu state list` / `state rm`・`dotfiles import tofu [<addr>]`（現地値逆取り込み）の実装もここに集約する。
 
 use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::{Ctx, join_segments};
@@ -68,7 +70,10 @@ pub const PR: super::import_pr::PrPlan = super::import_pr::PrPlan {
 
 const INIT_SECS: u64 = 120;
 const PLAN_SECS: u64 = 300;
+const SHOW_SECS: u64 = 60;
 const APPLY_SECS: u64 = 600;
+const STATE_RM_SECS: u64 = 120;
+const GUARD_PS_SECS: u64 = 30;
 
 /// ホスト別 OpenTofu 構成 (`main.tf`) の解決結果。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -569,10 +574,338 @@ fn extract_conflict_notes(lines: &[String]) -> Vec<String> {
             .to_string(),
     );
     notes.push(
-        "[段 1: コマンド] 解決 3 (実物を残して管理外へ離脱): main.tf に removed { from = <addr>; lifecycle { destroy = false } } を書く (または tofu state rm)"
+        "[段 1: コマンド] 解決 3 (実物を残して管理外へ離脱): main.tf に removed { from = <addr>; lifecycle { destroy = false } } を書く (または dotfiles tofu state rm <addr>)"
             .to_string(),
     );
     notes
+}
+
+// ---------------------------------------------------------------------------
+// `[段 2: 画面]` 撤去前提ガード機構 (`tofu show -json` + `DestroyGuard`)
+// ---------------------------------------------------------------------------
+
+/// `tofu show -json <planfile>` から抽出した純粋な削除予定 (`actions == ["delete"]`) リソース。
+/// `replace` (`["delete", "create"]` / `["create", "delete"]`) や `forget` (`["forget"]`) は含めない。
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlannedDelete {
+    pub address: String,
+    pub resource_type: String,
+    pub name: String,
+    pub before: serde_json::Value,
+}
+
+/// `tofu show -json <planfile>` の JSON 出力から、純粋な削除予定 (`actions == ["delete"]`) の
+/// managed リソースのみを抽出する。
+///
+/// `["delete", "create"]` / `["create", "delete"]` のような `replace`（更新・再導入）は撤去ではないため除外する。
+pub fn parse_plan_deletes(json_text: &str) -> Result<Vec<PlannedDelete>, String> {
+    let trimmed = json_text.trim();
+    if trimmed.is_empty() {
+        return Err("tofu show -json の出力が空です".to_string());
+    }
+    let root: serde_json::Value = serde_json::from_str(trimmed)
+        .map_err(|e| format!("tofu show -json の JSON を解釈できない ({e})"))?;
+    let Some(obj) = root.as_object() else {
+        return Err("tofu show -json のルートが JSON オブジェクトではない".to_string());
+    };
+    let Some(changes) = obj.get("resource_changes") else {
+        return Ok(Vec::new());
+    };
+    if changes.is_null() {
+        return Ok(Vec::new());
+    }
+    let Some(arr) = changes.as_array() else {
+        return Err("tofu show -json の resource_changes が配列ではない".to_string());
+    };
+
+    let mut deletes = Vec::new();
+    for item in arr {
+        // データソース (mode == "data") は撤去対象外
+        if item.get("mode").and_then(|v| v.as_str()) == Some("data") {
+            continue;
+        }
+        let Some(actions) = item
+            .get("change")
+            .and_then(|c| c.get("actions"))
+            .and_then(|a| a.as_array())
+        else {
+            continue;
+        };
+        let is_pure_delete =
+            actions.len() == 1 && actions[0].as_str().is_some_and(|a| a == "delete");
+        if !is_pure_delete {
+            continue;
+        }
+        let address = item
+            .get("address")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let resource_type = item
+            .get("type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let name = item
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let before = item
+            .get("change")
+            .and_then(|c| c.get("before"))
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        deletes.push(PlannedDelete {
+            address,
+            resource_type,
+            name,
+            before,
+        });
+    }
+    Ok(deletes)
+}
+
+/// 撤去前提ガードがブロックした際の詳細。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuardBlock {
+    pub guard_id: &'static str,
+    pub matched_addresses: Vec<String>,
+    pub summary: String,
+    pub notes: Vec<String>,
+}
+
+/// OpenTofu の削除予定リソースに対する撤去前提ガード。
+pub trait DestroyGuard: Send + Sync {
+    /// ガードの識別子
+    fn id(&self) -> &'static str;
+
+    /// 削除予定リソース一覧から、このガードが検査対象とするリソースアドレスを抽出する。
+    /// 空ならこのガードのホスト検査はスキップする。
+    fn match_deletes(&self, deletes: &[PlannedDelete]) -> Vec<String>;
+
+    /// ホスト環境を検査し、撤去前提条件が未解除なら `Ok(Some(GuardBlock))` を返す。
+    /// ホスト状態の読み取り自体に失敗した場合は `Err` を返し、安全側に倒して停止する。
+    fn check(&self, ctx: &Ctx, matched: &[String]) -> Result<Option<GuardBlock>, String>;
+}
+
+/// 既定で有効化する撤去前提ガード一覧。
+pub fn default_destroy_guards() -> Vec<Box<dyn DestroyGuard>> {
+    vec![Box::new(LinkPickerDefaultBrowserGuard)]
+}
+
+/// 登録済みの全 [`DestroyGuard`] を評価し、ブロック対象の [`GuardBlock`] を集める。
+pub fn evaluate_destroy_guards(
+    ctx: &Ctx,
+    deletes: &[PlannedDelete],
+    guards: &[Box<dyn DestroyGuard>],
+) -> Result<Vec<GuardBlock>, String> {
+    let mut blocks = Vec::new();
+    for guard in guards {
+        let matched = guard.match_deletes(deletes);
+        if matched.is_empty() {
+            continue;
+        }
+        if let Some(block) = guard.check(ctx, &matched)? {
+            blocks.push(block);
+        }
+    }
+    Ok(blocks)
+}
+
+/// Link Picker 撤去前提ガードの `[段 2: 画面]` 案内文。
+pub const LINK_PICKER_GUARD_NOTE: &str = "[段 2: 画面] ⚠ 既定のアプリから HTTP/HTTPS を別のブラウザ (Chrome 等) へ戻してから dotfiles apply を再実行してください";
+
+/// `HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\{http,https}\UserChoice`
+/// （および Windows 11 24H2 以降の `UserChoiceLatest\ProgId`）から現在の `ProgId` を読み取る PowerShell スクリプト。
+/// ASCII のみで書き、`http=<ProgId>`・`https=<ProgId>` の 2 行を標準出力へ出す。
+const READ_DEFAULT_BROWSER_SCRIPT: &str = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Stop'; try { foreach ($p in @('http','https')) { $v = ''; foreach ($sub in @('UserChoiceLatest\\ProgId','UserChoice')) { $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\' + $p + '\\' + $sub, $false); if ($null -ne $k) { try { $raw = $k.GetValue('ProgId', $null); if ($null -ne $raw -and [string]$raw -ne '') { $v = [string]$raw; break } } finally { $k.Close() } } }; Write-Output ($p + '=' + $v) }; exit 0 } catch { Write-Output ('error: ' + $_.Exception.Message); exit 1 }";
+
+/// HTTP / HTTPS の既定ブラウザ `ProgId`。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DefaultBrowserProgIds {
+    pub http: String,
+    pub https: String,
+}
+
+fn contains_link_picker_token(s: &str) -> bool {
+    let lower = s.to_ascii_lowercase();
+    lower.contains("link_picker")
+        || lower.contains("link-picker")
+        || lower.contains("link picker")
+        || lower.contains("linkpicker")
+}
+
+/// 削除予定リソースが `link-picker` 本体に関連するかを判定する。
+/// リソース名・アドレス、または `before` の識別用属性 (`display_name_prefix`・`name`・`package_id`・`install_dir`・`binary_name`) を検査し、
+/// `content` 等の無関係な文字列フィールドでの誤発火を防ぐ。
+pub fn is_link_picker_delete(delete: &PlannedDelete) -> bool {
+    if contains_link_picker_token(&delete.address) || contains_link_picker_token(&delete.name) {
+        return true;
+    }
+    if let Some(obj) = delete.before.as_object() {
+        for key in [
+            "display_name_prefix",
+            "name",
+            "package_id",
+            "install_dir",
+            "binary_name",
+        ] {
+            if let Some(val) = obj.get(key).and_then(|v| v.as_str())
+                && contains_link_picker_token(val)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// `ProgId` が Link Picker (`LinkPickerURL` 等) を指しているか判定する。
+pub fn is_link_picker_prog_id(prog_id: &str) -> bool {
+    let lower = prog_id.trim().to_ascii_lowercase();
+    !lower.is_empty()
+        && (lower == "linkpickerurl"
+            || lower.contains("linkpicker")
+            || lower.contains("link-picker")
+            || lower.contains("link_picker"))
+}
+
+/// PowerShell で `UrlAssociations\{http,https}\UserChoice` の `ProgId` を読み取る。
+pub fn read_default_browser_prog_ids(ctx: &Ctx) -> Result<DefaultBrowserProgIds, String> {
+    let Some(shell) = super::ps1::find_powershell(ctx) else {
+        return Err(
+            "PowerShell (pwsh / powershell) が見つからないため既定ブラウザを検査できない"
+                .to_string(),
+        );
+    };
+    let spec = CommandSpec::new(shell)
+        .arg("-NoProfile")
+        .arg("-NonInteractive")
+        .arg("-ExecutionPolicy")
+        .arg("Bypass")
+        .arg("-Command")
+        .arg(READ_DEFAULT_BROWSER_SCRIPT)
+        .timeout(Duration::from_secs(GUARD_PS_SECS));
+    let res = ctx.sys.run(&spec, &mut |_| {});
+    let lines: Vec<String> = res.output.iter().map(|l| strip_ansi(l)).collect();
+    if res.code() != Some(0) {
+        if let Some(err) = lines.iter().find_map(|l| l.trim().strip_prefix("error: ")) {
+            return Err(format!("既定ブラウザのレジストリを読めない: {err}"));
+        }
+        return Err(format!(
+            "既定ブラウザのレジストリを読めない ({:?}): {}",
+            res.exit,
+            lines.join(" / ")
+        ));
+    }
+    let mut http: Option<String> = None;
+    let mut https: Option<String> = None;
+    for line in &lines {
+        let t = line.trim();
+        if let Some(v) = t.strip_prefix("http=") {
+            http = Some(v.trim().to_string());
+        } else if let Some(v) = t.strip_prefix("https=") {
+            https = Some(v.trim().to_string());
+        }
+    }
+    match (http, https) {
+        (Some(http), Some(https)) => Ok(DefaultBrowserProgIds { http, https }),
+        _ => Err(format!(
+            "既定ブラウザの検査出力に http= / https= の行がそろっていない: {}",
+            lines.join(" / ")
+        )),
+    }
+}
+
+/// `link-picker` 削除時に、Windows の既定ブラウザ (HTTP/HTTPS) が Link Picker のままでないか検証するガード。
+pub struct LinkPickerDefaultBrowserGuard;
+
+impl DestroyGuard for LinkPickerDefaultBrowserGuard {
+    fn id(&self) -> &'static str {
+        "link-picker-default-browser"
+    }
+
+    fn match_deletes(&self, deletes: &[PlannedDelete]) -> Vec<String> {
+        deletes
+            .iter()
+            .filter(|d| is_link_picker_delete(d))
+            .map(|d| d.address.clone())
+            .collect()
+    }
+
+    fn check(&self, ctx: &Ctx, matched: &[String]) -> Result<Option<GuardBlock>, String> {
+        let prog_ids = read_default_browser_prog_ids(ctx)?;
+        let http_is_lp = is_link_picker_prog_id(&prog_ids.http);
+        let https_is_lp = is_link_picker_prog_id(&prog_ids.https);
+        if !http_is_lp && !https_is_lp {
+            return Ok(None);
+        }
+        fn show_val(v: &str) -> &str {
+            if v.is_empty() { "(未設定)" } else { v }
+        }
+        let detail = format!(
+            "現在の既定ブラウザ: http={}, https={} / 削除予定リソース: {}",
+            show_val(&prog_ids.http),
+            show_val(&prog_ids.https),
+            matched.join(", ")
+        );
+        let mut notes = vec![LINK_PICKER_GUARD_NOTE.to_string(), detail];
+        if let Some(first) = matched.first() {
+            notes.push(format!(
+                "[段 1: コマンド] 実物を残したまま管理外へ切り離す場合: dotfiles tofu state rm {first}"
+            ));
+        }
+        Ok(Some(GuardBlock {
+            guard_id: self.id(),
+            matched_addresses: matched.to_vec(),
+            summary: "Link Picker が既定ブラウザのまま削除されようとしている".to_string(),
+            notes,
+        }))
+    }
+}
+
+/// `tofu plan -out=...` の一時プランファイルをスコープ終了時に確実に掃除する RAII ガード。
+struct TempPlanFile(PathBuf);
+
+impl TempPlanFile {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempPlanFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// ローカル OpenTofu 配線 (`%LOCALAPPDATA%\dotfiles\tofu\`) を整えて主要パスを返す。
+struct LocalWiring {
+    work_root: PathBuf,
+    rc_path: PathBuf,
+    data_dir: PathBuf,
+    state_path: PathBuf,
+}
+
+fn ensure_local_wiring(roots: &Roots) -> Result<LocalWiring, String> {
+    let work_root = tofu_work_root(roots);
+    let rc_path = tofurc_path(roots);
+    let data_dir = tf_data_dir(roots);
+    let state_path = state_file_path(roots);
+    std::fs::create_dir_all(&data_dir)
+        .map_err(|e| format!("{} を作れない ({e})", data_dir.display()))?;
+    let rc_content = render_tofurc(&mirror_root(roots));
+    if std::fs::read_to_string(&rc_path).ok().as_deref() != Some(rc_content.as_str()) {
+        std::fs::write(&rc_path, &rc_content)
+            .map_err(|e| format!("{} を書けない ({e})", rc_path.display()))?;
+    }
+    Ok(LocalWiring {
+        work_root,
+        rc_path,
+        data_dir,
+        state_path,
+    })
 }
 
 pub struct Tofu {
@@ -681,31 +1014,16 @@ impl Step for Tofu {
         }
 
         // ローカル配線 (.tofurc / TF_DATA_DIR / terraform.tfstate) を用意する
-        let work_root = tofu_work_root(&ctx.roots);
-        let rc_path = tofurc_path(&ctx.roots);
-        let data_dir = tf_data_dir(&ctx.roots);
-        let state_path = state_file_path(&ctx.roots);
-        if let Err(e) = std::fs::create_dir_all(&data_dir) {
-            return vec![Outcome::new(
-                Kind::Failed,
-                format!("{} を作れない ({e})", data_dir.display()),
-            )];
-        }
-        let rc_content = render_tofurc(&mirror_root(&ctx.roots));
-        if std::fs::read_to_string(&rc_path).ok().as_deref() != Some(rc_content.as_str())
-            && let Err(e) = std::fs::write(&rc_path, &rc_content)
-        {
-            return vec![Outcome::new(
-                Kind::Failed,
-                format!("{} を書けない ({e})", rc_path.display()),
-            )];
-        }
+        let wiring = match ensure_local_wiring(&ctx.roots) {
+            Ok(w) => w,
+            Err(e) => return vec![Outcome::new(Kind::Failed, e)],
+        };
 
         let build_cmd = |secs: u64, force: bool| {
             let mut spec = CommandSpec::new(&tofu_exe)
                 .arg(format!("-chdir={}", tofu_dir.display()))
-                .env("TF_CLI_CONFIG_FILE", &rc_path)
-                .env("TF_DATA_DIR", &data_dir)
+                .env("TF_CLI_CONFIG_FILE", &wiring.rc_path)
+                .env("TF_DATA_DIR", &wiring.data_dir)
                 .env("TF_IN_AUTOMATION", "1")
                 .timeout(Duration::from_secs(secs));
             // dotfiles-ref.LINT.IfChange(windotfiles-force-env)
@@ -735,30 +1053,26 @@ impl Step for Tofu {
             ];
         }
 
-        // 2. tofu plan -detailed-exitcode
-        let plan_file = work_root.join("last.tfplan");
-        let mut plan_spec = build_cmd(PLAN_SECS, mode.force())
+        // 2. tofu plan -detailed-exitcode -out=<work_root>/plan.tfplan
+        // 全モードでプランファイルを出力し、終了時は RAII (TempPlanFile::drop) で確実に掃除する
+        let plan_file = TempPlanFile(wiring.work_root.join("plan.tfplan"));
+        let plan_spec = build_cmd(PLAN_SECS, mode.force())
             .arg("plan")
             .arg("-detailed-exitcode")
             .arg("-input=false")
             .arg("-no-color")
-            .arg(format!("-state={}", state_path.display()));
-        if mode.writes() {
-            plan_spec = plan_spec.arg(format!("-out={}", plan_file.display()));
-        }
+            .arg(format!("-state={}", wiring.state_path.display()))
+            .arg(format!("-out={}", plan_file.path().display()));
         let plan_res = ctx
             .sys
             .run(&plan_spec, &mut |line| ctx.say(strip_ansi(line)));
         let plan_lines: Vec<String> = plan_res.output.iter().map(|l| strip_ansi(l)).collect();
 
         match plan_res.exit {
-            Exit::Code(0) => {
-                let _ = std::fs::remove_file(&plan_file);
-                vec![Outcome::new(
-                    Kind::Ok,
-                    "OpenTofu: 差分なし (すべて揃っている)",
-                )]
-            }
+            Exit::Code(0) => vec![Outcome::new(
+                Kind::Ok,
+                "OpenTofu: 差分なし (すべて揃っている)",
+            )],
             Exit::Code(2) => {
                 let counts = parse_plan_counts(&plan_lines).unwrap_or_default();
                 let actions = parse_plan_actions(&plan_lines);
@@ -770,6 +1084,99 @@ impl Step for Tofu {
                 } else {
                     format!("+{} ~{} -{}", counts.add, counts.change, counts.destroy)
                 };
+
+                // 3. tofu show -json <planfile> で純粋な削除対象を抽出し、`[段 2: 画面]` 撤去前提ガードを検査する
+                let show_spec = build_cmd(SHOW_SECS, false)
+                    .arg("show")
+                    .arg("-json")
+                    .arg("-no-color")
+                    .arg(plan_file.path().as_os_str());
+                let show_res = ctx.sys.run(&show_spec, &mut |_| {});
+                if show_res.code() != Some(0) {
+                    for line in &show_res.output {
+                        ctx.say(strip_ansi(line));
+                    }
+                    return vec![
+                        Outcome::new(
+                            Kind::Failed,
+                            "tofu show -json に失敗したため撤去前提ガードを検証できず停止した",
+                        )
+                        .note("安全のため tofu apply は実行していません。上の tofu show 出力を確認する"),
+                    ];
+                }
+                let show_json = show_res
+                    .output
+                    .iter()
+                    .map(|l| strip_ansi(l))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let deletes = match parse_plan_deletes(&show_json) {
+                    Ok(d) => d,
+                    Err(e) => {
+                        return vec![
+                            Outcome::new(
+                                Kind::Failed,
+                                format!("tofu show -json の解析に失敗したため停止した: {e}"),
+                            )
+                            .note("安全のため tofu apply は実行していません"),
+                        ];
+                    }
+                };
+
+                if !deletes.is_empty() {
+                    let guards = default_destroy_guards();
+                    match evaluate_destroy_guards(ctx, &deletes, &guards) {
+                        Err(e) => {
+                            return vec![
+                                Outcome::new(
+                                    Kind::Failed,
+                                    format!("撤去前提ガードの検査に失敗したため停止した: {e}"),
+                                )
+                                .note("安全のため tofu apply は実行していません。環境を確認してから再実行してください"),
+                            ];
+                        }
+                        Ok(blocks) if !blocks.is_empty() => {
+                            let mut outcomes = Vec::new();
+                            for block in blocks {
+                                ctx.say(format!(
+                                    "!! 撤去前提ガード [{}]: {}",
+                                    block.guard_id, block.summary
+                                ));
+                                for n in &block.notes {
+                                    ctx.say(format!("   {n}"));
+                                }
+                                let headline = match mode {
+                                    Mode::Check => format!(
+                                        "OpenTofu: 撤去前提が未解除 ({}) → 画面操作の後に dotfiles apply",
+                                        block.summary
+                                    ),
+                                    Mode::DryRun { .. } => format!(
+                                        "[dry-run] OpenTofu: 撤去前提が未解除 ({}) → 画面操作の後に dotfiles apply",
+                                        block.summary
+                                    ),
+                                    Mode::Apply { .. } => format!(
+                                        "OpenTofu: 撤去前提が未解除のため apply を停止 ({})",
+                                        block.summary
+                                    ),
+                                };
+                                let mut o = Outcome::new(Kind::Manual, headline);
+                                for n in block.notes {
+                                    o = o.note(n);
+                                }
+                                if mode.force() {
+                                    o = o.note(
+                                        "既定ブラウザ等の画面前提未解除による OS 破損を防ぐため、--force 指定時でも停止します",
+                                    );
+                                }
+                                o = o.note(format!("予定されていた差分: {summary}"));
+                                outcomes.push(o);
+                            }
+                            return outcomes;
+                        }
+                        Ok(_) => {}
+                    }
+                }
+
                 let kind = if counts.add > 0
                     && counts.change == 0
                     && counts.destroy == 0
@@ -805,12 +1212,11 @@ impl Step for Tofu {
                             .arg("-input=false")
                             .arg("-no-color")
                             .arg("-auto-approve")
-                            .arg(format!("-state={}", state_path.display()))
-                            .arg(plan_file.as_os_str());
+                            .arg(format!("-state={}", wiring.state_path.display()))
+                            .arg(plan_file.path().as_os_str());
                         let apply_res = ctx
                             .sys
                             .run(&apply_spec, &mut |line| ctx.say(strip_ansi(line)));
-                        let _ = std::fs::remove_file(&plan_file);
                         match apply_res.exit {
                             Exit::Code(0) => vec![Outcome::new(
                                 Kind::Ok,
@@ -829,7 +1235,6 @@ impl Step for Tofu {
                 }
             }
             Exit::Code(1) => {
-                let _ = std::fs::remove_file(&plan_file);
                 if plan_lines.iter().any(|l| l.contains(CONFLICT_MARKER)) {
                     let mut o = Outcome::new(
                         Kind::Manual,
@@ -846,17 +1251,11 @@ impl Step for Tofu {
                     ]
                 }
             }
-            Exit::TimedOut => {
-                let _ = std::fs::remove_file(&plan_file);
-                vec![Outcome::new(
-                    Kind::Failed,
-                    format!("tofu plan が {PLAN_SECS} 秒で返らなかった"),
-                )]
-            }
-            _ => {
-                let _ = std::fs::remove_file(&plan_file);
-                vec![Outcome::new(Kind::Failed, "tofu plan が異常終了した")]
-            }
+            Exit::TimedOut => vec![Outcome::new(
+                Kind::Failed,
+                format!("tofu plan が {PLAN_SECS} 秒で返らなかった"),
+            )],
+            _ => vec![Outcome::new(Kind::Failed, "tofu plan が異常終了した")],
         }
     }
 
@@ -917,19 +1316,334 @@ pub fn init_minimum_template(ctx: &mut Ctx, tofu_dir: Option<&Path>, force: bool
     .note("次の手順: dotfiles check で確認し、dotfiles apply で OpenTofu + 自前 Go Provider を適用する")
 }
 
-/// `dotfiles import tofu <resource_address> [--into <dir>]`:
-/// `terraform.tfstate` から対象リソースを特定し、`windotfiles_managed_file` の現地ファイルを
-/// repo 側の元ファイル (`source`) へ逆取り込みする（inline `content` 等の場合は取り込みガイドを出す）。
-pub fn import_resource(ctx: &mut Ctx, names: &[String], into: Option<&Path>) -> Outcome {
-    let Some(address) = names.first() else {
-        return Outcome::new(
-            Kind::Failed,
-            "import tofu には取り込むリソースアドレス (例: windotfiles_managed_file.demo) を指定してください",
-        );
+// ---------------------------------------------------------------------------
+// ローカル `terraform.tfstate` 読み取り・`dotfiles tofu state list` / `state rm`・`import tofu`
+// ---------------------------------------------------------------------------
+
+/// ローカル `terraform.tfstate` から抽出した管理中リソース 1 インスタンス分。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StateEntry {
+    /// OpenTofu 標準のリソースアドレス (例: `module.base.windotfiles_winget_package.pkg["ntn"]`)
+    pub address: String,
+    /// `module` プレフィックスを除いた短縮アドレス (例: `windotfiles_winget_package.pkg["ntn"]`)
+    pub short_address: String,
+    pub resource_type: String,
+    pub name: String,
+    /// `origin` 属性 (`"installed"` / `"adopted"` 等。属性が無ければ `None`)
+    pub origin: Option<String>,
+    /// `windotfiles_managed_file` の `path` 属性
+    pub managed_file_path: Option<String>,
+    /// `windotfiles_managed_file` の `source` 属性
+    pub managed_file_source: Option<String>,
+}
+
+fn format_index_key(key: Option<&serde_json::Value>) -> String {
+    match key {
+        Some(serde_json::Value::String(s)) => {
+            format!("[{}]", serde_json::to_string(s).unwrap_or_default())
+        }
+        Some(serde_json::Value::Number(n)) => format!("[{n}]"),
+        _ => String::new(),
+    }
+}
+
+/// `terraform.tfstate` の JSON テキストから管理中 (`mode != "data"`) の全リソースインスタンスを抽出する。
+pub fn parse_state_entries(state_json_text: &str) -> Result<Vec<StateEntry>, String> {
+    let state: serde_json::Value = serde_json::from_str(state_json_text)
+        .map_err(|e| format!("OpenTofu state JSON が壊れている ({e})"))?;
+    let Some(obj) = state.as_object() else {
+        return Err("OpenTofu state JSON のルートがオブジェクトではない".to_string());
     };
+    let Some(resources) = obj.get("resources") else {
+        return Ok(Vec::new());
+    };
+    if resources.is_null() {
+        return Ok(Vec::new());
+    }
+    let Some(arr) = resources.as_array() else {
+        return Err("OpenTofu state JSON の resources が配列ではない".to_string());
+    };
+
+    let mut entries = Vec::new();
+    for res in arr {
+        if res.get("mode").and_then(|v| v.as_str()) == Some("data") {
+            continue;
+        }
+        let r_module = res.get("module").and_then(|v| v.as_str()).unwrap_or("");
+        let r_type = res.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let r_name = res.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let Some(instances) = res.get("instances").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        for inst in instances {
+            let suffix = format_index_key(inst.get("index_key"));
+            let short_address = format!("{r_type}.{r_name}{suffix}");
+            let address = if r_module.is_empty() {
+                short_address.clone()
+            } else {
+                format!("{r_module}.{short_address}")
+            };
+            let attrs = inst.get("attributes");
+            let origin = attrs
+                .and_then(|a| a.get("origin"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let managed_file_path = attrs
+                .and_then(|a| a.get("path"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let managed_file_source = attrs
+                .and_then(|a| a.get("source"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            entries.push(StateEntry {
+                address,
+                short_address,
+                resource_type: r_type.to_string(),
+                name: r_name.to_string(),
+                origin,
+                managed_file_path,
+                managed_file_source,
+            });
+        }
+    }
+    entries.sort_by(|a, b| a.address.cmp(&b.address));
+    Ok(entries)
+}
+
+fn origin_display(origin: Option<&str>) -> (&str, &'static str) {
+    match origin {
+        Some("installed") => ("installed", "削除時自動撤去"),
+        Some("adopted") => ("adopted", "削除時実物保護"),
+        Some(other) => (other, "不明"),
+        None => ("-", "不明"),
+    }
+}
+
+/// `dotfiles tofu state list [--tofu-dir <dir>]`:
+/// ローカル `terraform.tfstate` を読み込み、管理中の全リソースアドレスと `origin` を一覧表で表示する。
+pub fn state_list(ctx: &mut Ctx, _tofu_dir: Option<&Path>) -> Outcome {
     let state_path = state_file_path(&ctx.roots);
     let text = match std::fs::read_to_string(&state_path) {
         Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            ctx.say(format!(
+                "OpenTofu state ({}) がまだ作成されていません。",
+                state_path.display()
+            ));
+            return Outcome::new(
+                Kind::Info,
+                format!("OpenTofu state 未作成 ({})", state_path.display()),
+            )
+            .note("先に dotfiles tofu init と dotfiles apply を実行して state を作成してください");
+        }
+        Err(e) => {
+            return Outcome::new(
+                Kind::Failed,
+                format!("OpenTofu state ({}) が読めない ({e})", state_path.display()),
+            );
+        }
+    };
+    let entries = match parse_state_entries(&text) {
+        Ok(e) => e,
+        Err(e) => return Outcome::new(Kind::Failed, e),
+    };
+    if entries.is_empty() {
+        ctx.say(format!(
+            "state ({}) に管理中のリソースはありません (0 件)。",
+            state_path.display()
+        ));
+        return Outcome::new(Kind::Info, "OpenTofu 管理中リソース: 0 件");
+    }
+
+    let addr_width = entries
+        .iter()
+        .map(|e| e.address.len())
+        .max()
+        .unwrap_or(20)
+        .max(20);
+    ctx.say(format!("state: {}", state_path.display()));
+    ctx.say("");
+    ctx.say(format!(
+        "{:<addr_width$}  {:<10}  削除時の挙動",
+        "リソースアドレス", "origin"
+    ));
+    ctx.say(format!(
+        "{}  {}  {}",
+        "-".repeat(addr_width),
+        "-".repeat(10),
+        "-".repeat(14)
+    ));
+    let mut installed_count = 0usize;
+    let mut adopted_count = 0usize;
+    let mut other_count = 0usize;
+    for entry in &entries {
+        let (label, behavior) = origin_display(entry.origin.as_deref());
+        match entry.origin.as_deref() {
+            Some("installed") => installed_count += 1,
+            Some("adopted") => adopted_count += 1,
+            _ => other_count += 1,
+        }
+        ctx.say(format!(
+            "{:<addr_width$}  {:<10}  {behavior}",
+            entry.address, label
+        ));
+    }
+
+    let summary = if other_count > 0 {
+        format!(
+            "OpenTofu 管理中リソース: {} 件 (installed {installed_count}, adopted {adopted_count}, その他 {other_count})",
+            entries.len()
+        )
+    } else {
+        format!(
+            "OpenTofu 管理中リソース: {} 件 (installed {installed_count}, adopted {adopted_count})",
+            entries.len()
+        )
+    };
+    Outcome::new(Kind::Ok, summary)
+}
+
+/// `dotfiles tofu state rm <address>… [--tofu-dir <dir>]`:
+/// ローカル `.tofurc`・`TF_DATA_DIR`・`-state=...` を自動配線して `tofu state rm` を実行し、
+/// 実物を残したまま OpenTofu の管理外へ安全に切り離す。
+pub fn state_rm(ctx: &mut Ctx, tofu_dir: Option<&Path>, addresses: &[String]) -> Outcome {
+    if addresses.is_empty() {
+        return Outcome::new(
+            Kind::Failed,
+            "tofu state rm には切り離すリソースアドレス (例: windotfiles_managed_file.demo) を指定してください",
+        )
+        .note("管理中のリソース一覧は dotfiles tofu state list で確認できます");
+    }
+    let Some(tofu_exe) = find_tofu_exe(ctx) else {
+        return Outcome::new(
+            Kind::Missing,
+            "tofu.exe が見つからない → dotfiles apply で OpenTofu (手順 opentofu) を入れる",
+        )
+        .note("PowerShell で Install-OpenTofu または dotfiles apply --steps opentofu");
+    };
+    let wiring = match ensure_local_wiring(&ctx.roots) {
+        Ok(w) => w,
+        Err(e) => return Outcome::new(Kind::Failed, e),
+    };
+    if !wiring.state_path.is_file() {
+        return Outcome::new(
+            Kind::Failed,
+            format!(
+                "OpenTofu state ({}) がまだ作成されていません",
+                wiring.state_path.display()
+            ),
+        )
+        .note("先に dotfiles tofu init と dotfiles apply を実行して state を作成してください");
+    }
+    let chdir = match resolve_source(ctx, tofu_dir) {
+        TofuSource::Dir(d) => d,
+        TofuSource::Both { local, private } => {
+            return Outcome::new(
+                Kind::Manual,
+                format!(
+                    "ホスト別 main.tf が 2 つある ({} と {}) → --tofu-dir で 1 つを指定してください",
+                    local.display(),
+                    private.display()
+                ),
+            );
+        }
+        TofuSource::Missing { local, .. } => {
+            if tofu_dir.is_some() {
+                return Outcome::new(
+                    Kind::Failed,
+                    format!(
+                        "指定された --tofu-dir ({}) に main.tf が見つかりません",
+                        local.display()
+                    ),
+                );
+            }
+            // main.tf を削除した後に state だけ切り離すケースでも動かせるよう work_root を chdir にする
+            wiring.work_root.clone()
+        }
+    };
+
+    let mut spec = CommandSpec::new(&tofu_exe)
+        .arg(format!("-chdir={}", chdir.display()))
+        .arg("state")
+        .arg("rm")
+        .arg("-no-color")
+        .arg(format!("-state={}", wiring.state_path.display()))
+        .env("TF_CLI_CONFIG_FILE", &wiring.rc_path)
+        .env("TF_DATA_DIR", &wiring.data_dir)
+        .env("TF_IN_AUTOMATION", "1")
+        .timeout(Duration::from_secs(STATE_RM_SECS));
+    for addr in addresses {
+        spec = spec.arg(addr);
+    }
+
+    let res = ctx.sys.run(&spec, &mut |line| ctx.say(strip_ansi(line)));
+    match res.exit {
+        Exit::Code(0) => Outcome::new(
+            Kind::Ok,
+            format!(
+                "実物を残したまま OpenTofu state から切り離した: {}",
+                addresses.join(", ")
+            ),
+        )
+        .note("次回の dotfiles apply で再作成されないよう、main.tf 側の宣言も整理してください"),
+        Exit::TimedOut => Outcome::new(
+            Kind::Failed,
+            format!("tofu state rm が {STATE_RM_SECS} 秒で返らなかった"),
+        ),
+        _ => Outcome::new(
+            Kind::Failed,
+            format!("tofu state rm に失敗した: {}", addresses.join(", ")),
+        )
+        .note("管理中のリソース一覧は dotfiles tofu state list で確認できます"),
+    }
+}
+
+fn print_import_candidates(ctx: &mut Ctx, candidates: &[&StateEntry], total_entries: usize) {
+    if candidates.is_empty() {
+        ctx.say(format!(
+            "state に逆取り込み可能な windotfiles_managed_file リソースはありません (管理中リソース合計 {total_entries} 件)。"
+        ));
+        return;
+    }
+    ctx.say(format!(
+        "逆取り込み可能な windotfiles_managed_file リソース候補 ({} 件):",
+        candidates.len()
+    ));
+    for entry in candidates {
+        let path_str = entry.managed_file_path.as_deref().unwrap_or("(path なし)");
+        let src_info = match entry.managed_file_source.as_deref() {
+            Some(src) => format!("source: {src}"),
+            None => "inline content".to_string(),
+        };
+        ctx.say(format!(
+            "  {}  (path: {path_str}, {src_info})",
+            entry.address
+        ));
+    }
+}
+
+/// `dotfiles import tofu [<resource_address>] [--into <dir>]`:
+/// `terraform.tfstate` から対象リソースを特定し、`windotfiles_managed_file` の現地ファイルを
+/// repo 側の元ファイル (`source`) へ逆取り込みする（inline `content` 等の場合は取り込みガイドを出す）。
+/// リソースアドレスを省略した場合や見つからない場合は、state 内の取り込み可能な候補一覧を表示して案内する。
+pub fn import_resource(ctx: &mut Ctx, names: &[String], into: Option<&Path>) -> Outcome {
+    let state_path = state_file_path(&ctx.roots);
+    let text = match std::fs::read_to_string(&state_path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Outcome::new(
+                Kind::Failed,
+                format!(
+                    "OpenTofu state ({}) がまだ作成されていません",
+                    state_path.display()
+                ),
+            )
+            .note("先に dotfiles tofu init と dotfiles apply を実行して state を作成してください");
+        }
         Err(e) => {
             return Outcome::new(
                 Kind::Failed,
@@ -938,45 +1652,58 @@ pub fn import_resource(ctx: &mut Ctx, names: &[String], into: Option<&Path>) -> 
             .note("先に dotfiles apply で OpenTofu の state を作成してください");
         }
     };
-    let state: serde_json::Value = match serde_json::from_str(&text) {
-        Ok(v) => v,
-        Err(e) => {
-            return Outcome::new(
-                Kind::Failed,
-                format!("OpenTofu state JSON が壊れている ({e})"),
-            );
-        }
+    let entries = match parse_state_entries(&text) {
+        Ok(e) => e,
+        Err(e) => return Outcome::new(Kind::Failed, e),
     };
-    let Some(resources) = state.get("resources").and_then(|v| v.as_array()) else {
-        return Outcome::new(Kind::Failed, "state に resources がありません");
+    let candidates: Vec<&StateEntry> = entries
+        .iter()
+        .filter(|e| e.resource_type == "windotfiles_managed_file")
+        .collect();
+
+    let Some(address) = names.first() else {
+        print_import_candidates(ctx, &candidates, entries.len());
+        if let Some(first) = candidates.first() {
+            let mut o = Outcome::new(
+                Kind::Manual,
+                format!(
+                    "取り込むリソースアドレスを指定してください (windotfiles_managed_file 候補 {} 件)",
+                    candidates.len()
+                ),
+            );
+            o = o.note(format!(
+                "[段 1: コマンド] 例: dotfiles import tofu {}",
+                first.address
+            ));
+            for c in candidates.iter().take(10) {
+                o = o.note(format!("候補: {}", c.address));
+            }
+            if entries.len() > candidates.len() {
+                o = o.note(format!(
+                    "全管理中リソース ({} 件) は dotfiles tofu state list で確認できます",
+                    entries.len()
+                ));
+            }
+            return o;
+        }
+        return Outcome::new(
+            Kind::Info,
+            format!(
+                "state に取り込み可能な windotfiles_managed_file がありません (管理中リソース合計 {} 件)",
+                entries.len()
+            ),
+        )
+        .note("管理中の全リソース一覧は dotfiles tofu state list で確認できます");
     };
 
-    for res in resources {
-        let r_module = res.get("module").and_then(|v| v.as_str()).unwrap_or("");
-        let r_type = res.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        let r_name = res.get("name").and_then(|v| v.as_str()).unwrap_or("");
-        let full_addr = if r_module.is_empty() {
-            format!("{r_type}.{r_name}")
-        } else {
-            format!("{r_module}.{r_type}.{r_name}")
-        };
-        if full_addr != *address && format!("{r_type}.{r_name}") != *address {
-            continue;
-        }
-        let Some(attrs) = res
-            .get("instances")
-            .and_then(|v| v.as_array())
-            .and_then(|a| a.first())
-            .and_then(|i| i.get("attributes"))
-        else {
-            continue;
-        };
-        if r_type == "windotfiles_managed_file" {
-            let live_path = attrs.get("path").and_then(|v| v.as_str()).unwrap_or("");
-            let src_path = attrs.get("source").and_then(|v| v.as_str()).unwrap_or("");
-            if live_path.is_empty() {
+    if let Some(entry) = entries
+        .iter()
+        .find(|e| e.address == *address || e.short_address == *address)
+    {
+        if entry.resource_type == "windotfiles_managed_file" {
+            let Some(live_path) = entry.managed_file_path.as_deref() else {
                 return Outcome::new(Kind::Failed, format!("{address} の path 属性が空です"));
-            }
+            };
             let live_bytes = match std::fs::read(live_path) {
                 Ok(b) => b,
                 Err(e) => {
@@ -986,7 +1713,7 @@ pub fn import_resource(ctx: &mut Ctx, names: &[String], into: Option<&Path>) -> 
                     );
                 }
             };
-            if !src_path.is_empty() {
+            if let Some(src_path) = entry.managed_file_source.as_deref() {
                 let target_src = if let Some(into_dir) = into {
                     if let Ok(rel) = Path::new(src_path).strip_prefix(&ctx.repo) {
                         into_dir.join(rel)
@@ -1031,16 +1758,21 @@ pub fn import_resource(ctx: &mut Ctx, names: &[String], into: Option<&Path>) -> 
         return Outcome::new(
             Kind::Manual,
             format!(
-                "{address} ({r_type}) はファイル逆取り込み対象外です。main.tf の宣言値を現地値に合わせてから dotfiles apply してください"
+                "{address} ({}) はファイル逆取り込み対象外です。main.tf の宣言値を現地値に合わせてから dotfiles apply してください",
+                entry.resource_type
             ),
         );
     }
 
-    Outcome::new(
+    print_import_candidates(ctx, &candidates, entries.len());
+    let mut o = Outcome::new(
         Kind::Failed,
         format!("state にリソース {address} が見つかりません"),
-    )
-    .note("管理中のリソース一覧は tofu state list で確認できます")
+    );
+    for c in candidates.iter().take(10) {
+        o = o.note(format!("取り込み候補: {}", c.address));
+    }
+    o.note("管理中の全リソース一覧は dotfiles tofu state list で確認できます")
 }
 
 #[cfg(test)]
@@ -1053,7 +1785,10 @@ mod tests {
     //! - 移管対象ステップが pilot_steps に含まれたときに runner::execute / execute_with_jobs で確実に Kind::Info スキップされ二重管理にならないこと
     //! - tofu plan の Plan 行・アクション行・3-way 衝突マーカー ([DOTFILES_CONFLICT_3WAY]) を正しく分類すること
     //! - dotfiles tofu init で minimum 雛形が生成され、既存ファイルは --force なしで上書きしないこと
-    //! - dotfiles import tofu で windotfiles_managed_file の現地変更を source ファイルへ逆取り込みできること
+    //! - dotfiles import tofu で windotfiles_managed_file の現地変更を source ファイルへ逆取り込みでき、省略時・未発見時は候補一覧を案内すること
+    //! - tofu show -json の resource_changes から純粋な ["delete"] のみを抽出し、replace (["delete","create"] / ["create","delete"]) を除外すること
+    //! - LinkPickerDefaultBrowserGuard が link-picker 削除予定時の既定ブラウザ判定 (Chrome 通過 / Link Picker ブロック / --force でも停止 / replace 誤発火なし) とフェイルセーフを正しく行うこと
+    //! - dotfiles tofu state list / state rm の state 読み取り (installed/adopted・未作成時メッセージ) と引数・環境変数配線が正しいこと
 
     use super::*;
     use crate::host::{Groups, parse};
@@ -1744,5 +2479,947 @@ module "base" {
         );
         assert_eq!(imp.kind, Kind::Ok, "{imp:?}");
         assert_eq!(std::fs::read_to_string(&src).unwrap(), "gui-edited\n");
+    }
+
+    #[test]
+    fn parses_plan_deletes_distinguishing_pure_delete_from_replace_and_forget() {
+        let json = serde_json::json!({
+            "format_version": "1.2",
+            "resource_changes": [
+                {
+                    "address": "windotfiles_managed_file.created",
+                    "mode": "managed",
+                    "type": "windotfiles_managed_file",
+                    "name": "created",
+                    "change": { "actions": ["create"], "before": null, "after": {} }
+                },
+                {
+                    "address": "module.base.windotfiles_msi_package.link_picker_replace",
+                    "mode": "managed",
+                    "type": "windotfiles_msi_package",
+                    "name": "link_picker_replace",
+                    "change": {
+                        "actions": ["delete", "create"],
+                        "before": { "display_name_prefix": "Link Picker" },
+                        "after": { "display_name_prefix": "Link Picker" }
+                    }
+                },
+                {
+                    "address": "module.base.windotfiles_msi_package.link_picker_cbd",
+                    "mode": "managed",
+                    "type": "windotfiles_msi_package",
+                    "name": "link_picker_cbd",
+                    "change": {
+                        "actions": ["create", "delete"],
+                        "before": { "display_name_prefix": "Link Picker" },
+                        "after": { "display_name_prefix": "Link Picker" }
+                    }
+                },
+                {
+                    "address": "windotfiles_managed_file.forgotten",
+                    "mode": "managed",
+                    "type": "windotfiles_managed_file",
+                    "name": "forgotten",
+                    "change": { "actions": ["forget"], "before": {}, "after": null }
+                },
+                {
+                    "address": "data.windotfiles_something.readonly",
+                    "mode": "data",
+                    "type": "windotfiles_something",
+                    "name": "readonly",
+                    "change": { "actions": ["delete"], "before": {}, "after": null }
+                },
+                {
+                    "address": "module.base.windotfiles_msi_package.link_picker",
+                    "mode": "managed",
+                    "type": "windotfiles_msi_package",
+                    "name": "link_picker",
+                    "change": {
+                        "actions": ["delete"],
+                        "before": { "display_name_prefix": "Link Picker", "origin": "installed" },
+                        "after": null
+                    }
+                }
+            ]
+        });
+        let deletes = parse_plan_deletes(&json.to_string()).unwrap();
+        assert_eq!(deletes.len(), 1, "{deletes:?}");
+        assert_eq!(
+            deletes[0].address,
+            "module.base.windotfiles_msi_package.link_picker"
+        );
+        assert_eq!(deletes[0].resource_type, "windotfiles_msi_package");
+        assert_eq!(deletes[0].name, "link_picker");
+        assert_eq!(
+            deletes[0].before["display_name_prefix"].as_str(),
+            Some("Link Picker")
+        );
+
+        assert!(parse_plan_deletes("").is_err());
+        assert!(parse_plan_deletes("not-json").is_err());
+        assert!(parse_plan_deletes("{}").unwrap().is_empty());
+    }
+
+    #[test]
+    fn link_picker_delete_and_prog_id_matching() {
+        let mk = |addr: &str, name: &str, before: serde_json::Value| PlannedDelete {
+            address: addr.to_string(),
+            resource_type: "windotfiles_msi_package".to_string(),
+            name: name.to_string(),
+            before,
+        };
+        assert!(is_link_picker_delete(&mk(
+            "module.base.windotfiles_msi_package.link_picker",
+            "link_picker",
+            serde_json::Value::Null
+        )));
+        assert!(is_link_picker_delete(&mk(
+            "module.base.windotfiles_msi_package.custom",
+            "custom",
+            serde_json::json!({ "display_name_prefix": "Link Picker" })
+        )));
+        assert!(is_link_picker_delete(&mk(
+            "module.base.windotfiles_release_binary.tool",
+            "tool",
+            serde_json::json!({ "name": "link-picker" })
+        )));
+        // content 属性に link-picker が書かれているだけのファイル削除では誤マッチしない
+        assert!(!is_link_picker_delete(&PlannedDelete {
+            address: "module.base.windotfiles_managed_file.cua_manifest".to_string(),
+            resource_type: "windotfiles_managed_file".to_string(),
+            name: "cua_manifest".to_string(),
+            before: serde_json::json!({
+                "path": "C:\\Users\\a\\.config\\cua-driver\\dotfiles-gui.yaml",
+                "content": "executable: link-picker.exe\n"
+            }),
+        }));
+
+        assert!(is_link_picker_prog_id("LinkPickerURL"));
+        assert!(is_link_picker_prog_id("linkpickerurl"));
+        assert!(!is_link_picker_prog_id("ChromeHTML"));
+        assert!(!is_link_picker_prog_id("MSEdgeHTM"));
+        assert!(!is_link_picker_prog_id(""));
+    }
+
+    fn setup_tofu_world(name: &str) -> (TempDir, Roots, crate::host::HostValues, PathBuf) {
+        let t = TempDir::new(name);
+        t.write("tofu/main.tf", "provider \"windotfiles\" {}\n");
+        let roots = Roots::from_home(&t.path().join("home"));
+        let prov_bin = provider_binary_path(&roots);
+        std::fs::create_dir_all(prov_bin.parent().unwrap()).unwrap();
+        std::fs::write(&prov_bin, b"fake").unwrap();
+        let host = parse(
+            "group = \"minimum\"\n",
+            Path::new("h.toml"),
+            Groups::embedded().unwrap(),
+        )
+        .unwrap();
+        let tofu_dir = t.path().join("tofu");
+        (t, roots, host, tofu_dir)
+    }
+
+    fn run_tofu_with_mock(
+        t: &TempDir,
+        roots: &Roots,
+        host: &crate::host::HostValues,
+        tofu_dir: &Path,
+        sys: &FakeSys,
+        mode: Mode,
+    ) -> (Vec<Outcome>, String) {
+        let mut out = Vec::new();
+        let outcomes = {
+            let mut ctx = Ctx {
+                repo: t.path().join("repo"),
+                roots: roots.clone(),
+                state_dir: t.path().join("state"),
+                host: host.clone(),
+                sys,
+                out: &mut out,
+            };
+            Tofu {
+                tofu_dir: Some(tofu_dir.to_path_buf()),
+            }
+            .run(&mut ctx, mode)
+        };
+        (outcomes, String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn destroy_guard_passes_when_no_deletes_and_cleans_up_plan_file() {
+        let (t, roots, host, tofu_dir) = setup_tofu_world("tofu-guard-no-delete");
+        let show_json = serde_json::json!({
+            "format_version": "1.2",
+            "resource_changes": [{
+                "address": "windotfiles_env_var.demo",
+                "mode": "managed",
+                "type": "windotfiles_env_var",
+                "name": "demo",
+                "change": { "actions": ["create"], "before": null, "after": { "name": "DEMO" } }
+            }]
+        })
+        .to_string();
+
+        for mode in [
+            Mode::Check,
+            Mode::DryRun { force: false },
+            Mode::Apply { force: false },
+        ] {
+            let show_json_c = show_json.clone();
+            let sys = FakeSys::new(move |c| {
+                let prog = c.program.to_string_lossy();
+                assert!(
+                    prog.contains("tofu"),
+                    "delete 対象が無いときは PowerShell を呼ばない: {prog}"
+                );
+                let args = c.args_lossy();
+                if args.iter().any(|a| a == "init") {
+                    RunResult {
+                        exit: Exit::Code(0),
+                        output: vec![],
+                    }
+                } else if args.iter().any(|a| a == "plan") {
+                    if let Some(out_arg) = args.iter().find_map(|a| a.strip_prefix("-out=")) {
+                        std::fs::write(out_arg, b"fake-plan").unwrap();
+                    }
+                    RunResult {
+                        exit: Exit::Code(2),
+                        output: vec![
+                            "  # windotfiles_env_var.demo will be created".into(),
+                            "Plan: 1 to add, 0 to change, 0 to destroy.".into(),
+                        ],
+                    }
+                } else if args.iter().any(|a| a == "show") {
+                    RunResult {
+                        exit: Exit::Code(0),
+                        output: vec![show_json_c.clone()],
+                    }
+                } else if args.iter().any(|a| a == "apply") {
+                    RunResult {
+                        exit: Exit::Code(0),
+                        output: vec!["Apply complete!".into()],
+                    }
+                } else {
+                    panic!("unexpected command: {args:?}");
+                }
+            })
+            .with_program("tofu", "C:/tofu/tofu.exe")
+            .with_program("pwsh", "C:/pwsh/pwsh.exe");
+
+            let (res, _) = run_tofu_with_mock(&t, &roots, &host, &tofu_dir, &sys, mode);
+            assert_eq!(res.len(), 1, "{mode:?}");
+            match mode {
+                Mode::Check | Mode::DryRun { .. } => {
+                    assert_eq!(res[0].kind, Kind::Missing, "{mode:?}: {res:?}");
+                    assert!(
+                        !sys.calls()
+                            .iter()
+                            .any(|c| c.args_lossy().iter().any(|a| a == "apply")),
+                        "{mode:?} で apply を呼んではいけない"
+                    );
+                }
+                Mode::Apply { .. } => {
+                    assert_eq!(res[0].kind, Kind::Ok, "{res:?}");
+                    assert!(
+                        sys.calls()
+                            .iter()
+                            .any(|c| c.args_lossy().iter().any(|a| a == "apply"))
+                    );
+                }
+            }
+            // plan.tfplan は全モードで終了後に掃除されていること
+            assert!(!tofu_work_root(&roots).join("plan.tfplan").exists());
+        }
+    }
+
+    #[test]
+    fn destroy_guard_passes_link_picker_delete_when_default_browser_is_chrome() {
+        let (t, roots, host, tofu_dir) = setup_tofu_world("tofu-guard-lp-chrome");
+        let show_json = serde_json::json!({
+            "format_version": "1.2",
+            "resource_changes": [{
+                "address": "module.base.windotfiles_msi_package.link_picker",
+                "mode": "managed",
+                "type": "windotfiles_msi_package",
+                "name": "link_picker",
+                "change": {
+                    "actions": ["delete"],
+                    "before": { "display_name_prefix": "Link Picker" },
+                    "after": null
+                }
+            }]
+        })
+        .to_string();
+
+        for mode in [
+            Mode::Check,
+            Mode::DryRun { force: false },
+            Mode::Apply { force: false },
+        ] {
+            let show_json_c = show_json.clone();
+            let sys = FakeSys::new(move |c| {
+                let prog = c.program.to_string_lossy();
+                let args = c.args_lossy();
+                if prog.contains("pwsh") {
+                    assert!(
+                        args.iter().any(|a| a.contains("UrlAssociations")),
+                        "既定ブラウザ検査のレジストリスクリプトを呼ぶはず: {args:?}"
+                    );
+                    return RunResult {
+                        exit: Exit::Code(0),
+                        output: vec!["http=ChromeHTML".into(), "https=ChromeHTML".into()],
+                    };
+                }
+                if args.iter().any(|a| a == "init") {
+                    RunResult {
+                        exit: Exit::Code(0),
+                        output: vec![],
+                    }
+                } else if args.iter().any(|a| a == "plan") {
+                    RunResult {
+                        exit: Exit::Code(2),
+                        output: vec![
+                            "  # module.base.windotfiles_msi_package.link_picker will be destroyed"
+                                .into(),
+                            "Plan: 0 to add, 0 to change, 1 to destroy.".into(),
+                        ],
+                    }
+                } else if args.iter().any(|a| a == "show") {
+                    RunResult {
+                        exit: Exit::Code(0),
+                        output: vec![show_json_c.clone()],
+                    }
+                } else if args.iter().any(|a| a == "apply") {
+                    RunResult {
+                        exit: Exit::Code(0),
+                        output: vec!["Apply complete!".into()],
+                    }
+                } else {
+                    panic!("unexpected: {prog} {args:?}");
+                }
+            })
+            .with_program("tofu", "C:/tofu/tofu.exe")
+            .with_program("pwsh", "C:/pwsh/pwsh.exe");
+
+            let (res, _) = run_tofu_with_mock(&t, &roots, &host, &tofu_dir, &sys, mode);
+            assert_eq!(res.len(), 1, "{mode:?}: {res:?}");
+            match mode {
+                Mode::Check | Mode::DryRun { .. } => assert_eq!(res[0].kind, Kind::Fix),
+                Mode::Apply { .. } => {
+                    assert_eq!(res[0].kind, Kind::Ok);
+                    assert!(
+                        sys.calls()
+                            .iter()
+                            .any(|c| c.args_lossy().iter().any(|a| a == "apply"))
+                    );
+                }
+            }
+            assert!(
+                sys.calls()
+                    .iter()
+                    .any(|c| c.program.to_string_lossy().contains("pwsh")),
+                "link-picker 削除時は既定ブラウザ検査が走るはず"
+            );
+        }
+    }
+
+    #[test]
+    fn destroy_guard_blocks_link_picker_delete_when_default_browser_is_link_picker_even_with_force()
+    {
+        let (t, roots, host, tofu_dir) = setup_tofu_world("tofu-guard-lp-block");
+        // display_name_prefix で検出されるケースも検証
+        let show_json = serde_json::json!({
+            "format_version": "1.2",
+            "resource_changes": [{
+                "address": "module.base.windotfiles_msi_package.browser_tool",
+                "mode": "managed",
+                "type": "windotfiles_msi_package",
+                "name": "browser_tool",
+                "change": {
+                    "actions": ["delete"],
+                    "before": { "display_name_prefix": "Link Picker" },
+                    "after": null
+                }
+            }]
+        })
+        .to_string();
+
+        for (mode, http_prog, https_prog) in [
+            (Mode::Check, "LinkPickerURL", "LinkPickerURL"),
+            (Mode::DryRun { force: false }, "LinkPickerURL", "ChromeHTML"),
+            (Mode::Apply { force: false }, "ChromeHTML", "LinkPickerURL"),
+            (
+                Mode::Apply { force: true },
+                "LinkPickerURL",
+                "LinkPickerURL",
+            ),
+        ] {
+            let show_json_c = show_json.clone();
+            let http_s = format!("http={http_prog}");
+            let https_s = format!("https={https_prog}");
+            let sys = FakeSys::new(move |c| {
+                let prog = c.program.to_string_lossy();
+                let args = c.args_lossy();
+                if prog.contains("pwsh") {
+                    return RunResult {
+                        exit: Exit::Code(0),
+                        output: vec![http_s.clone(), https_s.clone()],
+                    };
+                }
+                if args.iter().any(|a| a == "init") {
+                    RunResult {
+                        exit: Exit::Code(0),
+                        output: vec![],
+                    }
+                } else if args.iter().any(|a| a == "plan") {
+                    if let Some(out_arg) = args.iter().find_map(|a| a.strip_prefix("-out=")) {
+                        std::fs::write(out_arg, b"fake-plan").unwrap();
+                    }
+                    RunResult {
+                        exit: Exit::Code(2),
+                        output: vec![
+                            "  # module.base.windotfiles_msi_package.browser_tool will be destroyed"
+                                .into(),
+                            "Plan: 0 to add, 0 to change, 1 to destroy.".into(),
+                        ],
+                    }
+                } else if args.iter().any(|a| a == "show") {
+                    RunResult {
+                        exit: Exit::Code(0),
+                        output: vec![show_json_c.clone()],
+                    }
+                } else if args.iter().any(|a| a == "apply") {
+                    panic!("撤去前提ガードがブロックすべき場面で tofu apply が呼ばれた: {mode:?}");
+                } else {
+                    panic!("unexpected: {prog} {args:?}");
+                }
+            })
+            .with_program("tofu", "C:/tofu/tofu.exe")
+            .with_program("pwsh", "C:/pwsh/pwsh.exe");
+
+            let (res, _) = run_tofu_with_mock(&t, &roots, &host, &tofu_dir, &sys, mode);
+            assert_eq!(res.len(), 1, "{mode:?}: {res:?}");
+            assert_eq!(res[0].kind, Kind::Manual, "{mode:?}: {res:?}");
+            assert!(
+                res[0].notes.iter().any(|n| n == LINK_PICKER_GUARD_NOTE),
+                "{mode:?}: {:?}",
+                res[0].notes
+            );
+            assert!(
+                res[0]
+                    .notes
+                    .iter()
+                    .any(|n| n.contains("dotfiles tofu state rm")),
+                "{mode:?}: {:?}",
+                res[0].notes
+            );
+            if mode.force() {
+                assert!(
+                    res[0].notes.iter().any(|n| n.contains("--force")),
+                    "{:?}",
+                    res[0].notes
+                );
+            }
+            // 締めの表で [段 2: 画面] が付くことを検証
+            let table = crate::report::format_table(&[crate::report::Row::new(
+                Some(89),
+                "tofu",
+                res[0].kind,
+                res[0].text.clone(),
+            )
+            .with_notes(res[0].notes.clone())]);
+            assert!(
+                table[0].ends_with("[段 2: 画面]"),
+                "締めの表の行末に [段 2: 画面] が付くはず: {:?}",
+                table[0]
+            );
+            assert!(!tofu_work_root(&roots).join("plan.tfplan").exists());
+        }
+    }
+
+    #[test]
+    fn destroy_guard_does_not_trigger_on_replace_actions() {
+        let (t, roots, host, tofu_dir) = setup_tofu_world("tofu-guard-replace");
+        // replace (["delete", "create"] / ["create", "delete"]) は再導入・更新なので撤去ガードを発火させない
+        for actions in [vec!["delete", "create"], vec!["create", "delete"]] {
+            let show_json = serde_json::json!({
+                "format_version": "1.2",
+                "resource_changes": [{
+                    "address": "module.base.windotfiles_msi_package.link_picker",
+                    "mode": "managed",
+                    "type": "windotfiles_msi_package",
+                    "name": "link_picker",
+                    "change": {
+                        "actions": actions,
+                        "before": { "display_name_prefix": "Link Picker" },
+                        "after": { "display_name_prefix": "Link Picker" }
+                    }
+                }]
+            })
+            .to_string();
+
+            let sys = FakeSys::new(move |c| {
+                let prog = c.program.to_string_lossy();
+                assert!(
+                    !prog.contains("pwsh"),
+                    "replace 時は撤去前提ガードの既定ブラウザ検査を誤発火させない: {prog}"
+                );
+                let args = c.args_lossy();
+                if args.iter().any(|a| a == "init") {
+                    RunResult {
+                        exit: Exit::Code(0),
+                        output: vec![],
+                    }
+                } else if args.iter().any(|a| a == "plan") {
+                    RunResult {
+                        exit: Exit::Code(2),
+                        output: vec![
+                            "  # module.base.windotfiles_msi_package.link_picker must be replaced"
+                                .into(),
+                            "Plan: 1 to add, 0 to change, 1 to destroy.".into(),
+                        ],
+                    }
+                } else if args.iter().any(|a| a == "show") {
+                    RunResult {
+                        exit: Exit::Code(0),
+                        output: vec![show_json.clone()],
+                    }
+                } else if args.iter().any(|a| a == "apply") {
+                    RunResult {
+                        exit: Exit::Code(0),
+                        output: vec!["Apply complete!".into()],
+                    }
+                } else {
+                    panic!("unexpected: {args:?}");
+                }
+            })
+            .with_program("tofu", "C:/tofu/tofu.exe")
+            .with_program("pwsh", "C:/pwsh/pwsh.exe");
+
+            let (res, _) = run_tofu_with_mock(
+                &t,
+                &roots,
+                &host,
+                &tofu_dir,
+                &sys,
+                Mode::Apply { force: false },
+            );
+            assert_eq!(res.len(), 1);
+            assert_eq!(res[0].kind, Kind::Ok, "{res:?}");
+            assert!(
+                sys.calls()
+                    .iter()
+                    .any(|c| c.args_lossy().iter().any(|a| a == "apply"))
+            );
+        }
+    }
+
+    #[test]
+    fn destroy_guard_fails_closed_when_show_or_registry_check_errors() {
+        let (t, roots, host, tofu_dir) = setup_tofu_world("tofu-guard-fail-closed");
+
+        // 1. tofu show -json 失敗時は安全停止し apply を呼ばない
+        let sys_show_err = FakeSys::new(|c| {
+            let args = c.args_lossy();
+            if args.iter().any(|a| a == "init") {
+                RunResult {
+                    exit: Exit::Code(0),
+                    output: vec![],
+                }
+            } else if args.iter().any(|a| a == "plan") {
+                RunResult {
+                    exit: Exit::Code(2),
+                    output: vec!["Plan: 0 to add, 0 to change, 1 to destroy.".into()],
+                }
+            } else if args.iter().any(|a| a == "show") {
+                RunResult {
+                    exit: Exit::Code(1),
+                    output: vec!["Error: failed to read plan".into()],
+                }
+            } else {
+                panic!("show 失敗時に apply へ進んではいけない: {args:?}");
+            }
+        })
+        .with_program("tofu", "C:/tofu/tofu.exe");
+
+        let (res, _) = run_tofu_with_mock(
+            &t,
+            &roots,
+            &host,
+            &tofu_dir,
+            &sys_show_err,
+            Mode::Apply { force: false },
+        );
+        assert_eq!(res[0].kind, Kind::Failed, "{res:?}");
+
+        // 2. 既定ブラウザ検査の PowerShell が失敗したときも安全停止し apply を呼ばない
+        let lp_delete_json = serde_json::json!({
+            "resource_changes": [{
+                "address": "windotfiles_msi_package.link_picker",
+                "mode": "managed",
+                "type": "windotfiles_msi_package",
+                "name": "link_picker",
+                "change": { "actions": ["delete"], "before": {}, "after": null }
+            }]
+        })
+        .to_string();
+        let sys_reg_err = FakeSys::new(move |c| {
+            let prog = c.program.to_string_lossy();
+            let args = c.args_lossy();
+            if prog.contains("pwsh") {
+                return RunResult {
+                    exit: Exit::Code(1),
+                    output: vec!["error: access denied".into()],
+                };
+            }
+            if args.iter().any(|a| a == "init") {
+                RunResult {
+                    exit: Exit::Code(0),
+                    output: vec![],
+                }
+            } else if args.iter().any(|a| a == "plan") {
+                RunResult {
+                    exit: Exit::Code(2),
+                    output: vec!["Plan: 0 to add, 0 to change, 1 to destroy.".into()],
+                }
+            } else if args.iter().any(|a| a == "show") {
+                RunResult {
+                    exit: Exit::Code(0),
+                    output: vec![lp_delete_json.clone()],
+                }
+            } else {
+                panic!("レジストリ検査失敗時に apply へ進んではいけない: {args:?}");
+            }
+        })
+        .with_program("tofu", "C:/tofu/tofu.exe")
+        .with_program("pwsh", "C:/pwsh/pwsh.exe");
+
+        let (res, _) = run_tofu_with_mock(
+            &t,
+            &roots,
+            &host,
+            &tofu_dir,
+            &sys_reg_err,
+            Mode::Apply { force: false },
+        );
+        assert_eq!(res[0].kind, Kind::Failed, "{res:?}");
+        assert!(res[0].text.contains("access denied"), "{res:?}");
+    }
+
+    #[test]
+    fn state_list_parses_origins_handles_missing_and_formats_table() {
+        let t = TempDir::new("tofu-state-list");
+        let roots = Roots::from_home(&t.path().join("home"));
+        let host = parse(
+            "group = \"minimum\"\n",
+            Path::new("h.toml"),
+            Groups::embedded().unwrap(),
+        )
+        .unwrap();
+        let sys = FakeSys::new(|_| unreachable!());
+
+        // 1. state 未作成時は丁寧な案内 (Kind::Info)
+        let mut out = Vec::new();
+        let missing = {
+            let mut ctx = Ctx {
+                repo: t.path().join("repo"),
+                roots: roots.clone(),
+                state_dir: t.path().join("state"),
+                host: host.clone(),
+                sys: &sys,
+                out: &mut out,
+            };
+            state_list(&mut ctx, None)
+        };
+        assert_eq!(missing.kind, Kind::Info, "{missing:?}");
+        assert!(missing.text.contains("未作成"), "{missing:?}");
+        assert!(
+            missing
+                .notes
+                .iter()
+                .any(|n| n.contains("dotfiles tofu init") && n.contains("dotfiles apply")),
+            "{missing:?}"
+        );
+
+        // 2. installed / adopted / for_each / count / data ソース除外を含む state
+        let state_p = state_file_path(&roots);
+        std::fs::create_dir_all(state_p.parent().unwrap()).unwrap();
+        let state_json = serde_json::json!({
+            "version": 4,
+            "resources": [
+                {
+                    "mode": "data",
+                    "type": "windotfiles_info",
+                    "name": "ignored",
+                    "instances": [{ "attributes": { "origin": "installed" } }]
+                },
+                {
+                    "module": "module.base",
+                    "mode": "managed",
+                    "type": "windotfiles_winget_package",
+                    "name": "pkg",
+                    "instances": [
+                        { "index_key": "ntn", "attributes": { "origin": "installed" } },
+                        { "index_key": "ghq", "attributes": { "origin": "adopted" } }
+                    ]
+                },
+                {
+                    "module": "module.base",
+                    "mode": "managed",
+                    "type": "windotfiles_env_var",
+                    "name": "orca_telemetry",
+                    "instances": [
+                        { "index_key": 0, "attributes": { "origin": "installed" } }
+                    ]
+                },
+                {
+                    "mode": "managed",
+                    "type": "windotfiles_managed_file",
+                    "name": "demo",
+                    "instances": [
+                        { "attributes": { "origin": "adopted", "path": "C:\\a.txt", "source": "C:\\src.txt" } }
+                    ]
+                }
+            ]
+        });
+        std::fs::write(&state_p, serde_json::to_string_pretty(&state_json).unwrap()).unwrap();
+
+        let mut out = Vec::new();
+        let ok = {
+            let mut ctx = Ctx {
+                repo: t.path().join("repo"),
+                roots: roots.clone(),
+                state_dir: t.path().join("state"),
+                host: host.clone(),
+                sys: &sys,
+                out: &mut out,
+            };
+            state_list(&mut ctx, None)
+        };
+        let rendered = String::from_utf8(out).unwrap();
+        assert_eq!(ok.kind, Kind::Ok, "{ok:?}");
+        assert!(ok.text.contains("4 件 (installed 2, adopted 2)"), "{ok:?}");
+        assert!(
+            rendered.contains("module.base.windotfiles_winget_package.pkg[\"ntn\"]"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("module.base.windotfiles_winget_package.pkg[\"ghq\"]"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("module.base.windotfiles_env_var.orca_telemetry[0]"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("windotfiles_managed_file.demo"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("windotfiles_info.ignored"), "{rendered}");
+        assert!(rendered.contains("削除時自動撤去"), "{rendered}");
+        assert!(rendered.contains("削除時実物保護"), "{rendered}");
+    }
+
+    #[test]
+    fn state_rm_wires_local_config_data_dir_and_state_path() {
+        let t = TempDir::new("tofu-state-rm");
+        t.write("tofu/main.tf", "provider \"windotfiles\" {}\n");
+        let roots = Roots::from_home(&t.path().join("home"));
+        let state_p = state_file_path(&roots);
+        std::fs::create_dir_all(state_p.parent().unwrap()).unwrap();
+        std::fs::write(&state_p, "{\"version\":4,\"resources\":[]}").unwrap();
+
+        let host = parse(
+            "group = \"minimum\"\n",
+            Path::new("h.toml"),
+            Groups::embedded().unwrap(),
+        )
+        .unwrap();
+        let sys = FakeSys::new(|_| RunResult {
+            exit: Exit::Code(0),
+            output: vec!["Removed module.base.windotfiles_winget_package.pkg[\"ntn\"]".into()],
+        })
+        .with_program("tofu", "C:/tofu/tofu.exe");
+
+        let mut out = Vec::new();
+        let res = {
+            let mut ctx = Ctx {
+                repo: t.path().join("repo"),
+                roots: roots.clone(),
+                state_dir: t.path().join("state"),
+                host,
+                sys: &sys,
+                out: &mut out,
+            };
+            state_rm(
+                &mut ctx,
+                Some(&t.path().join("tofu")),
+                &["module.base.windotfiles_winget_package.pkg[\"ntn\"]".to_string()],
+            )
+        };
+        assert_eq!(res.kind, Kind::Ok, "{res:?}");
+        let calls = sys.calls();
+        assert_eq!(calls.len(), 1);
+        let c = &calls[0];
+        let args = c.args_lossy();
+        assert_eq!(
+            args[0],
+            format!("-chdir={}", t.path().join("tofu").display())
+        );
+        assert_eq!(args[1], "state");
+        assert_eq!(args[2], "rm");
+        assert_eq!(args[3], "-no-color");
+        assert_eq!(args[4], format!("-state={}", state_p.display()));
+        assert_eq!(
+            args[5],
+            "module.base.windotfiles_winget_package.pkg[\"ntn\"]"
+        );
+        assert_eq!(
+            c.env_value("TF_CLI_CONFIG_FILE"),
+            Some(tofurc_path(&roots).to_string_lossy().into_owned())
+        );
+        assert_eq!(
+            c.env_value("TF_DATA_DIR"),
+            Some(tf_data_dir(&roots).to_string_lossy().into_owned())
+        );
+        assert_eq!(c.env_value("TF_IN_AUTOMATION"), Some("1".to_string()));
+        assert!(tofurc_path(&roots).is_file());
+    }
+
+    #[test]
+    fn import_resource_lists_candidates_when_omitted_or_not_found_and_supports_for_each() {
+        let t = TempDir::new("tofu-import-candidates");
+        let roots = Roots::from_home(&t.path().join("home"));
+        let live = t.path().join("live-settings.json");
+        let src = t
+            .path()
+            .join("repo")
+            .join("win")
+            .join("claude-code")
+            .join("t3")
+            .join("settings.json");
+        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
+        std::fs::write(&live, "{\"edited\":true}\n").unwrap();
+        std::fs::write(&src, "{\"edited\":false}\n").unwrap();
+
+        let state_p = state_file_path(&roots);
+        std::fs::create_dir_all(state_p.parent().unwrap()).unwrap();
+        let state_json = serde_json::json!({
+            "version": 4,
+            "resources": [
+                {
+                    "module": "module.base",
+                    "mode": "managed",
+                    "type": "windotfiles_managed_file",
+                    "name": "claude_t3",
+                    "instances": [
+                        {
+                            "index_key": "settings.json",
+                            "attributes": {
+                                "path": live.to_string_lossy(),
+                                "source": src.to_string_lossy(),
+                                "origin": "installed"
+                            }
+                        },
+                        {
+                            "index_key": "CLAUDE.t3.md",
+                            "attributes": {
+                                "path": "C:\\Users\\a\\.claude\\t3\\CLAUDE.t3.md",
+                                "origin": "installed"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "module": "module.base",
+                    "mode": "managed",
+                    "type": "windotfiles_env_var",
+                    "name": "orca_telemetry",
+                    "instances": [{ "attributes": { "origin": "installed" } }]
+                }
+            ]
+        });
+        std::fs::write(&state_p, serde_json::to_string_pretty(&state_json).unwrap()).unwrap();
+
+        let host = parse(
+            "group = \"minimum\"\n",
+            Path::new("h.toml"),
+            Groups::embedded().unwrap(),
+        )
+        .unwrap();
+        let sys = FakeSys::new(|_| unreachable!());
+
+        // 1. アドレス省略時は取り込み可能な windotfiles_managed_file 候補を一覧案内する (Kind::Manual)
+        let mut out = Vec::new();
+        let omitted = {
+            let mut ctx = Ctx {
+                repo: t.path().join("repo"),
+                roots: roots.clone(),
+                state_dir: t.path().join("state"),
+                host: host.clone(),
+                sys: &sys,
+                out: &mut out,
+            };
+            import_resource(&mut ctx, &[], None)
+        };
+        let out_str = String::from_utf8(out).unwrap();
+        assert_eq!(omitted.kind, Kind::Manual, "{omitted:?}");
+        assert!(omitted.text.contains("候補 2 件"), "{omitted:?}");
+        assert!(
+            out_str.contains("module.base.windotfiles_managed_file.claude_t3[\"settings.json\"]"),
+            "{out_str}"
+        );
+        assert!(
+            out_str.contains("module.base.windotfiles_managed_file.claude_t3[\"CLAUDE.t3.md\"]"),
+            "{out_str}"
+        );
+
+        // 2. 存在しないアドレス指定時は候補一覧付きで Kind::Failed
+        let mut out = Vec::new();
+        let missing = {
+            let mut ctx = Ctx {
+                repo: t.path().join("repo"),
+                roots: roots.clone(),
+                state_dir: t.path().join("state"),
+                host: host.clone(),
+                sys: &sys,
+                out: &mut out,
+            };
+            import_resource(
+                &mut ctx,
+                &["windotfiles_managed_file.nope".to_string()],
+                None,
+            )
+        };
+        assert_eq!(missing.kind, Kind::Failed, "{missing:?}");
+        assert!(
+            missing
+                .notes
+                .iter()
+                .any(|n| n.contains("claude_t3[\"settings.json\"]")),
+            "{missing:?}"
+        );
+
+        // 3. for_each インスタンスの逆取り込みが成功すること
+        let mut out = Vec::new();
+        let ok = {
+            let mut ctx = Ctx {
+                repo: t.path().join("repo"),
+                roots: roots.clone(),
+                state_dir: t.path().join("state"),
+                host,
+                sys: &sys,
+                out: &mut out,
+            };
+            import_resource(
+                &mut ctx,
+                &["module.base.windotfiles_managed_file.claude_t3[\"settings.json\"]".to_string()],
+                None,
+            )
+        };
+        assert_eq!(ok.kind, Kind::Ok, "{ok:?}");
+        assert_eq!(
+            std::fs::read_to_string(&src).unwrap(),
+            "{\"edited\":true}\n"
+        );
     }
 }

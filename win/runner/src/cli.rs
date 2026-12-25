@@ -23,8 +23,11 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
                                                           手順を揃える (ホストの値が無ければ止まる。既定は並列 Check → 差分・要実行のみ直列 Apply の 2 フェーズ、--jobs 1 で従来の 1 フェーズ直列)
   dotfiles list    [--host-file <path>] [--tofu-dir <dir>] 手順と、このホストでの on/off を出す
   dotfiles tofu init [--tofu-dir <dir>] [--force]         dotfiles-private が無い PC (minimum) 向けに OpenTofu 雛形 main.tf をローカル生成する
-  dotfiles import tofu <resource_address> [--into <dir>] [--host-file <path>]
+  dotfiles tofu state list [--tofu-dir <dir>]             ローカル terraform.tfstate の管理中リソースと origin (installed / adopted) を一覧表示する
+  dotfiles tofu state rm <address>… [--tofu-dir <dir>]    実物を残したまま OpenTofu state から対象リソースを切り離す (.tofurc / TF_DATA_DIR 自動配線)
+  dotfiles import tofu [<resource_address>] [--into <dir>] [--host-file <path>]
                                                           OpenTofu 管理下の windotfiles_managed_file の現地変更を repo 側の元ファイルへ逆取り込みする
+                                                          (アドレス省略時は state 内の取り込み可能な候補を一覧表示する)
   dotfiles import terminal [--into <dir>] [--host-file <path>]
                                                           Windows Terminal の settings.json の、衝突したキーの値を --into の checkout の
                                                           win/windows-terminal/managed.json へ取り込む (settings.json には書かない。
@@ -112,6 +115,8 @@ pub enum Command {
     Manifest,
     Import,
     TofuInit,
+    TofuStateList,
+    TofuStateRm,
     Help,
     /// この exe の版と、作った key・commit (`build_info`)
     Version,
@@ -182,21 +187,65 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
     let Some(first) = iter.next() else {
         return Err("コマンドがありません".to_string());
     };
+    let mut pre_repo: Option<PathBuf> = None;
     let command = match first.as_str() {
         "check" => Command::Check,
         "apply" => Command::Apply,
         "list" => Command::List,
         "manifest" => Command::Manifest,
         "import" => Command::Import,
-        "tofu" => match iter.next().map(String::as_str) {
-            Some("init") => Command::TofuInit,
-            Some(sub) => {
-                return Err(format!(
-                    "知らない tofu サブコマンドです: {sub} (使えるサブコマンド: init)"
-                ));
+        "tofu" => {
+            // PowerShell の dotfiles launcher は 1 つ目の引数の直後に `--repo <clone>` を差し込むため、
+            // サブコマンドを読む前に `--repo` を取り除いて拾う。
+            let mut next_sub =
+                |it: &mut std::slice::Iter<'_, String>| -> Result<Option<String>, String> {
+                    while let Some(tok) = it.next() {
+                        if tok == "--repo" {
+                            let Some(v) = it.next() else {
+                                return Err("--repo の値がありません".to_string());
+                            };
+                            pre_repo = Some(PathBuf::from(v));
+                            continue;
+                        }
+                        if let Some(v) = tok.strip_prefix("--repo=") {
+                            pre_repo = Some(PathBuf::from(v));
+                            continue;
+                        }
+                        return Ok(Some(tok.clone()));
+                    }
+                    Ok(None)
+                };
+            match next_sub(&mut iter)?.as_deref() {
+                Some("init") => Command::TofuInit,
+                Some("state") => match next_sub(&mut iter)?.as_deref() {
+                    Some("list") => Command::TofuStateList,
+                    Some("rm") => Command::TofuStateRm,
+                    Some("-h" | "--help") => return Ok(Args::new(Command::Help)),
+                    Some(sub) => {
+                        return Err(format!(
+                            "知らない tofu state サブコマンドです: {sub} (使えるサブコマンド: list・rm)"
+                        ));
+                    }
+                    None => {
+                        return Err(
+                            "tofu state にはサブコマンド (list・rm) を付けてください".to_string()
+                        );
+                    }
+                },
+                Some("-h" | "--help") => return Ok(Args::new(Command::Help)),
+                Some(sub) => {
+                    return Err(format!(
+                        "知らない tofu サブコマンドです: {sub} (使えるサブコマンド: init・state list・state rm)"
+                    ));
+                }
+                None => {
+                    return Err(
+                        "tofu にはサブコマンド (init・state list・state rm) を付けてください"
+                            .to_string(),
+                    );
+                }
             }
-            None => return Err("tofu にはサブコマンド (init) を付けてください".to_string()),
-        },
+        }
         "help" | "-h" | "--help" => return Ok(Args::new(Command::Help)),
         // 後ろの引数は基本読まないが、launcher が差し込む --repo だけ拾って VERSION の読み取りに使う
         "version" | "--version" => {
@@ -218,12 +267,14 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
         other => return Err(format!("知らないコマンドです: {other}")),
     };
     let mut a = Args::new(command);
-    // import の `--` の後ろは、- で始まっても名前として読む (- で始まるレイアウトの名前)
+    a.repo = pre_repo;
+    // import / tofu state rm の `--` の後ろは、- で始まっても名前として読む (- で始まるレイアウトの名前等)
     let mut names_only = false;
     while let Some(arg) = iter.next() {
-        if command == Command::Import && (names_only || arg == "--") {
+        if matches!(command, Command::Import | Command::TofuStateRm) && (names_only || arg == "--")
+        {
             if names_only {
-                if a.target.is_none() {
+                if command == Command::Import && a.target.is_none() {
                     a.target = Some(arg.clone());
                 } else {
                     a.names.push(arg.clone());
@@ -309,6 +360,8 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
                     Command::List,
                     Command::Import,
                     Command::TofuInit,
+                    Command::TofuStateList,
+                    Command::TofuStateRm,
                 ])?;
                 a.host_file = Some(PathBuf::from(value(name)?));
             }
@@ -319,6 +372,8 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
                     Command::List,
                     Command::Import,
                     Command::TofuInit,
+                    Command::TofuStateList,
+                    Command::TofuStateRm,
                 ])?;
                 a.tofu_dir = Some(PathBuf::from(value(name)?));
             }
@@ -339,6 +394,10 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
                 } else {
                     a.names.push(other.to_string());
                 }
+            }
+            // tofu state rm のリソースアドレス (- で始まらない引数)
+            other if command == Command::TofuStateRm && !other.starts_with('-') => {
+                a.names.push(other.to_string());
             }
             other => return Err(format!("知らない引数です: {other}")),
         }
@@ -371,13 +430,15 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
                     "import fancyzones には、取り込むレイアウトの名前 (PC のエディターに出る名前) を付けてください".to_string(),
                 );
             }
-            Some("tofu") if a.names.is_empty() => {
-                return Err(
-                    "import tofu には、取り込むリソースアドレス (例: windotfiles_managed_file.demo) を付けてください".to_string(),
-                );
-            }
+            // import tofu はリソースアドレス省略を許可する (省略時は state 内の取り込み可能候補を一覧表示する)
             Some(_) => {}
         }
+    }
+    if command == Command::TofuStateRm && a.names.is_empty() {
+        return Err(
+            "tofu state rm には切り離すリソースアドレス (例: windotfiles_managed_file.demo) を付けてください"
+                .to_string(),
+        );
     }
     Ok(a)
 }
@@ -390,6 +451,8 @@ fn command_name(c: Command) -> &'static str {
         Command::Manifest => "manifest",
         Command::Import => "import",
         Command::TofuInit => "tofu init",
+        Command::TofuStateList => "tofu state list",
+        Command::TofuStateRm => "tofu state rm",
         Command::Help => "help",
         Command::Version => "version",
     }
@@ -746,15 +809,19 @@ pub fn run(args: &[String], sys: &dyn Sys, out: &mut dyn Write, err: &mut dyn Wr
     match a.command {
         Command::Help | Command::Version => 0,
         Command::Manifest => manifest_command(&a, &repo, sys, out, err),
-        Command::Check | Command::Apply | Command::List | Command::Import | Command::TofuInit => {
-            match steps_command(&a, repo, sys, out, err) {
-                Ok(code) => code,
-                Err(e) => {
-                    let _ = writeln!(err, "{}", error_line(sys, e));
-                    2
-                }
+        Command::Check
+        | Command::Apply
+        | Command::List
+        | Command::Import
+        | Command::TofuInit
+        | Command::TofuStateList
+        | Command::TofuStateRm => match steps_command(&a, repo, sys, out, err) {
+            Ok(code) => code,
+            Err(e) => {
+                let _ = writeln!(err, "{}", error_line(sys, e));
+                2
             }
-        }
+        },
     }
 }
 
@@ -885,6 +952,26 @@ fn steps_command(
             ];
             Ok(runner::finish(&mut ctx, "tofu init", &rows))
         }
+        Command::TofuStateList => {
+            ctx.heading("==> dotfiles tofu state list (OpenTofu 管理中リソースと origin の一覧)");
+            runner::describe_host(&mut ctx);
+            let o = steps::tofu::state_list(&mut ctx, a.tofu_dir.as_deref());
+            let rows = vec![
+                crate::report::Row::new(None, "tofu-state", o.kind, o.text).with_notes(o.notes),
+            ];
+            Ok(runner::finish(&mut ctx, "tofu state list", &rows))
+        }
+        Command::TofuStateRm => {
+            ctx.heading(
+                "==> dotfiles tofu state rm (実物を残したまま OpenTofu state から切り離す)",
+            );
+            runner::describe_host(&mut ctx);
+            let o = steps::tofu::state_rm(&mut ctx, a.tofu_dir.as_deref(), &a.names);
+            let rows = vec![
+                crate::report::Row::new(None, "tofu-state", o.kind, o.text).with_notes(o.notes),
+            ];
+            Ok(runner::finish(&mut ctx, "tofu state rm", &rows))
+        }
         Command::Check => {
             ctx.heading("==> dotfiles check (確かめるだけ。何も書かない)");
             runner::describe_host(&mut ctx);
@@ -1009,6 +1096,63 @@ mod tests {
         }
         assert_eq!(p(&["--help"]).unwrap().command, Command::Help);
         assert_eq!(p(&["check", "-h"]).unwrap().command, Command::Help);
+
+        // tofu サブコマンド (init・state list・state rm) と PowerShell launcher が差し込む --repo
+        let ti = p(&["tofu", "init", "--tofu-dir", "C:/t", "--force"]).unwrap();
+        assert_eq!(ti.command, Command::TofuInit);
+        assert_eq!(ti.tofu_dir, Some(PathBuf::from("C:/t")));
+        assert!(ti.force);
+        let ti_repo = p(&["tofu", "--repo", "C:/clone", "init"]).unwrap();
+        assert_eq!(ti_repo.command, Command::TofuInit);
+        assert_eq!(ti_repo.repo, Some(PathBuf::from("C:/clone")));
+
+        let sl = p(&["tofu", "state", "list", "--tofu-dir", "C:/t"]).unwrap();
+        assert_eq!(sl.command, Command::TofuStateList);
+        assert_eq!(sl.tofu_dir, Some(PathBuf::from("C:/t")));
+        let sl_repo = p(&["tofu", "--repo", "C:/clone", "state", "list"]).unwrap();
+        assert_eq!(sl_repo.command, Command::TofuStateList);
+        assert_eq!(sl_repo.repo, Some(PathBuf::from("C:/clone")));
+
+        let sr = p(&[
+            "tofu",
+            "--repo",
+            "C:/clone",
+            "state",
+            "rm",
+            "module.base.windotfiles_winget_package.pkg[\"ntn\"]",
+            "--tofu-dir",
+            "C:/t",
+        ])
+        .unwrap();
+        assert_eq!(sr.command, Command::TofuStateRm);
+        assert_eq!(sr.repo, Some(PathBuf::from("C:/clone")));
+        assert_eq!(sr.tofu_dir, Some(PathBuf::from("C:/t")));
+        assert_eq!(
+            sr.names,
+            vec!["module.base.windotfiles_winget_package.pkg[\"ntn\"]".to_string()]
+        );
+
+        // import tofu はアドレス省略可 (省略時は state 候補一覧を案内)
+        let it_empty = p(&["import", "tofu"]).unwrap();
+        assert_eq!(it_empty.command, Command::Import);
+        assert_eq!(it_empty.target.as_deref(), Some("tofu"));
+        assert!(it_empty.names.is_empty());
+        let it_addr = p(&[
+            "import",
+            "--repo",
+            "C:/clone",
+            "tofu",
+            "windotfiles_managed_file.demo",
+            "--into",
+            "C:/wt",
+        ])
+        .unwrap();
+        assert_eq!(it_addr.target.as_deref(), Some("tofu"));
+        assert_eq!(
+            it_addr.names,
+            vec!["windotfiles_managed_file.demo".to_string()]
+        );
+        assert_eq!(it_addr.into, Some(PathBuf::from("C:/wt")));
     }
 
     #[test]
@@ -1125,6 +1269,14 @@ mod tests {
             &["import", "terminal", "--steps", "terminal"][..],
             &["check", "terminal"][..],
             &["--self-update"][..],
+            &["tofu"][..],
+            &["tofu", "unknown"][..],
+            &["tofu", "state"][..],
+            &["tofu", "state", "unknown"][..],
+            &["tofu", "state", "list", "extra"][..],
+            &["tofu", "state", "list", "--force"][..],
+            &["tofu", "state", "rm"][..],
+            &["tofu", "state", "rm", "addr", "--dry-run"][..],
         ] {
             assert!(p(args).is_err(), "{args:?}");
         }
