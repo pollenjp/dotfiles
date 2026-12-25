@@ -1,0 +1,771 @@
+//! `pjp mq` のサブコマンドを、偽の GitHub と hc で打つ。
+//!
+//! ## 確かめること
+//!
+//! - submit は、開いている PR の今の head で依頼を書き、常駐を起こす。子の会話・head の違い・merge 済み・閉じた PR・PJP_MQ=off では書かない
+//! - 常駐を起こせないときは、その場で 1 手だけ進める。GitHub を読めなくても、受けた依頼を失敗と言わない
+//! - release の依頼は同じ repo の PR だけで、--now で単独になる
+//! - merge・release の skill が打つ形 (repo は位置・--id・--evidence・--via・--max-level・--purpose) で最後まで通り、済んだ知らせに merge の
+//!   commit・版・URL が出る
+//! - 札は 1 人だけが取れ、持ち主が延ばして返す。番の release は --done で全部の会話に済んだと知らせる
+//! - 番の札を済まないまま返すと、返した会話の依頼だけが終わり、ほかの会話に次の番が渡る (返した番は、実らなかった番に数えない)。
+//!   済んだかを GitHub で確かめられない間は、返さず、依頼も終わらせない
+//! - cancel は id・PR・自分の全部で選べる。pause は遮断器を残し、resume は閉じる
+//! - status・events・log・doctor・tick --dry-run は、書かずに (events は --ack のときだけ書いて) 見せる。読めない置き場は、ほかの repo を
+//!   隠さない
+
+use super::*;
+use crate::testutil::{Fake, World, at, sha};
+
+const DAY: i64 = 86_400;
+
+/// 会話 ABC-n (端末 tn) で打つ。
+fn shell(w: &World, n: u32) -> Fake {
+    w.fake().env("HC_TERMINAL_ID", &format!("t{n}"))
+}
+
+fn world() -> World {
+    let w = World::default();
+    for (n, role) in [(1, "hub"), (2, "hub"), (3, "child")] {
+        w.terminal(&format!("t{n}"), &format!("ABC-{n}"), role);
+    }
+    w
+}
+
+fn pjp(f: &Fake, line: &str) -> (u8, String, String) {
+    pjp_args(f, &line.split_whitespace().collect::<Vec<_>>())
+}
+
+fn pjp_args(f: &Fake, args: &[&str]) -> (u8, String, String) {
+    let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = main(f, &args, &mut out, &mut err);
+    (
+        code,
+        String::from_utf8(out).unwrap(),
+        String::from_utf8(err).unwrap(),
+    )
+}
+
+fn state(f: &Fake) -> crate::store::LocalState {
+    let store = Store::open(f).unwrap();
+    store
+        .repo(&RepoKey::parse("owner/demo-repo").unwrap())
+        .load(&store, f.now().unwrap())
+        .unwrap()
+}
+
+const R: &str = "--repo owner/demo-repo";
+
+#[test]
+fn submit_records_the_approved_head_and_starts_the_worker() {
+    let w = world();
+    let f = shell(&w, 1);
+    w.put(12, 'a');
+    let (code, out, err) = pjp(
+        &f,
+        &format!("submit merge 12 {R} --head {}", &sha('a')[..12]),
+    );
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    let m = &state(&f).pending_merges()[0];
+    assert_eq!((m.pr, m.head.as_str()), (12, sha('a').as_str()));
+    assert_eq!(m.expires_at, at(21_600), "既定の期限は 6 時間");
+    assert_eq!(m.callers[0].key(), "hc:host-a/t1");
+    assert_eq!(m.callers[0].ticket.as_deref(), Some("ABC-1"));
+    assert!(
+        out.contains("受けた: owner/demo-repo #12 の merge (head aaaaaaa・期限 16:05"),
+        "{out}"
+    );
+    assert!(out.contains("常駐を起こした"), "{out}");
+    let wait = format!(
+        "pjp mq wait github.com/owner/demo-repo --id {}",
+        m.intent_ids[0]
+    );
+    assert!(out.contains(&wait), "{out}");
+    assert_eq!(f.lines("hc run").len(), 1);
+    // URL でも渡せて、JSON でも受けられる
+    let (_, out, _) = pjp(
+        &f,
+        "submit merge https://github.com/owner/demo-repo/pull/12 --json --ttl 60 --method rebase",
+    );
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["submitted"][0]["pr"], 12);
+    let m = &state(&f).pending_merges()[0];
+    assert_eq!((m.intent_ids.len(), m.expires_at), (2, at(60)));
+    assert_eq!(m.method, Some(MergeMethod::Rebase));
+}
+
+#[test]
+fn submit_refuses_what_was_not_approved() {
+    let w = world();
+    w.put(12, 'a');
+    w.put(13, 'b');
+    w.edit(13, |p| p.state = "CLOSED");
+    let line = format!("submit merge 12 {R}");
+    for (f, line, code, want) in [
+        (shell(&w, 3), line.clone(), 2, "指揮役"),
+        (shell(&w, 1).env(OFF_ENV, "off"), line, 2, "PJP_MQ=off"),
+        (
+            shell(&w, 1),
+            format!("submit merge 12 {R} --head {}", sha('d')),
+            1,
+            "聞き直す",
+        ),
+        (
+            shell(&w, 1),
+            format!("submit merge 13 {R}"),
+            1,
+            "開いていない (CLOSED)",
+        ),
+        (
+            shell(&w, 1),
+            format!("submit merge 14 {R}"),
+            1,
+            "gh pr view 14",
+        ),
+        // 1 つでも断るなら、先に書いた PR も受けない
+        (
+            shell(&w, 1),
+            format!("submit merge 12 13 {R}"),
+            1,
+            "開いていない (CLOSED)",
+        ),
+        (shell(&w, 1), format!("submit merge {R}"), 2, "PR を渡す"),
+        (
+            shell(&w, 1),
+            format!("submit merge 12 13 {R} --head x"),
+            2,
+            "1 つのときだけ",
+        ),
+        (
+            shell(&w, 1),
+            format!("submit merge 12 {R} --ttl 0"),
+            2,
+            "--ttl",
+        ),
+        (
+            shell(&w, 1),
+            "submit merge 12".to_owned(),
+            2,
+            "--repo owner/repo を付ける",
+        ),
+        (shell(&w, 1), format!("submit release {R}"), 2, "--requires"),
+        (
+            shell(&w, 1),
+            "submit release --requires owner/a#1,owner/b#2".to_owned(),
+            2,
+            "同じ repo",
+        ),
+        (
+            shell(&w, 3),
+            format!("submit release {R} --requires 12"),
+            2,
+            "指揮役",
+        ),
+        (shell(&w, 3), format!("flush {R}"), 2, "指揮役"),
+        (
+            shell(&w, 1),
+            "submit push 12".to_owned(),
+            2,
+            "merge か release",
+        ),
+        (shell(&w, 1), "ship".to_owned(), 2, "知らないサブコマンド"),
+    ] {
+        let (got, out, err) = pjp(&f, &line);
+        assert_eq!(got, code, "{line}: {out}{err}");
+        assert!(err.contains(want), "{line}: {err}");
+        assert!(!f.state().join("mq/repos").exists(), "{line}: 何も書かない");
+    }
+    // merge 済みは、依頼せずに済んだと言う
+    w.merge_by_hand(12, 0);
+    let f = shell(&w, 1);
+    let (code, out, _) = pjp(&f, &format!("submit merge 12 {R}"));
+    assert_eq!(code, 0);
+    assert!(out.contains("もう merge されている"), "{out}");
+    let (_, out, _) = pjp(&f, &format!("submit merge 12 {R} --json"));
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["already_merged"][0]["pr"], 12);
+    assert_eq!(v["submitted"], json!([]));
+    // 読めない置き場には、依頼を足さない
+    let dir = f.state().join("mq/repos/github.com/owner/demo-repo");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("circuit.json"), "{\"schema\":2}\n").unwrap();
+    w.put(15, 'c');
+    let (code, _, err) = pjp(&f, &format!("submit merge 15 {R}"));
+    assert!(code == 2 && err.contains("道具が古い"), "{err}");
+    assert!(!dir.join("intents.jsonl").exists());
+}
+
+#[test]
+fn an_accepted_request_is_not_told_as_a_failure() {
+    let w = world();
+    w.put(12, 'a');
+    w.with(|s| s.graphql_errors = 1);
+    let f = shell(&w, 1).env("PJP_MQ_WORKER", "off");
+    let (code, out, _) = pjp(&f, &format!("submit merge 12 {R}"));
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.starts_with("受けた: ") && out.contains("今は進められない: "),
+        "{out}"
+    );
+    assert_eq!(state(&f).pending_merges().len(), 1);
+}
+
+#[test]
+fn without_a_worker_submit_takes_one_step_itself() {
+    let w = world();
+    w.with(|s| s.config = Some("schema = 1\n[merge]\nmode = \"mechanical\"\n".to_owned()));
+    w.put(12, 'a');
+    let f = shell(&w, 1).env("PJP_MQ_WORKER", "off");
+    let (code, out, _) = pjp(&f, &format!("submit merge 12 {R}"));
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("今 1 手だけ進めた"), "{out}");
+    // 自分の端末への知らせは、送らずに出力で見せる
+    assert!(
+        out.contains("この会話へ: [pjp mq] owner/demo-repo #12 を merge した"),
+        "{out}"
+    );
+    assert!(w.sent().is_empty());
+    assert_eq!(pjp(&f, "wait").0, 0, "もう待つものが無い");
+}
+
+#[test]
+fn release_requests_take_modes_and_flush() {
+    let w = world();
+    let f = shell(&w, 1);
+    let (code, out, _) = pjp(
+        &f,
+        &format!("submit release {R} --requires 13,12 --requires 12"),
+    );
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("(#12・#13 の merge の後・ほかの release とまとめる"),
+        "{out}"
+    );
+    pjp(
+        &f,
+        "submit release owner/demo-repo#14 --mode now --max-level patch",
+    );
+    let r = state(&f).pending_releases();
+    assert_eq!(
+        (r[0].requires.as_slice(), r[0].mode),
+        (&[12, 13][..], ReleaseMode::Train)
+    );
+    assert_eq!(
+        (r[1].requires.as_slice(), r[1].mode),
+        (&[14][..], ReleaseMode::Now)
+    );
+    assert_eq!((r[0].max_level, r[1].max_level), (None, Some(Level::Patch)));
+    let (code, out, _) = pjp(&f, &format!("flush {R}"));
+    assert!(code == 0 && out.contains("待たずに release する"), "{out}");
+    assert_eq!(state(&f).intents.last().unwrap().intent, Intent::Flush);
+    // まとめの release が無ければ、何も書かない
+    let g = shell(&world(), 1);
+    let (_, out, _) = pjp(&g, &format!("flush {R}"));
+    assert!(out.contains("待っているまとめの release は無い"), "{out}");
+}
+
+#[test]
+fn a_lease_has_one_owner() {
+    let w = world();
+    let f = shell(&w, 1);
+    let take = format!("lease acquire --purpose release {R} --reason 手で出す");
+    let (code, out, _) = pjp(&f, &take);
+    assert_eq!(code, 0);
+    assert!(out.contains("release の札を取った (11:05 まで"), "{out}");
+    let g = w.fake_after(&f).env("HC_TERMINAL_ID", "t2");
+    let (code, _, err) = pjp(&g, &take);
+    assert_eq!(code, 1);
+    assert!(
+        err.contains("hc:host-a/t1 が release の札を持っている (11:05 まで。手で出す)"),
+        "{err}"
+    );
+    let (code, _, err) = pjp(&g, &format!("lease renew {R}"));
+    assert!(code == 1 && err.contains("延ばせる札が無い"), "{err}");
+    let (code, _, err) = pjp(&g, &format!("lease release {R}"));
+    assert!(code == 1 && err.contains("--force"), "{err}");
+    f.advance(600);
+    let (_, out, _) = pjp(&f, &format!("lease renew {R} --ttl 120"));
+    assert!(out.contains("10:17 まで延ばした"), "{out}");
+    // 名前を渡せば、別の会話が持ち主として返せる
+    let (code, out, _) = pjp(&g, &format!("lease release {R} --owner hc:host-a/t1"));
+    assert!(code == 0 && out.contains("札を返した"), "{out}");
+    let (code, out, _) = pjp(&f, &format!("lease release {R}"));
+    assert!(code == 0 && out.contains("札はもう無い"), "{out}");
+    for (line, want) in [
+        (format!("lease acquire {R}"), "--purpose"),
+        (format!("lease acquire --purpose ship {R}"), "--purpose"),
+        (format!("lease release --tag v1 {R}"), "--done と一緒に"),
+        ("lease".to_owned(), "acquire・renew・release"),
+    ] {
+        let (code, _, err) = pjp(&f, &line);
+        assert!(code == 2 && err.contains(want), "{line}: {err}");
+    }
+    // 自分で取った札に --done は付けられない (番の札だけ)
+    pjp(&f, &take);
+    let (code, _, err) = pjp(&f, &format!("lease release --done {R}"));
+    assert!(code == 2 && err.contains("番の札"), "{err}");
+}
+
+#[test]
+fn a_release_without_a_version_tag_is_told_with_done() {
+    let w = world();
+    w.put(12, 'a');
+    w.merge_by_hand(12, 0);
+    let f = shell(&w, 2);
+    let g = w.fake_after(&f).env("HC_TERMINAL_ID", "t1");
+    pjp(&f, &format!("submit release --requires 12 {R}"));
+    pjp(&g, &format!("submit release --requires 12 {R}"));
+    f.advance(60);
+    pjp(&f, &format!("tick {R}"));
+    let l = state(&f).lease.unwrap();
+    assert_eq!((l.owner.as_str(), l.intent_ids.len()), ("hc:host-a/t1", 2));
+    let (code, out, _) = pjp(&g, &format!("lease release --done --tag web-7 {R}"));
+    assert_eq!(code, 0, "{out}");
+    let s = state(&f);
+    assert!(s.pending_releases().is_empty() && s.lease.is_none());
+    let done: Vec<_> = s
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::Released)
+        .collect();
+    assert_eq!(done.len(), 2);
+    assert_eq!(done[0].tag.as_deref(), Some("web-7"));
+}
+
+#[test]
+fn returning_a_turn_waits_for_github_to_show_the_result() {
+    let w = world();
+    w.put(12, 'a');
+    let f = shell(&w, 1).env("PJP_MQ_WORKER", "off");
+    pjp(&f, &format!("submit merge 12 {R}"));
+    assert!(state(&f).lease.is_some());
+    // merge した直後に返す。GitHub の写しが 5 秒遅れて merge 済みになる
+    w.later(5, |s| {
+        s.do_merge(12, 5);
+    });
+    let (code, out, _) = pjp(&f, &format!("lease release {R}"));
+    assert_eq!(code, 0, "{out}");
+    let s = state(&f);
+    let kinds: Vec<&str> = s.events.iter().map(|e| e.kind.name()).collect();
+    assert_eq!(
+        kinds,
+        ["merge-turn", "merged"],
+        "番をもう一度渡さない: {out}"
+    );
+    assert!(s.lease.is_none());
+}
+
+#[test]
+fn a_turn_is_kept_while_github_cannot_be_read() {
+    let w = world();
+    w.put(12, 'a');
+    let f = shell(&w, 1).env("PJP_MQ_WORKER", "off");
+    pjp(&f, &format!("submit merge 12 {R}"));
+    // merge は済んだが、GitHub を読めない
+    w.merge_by_hand(12, 0);
+    w.with(|s| s.graphql_errors = 100);
+    let (code, out, err) = pjp(&f, &format!("lease release {R}"));
+    assert!(
+        code == 1 && err.contains("札はまだ返していない"),
+        "{out}{err}"
+    );
+    let s = state(&f);
+    assert!(s.lease.is_some());
+    assert_eq!(s.pending_merges().len(), 1, "済まなかったことにしない");
+    // 読めるようになれば、済んだと分かる
+    w.with(|s| s.graphql_errors = 0);
+    assert_eq!(pjp(&f, &format!("lease release {R}")).0, 0);
+    let s = state(&f);
+    let kinds: Vec<&str> = s.events.iter().map(|e| e.kind.name()).collect();
+    assert_eq!(kinds, ["merge-turn", "merged"]);
+    assert!(s.lease.is_none());
+}
+
+#[test]
+fn a_turn_given_back_ends_only_that_conversations_request() {
+    let w = world();
+    w.put(12, 'a');
+    w.merge_by_hand(12, 0);
+    let f = shell(&w, 1).env("PJP_MQ_WORKER", "off");
+    let g = w
+        .fake_after(&f)
+        .env("HC_TERMINAL_ID", "t2")
+        .env("PJP_MQ_WORKER", "off");
+    pjp(&f, "submit release owner/demo-repo --requires 12");
+    pjp(&g, "submit release owner/demo-repo --requires 12");
+    f.advance(60);
+    pjp(&g, "tick owner/demo-repo");
+    assert_eq!(state(&f).lease.unwrap().owner, "hc:host-a/t2");
+    // 目的の違う札は返さない
+    let (code, _, err) = pjp(&g, "lease release owner/demo-repo --purpose merge");
+    assert!(
+        code == 1 && err.contains("今の札は release のもの"),
+        "{err}"
+    );
+    // ユーザーに聞き直すので返す: 返した ABC-2 の依頼は終わり、残った ABC-1 に次の番が渡る
+    let (code, out, _) = pjp(&g, "lease release owner/demo-repo --purpose release");
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("まだ済んだと見えない"), "{out}");
+    let s = state(&f);
+    let left: Vec<String> = s
+        .pending_releases()
+        .iter()
+        .map(|q| q.caller.label())
+        .collect();
+    assert_eq!(left, ["ABC-1 (t1)"]);
+    let l = s.lease.clone().unwrap();
+    assert_eq!((l.owner.as_str(), l.intent_ids.len()), ("hc:host-a/t1", 1));
+    // 自分で返した会話には、知らせを送らない
+    let sent = w.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    // ほかの会話の端末 (t2) から送っても、札は道具の 1 枚だけ
+    assert!(
+        sent[0].0 == "t1" && sent[0].1.starts_with("<hc from=\"pjp-mq\">[pjp mq] "),
+        "{sent:?}"
+    );
+    // 返しては出し直すことを繰り返しても、実らなかった番に数えない
+    for _ in 0..3 {
+        pjp(&f, "lease release owner/demo-repo --purpose release");
+        pjp(&f, "submit release owner/demo-repo --requires 12");
+        f.advance(60);
+        pjp(&f, "tick owner/demo-repo");
+        let s = state(&f);
+        assert!(!s.circuit.release_breaker.open);
+        assert_eq!(s.lease.unwrap().owner, "hc:host-a/t1");
+    }
+}
+
+#[test]
+fn the_commands_of_the_skills_work_end_to_end() {
+    let w = world();
+    w.put(12, 'a');
+    let f = shell(&w, 1).env("PJP_MQ_WORKER", "off");
+    assert_eq!(pjp(&f, "--help").0, 0, "使えるかの見分け");
+    let head = sha('a');
+    let (code, out, err) = pjp_args(
+        &f,
+        &[
+            "submit",
+            "merge",
+            "owner/demo-repo",
+            "12",
+            "--head",
+            &head,
+            "--method",
+            "squash",
+            "--evidence",
+            "#12 -> merge して",
+            "--via",
+            "panel",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let rec = &state(&f).intents[0];
+    assert_eq!(rec.evidence.as_deref(), Some("#12 -> merge して"));
+    assert_eq!(rec.caller.via, "panel");
+    let id = rec.id.clone();
+    assert!(out.contains(&format!("--id {id}")), "{out}");
+    // 常駐が無いので submit が 1 手進め、番の知らせは出力で受けた。待つと、番の札のまま時間切れになる
+    assert!(out.contains("merge の番"), "{out}");
+    let l = state(&f).lease.unwrap();
+    assert_eq!(
+        (l.purpose, l.owner.as_str()),
+        (LeasePurpose::Merge, "hc:host-a/t1")
+    );
+    let commit = w.merge_by_hand(12, 5);
+    let (code, out, _) = pjp(&f, "lease release owner/demo-repo --purpose merge");
+    assert_eq!(code, 0, "{out}");
+    let (code, out, _) = pjp_args(&f, &["wait", "owner/demo-repo", "--id", &id]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains(&format!("merge commit {commit}")), "{out}");
+    assert!(
+        out.contains("https://github.com/owner/demo-repo/pull/12"),
+        "{out}"
+    );
+
+    let (code, _, err) = pjp_args(
+        &f,
+        &[
+            "submit",
+            "release",
+            "owner/demo-repo",
+            "--mode",
+            "train",
+            "--requires",
+            "12",
+            "--max-level",
+            "minor",
+            "--evidence",
+            "#12 release -> まとめて出す",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    f.advance(60);
+    let (code, out, _) = pjp(&f, "wait owner/demo-repo --mine --timeout 30");
+    assert_eq!(code, 30, "{out}");
+    assert!(out.contains("上げてよい版は minor まで"), "{out}");
+    let (_, out, _) = pjp(&f, "status owner/demo-repo");
+    assert!(out.contains("札: release"), "{out}");
+    w.with(|s| s.do_tag("v1.3.0"));
+    pjp(&f, "lease release owner/demo-repo --purpose release");
+    let id = state(&f).intents.last().unwrap().id.clone();
+    let (code, out, _) = pjp_args(&f, &["wait", "owner/demo-repo", "--id", &id]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("版 v1.3.0・https://github.com/owner/demo-repo/releases/tag/v1.3.0"),
+        "{out}"
+    );
+    // 引数なしの cancel は、この会話の依頼の全部
+    w.put(13, 'b');
+    w.edit(13, |p| p.check = "PENDING");
+    pjp(&f, "submit merge owner/demo-repo 13");
+    assert_eq!(state(&f).pending_merges().len(), 1);
+    assert_eq!(pjp(&f, "cancel").0, 0);
+    assert!(state(&f).pending_merges().is_empty());
+}
+
+#[test]
+fn cancel_picks_by_id_pr_or_owner() {
+    let w = world();
+    w.put(12, 'a');
+    w.put(13, 'b');
+    let f = shell(&w, 1).env("PJP_MQ_WORKER", "off");
+    let g = w
+        .fake_after(&f)
+        .env("HC_TERMINAL_ID", "t2")
+        .env("PJP_MQ_WORKER", "off");
+    w.edit(12, |p| p.check = "PENDING");
+    w.edit(13, |p| p.check = "PENDING");
+    pjp(&f, &format!("submit merge 12 13 {R}"));
+    pjp(&g, &format!("submit release --requires 12 {R}"));
+    let id = state(&f).pending_releases()[0].id.clone();
+    let (code, out, _) = pjp(&f, &format!("cancel {R} --id {id}"));
+    assert!(code == 0 && out.contains(&id), "{out}");
+    assert_eq!(state(&f).events.last().unwrap().kind, EventKind::Canceled);
+    pjp(&f, &format!("cancel --pr 13 {R}"));
+    let left = state(&f).pending_merges();
+    assert_eq!(left.iter().map(|m| m.pr).collect::<Vec<_>>(), [12]);
+    let (code, _, err) = pjp(&g, "cancel --mine");
+    assert!(
+        code == 1 && err.contains("待っている依頼が無い"),
+        "ほかの会話の依頼は消さない: {err}"
+    );
+    assert_eq!(pjp(&f, "cancel --mine").0, 0);
+    assert!(state(&f).pending_merges().is_empty());
+    let (code, _, err) = pjp(&f, "cancel --mine --id x");
+    assert!(code == 2 && err.contains("どれか 1 つ"), "{err}");
+}
+
+#[test]
+fn pause_stops_and_resume_closes_the_breaker() {
+    let w = world();
+    w.put(12, 'a');
+    let f = shell(&w, 1).env("PJP_MQ_WORKER", "off");
+    let (_, out, _) = pjp(&f, &format!("pause {R} --reason 調べる"));
+    assert!(out.contains("止めた"), "{out}");
+    let (_, out, _) = pjp(&f, &format!("submit merge 12 {R}"));
+    assert_eq!(state(&f).events.len(), 0, "{out}");
+    let (_, out, _) = pjp(&f, &format!("status {R}"));
+    assert!(out.contains("止めてある (pause): 調べる"), "{out}");
+    let store = Store::open(&f).unwrap();
+    let repo = store.repos().remove(0);
+    repo.update_circuit(|c| c.merge_breaker.trip("x", at(0)))
+        .unwrap();
+    let (_, out, _) = pjp(&f, "resume --all");
+    assert!(out.contains("遮断器も閉じた"), "{out}");
+    let s = state(&f);
+    assert!(!s.circuit.paused && !s.circuit.merge_breaker.open);
+    assert_eq!(
+        s.events.last().unwrap().kind,
+        EventKind::MergeTurn,
+        "続きを進める"
+    );
+}
+
+#[test]
+fn views_do_not_change_anything() {
+    let w = world();
+    w.put(12, 'a');
+    let f = shell(&w, 1).env("PJP_MQ_WORKER", "off");
+    let (_, out, _) = pjp(&f, "status");
+    assert!(
+        out.contains("常駐: 動いていない") && out.contains("待っている依頼は無い"),
+        "{out}"
+    );
+    let (_, out, _) = pjp(&f, "log");
+    assert!(out.contains("控えはまだ無い"), "{out}");
+    let store = Store::open(&f).unwrap();
+    let repo = store.repo(&RepoKey::parse("owner/demo-repo").unwrap());
+    let rec = crate::testutil::record(
+        "i1",
+        0,
+        crate::testutil::caller("ABC-1", "t1"),
+        crate::testutil::merge(12, 'a', DAY),
+    );
+    repo.append_intent(&rec).unwrap();
+    // 次の 1 手を見るだけ
+    let (code, out, _) = pjp(&f, &format!("tick --dry-run {R}"));
+    assert!(code == 0 && out.contains("AcquireMergeLease"), "{out}");
+    assert!(state(&f).events.is_empty() && state(&f).lease.is_none());
+    pjp(&f, &format!("tick {R}"));
+    let (_, out, _) = pjp(&f, "status");
+    assert!(
+        out.contains("札: merge (#12 の merge の番 (ABC-1 (t1))"),
+        "{out}"
+    );
+    assert!(out.contains("merge #12 (head aaaaaaa): "), "{out}");
+    let (_, out, _) = pjp(&f, "status --json");
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["repos"][0]["pending_merges"][0]["pr"], 12);
+    // 読む前は残っていて、--ack で読んだことになる
+    let g = w.fake_after(&f).env("HC_TERMINAL_ID", "t1");
+    let ev = repo.files.events(None).unwrap().0;
+    assert_eq!(ev.len(), 1);
+    let (_, out, _) = pjp(&g, "events");
+    assert!(
+        out.contains("[番]") && out.contains("→ ABC-1 (t1)"),
+        "{out}"
+    );
+    let (_, out, _) = pjp(&g, "events --mine --all --json");
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["events"][0]["code"], 31);
+    let (code, _, err) = pjp(&g, "events --ack");
+    assert!(code == 2 && err.contains("--mine"), "{err}");
+    let (_, out, _) = pjp(&g, "log --tail 50");
+    for want in ["lease-take", "event", "owner/demo-repo"] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+    let (code, _, err) = pjp(&g, "log --date ../x");
+    assert!(code == 2 && err.contains("YYYY-MM-DD"), "{err}");
+    let newer = g.state().join("mq/repos/github.com/owner/newer");
+    std::fs::create_dir_all(&newer).unwrap();
+    std::fs::write(newer.join("intents.jsonl"), "{\"schema\":2}\n").unwrap();
+    let (code, out, _) = pjp(&g, "status");
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("owner/newer\n  !! 読めない") && out.contains("merge #12"),
+        "{out}"
+    );
+    assert_eq!(pjp(&g, "status owner/newer").0, 2);
+}
+
+#[test]
+fn status_tells_why_it_waits_without_a_misleading_time() {
+    let w = world();
+    w.put(12, 'a');
+    w.put(30, 'f');
+    w.edit(30, |p| p.files = vec!["VERSION".to_owned()]);
+    let f = shell(&w, 1).env("PJP_MQ_WORKER", "off");
+    pjp(&f, &format!("submit merge 12 {R}"));
+    let (_, out, _) = pjp(&f, "status");
+    let line = out.lines().find(|l| l.contains("進めないわけ: ")).unwrap();
+    assert!(line.contains("版上げ PR #30"), "{out}");
+    // 時刻は見た時刻だけ (承認の期限を出すと、そこまで見直さないと読まれる)
+    assert!(line.ends_with("(10:05 に見た)"), "{out}");
+}
+
+#[test]
+fn unread_events_are_listed_until_acked() {
+    let w = world();
+    w.put(12, 'a');
+    w.with(|s| s.terminals.remove("t1"));
+    let f = w.fake().env("PJP_MQ_WORKER", "off");
+    let store = Store::open(&f).unwrap();
+    let repo = store.repo(&RepoKey::parse("owner/demo-repo").unwrap());
+    let rec = crate::testutil::record(
+        "i1",
+        0,
+        crate::testutil::caller("ABC-1", "t1"),
+        crate::testutil::merge(12, 'a', DAY),
+    );
+    repo.append_intent(&rec).unwrap();
+    w.edit(12, |p| p.draft = true);
+    pjp(&f, &format!("tick {R}"));
+    // 端末が無くて送れなかった知らせは、同じチケットの新しい端末で読める
+    w.terminal("t7", "ABC-1", "hub");
+    let g = w.fake_after(&f).env("HC_TERMINAL_ID", "t7");
+    for _ in 0..2 {
+        let (_, out, _) = pjp(&g, "events --mine");
+        assert!(
+            out.contains("GitHub の決まりで merge できない: draft"),
+            "{out}"
+        );
+    }
+    pjp(&g, "events --mine --ack");
+    assert!(pjp(&g, "events --mine").1.contains("知らせは無い"));
+}
+
+#[test]
+fn doctor_reports_what_is_broken() {
+    let w = world();
+    let f = shell(&w, 1);
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    for want in [
+        "OK gh の認証: github.com 通った",
+        "merge.mode=delegate・release.strategy=ai",
+        "まとめる待ち 60 秒",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+    let path = f.config().join("mq.toml");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "schema = 1\n[merge]\nmode = \"mechanical\"\n").unwrap();
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert!(code == 0 && out.contains("使わない手元の値"), "{out}");
+    std::fs::write(&path, "[merge]\n").unwrap();
+    let (code, out, _) = pjp(&f, "doctor");
+    assert!(code == 1 && out.contains("NG 手元の設定"), "{out}");
+    let (code, out, _) = pjp(&w.fake().without("gh"), "doctor");
+    assert!(code == 1 && out.contains("NG gh"), "{out}");
+}
+
+#[test]
+fn help_names_every_command_and_code() {
+    let f = Fake::quiet();
+    for line in ["", "--help", "submit --help", "lease acquire -h"] {
+        let (code, out, _) = pjp(&f, line);
+        assert_eq!(code, 0, "{line}");
+        for want in [
+            "submit merge",
+            "submit release",
+            "wait",
+            "status",
+            "events",
+            "flush",
+            "cancel",
+            "lease acquire",
+            "lease renew",
+            "lease release",
+            "tick",
+            "pause",
+            "resume",
+            "doctor",
+            "log",
+        ] {
+            assert!(out.contains(&format!("pjp mq {want}")), "{want}");
+        }
+    }
+    // 終了コードの説明は、実際の番号と同じ
+    use crate::model::wait_code as c;
+    let text = USAGE.replace("\n         ", "");
+    for (code, what) in [
+        (c::NEEDS_FIX, "PR を直す"),
+        (c::STALE_APPROVAL, "承認の後に head が替わった"),
+        (c::BLOCKED, "GitHub の決まりで進めない"),
+        (c::ESCALATED, "人の判断が要る"),
+        (c::CLOSED, "依頼が終わった"),
+        (c::RELEASE_TURN, "この会話が release する番"),
+        (c::MERGE_TURN, "この会話が merge する番"),
+        (c::TIMEOUT, "時間切れ"),
+    ] {
+        assert!(text.contains(&format!("{code} {what}")), "{code} {what}");
+    }
+    // 既定の長さも
+    assert!(text.contains(&format!("時間は {WAIT_SECS} 秒")));
+    let ttl = |p: LeasePurpose| format!("{} {} 秒", p.name(), p.default_ttl());
+    assert!(text.contains(&ttl(LeasePurpose::Merge)) && text.contains(&ttl(LeasePurpose::Release)));
+    let (_, out, _) = pjp(&f, "--version");
+    assert!(out.starts_with(&format!("pjp-mq {VERSION}\nkey=")), "{out}");
+}

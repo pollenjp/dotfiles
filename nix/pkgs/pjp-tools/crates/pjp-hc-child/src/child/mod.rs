@@ -22,6 +22,7 @@ use serde_json::Value;
 use crate::hc::{Hc, Runner, label_of};
 use crate::ledger::{Ledger, Row};
 
+pub use agent::not_typeable;
 pub use machine::WSL_ADD;
 pub(crate) use new::claude_config_args;
 

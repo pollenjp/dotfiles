@@ -1,7 +1,7 @@
 [package]
 name = "pjp"
 version = "0.1.0"
-description = "入口 pjp: 公開の道具 (pjp hub・child・mark・pack・render) を起こし、ほかの pjp … は private な claude-skills の shim (pjp-skills) へ渡す"
+description = "入口 pjp: 公開の道具 (pjp hub・child・mark・pack・render・mq) を起こし、ほかの pjp … は private な claude-skills の shim (pjp-skills) へ渡す"
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true

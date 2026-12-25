@@ -1905,7 +1905,7 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | `herdr-core`・`hc` (PATH)・`~/.local/bin/herdr-core`・`~/.local/bin/hc` | `nix/pkgs/herdr-core/` (`dotfiles.herdrCore.enable` のマシン。既定は `all` の Linux のホストで on。公式の Linux 版を Windows と同じ版と sha256 で固定したもの。`bin/` は core を立てたシェルに固有の env (旧 herdr の pane の印・`RUSTUP_TOOLCHAIN`) を外して本物を起こす包みで、`~/.local/bin` のものは同じ包みへのリンク。[後述](#herdr-core-hc-を-nix-で入れる)) |
 | `herdr-app` (PATH)・アプリの一覧の `Herdr` (`share/applications/herdr-app.desktop`) | `nix/pkgs/herdr-app/` (`dotfiles.herdrApp.enable` のマシン。公式の Linux 版を Windows と同じ版と sha256 で固定し、autoPatchelfHook で NixOS で起きるようにしたもの。`bin/` は自己更新の取得元を固定した版だけのフィードにする包み。[後述](#herdr-app-linux-を-nix-で入れる)) |
 | `~/.claude/skills/hc/SKILL.md` | `nix/pkgs/herdr-core/claude-skill.nix` (生成。同じ package の `hc --skill` に `claude-skill-head.md` の frontmatter を足したもの。`dotfiles.herdrCore.enable` のマシン。[後述](#hc-の-skill-claudeskillshc)) |
-| `pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render` (PATH) | `nix/pkgs/pjp-tools/` (`dotfiles.herdrCore.enable`・`dotfiles.privateSkills.enable`・`claude.enable`・`agy.enable`・`codex.enable` のどれかが on のマシン。Rust。ハブと子の道具・skill と共通指示の render と入口。[後述](#ハブと子の道具-pjp-tools)) |
+| `pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`・`pjp-mq` (PATH) | `nix/pkgs/pjp-tools/` (`dotfiles.herdrCore.enable`・`dotfiles.privateSkills.enable`・`claude.enable`・`agy.enable`・`codex.enable` のどれかが on のマシン。Rust。ハブと子の道具・merge と release の中央調停・skill と共通指示の render と入口。[後述](#ハブと子の道具-pjp-tools)) |
 | `~/.config/pjp/child-rules.md`・`~/.local/state/pjp/child-rules-sync/` | `nix/scripts/bootstrap-child-rules.sh` (`nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md` を `pjp child rules sync` で配ったもの。手で書き換えてよいファイルで、Nix 管理ではない。`dotfiles.herdrCore.enable` のマシン。[後述](#子の運用ルールの既定-child-rulesmd)) |
 | `~/.claude/skills/pjp-hc-hub` などハブと子の土台の skill・`~/.local/state/dotfiles/claude-base-skills.tsv` | `nix/files/claude/skills/` と `nix/home/modules/claude.nix` (`nix/lib/groups.nix` の `skills` の表の道具のマシン。claude-skills を使うマシンは張らずに tsv に書き、`bootstrap-claude-skills.sh` が張る。[後述](#ハブと子の土台の-skillclaude-skills-に同じ名前がある間は譲る)) |
 | `~/.claude/skills/<名前>/`・`~/.gemini/config/skills/<名前>/`・`~/.codex/skills/<名前>/` のうち agent-skills の skill（`pjp-drawio` など）・`~/.local/state/dotfiles/agent-skills-dir`・`<エージェント>-agent-skills.deployed.json` | `nix/scripts/bootstrap-agent-skills.sh` (public な agent-skills の clone から実体展開したもの。Nix 管理ではない。`claude.enable`・`agy.enable`・`codex.enable` のマシン。[後述](#公開の-skill-置き場-agent-skills)) |
@@ -6240,13 +6240,13 @@ dotfiles は対話の要るものに触らない。`~/dotfiles/setup --update` �
 
 ## ハブと子の道具 (pjp-tools)
 
-herdr-app と hc の集約ハブと、ハブが立てる子の道具 (`pjp hub`・`pjp child`・`pjp mark`・`pjp pack`)・skill と共通指示の条件ブロックの
-render (`pjp render`) と入口 `pjp` は、公開の `nix/pkgs/pjp-tools/` (Rust の workspace) にある (claude-skills から移した。dotfiles-private の
+herdr-app と hc の集約ハブと、ハブが立てる子の道具 (`pjp hub`・`pjp child`・`pjp mark`・`pjp pack`)・merge と release の中央調停
+(`pjp mq`。[下](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq))・skill と共通指示の条件ブロックの render (`pjp render`) と入口 `pjp` は、公開の `nix/pkgs/pjp-tools/` (Rust の workspace) にある (claude-skills から移した。dotfiles-private の
 ADR 124。中身は [`nix/pkgs/pjp-tools/README.md`](pkgs/pjp-tools/README.md))。Linux は Nix の package (`home/modules/pjp-tools.nix`) を、hc が
 入るホスト (`dotfiles.herdrCore.enable`。子が動く所と Linux のハブ)・agent-skills-private の道具を使うホスト (`dotfiles.privateSkills.enable`)・
 エージェント (Claude Code・agy・Codex) のどれかを使うホスト (setup の skill の手順が `pjp render` で render する) に入れる。Windows は runner の手順 `pjp-tools` が Release の exe を置く ([`win/README.md`「ハブと子の道具 (pjp-tools)」](../win/README.md#ハブと子の道具-pjp-tools))。
 
-- 入口は公開の `pjp` の 1 つだけ (ホストによって `pjp` の中身を変えない)。`pjp hub|child|mark|pack|render …` は同じディレクトリの `pjp-<道具>` を
+- 入口は公開の `pjp` の 1 つだけ (ホストによって `pjp` の中身を変えない)。`pjp hub|child|mark|pack|render|mq …` は同じディレクトリの `pjp-<道具>` を
   起こし、ほかの `pjp …` (`pjp ticket` など・`--build`・`--supervise`) は claude-skills の shim `pjp-skills` (PATH → `$CARGO_HOME/bin` →
   `~/.cargo/bin`。[次の節](#claude-skills-の-rust-の道具-shim-の-pjp)) にそのまま渡す。`pjp-skills` が無いホストでは「private な claude-skills の
   道具で、このホストには入っていません」と出して終了コード 127。`pjp-<道具>` が無いときも 127 (入口は自分で終えるときに 2 を使わない。
@@ -6291,6 +6291,55 @@ pjp child rules sync --accept-local   # 手元を残す・手でマージした�
 - 既定を変えるのは repo のファイルを直す PR で。`pjp` にも同じファイルを埋めているので、直すと `pjp-tools` の Release も作り直しになる
 - 配った記録（前の版の SHA-256 と本文）は `~/.local/state/pjp/child-rules-sync/`。`hub.toml` はマシンごとの設定なので配らない
 - わけは dotfiles-private の ADR 171（`docs/adr/171_*`）
+
+### PR の merge と release を 1 本ずつ進める (pjp mq)
+
+並列の会話が同じ repo の PR の merge と release を同時に頼まれると、release の途中（版上げ PR が開いてからタグが付くまで）に別の PR が
+入り、版上げ PR の作り直しや二重の release が起きる。`pjp mq` があるホストでは、会話は自分で merge・release せずに、ユーザーの承認を
+`pjp mq submit` で出し、`pjp mq wait` で知らせを待つ。道具は GitHub の今を読み、1 手ずつ進める。
+
+```text
+会話 A: 12 の merge と release を承認 ─┐
+                                       ├→ #12 を merge → #13 を merge → 続く依頼を待つ → release は 1 回
+会話 B: 13 の merge と release を承認 ─┘                         → A と B の両方に「出た」と知らせる
+```
+
+- **merge**: 承認の順に 1 本ずつ。check を待つ PR は、後ろの進められる PR が追い越す。merge するのは承認したときの head のままの PR だけで、
+  後から push された PR は聞き直しになる。競合した・check が落ちた PR はすぐ会話に返し、ほかを待たせない
+<!-- dotfiles-ref.LINT.IfChange(mq-release-rules) -->
+- **release**: 「まとめて出す」（`submit release`）は、続く依頼が 60 秒無ければ、最新の main で 1 回だけ出す。check を待つ承認済みの PR が
+  あれば最初の merge（前に merge した PR なら依頼）から 15 分まで待つ（`pjp mq flush` で待たずに出す）。「単独で今すぐ出す」（`--mode now`）は
+  すぐ出し、済むまで後から承認された PR を merge しない。出たかは、版のタグ（`v1.2.3` の形）が依頼の PR を全部含むかで見る
+- **release の途中**: 版上げ PR（branch が `release/…`・`chore/release-…` か、`VERSION` を変える PR）が開いている間は、ほかの merge を止める。
+  番によらず手で release するときも、`pjp mq lease acquire <R> --purpose release` で同じく止められる
+<!-- dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml:mq-release-rules, nix/pkgs/pjp-tools/crates/pjp-mq/src/observe.rs:mq-release-rules) -->
+- **手を動かす会話**: 既定では、道具は merge も release もせず、番の回ってきた会話に占有札つきで知らせる。repo の
+  `.pjp/mq.toml` で `mode = "mechanical"` にすると、merge は道具がする。設定の見本と既定は
+  [`crates/pjp-mq/assets/mq.toml`](pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml)
+- **知らせ**: `pjp mq wait` で待っている会話が読む。待っていなければ、hc の端末の会話には 1 件 1 回だけ文を送る（頭は
+  `<hc from="pjp-mq">`。ターンの途中なら、終わるのをしばらく待ってから）。送れなかったものは、次に発言が届いたときに hook
+  （`pjp mark hook prompt`）が差し込む
+- **常駐**: 依頼があるときだけ hc の裏の端末 `pjp-mq` で動き、することが無くなってしばらくすると終わる。hc の無いホストでは、待っている会話が
+  1 手ずつ進める。常駐の `gh` は、ログインの環境の認証を使う（会話の端末だけに立てた `GH_TOKEN`・`GH_CONFIG_DIR` は渡らない）
+- **承認を出せる会話**: ユーザーから答えを受けた会話だけ。子の会話（label `pjp.role=child`）からの `submit` は断る
+
+```sh
+pjp mq submit merge owner/repo 12 --head <承認した head>   # ユーザーが承認した merge を出す
+pjp mq submit release owner/repo --requires 12            # ほかとまとめて 1 回で出す（単独なら --mode now）
+pjp mq wait owner/repo --mine                # 知らせを待つ。終了コードの意味は pjp mq --help
+pjp mq lease release owner/repo --purpose release         # 番の札を返す（済んだときも、できずに止めるときも）
+pjp mq status owner/repo                     # 待っているもの・占有札・進めないわけ
+pjp mq pause owner/repo                      # 止める（動かすのは resume）
+pjp mq doctor owner/repo                     # gh・hc・設定を確かめ、効いている設定を出す
+```
+
+- 進み具合の正は GitHub。手元（`~/.local/state/pjp/mq/`。Windows も同じ相対パス）には、承認の追記・占有札・知らせ・したことの控え
+  （`log/`。`pjp mq log`）だけを置く。人が Web で merge しても、途中で道具が落ちても、次の回が GitHub を見て続ける
+- 調停はマシンごと。別のマシンの会話の承認とは、GitHub で見えるもの（開いている版上げ PR・merge 済み・タグ）でだけ噛み合う
+- 会話の側の手順は、agent-skills の skill `pjp-merge-pr`・`pjp-release` が持つ（打つ形は `crates/pjp-mq` の試験が見る）。使わないときは、
+  端末に `PJP_MQ=off` を立てると依頼を断る（前からの手順で進める）
+- 同じ失敗が 2 回続くと止まって知らせる。直したら `pjp mq resume`
+- 設計は dotfiles-private の ADR 180（`docs/adr/180_*`）
 
 ## claude-skills の Rust の道具 (shim の pjp)
 

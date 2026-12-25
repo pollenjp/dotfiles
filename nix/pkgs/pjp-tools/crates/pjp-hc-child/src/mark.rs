@@ -69,7 +69,8 @@ pjp mark — 会話の端末の label の印と、会話の space の名前 (旧
                                                             ユーザーの発言が届いたら pjp.asking を外し、文脈で知らせる。
                                                             子の報告 (<hc from=…>) の PR の URL は控え、panel の木に無ければ文脈で知らせる。
                                                             panel を使えるハブで panel のまとめを開いていなければ (pjp.panel が無い)、最初の
-                                                            発言で開くコマンド (pjp hub panel open) を文脈で知らせる
+                                                            発言で開くコマンド (pjp hub panel open) を文脈で知らせる。pjp mq の知らせの
+                                                            うち、この端末 (かチケット) に届いていないものがあれば 1〜3 行で差し込む
   pjp mark hook stop                                        Claude Code / Antigravity の Stop の hook。panel の木に無い子・子の
                                                             チケット・控えた PR があれば、同じ漏れでは 1 回だけターンを続けさせる。
                                                             panel のまとめを開いていなければ、その会話で 1 回だけ続けさせて開かせる。
@@ -90,7 +91,8 @@ asking は、ユーザーに直に問いを出す会話 (ハブ) が、文で問
 要旨は pjp mark asking -- '<要旨>' と渡す。子は親 (指揮役) に聞くので打たない。確認の画面 (blocked)・エラー (error) の ❓ は
 pjp-spaces が status から出すので打たない。
 hook は stdin の JSON を読み、どんな失敗でも終了コード 0 で終える (失敗は stderr。ハブの .claude/settings.json が
-'pjp mark hook prompt; exit 0' の形で登録する)。子の報告 (<hc from=…>)・裏の作業の知らせ (<task-notification>) では外さない。
+'pjp mark hook prompt; exit 0' の形で登録する)。子の報告と pjp mq の知らせ (<hc from=…>)・裏の作業の知らせ (<task-notification>) では
+外さない。
 
 panel を出す (panel '<正本>'。hc の端末でも Orca の会話でも同じ): 正本を読んで確かめ (pjp hub panel check と同じ検査。JSON として読めない・
 誤りがあれば、どこにも出さずに終了コード 1。警告は出して進む)、進み具合の木に、道具が引ける子と PR のうち木に無い行を足し (出す中身に

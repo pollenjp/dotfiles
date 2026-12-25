@@ -1,6 +1,6 @@
 //! pjp (order 55): claude-skills の Rust の道具の入口 (shim) を `pjp-skills` の名前で入れ、clone の道具を作る (`pjp-skills --build`)。Linux の
 //! `nix/scripts/bootstrap-pjp.sh` と同じ判断。入口の `pjp` は公開の dotfiles の道具 (`nix/pkgs/pjp-tools`。手順 pjp-tools が
-//! `%LOCALAPPDATA%\dotfiles\bin\` に置く) で、hub・child・mark・pack・render のほかを pjp-skills に渡す (dotfiles-private の ADR 124)。手順の id は
+//! `%LOCALAPPDATA%\dotfiles\bin\` に置く) で、hub・child・mark・pack・render・mq のほかを pjp-skills に渡す (dotfiles-private の ADR 124)。手順の id は
 //! `pjp` のまま (claude-skills の案内が `dotfiles apply --steps pjp` を指す):
 //!
 //! - 前の shim を外す: 前の手順が `cargo install` で入れた `<CARGO_HOME か %USERPROFILE%\.cargo>\bin\pjp.exe` は、PATH で公開の `pjp` を覆う

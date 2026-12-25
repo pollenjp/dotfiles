@@ -1,4 +1,4 @@
-# ハブと子の道具 (pjp hub・pjp child・pjp mark・pjp pack)・skill と共通指示の render (pjp render) と入口 pjp (pkgs/pjp-tools。
+# ハブと子の道具 (pjp hub・pjp child・pjp mark・pjp pack・pjp mq)・skill と共通指示の render (pjp render) と入口 pjp (pkgs/pjp-tools。
 # dotfiles-private の ADR 124)。
 #
 # 入れるのは、hc が入るホスト (dotfiles.herdrCore.enable。子が動く所と Linux のハブ。子は pjp child report・pjp mark を打つ)・

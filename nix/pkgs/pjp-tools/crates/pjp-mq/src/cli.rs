@@ -1,0 +1,1476 @@
+//! `pjp mq` の引数と、サブコマンドへの振り分け。
+
+use std::io::Write;
+use std::time::Duration;
+
+use pjp_core::time::Timestamp;
+use pjp_core::{Error, Result, exit};
+use pjp_hc_child::args::{self, Parsed, Spec};
+use pjp_hc_child::hc::Runner;
+use pjp_hc_child::mqbox::{Reader, read_jsonl};
+use serde_json::{Value, json};
+
+use crate::decide::{EventDraft, numbers, plus, returned_event};
+use crate::execute::{Tick, emit, look, look_pr, message, preview, tick};
+use crate::model::{
+    CallerInfo, EventKind, Intent, IntentRecord, Lease, LeasePurpose, Level, MergeMethod, MqConfig,
+    OutboxEvent, ReleaseMode, RepoKey, exit_code, iso, short,
+};
+use crate::observe::Contains;
+use crate::store::{RepoStore, Store, new_id};
+use crate::who::{self, Me, OFF_ENV};
+use crate::worker::{self, WaitOptions, Worker, mark};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Release の exe に埋める key (入口 `pjp --version` と同じ値。手元と Nix の build は空)。
+const KEY: Option<&str> = option_env!("PJP_TOOLS_KEY");
+/// `pjp mq wait` の待ちの既定 (秒)。Claude Code の Bash の上限 (10 分) より短くする。
+const WAIT_SECS: i64 = 540;
+/// 1 手を進める錠を、コマンドが待つ長さ (進んでいる 1 手は、merge の時間切れまでかかりうる)。
+const LOCK_WAIT: Duration = Duration::from_secs(180);
+
+const USAGE: &str = "\
+pjp mq — 同じ repo の PR の merge と release を、複数の会話から 1 本ずつ進める中央調停
+
+会話は自分で merge・release せずに、ユーザーの承認を submit で出し、wait で知らせを待つ。道具は GitHub の今を見て、承認の順に
+1 手ずつ進める (check を待つ PR は後ろの進められる PR が追い越す。release の途中は、ほかの merge を止める)。merge と release の
+手を動かすのは、既定では番の回ってきた会話 (repo の .pjp/mq.toml で機械にできる。nix/README.md の「pjp mq」)。
+
+使い方 (<R> は owner/repo か host/owner/repo。省くと、今の場所の origin の repo。--repo <R> でも渡せる):
+  pjp mq submit merge <R> <PR>… [--head SHA] [--method merge|squash|rebase] [--evidence 文] [--via 道] [--ttl 秒] [--json]
+         ユーザーが merge を承認した PR を出す。PR は 12・owner/repo#12・URL。--head は承認したときの head (省くと今の head。
+         今の head と違えば断る)。--evidence はユーザーの承認の字、--via は承認の届いた道 (どちらも控えるだけ)。子の会話
+         (pjp.role=child) からは断る
+  pjp mq submit release <R> --requires <PR>[,<PR>…] [--mode train|now] [--max-level patch|minor|major]
+         [--evidence 文] [--via 道] [--ttl 秒] [--json]
+         ユーザーが承認した release を出す。PR が全部 merge された後に、ほかの会話の release とまとめて 1 回で出す (train。既定)。now は
+         待たずに単独で出す (出し終えるまで、後から承認された PR を入れない)。--max-level は承認された版の段の上限
+  pjp mq wait [<R>] [--id <依頼の id>]… [--mine] [--timeout 秒] [--json]
+         知らせを待つ (既定は --mine で、この会話の依頼の全部。時間は 540 秒)。もう番を受けていれば、すぐその番で終わる。
+         待つものが無ければ、前に届いた知らせを言い直して、その番号で終わる。終了コード: 0 merge・release が済んだ /
+         20 PR を直す / 21 承認の後に head が替わった / 22 GitHub の決まりで進めない / 23 人の判断が要る / 24 依頼が終わった
+         (期限切れ・取り消し・閉じた) / 30 この会話が release する番 / 31 この会話が merge する番 / 124 時間切れ (続けて待つなら打ち直す)
+  pjp mq status [<R>] [--json]             待っている依頼・占有札・進めないわけ
+  pjp mq events [<R>] [--mine] [--ack] [--all] [--json]
+         知らせの一覧。--mine はこの会話宛てで読んでいないもの (--all で読んだものも)、--ack は読んだことにする
+  pjp mq flush [<R>]                       まとめの release を、続く依頼を待たずに出す
+  pjp mq cancel [<R>] [--id <依頼の id>… | --pr <番号>[,…] | --mine]
+         待っている依頼を取り消す (既定は --mine で、この会話の依頼の全部)。--pr は、その PR の merge の依頼 (どの会話のものも)
+  pjp mq lease release [<R>] [--purpose merge|release] [--done [--tag T]] [--owner 名] [--force]
+         番の札を返す (merge・release を済ませた後と、できずに止めるとき)。GitHub を見て、済んでいれば待っている会話に知らせる。済んで
+         いなければ、この会話の依頼は終わる (続けるなら出し直す)。GitHub を読めなければ返さない (打ち直す)。--done は、版のタグの
+         付かない release が済んだとき
+  pjp mq lease renew [<R>] [--ttl 秒] [--owner 名]           自分の札の期限を延ばす
+  pjp mq lease acquire [<R>] --purpose merge|release [--ttl 秒] [--reason 文] [--owner 名]
+         番によらず手で merge・release する間の札を取る (ほかの merge・release を止める。期限は merge 900 秒・release 3600 秒)
+  pjp mq tick [<R>] [--nonblocking] [--dry-run] [--json]
+         今すぐ 1 手だけ進める。--dry-run は次の 1 手を出すだけ、--nonblocking はほかが進めていれば待たない
+  pjp mq pause [<R> | --all] [--reason 文]                   止める (新しい merge・release を始めない)
+  pjp mq resume [<R> | --all]              動かす (続けて失敗して開いた遮断器も閉じる)
+  pjp mq doctor [<R>]                      gh・hc・常駐・設定・置き場の点検 (<R> を渡すと、効いている設定も)
+  pjp mq log [<R>] [--date YYYY-MM-DD] [--tail 件数] [--json]    したことの控え
+  pjp mq work                              常駐 (submit と wait が hc の裏の端末で起こす。人は打たない)
+  pjp mq --version
+
+PJP_MQ=off を立てた端末では依頼を断る (前からの手順で進める)。
+";
+
+pub fn main(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    exit::report("pjp mq", run(r, args, out), err)
+}
+
+fn run(r: &dyn Runner, argv: &[String], out: &mut dyn Write) -> Result<u8> {
+    let Some((sub, rest)) = argv.split_first() else {
+        let _ = write!(out, "{USAGE}");
+        return Ok(exit::OK);
+    };
+    if rest.iter().any(|a| a == "-h" || a == "--help") {
+        let _ = write!(out, "{USAGE}");
+        return Ok(exit::OK);
+    }
+    match sub.as_str() {
+        "-h" | "--help" => {
+            let _ = write!(out, "{USAGE}");
+            Ok(exit::OK)
+        }
+        "-V" | "--version" => {
+            let _ = writeln!(out, "pjp-mq {VERSION}\nkey={}", KEY.unwrap_or(""));
+            Ok(exit::OK)
+        }
+        "submit" => match rest.split_first() {
+            Some((k, rest)) if k == "merge" => submit_merge(r, rest, out),
+            Some((k, rest)) if k == "release" => submit_release(r, rest, out),
+            _ => Err(Error::config(
+                "submit の後に merge か release を書く (pjp mq --help)",
+            )),
+        },
+        "wait" => wait(r, rest, out),
+        "status" => status(r, rest, out),
+        "events" => events(r, rest, out),
+        "flush" => flush(r, rest, out),
+        "cancel" => cancel(r, rest, out),
+        "lease" => match rest.split_first() {
+            Some((k, rest)) if k == "acquire" => lease_acquire(r, rest, out),
+            Some((k, rest)) if k == "renew" => lease_renew(r, rest, out),
+            Some((k, rest)) if k == "release" => lease_release(r, rest, out),
+            _ => Err(Error::config(
+                "lease の後に acquire・renew・release のどれかを書く (pjp mq --help)",
+            )),
+        },
+        "tick" => tick_now(r, rest, out),
+        "work" => {
+            Line::read(rest, &[], &[])?.none_left()?;
+            worker::work(r, out)
+        }
+        "pause" => switch(r, rest, out, true),
+        "resume" => switch(r, rest, out, false),
+        "doctor" => doctor(r, rest, out),
+        "log" => log(r, rest, out),
+        other => Err(Error::config(format!(
+            "知らないサブコマンドです: {other} (pjp mq --help)"
+        ))),
+    }
+}
+
+/// 読んだ引数。repo は位置 (`owner/repo`) でも `--repo` でも受ける。
+struct Line {
+    p: Parsed,
+    repo: Option<RepoKey>,
+    /// repo を除いた位置引数。
+    rest: Vec<String>,
+}
+
+impl std::ops::Deref for Line {
+    type Target = Parsed;
+
+    fn deref(&self) -> &Parsed {
+        &self.p
+    }
+}
+
+impl Line {
+    fn read(args: &[String], flags: &[&str], values: &[&str]) -> Result<Self> {
+        let mut all = vec!["--repo"];
+        all.extend(values);
+        let p = args::parse(
+            args,
+            &Spec {
+                flags,
+                values: &all,
+            },
+        )?;
+        let mut repo = p.value("--repo")?.map(RepoKey::parse).transpose()?;
+        let mut rest = Vec::new();
+        for a in &p.positionals {
+            // PR の URL と owner/repo#12 は、repo でなく PR
+            if !a.contains('/') || a.contains("://") || a.contains('#') {
+                rest.push(a.clone());
+                continue;
+            }
+            let k = RepoKey::parse(a)?;
+            if repo.as_ref().is_some_and(|r| *r != k) {
+                return Err(Error::config(format!(
+                    "repo を 2 つ渡している ({k} と {})",
+                    repo.as_ref().map_or_else(String::new, ToString::to_string)
+                )));
+            }
+            repo = Some(k);
+        }
+        Ok(Self { p, repo, rest })
+    }
+
+    fn none_left(&self) -> Result<()> {
+        if self.rest.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::config(format!(
+                "余分な引数です: {}",
+                self.rest.join(" ")
+            )))
+        }
+    }
+
+    /// 渡した repo (無ければ今の場所の repo)。
+    fn repo_or_here(&self, r: &dyn Runner) -> Result<RepoKey> {
+        match &self.repo {
+            Some(k) => Ok(k.clone()),
+            None => who::repo_here(r),
+        }
+    }
+
+    /// 渡した repo だけ。省けば、置き場のある repo の全部。
+    fn repos(&self, store: &Store) -> Vec<RepoStore> {
+        match &self.repo {
+            Some(k) => vec![store.repo(k)],
+            None => store.repos(),
+        }
+    }
+}
+
+/// 依頼を受けてよいか (`PJP_MQ=off` なら断る)。
+fn check_on(r: &dyn Runner) -> Result<()> {
+    if who::off(r) {
+        return Err(Error::config(format!(
+            "{OFF_ENV}=off なので使わない。前からの手順 (gh pr merge・repo の release の手順) で進める"
+        )));
+    }
+    Ok(())
+}
+
+/// 秒の値の option。
+fn seconds(p: &Line, name: &str) -> Result<Option<i64>> {
+    p.value(name)?
+        .map(|v| {
+            v.parse::<i64>()
+                .ok()
+                .filter(|n| (1..=7 * 86_400).contains(n))
+                .ok_or_else(|| {
+                    Error::config(format!(
+                        "{name} は 1〜{} の整数 (秒) にする ({v})",
+                        7 * 86_400
+                    ))
+                })
+        })
+        .transpose()
+}
+
+/// `12,13`・`12` の並び (繰り返しも) を番号にする。
+fn pr_list(values: &[String]) -> Result<Vec<(Option<RepoKey>, u64)>> {
+    values
+        .iter()
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(who::pr_ref)
+        .collect()
+}
+
+/// `HH:MM` (日本時間)。
+fn hm(t: Timestamp) -> String {
+    iso(t).get(11..16).unwrap_or_default().to_owned()
+}
+
+/// 依頼の期限の既定 (手元の設定があればその期限。repo の設定の方が短ければ、決めるときにそちらが効く)。
+fn default_ttl(store: &Store) -> Result<i64> {
+    let any = RepoKey::parse("owner/repo")?;
+    Ok(store
+        .user_config()?
+        .apply(&any, MqConfig::default())
+        .0
+        .merge
+        .approval_ttl_seconds)
+}
+
+/// 依頼を書いた後に、進める者を用意する。常駐を起こせなければ、ここで 1 手だけ進める。返りは見せる行。依頼はもう控えてあるので、進められなくても
+/// 失敗にせず、わけを見せる (失敗にすると、受けていないと読まれて出し直される)。
+fn go_on(r: &dyn Runner, store: &Store, repo: &RepoStore) -> Vec<String> {
+    match worker::ensure(r, store) {
+        Worker::Alive => vec!["常駐が進める".to_owned()],
+        Worker::Started => vec!["常駐を起こした".to_owned()],
+        Worker::Unavailable(why) => {
+            let mut lines = vec![format!(
+                "常駐を起こせないので、今 1 手だけ進めた (続きは pjp mq wait の間に進む。{why})"
+            )];
+            match tick(r, store, repo, &mut Contains::new(), LOCK_WAIT) {
+                Ok(Tick::Done(rep)) => {
+                    lines.extend(rep.lines);
+                    lines.extend(rep.trouble.map(|t| format!("今は進められない: {t}")));
+                }
+                Ok(Tick::Busy) => {}
+                Err(e) => lines.push(format!("今は進められない: {e}")),
+            }
+            lines
+        }
+    }
+}
+
+/// 依頼を控える。読めない置き場 (新しい形など) には書かずに失敗する。返りは見せる行 (したことの控えだけ書けなくても、依頼は受けている)。
+fn accept(store: &Store, repo: &RepoStore, rec: &IntentRecord) -> Result<Vec<String>> {
+    repo.load(store, rec.at)?;
+    repo.append_intent(rec)?;
+    Ok(store
+        .audit(rec.at, Some(&repo.key), "submit", rec.to_json(&repo.key))
+        .err()
+        .map(|e| format!("したことの控えを書けない: {e}"))
+        .into_iter()
+        .collect())
+}
+
+/// 依頼を出す会話 (承認を受けてよい会話か確かめる)。`--via` があれば、承認の届いた道として控える。
+fn approver(r: &dyn Runner, p: &Line) -> Result<CallerInfo> {
+    let me = Me::look(r);
+    me.may_submit()?;
+    let mut caller = me.caller;
+    if let Some(via) = text_of(p, "--via")? {
+        caller.via = via;
+    }
+    Ok(caller)
+}
+
+/// 空でない文の option。
+fn text_of(p: &Line, name: &str) -> Result<Option<String>> {
+    Ok(p.value(name)?
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned))
+}
+
+fn submit_merge(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
+    let p = Line::read(
+        rest,
+        &["--json"],
+        &["--head", "--method", "--evidence", "--via", "--ttl"],
+    )?;
+    let prs = pr_list(&p.rest)?;
+    if prs.is_empty() {
+        return Err(Error::config(
+            "merge する PR を渡す (pjp mq submit merge owner/repo 12)",
+        ));
+    }
+    if p.value("--head")?.is_some() && prs.len() != 1 {
+        return Err(Error::config("--head は PR が 1 つのときだけ付けられる"));
+    }
+    let method = p
+        .value("--method")?
+        .map(|m| {
+            MergeMethod::from_name(m).ok_or_else(|| {
+                Error::config(format!("--method は merge・squash・rebase のどれか ({m})"))
+            })
+        })
+        .transpose()?;
+    check_on(r)?;
+    let me = approver(r, &p)?;
+    let store = Store::open(r)?;
+    let ttl = match seconds(&p, "--ttl")? {
+        Some(n) => n,
+        None => default_ttl(&store)?,
+    };
+    let as_json = p.flag("--json");
+    // 全部を確かめてから控える (1 つでも断るなら、どれも受けない)
+    let (mut open, mut merged) = (Vec::new(), Vec::new());
+    for (own, pr) in prs {
+        let key = match own {
+            Some(k) => k,
+            None => p.repo_or_here(r)?,
+        };
+        let seen = look_pr(r, &key, pr)?;
+        let now_head = seen["headRefOid"].as_str().unwrap_or_default().to_owned();
+        match seen["state"].as_str() {
+            Some("MERGED") => {
+                merged.push((key, pr));
+                continue;
+            }
+            Some("OPEN") => {}
+            other => {
+                return Err(Error::failure(format!(
+                    "{key} #{pr} は開いていない ({})",
+                    other.unwrap_or("?")
+                )));
+            }
+        }
+        if let Some(want) = p.value("--head")? {
+            let want = want.to_ascii_lowercase();
+            if want.len() < 7 || !now_head.starts_with(&want) {
+                return Err(Error::failure(format!(
+                    "{key} #{pr} の今の head は {now_head} で、承認した head ({want}) と違う。今の差分をユーザーに見せて聞き直す"
+                )));
+            }
+        }
+        open.push((key, pr, now_head));
+    }
+    if !as_json {
+        for (key, pr) in &merged {
+            let _ = writeln!(out, "{key} #{pr} はもう merge されている (依頼しない)");
+        }
+    }
+    let (mut ids, mut notes) = (Vec::new(), Vec::new());
+    let mut repos: Vec<RepoStore> = Vec::new();
+    for (key, pr, now_head) in open {
+        let now = r.now()?;
+        let rec = IntentRecord {
+            id: new_id(now),
+            at: now,
+            caller: me.clone(),
+            evidence: text_of(&p, "--evidence")?,
+            intent: Intent::Merge {
+                pr,
+                head: now_head.clone(),
+                method,
+                expires_at: plus(now, ttl),
+            },
+        };
+        let repo = store.repo(&key);
+        notes.extend(accept(&store, &repo, &rec)?);
+        if !as_json {
+            let _ = writeln!(
+                out,
+                "受けた: {key} #{pr} の merge (head {}・期限 {}・依頼 {})",
+                short(&now_head),
+                hm(plus(now, ttl)),
+                rec.id
+            );
+        }
+        ids.push(json!({"id": rec.id, "repo": key.slug(), "pr": pr, "head": now_head}));
+        if !repos.iter().any(|x| x.key == key) {
+            repos.push(repo);
+        }
+    }
+    for repo in &repos {
+        notes.extend(go_on(r, &store, repo));
+    }
+    let merged: Vec<Value> = merged
+        .iter()
+        .map(|(key, pr)| json!({"repo": key.slug(), "pr": pr}))
+        .collect();
+    tell_wait(out, &ids, &merged, &notes, as_json);
+    Ok(exit::OK)
+}
+
+fn submit_release(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
+    let p = Line::read(
+        rest,
+        &["--json"],
+        &[
+            "--requires",
+            "--mode",
+            "--max-level",
+            "--evidence",
+            "--via",
+            "--ttl",
+        ],
+    )?;
+    let mut values = p.values("--requires").to_vec();
+    values.extend(p.rest.iter().cloned());
+    let prs = pr_list(&values)?;
+    let Some((first, _)) = prs.first() else {
+        return Err(Error::config(
+            "release に入れる PR を渡す (pjp mq submit release owner/repo --requires 12,13)",
+        ));
+    };
+    if prs.iter().any(|(k, _)| k != first) {
+        return Err(Error::config(
+            "1 つの依頼に入れる PR は、同じ repo のものにする",
+        ));
+    }
+    check_on(r)?;
+    let me = approver(r, &p)?;
+    let store = Store::open(r)?;
+    let key = match first {
+        Some(k) => k.clone(),
+        None => p.repo_or_here(r)?,
+    };
+    let ttl = match seconds(&p, "--ttl")? {
+        Some(n) => n,
+        None => default_ttl(&store)?,
+    };
+    let mut requires: Vec<u64> = prs.iter().map(|(_, n)| *n).collect();
+    requires.sort_unstable();
+    requires.dedup();
+    let mode = match p.value("--mode")? {
+        None => ReleaseMode::Train,
+        Some(m) => ReleaseMode::from_name(m)
+            .ok_or_else(|| Error::config(format!("--mode は train か now ({m})")))?,
+    };
+    let max_level = p
+        .value("--max-level")?
+        .map(|l| {
+            Level::from_name(l).ok_or_else(|| {
+                Error::config(format!("--max-level は patch・minor・major のどれか ({l})"))
+            })
+        })
+        .transpose()?;
+    let now = r.now()?;
+    let rec = IntentRecord {
+        id: new_id(now),
+        at: now,
+        caller: me,
+        evidence: text_of(&p, "--evidence")?,
+        intent: Intent::Release {
+            requires: requires.clone(),
+            mode,
+            max_level,
+            expires_at: plus(now, ttl),
+        },
+    };
+    let repo = store.repo(&key);
+    let mut notes = accept(&store, &repo, &rec)?;
+    if !p.flag("--json") {
+        let _ = writeln!(
+            out,
+            "受けた: {key} の release ({} の merge の後・{}・期限 {}・依頼 {})",
+            numbers(&requires),
+            match mode {
+                ReleaseMode::Now => "単独で今すぐ",
+                ReleaseMode::Train => "ほかの release とまとめる",
+            },
+            hm(plus(now, ttl)),
+            rec.id
+        );
+    }
+    notes.extend(go_on(r, &store, &repo));
+    let ids =
+        [json!({"id": rec.id, "repo": key.slug(), "requires": requires, "mode": mode.name()})];
+    tell_wait(out, &ids, &[], &notes, p.flag("--json"));
+    Ok(exit::OK)
+}
+
+/// 出した依頼の id と、進める者の様子 (`notes`)、待つコマンド。`merged` は、もう merge されていて依頼しなかった PR。
+fn tell_wait(
+    out: &mut dyn Write,
+    ids: &[Value],
+    merged: &[Value],
+    notes: &[String],
+    as_json: bool,
+) {
+    if as_json {
+        let _ = writeln!(
+            out,
+            "{}",
+            json!({"submitted": ids, "already_merged": merged, "notes": notes})
+        );
+        return;
+    }
+    for l in notes {
+        let _ = writeln!(out, "  {l}");
+    }
+    for v in ids {
+        let (id, repo) = (&v["id"], &v["repo"]);
+        let _ = writeln!(
+            out,
+            "知らせを待つ: pjp mq wait {} --id {}",
+            repo.as_str().unwrap_or_default(),
+            id.as_str().unwrap_or_default()
+        );
+    }
+}
+
+/// `--id` の値 (位置で渡したものも)。
+fn ids_of(p: &Line) -> Vec<String> {
+    p.values("--id")
+        .iter()
+        .chain(&p.rest)
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+fn wait(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
+    let p = Line::read(rest, &["--mine", "--json"], &["--id", "--timeout"])?;
+    let ids = ids_of(&p);
+    if p.flag("--mine") && !ids.is_empty() {
+        return Err(Error::config("--id と --mine は一緒に渡さない"));
+    }
+    check_on(r)?;
+    let opts = WaitOptions {
+        repo: p.repo.clone(),
+        ids,
+        timeout_secs: seconds(&p, "--timeout")?.unwrap_or(WAIT_SECS),
+        json: p.flag("--json"),
+    };
+    worker::wait(r, out, &Me::look(r).caller, &opts)
+}
+
+fn status(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
+    let p = Line::read(rest, &["--json"], &[])?;
+    p.none_left()?;
+    let store = Store::open(r)?;
+    let now = r.now()?;
+    let mut all = Vec::new();
+    for repo in p.repos(&store) {
+        let (state, view) = match repo.load(&store, now).and_then(|s| Ok((s, repo.view()?))) {
+            Ok((s, v)) => (s, v.unwrap_or(Value::Null)),
+            // 名指しなら失敗。全部を見せるときは、読めない repo がほかを隠さない
+            Err(e) if p.repo.is_some() => return Err(e),
+            Err(e) => {
+                all.push(json!({"repo": repo.key.slug(), "error": e.message()}));
+                continue;
+            }
+        };
+        // 写しは前の回のもの。依頼と札は、今の手元のものを見せる
+        let states = |list: &str, key: &str, id: &Value| -> String {
+            view[list]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|v| v[key] == *id)
+                .and_then(|v| v["state"].as_str())
+                .unwrap_or("まだ見ていない")
+                .to_owned()
+        };
+        let merges: Vec<Value> = state
+            .pending_merges()
+            .iter()
+            .map(|m| {
+                json!({
+                    "pr": m.pr, "head": m.head, "approved_at": iso(m.approved_at), "expires_at": iso(m.expires_at),
+                    "intent_ids": m.intent_ids, "callers": m.callers.iter().map(CallerInfo::label).collect::<Vec<_>>(),
+                    "state": states("pending_merges", "pr", &json!(m.pr)),
+                })
+            })
+            .collect();
+        let releases: Vec<Value> = state
+            .pending_releases()
+            .iter()
+            .map(|q| {
+                json!({
+                    "intent_id": q.id, "mode": q.mode.name(), "requires": q.requires,
+                    "approved_at": iso(q.approved_at), "expires_at": iso(q.expires_at), "caller": q.caller.label(),
+                    "state": states("pending_releases", "intent_id", &json!(q.id)),
+                })
+            })
+            .collect();
+        let lease = state.lease.as_ref().filter(|l| l.alive(now));
+        let c = &state.circuit;
+        all.push(json!({
+            "repo": repo.key.slug(),
+            "paused": c.paused,
+            "pause_reason": c.pause_reason,
+            "merge_breaker": c.merge_breaker.open.then(|| c.merge_breaker.error.clone()),
+            "release_breaker": c.release_breaker.open.then(|| c.release_breaker.error.clone()),
+            "lease": lease.map(Lease::to_json),
+            "pending_merges": merges,
+            "pending_releases": releases,
+            "waiting_reason": view["waiting_reason"],
+            "next_eval_at": view["next_eval_at"],
+            "viewed_at": view["updated_at"],
+            "bad_lines": state.bad_lines,
+        }));
+    }
+    let alive = store.worker_alive()?;
+    if p.flag("--json") {
+        let _ = writeln!(out, "{}", json!({"worker": alive, "repos": all}));
+        return Ok(exit::OK);
+    }
+    let _ = writeln!(
+        out,
+        "常駐: {}",
+        if alive {
+            "動いている"
+        } else {
+            "動いていない (submit・wait が起こす)"
+        }
+    );
+    for v in &all {
+        show_status(out, v);
+    }
+    if all.is_empty() {
+        let _ = writeln!(out, "待っている依頼は無い");
+    }
+    Ok(exit::OK)
+}
+
+fn show_status(out: &mut dyn Write, v: &Value) {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    let time = |v: &Value| text(v).get(11..16).unwrap_or("--:--").to_owned();
+    let list = |v: &Value| -> Vec<Value> { v.as_array().cloned().unwrap_or_default() };
+    let _ = writeln!(out, "{}", text(&v["repo"]));
+    if let Some(why) = v["error"].as_str() {
+        let _ = writeln!(out, "  !! 読めない: {why}");
+        return;
+    }
+    if v["paused"] == json!(true) {
+        let _ = writeln!(out, "  止めてある (pause): {}", text(&v["pause_reason"]));
+    }
+    for (k, name) in [("merge_breaker", "merge"), ("release_breaker", "release")] {
+        if !v[k].is_null() {
+            let _ = writeln!(
+                out,
+                "  {name} の遮断器が開いている: {} (直したら pjp mq resume)",
+                text(&v[k])
+            );
+        }
+    }
+    if !v["lease"].is_null() {
+        let l = &v["lease"];
+        let _ = writeln!(
+            out,
+            "  札: {} ({}・持ち主 {}・{} まで)",
+            text(&l["purpose"]),
+            text(&l["reason"]),
+            text(&l["owner"]),
+            time(&l["expires_at"])
+        );
+    }
+    let merges = list(&v["pending_merges"]);
+    for m in &merges {
+        let who: Vec<String> = list(&m["callers"]).iter().map(&text).collect();
+        let _ = writeln!(
+            out,
+            "  merge #{} (head {}): {} — {} に {} が承認",
+            m["pr"],
+            short(&text(&m["head"])),
+            text(&m["state"]),
+            time(&m["approved_at"]),
+            who.join("・")
+        );
+    }
+    let releases = list(&v["pending_releases"]);
+    for q in &releases {
+        let prs: Vec<u64> = list(&q["requires"])
+            .iter()
+            .filter_map(Value::as_u64)
+            .collect();
+        let mode = if q["mode"] == "now" {
+            "単独"
+        } else {
+            "まとめる"
+        };
+        let _ = writeln!(
+            out,
+            "  release {} ({mode}): {} — {} に {} が承認",
+            numbers(&prs),
+            text(&q["state"]),
+            time(&q["approved_at"]),
+            text(&q["caller"])
+        );
+    }
+    if merges.is_empty() && releases.is_empty() {
+        let _ = writeln!(out, "  待っている依頼は無い");
+    } else if let Some(why) = v["waiting_reason"].as_str() {
+        let _ = writeln!(
+            out,
+            "  進めないわけ: {why} ({} に見た)",
+            time(&v["viewed_at"])
+        );
+    }
+    if v["bad_lines"].as_u64().is_some_and(|n| n > 0) {
+        let _ = writeln!(
+            out,
+            "  !! 読めない行が {} 行ある (承認として扱わない)",
+            v["bad_lines"]
+        );
+    }
+}
+
+fn events(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
+    let p = Line::read(rest, &["--mine", "--ack", "--all", "--json"], &[])?;
+    p.none_left()?;
+    let (mine, ack) = (p.flag("--mine"), p.flag("--ack"));
+    if ack && !mine {
+        return Err(Error::config(
+            "--ack は --mine と一緒に使う (ほかの会話宛ての知らせを読んだことにしない)",
+        ));
+    }
+    let store = Store::open(r)?;
+    let me = Me::look(r).caller;
+    let now = r.now()?;
+    let mut list: Vec<OutboxEvent> = Vec::new();
+    for repo in p.repos(&store) {
+        let who = Reader {
+            me: &me,
+            ids: &[],
+            now,
+            by: "events",
+            limit: None,
+            tail: None,
+        };
+        let unread = if ack {
+            repo.files.claim(&who)?.events
+        } else {
+            repo.files.unread(&who)?
+        };
+        if mine && !p.flag("--all") {
+            list.extend(unread);
+            continue;
+        }
+        let all = repo.files.events(None)?.0;
+        list.extend(
+            all.into_iter()
+                .filter(|e| !mine || e.targets.iter().any(|t| t.matches(&me))),
+        );
+    }
+    list.sort_by_key(|e| e.at);
+    if p.flag("--json") {
+        let v: Vec<Value> = list
+            .iter()
+            .map(|e| {
+                let mut v = e.to_json();
+                v["code"] = json!(exit_code(e.kind));
+                v
+            })
+            .collect();
+        let _ = writeln!(out, "{}", json!({"events": v}));
+        return Ok(exit::OK);
+    }
+    let shown = if mine { list.len() } else { 20 };
+    for e in list.iter().skip(list.len().saturating_sub(shown)) {
+        if mine {
+            let _ = writeln!(out, "{} {}", hm(e.at), message(e));
+        } else {
+            let to: Vec<String> = e.targets.iter().map(CallerInfo::label).collect();
+            let _ = writeln!(
+                out,
+                "{} [{}] {} → {}",
+                iso(e.at).get(5..16).unwrap_or_default(),
+                mark(e.kind),
+                e.summary,
+                to.join("・")
+            );
+        }
+    }
+    if list.is_empty() {
+        let _ = writeln!(out, "知らせは無い");
+    }
+    Ok(exit::OK)
+}
+
+fn flush(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
+    let p = Line::read(rest, &[], &[])?;
+    p.none_left()?;
+    check_on(r)?;
+    let me = Me::look(r);
+    me.may_submit()?;
+    let store = Store::open(r)?;
+    let repo = store.repo(&p.repo_or_here(r)?);
+    let now = r.now()?;
+    if !repo
+        .load(&store, now)?
+        .pending_releases()
+        .iter()
+        .any(|q| q.mode == ReleaseMode::Train)
+    {
+        let _ = writeln!(out, "{}: 待っているまとめの release は無い", repo.key);
+        return Ok(exit::OK);
+    }
+    let rec = IntentRecord {
+        id: new_id(now),
+        at: now,
+        caller: me.caller,
+        evidence: None,
+        intent: Intent::Flush,
+    };
+    let mut notes = accept(&store, &repo, &rec)?;
+    let _ = writeln!(out, "{}: 続く依頼を待たずに release する", repo.key);
+    notes.extend(go_on(r, &store, &repo));
+    for l in notes {
+        let _ = writeln!(out, "  {l}");
+    }
+    Ok(exit::OK)
+}
+
+fn cancel(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
+    let p = Line::read(rest, &["--mine"], &["--id", "--pr"])?;
+    let picked = ids_of(&p);
+    let prs: Vec<u64> = pr_list(p.values("--pr"))?
+        .into_iter()
+        .map(|(_, n)| n)
+        .collect();
+    let picks = usize::from(!picked.is_empty())
+        + usize::from(!prs.is_empty())
+        + usize::from(p.flag("--mine"));
+    if picks > 1 {
+        return Err(Error::config(
+            "取り消すものは、--id・--pr・--mine のどれか 1 つで渡す",
+        ));
+    }
+    let mine = picks == 0 || p.flag("--mine");
+    let store = Store::open(r)?;
+    let me = Me::look(r).caller;
+    let now = r.now()?;
+    // 番号で選ぶときは repo を決める。id と --mine は、置き場のある repo の全部から探す
+    let repos = if prs.is_empty() {
+        p.repos(&store)
+    } else {
+        vec![store.repo(&p.repo_or_here(r)?)]
+    };
+    let mut found = 0;
+    for repo in repos {
+        let state = repo.load(&store, now)?;
+        let merges = state.pending_merges();
+        let releases = state.pending_releases();
+        // (依頼の id, PR の番号, 承認した会話)
+        let pending = merges
+            .iter()
+            .flat_map(|m| m.intent_ids.iter().map(move |i| (i, Some(m.pr))))
+            .chain(releases.iter().map(|q| (&q.id, None)));
+        let ids: Vec<String> = pending
+            .filter(|(id, pr)| {
+                picked.contains(id)
+                    || pr.is_some_and(|n| prs.contains(&n))
+                    || (mine
+                        && state
+                            .intents
+                            .iter()
+                            .any(|i| i.id == **id && i.caller.matches(&me)))
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        if ids.is_empty() {
+            continue;
+        }
+        found += ids.len();
+        let rec = IntentRecord {
+            id: new_id(now),
+            at: now,
+            caller: me.clone(),
+            evidence: None,
+            intent: Intent::Cancel {
+                intent_ids: ids.clone(),
+            },
+        };
+        let mut notes = accept(&store, &repo, &rec)?;
+        let _ = writeln!(out, "{}: 依頼 {} を取り消した", repo.key, ids.join("・"));
+        if !who::off(r) {
+            notes.extend(go_on(r, &store, &repo));
+        }
+        for l in notes {
+            let _ = writeln!(out, "  {l}");
+        }
+    }
+    if found == 0 {
+        return Err(Error::failure(
+            "当たる、待っている依頼が無い (もう済んだか、取り消してある。pjp mq status で見る)",
+        ));
+    }
+    Ok(exit::OK)
+}
+
+/// 札の持ち主の名前 (`--owner` か、この会話)。
+fn owner(p: &Line, me: &CallerInfo) -> Result<String> {
+    Ok(p.value("--owner")?
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| me.key(), ToOwned::to_owned))
+}
+
+/// 進んでいる 1 手が終わるのを待って、`f` を行う (札を取る・返す間に、機械の merge が走らないように)。
+fn between_steps<T>(repo: &RepoStore, f: impl FnOnce() -> Result<T>) -> Result<T> {
+    let _exec = repo.exec_lock(LOCK_WAIT)?.ok_or_else(|| {
+        Error::failure(format!(
+            "{}: ほかの process が 1 手を進めている最中で、{} 秒待っても終わらない",
+            repo.key,
+            LOCK_WAIT.as_secs()
+        ))
+    })?;
+    f()
+}
+
+fn lease_acquire(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
+    let p = Line::read(rest, &[], &["--purpose", "--ttl", "--reason", "--owner"])?;
+    p.none_left()?;
+    let purpose = p
+        .value("--purpose")?
+        .and_then(LeasePurpose::from_name)
+        .ok_or_else(|| Error::config("--purpose に merge か release を渡す"))?;
+    check_on(r)?;
+    let store = Store::open(r)?;
+    let repo = store.repo(&p.repo_or_here(r)?);
+    let me = Me::look(r).caller;
+    let owner = owner(&p, &me)?;
+    let ttl = seconds(&p, "--ttl")?.unwrap_or_else(|| purpose.default_ttl());
+    let reason = p.value("--reason")?.map_or_else(
+        || format!("{} が手で {}", me.label(), purpose.name()),
+        ToOwned::to_owned,
+    );
+    let taken = between_steps(&repo, || {
+        let now = r.now()?;
+        let got = repo.take_lease(
+            Lease {
+                owner,
+                purpose,
+                acquired_at: now,
+                expires_at: plus(now, ttl),
+                reason,
+                intent_ids: Vec::new(),
+            },
+            now,
+        )?;
+        if let Ok(l) = &got {
+            store.audit(now, Some(&repo.key), "lease-take", l.to_json())?;
+        }
+        Ok(got)
+    })?;
+    match taken {
+        Ok(l) => {
+            let _ = writeln!(
+                out,
+                "{}: {} の札を取った ({} まで。持ち主 {})。済んだら pjp mq lease release {0}",
+                repo.key,
+                purpose.name(),
+                hm(l.expires_at),
+                l.owner
+            );
+            Ok(exit::OK)
+        }
+        Err(cur) => Err(Error::failure(format!(
+            "{}: {} が {} の札を持っている ({} まで。{})。待つか、その会話に聞く",
+            repo.key,
+            cur.owner,
+            cur.purpose.name(),
+            hm(cur.expires_at),
+            cur.reason
+        ))),
+    }
+}
+
+fn lease_renew(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
+    let p = Line::read(rest, &[], &["--ttl", "--owner"])?;
+    p.none_left()?;
+    let store = Store::open(r)?;
+    let repo = store.repo(&p.repo_or_here(r)?);
+    let owner = owner(&p, &Me::look(r).caller)?;
+    let ttl = seconds(&p, "--ttl")?;
+    let renewed = between_steps(&repo, || {
+        let now = r.now()?;
+        // 期限が過ぎていても、まだ外されずに残っている自分の札なら延ばせる (間に誰も取っていない)
+        let Some(mut l) = repo.lease()?.filter(|l| l.owner == owner) else {
+            return Err(Error::failure(format!(
+                "{}: 延ばせる札が無い (期限が切れて外されたか、持ち主が {owner} でない)。続きをするなら pjp mq lease acquire で取り直す",
+                repo.key
+            )));
+        };
+        l.expires_at = plus(now, ttl.unwrap_or_else(|| l.purpose.default_ttl()));
+        repo.take_lease(l, now)?
+            .map_err(|cur| Error::failure(format!("{}: {} が札を持っている", repo.key, cur.owner)))
+    })?;
+    let _ = writeln!(
+        out,
+        "{}: 札を {} まで延ばした",
+        repo.key,
+        hm(renewed.expires_at)
+    );
+    Ok(exit::OK)
+}
+
+fn lease_release(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
+    let p = Line::read(
+        rest,
+        &["--done", "--force"],
+        &["--purpose", "--owner", "--tag"],
+    )?;
+    p.none_left()?;
+    let tag = text_of(&p, "--tag")?;
+    if tag.is_some() && !p.flag("--done") {
+        return Err(Error::config("--tag は --done と一緒に使う"));
+    }
+    let purpose = p
+        .value("--purpose")?
+        .map(|v| {
+            LeasePurpose::from_name(v)
+                .ok_or_else(|| Error::config(format!("--purpose は merge か release ({v})")))
+        })
+        .transpose()?;
+    let store = Store::open(r)?;
+    let repo = store.repo(&p.repo_or_here(r)?);
+    let me = Me::look(r).caller;
+    let owner = owner(&p, &me)?;
+    let Some(held) = repo.lease()? else {
+        let _ = writeln!(out, "{}: 札はもう無い", repo.key);
+        return Ok(exit::OK);
+    };
+    if held.owner != owner && !p.flag("--force") {
+        return Err(Error::failure(format!(
+            "{}: 札の持ち主は {} で、{owner} ではない (持ち主がもういないなら --force)",
+            repo.key, held.owner
+        )));
+    }
+    if purpose.is_some_and(|w| w != held.purpose) {
+        return Err(Error::failure(format!(
+            "{}: 今の札は {} のもので、返す札 ({}) と違う (pjp mq status で見る)",
+            repo.key,
+            held.purpose.name(),
+            purpose.map_or("", LeasePurpose::name)
+        )));
+    }
+    let check = held.is_turn() && !p.flag("--done") && !p.flag("--force") && !who::off(r);
+    if check && settled_on_github(r, &store, &repo, &held, out)? {
+        return Ok(exit::OK);
+    }
+    let line = between_steps(&repo, || {
+        let now = r.now()?;
+        // 見ている間に、常駐が済んだとみて外したか、次の番を渡していることがある
+        if repo.lease()?.as_ref() != Some(&held) {
+            return Ok(format!("{}: 札はもう外れている", repo.key));
+        }
+        if p.flag("--done") {
+            released(&store, &repo, &held, tag.as_deref(), now)?;
+        } else if held.is_turn() && !p.flag("--force") {
+            give_back(&store, &repo, &held, &me, now)?;
+        }
+        repo.drop_lease()?;
+        store.audit(
+            now,
+            Some(&repo.key),
+            "lease-drop",
+            json!({"why": "返した", "by": owner}),
+        )?;
+        Ok(format!(
+            "{}: {} の札を返した",
+            repo.key,
+            held.purpose.name()
+        ))
+    })?;
+    let _ = writeln!(out, "{line}");
+    if !who::off(r) {
+        for l in go_on(r, &store, &repo) {
+            let _ = writeln!(out, "  {l}");
+        }
+    }
+    Ok(exit::OK)
+}
+
+/// 番の札 `held` を返す前に、GitHub で仕事が済んだと見えるかを見る (merge・タグの直後は、GitHub の写しが少し遅れる)。見えたら札は外れて
+/// いて true (同じ会話に次の番の札が渡っていることもある)。最後まで読めなければ失敗 (済んだ依頼を、済まなかったと扱わない)。
+fn settled_on_github(
+    r: &dyn Runner,
+    store: &Store,
+    repo: &RepoStore,
+    held: &Lease,
+    out: &mut dyn Write,
+) -> Result<bool> {
+    let mut known = Contains::new();
+    let mut trouble = None;
+    for attempt in 0..4 {
+        if attempt > 0 {
+            r.sleep(Duration::from_secs(3));
+        }
+        if let Tick::Done(rep) = tick(r, store, repo, &mut known, LOCK_WAIT)? {
+            for l in &rep.lines {
+                let _ = writeln!(out, "{l}");
+            }
+            trouble = rep.trouble;
+        }
+        if repo.lease()?.as_ref() != Some(held) {
+            return Ok(true);
+        }
+    }
+    if let Some(why) = trouble {
+        return Err(Error::failure(format!(
+            "{}: 済んだかを確かめられないので、札はまだ返していない ({why})。少し待って打ち直す (済んでいれば、読めるようになったときに道具が外す)",
+            repo.key
+        )));
+    }
+    let _ = writeln!(
+        out,
+        "GitHub では、まだ済んだと見えないので、この会話の依頼は終える (続けるなら出し直す。版のタグの無い release が済んだのなら、返す前に --done を付ける)"
+    );
+    Ok(false)
+}
+
+/// 済まないまま返した番の、返した会話の依頼を終える。ほかの会話の依頼は残る。自分で返したのなら、知らせは送らない。
+fn give_back(
+    store: &Store,
+    repo: &RepoStore,
+    held: &Lease,
+    me: &CallerInfo,
+    now: Timestamp,
+) -> Result<()> {
+    let state = repo.load(store, now)?;
+    let own: Vec<&IntentRecord> = state
+        .intents
+        .iter()
+        .filter(|i| held.intent_ids.contains(&i.id) && i.caller.key() == held.owner)
+        .collect();
+    let Some(who) = own.first().map(|i| &i.caller) else {
+        return Ok(());
+    };
+    let ids = own.iter().map(|i| i.id.clone()).collect();
+    let mut e = returned_event(&repo.key, held, ids, who);
+    e.targets.retain(|t| !t.matches(me));
+    emit(store, repo, e, now)?;
+    Ok(())
+}
+
+/// 番の札 `l` の release が済んだ知らせを書く (版のタグで見分けられない release のため)。
+fn released(
+    store: &Store,
+    repo: &RepoStore,
+    l: &Lease,
+    tag: Option<&str>,
+    now: Timestamp,
+) -> Result<()> {
+    if l.purpose != LeasePurpose::Release || !l.is_turn() {
+        return Err(Error::config(
+            "--done は、release の番の札 (release-turn の知らせで受けたもの) だけに付けられる",
+        ));
+    }
+    let state = repo.load(store, now)?;
+    for q in state
+        .pending_releases()
+        .iter()
+        .filter(|q| l.intent_ids.contains(&q.id))
+    {
+        emit(
+            store,
+            repo,
+            EventDraft {
+                kind: EventKind::Released,
+                pr: None,
+                intent_ids: vec![q.id.clone()],
+                targets: vec![q.caller.clone()],
+                summary: format!(
+                    "{} を{} release した ({} を含む)",
+                    repo.key,
+                    tag.map_or_else(String::new, |t| format!(" {t} で")),
+                    numbers(&q.requires)
+                ),
+                detail: None,
+                tag: tag.map(ToOwned::to_owned),
+                url: None,
+                merge_sha: None,
+            },
+            now,
+        )?;
+    }
+    Ok(())
+}
+
+fn tick_now(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
+    let p = Line::read(rest, &["--nonblocking", "--dry-run", "--json"], &[])?;
+    p.none_left()?;
+    check_on(r)?;
+    let store = Store::open(r)?;
+    let mut known = Contains::new();
+    let limit = if p.flag("--nonblocking") {
+        Duration::ZERO
+    } else {
+        LOCK_WAIT
+    };
+    let mut code = exit::OK;
+    let mut results = Vec::new();
+    for repo in p.repos(&store) {
+        let (lines, waiting, trouble) = if p.flag("--dry-run") {
+            let (d, trouble) = preview(r, &store, &repo, &mut known)?;
+            let lines = d.actions.iter().map(|a| format!("{a:?}")).collect();
+            (lines, d.view.waiting_reason, trouble)
+        } else {
+            match tick(r, &store, &repo, &mut known, limit)? {
+                Tick::Busy => (vec!["ほかの process が進めている".to_owned()], None, None),
+                Tick::Done(rep) => (rep.lines, rep.waiting, rep.trouble),
+            }
+        };
+        if trouble.is_some() {
+            code = exit::FAILURE;
+        }
+        if p.flag("--json") {
+            results.push(json!({"repo": repo.key.slug(), "lines": lines, "waiting": waiting, "trouble": trouble}));
+            continue;
+        }
+        for l in &lines {
+            let _ = writeln!(out, "{l}");
+        }
+        if let Some(w) = waiting.filter(|w| trouble.as_ref() != Some(w)) {
+            let _ = writeln!(out, "{}: {w}", repo.key);
+        }
+        if let Some(t) = trouble {
+            let _ = writeln!(out, "{}: 進められない: {t}", repo.key);
+        } else if lines.is_empty() && p.flag("--dry-run") {
+            let _ = writeln!(out, "{}: することは無い", repo.key);
+        }
+    }
+    if p.flag("--json") {
+        let _ = writeln!(out, "{}", json!({"repos": results}));
+    }
+    Ok(code)
+}
+
+/// `pause` と `resume`。
+fn switch(r: &dyn Runner, rest: &[String], out: &mut dyn Write, pause: bool) -> Result<u8> {
+    let p = Line::read(rest, &["--all"], if pause { &["--reason"] } else { &[] })?;
+    p.none_left()?;
+    let store = Store::open(r)?;
+    let repos = if p.flag("--all") {
+        store.repos()
+    } else {
+        vec![store.repo(&p.repo_or_here(r)?)]
+    };
+    let now = r.now()?;
+    for repo in repos {
+        let reason = p.value("--reason").ok().flatten().map(ToOwned::to_owned);
+        let was_open = repo.update_circuit(|c| {
+            let open = c.merge_breaker.open || c.release_breaker.open;
+            c.paused = pause;
+            c.pause_reason = if pause { reason.clone() } else { None };
+            if !pause {
+                c.merge_breaker.resume(now);
+                c.release_breaker.resume(now);
+            }
+            open
+        })?;
+        let what = if pause { "pause" } else { "resume" };
+        store.audit(now, Some(&repo.key), what, json!({"reason": reason}))?;
+        let _ = writeln!(
+            out,
+            "{}: {}",
+            repo.key,
+            match (pause, was_open) {
+                (true, _) => "止めた (新しい merge・release を始めない)。動かすなら pjp mq resume",
+                (false, true) => "動かした (開いていた遮断器も閉じた)",
+                (false, false) => "動かした",
+            }
+        );
+        if !pause && !who::off(r) {
+            for l in go_on(r, &store, &repo) {
+                let _ = writeln!(out, "  {l}");
+            }
+        }
+    }
+    Ok(exit::OK)
+}
+
+fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
+    let p = Line::read(rest, &[], &[])?;
+    p.none_left()?;
+    let store = Store::open(r)?;
+    let now = r.now()?;
+    let mut bad = false;
+    let mut line = |ok: bool, what: &str, detail: &str| {
+        bad |= !ok;
+        let _ = writeln!(out, "{} {what}: {detail}", if ok { "OK" } else { "NG" });
+    };
+    if who::off(r) {
+        line(true, OFF_ENV, "off (この端末では使わない)");
+    }
+    let gh = r.which("gh").is_some();
+    line(
+        gh,
+        "gh",
+        if gh {
+            "PATH にある"
+        } else {
+            "PATH に無い (GitHub を読めない)"
+        },
+    );
+    if gh {
+        let host = p.repo.as_ref().map_or(crate::model::GITHUB, RepoKey::host);
+        // 出力 (アカウント・token の形) は見せず、通ったかだけを見る
+        let ok = r
+            .run(
+                &pjp_core::process::Cmd::new("gh")
+                    .args(["auth", "status", "--hostname", host])
+                    .timeout(Duration::from_secs(30)),
+            )
+            .is_ok_and(|o| o.success());
+        line(
+            ok,
+            "gh の認証",
+            &format!(
+                "{host} {}",
+                if ok {
+                    "通った"
+                } else {
+                    "通らない (gh auth status で見る)"
+                }
+            ),
+        );
+    }
+    let alive = store.worker_alive()?;
+    line(
+        true,
+        "常駐",
+        if alive {
+            "動いている"
+        } else {
+            "動いていない (依頼があれば起きる)"
+        },
+    );
+    let hc = r.which("hc").is_some();
+    line(
+        true,
+        "hc",
+        if hc {
+            "ある (常駐を起こし、端末へ知らせを送る)"
+        } else {
+            "無い (待っている会話が 1 手ずつ進める)"
+        },
+    );
+    match store.user_config() {
+        Ok(_) => line(true, "手元の設定", "読めた (無ければ既定)"),
+        Err(e) => line(false, "手元の設定", e.message()),
+    }
+    for repo in store.repos() {
+        match repo.load(&store, now) {
+            Ok(s) => line(
+                s.bad_lines == 0,
+                &format!("置き場 {}", repo.key),
+                &format!(
+                    "依頼 {} 件・知らせ {} 件・読めない行 {}",
+                    s.intents.len(),
+                    s.events.len(),
+                    s.bad_lines
+                ),
+            ),
+            Err(e) => line(false, &format!("置き場 {}", repo.key), e.message()),
+        }
+    }
+    if let Some(key) = &p.repo {
+        let repo = store.repo(key);
+        let state = repo.load(&store, now)?;
+        match look(r, &store, &repo.key, &state, &mut Contains::new()) {
+            Err(e) => line(false, "repo の設定", e.message()),
+            Ok((c, obs)) => {
+                let what = format!(
+                    "merge.mode={}・release.strategy={}・まとめる待ち {} 秒 (上限 {} 秒)・承認の期限 {} 秒・版上げ PR の merge {}",
+                    c.merge.mode.name(),
+                    c.release.strategy.name(),
+                    c.release.debounce_seconds,
+                    c.release.max_hold_seconds,
+                    c.merge.approval_ttl_seconds,
+                    if c.release.bump_pr_auto_merge {
+                        "含む"
+                    } else {
+                        "別に聞く"
+                    }
+                );
+                line(true, "効いている設定", &what);
+                let base = crate::model::repo_config(obs.config.as_deref())?;
+                for why in store.user_config()?.apply(&repo.key, base).1 {
+                    line(true, "使わない手元の値", &why);
+                }
+            }
+        }
+    }
+    Ok(if bad { exit::FAILURE } else { exit::OK })
+}
+
+fn log(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
+    let p = Line::read(rest, &["--json"], &["--date", "--tail"])?;
+    p.none_left()?;
+    let date = p.value("--date")?;
+    if let Some(d) = date
+        && !(d.len() == 10 && d.chars().all(|c| c.is_ascii_digit() || c == '-'))
+    {
+        return Err(Error::config(format!(
+            "--date は YYYY-MM-DD の形にする ({d})"
+        )));
+    }
+    let count: usize = match p.value("--tail")? {
+        Some(v) => v
+            .parse()
+            .map_err(|_| Error::config(format!("--tail は 0 以上の整数にする ({v})")))?,
+        None => 20,
+    };
+    let slug = p.repo.as_ref().map(RepoKey::slug);
+    let Some(path) = Store::open(r)?.log_file(date) else {
+        let _ = writeln!(out, "控えはまだ無い");
+        return Ok(exit::OK);
+    };
+    let (lines, _) = read_jsonl(&path, None)?;
+    let lines: Vec<&Value> = lines
+        .iter()
+        .filter(|v| slug.as_ref().is_none_or(|s| v["repo"] == json!(s)))
+        .collect();
+    for v in lines.iter().skip(lines.len().saturating_sub(count)) {
+        if p.flag("--json") {
+            let _ = writeln!(out, "{v}");
+        } else {
+            let _ = writeln!(
+                out,
+                "{} {} {} {}",
+                v["at"].as_str().and_then(|t| t.get(11..19)).unwrap_or("?"),
+                v["repo"].as_str().unwrap_or("-"),
+                v["what"].as_str().unwrap_or("?"),
+                v["detail"]
+            );
+        }
+    }
+    if lines.is_empty() {
+        let _ = writeln!(out, "当たる控えは無い ({})", path.display());
+    }
+    Ok(exit::OK)
+}
+
+#[cfg(test)]
+mod tests;

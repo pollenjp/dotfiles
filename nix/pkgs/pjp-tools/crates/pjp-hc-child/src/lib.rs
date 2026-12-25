@@ -7,6 +7,8 @@
 //! - [`push`]: ハブの panel の正本を herdr-app の panel の写しと cc-pages に出す (`pjp mark panel`・`pjp mark hook stop`。`pjp hub panel push` も
 //!   `pjp-mark` を打つ)
 //!
+//! - [`mqbox`]: `pjp mq` (crate `pjp-mq`) の知らせの箱。hook (`pjp mark hook prompt`) と pjp-mq が同じ実装で読み書きする
+//!
 //! herdr-app の無いマシン (Linux のハブ) では、space を hc の core の doc `herdr-app` で読み書きする ([`appdoc`])。
 //!
 //! 外とのやりとり (hc・herdr-app・gh・git) は [`hc::Runner`] を通す (テストは偽物に差し替える)。子のマシンのパスは
@@ -19,6 +21,7 @@ pub mod deliver;
 pub mod hc;
 pub mod ledger;
 pub mod mark;
+pub mod mqbox;
 pub mod orca;
 pub mod pack;
 pub mod push;

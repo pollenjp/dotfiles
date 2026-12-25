@@ -38,8 +38,9 @@ hc machine add --via 'wsl.exe -d <ディストリビューション> --cd ~ -e b
 ## hook の作り
 
 - 登録するのは雛形の `.claude/settings.json` (Claude Code)・`.agents/hooks.json` (Antigravity)・`.codex/hooks.json` (Codex)。書き込みの前に
-  `pjp hub guard`、ユーザーの発言が届いたときに `pjp mark hook prompt` (答えを待つ印 `❓` を外す)、ターンの終わりに `pjp mark hook stop`。
-  後の 2 つは、panel を開いていない・木の漏れ・panel.json の欄も見て文脈で知らせ、どう落ちてもターンを止めない (失敗は stderr だけ)
+  `pjp hub guard`、発言が届いたときに `pjp mark hook prompt` (ユーザーの発言なら答えを待つ印 `❓` を外し、`pjp mq` の読み残しの知らせが
+  あれば差し込む)、ターンの終わりに `pjp mark hook stop`。後の 2 つは、panel を開いていない・木の漏れ・panel.json の欄も見て文脈で
+  知らせ、どう落ちてもターンを止めない (失敗は stderr だけ)
 - `pjp` が PATH に無い・隣に `pjp-hub` が無いと、hook のエラーが出るだけで書き込みは止まらない (守りが効いていない)。dotfiles の道具を
   置き直してもらう (Windows は `dotfiles apply` の手順 pjp-tools、Linux は home-manager の switch)
 - `Stop hook feedback` と出るのは、hook がターンを続けさせた印 (エラーではない)

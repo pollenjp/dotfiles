@@ -129,6 +129,20 @@ pub(super) fn agent_of(r: &dyn Runner, term: &Value) -> Agent {
     }
 }
 
+/// 端末 `term` (`hc get --json` の答え) に文を送ってはいけないわけ。エージェントが動いていれば None。動いていない端末に送ると、文が shell の
+/// コマンドとして打たれる。
+pub fn not_typeable(r: &dyn Runner, term: &Value) -> Option<String> {
+    match agent_of(r, term) {
+        Agent::Running => None,
+        Agent::Finished(code) => Some(format!("端末は終わっている (終了コード {code})")),
+        Agent::Other { front, why } => Some(format!(
+            "エージェントが動いていない (前面のプロセスが {front} で、{})",
+            why.text()
+        )),
+        Agent::Unknown(why) => Some(format!("エージェントが動いているか確かめられない: {why}")),
+    }
+}
+
 /// 前面のプロセスの名前 (無ければ `(名前なし)`)。
 fn front_name(fg: Option<&Map<String, Value>>) -> String {
     fg.and_then(|f| f.get("name"))

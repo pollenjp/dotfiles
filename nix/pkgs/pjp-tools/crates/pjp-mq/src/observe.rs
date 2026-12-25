@@ -1,0 +1,903 @@
+//! GitHub の今を読む: 1 回の `gh api graphql` で、既定の branch・merge の方法・版のタグ・開いている PR・見ている PR の状態と check・
+//! repo の設定をまとめて取る。release が済んだか (版のタグが merge の commit を含むか) を比べるときだけ、もう 1 回問う ([`confirm`])。
+//!
+//! 問いは stdin から渡す (`--input -`。見る PR が増えてもコマンド行の長さに当たらない)。読めなければ全部を失敗にし、一部だけ読めた
+//! 答え (権限の足りない欄・上限) で決めない。無い PR だけは「見つからない」として読む。
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Write as _;
+use std::time::Duration;
+
+use pjp_core::process::Cmd;
+use pjp_core::time::{Timestamp, parse_time};
+use pjp_core::{Error, Result};
+use pjp_hc_child::hc::{Runner, first_line};
+use serde_json::{Value, json};
+
+use crate::model::{
+    GITHUB, MergeMethod, MqConfig, REPO_CONFIG, RepoKey, is_version_tag, path_matches,
+};
+
+/// GraphQL の答えを待つ長さ。
+const TIMEOUT: Duration = Duration::from_secs(60);
+/// 知らせや控えに入れる GitHub 由来の文の長さの上限 (字)。
+const TEXT_MAX: usize = 200;
+
+/// PR の状態。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrState {
+    Open,
+    Closed,
+    Merged,
+}
+
+/// 競合の有無 (GitHub が計算中なら Unknown)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mergeable {
+    Yes,
+    Conflicting,
+    Unknown,
+}
+
+/// merge できるかの GitHub の見立て (`mergeStateStatus`)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeState {
+    /// 進められる (CLEAN・HAS_HOOKS・UNSTABLE)。check の合否は [`PrObs::checks`] で見る。
+    Open,
+    /// 保護の決まりが止めている (BLOCKED)。
+    Blocked,
+    /// base に追いついていない (BEHIND。追いつくことを求める保護のある repo だけ)。
+    Behind,
+    /// 競合 (DIRTY)。
+    Dirty,
+    /// 計算中 (UNKNOWN)。
+    Unknown,
+}
+
+/// レビューの決定。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Review {
+    /// 求められていないか、承認済み。
+    Fine,
+    ChangesRequested,
+    Required,
+}
+
+/// check 1 つの結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckResult {
+    Pass,
+    Pending,
+    Fail,
+}
+
+/// check 1 つ。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckObs {
+    /// Actions の workflow の名前 (Actions でない check と commit status は None)。
+    pub workflow: Option<String>,
+    pub name: String,
+    pub result: CheckResult,
+    pub started_at: Option<Timestamp>,
+    pub finished_at: Option<Timestamp>,
+}
+
+impl CheckObs {
+    /// 設定の `advisory_checks` の 1 つに当たるか (`<workflow> / <名前>` か `<名前>`)。
+    fn is(&self, pattern: &str) -> bool {
+        pattern == self.name
+            || self
+                .workflow
+                .as_ref()
+                .is_some_and(|w| pattern == format!("{w} / {}", self.name))
+    }
+
+    /// 人に見せる名前。
+    pub fn label(&self) -> String {
+        let full = match &self.workflow {
+            Some(w) => format!("{w} / {}", self.name),
+            None => self.name.clone(),
+        };
+        clean(&full, 60)
+    }
+}
+
+/// 見ている PR 1 つ。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrObs {
+    pub number: u64,
+    pub url: String,
+    pub state: PrState,
+    pub is_draft: bool,
+    pub base_ref: String,
+    pub head_ref: String,
+    pub head_oid: String,
+    pub mergeable: Mergeable,
+    pub merge_state: MergeState,
+    pub review: Review,
+    pub merge_commit: Option<String>,
+    pub merged_at: Option<Timestamp>,
+    /// 同じ check は最後に始まったものだけ。
+    pub checks: Vec<CheckObs>,
+    /// check が多すぎて全部は読めていない。
+    pub checks_truncated: bool,
+}
+
+/// 開いている PR (版上げ PR を見分けるのに見る)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenPr {
+    pub number: u64,
+    pub head_ref: String,
+    pub files: Vec<String>,
+}
+
+/// 版のタグ (新しい順)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagObs {
+    pub name: String,
+    /// タグの指す commit。
+    pub commit: String,
+}
+
+/// 1 回の観測。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Observation {
+    pub url: String,
+    pub default_branch: String,
+    pub head_oid: String,
+    /// GitHub で許されている merge の方法と、この人の既定。
+    pub allowed_methods: Vec<MergeMethod>,
+    pub default_method: Option<MergeMethod>,
+    pub tags: Vec<TagObs>,
+    pub open_prs: Vec<OpenPr>,
+    /// 見ている PR (見つからない番号は入らない)。
+    pub prs: BTreeMap<u64, PrObs>,
+    /// 既定の branch の `.pjp/mq.toml` の中身。
+    pub config: Option<String>,
+    /// タグの指す commit が merge の commit を含むと比べて確かめた組 (タグの commit, merge の commit)。
+    pub contains: BTreeSet<(String, String)>,
+}
+
+impl Observation {
+    // dotfiles-ref.LINT.IfChange(mq-release-rules)
+    /// 開いている版上げ PR (branch の名前が `release/…`・`chore/release-…` か、設定の印のファイルを変える PR)。
+    pub fn open_bump_prs(&self, config: &MqConfig) -> Vec<u64> {
+        self.open_prs
+            .iter()
+            .filter(|p| {
+                p.head_ref.starts_with("release/")
+                    || p.head_ref.starts_with("chore/release-")
+                    || p.files.iter().any(|f| {
+                        config
+                            .release
+                            .bump_pr_patterns
+                            .iter()
+                            .any(|pat| path_matches(pat, f))
+                    })
+            })
+            .map(|p| p.number)
+            .collect()
+    }
+    // dotfiles-ref.LINT.ThenChange(nix/README.md:mq-release-rules, nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml:mq-release-rules)
+
+    /// `commits` を全部含む版のタグのうち、いちばん古いもの (初めて含んだ版)。`commits` が空なら None。
+    pub fn tag_with<'a>(&'a self, commits: &[&str]) -> Option<&'a TagObs> {
+        if commits.is_empty() {
+            return None;
+        }
+        self.tags.iter().rev().find(|t| {
+            commits.iter().all(|c| {
+                t.commit == *c || self.contains.contains(&(t.commit.clone(), (*c).to_owned()))
+            })
+        })
+    }
+}
+
+/// 比べた結果の控え ((タグの commit, merge の commit) → 含むか)。commit の祖先は変わらないので、process の間使い回せる。
+pub type Contains = HashMap<(String, String), bool>;
+
+const PR_FRAGMENT: &str = "fragment Pr on PullRequest{number url state isDraft baseRefName headRefName headRefOid mergeable mergeStateStatus reviewDecision mergedAt mergeCommit{oid} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state createdAt}}}}}}}}";
+
+/// 観測の問い (GraphQL の要求の本体)。
+pub fn request(repo: &RepoKey, prs: &BTreeSet<u64>) -> Value {
+    let mut q = format!(
+        "query($owner:String!,$name:String!){{repository(owner:$owner,name:$name){{url defaultBranchRef{{name target{{oid}}}} \
+viewerDefaultMergeMethod mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed \
+tags:refs(refPrefix:\"refs/tags/\",first:5,orderBy:{{field:TAG_COMMIT_DATE,direction:DESC}}){{nodes{{...Tag}}}} \
+versions:refs(refPrefix:\"refs/tags/\",query:\".\",first:5,orderBy:{{field:TAG_COMMIT_DATE,direction:DESC}}){{nodes{{...Tag}}}} \
+open:pullRequests(states:OPEN,first:20,orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{number headRefName files(first:100){{nodes{{path}}}}}}}} \
+config:object(expression:\"HEAD:{REPO_CONFIG}\"){{... on Blob{{text isTruncated}}}}"
+    );
+    for n in prs {
+        let _ = write!(q, " pr_{n}:pullRequest(number:{n}){{...Pr}}");
+    }
+    q.push_str("}} fragment Tag on Ref{name target{__typename oid ... on Tag{target{oid}}}}");
+    if !prs.is_empty() {
+        q.push(' ');
+        q.push_str(PR_FRAGMENT);
+    }
+    json!({"query": q, "variables": {"owner": repo.owner(), "name": repo.name()}})
+}
+
+/// タグが commit を含むかの問い (組 (タグの名前, commit) を順に `c0`・`c1`… で聞く)。
+fn compare_request(repo: &RepoKey, pairs: &[(String, String)]) -> Value {
+    let mut q =
+        String::from("query($owner:String!,$name:String!){repository(owner:$owner,name:$name){");
+    for (i, (tag, commit)) in pairs.iter().enumerate() {
+        // GraphQL の文字列は JSON の文字列と同じ書き方で逃がす
+        let _ = write!(
+            q,
+            "c{i}:ref(qualifiedName:{}){{compare(headRef:{}){{status}}}} ",
+            json!(format!("refs/tags/{tag}")),
+            json!(commit)
+        );
+    }
+    q.push_str("}}");
+    json!({"query": q, "variables": {"owner": repo.owner(), "name": repo.name()}})
+}
+
+/// 問いを打って `data.repository` を受ける。
+fn graphql(r: &dyn Runner, repo: &RepoKey, body: &Value) -> Result<Value> {
+    let mut cmd = Cmd::new("gh").args(["api", "graphql"]);
+    if repo.host() != GITHUB {
+        cmd = cmd.args(["--hostname", repo.host()]);
+    }
+    let out = r.run(
+        &cmd.args(["--input", "-"])
+            .stdin_bytes(body.to_string())
+            .timeout(TIMEOUT),
+    )?;
+    if out.timed_out {
+        return Err(Error::failure(format!(
+            "gh api graphql が {} 秒で返りません",
+            TIMEOUT.as_secs()
+        )));
+    }
+    // gh は、答えに errors があると本文を出してから終了コード 1 で終わる
+    let v: Value = serde_json::from_str(out.stdout.trim()).unwrap_or(Value::Null);
+    let why = || clean(first_line(&out.stderr), TEXT_MAX);
+    for e in v["errors"].as_array().into_iter().flatten() {
+        let path: Vec<&str> = e["path"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let missing_pr = e["type"] == "NOT_FOUND"
+            && matches!(path.as_slice(), ["repository", p] if p.starts_with("pr_"));
+        if !missing_pr {
+            let message = clean(e["message"].as_str().unwrap_or("?"), TEXT_MAX);
+            return Err(Error::failure(format!(
+                "GitHub の {repo} を読めません: {message}"
+            )));
+        }
+    }
+    let data = &v["data"]["repository"];
+    if data.is_object() {
+        return Ok(data.clone());
+    }
+    Err(Error::failure(format!(
+        "gh api graphql の答えを読めません ({repo}): {}",
+        if why().is_empty() {
+            "空".to_owned()
+        } else {
+            why()
+        }
+    )))
+}
+
+/// GitHub の今を読む。
+pub fn observe(r: &dyn Runner, repo: &RepoKey, prs: &BTreeSet<u64>) -> Result<Observation> {
+    parse(&graphql(r, repo, &request(repo, prs))?)
+}
+
+/// `commits` (merge の commit) を版のタグが含むかを比べ、`obs.contains` に足す。もう知っている組は問わない。
+pub fn confirm(
+    r: &dyn Runner,
+    repo: &RepoKey,
+    obs: &mut Observation,
+    commits: &BTreeSet<String>,
+    known: &mut Contains,
+) -> Result<()> {
+    let mut ask: Vec<(String, String, String)> = Vec::new();
+    for t in &obs.tags {
+        for c in commits {
+            if t.commit != *c && !known.contains_key(&(t.commit.clone(), c.clone())) {
+                ask.push((t.name.clone(), t.commit.clone(), c.clone()));
+            }
+        }
+    }
+    if !ask.is_empty() {
+        let pairs: Vec<(String, String)> = ask
+            .iter()
+            .map(|(tag, _, c)| (tag.clone(), c.clone()))
+            .collect();
+        let data = graphql(r, repo, &compare_request(repo, &pairs))?;
+        for (i, (_, tag_commit, c)) in ask.into_iter().enumerate() {
+            // タグから見て merge の commit が後ろ (BEHIND) か同じなら、タグが含む。タグが見えなければ (付いた直後の写しの遅れ・消えた)、
+            // 今の回は含まないとみるだけで控えない (控えると、見えるようになっても聞き直さない)
+            if let Some(status) = data[format!("c{i}")]["compare"]["status"].as_str() {
+                known.insert((tag_commit, c), matches!(status, "BEHIND" | "IDENTICAL"));
+            }
+        }
+    }
+    let tags: BTreeSet<&str> = obs.tags.iter().map(|t| t.commit.as_str()).collect();
+    let found = known
+        .iter()
+        .filter(|((t, _), yes)| **yes && tags.contains(t.as_str()))
+        .map(|(k, _)| k.clone());
+    let found: Vec<(String, String)> = found.collect();
+    obs.contains.extend(found);
+    Ok(())
+}
+
+/// `data.repository` を [`Observation`] にする。
+pub fn parse(v: &Value) -> Result<Observation> {
+    let need = |what: &str| Error::failure(format!("GitHub の答えに {what} がありません"));
+    let head = &v["defaultBranchRef"];
+    let mut obs = Observation {
+        url: text(&v["url"]).unwrap_or_default(),
+        default_branch: text(&head["name"]).ok_or_else(|| need("既定の branch"))?,
+        head_oid: text(&head["target"]["oid"]).ok_or_else(|| need("既定の branch の commit"))?,
+        default_method: match v["viewerDefaultMergeMethod"].as_str() {
+            Some("MERGE") => Some(MergeMethod::Merge),
+            Some("SQUASH") => Some(MergeMethod::Squash),
+            Some("REBASE") => Some(MergeMethod::Rebase),
+            _ => None,
+        },
+        config: text(&v["config"]["text"]),
+        ..Observation::default()
+    };
+    if v["config"]["isTruncated"].as_bool() == Some(true) {
+        return Err(Error::failure(format!("{REPO_CONFIG} が大きすぎます")));
+    }
+    for (key, m) in [
+        ("mergeCommitAllowed", MergeMethod::Merge),
+        ("squashMergeAllowed", MergeMethod::Squash),
+        ("rebaseMergeAllowed", MergeMethod::Rebase),
+    ] {
+        if v[key].as_bool() == Some(true) {
+            obs.allowed_methods.push(m);
+        }
+    }
+    // 版のタグだけを残す。CI の付けるタグが多い repo でも、版の名前で絞った側に残る
+    let mut seen = BTreeSet::new();
+    for list in ["versions", "tags"] {
+        for t in nodes(&v[list]) {
+            let Some(name) = text(&t["name"]).filter(|n| is_version_tag(n)) else {
+                continue;
+            };
+            let target = &t["target"];
+            let commit = match target["__typename"].as_str() {
+                Some("Commit") => text(&target["oid"]),
+                // 注釈つきのタグ
+                Some("Tag") => text(&target["target"]["oid"]),
+                _ => None,
+            };
+            if let Some(commit) = commit
+                && seen.insert(name.clone())
+            {
+                obs.tags.push(TagObs { name, commit });
+            }
+        }
+    }
+    for p in nodes(&v["open"]) {
+        obs.open_prs.push(OpenPr {
+            number: p["number"].as_u64().ok_or_else(|| need("PR の番号"))?,
+            head_ref: text(&p["headRefName"]).unwrap_or_default(),
+            files: nodes(&p["files"])
+                .filter_map(|f| text(&f["path"]))
+                .collect(),
+        });
+    }
+    for (key, p) in v.as_object().into_iter().flatten() {
+        if key.starts_with("pr_") && p.is_object() {
+            let pr = parse_pr(p).ok_or_else(|| need("PR の欄"))?;
+            obs.prs.insert(pr.number, pr);
+        }
+    }
+    Ok(obs)
+}
+
+fn parse_pr(p: &Value) -> Option<PrObs> {
+    let contexts = &nodes(&p["commits"]).next().unwrap_or(&Value::Null)["commit"]["statusCheckRollup"]
+        ["contexts"];
+    Some(PrObs {
+        number: p["number"].as_u64()?,
+        url: text(&p["url"]).unwrap_or_default(),
+        state: match p["state"].as_str()? {
+            "OPEN" => PrState::Open,
+            "MERGED" => PrState::Merged,
+            _ => PrState::Closed,
+        },
+        is_draft: p["isDraft"].as_bool().unwrap_or(false),
+        base_ref: text(&p["baseRefName"]).unwrap_or_default(),
+        head_ref: text(&p["headRefName"]).unwrap_or_default(),
+        head_oid: text(&p["headRefOid"])?,
+        mergeable: match p["mergeable"].as_str() {
+            Some("MERGEABLE") => Mergeable::Yes,
+            Some("CONFLICTING") => Mergeable::Conflicting,
+            _ => Mergeable::Unknown,
+        },
+        merge_state: match p["mergeStateStatus"].as_str() {
+            Some("CLEAN" | "HAS_HOOKS" | "UNSTABLE" | "DRAFT") => MergeState::Open,
+            Some("BLOCKED") => MergeState::Blocked,
+            Some("BEHIND") => MergeState::Behind,
+            Some("DIRTY") => MergeState::Dirty,
+            _ => MergeState::Unknown,
+        },
+        review: match p["reviewDecision"].as_str() {
+            Some("CHANGES_REQUESTED") => Review::ChangesRequested,
+            Some("REVIEW_REQUIRED") => Review::Required,
+            _ => Review::Fine,
+        },
+        merge_commit: text(&p["mergeCommit"]["oid"]),
+        merged_at: time(&p["mergedAt"]),
+        checks: latest(nodes(contexts).filter_map(parse_check)),
+        checks_truncated: contexts["pageInfo"]["hasNextPage"].as_bool() == Some(true),
+    })
+}
+
+/// check 1 つと、重なりを見る鍵 (workflow・起こしたイベント・名前)。
+fn parse_check(c: &Value) -> Option<(String, CheckObs)> {
+    if c["__typename"] == "StatusContext" {
+        let name = text(&c["context"])?;
+        let result = match c["state"].as_str() {
+            Some("SUCCESS") => CheckResult::Pass,
+            Some("PENDING" | "EXPECTED") => CheckResult::Pending,
+            _ => CheckResult::Fail,
+        };
+        let at = time(&c["createdAt"]);
+        return Some((
+            format!("status//{name}"),
+            CheckObs {
+                workflow: None,
+                name,
+                result,
+                started_at: at,
+                finished_at: at,
+            },
+        ));
+    }
+    let name = text(&c["name"])?;
+    let run = &c["checkSuite"]["workflowRun"];
+    let workflow = text(&run["workflow"]["name"]);
+    let result = match (c["status"].as_str(), c["conclusion"].as_str()) {
+        (Some("COMPLETED"), Some("SUCCESS" | "SKIPPED" | "NEUTRAL")) => CheckResult::Pass,
+        // 失敗・時間切れ・取り消し・人の手待ちなど
+        (Some("COMPLETED"), _) => CheckResult::Fail,
+        _ => CheckResult::Pending,
+    };
+    let key = format!(
+        "run/{}/{}/{name}",
+        workflow.as_deref().unwrap_or_default(),
+        run["event"].as_str().unwrap_or_default()
+    );
+    Some((
+        key,
+        CheckObs {
+            workflow,
+            name,
+            result,
+            started_at: time(&c["startedAt"]),
+            finished_at: time(&c["completedAt"]),
+        },
+    ))
+}
+
+/// 同じ鍵の check は最後に始まったものだけを残す (流し直した・取り消された前の回で落とさない)。順は初めに出た順。
+fn latest(checks: impl Iterator<Item = (String, CheckObs)>) -> Vec<CheckObs> {
+    // 始まりの時刻の無い待ちは、これから流す回なので、いちばん新しい
+    let start = |c: &CheckObs| match (c.started_at, c.result) {
+        (Some(t), _) => (1, t.secs, t.nanos),
+        (None, CheckResult::Pending) => (2, 0, 0),
+        (None, _) => (0, 0, 0),
+    };
+    let mut out: Vec<(String, CheckObs)> = Vec::new();
+    for (key, c) in checks {
+        match out.iter_mut().find(|(k, _)| *k == key) {
+            None => out.push((key, c)),
+            Some((_, old)) if start(&c) >= start(old) => *old = c,
+            Some(_) => {}
+        }
+    }
+    out.into_iter().map(|(_, c)| c).collect()
+}
+
+/// PR の check のまとめ (`advisory` の失敗は数えない)。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CheckSummary {
+    /// 数えた check の数 (advisory も)。
+    pub total: usize,
+    pub failed: Vec<String>,
+    pub pending: Vec<String>,
+    /// 最後に終わった check の時刻。
+    pub last_finished: Option<Timestamp>,
+}
+
+impl PrObs {
+    pub fn check_summary(&self, advisory: &[String]) -> CheckSummary {
+        let mut s = CheckSummary {
+            total: self.checks.len(),
+            ..CheckSummary::default()
+        };
+        for c in &self.checks {
+            s.last_finished = s.last_finished.max(c.finished_at);
+            if advisory.iter().any(|a| c.is(a)) {
+                continue;
+            }
+            match c.result {
+                CheckResult::Pass => {}
+                CheckResult::Pending => s.pending.push(c.label()),
+                CheckResult::Fail => s.failed.push(c.label()),
+            }
+        }
+        s
+    }
+}
+
+/// GitHub 由来の文 (check の名前・誤りの文など) を、知らせと控えに入れる形にする: 制御文字と改行を空白に、`<` `>` を別の字にし (端末へ
+/// 送る文の札 `</hc>` を閉じさせない)、`max` 字で切る。PR の題や check のログのような長い文は入れない (会話に、よその人の書いた指示を
+/// 流し込まない)。
+pub fn clean(s: &str, max: usize) -> String {
+    let mut out = String::new();
+    let mut space = false;
+    for c in s.chars() {
+        if c.is_control() || c.is_whitespace() {
+            space = !out.is_empty();
+            continue;
+        }
+        if out.chars().count() + usize::from(space) >= max {
+            out.push('…');
+            return out;
+        }
+        if space {
+            out.push(' ');
+            space = false;
+        }
+        out.push(match c {
+            '<' => '‹',
+            '>' => '›',
+            c => c,
+        });
+    }
+    out
+}
+
+fn text(v: &Value) -> Option<String> {
+    v.as_str().filter(|s| !s.is_empty()).map(ToOwned::to_owned)
+}
+
+fn time(v: &Value) -> Option<Timestamp> {
+    v.as_str().and_then(|t| parse_time(t).ok())
+}
+
+fn nodes(v: &Value) -> impl Iterator<Item = &Value> {
+    v["nodes"].as_array().into_iter().flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    //! ## 確かめること
+    //!
+    //! - 問いは 1 回で、見る PR を `pr_<番号>` で聞き、stdin から渡す。github.com でない host には --hostname を付ける
+    //! - 無い PR は入らず、ほかの誤り (権限・上限・repo が無い) は全体の失敗にする
+    //! - 版のタグは注釈つき・軽いタグのどちらも commit にし、CI の付けるタグを落とす
+    //! - check は workflow と名前で見分け、流し直しは最後の回だけを見る。SKIPPED・NEUTRAL は通り、取り消しは落ちた扱い
+    //! - タグが commit を含むかは、知らない組だけを 1 回で聞く。タグがまだ見えなかった組は控えず、次に聞き直す
+
+    use super::*;
+    use crate::testutil::{Fake, at, fail, ok};
+
+    fn repo() -> RepoKey {
+        RepoKey::parse("owner/demo-repo").unwrap()
+    }
+
+    fn prs(list: &[u64]) -> BTreeSet<u64> {
+        list.iter().copied().collect()
+    }
+
+    /// 2026-12 に github.com の public な repo で受けた答えの形 (値は作り物。`~x` は字 x を 40 個並べた SHA)。
+    const ANSWER: &str = r#"{
+        "url": "https://github.com/owner/demo-repo",
+        "defaultBranchRef": {"name": "main", "target": {"oid": "~f"}},
+        "viewerDefaultMergeMethod": "SQUASH",
+        "mergeCommitAllowed": false,
+        "squashMergeAllowed": true,
+        "rebaseMergeAllowed": true,
+        "tags": {"nodes": [
+            {"name": "win-runner-0a1b2c3d4e5f", "target": {"__typename": "Commit", "oid": "~9"}},
+            {"name": "v1.2.0", "target": {"__typename": "Tag", "oid": "~8", "target": {"oid": "~7"}}}
+        ]},
+        "versions": {"nodes": [
+            {"name": "v1.2.0", "target": {"__typename": "Tag", "oid": "~8", "target": {"oid": "~7"}}},
+            {"name": "v1.2.0-rc.1", "target": {"__typename": "Commit", "oid": "~5"}},
+            {"name": "v1.1.0", "target": {"__typename": "Commit", "oid": "~6"}}
+        ]},
+        "open": {"nodes": [
+            {"number": 30, "headRefName": "chore/release-v1-3-0", "files": {"nodes": [{"path": "CHANGELOG.md"}]}},
+            {"number": 31, "headRefName": "feat/x", "files": {"nodes": [{"path": "src/a.rs"}]}}
+        ]},
+        "config": {"text": "schema = 1\n", "isTruncated": false},
+        "pr_12": {
+            "number": 12, "url": "https://github.com/owner/demo-repo/pull/12", "state": "OPEN", "isDraft": false,
+            "baseRefName": "main", "headRefName": "feat/a", "headRefOid": "~a",
+            "mergeable": "MERGEABLE", "mergeStateStatus": "UNSTABLE", "reviewDecision": null,
+            "mergedAt": null, "mergeCommit": null,
+            "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {
+                "pageInfo": {"hasNextPage": false},
+                "nodes": [
+                    {"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "CANCELLED",
+                     "startedAt": "2026-11-16T01:00:00Z", "completedAt": "2026-11-16T01:01:00Z",
+                     "checkSuite": {"workflowRun": {"event": "pull_request", "workflow": {"name": "ci"}}}},
+                    {"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "SUCCESS",
+                     "startedAt": "2026-11-16T01:02:00Z", "completedAt": "2026-11-16T01:03:00Z",
+                     "checkSuite": {"workflowRun": {"event": "pull_request", "workflow": {"name": "ci"}}}},
+                    {"__typename": "CheckRun", "name": "docs", "status": "COMPLETED", "conclusion": "SKIPPED",
+                     "startedAt": "2026-11-16T01:00:00Z", "completedAt": "2026-11-16T01:00:00Z",
+                     "checkSuite": {"workflowRun": {"event": "pull_request", "workflow": {"name": "ci"}}}},
+                    {"__typename": "CheckRun", "name": "scan", "status": "COMPLETED", "conclusion": "FAILURE",
+                     "startedAt": "2026-11-16T01:00:00Z", "completedAt": "2026-11-16T01:00:30Z",
+                     "checkSuite": {"workflowRun": {"event": "schedule", "workflow": {"name": "audit"}}}},
+                    {"__typename": "CheckRun", "name": "build", "status": "IN_PROGRESS", "conclusion": null,
+                     "startedAt": "2026-11-16T01:00:00Z", "completedAt": null, "checkSuite": null},
+                    {"__typename": "StatusContext", "context": "deploy/preview", "state": "PENDING",
+                     "createdAt": "2026-11-16T01:00:00Z"}
+                ]
+            }}}}]}
+        }
+    }"#;
+
+    fn answer() -> Value {
+        let mut text = ANSWER.to_owned();
+        for c in "0123456789abcdef".chars() {
+            text = text.replace(&format!("~{c}"), &c.to_string().repeat(40));
+        }
+        serde_json::from_str(&text).unwrap()
+    }
+
+    #[test]
+    fn request_asks_each_pr_once() {
+        let v = request(&repo(), &prs(&[12, 13]));
+        let q = v["query"].as_str().unwrap();
+        for want in [
+            "pr_12:pullRequest(number:12){...Pr}",
+            "pr_13:pullRequest(number:13){...Pr}",
+            "HEAD:.pjp/mq.toml",
+            "query:\".\"",
+            "fragment Pr on PullRequest",
+        ] {
+            assert!(q.contains(want), "{want}: {q}");
+        }
+        assert_eq!(
+            v["variables"],
+            json!({"owner": "owner", "name": "demo-repo"})
+        );
+        // 括弧の数が合う (文の組み立ての間違い)
+        assert_eq!(q.matches('{').count(), q.matches('}').count(), "{q}");
+        let none = request(&repo(), &prs(&[]));
+        assert!(!none["query"].as_str().unwrap().contains("...Pr"));
+    }
+
+    #[test]
+    fn reads_the_answer() {
+        let obs = parse(&answer()).unwrap();
+        assert_eq!(
+            (obs.default_branch.as_str(), obs.head_oid),
+            ("main", "f".repeat(40))
+        );
+        assert_eq!(
+            obs.allowed_methods,
+            [MergeMethod::Squash, MergeMethod::Rebase]
+        );
+        assert_eq!(obs.default_method, Some(MergeMethod::Squash));
+        let tags: Vec<(&str, &str)> = obs
+            .tags
+            .iter()
+            .map(|t| (t.name.as_str(), &t.commit[..1]))
+            .collect();
+        assert_eq!(tags, [("v1.2.0", "7"), ("v1.1.0", "6")]);
+        assert_eq!(obs.open_prs.len(), 2);
+        assert_eq!(obs.config.as_deref(), Some("schema = 1\n"));
+        let pr = &obs.prs[&12];
+        assert_eq!(
+            (pr.state, pr.mergeable, pr.merge_state),
+            (PrState::Open, Mergeable::Yes, MergeState::Open)
+        );
+        let results: Vec<(String, CheckResult)> =
+            pr.checks.iter().map(|c| (c.label(), c.result)).collect();
+        assert_eq!(
+            results,
+            [
+                ("ci / test".to_owned(), CheckResult::Pass),
+                ("ci / docs".to_owned(), CheckResult::Pass),
+                ("audit / scan".to_owned(), CheckResult::Fail),
+                ("build".to_owned(), CheckResult::Pending),
+                ("deploy/preview".to_owned(), CheckResult::Pending),
+            ]
+        );
+        let sum = pr.check_summary(&["audit / scan".to_owned(), "build".to_owned()]);
+        assert_eq!((sum.total, sum.failed.len()), (5, 0));
+        assert_eq!(sum.pending, ["deploy/preview"]);
+        // 名前だけでも当たる
+        assert!(pr.check_summary(&["scan".to_owned()]).failed.is_empty());
+        assert_eq!(pr.check_summary(&[]).failed, ["audit / scan"]);
+        assert_eq!(sum.last_finished, parse_time("2026-11-16T01:03:00Z").ok());
+    }
+
+    #[test]
+    fn bump_prs_are_told_by_branch_or_file() {
+        let mut obs = parse(&answer()).unwrap();
+        let config = MqConfig::default();
+        assert_eq!(obs.open_bump_prs(&config), [30]);
+        obs.open_prs[1].files.push("VERSION".to_owned());
+        assert_eq!(obs.open_bump_prs(&config), [30, 31]);
+        obs.open_prs[0].head_ref = "release-please--branches--main".to_owned();
+        assert_eq!(obs.open_bump_prs(&config), [31]);
+    }
+
+    #[test]
+    fn gh_gets_the_query_from_stdin() {
+        let f = Fake::new(|argv| {
+            assert_eq!(argv[..5], ["gh", "api", "graphql", "--input", "-"]);
+            let body: Value = serde_json::from_str(&argv[5]).unwrap();
+            assert!(body["query"].as_str().unwrap().contains("pr_12"));
+            ok(&json!({"data": {"repository": answer()}}).to_string())
+        });
+        assert_eq!(observe(&f, &repo(), &prs(&[12])).unwrap().prs.len(), 1);
+        let f = Fake::new(|argv| {
+            assert_eq!(argv[3..5], ["--hostname", "git.example.com"]);
+            ok(&json!({"data": {"repository": answer()}}).to_string())
+        });
+        let ent = RepoKey::parse("git.example.com/owner/demo-repo").unwrap();
+        observe(&f, &ent, &prs(&[12])).unwrap();
+    }
+
+    #[test]
+    fn a_missing_pr_is_left_out_but_other_errors_fail() {
+        let not_found = json!({
+            "data": {"repository": {
+                "url": "u", "defaultBranchRef": {"name": "main", "target": {"oid": "f"}}, "pr_99": null,
+            }},
+            "errors": [{"type": "NOT_FOUND", "path": ["repository", "pr_99"], "message": "Could not resolve to a PullRequest with the number of 99."}],
+        });
+        let f = Fake::new(move |_| {
+            let mut out = fail(1, "gh: Could not resolve to a PullRequest\n");
+            out.stdout = not_found.to_string();
+            out
+        });
+        let obs = observe(&f, &repo(), &prs(&[99])).unwrap();
+        assert!(obs.prs.is_empty());
+        for (stdout, stderr, want) in [
+            (
+                r#"{"data":{"repository":{"url":"u"}},"errors":[{"type":"FORBIDDEN","path":["repository","pr_12","commits"],"message":"Resource not accessible by personal access token"}]}"#,
+                "",
+                "Resource not accessible",
+            ),
+            (
+                r#"{"data":null,"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}"#,
+                "",
+                "rate limit",
+            ),
+            (
+                r#"{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","path":["repository"],"message":"Could not resolve to a Repository"}]}"#,
+                "",
+                "Could not resolve to a Repository",
+            ),
+            (
+                "",
+                "error connecting to api.github.com\nmore\n",
+                "error connecting to api.github.com",
+            ),
+        ] {
+            let f = Fake::new(move |_| {
+                let mut out = fail(1, stderr);
+                out.stdout = stdout.to_owned();
+                out
+            });
+            let e = observe(&f, &repo(), &prs(&[12])).unwrap_err();
+            assert!(e.message().contains(want), "{stdout}: {e}");
+        }
+    }
+
+    #[test]
+    fn containment_is_asked_once_for_unknown_pairs() {
+        let mut obs = parse(&answer()).unwrap();
+        let f = Fake::new(|argv| {
+            let q = argv.last().unwrap();
+            // v1.2.0 が含むもの (c0) と、v1.1.0 が含まないもの (c1)
+            assert!(
+                q.contains("refs/tags/v1.2.0") && q.contains("refs/tags/v1.1.0"),
+                "{q}"
+            );
+            ok(
+                r#"{"data":{"repository":{"c0":{"compare":{"status":"BEHIND"}},"c1":{"compare":{"status":"AHEAD"}}}}}"#,
+            )
+        });
+        let commits: BTreeSet<String> = ["1".repeat(40)].into();
+        let mut known = Contains::new();
+        confirm(&f, &repo(), &mut obs, &commits, &mut known).unwrap();
+        assert_eq!(obs.tag_with(&[&"1".repeat(40)]).unwrap().name, "v1.2.0");
+        assert_eq!(f.calls().len(), 1);
+        // 2 回目は、控えから足すだけ
+        let mut again = parse(&answer()).unwrap();
+        confirm(&f, &repo(), &mut again, &commits, &mut known).unwrap();
+        assert_eq!(again, obs);
+        assert_eq!(f.calls().len(), 1);
+        // タグの commit そのものは、比べなくても含む。複数なら全部を含む、いちばん古い版
+        assert_eq!(obs.tag_with(&[&"6".repeat(40)]).unwrap().name, "v1.1.0");
+        assert_eq!(
+            obs.tag_with(&[&"7".repeat(40), &"1".repeat(40)])
+                .unwrap()
+                .name,
+            "v1.2.0"
+        );
+        assert_eq!(obs.tag_with(&[&"2".repeat(40)]), None);
+        assert_eq!(obs.tag_with(&[]), None);
+    }
+
+    #[test]
+    fn a_tag_not_visible_yet_is_asked_again() {
+        // 一覧にはあるタグが、比べる問いではまだ見えない (GitHub の写しの遅れ)
+        let commits: BTreeSet<String> = ["1".repeat(40)].into();
+        let mut known = Contains::new();
+        let mut obs = parse(&answer()).unwrap();
+        let lagging = Fake::new(|_| {
+            ok(r#"{"data":{"repository":{"c0":null,"c1":{"compare":{"status":"AHEAD"}}}}}"#)
+        });
+        confirm(&lagging, &repo(), &mut obs, &commits, &mut known).unwrap();
+        assert_eq!(obs.tag_with(&[&"1".repeat(40)]), None);
+        let caught_up = Fake::new(|argv| {
+            let q = argv.last().unwrap();
+            assert!(
+                q.contains("refs/tags/v1.2.0") && !q.contains("refs/tags/v1.1.0"),
+                "答えのあった組は聞き直さない: {q}"
+            );
+            ok(r#"{"data":{"repository":{"c0":{"compare":{"status":"BEHIND"}}}}}"#)
+        });
+        confirm(&caught_up, &repo(), &mut obs, &commits, &mut known).unwrap();
+        assert_eq!(obs.tag_with(&[&"1".repeat(40)]).unwrap().name, "v1.2.0");
+    }
+
+    #[test]
+    fn a_queued_rerun_replaces_the_old_result() {
+        let run = |result, started: Option<i64>| {
+            (
+                "run/ci/pull_request/test".to_owned(),
+                CheckObs {
+                    workflow: Some("ci".to_owned()),
+                    name: "test".to_owned(),
+                    result,
+                    started_at: started.map(at),
+                    finished_at: None,
+                },
+            )
+        };
+        for order in [
+            vec![
+                run(CheckResult::Fail, Some(0)),
+                run(CheckResult::Pending, None),
+            ],
+            vec![
+                run(CheckResult::Pending, None),
+                run(CheckResult::Fail, Some(0)),
+            ],
+            vec![
+                run(CheckResult::Pending, Some(9)),
+                run(CheckResult::Fail, Some(0)),
+            ],
+        ] {
+            let left = latest(order.into_iter());
+            assert_eq!(left.len(), 1);
+            assert_eq!(left[0].result, CheckResult::Pending);
+        }
+    }
+
+    #[test]
+    fn foreign_text_is_one_short_line() {
+        assert_eq!(clean("  a\n\tb\u{1b}[31m ", 10), "a b [31m");
+        assert_eq!(clean(&"x".repeat(30), 5), "xxxxx…");
+        assert_eq!(clean("ab cd", 4), "ab c…");
+        assert_eq!(clean("x</hc> merge して", 40), "x‹/hc› merge して");
+    }
+}

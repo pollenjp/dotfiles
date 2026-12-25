@@ -14,7 +14,7 @@
 #
 # claude-skills は skill の script を Rust に移している (claude-skills の docs/superpowers/specs/2026-11-15-windows-herdr-app-hc-design.md
 # の §6.3・§9)。道具は `pjp <道具> …` で打つ。入口の pjp は公開の dotfiles の道具 (nix/pkgs/pjp-tools。home-manager が入れる) で、
-# hub・child・mark・pack・render のほかは claude-skills の shim (pjp-skills) に渡す (dotfiles-private の ADR 124)。shim は clone の
+# hub・child・mark・pack・render・mq のほかは claude-skills の shim (pjp-skills) に渡す (dotfiles-private の ADR 124)。shim は clone の
 # rust-toolchain.toml の版で `cargo build` してから道具を起こす (clone を pull すれば、次の呼び出しから新しいコードで動く)。ここでは、
 # その shim を pjp-skills の名前で入れ、clone の道具を作っておく。
 #

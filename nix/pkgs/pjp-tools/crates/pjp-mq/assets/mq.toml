@@ -1,0 +1,39 @@
+# pjp mq の repo の設定の見本。repo の `.pjp/mq.toml` に置く (既定の branch に入ったものだけが効く)。書いてある値は既定で、置かなければ全部
+# この値になる。知らないキーがあると、その repo では何も進めずに知らせる。
+#
+# 手元の ~/.config/pjp/mq.toml にも同じ [merge]・[release] を書ける (全体の既定)。repo ごとの値は [repos."owner/repo".merge]・
+# [repos."owner/repo".release] に書く。手元の値は、repo の設定より厳しくする方 (機械の merge をやめる・待ちを長くする・承認の期限を短くする
+# など) だけが効き、緩める値は使わない (`pjp mq doctor owner/repo` がわけを出す)。[worker] の idle_seconds (常駐がすることの無いまま
+# 終わるまでの秒。既定 600) は手元の設定だけに書ける。
+schema = 1
+
+[merge]
+# merge を誰がするか
+#   delegate    番の回ってきた会話が、承認した head のまま merge する
+#   shadow      delegate と同じで、機械ならどう merge したかを `pjp mq log` に控える (mechanical に替える前の見比べ)
+#   mechanical  承認した head のままで、競合が無く、check が全部通っていれば、道具が merge する。そうでなければ会話に知らせる
+mode = "delegate"
+# merge の方法 (merge・squash・rebase)。書かなければ GitHub の既定
+# method = "squash"
+# 落ちていても merge を止めない check (`<workflow> / <名前>` か `<名前>`)。ここに無い check は、1 つでも落ちていれば merge しない
+advisory_checks = []
+# check が 1 つも報告されない PR も、mechanical で merge してよいか (false なら会話に番を渡す)
+allow_no_checks = false
+# 承認の期限 (秒)。過ぎたら、聞き直すよう知らせる
+approval_ttl_seconds = 21600
+
+[release]
+# release を誰がどう出すか。none (この repo では release しない) のほかは、今の版ではどれも番の回ってきた会話が repo の手順で出す
+# (none・ai・tag・bump-pr・release-pr-bot・workflow-dispatch)
+strategy = "ai"
+# dotfiles-ref.LINT.IfChange(mq-release-rules)
+# まとめの release を、最後の依頼・merge からこれだけ待って出す (秒)
+debounce_seconds = 60
+# まとめの release を待たせる上限 (最初の merge と最初の依頼の、遅い方からの秒)
+max_hold_seconds = 900
+# 版上げ PR の merge を、release の承認に含めるか
+bump_pr_auto_merge = true
+# 開いている間、ほかの merge と release を止める版上げ PR を見分けるファイル (`*` は / を含まない並び、`**` は含む並び)。branch の名前が
+# release/… か chore/release-… の PR は、これに関わらず版上げ PR とみる
+bump_pr_patterns = ["VERSION"]
+# dotfiles-ref.LINT.ThenChange(nix/README.md:mq-release-rules, nix/pkgs/pjp-tools/crates/pjp-mq/src/observe.rs:mq-release-rules)
