@@ -566,7 +566,8 @@ function Get-GcloudState {
     param($Locations, [string]$Target, $Releases, [string]$Architecture)
     $archSupported = Test-GcloudSupportedArchitecture -Architecture $Architecture
     $cmdExists = Test-Path -LiteralPath $Locations.Cmd -PathType Leaf
-    $missing = if ($cmdExists) { @(Get-GcloudMissingFiles -InstallDir $Locations.InstallDir | Where-Object { $_ }) } else { @(Get-GcloudExpectedFiles) }
+    # if の式は中の @( ) をほどいて返す (0 件は $null、1 件は中身だけ) ので、式の外側を @( ) で包んで配列のままにする ($busy も同じ)
+    $missing = @(if ($cmdExists) { Get-GcloudMissingFiles -InstallDir $Locations.InstallDir | Where-Object { $_ } } else { Get-GcloudExpectedFiles })
     $verFile = if ($cmdExists) { Read-GcloudVersionFile -InstallDir $Locations.InstallDir } else { $null }
     $meta = if ($cmdExists) { Read-GcloudMeta -InstallDir $Locations.InstallDir } else { $null }
     $installed = $verFile
@@ -593,7 +594,7 @@ function Get-GcloudState {
         $resolved = Resolve-GcloudOnPath -PathValue (Get-GcloudMachineUserPath) -Exists { param($p) Test-Path -LiteralPath $p -PathType Leaf }
         $pathKind = Get-GcloudPathKind -Resolved $resolved -BinDir $Locations.BinDir
     }
-    $busy = if ($cmdExists) { @(Get-GcloudBusyProcess -InstallDir $Locations.InstallDir) } else { @() }
+    $busy = @(if ($cmdExists) { Get-GcloudBusyProcess -InstallDir $Locations.InstallDir })
     $plan = Get-GcloudPlan -CmdExists $cmdExists -Installed $installed -Target $Target -MissingFiles $missing -HashMatches $hashMatches
     [pscustomobject]@{
         Architecture  = $Architecture
