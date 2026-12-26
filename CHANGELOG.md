@@ -4,6 +4,26 @@
 
 ## Unreleased
 
+## 1.29.0 — 2026-12-26
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+- Linux・WSL・macOS では、`pjp-tools` (`pjp-hc-child`・`pjp-hc-hub`・`pjp-mq`)・公開 skill (`pjp-hc-child`・`pjp-orca-hub`)・`bootstrap-child-rules`・新規の `bootstrap-mq-config` が更新されます (#650・#652・#654・#656)。稼働中の `pjp mq work` 常駐はバイナリ更新を検知して自発終了し、次回依頼時に新しい版で起動します (#652・#654・#656)。
+- Windows では、`dotfiles-win.exe` (手順 `mq-config` 追加)・`pjp-tools` (`pjp-hc-child`・`pjp-hc-hub`・`pjp-mq` 等)・手順 `child-rules` / `orca-hub`・公開 skill が更新されます (#650・#652・#654・#656)。Orca ハブ `~/o` に新しい雛形が反映され、以降に切る worktree から `pjp mark hook prompt` が有効になります (#652)。
+- ローカルで `~/.config/pjp/child-rules.md` を手動編集している PC では、反映時の `pjp child rules sync` が衝突 (終了コード 3) として差分を出すため、表示された `--force` または `--accept-local` で取り込んでください (#650)。
+- `~/.config/pjp/mq.toml` は、`dotfiles-private` に `pjp/mq.toml` があるホストでは symlink で張られ (手書き変更がある場合は警告し `--force` で `.dotfiles-bak-<日時>` に退避)、非 private ホストでは未配置時のみ既定テンプレート (`assets/user-mq.toml`) が初期配置されます (#656)。
+
+**変わったこと**
+
+- **`pjp-hc-child` の子の運用ルール既定 (`child-rules.md`) を 4 段階性能レベル × CLI 別 `(model, effort)` 対応表へ刷新し、`agy` の `max` 丸め先を `xhigh` に修正しました (#650)。** `nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md` の冒頭と `## CLI` に「子は既定で親と同じ CLI で立て、effort の名前や上限の違いを理由にハブが勝手に別 CLI へ切り替えない」最優先原則を明記し、CLI 非依存の 4 段階性能レベル (`L1 (light)`・`L2 (standard)` (既定)・`L3 (deep)`・`L4 (top)`) の作業分類表と CLI 別 (`claude` / `agy` / `codex`) の `(model, effort)` 対応表へ刷新しました。あわせて `pjp-hc-child` の `agy_effort` の `--effort max` 丸め先を `high` → `xhigh` へ修正し、`HUB_TOML_TEMPLATE` (`[child.agy].max_effort = "xhigh"`・`[child.codex].default_effort = "medium"`)・`USAGE`・テスト・公開 skill (`pjp-hc-child`・`pjp-orca-hub`)・`nix/README.md`・`.claude/skills/pjp-agent-models-check/SKILL.md` を整合しました (設計は dotfiles-private の `docs/adr/190_child_rules_4tier_agy_xhigh_20261226T134645JST/README.md`)。
+
+- **`pjp mq` に `.pjp/mq.toml` 未配置 repo 向けの global `[[defaults]]` と `~/.config/pjp/mq.toml` 配布を追加しました (#656)。** `observe.rs` で既存単一 GraphQL クエリに `visibility`・`isFork` を追加して `.pjp/mq.toml` の有無を `RepoConfigSource::{Absent, Present, InvalidObject}` に分離し、`model.rs` で `schema = 1` 後方互換の `[[defaults]]` (`owner/*` 広域ルールと `owner/repo` 完全一致ルールの 2 種類限定、`name`・`exclude`・`visibility`・`include_forks` フィルタ、安全上限、`release.worker.enabled = true` と `mirror.*` の禁止) と 3 段階解決 (`[[defaults]]` → トップレベル `tighten` → `[repos."..."]` `tighten`)、`submit` 既定 TTL 算出、`pjp mq doctor <repo>` の項目由来表示を実装しました。あわせて手元設定テンプレート `assets/user-mq.toml` と配布ステップ (Linux `nix/scripts/bootstrap-mq-config.sh`・Windows `win/runner/src/steps/mq_config.rs` の手順 `mq-config`)・テスト・README を追加しました (設計は dotfiles-private の `docs/superpowers/specs/2026-12-26-pjp-mq-global-defaults-design.md`・`docs/adr/191_pjp_mq_global_defaults_20261226T174246JST/README.md`)。
+
+- **`pjp mq` の Orca 対応 (識別・通知配送・未読 hook・cc-pages panel 表示・Orca 可視 worktree ワーカー起動) を追加しました (#652・#654)。**
+  - 基盤・通知・安全ガード (#652): `ORCA_WORKTREE_ID` / `ORCA_TERMINAL_HANDLE` による `orca:<machine>/<handle>` 宛先識別と `orca worktree current --json` からのチケット抽出、`parentWorktreeId` あり子 worktree の承認依頼拒否、`pjp.mq` ラベル同期からの Orca 除外、`orca orchestration send` による通知配送 (失敗時は `mqbox` 回収と占有札解放)、Orca ハブ雛形 (`.claude/settings.json`・`.agents/hooks.json`・`.codex/hooks.json`) への `pjp mark hook prompt` 登録と Orca 環境での未読差し込みを追加しました。
+  - cc-pages panel と release ワーカー (#654): `pjp-hc-child` の `push/mq.rs`・`orca/panel.rs` で cc-pages 互換の `type: "markdown"` (`id: "mq-auto"`) キュー状態節を自動注入できるようにし、`[release.worker]` に `backend` (`"auto"` 既定・`"hc"`・`"orca"`) を追加して Orca 由来では `orca worktree create` による独立した可視 worktree ワーカーを起動できるようにしました (日次上限・遮断器・write-ahead 占有札・非注入プロンプト等の安全弁は共通維持)。
+
 ## 1.28.0 — 2026-12-26
 
 **反映のときにすること**
