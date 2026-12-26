@@ -22,11 +22,12 @@
 //! - `pjp mq` の知らせの読み残し (mqbox.rs): prompt は、この端末 (かチケット) 宛てで届いていないものを 1〜3 行にして差し込み、読んだと
 //!   控える (子の報告が届いたときも。`pjp mq` を使っていないマシンでは、箱のディレクトリを 1 回見るだけ)
 //! - panel の出し直し (push.rs の `hook_hc`): stop は label `pjp.panel` の正本を、前に出した時から変わった出し先 (herdr-app の写し・
-//!   cc-pages) にだけ出し直す (続けさせた回も。誤りのある正本は出さない。ターンは止めない。cc-pages の session id は Claude Code の形の
-//!   入力のときだけ)
+//!   cc-pages) にだけ出し直す (続けさせた回も。誤りのある正本は出さない。ターンは止めない。cc-pages の session id は入力の会話の id
+//!   ([`session_of`]))
 //!
 //! - Orca の会話 (`ORCA_WORKTREE_ID` があり `HC_TERMINAL_ID` が無い。Orca のハブの雛形が stop だけを登録する): stop は
-//!   `pjp mark panel` が控えた正本から cc-pages の panel を出し直す (push.rs の `hook_orca`。木は orca/panel.rs)。prompt は何もしない
+//!   `pjp mark panel` が控えた正本から cc-pages の panel を出し直す (push.rs の `hook_orca`。木は orca/panel.rs)。prompt は何もしない。
+//!   どちらもターンを続けさせない ([`orca_event`])
 //!
 //! どんな失敗でも終了コード 0 で終え、失敗は stderr に 1 行出す。stdout は 1 行の ASCII だけの JSON (Claude で何もしないときは空、
 //! Codex は常に valid JSON `{}`、Antigravity は PreInvocation は `{}`、Stop は `{"decision":"allow"}`)。
@@ -80,11 +81,7 @@ pub(super) fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mu
         return exit::OK;
     };
     if crate::orca::active(r) {
-        // Orca の会話: hc の label が無い。stop は cc-pages の panel を出し直すだけ (控えの無い会話では何もしない)。
-        // prompt はすることが無い。どちらも stdout に何も出さない (ターンを止めない)
-        if event == "stop" {
-            crate::push::hook_orca(r, &input, err);
-        }
+        orca_event(r, event, &input, out, err);
         return exit::OK;
     }
     if event == "prompt" {
@@ -202,6 +199,60 @@ fn detect_format(input: &Value) -> Format {
     }
 }
 
+/// hook の `event` で何も知らせず、ターンも続けさせないときの stdout (Claude Code は空、Codex は `{}`、Antigravity は PreInvocation が
+/// `{}`・Stop が `{"decision":"allow"}`)。
+fn pass(out: &mut dyn Write, fmt: Format, event: &str) {
+    match fmt {
+        Format::Claude => {}
+        Format::Antigravity if event == "stop" => emit_json(out, &json!({ "decision": "allow" })),
+        Format::Antigravity | Format::Codex => emit_json(out, &json!({})),
+    }
+}
+
+/// Antigravity の subagent の会話の入力か (`rootConversationId` が違う)。
+fn subagent(input: &Value) -> bool {
+    let id = |key: &str| input[key].as_str().unwrap_or("");
+    let (root, conv) = (id("rootConversationId"), id("conversationId"));
+    !root.is_empty() && !conv.is_empty() && root != conv
+}
+
+/// 入力の会話の id。panel の正本を出し直す cc-pages の会話のトップを決める (`pjp mark panel` が選ぶ id と同じ値。push/ccpages.rs の
+/// `session_id`)。Claude Code と Codex は `session_id`、Antigravity は `conversationId` (会話のトップは根の会話のものなので、subagent の
+/// 会話は None)。
+fn session_of(fmt: Format, input: &Value) -> Option<&str> {
+    match fmt {
+        Format::Claude | Format::Codex => input["session_id"].as_str(),
+        Format::Antigravity => input["conversationId"]
+            .as_str()
+            .filter(|_| !subagent(input)),
+    }
+}
+
+/// ユーザーが止めた・エラーで終わった Antigravity のターンか。
+fn stopped_short(fmt: Format, input: &Value) -> bool {
+    fmt == Format::Antigravity
+        && matches!(
+            input["terminationReason"].as_str(),
+            Some("USER_CANCELED" | "ERROR")
+        )
+}
+
+/// Orca の会話の hook (hc の label が無い)。stop は cc-pages の panel を出し直すだけ (控えの無い会話と、Antigravity の subagent・止めた
+/// ターンでは何もしない)。prompt はすることが無い。どちらもターンを続けさせない。
+fn orca_event(
+    r: &dyn Runner,
+    event: &str,
+    input: &Value,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) {
+    let fmt = detect_format(input);
+    if event == "stop" && !subagent(input) && !stopped_short(fmt, input) {
+        crate::push::hook_orca(r, session_of(fmt, input), err);
+    }
+    pass(out, fmt, event);
+}
+
 /// 前の呼び出しの `lastUserInput` の hash を控えるファイル (`<artifactDirectoryPath>/scratch/` の下。agy が会話ごとに作る dir)
 const LAST_INPUT: &str = "dotfiles-last-user-input";
 
@@ -210,9 +261,7 @@ const LAST_INPUT: &str = "dotfiles-last-user-input";
 /// 送り方によって、番号が続いたまま次の呼び出しに合流する。agy 1.6.3 で確かめた)。控えを読み書きできなければ、ターンの頭だけ。
 /// subagent の会話 (`rootConversationId` が違う) の発言は、ユーザーのものでない
 fn arrived(input: &Value, text: &str) -> bool {
-    let id = |key: &str| input[key].as_str().unwrap_or("");
-    let (root, conv) = (id("rootConversationId"), id("conversationId"));
-    if !root.is_empty() && !conv.is_empty() && root != conv {
+    if subagent(input) {
         return false;
     }
     let first = input["invocationNum"].as_u64().unwrap_or(0) == 0;
@@ -238,11 +287,7 @@ fn arrived(input: &Value, text: &str) -> bool {
 /// 発言が届いたとき: pjp.asking を外し、文脈を返す。
 fn prompt(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnMut(&str)) {
     let fmt = detect_format(input);
-    let noop = |out: &mut dyn Write| {
-        if matches!(fmt, Format::Antigravity | Format::Codex) {
-            emit_json(out, &json!({}));
-        }
-    };
+    let noop = |out: &mut dyn Write| pass(out, fmt, "prompt");
     let text = match fmt {
         Format::Claude | Format::Codex => input["prompt"].as_str(),
         Format::Antigravity => input["lastUserInput"]
@@ -338,17 +383,8 @@ fn emit_prompt(out: &mut dyn Write, fmt: Format, ctx: &str) {
 /// ターンの終わり: panel の木の漏れ・欄の誤り・開いていない panel があれば、1 回目だけ文脈を返して続けさせる。panel の正本は毎回出し直す。
 fn stop(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnMut(&str)) {
     let fmt = detect_format(input);
-    let allow = |out: &mut dyn Write| match fmt {
-        Format::Claude => {}
-        Format::Antigravity => emit_json(out, &json!({ "decision": "allow" })),
-        Format::Codex => emit_json(out, &json!({})),
-    };
-    if fmt == Format::Antigravity
-        && matches!(
-            input["terminationReason"].as_str(),
-            Some("USER_CANCELED" | "ERROR")
-        )
-    {
+    let allow = |out: &mut dyn Write| pass(out, fmt, "stop");
+    if stopped_short(fmt, input) {
         allow(out);
         return;
     }
@@ -360,10 +396,7 @@ fn stop(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnMut
         allow(out);
         return;
     };
-    // panel の正本を出し直すときの cc-pages の session id (Claude Code の会話だけ。cc-pages の会話のトップは Claude Code の session で決まる)
-    let session = (fmt == Format::Claude)
-        .then(|| input["session_id"].as_str())
-        .flatten();
+    let session = session_of(fmt, input);
     if again {
         // 続けさせた回: もう続けさせない
         crate::push::hook_hc(r, &id, &term, session, note);

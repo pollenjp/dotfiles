@@ -10,6 +10,12 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "pjp mark hook stop"
+      }
     ]
   }
 }

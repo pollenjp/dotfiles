@@ -7,7 +7,7 @@
 //! - タブ: 控え `<scratchpad>/hub-panel-tab.json` (`{"page": "<browserPageId>", "url": "<URL>"}`) が無ければ
 //!   `orca tab create --url <URL> --split right --json` で開いて控える。控えがあれば開かない (ユーザーが閉じたタブを開き直さない。
 //!   `orca tab list` にあれば「開いている」、無ければ「閉じた」と出す)
-//! - cc-pages へ出せない (cc-pages が無い・session id が無い) なら、タブを開かずに「panel は使わない」と出す (終了コード 0)
+//! - cc-pages へ出せない (cc-pages が無い・古い) なら、タブを開かずに「panel は使わない」と出す (終了コード 0)
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

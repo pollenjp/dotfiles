@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use pjp_core::process::Cmd;
+use pjp_core::text::sha256_hex;
 use pjp_core::{Error, Result, paths};
 use serde_json::Value;
 
@@ -27,6 +28,36 @@ const ORCA_TIMEOUT: Duration = Duration::from_secs(120);
 /// Orca の端末の中か。`HC_TERMINAL_ID` があれば hc の会話 (herdr-app) なので false。
 pub fn active(r: &dyn Runner) -> bool {
     r.env("HC_TERMINAL_ID").is_none() && r.env("ORCA_WORKTREE_ID").is_some()
+}
+
+/// Orca の端末の handle の env (`term_<UUID>` など。無い端末もある)。
+pub(crate) const HANDLE_ENV: &str = "ORCA_TERMINAL_HANDLE";
+
+/// 会話の id を渡さない agent の会話で、session id の代わりに使う鍵 (使う順)。Orca の会話でなければ空。
+///
+/// 1. 端末の handle から `orca-<handle>` (session id に使えない字は `-` にする。handle の `_` もそう)
+/// 2. worktree の id (`<repoId>::<path>`) から `orca-wt-<SHA-256 の頭 16 桁>`
+///
+/// 同じ端末の hook も同じ env を持つので、同じ鍵になる。
+pub(crate) fn fallback_sessions(r: &dyn Runner) -> Vec<String> {
+    if !active(r) {
+        return Vec::new();
+    }
+    let handle = r.env(HANDLE_ENV).map(|h| {
+        let id: String = h
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        format!("orca-{id}")
+    });
+    let worktree = r
+        .env("ORCA_WORKTREE_ID")
+        .map(|w| format!("orca-wt-{}", &sha256_hex(w.as_bytes())[..16]));
+    handle
+        .into_iter()
+        .chain(worktree)
+        .filter(|id| crate::push::ccpages::valid_session(id))
+        .collect()
 }
 
 /// Orca の CLI。

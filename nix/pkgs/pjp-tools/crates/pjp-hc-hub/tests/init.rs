@@ -688,14 +688,31 @@ fn orca_flavor_makes_home_o_with_its_templates() {
         "pjp-orca-hub の pjp hub init でハブの決まりのファイルを書く",
     );
     assert!(!t.hub.exists(), "~/h は作らない");
-    // Orca のハブの hook は guard と、ターンの終わりに cc-pages の panel を出し直す Stop (答え待ちの印の hook は無い)
-    let v = settings_of(&o);
-    let hooks: Vec<&String> = v["hooks"].as_object().unwrap().keys().collect();
-    assert_eq!(hooks, ["PreToolUse", "Stop"], "{v}");
-    assert_eq!(
-        v["hooks"]["Stop"][0]["hooks"][0]["command"], "pjp mark hook stop; exit 0",
-        "{v}"
-    );
+    // Orca のハブの hook は、どのエージェントも guard と、ターンの終わりに cc-pages の panel を出し直す Stop (答え待ちの印の hook は無い)
+    let settings = settings_of(&o);
+    let agy = json_at(&o, ".agents/hooks.json");
+    let codex = json_at(&o, ".codex/hooks.json");
+    for (hooks, stop, want) in [
+        (
+            &settings["hooks"],
+            "/Stop/0/hooks/0/command",
+            "pjp mark hook stop; exit 0",
+        ),
+        (
+            &agy["pjp-orca-hub"],
+            "/Stop/0/command",
+            "pjp mark hook stop",
+        ),
+        (
+            &codex["hooks"],
+            "/Stop/0/hooks/0/command",
+            "pjp mark hook stop",
+        ),
+    ] {
+        let events: Vec<&String> = hooks.as_object().unwrap().keys().collect();
+        assert_eq!(events, ["PreToolUse", "Stop"], "{hooks}");
+        assert_eq!(hooks.pointer(stop).unwrap(), want, "{hooks}");
+    }
     // AGENTS.md の Windows のハブの場所は、Windows ではハブの場所、ほかの OS では印のまま
     let agents = std::fs::read_to_string(o.join("AGENTS.md")).unwrap();
     let want = if cfg!(windows) {
@@ -709,6 +726,34 @@ fn orca_flavor_makes_home_o_with_its_templates() {
     assert!(stdout(&again).contains("差は無い"), "{}", stdout(&again));
     let check = t.run(&["check", "--flavor", "orca"], None);
     assert_eq!(check.status.code(), Some(0), "{}", stdout(&check));
+}
+
+/// Antigravity と Codex CLI の hook が guard だけだった前の版のハブは、check が差を出し、init が Stop を足して commit する
+#[test]
+fn orca_hubs_with_the_guard_only_hooks_get_the_stop_hooks() {
+    let t = T::new("orca-guard-only");
+    let o = t.sb.home.join("o");
+    t.made(&["--flavor", "orca"]);
+    let rels = [".agents/hooks.json", ".codex/hooks.json"];
+    for (rel, root) in rels.iter().zip(["pjp-orca-hub", "hooks"]) {
+        let mut v = json_at(&o, rel);
+        v[root].as_object_mut().unwrap().remove("Stop");
+        std::fs::write(rel_path(&o, rel), format!("{v:#}\n")).unwrap();
+    }
+    t.git(&o, &["commit", "-q", "-a", "-m", "guard only"]);
+    let check = t.run(&["check", "--flavor", "orca"], None);
+    assert_eq!(check.status.code(), Some(1), "{}", stdout(&check));
+    let out = t.made(&["--flavor", "orca"]);
+    for rel in rels {
+        assert!(stdout(&check).contains(rel), "{rel}: {}", stdout(&check));
+        assert!(stdout(&out).contains(rel), "{rel}: {}", stdout(&out));
+        assert_eq!(
+            std::fs::read(rel_path(&o, rel)).unwrap(),
+            template_of(&t.sb.home, Flavor::Orca, rel),
+            "{rel}"
+        );
+    }
+    assert_eq!(t.commits(&o), 3);
 }
 
 #[test]
@@ -914,8 +959,12 @@ fn windows_dir_case_and_slashes_are_the_same_hub() {
 }
 
 fn settings_of(d: &Path) -> serde_json::Value {
-    serde_json::from_str(&std::fs::read_to_string(d.join(".claude").join("settings.json")).unwrap())
-        .unwrap()
+    json_at(d, ".claude/settings.json")
+}
+
+/// ハブの中のパス `rel` の JSON。
+fn json_at(d: &Path, rel: &str) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(rel_path(d, rel)).unwrap()).unwrap()
 }
 
 /// 前の雛形は、private な足し分の `skillOverrides` (話題ごとの skill を説明つきにする) を settings.json に重ねていた。作り済みのハブに残ったものは、

@@ -101,7 +101,7 @@ pub fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write) -> Result<u8> {
         );
     }
 
-    let own = r.env("ORCA_TERMINAL_HANDLE");
+    let own = r.env(super::HANDLE_ENV);
     let terminals = orca.json(&["terminal", "list", "--worktree", &target.selector()])?;
     let others: Vec<String> = terminals["terminals"]
         .as_array()
