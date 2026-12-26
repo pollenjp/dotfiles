@@ -38,6 +38,7 @@ impl Home {
             .env("XDG_CONFIG_HOME", self.path("config"))
             .env_remove("HC_TERMINAL_ID")
             .env_remove("ORCA_WORKTREE_ID")
+            .env_remove("ORCA_TERMINAL_HANDLE")
             .env_remove("PJP_MQ")
             .env_remove("PJP_NOW")
             .stdin(Stdio::null());

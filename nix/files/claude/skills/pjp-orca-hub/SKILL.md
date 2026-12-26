@@ -75,8 +75,8 @@ Orca の worktree は Orca を通してだけ消す (`git worktree remove`・wor
 Windows の `%USERPROFILE%\o` は、dotfiles の Windows の runner (手順 orca-hub) が `pjp hub init --flavor orca` で作り・直す。ほかの OS は、ハブに
 するマシンで打つ (`check --flavor orca` は差を見るだけ、`--dir '<一時ディレクトリ>'` は雛形を試す)。
 
-- 雛形は dotfiles の `nix/pkgs/pjp-tools/crates/pjp-hc-hub/assets/hub/orca/`。hook は guard と、Claude Code のターンの終わりに panel を出し直す
-  Stop だけ。`~/h` に `--flavor orca`、`~/o` に `--flavor` なしを打つと、何も書かずに止まる
+- 雛形は dotfiles の `nix/pkgs/pjp-tools/crates/pjp-hc-hub/assets/hub/orca/`。hook は guard・発言時の `pjp mq` 未読差し込み (`prompt`) と、
+  Claude Code 用の panel 出し直し (`stop`)。`~/h` に `--flavor orca`、`~/o` に `--flavor` なしを打つと、何も書かずに止まる
 - **Orca に登録する** (一度だけ): Windows は runner が登録する。ほかの OS はユーザーが Orca の画面の Add Project で `~/o` を開くか、Orca の端末で
   `orca repo add --path '<~/o の絶対パス>' --json`
 

@@ -112,7 +112,7 @@ unfinished → --workspace-status in-progress、show は Orca の worktree の�
 path が同じ worktree に効く (repo の本体の checkout には済んだ印を付けない)。--terminal・video は使わない (video は何もしない)。
 panel '<panel.json の絶対パス>' [--session <id>] は label を付けず、上の「panel を出す」の cc-pages だけに出し、正本のパスを session ごとに
 控える。panel --clear は控えを消して cc-pages panel --clear を打つ。hook stop は、控えのある会話の正本を、木を引き直して出し直す (前に
-出した中身と同じなら出さない。失敗しても黙って 0。Orca のハブの雛形が 'pjp mark hook stop; exit 0' で登録する)。hook prompt は何もしない。
+出した中身と同じなら出さない。失敗しても黙って 0。Orca のハブの雛形が 'pjp mark hook stop; exit 0' で登録する)。hook prompt は pjp mq の知らせの読み残しがあれば 1〜3 行差し込んで既読化する (答え待ちのコメントは触らない)。
 ";
 
 /// 名前の頭に置かない印 (pjp-spaces の印。旧 herdr の印を継いだもの。名前と見分けがつかなくなる)。

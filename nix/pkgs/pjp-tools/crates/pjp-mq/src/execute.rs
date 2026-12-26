@@ -19,6 +19,7 @@ use pjp_hc_child::deliver::{self as typing, After};
 use pjp_hc_child::hc::{Hc, Runner, first_line, label_of};
 use pjp_hc_child::mark::LABEL_TICKET;
 use pjp_hc_child::mqbox::{AckState, tagged, turn_is_live};
+use pjp_hc_child::orca::{self, Orca};
 use serde_json::{Value, json};
 
 use crate::decide::{
@@ -43,6 +44,8 @@ const API_TIMEOUT: Duration = Duration::from_secs(60);
 pub const DISPATCH_LEASE_OWNER: &str = "pjp-mq:workflow-dispatch";
 /// 知らせを送る前に hc へ聞く待ち。
 const HC_TIMEOUT: Duration = Duration::from_secs(20);
+/// Orca へ知らせを送る待ち。
+const ORCA_TIMEOUT: Duration = Duration::from_secs(20);
 /// 端末へ送る知らせの古さの上限 (秒)。これより古いものは、読む側だけが見せる。
 const PUSH_SECS: i64 = 86_400;
 /// ターンの途中の会話へ、送るのを控える長さ (出来事からの秒)。依頼した会話は続けて `pjp mq wait` を打つので、その前に送ると、同じ知らせが
@@ -1312,22 +1315,30 @@ pub fn deliver(r: &dyn Runner, store: &Store, repo: &RepoStore) -> Result<Vec<St
                 settle(repo, &dest, &ev.id, AckState::Read, "番が過ぎた", now)?;
                 continue;
             }
-            let here = r.env("HC_TERMINAL_ID");
-            if here.is_some() && here == target.terminal {
+            if is_self_target(r, target) {
                 // 会話が自分で打った tick・submit: 自分の端末には送らず、出力で知らせる
                 if settle(repo, &dest, &ev.id, AckState::Read, "tick", now)? {
                     lines.push(format!("この会話へ: {}", message(ev)));
                 }
                 continue;
             }
-            let term = terminal_of(r, target);
-            if now.secs - ev.at.secs < MID_TURN_SECS && term.as_ref().is_ok_and(mid_turn) {
-                continue;
-            }
+            let hc_term = if target.via == "orca" {
+                None
+            } else {
+                let term = terminal_of(r, target);
+                if now.secs - ev.at.secs < MID_TURN_SECS && term.as_ref().is_ok_and(mid_turn) {
+                    continue;
+                }
+                Some(term)
+            };
             if !settle(repo, &dest, &ev.id, AckState::Sending, "push", now)? {
                 continue;
             }
-            let (state, note) = match term.and_then(|_| push(r, target, ev)) {
+            let pushed = match hc_term {
+                None => push_orca(r, target, ev),
+                Some(term) => term.and_then(|_| push(r, target, ev)),
+            };
+            let (state, note) = match pushed {
                 Ok(note) => (AckState::Pushed, note),
                 Err(why) => (AckState::Failed, why),
             };
@@ -1408,8 +1419,8 @@ pub fn facts(ev: &OutboxEvent) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("・"))
 }
 
-/// 端末へ送る文 (札つき)。
-fn pushed_text(ev: &OutboxEvent) -> String {
+/// 知らせの本文 (release 完了時は版や URL の行も添える)。
+fn notice_body(ev: &OutboxEvent) -> String {
     let mut text = message(ev);
     // PR の URL は付けない (hook が、子の報告の PR とみて panel の木の漏れを知らせる)
     if ev.kind == EventKind::Released
@@ -1417,7 +1428,65 @@ fn pushed_text(ev: &OutboxEvent) -> String {
     {
         text.push_str(&format!("\n{f}"));
     }
-    tagged(&text)
+    text
+}
+
+/// 端末へ送る文 (hc 用の札つき)。
+fn pushed_text(ev: &OutboxEvent) -> String {
+    tagged(&notice_body(ev))
+}
+
+/// この呼び出し自身の端末宛てか (自分で打った tick・submit は出力で知らせ、自分へ送信しない)。
+fn is_self_target(r: &dyn Runner, target: &CallerInfo) -> bool {
+    match target.via.as_str() {
+        "orca" => {
+            orca::active(r)
+                && orca::terminal_handle(r).is_some()
+                && orca::terminal_handle(r) == target.terminal
+        }
+        _ => {
+            let here = r.env("HC_TERMINAL_ID");
+            here.is_some() && here == target.terminal
+        }
+    }
+}
+
+/// Orca の宛先端末 (`ORCA_TERMINAL_HANDLE`) へ `orca orchestration send --type notification` で送る。
+fn push_orca(
+    r: &dyn Runner,
+    target: &CallerInfo,
+    ev: &OutboxEvent,
+) -> std::result::Result<String, String> {
+    let Some(handle) = target.terminal.as_deref() else {
+        return Err("Orca の端末 handle の無い会話なので送らない".to_owned());
+    };
+    let orca = Orca::with_timeout(r, ORCA_TIMEOUT).map_err(|e| e.message().to_owned())?;
+    let subject = format!("[pjp mq] {}", first_line(&ev.summary));
+    let body = notice_body(ev);
+    let res = orca
+        .json(&[
+            "orchestration",
+            "send",
+            "--to",
+            handle,
+            "--type",
+            "notification",
+            "--subject",
+            &subject,
+            "--body",
+            &body,
+        ])
+        .map_err(|e| e.message().to_owned())?;
+    let msg_id = res["messageId"]
+        .as_str()
+        .or_else(|| res["message"]["id"].as_str())
+        .or_else(|| res["id"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    Ok(match msg_id {
+        Some(id) => format!("Orca で送った ({id})"),
+        None => "Orca で送った".to_owned(),
+    })
 }
 
 /// 宛先の端末の今 (`hc get --json` の答え)。送ってよい端末でなければ、わけ。

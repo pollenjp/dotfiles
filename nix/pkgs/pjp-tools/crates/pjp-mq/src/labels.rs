@@ -187,7 +187,7 @@ fn collect_repo(
     for m in &pending_merges {
         if m.callers
             .iter()
-            .any(|c| c.terminal.as_deref() == Some(addr))
+            .any(|c| c.via == "hc" && c.terminal.as_deref() == Some(addr))
         {
             has_pending_here = true;
             *count += 1;
@@ -203,7 +203,7 @@ fn collect_repo(
 
     let pending_releases = state.pending_releases();
     for q in &pending_releases {
-        if q.caller.terminal.as_deref() == Some(addr) {
+        if q.caller.via == "hc" && q.caller.terminal.as_deref() == Some(addr) {
             has_pending_here = true;
             *count += 1;
             counted_intents.insert(q.id.clone());
@@ -257,7 +257,7 @@ fn collect_repo(
         let targeted: Vec<String> = ev
             .targets
             .iter()
-            .filter(|t| t.terminal.as_deref() == Some(addr))
+            .filter(|t| t.via == "hc" && t.terminal.as_deref() == Some(addr))
             .map(crate::model::CallerInfo::key)
             .collect();
         if targeted.is_empty() {
@@ -293,13 +293,17 @@ fn collect_repo(
 fn repo_terminals(state: &LocalState) -> BTreeMap<String, Option<String>> {
     let mut out: BTreeMap<String, Option<String>> = BTreeMap::new();
     for rec in &state.intents {
-        if let Some(addr) = &rec.caller.terminal {
+        if rec.caller.via == "hc"
+            && let Some(addr) = &rec.caller.terminal
+        {
             out.insert(addr.clone(), rec.caller.ticket.clone());
         }
     }
     for ev in &state.events {
         for t in &ev.targets {
-            if let Some(addr) = &t.terminal {
+            if t.via == "hc"
+                && let Some(addr) = &t.terminal
+            {
                 out.entry(addr.clone()).or_insert_with(|| t.ticket.clone());
             }
         }
@@ -690,5 +694,28 @@ mod tests {
         let v: Value = serde_json::from_str(&s).unwrap();
         assert_eq!(v["state"], "action");
         assert_eq!(v["count"], 12);
+    }
+
+    #[test]
+    fn ignores_orca_callers_when_syncing_hc_labels() {
+        let w = World::default();
+        let f = w.fake();
+        let store = Store::open(&f).unwrap();
+        let repo = store.repo(&repo_key("owner/dotfiles"));
+        let orca_caller = crate::model::CallerInfo {
+            via: "orca".to_owned(),
+            ticket: Some("ABC-1".to_owned()),
+            terminal: Some("term_hub".to_owned()),
+            machine: Some("host-a".to_owned()),
+            ..crate::model::CallerInfo::default()
+        };
+        repo.append_intent(&record("m1", 0, orca_caller, merge(12, 'a', 3600)))
+            .unwrap();
+        sync_for_repo(&f, &store, &repo, at(10));
+        assert!(
+            f.lines("hc ").is_empty(),
+            "Orca の端末 handle には hc get / hc label を打たない: {:?}",
+            f.calls()
+        );
     }
 }
