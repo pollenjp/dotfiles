@@ -456,12 +456,16 @@ pub const WORKER_LEASE_PREFIX: &str = "mq-worker:";
 /// release 専用ワーカーの起動控え (二重起動防止)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerLeaseRecord {
-    /// hc の端末名 (`pjp-mq-rel-<short>`)。
+    /// hc の端末名または Orca の worktree 名 (`pjp-mq-rel-<short>`)。
     pub name: String,
-    /// 起動した端末の住所 (起動中は None)。
+    /// 起動した端末の住所 (hc の端末住所または Orca の端末 handle。起動中は None)。
     pub terminal: Option<String>,
     /// herdr-app の space ID (作成できたときのみ)。
     pub space: Option<String>,
+    /// Orca の worktree ID (Orca バックエンドで作成できたときのみ。省略可)。
+    pub worktree: Option<String>,
+    /// 起動バックエンド (`"hc"`・`"orca"`。省略可)。
+    pub backend: Option<String>,
     pub spawned_at: Timestamp,
 }
 
@@ -477,20 +481,27 @@ impl WorkerLeaseRecord {
         if let Some(s) = &self.space {
             v["space"] = json!(s);
         }
+        if let Some(w) = &self.worktree {
+            v["worktree"] = json!(w);
+        }
+        if let Some(b) = &self.backend {
+            v["backend"] = json!(b);
+        }
         v
     }
 
     pub fn from_json(v: &Value) -> Option<Self> {
+        let opt = |k: &str| {
+            v[k].as_str()
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+        };
         Some(Self {
             name: v["name"].as_str().filter(|s| !s.is_empty())?.to_owned(),
-            terminal: v["terminal"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .map(ToOwned::to_owned),
-            space: v["space"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .map(ToOwned::to_owned),
+            terminal: opt("terminal"),
+            space: opt("space"),
+            worktree: opt("worktree"),
+            backend: opt("backend"),
             spawned_at: parse_time(v["spawned_at"].as_str()?).ok()?,
         })
     }
@@ -989,6 +1000,35 @@ impl WorkerEffort {
     }
 }
 
+/// release 専用ワーカーの起動バックエンド (`[release.worker].backend`)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WorkerBackend {
+    /// 依頼元・代表会話の `via` と実行環境から自動選定 (既定)。
+    #[default]
+    Auto,
+    /// hc + herdr-app の可視 space で起動する。
+    Hc,
+    /// Orca の可視 worktree で起動する。
+    Orca,
+}
+
+impl WorkerBackend {
+    pub const ALL: [WorkerBackend; 3] =
+        [WorkerBackend::Auto, WorkerBackend::Hc, WorkerBackend::Orca];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            WorkerBackend::Auto => "auto",
+            WorkerBackend::Hc => "hc",
+            WorkerBackend::Orca => "orca",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|b| b.name() == name)
+    }
+}
+
 /// release 専用ワーカーの日次自動起動上限の既定。
 pub const DEFAULT_WORKER_DAILY_LIMIT: u32 = 3;
 /// release 専用ワーカーの日次自動起動上限として許す最大値。
@@ -1005,8 +1045,10 @@ pub struct ReleaseWorkerConfig {
     pub cli: Option<WorkerCli>,
     /// 起動時の effort (既定 high)。
     pub effort: WorkerEffort,
-    /// 起動先の hc machine (省略時は自動/local)。
+    /// 起動先の hc machine または Orca environment (省略時は自動/local)。
     pub machine: Option<String>,
+    /// 起動バックエンド (`auto` 既定・`hc`・`orca`)。
+    pub backend: WorkerBackend,
 }
 
 impl Default for ReleaseWorkerConfig {
@@ -1017,6 +1059,7 @@ impl Default for ReleaseWorkerConfig {
             cli: None,
             effort: WorkerEffort::High,
             machine: None,
+            backend: WorkerBackend::Auto,
         }
     }
 }
@@ -1186,7 +1229,14 @@ const RELEASE_KEYS: [&str; 13] = [
     "worker",
 ];
 /// `[release.worker]` に書けるキー。
-const RELEASE_WORKER_KEYS: [&str; 5] = ["enabled", "daily_limit", "cli", "effort", "machine"];
+const RELEASE_WORKER_KEYS: [&str; 6] = [
+    "enabled",
+    "daily_limit",
+    "cli",
+    "effort",
+    "machine",
+    "backend",
+];
 /// `[mirror]` に書けるキー。
 const MIRROR_KEYS: [&str; 3] = ["enabled", "label_prefix", "allowed_actors"];
 
@@ -1218,6 +1268,7 @@ struct Layer {
     worker_cli: Option<WorkerCli>,
     worker_effort: Option<WorkerEffort>,
     worker_machine: Option<String>,
+    worker_backend: Option<WorkerBackend>,
     mirror_enabled: Option<bool>,
     mirror_label_prefix: Option<String>,
     mirror_allowed_actors: Option<Vec<String>>,
@@ -1499,6 +1550,13 @@ impl Layer {
                     &WorkerEffort::ALL.map(WorkerEffort::name),
                 )?;
                 out.worker_machine = machine_text(w, wat, "machine")?;
+                out.worker_backend = named(
+                    w,
+                    wat,
+                    "backend",
+                    WorkerBackend::from_name,
+                    &WorkerBackend::ALL.map(WorkerBackend::name),
+                )?;
             }
         }
         if let Some(mir) = sub(t, at, "mirror")? {
@@ -1567,6 +1625,7 @@ pub fn repo_config(content: Option<&str>) -> Result<MqConfig> {
         worker_enabled => c.release.worker.enabled,
         worker_daily_limit => c.release.worker.daily_limit,
         worker_effort => c.release.worker.effort,
+        worker_backend => c.release.worker.backend,
         mirror_enabled => c.mirror.enabled,
         mirror_label_prefix => c.mirror.label_prefix,
         mirror_allowed_actors => c.mirror.allowed_actors,
@@ -1802,6 +1861,13 @@ fn tighten(c: &mut MqConfig, l: &Layer, from: &str, notes: &mut Vec<String>) {
         (Some(m), None) => c.release.worker.machine = Some(m.clone()),
         (Some(m), Some(r)) if m != r => {
             loose("release.worker.machine", "repo が machine を決めている");
+        }
+        _ => {}
+    }
+    match (l.worker_backend, c.release.worker.backend) {
+        (Some(b), WorkerBackend::Auto) => c.release.worker.backend = b,
+        (Some(b), repo_b) if b != repo_b => {
+            loose("release.worker.backend", "repo が backend を決めている");
         }
         _ => {}
     }
@@ -2700,6 +2766,7 @@ release_workflow = "other-pub.yml"
         assert_eq!(def.release.worker.cli, None);
         assert_eq!(def.release.worker.effort, WorkerEffort::High);
         assert_eq!(def.release.worker.machine, None);
+        assert_eq!(def.release.worker.backend, WorkerBackend::Auto);
 
         // 明示指定を全部読む
         let c = repo_config(Some(
@@ -2713,6 +2780,7 @@ daily_limit = 5
 cli = "agy"
 effort = "max"
 machine = "box-a"
+backend = "orca"
 "#,
         ))
         .unwrap();
@@ -2721,6 +2789,7 @@ machine = "box-a"
         assert_eq!(c.release.worker.cli, Some(WorkerCli::Agy));
         assert_eq!(c.release.worker.effort, WorkerEffort::Max);
         assert_eq!(c.release.worker.machine.as_deref(), Some("box-a"));
+        assert_eq!(c.release.worker.backend, WorkerBackend::Orca);
 
         // daily_limit = 0 は許可 (起動不可として扱う)
         let zero = repo_config(Some(
@@ -2752,6 +2821,10 @@ machine = "box-a"
             (
                 "schema = 1\n[release.worker]\nmachine = \"-bad\"\n",
                 "先頭の -",
+            ),
+            (
+                "schema = 1\n[release.worker]\nbackend = \"t3\"\n",
+                "auto・hc・orca",
             ),
         ] {
             let e = repo_config(Some(bad)).unwrap_err();
@@ -2786,6 +2859,7 @@ daily_limit = 10
 cli = "codex"
 effort = "max"
 machine = "box-b"
+backend = "hc"
 "#,
             "mq.toml",
         )
@@ -2795,17 +2869,18 @@ machine = "box-b"
         base.release.worker.effort = WorkerEffort::High;
         let (got, notes) = looser.apply(&repo, base.clone());
         assert_eq!(got, base);
-        assert_eq!(notes.len(), 5, "{notes:?}");
+        assert_eq!(notes.len(), 6, "{notes:?}");
 
-        // repo が cli / machine 未指定なら手元設定が効く
+        // repo が cli / machine / backend 未指定 (auto) なら手元設定が効く
         let fill = UserConfig::parse(
-            "schema = 1\n[release.worker]\ncli = \"codex\"\nmachine = \"box-c\"\n",
+            "schema = 1\n[release.worker]\ncli = \"codex\"\nmachine = \"box-c\"\nbackend = \"orca\"\n",
             "mq.toml",
         )
         .unwrap();
         let (got, notes) = fill.apply(&repo, def);
         assert_eq!(got.release.worker.cli, Some(WorkerCli::Codex));
         assert_eq!(got.release.worker.machine.as_deref(), Some("box-c"));
+        assert_eq!(got.release.worker.backend, WorkerBackend::Orca);
         assert!(notes.is_empty(), "{notes:?}");
     }
 
@@ -2846,11 +2921,37 @@ machine = "box-b"
                 name: "pjp-mq-rel-demo-0001".to_owned(),
                 terminal: Some("t99".to_owned()),
                 space: Some("sp99".to_owned()),
+                worktree: None,
+                backend: Some("hc".to_owned()),
                 spawned_at: at(0),
             }),
         };
         assert!(l.is_worker() && !l.is_turn() && !l.is_dispatch());
         assert_eq!(Lease::from_json(&l.to_json()), Some(l));
+
+        // 旧形式 (worktree / backend なし) と Orca 形式の WorkerLeaseRecord も読める
+        let old_worker = json!({
+            "name": "pjp-mq-rel-demo-0001",
+            "terminal": "t99",
+            "space": "sp99",
+            "spawned_at": iso(at(0)),
+        });
+        let parsed = WorkerLeaseRecord::from_json(&old_worker).unwrap();
+        assert_eq!(parsed.worktree, None);
+        assert_eq!(parsed.backend, None);
+
+        let orca_worker = WorkerLeaseRecord {
+            name: "pjp-mq-rel-demo-0002".to_owned(),
+            terminal: Some("term_rel".to_owned()),
+            space: None,
+            worktree: Some("repo-1::/w/rel".to_owned()),
+            backend: Some("orca".to_owned()),
+            spawned_at: at(10),
+        };
+        assert_eq!(
+            WorkerLeaseRecord::from_json(&orca_worker.to_json()),
+            Some(orca_worker)
+        );
     }
 
     #[test]

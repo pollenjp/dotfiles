@@ -50,6 +50,21 @@ pub fn is_child_worktree(w: &Value) -> bool {
     text(w, "parentWorktreeId").is_some()
 }
 
+/// `orca <args> --json` の失敗種別 (時間切れか、コマンド失敗・拒否か)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JsonError {
+    TimedOut(String),
+    Failed(String),
+}
+
+impl JsonError {
+    pub fn message(&self) -> &str {
+        match self {
+            Self::TimedOut(m) | Self::Failed(m) => m,
+        }
+    }
+}
+
 /// Orca の CLI。
 pub struct Orca<'a> {
     r: &'a dyn Runner,
@@ -77,8 +92,8 @@ impl<'a> Orca<'a> {
         Ok(Self { r, bin, timeout })
     }
 
-    /// `orca <args> --json` を打ち、答えの `result` を返す。断られた・落ちたら Err。
-    pub fn json(&self, args: &[&str]) -> Result<Value> {
+    /// `orca <args> --json` を打ち、答えの `result` を返す。時間切れとそれ以外の失敗を区別して返す。
+    pub fn try_json(&self, args: &[&str]) -> std::result::Result<Value, JsonError> {
         let shown = format!("orca {}", args.join(" "));
         let out = self
             .r
@@ -88,28 +103,34 @@ impl<'a> Orca<'a> {
                     .arg("--json")
                     .timeout(self.timeout),
             )
-            .map_err(|e| Error::failure(format!("{shown} を打てません: {e}")))?;
+            .map_err(|e| JsonError::Failed(format!("{shown} を打てません: {e}")))?;
         if out.timed_out {
-            return Err(Error::failure(format!(
+            return Err(JsonError::TimedOut(format!(
                 "{shown} が {} 秒で返りません",
                 self.timeout.as_secs()
             )));
         }
         match json_in(&out.stdout) {
             Some(v) if v["ok"] == Value::Bool(true) && out.success() => Ok(v["result"].clone()),
-            Some(v) if v["ok"] == Value::Bool(false) => Err(Error::failure(format!(
+            Some(v) if v["ok"] == Value::Bool(false) => Err(JsonError::Failed(format!(
                 "{shown} が断った ({}: {})",
                 v["error"]["code"].as_str().unwrap_or("?"),
                 first_line(v["error"]["message"].as_str().unwrap_or_default())
             ))),
-            _ if !out.success() => Err(Error::failure(format!(
+            _ if !out.success() => Err(JsonError::Failed(format!(
                 "{shown} が落ちました: {}",
                 first_line(&out.stderr)
             ))),
-            _ => Err(Error::failure(format!(
+            _ => Err(JsonError::Failed(format!(
                 "{shown} の出力を JSON として読めません"
             ))),
         }
+    }
+
+    /// `orca <args> --json` を打ち、答えの `result` を返す。断られた・落ちたら Err。
+    pub fn json(&self, args: &[&str]) -> Result<Value> {
+        self.try_json(args)
+            .map_err(|e| Error::failure(e.message().to_owned()))
     }
 
     /// この会話の worktree (`orca worktree current`)。

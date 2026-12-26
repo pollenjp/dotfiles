@@ -517,6 +517,18 @@ pub struct State {
     pub orca_send_error: Option<String>,
     /// `orca orchestration send` の途中で、道具の process が落ちる。
     pub crash_on_orca_send: bool,
+    /// `orca repo list` の登録 repo (`(id, canonicalKey)`。空なら既定で `("repo-1", "github.com/owner/demo-repo")`)。
+    pub orca_repos: Option<Vec<(String, String)>>,
+    /// `orca worktree create` の argv。
+    pub orca_worktrees_created: Vec<Vec<String>>,
+    /// `orca worktree set` の argv。
+    pub orca_worktrees_set: Vec<Vec<String>>,
+    /// `orca worktree create` が断るエラー (None なら成功)。
+    pub orca_create_error: Option<String>,
+    /// `orca worktree create` が時間切れになる。
+    pub orca_create_timeout: bool,
+    /// `orca worktree create` の直後に、道具の process が落ちる。
+    pub crash_after_orca_create: bool,
     /// `hc run` の argv。
     pub runs: Vec<Vec<String>>,
     /// `hc run` が落ちる文 (None なら通る)。
@@ -1254,6 +1266,72 @@ impl State {
                 ok(r#"{"ok":true}"#)
             }
             ["gh", "auth", "status", ..] => ok(""),
+            [bin, "repo", "list", ..] if bin.ends_with("orca") || bin.ends_with("orca.exe") => {
+                let repos: Vec<Value> = match &s.orca_repos {
+                    Some(list) => list
+                        .iter()
+                        .map(|(id, key)| {
+                            json!({
+                                "id": id,
+                                "displayName": key.rsplit('/').next().unwrap_or(key),
+                                "gitRemoteIdentity": {"canonicalKey": key},
+                            })
+                        })
+                        .collect(),
+                    None => vec![json!({
+                        "id": "repo-1",
+                        "displayName": "demo-repo",
+                        "gitRemoteIdentity": {"canonicalKey": "github.com/owner/demo-repo"},
+                    })],
+                };
+                ok(&json!({"ok": true, "result": {"repos": repos}}).to_string())
+            }
+            [bin, "worktree", "create", ..]
+                if bin.ends_with("orca") || bin.ends_with("orca.exe") =>
+            {
+                s.orca_worktrees_created.push(argv.to_vec());
+                if s.orca_create_timeout {
+                    return Output {
+                        code: None,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        timed_out: true,
+                    };
+                }
+                if let Some(e) = &s.orca_create_error {
+                    let mut out = fail(1, "");
+                    out.stdout = json!({
+                        "ok": false,
+                        "error": {"code": "CREATE_FAILED", "message": e}
+                    })
+                    .to_string();
+                    return out;
+                }
+                if s.crash_after_orca_create {
+                    s.crash_after_orca_create = false;
+                    drop(s);
+                    panic!("偽の落下: orca worktree create の直後");
+                }
+                ok(&json!({
+                    "ok": true,
+                    "result": {
+                        "worktree": {
+                            "id": "repo-1::/w/rel1",
+                            "path": "/w/rel1",
+                            "branch": "refs/heads/pjp-mq-rel"
+                        },
+                        "launch": {
+                            "outcome": {"handle": "term_rel"},
+                            "prompt": {"outcome": "journaled"}
+                        }
+                    }
+                })
+                .to_string())
+            }
+            [bin, "worktree", "set", ..] if bin.ends_with("orca") || bin.ends_with("orca.exe") => {
+                s.orca_worktrees_set.push(argv.to_vec());
+                ok(&json!({"ok": true, "result": {}}).to_string())
+            }
             [bin, "orchestration", "send", ..]
                 if bin.ends_with("orca") || bin.ends_with("orca.exe") =>
             {
