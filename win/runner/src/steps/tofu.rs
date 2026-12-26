@@ -13,19 +13,27 @@
 
 use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::{Ctx, join_segments};
+use crate::fsutil;
 use crate::manifest::Roots;
 use crate::process::{CommandSpec, Exit, strip_ansi};
 use crate::report::Kind;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 // dotfiles-ref.LINT.IfChange(supported-pilot-steps)
 /// `win/tofu/modules/base` がサポートするストランギュラー移行対象の手順 ID 一覧 (昇順ソート済み・`StepInfo::id` と 1:1 対応)。
 pub const SUPPORTED_PILOT_STEPS: &[&str] = &[
+    "agy",
+    "agy-op-reason-skill",
+    "alt-tab",
+    "ask-reason",
     "aws-cli",
+    "cc-pages",
+    "claude-env",
     "claude-t3",
     "claude-tokens",
+    "codex-op-reason-skill",
     "cua-driver",
     "discord",
     "fzf",
@@ -33,19 +41,36 @@ pub const SUPPORTED_PILOT_STEPS: &[&str] = &[
     "ghq",
     "github-tokens",
     "glab",
+    "herdr-app-keys",
+    "herdr-app-mods",
+    "international",
     "line",
+    "link-picker",
     "mise",
     "mise-shims-path",
     "notion-app",
     "ntn",
+    "op-reason-skill",
+    "orca",
     "orca-cli-path",
     "orca-settings",
+    "pjpd",
     "pr-assignee",
+    "privacy-user",
     "slack",
     "starship",
+    "t3-code",
+    "t3-code-settings",
+    "terminal",
+    "thorium",
     "treesize",
 ];
 // dotfiles-ref.LINT.ThenChange(win/tofu/modules/base/locals.tf:supported-pilot-steps)
+
+/// 自前 Go Provider のレジストリアドレス
+pub const PROVIDER_ADDRESS: &str = "registry.opentofu.org/pollenjp/windotfiles";
+/// base モジュールの repo 相対パス
+pub const BASE_MODULE_REL: &str = "win/tofu/modules/base";
 
 // dotfiles-ref.LINT.IfChange(windotfiles-provider-version)
 /// 自前 Go Provider の版
@@ -118,6 +143,11 @@ pub fn provider_binary_path(roots: &Roots) -> PathBuf {
 /// Provider ビルドメタデータ (`%LOCALAPPDATA%\dotfiles\tofu\provider-build.json`)
 pub fn provider_build_meta_path(roots: &Roots) -> PathBuf {
     tofu_work_root(roots).join("provider-build.json")
+}
+
+/// ホスト `tofu_dir` ごとに前回 `tofu init` 成功時の Provider バイナリ SHA-256 を記録するファイル
+pub fn provider_lock_sync_path(roots: &Roots) -> PathBuf {
+    tofu_work_root(roots).join("lock-sync.json")
 }
 
 /// 自動生成する `.tofurc` (`%LOCALAPPDATA%\dotfiles\tofu\tofurc`)
@@ -460,6 +490,466 @@ pub fn render_tofurc(mirror: &Path) -> String {
     format!(
         "provider_installation {{\n  filesystem_mirror {{\n    path    = \"{hcl_path}\"\n    include = [\"registry.opentofu.org/pollenjp/*\"]\n  }}\n  direct {{\n    exclude = [\"registry.opentofu.org/pollenjp/*\"]\n  }}\n}}\n"
     )
+}
+
+// ---------------------------------------------------------------------------
+// OpenTofu モジュール `source` 相対パス計算 (Windows 絶対パス `C:/...` 対策)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PathRoot {
+    /// Windows ドライブレター (大文字 1 文字、例: `'C'`)
+    Drive(char),
+    /// UNC パス (`//server/share` を小文字正規化して比較)
+    Unc(String, String),
+    /// POSIX ルート (`/`)
+    Posix,
+    /// 相対パス
+    Relative,
+}
+
+fn split_normalized_path(raw: &str) -> (PathRoot, Vec<String>) {
+    let s = raw.replace('\\', "/");
+    let bytes = s.as_bytes();
+    let (root, rest) = if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let drive = char::from(bytes[0]).to_ascii_uppercase();
+        let after = s[2..].trim_start_matches('/');
+        (PathRoot::Drive(drive), after)
+    } else if let Some(after_slashes) = s.strip_prefix("//") {
+        let mut parts = after_slashes.splitn(3, '/');
+        let host = parts.next().unwrap_or("");
+        let share = parts.next().unwrap_or("");
+        let tail = parts.next().unwrap_or("");
+        if !host.is_empty() && !share.is_empty() {
+            (
+                PathRoot::Unc(host.to_ascii_lowercase(), share.to_ascii_lowercase()),
+                tail,
+            )
+        } else {
+            (PathRoot::Posix, after_slashes.trim_start_matches('/'))
+        }
+    } else if let Some(after) = s.strip_prefix('/') {
+        (PathRoot::Posix, after)
+    } else {
+        (PathRoot::Relative, s.as_str())
+    };
+
+    let mut comps: Vec<String> = Vec::new();
+    for seg in rest.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                if matches!(comps.last().map(String::as_str), Some(last) if last != "..") {
+                    comps.pop();
+                } else if root == PathRoot::Relative {
+                    comps.push("..".to_string());
+                }
+            }
+            other => comps.push(other.to_string()),
+        }
+    }
+    (root, comps)
+}
+
+fn encode_file_url_segment(seg: &str) -> String {
+    let mut out = String::with_capacity(seg.len());
+    for b in seg.as_bytes() {
+        let keep =
+            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'@' | b'+');
+        if keep {
+            out.push(char::from(*b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// `from_dir` (`main.tf` の配置ディレクトリ) から `target_dir` (`win/tofu/modules/base`) への
+/// OpenTofu `module.source` 文字列を計算する。
+///
+/// - 実 OpenTofu v1.13.12 は Windows 絶対パス `source = "C:/..."` を `download not supported for scheme 'c'` で拒否するため、
+///   同一ドライブ / 同一ルート上では必ず `./...` または `../...` 形式の相対パスを返す。
+/// - 別ドライブ (例: `C:` から `D:`) 等で相対パスを構成できない場合は `file:///D:/...` URL へフォールバックする。
+pub fn compute_module_source(from_dir: &Path, target_dir: &Path) -> String {
+    let from_str = from_dir.to_string_lossy();
+    let target_str = target_dir.to_string_lossy();
+    let (from_root, from_comps) = split_normalized_path(&from_str);
+    let (target_root, target_comps) = split_normalized_path(&target_str);
+
+    if from_root == target_root {
+        let case_insensitive = matches!(from_root, PathRoot::Drive(_) | PathRoot::Unc(_, _));
+        let mut common = 0usize;
+        while common < from_comps.len() && common < target_comps.len() {
+            let eq = if case_insensitive {
+                from_comps[common].eq_ignore_ascii_case(&target_comps[common])
+            } else {
+                from_comps[common] == target_comps[common]
+            };
+            if eq {
+                common += 1;
+            } else {
+                break;
+            }
+        }
+        let mut rel: Vec<String> = Vec::new();
+        for _ in common..from_comps.len() {
+            rel.push("..".to_string());
+        }
+        for comp in &target_comps[common..] {
+            rel.push(comp.clone());
+        }
+        if rel.is_empty() {
+            return "./".to_string();
+        }
+        let joined = rel.join("/");
+        if joined.starts_with("./") || joined.starts_with("../") || joined == ".." {
+            return joined;
+        }
+        return format!("./{joined}");
+    }
+
+    let encoded: Vec<String> = target_comps
+        .iter()
+        .map(|s| encode_file_url_segment(s))
+        .collect();
+    match target_root {
+        PathRoot::Drive(drive) => {
+            if encoded.is_empty() {
+                format!("file:///{drive}:/")
+            } else {
+                format!("file:///{drive}:/{}", encoded.join("/"))
+            }
+        }
+        PathRoot::Unc(host, share) => {
+            if encoded.is_empty() {
+                format!("file://{host}/{share}")
+            } else {
+                format!("file://{host}/{share}/{}", encoded.join("/"))
+            }
+        }
+        PathRoot::Posix => format!("file:///{}", encoded.join("/")),
+        PathRoot::Relative => {
+            let joined = target_comps.join("/");
+            if joined.is_empty() {
+                "./".to_string()
+            } else if joined.starts_with("./") || joined.starts_with("../") {
+                joined
+            } else {
+                format!("./{joined}")
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Provider バイナリ更新時の `.terraform.lock.hcl` 整合管理
+// ---------------------------------------------------------------------------
+
+/// mirror 上の自前 Provider バイナリ SHA-256 (実バイナリを優先し、読めなければ `provider-build.json` を読む)。
+pub fn current_provider_sha256(roots: &Roots) -> Option<String> {
+    let bin_path = provider_binary_path(roots);
+    if let Ok(hash) = fsutil::sha256_file(&bin_path) {
+        return Some(hash);
+    }
+    let meta_text = std::fs::read_to_string(provider_build_meta_path(roots)).ok()?;
+    let val: serde_json::Value = serde_json::from_str(&meta_text).ok()?;
+    val.get("binary_sha256")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn lock_sync_dir_key(dir: &Path) -> String {
+    let normalized = dir.to_string_lossy().replace('\\', "/");
+    let trimmed = normalized.trim_end_matches('/');
+    if cfg!(windows) {
+        trimmed.to_ascii_lowercase()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn load_lock_sync_map(path: &Path) -> BTreeMap<String, String> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return BTreeMap::new();
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return BTreeMap::new();
+    };
+    let Some(dirs) = val.get("dirs").and_then(serde_json::Value::as_object) else {
+        return BTreeMap::new();
+    };
+    dirs.iter()
+        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+        .collect()
+}
+
+fn save_lock_sync_entry(path: &Path, tofu_dir: &Path, sha256: &str) -> Result<(), String> {
+    let mut dirs = load_lock_sync_map(path);
+    let key = lock_sync_dir_key(tofu_dir);
+    if dirs.get(&key).map(String::as_str) == Some(sha256) {
+        return Ok(());
+    }
+    dirs.insert(key, sha256.to_string());
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("{} を作れない ({e})", parent.display()))?;
+    }
+    let val = serde_json::json!({
+        "version": 1,
+        "dirs": dirs,
+    });
+    let text = serde_json::to_string_pretty(&val)
+        .map_err(|e| format!("lock-sync.json を直列化できない ({e})"))?;
+    fsutil::write_atomic(path, format!("{text}\n").as_bytes())
+        .map_err(|e| format!("{} を書けない ({e})", path.display()))
+}
+
+/// `.terraform.lock.hcl` のテキストから、指定 `provider "<provider_addr>" { ... }` ブロックだけを除去する。
+/// 他のプロバイダーブロックおよびコメントはそのまま保持する。戻り値は `(更新後テキスト, 除去したか)`。
+pub fn strip_provider_from_lockfile(lock_text: &str, provider_addr: &str) -> (String, bool) {
+    let bytes = lock_text.as_bytes();
+    let len = bytes.len();
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0usize;
+    let mut brace_depth = 0usize;
+
+    while i < len {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        // `#` 行コメント
+        if b == b'#' {
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        // `//` 行コメント・`/* ... */` ブロックコメント
+        if b == b'/' && i + 1 < len {
+            if bytes[i + 1] == b'/' {
+                i += 2;
+                while i < len && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if bytes[i + 1] == b'*' {
+                i += 2;
+                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(len);
+                continue;
+            }
+        }
+        // 文字列リテラル
+        if b == b'"' {
+            i += 1;
+            while i < len {
+                if bytes[i] == b'\\' && i + 1 < len {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'{' {
+            brace_depth += 1;
+            i += 1;
+            continue;
+        }
+        if b == b'}' {
+            brace_depth = brace_depth.saturating_sub(1);
+            i += 1;
+            continue;
+        }
+
+        // トップレベルの `provider "<addr>" { ... }` ブロックを検出
+        if brace_depth == 0 && is_hcl_ident_start(b) {
+            let block_start = i;
+            let ident_start = i;
+            i += 1;
+            while i < len && is_hcl_ident_continue(bytes[i]) {
+                i += 1;
+            }
+            if &lock_text[ident_start..i] != "provider" {
+                continue;
+            }
+            // 空白を読み飛ばしてラベル文字列を読む
+            let mut j = i;
+            while j < len && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j >= len || bytes[j] != b'"' {
+                continue;
+            }
+            j += 1;
+            let label_start = j;
+            while j < len {
+                if bytes[j] == b'\\' && j + 1 < len {
+                    j += 2;
+                    continue;
+                }
+                if bytes[j] == b'"' {
+                    break;
+                }
+                j += 1;
+            }
+            if j >= len {
+                break;
+            }
+            let label = &lock_text[label_start..j];
+            j += 1;
+            while j < len && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j >= len || bytes[j] != b'{' {
+                continue;
+            }
+            // ブロック終端 `}` まで対応括弧を辿る
+            let mut depth = 1usize;
+            j += 1;
+            while j < len && depth > 0 {
+                let cb = bytes[j];
+                if cb == b'#' {
+                    while j < len && bytes[j] != b'\n' {
+                        j += 1;
+                    }
+                    continue;
+                }
+                if cb == b'/' && j + 1 < len && bytes[j + 1] == b'/' {
+                    j += 2;
+                    while j < len && bytes[j] != b'\n' {
+                        j += 1;
+                    }
+                    continue;
+                }
+                if cb == b'/' && j + 1 < len && bytes[j + 1] == b'*' {
+                    j += 2;
+                    while j + 1 < len && !(bytes[j] == b'*' && bytes[j + 1] == b'/') {
+                        j += 1;
+                    }
+                    j = (j + 2).min(len);
+                    continue;
+                }
+                if cb == b'"' {
+                    j += 1;
+                    while j < len {
+                        if bytes[j] == b'\\' && j + 1 < len {
+                            j += 2;
+                            continue;
+                        }
+                        if bytes[j] == b'"' {
+                            j += 1;
+                            break;
+                        }
+                        j += 1;
+                    }
+                    continue;
+                }
+                if cb == b'{' {
+                    depth += 1;
+                } else if cb == b'}' {
+                    depth -= 1;
+                }
+                j += 1;
+            }
+            if depth == 0 && label == provider_addr {
+                // ブロック末尾の改行 (CRLF / LF) と余分な直後の空行 1 行を一緒に除去
+                let mut block_end = j;
+                if block_end < len && bytes[block_end] == b'\r' {
+                    block_end += 1;
+                }
+                if block_end < len && bytes[block_end] == b'\n' {
+                    block_end += 1;
+                }
+                ranges.push((block_start, block_end));
+            }
+            i = j;
+            continue;
+        }
+
+        let ch = lock_text[i..].chars().next().unwrap_or('\0');
+        i += ch.len_utf8().max(1);
+    }
+
+    if ranges.is_empty() {
+        return (lock_text.to_string(), false);
+    }
+
+    let mut out = String::with_capacity(lock_text.len());
+    let mut cursor = 0usize;
+    for (start, end) in ranges {
+        out.push_str(&lock_text[cursor..start]);
+        cursor = end;
+    }
+    out.push_str(&lock_text[cursor..]);
+    (out, true)
+}
+
+fn lockfile_has_any_provider_block(lock_text: &str) -> bool {
+    let tokens = tokenize_hcl(lock_text);
+    tokens.windows(2).any(|w| {
+        matches!(
+            (&w[0], &w[1]),
+            (HclToken::Ident("provider"), HclToken::Str(_))
+        )
+    })
+}
+
+/// `TF_DATA_DIR` 内の自前 Provider キャッシュを削除し、`<tofu_dir>/.terraform.lock.hcl` から
+/// `registry.opentofu.org/pollenjp/windotfiles` ブロックだけを安全に除去する。
+/// 他のプロバイダーブロックが残っていなければ `.terraform.lock.hcl` 自体を削除し、`tofu init` でクリーンに再生成させる。
+pub fn reset_windotfiles_lock_and_cache(tofu_dir: &Path, data_dir: &Path) -> Result<bool, String> {
+    let mut changed = false;
+    let cached_provider_dir = join_segments(
+        data_dir,
+        "providers/registry.opentofu.org/pollenjp/windotfiles",
+    );
+    if cached_provider_dir.exists() {
+        std::fs::remove_dir_all(&cached_provider_dir)
+            .map_err(|e| format!("{} を削除できない ({e})", cached_provider_dir.display()))?;
+        changed = true;
+    }
+
+    let lock_path = tofu_dir.join(".terraform.lock.hcl");
+    if lock_path.is_file() {
+        let text = std::fs::read_to_string(&lock_path)
+            .map_err(|e| format!("{} を読めない ({e})", lock_path.display()))?;
+        let (stripped, removed) = strip_provider_from_lockfile(&text, PROVIDER_ADDRESS);
+        if removed {
+            changed = true;
+            if lockfile_has_any_provider_block(&stripped) {
+                fsutil::write_atomic(&lock_path, stripped.as_bytes())
+                    .map_err(|e| format!("{} を更新できない ({e})", lock_path.display()))?;
+            } else {
+                std::fs::remove_file(&lock_path)
+                    .map_err(|e| format!("{} を削除できない ({e})", lock_path.display()))?;
+            }
+        }
+    }
+
+    Ok(changed)
+}
+
+/// `tofu init` 失敗出力が `.terraform.lock.hcl` のチェックサム不一致によるものかを判定する。
+pub fn is_lockfile_checksum_mismatch(lines: &[String]) -> bool {
+    let joined = lines.join("\n").to_ascii_lowercase();
+    let mentions_checksum = joined.contains("match any of the checksums")
+        || joined.contains("inconsistent dependency lock file")
+        || joined.contains("checksum verification")
+        || joined.contains("dependency-lock/#checksum-verification");
+    let mentions_target = joined.contains("windotfiles") || joined.contains("lock file");
+    mentions_checksum && mentions_target
 }
 
 /// `tofu.exe` を探す（`%LOCALAPPDATA%\Programs\opentofu\tofu.exe` を優先し、無ければ PATH の `tofu`）。
@@ -1037,12 +1527,55 @@ impl Step for Tofu {
         };
 
         // 1. tofu init (ローカル mirror から完全オフライン初期化)
-        let init_spec = build_cmd(INIT_SECS, false)
-            .arg("init")
-            .arg("-input=false")
-            .arg("-no-color")
-            .arg("-upgrade=false");
-        let init_res = ctx.sys.run(&init_spec, &mut |_| {});
+        // Provider バイナリ更新を検知した場合は、TF_DATA_DIR キャッシュと .terraform.lock.hcl の
+        // windotfiles ブロックのみを安全にリセットしてから初期化する。
+        let lock_sync_path = provider_lock_sync_path(&ctx.roots);
+        let current_sha = current_provider_sha256(&ctx.roots);
+        let recorded_sha = load_lock_sync_map(&lock_sync_path)
+            .get(&lock_sync_dir_key(&tofu_dir))
+            .cloned();
+        let mut reset_done = false;
+        if let (Some(cur), Some(prev)) = (current_sha.as_deref(), recorded_sha.as_deref())
+            && cur != prev
+        {
+            ctx.say("自前 Go Provider バイナリの更新を検知したため、windotfiles のキャッシュとロックを整合更新します");
+            if let Err(e) = reset_windotfiles_lock_and_cache(&tofu_dir, &wiring.data_dir) {
+                return vec![Outcome::new(
+                    Kind::Failed,
+                    format!("Provider ロック整合更新に失敗した: {e}"),
+                )];
+            }
+            reset_done = true;
+        }
+
+        let run_init = |sys: &dyn crate::process::Sys| {
+            let init_spec = build_cmd(INIT_SECS, false)
+                .arg("init")
+                .arg("-input=false")
+                .arg("-no-color")
+                .arg("-upgrade=false");
+            sys.run(&init_spec, &mut |_| {})
+        };
+
+        let mut init_res = run_init(ctx.sys);
+        if init_res.code() != Some(0) && !reset_done {
+            let init_lines: Vec<String> = init_res.output.iter().map(|l| strip_ansi(l)).collect();
+            if is_lockfile_checksum_mismatch(&init_lines) {
+                ctx.say("tofu init で windotfiles の .terraform.lock.hcl ハッシュ不一致を検知したため、対象ブロックのみ再初期化します");
+                match reset_windotfiles_lock_and_cache(&tofu_dir, &wiring.data_dir) {
+                    Ok(true) => {
+                        init_res = run_init(ctx.sys);
+                    }
+                    Ok(false) => {}
+                    Err(e) => {
+                        return vec![Outcome::new(
+                            Kind::Failed,
+                            format!("Provider ロック再初期化に失敗した: {e}"),
+                        )];
+                    }
+                }
+            }
+        }
         if init_res.code() != Some(0) {
             for line in &init_res.output {
                 ctx.say(strip_ansi(line));
@@ -1051,6 +1584,11 @@ impl Step for Tofu {
                 Outcome::new(Kind::Failed, "tofu init に失敗した")
                     .note("上の tofu init 出力とローカル mirror の Provider 配置を確認する"),
             ];
+        }
+        if let Some(sha) = current_sha.as_deref()
+            && let Err(e) = save_lock_sync_entry(&lock_sync_path, &tofu_dir, sha)
+        {
+            ctx.say(format!("!! lock-sync.json の保存に失敗しました ({e})"));
         }
 
         // 2. tofu plan -detailed-exitcode -out=<work_root>/plan.tfplan
@@ -1301,7 +1839,10 @@ pub fn init_minimum_template(ctx: &mut Ctx, tofu_dir: Option<&Path>, force: bool
     }
     let hcl_slash = |p: &Path| p.to_string_lossy().replace('\\', "/");
     let hcl_win = |p: &Path| p.to_string_lossy().replace('\\', "\\\\");
+    let base_module_dir = join_segments(&ctx.repo, BASE_MODULE_REL);
+    let module_source = compute_module_source(&dest_dir, &base_module_dir);
     let rendered = tmpl
+        .replace("__DOTFILES_BASE_MODULE_SOURCE__", &module_source)
         .replace("__DOTFILES_REPO_ROOT__", &hcl_slash(&ctx.repo))
         .replace("__USER_PROFILE__", &hcl_win(&ctx.roots.user_profile))
         .replace("__LOCAL_APP_DATA__", &hcl_win(&ctx.roots.local_app_data));
@@ -1853,7 +2394,7 @@ module "extra" {
             "tofu/main.tf",
             r#"
 module "base" {
-  pilot_steps = ["orca-settings", "claude-env", "ntn", "typo-step"]
+  pilot_steps = ["orca-settings", "discord-settings", "ntn", "typo-step"]
 }
 "#,
         );
@@ -1884,7 +2425,7 @@ module "base" {
             sys: &sys,
             out: &mut out,
         };
-        // delegated_step_ids は対応済みの ID のみを返し、未対応 ID (claude-env, typo-step) を誤スキップさせない
+        // delegated_step_ids は対応済みの ID のみを返し、未対応 ID (discord-settings, typo-step) を誤スキップさせない
         assert_eq!(
             step.delegated_step_ids(&ctx),
             vec!["orca-settings".to_string(), "ntn".to_string()]
@@ -1908,7 +2449,7 @@ module "base" {
             assert_eq!(res.len(), 1, "{mode:?}");
             assert_eq!(res[0].kind, Kind::Failed, "{mode:?}: {res:?}");
             assert!(
-                res[0].text.contains("claude-env, typo-step"),
+                res[0].text.contains("discord-settings, typo-step"),
                 "{mode:?}: {:?}",
                 res[0]
             );
@@ -2039,7 +2580,7 @@ module "base" {
     #[test]
     fn supported_pilot_steps_match_base_module_and_runner_contracts() {
         // 1. SUPPORTED_PILOT_STEPS 自体の昇順ソート・重複なし・件数
-        assert_eq!(SUPPORTED_PILOT_STEPS.len(), 21);
+        assert_eq!(SUPPORTED_PILOT_STEPS.len(), 40);
         for pair in SUPPORTED_PILOT_STEPS.windows(2) {
             assert!(
                 pair[0] < pair[1],
@@ -2219,8 +2760,106 @@ module "base" {
                 .map(|(_, v)| *v);
             assert_eq!(src_param, src_opt, "{id}");
             assert!(
-                locals_tf.contains(&format!("package_id = \"{pkg_id}\"")),
+                locals_tf.contains(&format!("\"{pkg_id}\"")),
                 "locals.tf に {pkg_id} が無い"
+            );
+        }
+
+        // 自己更新許容 winget 4 種 (agy / t3-code / thorium / orca) の win/pins.json + ps1::SPECS 整合
+        let self_updating_winget = [
+            ("agy", "win/agy/Install-Agy.ps1", "Google.AntigravityCLI"),
+            (
+                "t3-code",
+                "win/t3-code/Install-T3Code.ps1",
+                "T3Tools.T3Code",
+            ),
+            (
+                "thorium",
+                "win/thorium/Install-Thorium.ps1",
+                "EDRLab.Thorium",
+            ),
+            ("orca", "win/orca/Install-Orca.ps1", "StablyAI.Orca"),
+        ];
+        for (id, rel, pkg_id) in self_updating_winget {
+            let entry = crate::pins::tool_entry(&pins_root, id)
+                .unwrap_or_else(|| panic!("win/pins.json に {id} が無い"));
+            assert_eq!(
+                entry.get("kind").and_then(serde_json::Value::as_str),
+                Some("winget"),
+                "{id}"
+            );
+            assert_eq!(
+                entry.get("package_id").and_then(serde_json::Value::as_str),
+                Some(pkg_id),
+                "{id}"
+            );
+            let spec = crate::steps::ps1::SPECS
+                .iter()
+                .find(|s| s.id == id)
+                .unwrap_or_else(|| panic!("ps1::SPECS に {id} が無い"));
+            assert_eq!(spec.script, rel);
+            assert_eq!(spec.policy, crate::steps::ps1::Policy::Warn, "{id}");
+            assert!(!spec.uac, "{id} は user-scope のはず");
+            assert!(
+                locals_tf.contains(&format!("\"{id}\"")),
+                "locals.tf に \"{id}\" が無い"
+            );
+        }
+
+        // per-user MSI 3 種 (ask-reason / link-picker / pjpd) の win/pins.json 整合
+        for id in ["ask-reason", "link-picker", "pjpd"] {
+            let entry = crate::pins::tool_entry(&pins_root, id)
+                .unwrap_or_else(|| panic!("win/pins.json に {id} が無い"));
+            let ver = entry
+                .get("version")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_else(|| panic!("{id} に version が無い"));
+            let msi_sha = entry
+                .get("releases")
+                .and_then(serde_json::Value::as_object)
+                .and_then(|r| r.get(ver))
+                .and_then(serde_json::Value::as_object)
+                .and_then(|e| e.get("msi"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_else(|| panic!("{id} の固定版に msi SHA-256 が無い"));
+            assert!(crate::pins::is_sha256(msi_sha), "{id}: {msi_sha}");
+            assert!(
+                locals_tf.contains(&format!("win_pins[\"{id}\"]")),
+                "locals.tf が win_pins[\"{id}\"] を参照していない"
+            );
+        }
+
+        // cc-pages の win/pins.json 版・amd64/arm64 SHA-256 整合
+        let ccp = crate::pins::tool_entry(&pins_root, "cc-pages")
+            .expect("win/pins.json に cc-pages が無い");
+        let ccp_ver = ccp
+            .get("version")
+            .and_then(serde_json::Value::as_str)
+            .expect("cc-pages に version が無い");
+        for arch_key in ["amd64", "arm64"] {
+            let sha = ccp
+                .get("releases")
+                .and_then(serde_json::Value::as_object)
+                .and_then(|r| r.get(ccp_ver))
+                .and_then(serde_json::Value::as_object)
+                .and_then(|e| e.get(arch_key))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_else(|| panic!("cc-pages に {arch_key} SHA-256 が無い"));
+            assert!(crate::pins::is_sha256(sha), "cc-pages {arch_key}: {sha}");
+        }
+        assert!(locals_tf.contains("win_pins[\"cc-pages\"]"));
+
+        // claude-env の GIT_CONFIG / VARS が locals.tf と完全一致していること
+        for (k, v) in crate::steps::claude_env::GIT_CONFIG {
+            assert!(
+                locals_tf.contains(&format!("key = \"{k}\", value = \"{v}\"")),
+                "locals.tf の claude_env_git_config に ({k}, {v}) が無い"
+            );
+        }
+        for (k, v) in crate::steps::claude_env::VARS {
+            assert!(
+                locals_tf.contains(k) && locals_tf.contains(&format!("\"{v}\"")),
+                "locals.tf の claude_env_static_vars に ({k}, {v}) が無い"
             );
         }
 
@@ -3438,6 +4077,332 @@ module "base" {
         assert_eq!(
             std::fs::read_to_string(&src).unwrap(),
             "{\"edited\":true}\n"
+        );
+    }
+
+    #[test]
+    fn compute_module_source_handles_windows_relative_cross_drive_and_posix() {
+        // Windows 同一ドライブ: C:\Users\alice\.config\dotfiles\tofu -> C:\Users\alice\ghq\...\base
+        assert_eq!(
+            compute_module_source(
+                Path::new(r"C:\Users\alice\.config\dotfiles\tofu"),
+                Path::new(r"C:\Users\alice\ghq\github.com\pollenjp\dotfiles\win\tofu\modules\base"),
+            ),
+            "../../../ghq/github.com/pollenjp/dotfiles/win/tofu/modules/base"
+        );
+        // 大文字小文字違いの同一ドライブ
+        assert_eq!(
+            compute_module_source(
+                Path::new(r"c:\Users\Alice\.config\dotfiles\tofu"),
+                Path::new(r"C:\users\alice\dotfiles\win\tofu\modules\base"),
+            ),
+            "../../../dotfiles/win/tofu/modules/base"
+        );
+        // 同一ドライブの子ディレクトリは ./ を必ず前置 (OpenTofu がローカルパスと認識する条件)
+        assert_eq!(
+            compute_module_source(
+                Path::new(r"C:\repos\dotfiles"),
+                Path::new(r"C:\repos\dotfiles\win\tofu\modules\base"),
+            ),
+            "./win/tofu/modules/base"
+        );
+        // 別ドライブは file:/// URL へフォールバック (C:/... にならないこと)
+        assert_eq!(
+            compute_module_source(
+                Path::new(r"C:\Users\alice\.config\dotfiles\tofu"),
+                Path::new(r"D:\repos\dotfiles\win\tofu\modules\base"),
+            ),
+            "file:///D:/repos/dotfiles/win/tofu/modules/base"
+        );
+        // 空白を含む別ドライブパスはパーセントエンコードされる
+        assert_eq!(
+            compute_module_source(
+                Path::new(r"C:\Users\alice\.config\dotfiles\tofu"),
+                Path::new(r"D:\my repos\dotfiles\win\tofu\modules\base"),
+            ),
+            "file:///D:/my%20repos/dotfiles/win/tofu/modules/base"
+        );
+        // POSIX 同一ルート
+        assert_eq!(
+            compute_module_source(
+                Path::new("/home/alice/.config/dotfiles/tofu"),
+                Path::new("/home/alice/dotfiles/win/tofu/modules/base"),
+            ),
+            "../../../dotfiles/win/tofu/modules/base"
+        );
+    }
+
+    #[test]
+    fn init_minimum_template_writes_relative_module_source_using_real_template() {
+        let t = TempDir::new("tofu-init-relative-source");
+        let real_repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let real_tmpl = std::fs::read_to_string(real_repo.join(MINIMUM_TEMPLATE_REL)).unwrap();
+        t.write(&format!("repo/{MINIMUM_TEMPLATE_REL}"), &real_tmpl);
+
+        let roots = Roots::from_home(&t.path().join("home"));
+        let sys = FakeSys::new(|_| unreachable!());
+        let host = parse(
+            "group = \"minimum\"\n",
+            Path::new("h.toml"),
+            Groups::embedded().unwrap(),
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        let mut ctx = Ctx {
+            repo: t.path().join("repo"),
+            roots: roots.clone(),
+            state_dir: t.path().join("state"),
+            host,
+            sys: &sys,
+            out: &mut out,
+        };
+
+        let res = init_minimum_template(&mut ctx, None, false);
+        assert_eq!(res.kind, Kind::Ok, "{res:?}");
+        let main_tf =
+            std::fs::read_to_string(local_tofu_dir(&roots.user_profile).join("main.tf")).unwrap();
+        assert!(
+            !main_tf.contains("__DOTFILES_BASE_MODULE_SOURCE__")
+                && !main_tf.contains("__DOTFILES_REPO_ROOT__"),
+            "プレースホルダーが残っている: {main_tf}"
+        );
+        assert!(
+            main_tf.contains("source         = \"../../../../repo/win/tofu/modules/base\""),
+            "module.base.source が相対パスになっていない: {main_tf}"
+        );
+    }
+
+    #[test]
+    fn strip_provider_from_lockfile_removes_only_windotfiles_block() {
+        let lock_single = r#"# This file is maintained automatically by "tofu init".
+# Manual edits may be lost in future updates.
+
+provider "registry.opentofu.org/pollenjp/windotfiles" {
+  version     = "0.1.0"
+  constraints = "0.1.0"
+  hashes = [
+    "h1:OLD_HASH=",
+  ]
+}
+"#;
+        let (stripped_single, removed_single) =
+            strip_provider_from_lockfile(lock_single, PROVIDER_ADDRESS);
+        assert!(removed_single);
+        assert!(!stripped_single.contains("windotfiles"));
+        assert!(!lockfile_has_any_provider_block(&stripped_single));
+
+        let lock_multi = r#"# header
+provider "registry.opentofu.org/hashicorp/local" {
+  version = "2.5.1"
+  hashes = [
+    "h1:KEEP_ME=",
+  ]
+}
+
+provider "registry.opentofu.org/pollenjp/windotfiles" {
+  version     = "0.1.0"
+  constraints = "0.1.0"
+  hashes = [
+    "h1:OLD_HASH=",
+  ]
+}
+"#;
+        let (stripped_multi, removed_multi) =
+            strip_provider_from_lockfile(lock_multi, PROVIDER_ADDRESS);
+        assert!(removed_multi);
+        assert!(!stripped_multi.contains("windotfiles"));
+        assert!(stripped_multi.contains("registry.opentofu.org/hashicorp/local"));
+        assert!(stripped_multi.contains("h1:KEEP_ME="));
+        assert!(lockfile_has_any_provider_block(&stripped_multi));
+
+        // 存在しないプロバイダーを指定しても元の内容を壊さない
+        let (unchanged, removed_none) =
+            strip_provider_from_lockfile(lock_multi, "registry.opentofu.org/other/none");
+        assert!(!removed_none);
+        assert_eq!(unchanged, lock_multi);
+    }
+
+    #[test]
+    fn tofu_run_resets_lock_and_cache_when_provider_binary_changes() {
+        let (t, roots, host, tofu_dir) = setup_tofu_world("tofu-lock-sync");
+        let lock_path = tofu_dir.join(".terraform.lock.hcl");
+        let cached_dir = join_segments(
+            &tf_data_dir(&roots),
+            "providers/registry.opentofu.org/pollenjp/windotfiles/0.1.0/linux_amd64",
+        );
+
+        let multi_lock = r#"# header
+provider "registry.opentofu.org/hashicorp/local" {
+  version = "2.5.1"
+  hashes  = ["h1:KEEP="]
+}
+
+provider "registry.opentofu.org/pollenjp/windotfiles" {
+  version = "0.1.0"
+  hashes  = ["h1:STALE="]
+}
+"#;
+
+        // 1 回目の実行: 成功時に lock-sync.json が保存される
+        let lock_p1 = lock_path.clone();
+        let sys1 = FakeSys::new(move |c| {
+            let args = c.args_lossy();
+            if args.iter().any(|a| a == "init") {
+                std::fs::write(&lock_p1, multi_lock).unwrap();
+                RunResult {
+                    exit: Exit::Code(0),
+                    output: vec![],
+                }
+            } else {
+                RunResult {
+                    exit: Exit::Code(0),
+                    output: vec!["No changes.".into()],
+                }
+            }
+        })
+        .with_program("tofu", "C:/tofu/tofu.exe");
+
+        let (res1, _) = run_tofu_with_mock(&t, &roots, &host, &tofu_dir, &sys1, Mode::Check);
+        assert_eq!(res1[0].kind, Kind::Ok, "{res1:?}");
+        let sha1 = current_provider_sha256(&roots).unwrap();
+        assert_eq!(
+            load_lock_sync_map(&provider_lock_sync_path(&roots))
+                .get(&lock_sync_dir_key(&tofu_dir))
+                .map(String::as_str),
+            Some(sha1.as_str())
+        );
+
+        // キャッシュを模擬配置し、mirror のバイナリを更新する
+        std::fs::create_dir_all(&cached_dir).unwrap();
+        std::fs::write(cached_dir.join("old-bin"), b"stale-cache").unwrap();
+        std::fs::write(provider_binary_path(&roots), b"fake-updated-v2").unwrap();
+        let sha2 = current_provider_sha256(&roots).unwrap();
+        assert_ne!(sha1, sha2);
+
+        // 2 回目の実行: tofu init が呼ばれる時点でキャッシュ削除 & windotfiles ブロックのみ除去済みであること
+        let lock_p2 = lock_path.clone();
+        let cached_root = join_segments(
+            &tf_data_dir(&roots),
+            "providers/registry.opentofu.org/pollenjp/windotfiles",
+        );
+        let sys2 = FakeSys::new(move |c| {
+            let args = c.args_lossy();
+            if args.iter().any(|a| a == "init") {
+                assert!(
+                    !cached_root.exists(),
+                    "バイナリ更新検知時に TF_DATA_DIR 内の windotfiles キャッシュが消されているはず"
+                );
+                let cur_lock = std::fs::read_to_string(&lock_p2).unwrap();
+                assert!(
+                    !cur_lock.contains("windotfiles"),
+                    "windotfiles ブロックが除去されているはず: {cur_lock}"
+                );
+                assert!(
+                    cur_lock.contains("registry.opentofu.org/hashicorp/local"),
+                    "他プロバイダーのロックは保持されているはず: {cur_lock}"
+                );
+                RunResult {
+                    exit: Exit::Code(0),
+                    output: vec![],
+                }
+            } else {
+                RunResult {
+                    exit: Exit::Code(0),
+                    output: vec!["No changes.".into()],
+                }
+            }
+        })
+        .with_program("tofu", "C:/tofu/tofu.exe");
+
+        let (res2, _) = run_tofu_with_mock(&t, &roots, &host, &tofu_dir, &sys2, Mode::Check);
+        assert_eq!(res2[0].kind, Kind::Ok, "{res2:?}");
+        assert_eq!(
+            load_lock_sync_map(&provider_lock_sync_path(&roots))
+                .get(&lock_sync_dir_key(&tofu_dir))
+                .map(String::as_str),
+            Some(sha2.as_str())
+        );
+    }
+
+    #[test]
+    fn tofu_run_retries_init_on_lockfile_checksum_mismatch_without_prior_sync() {
+        let (t, roots, host, tofu_dir) = setup_tofu_world("tofu-lock-retry");
+        let lock_path = tofu_dir.join(".terraform.lock.hcl");
+        std::fs::write(
+            &lock_path,
+            r#"provider "registry.opentofu.org/pollenjp/windotfiles" {
+  version = "0.1.0"
+  hashes  = ["h1:STALE="]
+}
+"#,
+        )
+        .unwrap();
+
+        let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let attempts_c = attempts.clone();
+        let lock_p = lock_path.clone();
+        let sys = FakeSys::new(move |c| {
+            let args = c.args_lossy();
+            if args.iter().any(|a| a == "init") {
+                let n = attempts_c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if n == 0 {
+                    RunResult {
+                        exit: Exit::Code(1),
+                        output: vec![
+                            "Error: Failed to install provider".into(),
+                            "Error while installing pollenjp/windotfiles v0.1.0: the local package for registry.opentofu.org/pollenjp/windotfiles 0.1.0 doesn't match any of the checksums previously recorded in the dependency lock file".into(),
+                        ],
+                    }
+                } else {
+                    assert!(
+                        !lock_p.exists(),
+                        "windotfiles 単体ロックファイルはリトライ前に削除されているはず"
+                    );
+                    RunResult {
+                        exit: Exit::Code(0),
+                        output: vec!["OpenTofu has been successfully initialized!".into()],
+                    }
+                }
+            } else {
+                RunResult {
+                    exit: Exit::Code(0),
+                    output: vec!["No changes.".into()],
+                }
+            }
+        })
+        .with_program("tofu", "C:/tofu/tofu.exe");
+
+        let (res, _) = run_tofu_with_mock(&t, &roots, &host, &tofu_dir, &sys, Mode::Check);
+        assert_eq!(res[0].kind, Kind::Ok, "{res:?}");
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn link_picker_guard_matches_base_module_link_picker_indexed_address() {
+        let json = serde_json::json!({
+            "format_version": "1.2",
+            "resource_changes": [{
+                "address": "module.base.windotfiles_msi_package.link_picker[0]",
+                "mode": "managed",
+                "type": "windotfiles_msi_package",
+                "name": "link_picker",
+                "change": {
+                    "actions": ["delete"],
+                    "before": {
+                        "name": "link-picker",
+                        "display_name_prefix": "Link Picker",
+                        "origin": "installed"
+                    },
+                    "after": null
+                }
+            }]
+        });
+        let deletes = parse_plan_deletes(&json.to_string()).unwrap();
+        assert_eq!(deletes.len(), 1);
+        let guard = LinkPickerDefaultBrowserGuard;
+        assert_eq!(
+            guard.match_deletes(&deletes),
+            vec!["module.base.windotfiles_msi_package.link_picker[0]"]
         );
     }
 }

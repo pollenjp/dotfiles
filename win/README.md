@@ -8339,10 +8339,10 @@ Windows dotfiles に宣言的な設定削除 → 自動撤去 (uninstall) を取
 ### 構成
 
 - `opentofu/Install-OpenTofu.ps1`: OpenTofu `v1.13.12` (SHA-256 固定・公開 7 日猶予遵守) を `%LOCALAPPDATA%\Programs\opentofu\tofu.exe` へ配置し、ユーザー PATH に追加 (UAC なし)。
-- `tofu/provider/`: 純 Go (`CGO_ENABLED=0`) の自前 Provider (`registry.opentofu.org/pollenjp/windotfiles` v0.1.0)。ローカル `filesystem_mirror` (`%LOCALAPPDATA%\dotfiles\tofu\mirror\`) から完全オフライン解決する。
+- `tofu/provider/`: 純 Go (`CGO_ENABLED=0`) の自前 Provider (`registry.opentofu.org/pollenjp/windotfiles` v0.1.0)。ローカル `filesystem_mirror` (`%LOCALAPPDATA%\dotfiles\tofu\mirror\`) から完全オフライン解決する。Provider バイナリ更新時は `TF_DATA_DIR` のキャッシュと `.terraform.lock.hcl` の `windotfiles` ブロックのみを安全に再初期化する。
   - 事前ビルド配布 (key12 Pre-release): 手順 `tofu-provider` (order 88) は、clone の `win/tofu/provider/release-key-paths.txt` から算出した 40 字 key に合う GitHub Pre-release `win-tofu-provider-<key12>` ([`.github/workflows/win-tofu-provider-release.yml`](../.github/workflows/win-tofu-provider-release.yml) が純 Go ビルド・SLSA attestation 付きで公開。gate は repo 変数 `WIN_TOFU_PROVIDER_PUBLISH=true` または `main` での手動 `workflow_dispatch` の `publish=true`、来歴確認は `gh attestation verify terraform-provider-windotfiles.exe -R pollenjp/dotfiles`) から `terraform-provider-windotfiles.exe` と `.sha256` を優先取得し、SHA-256 検証のうえ mirror へ配置する (`%LOCALAPPDATA%\dotfiles\tofu\provider-build.json` 一致時は再取得しない)。そのため Go 未導入の `minimum` PC でもそのまま動作する。Pre-release が 404 (初回公開前・未公開ブランチ・30 日超かつ最新 20 本外の GC 後) や取得不能のとき、および未 commit 変更時や `DOTFILES_TOFU_PROVIDER_LOCAL_BUILD=1` 指定時はローカルの `CGO_ENABLED=0 go build` へフォールバックする (`DOTFILES_TOFU_PROVIDER_BIN` で任意の事前ビルド済み exe を直接指定することもできる。取得できたアセットの SHA-256 が合わないときは差し替えを隠さないよう `go build` へ戻らず停止する)。
   - 共通機能: `origin = "installed" | "adopted"` 所有権保護、`ModifyPlan` 3-way 衝突ガード (`[DOTFILES_CONFLICT_3WAY]` + diff + 解決 3 択)、`sync.Once` 共有 `winget list` キャッシュ。
-  - Phase 1 基本 5 リソース: `windotfiles_release_binary`・`windotfiles_managed_file`・`windotfiles_env_var`・`windotfiles_user_path`・`windotfiles_winget_package`。
+  - 全 10 リソース: `windotfiles_release_binary`・`windotfiles_managed_file`・`windotfiles_env_var`・`windotfiles_user_path`・`windotfiles_winget_package` (`version_policy = "exact" | "at_least"`)・`windotfiles_registry_value`・`windotfiles_msi_package`・`windotfiles_scheduled_task`・`windotfiles_skill_deploy`・`windotfiles_json_merge`。
 - `tofu/modules/base/`: `win/runner/groups.json` を `jsondecode` で読み込み、グループ (`minimum` / `almost` / `all`) と `[tools]` 上書きを扱う共通モジュール。
 - `tofu/templates/minimum/main.tf.tmpl`: `dotfiles-private` を持たない PC (`minimum`) 向けの薄いホスト別 `main.tf` 雛形。
 
@@ -8376,7 +8376,7 @@ Windows dotfiles に宣言的な設定削除 → 自動撤去 (uninstall) を取
 
 ### `pilot_steps` で移管できる手順
 
-`module "base"` の `pilot_steps` (既定値 `[]` の opt-in) には、`win/runner` の手順 ID と 1:1 対応する以下の 21 手順を指定できる。各手順の有効/無効 (`Gate`) は `win/runner/groups.json` のグループ既定と `tools` 上書きから `win/runner` と同じ条件で決まり、`tools` で off にするか `pilot_steps` から外して `dotfiles apply` を流すと OpenTofu の state に基づいて自動撤去される。
+`module "base"` の `pilot_steps` (既定値 `[]` の opt-in) には、`win/runner` の手順 ID と 1:1 対応する以下の 40 手順を指定できる。各手順の有効/無効 (`Gate`) は `win/runner/groups.json` のグループ既定と `tools` 上書きから `win/runner` と同じ条件で決まり、`tools` で off にするか `pilot_steps` から外して `dotfiles apply` を流すと OpenTofu の state に基づいて自動撤去される。
 
 | カテゴリ | `pilot_steps` ID | 有効条件 (`Gate`) | 管理内容・使うリソース・主な module 変数 |
 | --- | --- | --- | --- |
@@ -8387,15 +8387,27 @@ Windows dotfiles に宣言的な設定削除 → 自動撤去 (uninstall) を取
 | 状態・設定ファイル (Tier 1) | `claude-tokens` | `windowsClaudeAccounts` かつ `windowsClaudeCode` | `windotfiles_managed_file`: `%USERPROFILE%\.local\state\dotfiles\claude-tokens.json` (`claude_tokens` マップ) |
 | 状態・設定ファイル (Tier 1) | `github-tokens` | いつも | `windotfiles_managed_file`: `%USERPROFILE%\.local\state\dotfiles\github-tokens.json` (`github_tokens` マップ) |
 | 状態・設定ファイル (Tier 1) | `claude-t3` | `windowsClaudeCode` | `windotfiles_managed_file`: `win/claude-code/t3/` の `settings.json`・`CLAUDE.t3.md` を LF 正規化して `%USERPROFILE%\.claude\t3\` に配置 |
+| JSON 部分マージ (Tier 1) | `terminal` | いつも | `windotfiles_json_merge` (`create_if_missing = false`): `win/windows-terminal/managed.json` を Store 版 Windows Terminal の `settings.json` へ部分マージ |
+| JSON 部分マージ (Tier 1) | `herdr-app-keys` | `windowsHerdr` | `windotfiles_json_merge` (`create_if_missing = false`): `win/herdr-app/keys.json` を `<herdr_app_home>\keys.json` へ部分マージ (`herdr_app_home` で上書き可) |
+| JSON 部分マージ + 環境変数 (Tier 1) | `t3-code-settings` | `windowsT3Code` | `windotfiles_env_var` (`T3CODE_TELEMETRY_ENABLED=false`) + `windotfiles_json_merge`: `nix/files/t3-code/managed-settings.json` と `launchArgs` (`windowsClaudeCode` 有効時)・`t3_clear_claude_entrypoint` を `~/.t3/userdata/settings.json` へ部分マージ |
+| JSON 部分マージ (Tier 1) | `claude-env` | `windowsClaudeCode` | `windotfiles_json_merge`: `~/.claude/settings.json` の `env` に `GIT_CONFIG_*` (0..4)・静的 8 変数・`PJP_PR_ASSIGNEE` (`pr_assignee` 非 null 時) を部分マージ |
+| HKCU レジストリ (Tier 1) | `alt-tab` | いつも | `windotfiles_registry_value`: `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\MultiTaskingAltTabFilter = 3` (`REG_DWORD`) |
+| HKCU レジストリ (Tier 1) | `privacy-user` | `windowsPrivacy` | `windotfiles_registry_value`: HKCU のプライバシー 4 値 (手書き/タイピング・カスタマイズ・広告 ID・オンライン音声認識) を `REG_DWORD = 0` に揃える |
+| HKCU レジストリ (Tier 1) | `international` | いつも | `windotfiles_registry_value`: `win/international/managed.json` (`sShortDate`・`sTimeFormat`・`sShortTime`) を `HKCU\Control Panel\International` へ `REG_SZ` で設定 |
 | Release バイナリ + PATH + 設定 (Tier 1) | `cua-driver` | `windowsCuaDriver` | `windotfiles_release_binary` + `windotfiles_user_path` + `windotfiles_managed_file`: `win/pins.json` (`tools.cua-driver`) の固定版・SHA-256 を `jsondecode` で参照して展開し、`%USERPROFILE%\.config\cua-driver\dotfiles-gui.yaml` を生成 (`cua_driver_version` / `cua_driver_sha256` / `cua_driver_url` で上書き可) |
-| 版固定 user-scope winget CLI (Tier 2) | `ntn`・`ghq`・`fzf`・`starship`・`mise`・`glab`・`aws-cli` | `ghq`・`fzf`・`starship`・`mise` はいつも、ほかは `windowsNtn`・`windowsGlab`・`windowsAwsCli` | `windotfiles_winget_package` (`scope = "user"`, `source = "winget"`): `win/pins.json` を `jsondecode` で読んで版・`package_id` を同期 (`Notion.ntn`・`x-motemen.ghq`・`junegunn.fzf`・`Starship.Starship`・`jdx.mise`・`GLab.GLab`・`Amazon.AWSCLI`) |
+| Release バイナリ + PATH + 設定 + タスク (Tier 1/2) | `cc-pages` | `windowsCcPages` | `windotfiles_release_binary` + `windotfiles_user_path` + `windotfiles_managed_file` (`cc_pages_port` 非 null 時) + `windotfiles_scheduled_task` (`conhost.exe --headless ... serve`, `logon`): `win/pins.json` (`tools.cc-pages`) を `jsondecode` で参照 (`cc_pages_arch`・`cc_pages_port` 等で上書き可) |
+| 版固定 user-scope winget CLI (Tier 2) | `ntn`・`ghq`・`fzf`・`starship`・`mise`・`glab`・`aws-cli` | `ghq`・`fzf`・`starship`・`mise` はいつも、ほかは `windowsNtn`・`windowsGlab`・`windowsAwsCli` | `windotfiles_winget_package` (`scope = "user"`, `source = "winget"`, `version_policy = "exact"`): `win/pins.json` を `jsondecode` で読んで版・`package_id` を同期 (`Notion.ntn`・`x-motemen.ghq`・`junegunn.fzf`・`Starship.Starship`・`jdx.mise`・`GLab.GLab`・`Amazon.AWSCLI`) |
+| 自己更新許容 winget アプリ (Tier 2) | `agy`・`t3-code`・`thorium`・`orca` | `windowsAgy`・`windowsT3Code`・`windowsThorium`・`windowsOrca` | `windotfiles_winget_package` (`version_policy = "at_least"`, `orca` のみ `scope = ""`): `win/pins.json` の固定版以上を保証し、自己更新された新しい版は下げない (`Google.AntigravityCLI`・`T3Tools.T3Code`・`EDRLab.Thorium`・`StablyAI.Orca`) |
 | 版非固定 user-scope winget アプリ (Tier 2) | `notion-app`・`discord`・`slack`・`gemini-desktop`・`treesize`・`line` | `windowsNotionApp`・`windowsDiscord`・`windowsSlack`・`windowsGeminiDesktop`・`windowsTreeSize`・`windowsLine` | `windotfiles_winget_package` (`version = null`): 未導入時のみ導入し、不要時は撤去 (`Notion.Notion`・`Discord.Discord`・`SlackTechnologies.Slack`・`Google.GeminiDesktop`・`JAMSoftware.TreeSize.Free`・Microsoft Store `msstore` の `XPFCC4CD725961`) |
+| per-user MSI パッケージ (Tier 2) | `ask-reason`・`link-picker`・`pjpd` | `windowsAskReason`・`windowsLinkPicker`・`windowsPjpd` | `windotfiles_msi_package`: `win/pins.json` の MSI 版・SHA-256 (`link-picker` は `product_code` も) を参照してサイレント導入・撤去 (`link_picker_desktop_shortcut`・`link_picker_user_path`・`pjpd_json_dispatcher`)。`link-picker` 削除時は `LinkPickerDefaultBrowserGuard` と連携 |
+| ツール付属スキル配布 (Tier 2) | `op-reason-skill`・`agy-op-reason-skill`・`codex-op-reason-skill` | `onePassword` かつ各エージェント (`windowsClaudeCode`・`windowsAgy`・`windowsCodex`) | `windotfiles_managed_file` (`source`): `%LOCALAPPDATA%\Programs\op-reason\SKILL.md` を各エージェントの `skills\op-reason\SKILL.md` へ配置 |
+| ディレクトリ配布 (Tier 2) | `herdr-app-mods` | `windowsHerdr` | `windotfiles_skill_deploy`: `win/herdr-app/mods/` の各 mod (`pjp-spaces` 除く) を `<herdr_app_home>\mods\` へマニフェスト追跡配布 (`gpui-kit.d.ts`・`jsconfig.json`・`.*` 除外) |
 
-`main.tf` での有効化例:
+`main.tf` での有効化例 (`module "base"` の `source` は Windows 絶対パス `C:/...` ではなく、同一ドライブ上なら相対パス、別ドライブ時は `file:///...` を使う):
 
 ```hcl
 module "base" {
-  source         = "C:/Users/example/ghq/github.com/pollenjp/dotfiles/win/tofu/modules/base"
+  source         = "../../../ghq/github.com/pollenjp/dotfiles/win/tofu/modules/base"
   repo_root      = "C:/Users/example/ghq/github.com/pollenjp/dotfiles"
   group          = "almost"
   user_profile   = "C:\\Users\\example"

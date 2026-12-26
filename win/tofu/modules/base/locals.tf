@@ -30,12 +30,19 @@ locals {
 
   all_missing_requires = concat(local.missing_requires, local.missing_requires_any)
 
-  # Supported strangler pilot step IDs (1:1 with win/runner StepInfo::id).
+  # Supported strangler pilot step IDs (1:1 with win/runner StepInfo::id, sorted ascending).
   # dotfiles-ref.LINT.IfChange(supported-pilot-steps)
   supported_pilot_steps = [
+    "agy",
+    "agy-op-reason-skill",
+    "alt-tab",
+    "ask-reason",
     "aws-cli",
+    "cc-pages",
+    "claude-env",
     "claude-t3",
     "claude-tokens",
+    "codex-op-reason-skill",
     "cua-driver",
     "discord",
     "fzf",
@@ -43,16 +50,28 @@ locals {
     "ghq",
     "github-tokens",
     "glab",
+    "herdr-app-keys",
+    "herdr-app-mods",
+    "international",
     "line",
+    "link-picker",
     "mise",
     "mise-shims-path",
     "notion-app",
     "ntn",
+    "op-reason-skill",
+    "orca",
     "orca-cli-path",
     "orca-settings",
+    "pjpd",
     "pr-assignee",
+    "privacy-user",
     "slack",
     "starship",
+    "t3-code",
+    "t3-code-settings",
+    "terminal",
+    "thorium",
     "treesize",
   ]
   # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/tofu.rs:supported-pilot-steps)
@@ -73,33 +92,73 @@ locals {
       for k in ["windowsClaudeAccounts", "windowsClaudeCode"] :
       try(local.effective_tools[k], false)
     ])
-    "github-tokens"  = true
-    "claude-t3"      = try(local.effective_tools["windowsClaudeCode"], false)
-    "cua-driver"     = try(local.effective_tools["windowsCuaDriver"], false)
-    "ntn"            = try(local.effective_tools["windowsNtn"], false)
-    "ghq"            = true
-    "fzf"            = true
-    "starship"       = true
-    "mise"           = true
-    "glab"           = try(local.effective_tools["windowsGlab"], false)
-    "aws-cli"        = try(local.effective_tools["windowsAwsCli"], false)
-    "notion-app"     = try(local.effective_tools["windowsNotionApp"], false)
-    "discord"        = try(local.effective_tools["windowsDiscord"], false)
-    "slack"          = try(local.effective_tools["windowsSlack"], false)
-    "gemini-desktop" = try(local.effective_tools["windowsGeminiDesktop"], false)
-    "treesize"       = try(local.effective_tools["windowsTreeSize"], false)
-    "line"           = try(local.effective_tools["windowsLine"], false)
+    "github-tokens"    = true
+    "claude-t3"        = try(local.effective_tools["windowsClaudeCode"], false)
+    "cua-driver"       = try(local.effective_tools["windowsCuaDriver"], false)
+    "ntn"              = try(local.effective_tools["windowsNtn"], false)
+    "ghq"              = true
+    "fzf"              = true
+    "starship"         = true
+    "mise"             = true
+    "glab"             = try(local.effective_tools["windowsGlab"], false)
+    "aws-cli"          = try(local.effective_tools["windowsAwsCli"], false)
+    "notion-app"       = try(local.effective_tools["windowsNotionApp"], false)
+    "discord"          = try(local.effective_tools["windowsDiscord"], false)
+    "slack"            = try(local.effective_tools["windowsSlack"], false)
+    "gemini-desktop"   = try(local.effective_tools["windowsGeminiDesktop"], false)
+    "treesize"         = try(local.effective_tools["windowsTreeSize"], false)
+    "line"             = try(local.effective_tools["windowsLine"], false)
+    "agy"              = try(local.effective_tools["windowsAgy"], false)
+    "t3-code"          = try(local.effective_tools["windowsT3Code"], false)
+    "thorium"          = try(local.effective_tools["windowsThorium"], false)
+    "orca"             = try(local.effective_tools["windowsOrca"], false)
+    "terminal"         = true
+    "t3-code-settings" = try(local.effective_tools["windowsT3Code"], false)
+    "herdr-app-keys"   = try(local.effective_tools["windowsHerdr"], false)
+    "herdr-app-mods"   = try(local.effective_tools["windowsHerdr"], false)
+    "claude-env"       = try(local.effective_tools["windowsClaudeCode"], false)
+    "ask-reason"       = try(local.effective_tools["windowsAskReason"], false)
+    "link-picker"      = try(local.effective_tools["windowsLinkPicker"], false)
+    "pjpd"             = try(local.effective_tools["windowsPjpd"], false)
+    "alt-tab"          = true
+    "privacy-user"     = try(local.effective_tools["windowsPrivacy"], false)
+    "international"    = true
+    "cc-pages"         = try(local.effective_tools["windowsCcPages"], false)
+    "op-reason-skill" = alltrue([
+      for k in ["onePassword", "windowsClaudeCode"] :
+      try(local.effective_tools[k], false)
+    ])
+    "agy-op-reason-skill" = alltrue([
+      for k in ["onePassword", "windowsAgy"] :
+      try(local.effective_tools[k], false)
+    ])
+    "codex-op-reason-skill" = alltrue([
+      for k in ["onePassword", "windowsCodex"] :
+      try(local.effective_tools[k], false)
+    ])
   }
 
   # Per-step active flags: step is opted into pilot_steps AND its host Gate condition is satisfied.
-  manage_orca_settings   = contains(var.pilot_steps, "orca-settings") && local.step_gates["orca-settings"]
-  manage_mise_shims_path = contains(var.pilot_steps, "mise-shims-path") && local.step_gates["mise-shims-path"]
-  manage_orca_cli_path   = contains(var.pilot_steps, "orca-cli-path") && local.step_gates["orca-cli-path"]
-  manage_pr_assignee     = contains(var.pilot_steps, "pr-assignee") && local.step_gates["pr-assignee"]
-  manage_claude_tokens   = contains(var.pilot_steps, "claude-tokens") && local.step_gates["claude-tokens"]
-  manage_github_tokens   = contains(var.pilot_steps, "github-tokens") && local.step_gates["github-tokens"]
-  manage_claude_t3       = contains(var.pilot_steps, "claude-t3") && local.step_gates["claude-t3"]
-  manage_cua_driver      = contains(var.pilot_steps, "cua-driver") && local.step_gates["cua-driver"]
+  manage_orca_settings    = contains(var.pilot_steps, "orca-settings") && local.step_gates["orca-settings"]
+  manage_mise_shims_path  = contains(var.pilot_steps, "mise-shims-path") && local.step_gates["mise-shims-path"]
+  manage_orca_cli_path    = contains(var.pilot_steps, "orca-cli-path") && local.step_gates["orca-cli-path"]
+  manage_pr_assignee      = contains(var.pilot_steps, "pr-assignee") && local.step_gates["pr-assignee"]
+  manage_claude_tokens    = contains(var.pilot_steps, "claude-tokens") && local.step_gates["claude-tokens"]
+  manage_github_tokens    = contains(var.pilot_steps, "github-tokens") && local.step_gates["github-tokens"]
+  manage_claude_t3        = contains(var.pilot_steps, "claude-t3") && local.step_gates["claude-t3"]
+  manage_cua_driver       = contains(var.pilot_steps, "cua-driver") && local.step_gates["cua-driver"]
+  manage_terminal         = contains(var.pilot_steps, "terminal") && local.step_gates["terminal"]
+  manage_t3_code_settings = contains(var.pilot_steps, "t3-code-settings") && local.step_gates["t3-code-settings"]
+  manage_herdr_app_keys   = contains(var.pilot_steps, "herdr-app-keys") && local.step_gates["herdr-app-keys"]
+  manage_herdr_app_mods   = contains(var.pilot_steps, "herdr-app-mods") && local.step_gates["herdr-app-mods"]
+  manage_claude_env       = contains(var.pilot_steps, "claude-env") && local.step_gates["claude-env"]
+  manage_ask_reason       = contains(var.pilot_steps, "ask-reason") && local.step_gates["ask-reason"]
+  manage_link_picker      = contains(var.pilot_steps, "link-picker") && local.step_gates["link-picker"]
+  manage_pjpd             = contains(var.pilot_steps, "pjpd") && local.step_gates["pjpd"]
+  manage_alt_tab          = contains(var.pilot_steps, "alt-tab") && local.step_gates["alt-tab"]
+  manage_privacy_user     = contains(var.pilot_steps, "privacy-user") && local.step_gates["privacy-user"]
+  manage_international    = contains(var.pilot_steps, "international") && local.step_gates["international"]
+  manage_cc_pages         = contains(var.pilot_steps, "cc-pages") && local.step_gates["cc-pages"]
 
   # List of known step IDs delegated from win/runner to OpenTofu (prevents dual management).
   managed_step_ids = sort(tolist(setintersection(var.pilot_steps, local.supported_pilot_steps_set)))
@@ -119,6 +178,12 @@ locals {
     : "${var.local_app_data}\\mise\\shims"
   )
   orca_cli_entry = "${var.local_app_data}\\Programs\\orca\\resources\\bin"
+
+  herdr_app_home = (
+    var.herdr_app_home != ""
+    ? var.herdr_app_home
+    : "${var.user_profile}\\.config\\herdr-app"
+  )
 
   # ---------------------------------------------------------------------------
   # Tier 1: State / Configuration files
@@ -147,6 +212,134 @@ locals {
   claude_t3_files = local.manage_claude_t3 ? {
     "settings.json" = replace(file("${var.repo_root}/win/claude-code/t3/settings.json"), "\r\n", "\n")
     "CLAUDE.t3.md"  = replace(file("${var.repo_root}/win/claude-code/t3/CLAUDE.t3.md"), "\r\n", "\n")
+  } : {}
+
+  # ---------------------------------------------------------------------------
+  # Tier 1: JSON partial merges (terminal / herdr-app-keys / t3-code-settings / claude-env)
+  # ---------------------------------------------------------------------------
+  terminal_settings_path = "${var.local_app_data}\\Packages\\Microsoft.WindowsTerminal_8wekyb3d8bbwe\\LocalState\\settings.json"
+  terminal_managed_json  = replace(file("${var.repo_root}/win/windows-terminal/managed.json"), "\r\n", "\n")
+
+  herdr_app_keys_path         = "${local.herdr_app_home}\\keys.json"
+  herdr_app_keys_managed_json = replace(file("${var.repo_root}/win/herdr-app/keys.json"), "\r\n", "\n")
+
+  t3_code_managed = jsondecode(file("${var.repo_root}/nix/files/t3-code/managed-settings.json"))
+  t3_settings_file_arg = (
+    can(regex("\\s", "${var.user_profile}\\.claude\\t3\\settings.json"))
+    ? "\"${var.user_profile}\\.claude\\t3\\settings.json\""
+    : "${var.user_profile}\\.claude\\t3\\settings.json"
+  )
+  t3_prompt_file_arg = (
+    can(regex("\\s", "${var.user_profile}\\.claude\\t3\\CLAUDE.t3.md"))
+    ? "\"${var.user_profile}\\.claude\\t3\\CLAUDE.t3.md\""
+    : "${var.user_profile}\\.claude\\t3\\CLAUDE.t3.md"
+  )
+  t3_code_launch_args = "--settings ${local.t3_settings_file_arg} --append-system-prompt-file ${local.t3_prompt_file_arg}"
+
+  t3_code_claude_config = merge(
+    {
+      homePath = local.t3_code_managed.claudeAgent.homePath
+    },
+    try(local.effective_tools["windowsClaudeCode"], false) ? {
+      launchArgs = local.t3_code_launch_args
+    } : {},
+  )
+
+  t3_code_claude_agent = merge(
+    {
+      driver = local.t3_code_managed.claudeAgent.driver
+      config = local.t3_code_claude_config
+    },
+    var.t3_clear_claude_entrypoint ? {
+      environment = [local.t3_code_managed.entrypointEnvironment]
+    } : {},
+  )
+
+  t3_code_settings_managed_json = jsonencode({
+    providerInstances = {
+      claudeAgent = local.t3_code_claude_agent
+    }
+    defaultModelSelection = local.t3_code_managed.defaultModelSelection
+    defaultThreadEnvMode  = local.t3_code_managed.defaultThreadEnvMode
+  })
+
+  # Claude Code settings.json env keys (kept identical to win/runner/src/steps/claude_env.rs).
+  # dotfiles-ref.LINT.IfChange(claude-env-vars)
+  claude_env_git_config = [
+    { key = "commit.gpgsign", value = "false" },
+    { key = "tag.gpgsign", value = "false" },
+    { key = "url.https://github.com/.insteadOf", value = "git@github.com:" },
+    { key = "url.https://github.com/.insteadOf", value = "ssh://git@github.com/" },
+    { key = "credential.https://github.com.helper", value = "!gh auth git-credential" },
+  ]
+
+  claude_env_static_vars = {
+    CLAUDE_CODE_PLUGIN_PREFER_HTTPS = "1"
+    CLAUDE_CODE_SEND_FEEDBACK       = "0"
+    DISABLE_FEEDBACK_COMMAND        = "1"
+    DISABLE_AUTOUPDATER             = "1"
+    DISABLE_INSTALLATION_CHECKS     = "1"
+    FORCE_AUTOUPDATE_PLUGINS        = "1"
+    GCM_INTERACTIVE                 = "never"
+    CLAUDE_CODE_USE_POWERSHELL_TOOL = "1"
+  }
+  # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/claude_env.rs:claude-env-vars)
+
+  claude_env_git_entries = merge(
+    {
+      GIT_CONFIG_COUNT = tostring(length(local.claude_env_git_config))
+    },
+    {
+      for idx, pair in local.claude_env_git_config :
+      "GIT_CONFIG_KEY_${idx}" => pair.key
+    },
+    {
+      for idx, pair in local.claude_env_git_config :
+      "GIT_CONFIG_VALUE_${idx}" => pair.value
+    },
+  )
+
+  claude_env_managed_json = jsonencode({
+    env = merge(
+      local.claude_env_git_entries,
+      local.claude_env_static_vars,
+      var.pr_assignee != null ? { PJP_PR_ASSIGNEE = var.pr_assignee } : {},
+    )
+  })
+
+  # ---------------------------------------------------------------------------
+  # Tier 1: HKCU registry settings (alt-tab / privacy-user / international)
+  # ---------------------------------------------------------------------------
+  privacy_user_registry_values = local.manage_privacy_user ? {
+    inking_typing = {
+      key_path   = "Software\\Microsoft\\Input\\TIPC"
+      value_name = "Enabled"
+      value_type = "REG_DWORD"
+      value      = "0"
+    }
+    tailored_experiences = {
+      key_path   = "Software\\Microsoft\\Windows\\CurrentVersion\\Privacy"
+      value_name = "TailoredExperiencesWithDiagnosticDataEnabled"
+      value_type = "REG_DWORD"
+      value      = "0"
+    }
+    advertising_id = {
+      key_path   = "Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo"
+      value_name = "Enabled"
+      value_type = "REG_DWORD"
+      value      = "0"
+    }
+    online_speech = {
+      key_path   = "Software\\Microsoft\\Speech_OneCore\\Settings\\OnlineSpeechPrivacy"
+      value_name = "HasAccepted"
+      value_type = "REG_DWORD"
+      value      = "0"
+    }
+  } : {}
+
+  international_managed = jsondecode(file("${var.repo_root}/win/international/managed.json"))
+  international_registry_values = local.manage_international ? {
+    for name, val in local.international_managed : name => tostring(val)
   } : {}
 
   # ---------------------------------------------------------------------------
@@ -291,6 +484,94 @@ locals {
   # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/cua_driver.rs:cua-driver-manifest-yaml)
 
   # ---------------------------------------------------------------------------
+  # Tier 1/2: cc-pages (Release binary + user PATH + optional config.toml + scheduled task)
+  # ---------------------------------------------------------------------------
+  cc_pages_pin            = local.win_pins["cc-pages"]
+  cc_pages_pinned_version = local.cc_pages_pin.version
+  cc_pages_effective_version = (
+    var.cc_pages_version != ""
+    ? var.cc_pages_version
+    : local.cc_pages_pinned_version
+  )
+  cc_pages_effective_sha256 = (
+    var.cc_pages_sha256 != ""
+    ? var.cc_pages_sha256
+    : local.cc_pages_pin.releases[local.cc_pages_effective_version][var.cc_pages_arch]
+  )
+  cc_pages_install_dir = "${var.local_app_data}\\Programs\\cc-pages"
+  cc_pages_zip_url = (
+    var.cc_pages_url != ""
+    ? var.cc_pages_url
+    : "https://github.com/pollenjp/cc-pages/releases/download/v${local.cc_pages_effective_version}/cc-pages-windows-${var.cc_pages_arch}.zip"
+  )
+
+  # ---------------------------------------------------------------------------
+  # Tier 2: per-user MSI packages (ask-reason / link-picker / pjpd) from win/pins.json
+  # ---------------------------------------------------------------------------
+  ask_reason_pin     = local.win_pins["ask-reason"]
+  ask_reason_version = local.ask_reason_pin.version
+  ask_reason_sha256  = local.ask_reason_pin.releases[local.ask_reason_version].msi
+  ask_reason_url     = "https://github.com/pollenjp/ask-reason/releases/download/v${local.ask_reason_version}/ask-reason-windows.msi"
+  ask_reason_install_args = [
+    "INSTALLFOLDER=${var.local_app_data}\\Programs\\ask-reason",
+    "ADDLOCAL=Core,PathExe,StartMenuShortcut",
+  ]
+
+  link_picker_pin          = local.win_pins["link-picker"]
+  link_picker_version      = local.link_picker_pin.version
+  link_picker_sha256       = local.link_picker_pin.releases[local.link_picker_version].msi
+  link_picker_product_code = try(local.link_picker_pin.releases[local.link_picker_version].product_code, null)
+  link_picker_url          = "https://github.com/pollenjp/link-picker/releases/download/v${local.link_picker_version}/link-picker-windows-x64.msi"
+  link_picker_features = compact([
+    "Core",
+    "Registration",
+    "StartMenuShortcut",
+    var.link_picker_desktop_shortcut ? "DesktopShortcut" : "",
+    var.link_picker_user_path ? "UserPath" : "",
+  ])
+  link_picker_install_args = [
+    "INSTALLFOLDER=${var.local_app_data}\\Programs\\link-picker",
+    "ADDLOCAL=${join(",", local.link_picker_features)}",
+  ]
+
+  pjpd_pin     = local.win_pins["pjpd"]
+  pjpd_version = local.pjpd_pin.version
+  pjpd_sha256  = local.pjpd_pin.releases[local.pjpd_version].msi
+  pjpd_url     = "https://github.com/pollenjp/pjpd/releases/download/v${local.pjpd_version}/pjpd-windows-x86_64.msi"
+  pjpd_features = compact([
+    "Core",
+    "PathExe",
+    "StartMenuShortcut",
+    var.pjpd_json_dispatcher ? "JsonDispatcher" : "",
+  ])
+  pjpd_install_args = [
+    "INSTALLFOLDER=${var.local_app_data}\\Programs\\pJPD",
+    "ADDLOCAL=${join(",", local.pjpd_features)}",
+  ]
+
+  # ---------------------------------------------------------------------------
+  # Tier 2: Tool-bundled skills & directory deploys (op-reason-skill / herdr-app-mods)
+  # ---------------------------------------------------------------------------
+  op_reason_skill_source = "${var.local_app_data}\\Programs\\op-reason\\SKILL.md"
+  op_reason_skill_roots = {
+    "op-reason-skill"       = ".claude\\skills"
+    "agy-op-reason-skill"   = ".gemini\\config\\skills"
+    "codex-op-reason-skill" = ".codex\\skills"
+  }
+  active_op_reason_skills = {
+    for step_id, skills_root in local.op_reason_skill_roots :
+    step_id => skills_root
+    if contains(var.pilot_steps, step_id) && local.step_gates[step_id]
+  }
+
+  # Non-hub herdr-app mods under win/herdr-app/mods/ (pjp-spaces is managed separately by herdr-app-pjp-spaces).
+  herdr_app_mod_names = sort(distinct([
+    for f in fileset("${var.repo_root}/win/herdr-app/mods", "*/*") :
+    split("/", f)[0]
+    if !startswith(split("/", f)[0], ".") && split("/", f)[0] != "pjp-spaces"
+  ]))
+
+  # ---------------------------------------------------------------------------
   # Tier 2: user-scope / portable winget packages
   # Pinned versions and package IDs are read directly from win/pins.json (SSOT).
   # ---------------------------------------------------------------------------
@@ -304,53 +585,78 @@ locals {
     "aws-cli",
   ]
 
+  # Self-updating winget apps (version_policy = "at_least" allows in-app auto-updates >= pinned version).
+  self_updating_winget_scopes = {
+    "agy"     = "user"
+    "t3-code" = "user"
+    "thorium" = "user"
+    "orca"    = ""
+  }
+
   winget_package_specs = merge(
     # Pinned user-scope / portable CLI tools (Policy::Sync in win/runner/src/steps/ps1.rs)
     {
       for step_id in local.pinned_winget_steps : step_id => {
-        package_id = local.win_pins[step_id].package_id
-        version    = local.win_pins[step_id].version
-        source     = "winget"
-        scope      = "user"
+        package_id     = local.win_pins[step_id].package_id
+        version        = local.win_pins[step_id].version
+        version_policy = "exact"
+        source         = "winget"
+        scope          = "user"
+      }
+    },
+    # Self-updating pinned winget apps (Policy::Warn + >= version in win/runner/src/steps/ps1.rs)
+    {
+      for step_id, scope in local.self_updating_winget_scopes : step_id => {
+        package_id     = local.win_pins[step_id].package_id
+        version        = local.win_pins[step_id].version
+        version_policy = "at_least"
+        source         = "winget"
+        scope          = scope
       }
     },
     # Unpinned user-scope applications (Install-WingetApp.ps1 without --scope in win/runner/src/steps/ensure.rs)
     {
       "notion-app" = {
-        package_id = "Notion.Notion"
-        version    = null
-        source     = "winget"
-        scope      = ""
+        package_id     = "Notion.Notion"
+        version        = null
+        version_policy = "exact"
+        source         = "winget"
+        scope          = ""
       }
       "discord" = {
-        package_id = "Discord.Discord"
-        version    = null
-        source     = "winget"
-        scope      = ""
+        package_id     = "Discord.Discord"
+        version        = null
+        version_policy = "exact"
+        source         = "winget"
+        scope          = ""
       }
       "slack" = {
-        package_id = "SlackTechnologies.Slack"
-        version    = null
-        source     = "winget"
-        scope      = ""
+        package_id     = "SlackTechnologies.Slack"
+        version        = null
+        version_policy = "exact"
+        source         = "winget"
+        scope          = ""
       }
       "gemini-desktop" = {
-        package_id = "Google.GeminiDesktop"
-        version    = null
-        source     = "winget"
-        scope      = ""
+        package_id     = "Google.GeminiDesktop"
+        version        = null
+        version_policy = "exact"
+        source         = "winget"
+        scope          = ""
       }
       "treesize" = {
-        package_id = "JAMSoftware.TreeSize.Free"
-        version    = null
-        source     = "winget"
-        scope      = ""
+        package_id     = "JAMSoftware.TreeSize.Free"
+        version        = null
+        version_policy = "exact"
+        source         = "winget"
+        scope          = ""
       }
       "line" = {
-        package_id = "XPFCC4CD725961"
-        version    = null
-        source     = "msstore"
-        scope      = ""
+        package_id     = "XPFCC4CD725961"
+        version        = null
+        version_policy = "exact"
+        source         = "msstore"
+        scope          = ""
       }
     },
   )
