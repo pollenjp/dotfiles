@@ -359,20 +359,33 @@ impl Observation {
         author_hit || label_hit
     }
 
-    pub fn is_bump_pr_fields(head_ref: &str, files: &[String], config: &MqConfig) -> bool {
+    // dotfiles-ref.LINT.IfChange(mq-release-rules)
+    /// 版上げ PR かの判定。
+    ///
+    /// branch 名が `release/…`・`chore/release-…` の PR は変更ファイルに関わらず版上げ PR とみなす
+    /// (版上げ branch に想定外ファイルが混ざった PR も検知し、呼び出し側の安全検査で異常停止できるようにするため)。
+    /// それ以外の branch 名では、ファイル一覧が欠けておらず (`!files_truncated`) かつ空でなく、
+    /// 変更ファイルすべてが `bump_pr_patterns` に一致する PR だけを版上げ PR とみなす。
+    pub fn is_bump_pr_fields(
+        head_ref: &str,
+        files: &[String],
+        files_truncated: bool,
+        config: &MqConfig,
+    ) -> bool {
         head_ref.starts_with("release/")
             || head_ref.starts_with("chore/release-")
-            || files.iter().any(|f| {
-                config
-                    .release
-                    .bump_pr_patterns
-                    .iter()
-                    .any(|pat| path_matches(pat, f))
-            })
+            || (!files_truncated
+                && !files.is_empty()
+                && files.iter().all(|f| {
+                    config
+                        .release
+                        .bump_pr_patterns
+                        .iter()
+                        .any(|pat| path_matches(pat, f))
+                }))
     }
 
-    // dotfiles-ref.LINT.IfChange(mq-release-rules)
-    /// 開いている版上げ PR (branch の名前が `release/…`・`chore/release-…` か、設定の印のファイルを変える PR)。
+    /// 開いている版上げ PR (branch の名前が `release/…`・`chore/release-…` か、設定の印のファイルだけを変える PR)。
     /// `strategy = "release-pr-bot"` では、常時開いている bot release PR は通常 PR の merge を止めないため除く。
     pub fn open_bump_prs(&self, config: &MqConfig) -> Vec<u64> {
         self.open_bump_pr_details(config)
@@ -390,7 +403,7 @@ impl Observation {
                 {
                     return false;
                 }
-                Self::is_bump_pr_fields(&p.head_ref, &p.files, config)
+                Self::is_bump_pr_fields(&p.head_ref, &p.files, p.files_truncated, config)
             })
             .collect()
     }
@@ -1229,13 +1242,40 @@ mod tests {
     }
 
     #[test]
-    fn bump_prs_are_told_by_branch_or_file() {
+    fn bump_prs_are_told_by_branch_or_all_matching_files() {
         let mut obs = parse(&answer()).unwrap();
-        let config = MqConfig::default();
+        let mut config = MqConfig::default();
+        config.release.bump_pr_patterns = vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()];
+
+        // #30 は chore/release-v1-3-0 (branch 名で検知)、#31 は feat/x + src/a.rs (非該当)
         assert_eq!(obs.open_bump_prs(&config), [30]);
-        obs.open_prs[1].files.push("VERSION".to_owned());
+
+        // 通常ブランチで CHANGELOG.md や VERSION と機能コードが混在する PR は版上げ PR と誤認しない
+        obs.open_prs[1].files = vec!["CHANGELOG.md".to_owned(), "src/main.rs".to_owned()];
+        assert_eq!(obs.open_bump_prs(&config), [30]);
+
+        // 通常ブランチで VERSION・CHANGELOG.md のみを変更する PR はブランチ名によらず版上げ PR
+        obs.open_prs[1].files = vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()];
         assert_eq!(obs.open_bump_prs(&config), [30, 31]);
+
+        // ファイル一覧が空、または files_truncated == true の通常ブランチ PR は版上げ PR と誤認しない
+        obs.open_prs[1].files_truncated = true;
+        assert_eq!(obs.open_bump_prs(&config), [30]);
+        obs.open_prs[1].files_truncated = false;
+        obs.open_prs[1].files.clear();
+        assert_eq!(obs.open_bump_prs(&config), [30]);
+
+        // release/*・chore/release-* ブランチは files_truncated == true や想定外ファイル混在でも版上げ PR として検知する
+        obs.open_prs[0].files = vec!["CHANGELOG.md".to_owned(), "src/main.rs".to_owned()];
+        obs.open_prs[0].files_truncated = true;
+        assert_eq!(obs.open_bump_prs(&config), [30]);
+        obs.open_prs[0].head_ref = "release/v1.3.0".to_owned();
+        assert_eq!(obs.open_bump_prs(&config), [30]);
+
+        // ブランチ名が版上げ形式でないかつ想定外ファイル混在なら対象外
         obs.open_prs[0].head_ref = "release-please--branches--main".to_owned();
+        obs.open_prs[0].files_truncated = false;
+        obs.open_prs[1].files = vec!["VERSION".to_owned()];
         assert_eq!(obs.open_bump_prs(&config), [31]);
     }
 

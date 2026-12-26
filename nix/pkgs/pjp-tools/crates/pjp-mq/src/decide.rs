@@ -3056,7 +3056,7 @@ fn find_untagged_merged_bump_pr<'a>(r: &'a Round<'_>) -> Option<(&'a MergedPr, E
         if !p.base_ref.is_empty() && p.base_ref != r.obs.default_branch {
             return None;
         }
-        if !Observation::is_bump_pr_fields(&p.head_ref, &p.files, r.config) {
+        if !Observation::is_bump_pr_fields(&p.head_ref, &p.files, p.files_truncated, r.config) {
             return None;
         }
         let ext = extract_version_from_pr(&p.title, &p.head_ref, &r.config.release.tag_prefix);

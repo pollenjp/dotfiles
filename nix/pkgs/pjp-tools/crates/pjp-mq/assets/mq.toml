@@ -39,7 +39,8 @@ max_hold_seconds = 900
 # 版上げ PR の merge を、release の承認に含めるか
 bump_pr_auto_merge = true
 # 開いている間、ほかの merge と release を止める版上げ PR を見分けるファイル (`*` は / を含まない並び、`**` は含む並び)。branch の名前が
-# release/… か chore/release-… の PR は、これに関わらず版上げ PR とみる。bump-pr の自動 merge では、変更ファイル全部がこれに合うことを見る
+# release/… か chore/release-… の PR はこれに関わらず版上げ PR とみなし、それ以外の branch は変更ファイル全部がこれに合う PR だけを
+# 版上げ PR とみなす (ファイル一覧が上限超過・空の PR は除く)。bump-pr の自動 merge でも、変更ファイル全部がこれに合うことを見る
 bump_pr_patterns = ["VERSION"]
 # タグの頭に付ける字 (空文字列でプレフィックス無し)
 tag_prefix = "v"
