@@ -1,0 +1,40 @@
+# pollenjp/dotfiles の pjp mq 設定 (既定 branch に入ったものだけが効く)。
+# 書けるキーと既定値は nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml を参照。
+schema = 1
+
+[merge]
+# 承認した head のままで、競合が無く、必須 check が全部通っていれば機械で merge する
+mode = "mechanical"
+# method は省略し GitHub の既定 (squash) を使う (Stacked PR 等で --method を都度指定できるようにする)
+# 外部バージョン監視 (公開から 7 日以上たった新しい版があるだけで失敗する) の check は merge を止めない
+advisory_checks = [
+  "herdr-app-installers / 固定した版と新しい版",
+  "claude-code-version / 固定した版と新しい版",
+  "codex-version / 固定した版と新しい版",
+  "gcloud-version / Google Cloud CLI の固定した版 (GCS)",
+]
+allow_no_checks = false
+approval_ttl_seconds = 21600
+
+[release]
+# 版上げ PR の自動 merge と merge 後のタグ作成を機械で行う (未作成なら代表の会話へ番を渡す)
+strategy = "bump-pr"
+debounce_seconds = 60
+max_hold_seconds = 900
+bump_pr_auto_merge = true
+bump_pr_patterns = ["VERSION", "nix/lib/version.nix", "CHANGELOG.md"]
+tag_prefix = "v"
+skip_main_ci_on_same_tree = true
+release_workflow = "release.yml"
+
+[release.worker]
+# 段階導入のためまず OFF
+enabled = false
+daily_limit = 3
+effort = "high"
+
+[mirror]
+# 段階導入のためまず OFF
+enabled = false
+label_prefix = "pjp-mq:"
+allowed_actors = []
