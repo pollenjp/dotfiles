@@ -1510,6 +1510,22 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
                     }
                 );
                 line(true, "効いている設定", &what);
+                if c.merge.allowed_pr_authors.is_some() || c.release.allowed_pr_authors.is_some() {
+                    let fmt_authors = |opt: &Option<Vec<String>>| match opt {
+                        None => "制限なし".to_owned(),
+                        Some(list) if list.is_empty() => "全員拒否 ([])".to_owned(),
+                        Some(list) => list.join("・"),
+                    };
+                    line(
+                        true,
+                        "PR 作成者の制限",
+                        &format!(
+                            "merge={}・release={}",
+                            fmt_authors(&c.merge.allowed_pr_authors),
+                            fmt_authors(&c.release.allowed_pr_authors),
+                        ),
+                    );
+                }
                 line(true, "項目の由来", &resolved.origin_summary());
                 for t in &resolved.tightened {
                     line(true, "手元での厳格化", t);

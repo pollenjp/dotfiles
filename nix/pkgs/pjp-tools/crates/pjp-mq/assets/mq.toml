@@ -22,6 +22,8 @@ advisory_checks = []
 allow_no_checks = false
 # 承認の期限 (秒)。過ぎたら、聞き直すよう知らせる
 approval_ttl_seconds = 21600
+# 機械 merge (mode = "mechanical") を許す PR 作成者の login 一覧 (省略時は無制限、[] は全員拒否、ASCII 小文字で比較、[bot] 付きも可。手元は縮小・積集合のみ)
+# allowed_pr_authors = ["example-user"]
 
 [release]
 # release を誰がどう出すか
@@ -41,7 +43,8 @@ max_hold_seconds = 900
 bump_pr_auto_merge = true
 # 開いている間、ほかの merge と release を止める版上げ PR を見分けるファイル (`*` は / を含まない並び、`**` は含む並び)。branch の名前が
 # release/… か chore/release-… の PR はこれに関わらず版上げ PR とみなし、それ以外の branch は変更ファイル全部がこれに合う PR だけを
-# 版上げ PR とみなす (ファイル一覧が上限超過・空の PR は除く)。bump-pr の自動 merge でも、変更ファイル全部がこれに合うことを見る
+# 版上げ PR とみなす (ファイル一覧が上限超過・空の PR は除く)。いずれも同一 repo の PR (isCrossRepository == false) のみを対象とし、
+# 外部 fork PR・観測不能 PR は無視する。bump-pr の自動 merge でも、変更ファイル全部がこれに合うことを見る
 bump_pr_patterns = ["VERSION"]
 # タグの頭に付ける字 (空文字列でプレフィックス無し)
 tag_prefix = "v"
@@ -49,14 +52,16 @@ tag_prefix = "v"
 # workflow = "release.yml"
 # strategy = "workflow-dispatch" で渡す ref (省略時は既定の branch)
 # workflow_ref = "main"
-# strategy = "release-pr-bot" で bot release PR とみなす作者の login
+# strategy = "release-pr-bot" で bot release PR とみなす作者の login (非空時は必須、空なら bot release PR 扱いしない)
 bot_pr_authors = ["release-please[bot]", "github-actions[bot]", "changeset-bot[bot]"]
-# strategy = "release-pr-bot" で bot release PR とみなす PR の label
+# strategy = "release-pr-bot" で bot release PR とみなす PR の label (非空時は bot_pr_authors との両方一致が必要。空配列で author のみ一致)
 bot_pr_labels = ["autorelease: pending"]
 # strategy = "bump-pr" で merge commit の tree が版上げ PR head の tree と同じとき、main の CI 二重待ちを省くか (手元は false のみ)
 skip_main_ci_on_same_tree = true
 # タグ作成後に完了を確かめる workflow の名前またはファイル名 (省略可)
 # release_workflow = "release.yml"
+# 版上げ PR・bot release PR として認める PR 作成者の login 一覧 (省略時は無制限、[] は全員拒否、ASCII 小文字で比較、[bot] 付きも可。手元は縮小・積集合のみ)
+# allowed_pr_authors = ["example-user", "release-please[bot]"]
 # dotfiles-ref.LINT.ThenChange(nix/README.md:mq-release-rules, nix/pkgs/pjp-tools/crates/pjp-mq/src/observe.rs:mq-release-rules)
 
 # dotfiles-ref.LINT.IfChange(mq-release-worker)

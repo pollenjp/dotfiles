@@ -131,6 +131,8 @@ pub struct PrObs {
     pub title: String,
     pub state: PrState,
     pub is_draft: bool,
+    /// 外部 fork からの PR か (観測不能時は None。fail-closed 判定に使う)。
+    pub is_cross_repository: Option<bool>,
     pub base_ref: String,
     pub head_ref: String,
     pub head_oid: String,
@@ -138,6 +140,8 @@ pub struct PrObs {
     pub mergeable: Mergeable,
     pub merge_state: MergeState,
     pub review: Review,
+    /// 作者の login (GraphQL の Bot は `[bot]` を補った形)。
+    pub author: Option<String>,
     pub merge_commit: Option<String>,
     pub merged_at: Option<Timestamp>,
     /// 同じ check は最後に始まったものだけ。
@@ -155,6 +159,8 @@ pub struct OpenPr {
     pub url: String,
     pub title: String,
     pub is_draft: bool,
+    /// 外部 fork からの PR か (観測不能時は None。fail-closed 判定に使う)。
+    pub is_cross_repository: Option<bool>,
     pub base_ref: String,
     pub head_ref: String,
     pub head_oid: String,
@@ -184,6 +190,7 @@ impl OpenPr {
             title: self.title.clone(),
             state: PrState::Open,
             is_draft: self.is_draft,
+            is_cross_repository: self.is_cross_repository,
             base_ref: self.base_ref.clone(),
             head_ref: self.head_ref.clone(),
             head_oid: self.head_oid.clone(),
@@ -191,6 +198,7 @@ impl OpenPr {
             mergeable: self.mergeable,
             merge_state: self.merge_state,
             review: self.review,
+            author: self.author.clone(),
             merge_commit: None,
             merged_at: None,
             checks: self.checks.clone(),
@@ -224,6 +232,8 @@ pub struct MergedPr {
     pub number: u64,
     pub url: String,
     pub title: String,
+    /// 外部 fork からの PR か (観測不能時は None。fail-closed 判定に使う)。
+    pub is_cross_repository: Option<bool>,
     pub base_ref: String,
     pub head_ref: String,
     pub head_oid: String,
@@ -247,6 +257,7 @@ impl MergedPr {
             title: self.title.clone(),
             state: PrState::Merged,
             is_draft: false,
+            is_cross_repository: self.is_cross_repository,
             base_ref: self.base_ref.clone(),
             head_ref: self.head_ref.clone(),
             head_oid: self.head_oid.clone(),
@@ -254,6 +265,7 @@ impl MergedPr {
             mergeable: Mergeable::Unknown,
             merge_state: MergeState::Unknown,
             review: Review::Fine,
+            author: self.author.clone(),
             merge_commit: self.merge_commit.as_ref().map(|m| m.oid.clone()),
             merged_at: self.merged_at,
             checks: self.head_checks.clone(),
@@ -331,34 +343,63 @@ impl Observation {
         summarize_checks(&self.head_checks, advisory)
     }
 
-    pub fn is_bot_release_pr(&self, p: &OpenPr, config: &MqConfig) -> bool {
-        if !p.base_ref.is_empty() && p.base_ref != self.default_branch {
+    fn is_bot_release_pr_fields(
+        &self,
+        base_ref: &str,
+        is_cross_repository: Option<bool>,
+        author: Option<&str>,
+        labels: &[String],
+        config: &MqConfig,
+    ) -> bool {
+        if is_cross_repository != Some(false) {
             return false;
         }
-        let author_hit = p
-            .author
-            .as_deref()
-            .is_some_and(|a| config.release.bot_pr_authors.iter().any(|b| b == a));
-        let label_hit = p
-            .labels
-            .iter()
-            .any(|l| config.release.bot_pr_labels.iter().any(|b| b == l));
-        author_hit || label_hit
+        if !base_ref.is_empty() && base_ref != self.default_branch {
+            return false;
+        }
+        if !config.release.is_pr_author_allowed(author) {
+            return false;
+        }
+        if config.release.bot_pr_labels_denied || config.release.bot_pr_authors.is_empty() {
+            return false;
+        }
+        let author_hit = author.is_some_and(|a| {
+            config
+                .release
+                .bot_pr_authors
+                .iter()
+                .any(|b| b.eq_ignore_ascii_case(a))
+        });
+        if !author_hit {
+            return false;
+        }
+        if config.release.bot_pr_labels.is_empty() {
+            true
+        } else {
+            labels
+                .iter()
+                .any(|l| config.release.bot_pr_labels.iter().any(|b| b == l))
+        }
+    }
+
+    pub fn is_bot_release_pr(&self, p: &OpenPr, config: &MqConfig) -> bool {
+        self.is_bot_release_pr_fields(
+            &p.base_ref,
+            p.is_cross_repository,
+            p.author.as_deref(),
+            &p.labels,
+            config,
+        )
     }
 
     pub fn is_merged_bot_release_pr(&self, p: &MergedPr, config: &MqConfig) -> bool {
-        if !p.base_ref.is_empty() && p.base_ref != self.default_branch {
-            return false;
-        }
-        let author_hit = p
-            .author
-            .as_deref()
-            .is_some_and(|a| config.release.bot_pr_authors.iter().any(|b| b == a));
-        let label_hit = p
-            .labels
-            .iter()
-            .any(|l| config.release.bot_pr_labels.iter().any(|b| b == l));
-        author_hit || label_hit
+        self.is_bot_release_pr_fields(
+            &p.base_ref,
+            p.is_cross_repository,
+            p.author.as_deref(),
+            &p.labels,
+            config,
+        )
     }
 
     // dotfiles-ref.LINT.IfChange(mq-release-rules)
@@ -387,7 +428,7 @@ impl Observation {
                 }))
     }
 
-    /// 開いている版上げ PR (branch の名前が `release/…`・`chore/release-…` か、設定の印のファイルだけを変える PR)。
+    /// 開いている版上げ PR (同一 repo かつ `release.allowed_pr_authors` 内の PR で、branch の名前が `release/…`・`chore/release-…` か、設定の印のファイルだけを変える PR)。
     /// `strategy = "release-pr-bot"` では、常時開いている bot release PR は通常 PR の merge を止めないため除く。
     pub fn open_bump_prs(&self, config: &MqConfig) -> Vec<u64> {
         self.open_bump_pr_details(config)
@@ -400,6 +441,12 @@ impl Observation {
         self.open_prs
             .iter()
             .filter(|p| {
+                if p.is_cross_repository != Some(false) {
+                    return false;
+                }
+                if !config.release.is_pr_author_allowed(p.author.as_deref()) {
+                    return false;
+                }
                 if config.release.strategy == ReleaseStrategy::ReleasePrBot
                     && self.is_bot_release_pr(p, config)
                 {
@@ -410,7 +457,7 @@ impl Observation {
             .collect()
     }
 
-    /// `strategy = "release-pr-bot"` で対象になる開いている bot release PR。
+    /// `strategy = "release-pr-bot"` で対象になる開いている bot release PR (同一 repo かつ許可 author・bot 条件に一致するもの)。
     pub fn open_bot_release_prs(&self, config: &MqConfig) -> Vec<&OpenPr> {
         self.open_prs
             .iter()
@@ -451,7 +498,7 @@ const CHECKS_FRAGMENT: &str = "fragment Checks on StatusCheckRollup{contexts(fir
 
 const TIMELINE_FRAGMENT: &str = "fragment MirrorTimeline on PullRequest{timelineItems(last:20,itemTypes:[LABELED_EVENT,HEAD_REF_FORCE_PUSHED_EVENT]){nodes{__typename ... on LabeledEvent{createdAt actor{__typename login} label{name}} ... on HeadRefForcePushedEvent{createdAt}}}}";
 
-const PR_FRAGMENT: &str = "fragment Pr on PullRequest{number url title state isDraft baseRefName headRefName headRefOid mergeable mergeStateStatus reviewDecision mergedAt mergeCommit{oid} labels(first:20){nodes{name}} ...MirrorTimeline commits(last:1){nodes{commit{tree{oid} committedDate pushedDate statusCheckRollup{...Checks}}}}}";
+const PR_FRAGMENT: &str = "fragment Pr on PullRequest{number url title state isDraft isCrossRepository baseRefName headRefName headRefOid mergeable mergeStateStatus reviewDecision mergedAt mergeCommit{oid} author{__typename login} labels(first:20){nodes{name}} ...MirrorTimeline commits(last:1){nodes{commit{tree{oid} committedDate pushedDate statusCheckRollup{...Checks}}}}}";
 
 /// 観測の問い (GraphQL の要求の本体)。
 pub fn request(repo: &RepoKey, prs: &BTreeSet<u64>) -> Value {
@@ -461,8 +508,8 @@ viewerDefaultMergeMethod mergeCommitAllowed squashMergeAllowed rebaseMergeAllowe
 tags:refs(refPrefix:\"refs/tags/\",first:10,orderBy:{{field:TAG_COMMIT_DATE,direction:DESC}}){{nodes{{...Tag}}}} \
 versions:refs(refPrefix:\"refs/tags/\",query:\".\",first:10,orderBy:{{field:TAG_COMMIT_DATE,direction:DESC}}){{nodes{{...Tag}}}} \
 releases(first:10,orderBy:{{field:CREATED_AT,direction:DESC}}){{nodes{{tagName isDraft isPrerelease}}}} \
-open:pullRequests(states:OPEN,first:20,orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{number url title isDraft baseRefName headRefName headRefOid mergeable mergeStateStatus reviewDecision author{{__typename login}} labels(first:20){{nodes{{name}}}} ...MirrorTimeline files(first:100){{pageInfo{{hasNextPage}} nodes{{path}}}} commits(last:1){{nodes{{commit{{tree{{oid}} committedDate pushedDate statusCheckRollup{{...Checks}}}}}}}}}}}} \
-recentMerged:pullRequests(states:MERGED,first:10,orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{number url title baseRefName headRefName headRefOid mergedAt author{{__typename login}} labels(first:20){{nodes{{name}}}} ...MirrorTimeline files(first:100){{pageInfo{{hasNextPage}} nodes{{path}}}} commits(last:1){{nodes{{commit{{tree{{oid}} committedDate pushedDate statusCheckRollup{{...Checks}}}}}}}} mergeCommit{{oid tree{{oid}} parents(first:2){{nodes{{oid tree{{oid}} statusCheckRollup{{...Checks}}}}}}}}}}}} \
+open:pullRequests(states:OPEN,first:20,orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{number url title isDraft isCrossRepository baseRefName headRefName headRefOid mergeable mergeStateStatus reviewDecision author{{__typename login}} labels(first:20){{nodes{{name}}}} ...MirrorTimeline files(first:100){{pageInfo{{hasNextPage}} nodes{{path}}}} commits(last:1){{nodes{{commit{{tree{{oid}} committedDate pushedDate statusCheckRollup{{...Checks}}}}}}}}}}}} \
+recentMerged:pullRequests(states:MERGED,first:10,orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{number url title isCrossRepository baseRefName headRefName headRefOid mergedAt author{{__typename login}} labels(first:20){{nodes{{name}}}} ...MirrorTimeline files(first:100){{pageInfo{{hasNextPage}} nodes{{path}}}} commits(last:1){{nodes{{commit{{tree{{oid}} committedDate pushedDate statusCheckRollup{{...Checks}}}}}}}} mergeCommit{{oid tree{{oid}} parents(first:2){{nodes{{oid tree{{oid}} statusCheckRollup{{...Checks}}}}}}}}}}}} \
 config:object(expression:\"HEAD:{REPO_CONFIG}\"){{__typename ... on Blob{{text isTruncated}}}}"
     );
     for n in prs {
@@ -767,6 +814,7 @@ pub fn parse(root: &Value) -> Result<Observation> {
             url: text(&p["url"]).unwrap_or_default(),
             title: text(&p["title"]).unwrap_or_default(),
             is_draft: p["isDraft"].as_bool().unwrap_or(false),
+            is_cross_repository: p["isCrossRepository"].as_bool(),
             base_ref: text(&p["baseRefName"]).unwrap_or_default(),
             head_ref: text(&p["headRefName"]).unwrap_or_default(),
             head_oid: text(&p["headRefOid"]).unwrap_or_default(),
@@ -875,6 +923,7 @@ fn parse_merged_pr(p: &Value) -> Option<MergedPr> {
         number: p["number"].as_u64()?,
         url: text(&p["url"]).unwrap_or_default(),
         title: text(&p["title"]).unwrap_or_default(),
+        is_cross_repository: p["isCrossRepository"].as_bool(),
         base_ref: text(&p["baseRefName"]).unwrap_or_default(),
         head_ref: text(&p["headRefName"]).unwrap_or_default(),
         head_oid: text(&p["headRefOid"]).unwrap_or_default(),
@@ -946,6 +995,7 @@ fn parse_pr(p: &Value) -> Option<PrObs> {
             _ => PrState::Closed,
         },
         is_draft: p["isDraft"].as_bool().unwrap_or(false),
+        is_cross_repository: p["isCrossRepository"].as_bool(),
         base_ref: text(&p["baseRefName"]).unwrap_or_default(),
         head_ref: text(&p["headRefName"]).unwrap_or_default(),
         head_oid: text(&p["headRefOid"])?,
@@ -953,6 +1003,7 @@ fn parse_pr(p: &Value) -> Option<PrObs> {
         mergeable: parse_mergeable(&p["mergeable"]),
         merge_state: parse_merge_state(&p["mergeStateStatus"]),
         review: parse_review(&p["reviewDecision"]),
+        author: parse_author(&p["author"]),
         merge_commit: text(&p["mergeCommit"]["oid"]),
         merged_at: time(&p["mergedAt"]),
         checks,
@@ -1146,12 +1197,13 @@ mod tests {
             {"name": "v1.1.0", "target": {"__typename": "Commit", "oid": "~6"}}
         ]},
         "open": {"nodes": [
-            {"number": 30, "headRefName": "chore/release-v1-3-0", "files": {"nodes": [{"path": "CHANGELOG.md"}]}},
-            {"number": 31, "headRefName": "feat/x", "files": {"nodes": [{"path": "src/a.rs"}]}}
+            {"number": 30, "isCrossRepository": false, "headRefName": "chore/release-v1-3-0", "files": {"nodes": [{"path": "CHANGELOG.md"}]}},
+            {"number": 31, "isCrossRepository": false, "headRefName": "feat/x", "files": {"nodes": [{"path": "src/a.rs"}]}}
         ]},
         "config": {"text": "schema = 1\n", "isTruncated": false},
         "pr_12": {
             "number": 12, "url": "https://github.com/owner/demo-repo/pull/12", "state": "OPEN", "isDraft": false,
+            "isCrossRepository": false, "author": {"__typename": "User", "login": "example-user"},
             "baseRefName": "main", "headRefName": "feat/a", "headRefOid": "~a",
             "mergeable": "MERGEABLE", "mergeStateStatus": "UNSTABLE", "reviewDecision": null,
             "mergedAt": null, "mergeCommit": null,
@@ -1504,6 +1556,7 @@ mod tests {
             "number": 29,
             "url": "https://github.com/owner/demo-repo/pull/29",
             "title": "chore: release v1.3.0",
+            "isCrossRepository": false,
             "baseRefName": "main",
             "headRefName": "chore/release-v1-3-0",
             "headRefOid": "a".repeat(40),
@@ -1718,5 +1771,97 @@ mod tests {
                 .message()
                 .contains("大きすぎます")
         );
+    }
+
+    #[test]
+    fn cross_repository_and_allowed_pr_authors_fail_closed() {
+        let v = request(&repo(), &prs(&[12]));
+        let q = v["query"].as_str().unwrap();
+        assert_eq!(
+            q.matches("isCrossRepository").count(),
+            3,
+            "open・recentMerged・PR_FRAGMENT の 3 箇所すべてに isCrossRepository が含まれる: {q}"
+        );
+        assert!(
+            q.contains(
+                "fragment Pr on PullRequest{number url title state isDraft isCrossRepository"
+            ) && q.contains("mergeCommit{oid} author{__typename login}"),
+            "{q}"
+        );
+        assert_eq!(q.matches('{').count(), q.matches('}').count(), "{q}");
+
+        // PrObs / OpenPr / MergedPr のパース
+        let obs = parse(&answer()).unwrap();
+        assert_eq!(obs.prs[&12].is_cross_repository, Some(false));
+        assert_eq!(obs.prs[&12].author.as_deref(), Some("example-user"));
+        assert_eq!(obs.open_prs[0].is_cross_repository, Some(false));
+
+        // 外部 fork (Some(true)) および観測不能 (None) の版上げ PR は無視される
+        let mut fork_obs = obs.clone();
+        fork_obs.open_prs[0].is_cross_repository = Some(true);
+        assert!(fork_obs.open_bump_prs(&MqConfig::default()).is_empty());
+
+        let mut missing_obs = obs.clone();
+        missing_obs.open_prs[0].is_cross_repository = None;
+        assert!(missing_obs.open_bump_prs(&MqConfig::default()).is_empty());
+
+        // release.allowed_pr_authors の判定 (大文字小文字無視・未許可/None/空リストは fail-closed)
+        let mut restricted = MqConfig::default();
+        restricted.release.allowed_pr_authors = Some(vec!["example-user".to_owned()]);
+        let mut author_obs = obs.clone();
+        author_obs.open_prs[0].author = None;
+        assert!(author_obs.open_bump_prs(&restricted).is_empty());
+        author_obs.open_prs[0].author = Some("outside-user".to_owned());
+        assert!(author_obs.open_bump_prs(&restricted).is_empty());
+        author_obs.open_prs[0].author = Some("Example-User".to_owned());
+        assert_eq!(author_obs.open_bump_prs(&restricted), [30]);
+        restricted.release.allowed_pr_authors = Some(Vec::new());
+        assert!(author_obs.open_bump_prs(&restricted).is_empty());
+
+        // is_bot_release_pr: isCrossRepository != Some(false) や想定外 author+label のみは false
+        let mut bot_obs = obs.clone();
+        bot_obs.open_prs[0].base_ref = "main".to_owned();
+        bot_obs.open_prs[0].author = Some("release-please[bot]".to_owned());
+        bot_obs.open_prs[0].labels = vec!["autorelease: pending".to_owned()];
+        let mut bot_cfg = MqConfig::default();
+        bot_cfg.release.strategy = ReleaseStrategy::ReleasePrBot;
+        assert_eq!(bot_obs.open_bot_release_prs(&bot_cfg).len(), 1);
+
+        // 外部 fork は false
+        let mut fork_bot = bot_obs.clone();
+        fork_bot.open_prs[0].is_cross_repository = Some(true);
+        assert!(fork_bot.open_bot_release_prs(&bot_cfg).is_empty());
+        fork_bot.open_prs[0].is_cross_repository = None;
+        assert!(fork_bot.open_bot_release_prs(&bot_cfg).is_empty());
+
+        // 想定外 author がラベルだけ持っていても false (OR の穴を塞ぐ)
+        let mut spoof_bot = bot_obs.clone();
+        spoof_bot.open_prs[0].author = Some("outside-user".to_owned());
+        assert!(spoof_bot.open_bot_release_prs(&bot_cfg).is_empty());
+
+        // bot_pr_labels 非空ならラベル無しは false。bot_pr_labels = [] なら author 一致のみで true
+        let mut no_label_bot = bot_obs.clone();
+        no_label_bot.open_prs[0].labels.clear();
+        assert!(no_label_bot.open_bot_release_prs(&bot_cfg).is_empty());
+        let mut label_free_cfg = bot_cfg.clone();
+        label_free_cfg.release.bot_pr_labels.clear();
+        assert_eq!(no_label_bot.open_bot_release_prs(&label_free_cfg).len(), 1);
+        // ただし tighten で積集合空になった (bot_pr_labels_denied = true) ときは緩和せず false
+        label_free_cfg.release.bot_pr_labels_denied = true;
+        assert!(
+            no_label_bot
+                .open_bot_release_prs(&label_free_cfg)
+                .is_empty()
+        );
+
+        // release.allowed_pr_authors に bot が含まれなければ bot release PR も拒否
+        let mut bot_allowed_cfg = bot_cfg.clone();
+        bot_allowed_cfg.release.allowed_pr_authors = Some(vec!["example-user".to_owned()]);
+        assert!(bot_obs.open_bot_release_prs(&bot_allowed_cfg).is_empty());
+        bot_allowed_cfg.release.allowed_pr_authors = Some(vec![
+            "example-user".to_owned(),
+            "release-please[bot]".to_owned(),
+        ]);
+        assert_eq!(bot_obs.open_bot_release_prs(&bot_allowed_cfg).len(), 1);
     }
 }

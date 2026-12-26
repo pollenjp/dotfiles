@@ -6317,11 +6317,18 @@ pjp child rules sync --accept-local   # 手元を残す・手でマージした�
   すぐ出し、済むまで後から承認された PR を merge しない。出たかは、版のタグ（既定の接頭辞 `v`、`v1.2.3` の形）が依頼の PR を全部含むかで見る
   （`release_workflow` の指定があればその完了も確かめる）
 - **release の途中と機械化**: 版上げ PR（branch が `release/…`・`chore/release-…` か、変更ファイルすべてが `bump_pr_patterns`（既定 `VERSION`）に一致する PR）が
-  開いている間は、ほかの merge を止める。`strategy` に応じて、`tag`（注釈つきタグ作成）・`release-pr-bot`（`bot_pr_authors` / `bot_pr_labels` に
-  合う bot PR の自動 merge）・`workflow-dispatch`（`workflow` / `workflow_ref` の 1 回起動）・`bump-pr` の後半（`bump_pr_auto_merge = true` で
-  変更ファイルが `bump_pr_patterns` のみなら自動 merge し、merge commit と版上げ PR head の tree が一致し第 1 親の CI も通っていれば
-  `skip_main_ci_on_same_tree` で main CI 二重待ちを省いてタグ作成）を機械で実行する。初回 release・major 上げ・pre-release・`--max-level` 超過・
-  想定外ファイル変更は元会話へ返す（`escalated`）。番によらず手で release するときも、`pjp mq lease acquire <R> --purpose release` で同じく止められる
+  開いている間は、ほかの merge を止める。**防御 1（常時有効・fail-closed）**として、版上げ PR・bot release PR の判定は同一 repo からの PR
+  （`isCrossRepository == false`）のみを対象とし、外部 fork PR や観測不能な PR は無視する（外部 fork PR による乗っ取り merge・不正タグ打刻・
+  `gate_bump_pr` DoS を遮断）。`strategy` に応じて、`tag`（注釈つきタグ作成）・`release-pr-bot`（`bot_pr_authors` 一致を必須とし、
+  `bot_pr_labels` も非空なら両方一致する同一 repo の bot PR の自動 merge）・`workflow-dispatch`（`workflow` / `workflow_ref` の 1 回起動）・
+  `bump-pr` の後半（`bump_pr_auto_merge = true` で変更ファイルが `bump_pr_patterns` のみなら自動 merge し、merge commit と版上げ PR head の
+  tree が一致し第 1 親の CI も通っていれば `skip_main_ci_on_same_tree` で main CI 二重待ちを省いてタグ作成）を機械で実行する。
+  **防御 2（ゼロトラスト許可リスト）**として、`[merge].allowed_pr_authors`・`[release].allowed_pr_authors`（省略＝無制限、`[]`＝全員拒否、
+  ASCII 小文字正規化、`[bot]` 付き可。`[[defaults]]` の広域・完全一致と手元キャップの両方で指定でき、手元では無制限→制限と積集合の厳格化のみ）で
+  反応する PR 作成者を限定できる（`[merge].allowed_pr_authors` 外または作成者不明の PR は `mode = "mechanical"` で機械 merge せず `escalated` で
+  元会話へ返し、`[release].allowed_pr_authors` 外の PR は版上げ PR・bot release PR として認識しない）。初回 release・major 上げ・pre-release・
+  `--max-level` 超過・想定外ファイル変更は元会話へ返す（`escalated`）。番によらず手で release するときも、
+  `pjp mq lease acquire <R> --purpose release` で同じく止められる
 <!-- dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml:mq-release-rules, nix/pkgs/pjp-tools/crates/pjp-mq/src/observe.rs:mq-release-rules) -->
 <!-- dotfiles-ref.LINT.IfChange(mq-release-worker) -->
 - **release 専用ワーカー（`[release.worker]`）**: `strategy = "bump-pr"` で版上げ PR がまだ無いとき、`enabled = true`（既定 `false`・明示オプトイン）かつ
@@ -6352,7 +6359,7 @@ pjp child rules sync --accept-local   # 手元を残す・手でマージした�
   3. **repo 個別の上限（Stage 3）**: `[repos."owner/repo"]` でさらに安全側に絞る（緊急ブレーキ）
 - **`[[defaults]]` の 4 層安全弁**:
   1. **パターン制限**: `match` に書けるのは `owner/*`（または `host/owner/*`）と `owner/repo`（または `host/owner/repo`）の 2 種類のみ。`*`・`*/*`・部分ワイルドカード（`owner/app-*`）・空 `match`・1 ルール内での広域と完全一致の混在・空 `visibility = []` はパース時に拒否する
-  2. **安全上限**: 広域（`owner/*`）は `merge.mode`・`method`・`approval_ttl_seconds`、`release.strategy`（`"none"` / `"ai"` のみ）・`debounce_seconds`・`max_hold_seconds`・`bump_pr_auto_merge`・`skip_main_ci_on_same_tree`、`release.worker` の環境既定（`enabled = false` のままの `cli` / `effort` / `machine` / `daily_limit` / `backend`）だけを許可し、`allow_no_checks`・`advisory_checks`・機械 release は拒否する。完全一致（`owner/repo`）はそれに加えて `allow_no_checks`・`advisory_checks`・機械 `release.strategy` と付随キーまで許可する。`release.worker.enabled = true` と `mirror.*` は完全一致でも拒否し、repo 側の `.pjp/mq.toml` 明示必須を保つ
+  2. **安全上限**: 広域（`owner/*`）は `merge.mode`・`method`・`approval_ttl_seconds`・`allowed_pr_authors`、`release.strategy`（`"none"` / `"ai"` のみ）・`debounce_seconds`・`max_hold_seconds`・`bump_pr_auto_merge`・`skip_main_ci_on_same_tree`・`allowed_pr_authors`、`release.worker` の環境既定（`enabled = false` のままの `cli` / `effort` / `machine` / `daily_limit` / `backend`）だけを許可し、`allow_no_checks`・`advisory_checks`・機械 release は拒否する。完全一致（`owner/repo`）はそれに加えて `allow_no_checks`・`advisory_checks`・機械 `release.strategy` と付随キーまで許可する。`release.worker.enabled = true` と `mirror.*` は完全一致でも拒否し、repo 側の `.pjp/mq.toml` 明示必須を保つ
   3. **fork・公開範囲・除外フィルタ**: `include_forks` の既定は広域ルールが `false`・完全一致ルールが `true`（`is_fork` が観測できないときは安全側＝fork 扱い）。`visibility`（`"public"` / `"private"` / `"internal"`）を指定したルールは公開範囲が観測できないとき不一致に倒し、`exclude` で特定 repo を外せる
   4. **由来の可視化**: `pjp mq doctor <repo>` が `.pjp/mq.toml` の有無（`visibility`・`fork`）・適用/除外された `[[defaults]]`・各項目の由来・手元での厳格化を出す（`submit` の `--ttl` 省略時の既定値も対象 repo の `[[defaults]]` と厳格化上限を反映する）
 - **手元設定 `~/.config/pjp/mq.toml` の配布**: Linux の `bootstrap-mq-config.sh`（order 60）と Windows runner の手順 `mq-config`（order 60）が全ホストへ配る。

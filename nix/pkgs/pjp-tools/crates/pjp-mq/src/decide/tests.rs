@@ -1198,10 +1198,16 @@ fn strategy_release_pr_bot_table() {
             "release-merge release-pr-bot #50 e squash",
         ),
         (
-            "label のみ一致でも検出",
+            "想定外 author は label 一致のみでは検出しない",
             |o| o.open_prs[0].author = Some("other-app[bot]".to_owned()),
             Some(Level::Minor),
-            "release-merge release-pr-bot #50 e squash",
+            "",
+        ),
+        (
+            "外部 fork の bot PR は検出しない",
+            |o| o.open_prs[0].is_cross_repository = Some(true),
+            Some(Level::Minor),
+            "",
         ),
         (
             "想定外ファイル変更は escalated",
@@ -1471,6 +1477,7 @@ fn strategy_bump_pr_open_and_same_tree_vs_diff_tree() {
         number: 30,
         url: "https://github.com/owner/demo-repo/pull/30".to_owned(),
         title: "chore: release v1.3.0".to_owned(),
+        is_cross_repository: Some(false),
         base_ref: "main".to_owned(),
         head_ref: "chore/release-v1-3-0".to_owned(),
         head_oid: sha('e'),
@@ -1840,6 +1847,7 @@ fn mirror_merges_and_trains_with_local_intents_without_duplication() {
         number: 11,
         url: "https://github.com/owner/demo-repo/pull/11".to_owned(),
         title: "feat: pr 11".to_owned(),
+        is_cross_repository: Some(false),
         base_ref: "main".to_owned(),
         head_ref: "feat/11".to_owned(),
         head_oid: sha('b'),
@@ -1962,5 +1970,170 @@ fn mirror_merges_and_trains_with_local_intents_without_duplication() {
             "warn-mirror #13 pjp-mq:merge commit_pushed_after_label",
             "remove-label #13 pjp-mq:merge",
         ]
+    );
+}
+
+#[test]
+fn zerotrust_cross_repo_and_allowed_pr_authors() {
+    use crate::observe::{MergeCommitObs, MergedPr, MirrorTimeline, ParentCommitObs};
+
+    // 1. 外部 fork の版上げ PR (is_cross_repository = true / None) は gate_bump_pr DoS も自動 merge も起こさない
+    let mut bump_cfg = release_cfg(ReleaseStrategy::BumpPr);
+    bump_cfg.release.bump_pr_patterns = vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()];
+    for bad_cross in [Some(true), None] {
+        let mut fork_bump = other_pr(99, "chore/release-v1-3-0", &["VERSION", "CHANGELOG.md"]);
+        fork_bump.title = "chore: release v1.3.0".to_owned();
+        fork_bump.is_cross_repository = bad_cross;
+
+        // 通常 PR の merge をブロックしない (DoS 防止)
+        let s_merge = state(vec![record("m1", 0, who(1), merge(12, 'a', DAY))]);
+        let mut obs_m = observation(vec![open_pr(12, 'a')]);
+        obs_m.open_prs = vec![fork_bump.clone()];
+        assert_eq!(
+            run(20, &bump_cfg, &s_merge, &obs_m).0,
+            ["merge #12 a squash"],
+            "is_cross_repository={bad_cross:?} の偽版上げ PR は通常 merge を止めない"
+        );
+
+        // release 承認時も外部 fork の版上げ PR を自動 merge せず、通常の release-turn へ進む
+        let s_rel = state(vec![record(
+            "r1",
+            0,
+            who(1),
+            release_with_level(&[12], ReleaseMode::Now, Some(Level::Minor)),
+        )]);
+        let mut obs_r = observation(vec![merged_pr(12, 'a', 'c', 10)]);
+        obs_r.tags = vec![tag("v1.2.0", '9')];
+        obs_r.open_prs = vec![fork_bump];
+        assert_eq!(
+            run(20, &bump_cfg, &s_rel, &obs_r).0,
+            ["take release hc:host-a/t1 r1", "release-turn r1 → ABC-1"],
+            "is_cross_repository={bad_cross:?} の偽版上げ PR を自動 merge しない"
+        );
+
+        // merged な外部 fork 版上げ PR に反応してタグ打刻しない
+        let mut obs_rm = observation(vec![merged_pr(12, 'a', 'c', 10)]);
+        obs_rm.tags = vec![tag("v1.2.0", '9')];
+        obs_rm.recent_merged = vec![MergedPr {
+            number: 99,
+            url: "https://github.com/owner/demo-repo/pull/99".to_owned(),
+            title: "chore: release v1.3.0".to_owned(),
+            is_cross_repository: bad_cross,
+            base_ref: "main".to_owned(),
+            head_ref: "chore/release-v1-3-0".to_owned(),
+            head_oid: sha('e'),
+            head_tree_oid: Some(sha('7')),
+            author: Some("example-user".to_owned()),
+            labels: Vec::new(),
+            merged_at: Some(at(15)),
+            files: vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()],
+            files_truncated: false,
+            head_checks: vec![check("test", CheckResult::Pass)],
+            head_checks_truncated: false,
+            merge_commit: Some(MergeCommitObs {
+                oid: sha('0'),
+                tree_oid: Some(sha('7')),
+                parents: vec![ParentCommitObs {
+                    oid: sha('6'),
+                    tree_oid: Some(sha('6')),
+                    checks: vec![check("test", CheckResult::Pass)],
+                    checks_truncated: false,
+                }],
+            }),
+            timeline: MirrorTimeline::default(),
+        }];
+        assert_eq!(
+            run(20, &bump_cfg, &s_rel, &obs_rm).0,
+            ["take release hc:host-a/t1 r1", "release-turn r1 → ABC-1"],
+            "is_cross_repository={bad_cross:?} の merged 版上げ PR でタグを打たない"
+        );
+    }
+
+    // 2. [release].allowed_pr_authors: 許可外/None author の版上げ PR は無視し、許可 author のみ自動 merge・タグ打刻する
+    bump_cfg.release.allowed_pr_authors = Some(vec!["example-user".to_owned()]);
+    let s_rel = state(vec![record(
+        "r1",
+        0,
+        who(1),
+        release_with_level(&[12], ReleaseMode::Now, Some(Level::Minor)),
+    )]);
+    let mut obs_rel = observation(vec![merged_pr(12, 'a', 'c', 10)]);
+    obs_rel.tags = vec![tag("v1.2.0", '9')];
+    let mut untrusted_bump = other_pr(30, "chore/release-v1-3-0", &["VERSION", "CHANGELOG.md"]);
+    untrusted_bump.title = "chore: release v1.3.0".to_owned();
+    untrusted_bump.author = Some("outsider".to_owned());
+    obs_rel.open_prs = vec![untrusted_bump.clone()];
+    assert_eq!(
+        run(20, &bump_cfg, &s_rel, &obs_rel).0,
+        ["take release hc:host-a/t1 r1", "release-turn r1 → ABC-1"]
+    );
+    obs_rel.open_prs[0].author = Some("Example-User".to_owned());
+    assert_eq!(
+        run(20, &bump_cfg, &s_rel, &obs_rel).0,
+        ["release-merge bump-pr #30 e squash"]
+    );
+
+    // 3. [merge].allowed_pr_authors: mechanical で許可外/None author は Escalated で止め、後続の許可 PR はそのまま merge する
+    let mut m_cfg = mechanical();
+    m_cfg.merge.allowed_pr_authors = Some(vec!["example-user".to_owned()]);
+    let s_m = state(vec![
+        record("m1", 0, who(1), merge(12, 'a', DAY)),
+        record("m2", 1, who(2), merge(13, 'b', DAY)),
+        record("m3", 2, who(3), merge(14, 'c', DAY)),
+    ]);
+    let mut p12 = open_pr(12, 'a');
+    p12.author = Some("outsider".to_owned());
+    let mut p13 = open_pr(13, 'b');
+    p13.author = None;
+    let mut p14 = open_pr(14, 'c');
+    p14.author = Some("Example-User".to_owned());
+    let obs_m = observation(vec![p12.clone(), p13, p14]);
+    let d = decide(at(10), &m_cfg, &s_m, &obs_m);
+    let acts: Vec<String> = d.actions.iter().map(brief).collect();
+    assert_eq!(
+        acts,
+        [
+            "escalated m1 → ABC-1",
+            "escalated m2 → ABC-2",
+            "merge #14 c squash",
+        ]
+    );
+    let Action::EmitEvent(e1) = &d.actions[0] else {
+        panic!("{:?}", d.actions)
+    };
+    assert!(
+        e1.summary.contains("outsider") && e1.summary.contains("merge.allowed_pr_authors"),
+        "{e1:?}"
+    );
+    let Action::EmitEvent(e2) = &d.actions[1] else {
+        panic!("{:?}", d.actions)
+    };
+    assert!(e2.summary.contains("作成者を確認できない"), "{e2:?}");
+
+    // Some([]) (全員拒否) は許可 author がいても機械 merge しない
+    m_cfg.merge.allowed_pr_authors = Some(Vec::new());
+    let s_one = state(vec![record("m3", 0, who(3), merge(14, 'c', DAY))]);
+    assert_eq!(run(10, &m_cfg, &s_one, &obs_m).0, ["escalated m3 → ABC-3"]);
+
+    // shadow モードでは許可外 author に対して LogShadowMerge を出さず MergeTurn (先に手で確かめる) にする
+    let mut sh_cfg = MqConfig::default();
+    sh_cfg.merge.mode = MergeMode::Shadow;
+    sh_cfg.merge.allowed_pr_authors = Some(vec!["example-user".to_owned()]);
+    let s_sh = state(vec![record("m1", 0, who(1), merge(12, 'a', DAY))]);
+    let d_sh = decide(at(10), &sh_cfg, &s_sh, &observation(vec![p12]));
+    let sh_acts: Vec<String> = d_sh.actions.iter().map(brief).collect();
+    assert_eq!(
+        sh_acts,
+        ["take merge hc:host-a/t1 m1", "merge-turn m1 → ABC-1"]
+    );
+    let Action::EmitEvent(e_sh) = &d_sh.actions[1] else {
+        panic!("{:?}", d_sh.actions)
+    };
+    assert!(
+        e_sh.detail
+            .as_deref()
+            .unwrap()
+            .contains("merge.allowed_pr_authors"),
+        "{e_sh:?}"
     );
 }
