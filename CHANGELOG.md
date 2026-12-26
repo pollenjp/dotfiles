@@ -16,6 +16,28 @@
 
 ## Unreleased
 
+## 1.26.0 — 2026-12-26
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+- Linux・WSL・macOS では、`pjp-tools` (`pjp-mq`・`pjp-hc-child` 等)・skill 文書・`herdr-app` の mod が更新されます (#634・#636・#637・#638)。稼働中の `pjp mq work` 常駐はバイナリ更新を検知して自発終了し、次回依頼時に新しい版で起動します (#634・#636)。
+- Windows では、`dotfiles-win.exe` (`orca-agent-models` 手順追加)・`pjp-tools` (`pjp-mq.exe` 等)・`herdr-app` の mod (`pjp-spaces`・`pjp-convo-tree`・`pjp-hub-panel`) が更新されます (#633・#634・#636・#637・#638)。
+- Windows で Orca を使うホスト (`windowsOrca` が on) では、Orca を完全終了 (× で閉じてもタスクトレイに残るため、トレイアイコンからも終了) してから `dotfiles apply --steps orca-agent-models` を実行すると、Orca の起動時デフォルトモデルと effort が `agent-selector` と揃います (Orca 稼働中は書き込まず `[段 2: 画面]` として終了が案内されます) (#633)。
+- `pjp mq` の release 専用ワーカー自動起動 (`[release.worker] enabled = true`) と GitHub PR ラベル承認ミラーリング (`[mirror] enabled = true`) はいずれも既定 `false` のオプトインのため、既存ホスト・repo ではそのまま反映しても挙動は変わりません。使う repo のみ既定 branch の `.pjp/mq.toml` に明示設定してください (#636・#638)。
+
+**変わったこと**
+
+- **`pjp mq` に機械 release 実行の 4 戦略と `bump-pr` 後半機械化を追加しました (#634)。** `[release]` に省略可能キー 7 件 (`tag_prefix`・`workflow`・`workflow_ref`・`bot_pr_authors`・`bot_pr_labels`・`skip_main_ci_on_same_tree`・`release_workflow`) を追加し、手元設定 `~/.config/pjp/mq.toml` の厳格化規則 (`tighten`) と `Lease` の `dispatch` フィールド (`schema = 1` 後方互換) を拡張しました。既存 1 回 GraphQL クエリと `confirm()`・`observe_workflow_runs()` を拡張し、純関数 `decide` と `execute` に `strategy = "tag"` (GitHub REST API で annotated tag 作成)・`strategy = "release-pr-bot"` (bot release PR 自動 merge と tag 出現待機)・`strategy = "workflow-dispatch"` (write-ahead lease 記録付き `gh workflow run` 起動)・`strategy = "bump-pr"` 後半機械化 (open な版上げ PR の安全確認・自動 merge・同 tree 時の main CI 省略最適化・annotated tag 作成) を実装しました。初回・major・pre-release・`--max-level` 超過・同名 tag/Release 既存・タグ保護拒否時は `escalated` で安全停止します (設計は dotfiles-private の `docs/superpowers/specs/2026-12-25-pjp-mq-merge-release-orchestration-design.md`・`docs/adr/183_pjp_mq_merge_release_orchestration_20261225T131500JST/README.md`)。
+
+- **`pjp mq` の `strategy = "bump-pr"` 向けに、可視 space 付き release 専用ワーカー自動起動を追加しました (#636)。** `[release.worker]` (`enabled` 既定 `false`・`daily_limit` 既定 `3`・`cli`・`effort` 既定 `"high"`・`machine`) と日次カウンタ (`circuit.json` の `worker_daily`、JST 日付境界)・ワーカー占有札 (`mq-worker:<端末住所>`) を `schema = 1` 後方互換で追加しました。検証済み・構造化済みデータ (`repo`・`default_branch`・対象 PR 番号・`max_level`・基準 `base_tag`・`bump_pr_patterns`) のみを受け取るプロンプト非注入ビルダー (`build_prompt`) と、`herdr-app do space.new` (不在時は space なし `hc run` へフォールバック) による可視 space 付き自動起動・write-ahead 記録と失敗時ロールバックを実装し、版上げ PR 作成後は #634 の後半機械化へ引き継ぐようにしました。
+
+- **`pjp.mq` 端末ラベル連携と `pjp-spaces` / `pjp-convo-tree` / `pjp-hub-panel` のキュー表示・操作を追加しました (#637)。** `pjp-hc-child` に `LABEL_MQ = "pjp.mq"` を定義し、`pjp-mq` が未完了依頼・占有札・未読の要対応イベントを全 repo から集約してコンパクト 1 行 JSON で `hc label` へ同期 (ゼロで解除) するようにし、`pjp-spaces` / `pjp-convo-tree` (`marks.js`) に `🚦` (`waiting`)・`🚀` (`running`)・`⚠️` (`action`) の 2 行目表示とホバー `tip` を追加しました。あわせて `pjp-panel-schema` (`panel.schema.json`) と `win/herdr-app/mods/pjp-hub-panel/` に `type: "mq"` 節を追加し、`pjp hub panel push` で会話に関係する active な repo を `id: "mq-auto"` 節として自動注入、`pjp-hub-panel` 上のカード描画と `send-check` 経由の安全な操作ボタン (`pause` / `resume` / `flush`) を実装しました。
+
+- **`pjp mq` に GitHub PR ラベル承認ミラーリング (`[mirror]`) と必須セキュリティ検証を追加しました (#638)。** トップレベルおよび repo 別の `[mirror]` (`enabled` 既定 `false`・`label_prefix` 既定 `"pjp-mq:"`・`allowed_actors` 既定 `[]`＝省略時は `viewer.login` 本人のみ許可) と手元設定の厳格化規則 (`tighten`) を追加しました。`<prefix>merge` / `<prefix>release-train` / `<prefix>release-now` の付与者 (通常 `User` かつ許可リスト一致)・付与後 push / force push 不在・承認 TTL (`approval_ttl_seconds`) を既存 1 回 GraphQL クエリで検証し、不合格ラベルは無視して `mirror_state.json` で dedup 警告を記録、検証済みラベルのみを合成承認 (`max_level` は安全側の既定 `minor`) として `decide` へ合流します。ローカル承認への自動ラベル付与と `cancel`・`MERGED`・`RELEASED`・`CLOSED`・失効時の冪等な自動削除にも対応しました。
+
+- **Windows の Orca 起動時デフォルトモデルと effort を `agent-selector` と同期する手順 `orca-agent-models` を追加しました (#633)。** `win/runner/src/steps/orca_profile_state/` に、Orca 停止中に `%APPDATA%\orca\profiles\<profile>\profile-state.db` の `settings` 文書を排他・スキーマ検証・バックアップ付きで読み書きする共通基盤を切り出し、`orca-update-delay` も共通基盤利用へ整理しました。新手順 `orca-agent-models` (order 98・`Gate::Tool("windowsOrca")`・`apply_after_steps = &["orca"]`) を追加し、`settings.agentLaunchChoices` の `claude`・`antigravity` (`gemini-4-neon-high` を `model` と `options.effort` へ分解)・`codex` の `model` と `options.effort` のみを `agent-selector` の既定値と揃えます (他エージェント・他オプション・他設定は保持、Orca 稼働中は書き込まず `[段 2: 画面]` 案内)。あわせて `win/README.md`・`.claude/skills/pjp-agent-models-check/SKILL.md`・`nix/files/claude/skills/pjp-dotfiles-gui-setup/SKILL.md` を更新しました (設計は dotfiles-private の `docs/adr/184_win_orca_agent_models_20261226T070015JST/README.md`)。
+
 ## 1.25.0 — 2026-12-26
 
 **反映のときにすること**
