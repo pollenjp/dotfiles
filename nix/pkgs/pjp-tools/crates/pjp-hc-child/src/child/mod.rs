@@ -56,8 +56,8 @@ pjp child — hc と herdr-app で子のエージェント (Claude Code・Antigr
 new      子のマシンで checkout を探し (無ければ ghq get)、fetch して既定の branch から worktree/<名前> を切って
          ~/.herdr/worktrees/<repo>/<名前> に worktree を作り、herdr-app の space を作って、hc run で子を立てる。
          --cli を省くと、親の端末が Antigravity で動いているときは agy、Codex で動いているときは codex、それ以外は claude になる。
-         cli=agy のときは agy --dangerously-skip-permissions --effort <effort> -i <依頼>、cli=codex のときは
-         codex --dangerously-bypass-approvals-and-sandbox -c model_reasoning_effort=\"<effort>\" <依頼> で立て、
+         cli=agy のときは agy --dangerously-skip-permissions [--model <id>] --effort <effort> -i <依頼>、cli=codex のときは
+         codex --dangerously-bypass-approvals-and-sandbox [--model <id>] -c model_reasoning_effort=\"<effort>\" <依頼> で立て、
          どちらも git の無署名と GitHub HTTPS の GIT_CONFIG_* と、子のマシンの PR の既定の Assignee (PJP_PR_ASSIGNEE か
          ~/.local/state/dotfiles/pr-assignee.json) があれば PJP_PR_ASSIGNEE を env で渡す (--account・--chrome は断る)。
          --pack は、その話題の skill を子の一覧に出す (claude は --settings、agy は子のマシンの入口の dir を --add-dir で渡す)。--pack は codex で、

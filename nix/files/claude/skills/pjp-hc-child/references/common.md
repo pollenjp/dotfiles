@@ -5,7 +5,8 @@
 
 ## 起動する
 
-1. 立てる前 (方針の承認を取る案を出す前も) に `pjp child rules` を読み、それに従って CLI・effort・model・account を選ぶ。手元と既定の
+1. 立てる前 (方針の承認を取る案を出す前も) に `pjp child rules` を読み、それに従って CLI (既定は親と同じ CLI)・性能レベル (`L1`〜`L4`) に
+   対応する model と effort・account を選ぶ。手元と既定の
    両方が変わったと出たら、差分を見せてどちらを取り込むかをユーザーに聞く (`--force`・`--accept-local` を自分で選ばない)。案と承認を取る
    文では、子を repo の名前で呼ぶ (英字はまだ無い)
 2. 依頼を Write で scratchpad のファイルに書く (下の「依頼の雛形」)。合計 30,000 字 (UTF-16) を超えると断られるので、長い資料は、子の
@@ -23,7 +24,9 @@
   WSL でしか動かない作業 (Claude in Chrome・WSL の中を直す・`/mnt/c` や Windows の道具を使う) は `--on wsl`、Windows にある中身・Windows 向けの
   ファイル (`win/`・PowerShell) は Windows のハブから `--on local` (nix や bash の試験も要るなら `--on` を省く。Windows で流せない確かめは
   CI に任せて PR の本文に書かせる)
-- **CLI (`--cli`)・model:** 省くと `hub.toml` の `[child]`、無ければ親と同じ CLI。`--pack` は `claude` と `agy`、`--synced`・`--account`・`--chrome` は `claude` の子だけ
+- **CLI (`--cli`)・model:** 省くと `hub.toml` の `[child]`、無ければ親と同じ CLI。**effort の名前や上限の違いを理由に、ハブが勝手に別の CLI へ
+  切り替えない** (性能の強さは `child-rules.md` の 4 段階性能レベル × CLI 別 `(model, effort)` 対応表で、親と同じ CLI のまま選ぶ)。`--pack` は
+  `claude` と `agy`、`--synced`・`--account`・`--chrome` は `claude` の子だけ
 - **`--chrome`:** Claude in Chrome を使わせる子だけ (`references/chrome.md`)
 - **アカウント:** 子はハブと同じ Claude のアカウントで立つ (`--account` で替える)。子のマシンに用意が無ければ何も作らずに止まる
 - **名前:** `--agent` は 1〜32 字の a-z・0-9・`-`・`_`。何の子か分かる名前にする (`dotfiles-ssh` など。worktree と branch の名前にもなる)。space の
@@ -52,25 +55,31 @@ claude が終わったときは、画面と `!!` の行が出る。
 
 ## effort を選ぶ
 
-作業ごとの選び方は、`pjp child rules` が出す `~/.config/pjp/child-rules.md` の「effort」の表で引く (PC ごとに書き換えられる)。
+親 (ハブ) と同じ CLI を既定とし (`--cli` を省く。effort の名前や上限の違いを理由に別 CLI へ勝手に切り替えない)、`pjp child rules` が出す
+`~/.config/pjp/child-rules.md` の 4 段階性能レベル (`L1 (light)`・`L2 (standard・既定)`・`L3 (deep)`・`L4 (top)`) × CLI 別 `(model, effort)`
+対応表で `--model` と `--effort` を選ぶ (PC ごとに書き換えられる)。
 
-- `~/.config/pjp/hub.toml` の `[child]` は表より先に効く: `default_effort` があれば表の「既定」をその値に読み替え、`max_effort` は明示の
-  `--effort` にも効く上限 (例外的に外すときだけ `--no-effort-cap`)
-- `child-rules.md` か「effort」の節が無いときの既定は `high`。ミスが致命的な作業 (セキュリティ・認証・secret・権限、戻しにくい操作、
-  public な repo、全部の会話・マシンに効く土台) は `max`
-- ユーザーが名指しした値は、表に無くても丸めずに渡す (`low`・`medium`・`high`・`xhigh`・`max`)
-- 渡すのは起動の `--effort` だけで、抜かない (抜けると settings の値か Claude Code の既定で立つ)。その起動だけに効き、`--continue` で続けても
-  引き継がない。env の `CLAUDE_CODE_EFFORT_LEVEL` は使わない (`--effort` や skill の上書きより強い)
+- 手順: まず子に任せる作業から性能レベル (`L1`〜`L4`) を決め、次に使う CLI (既定は親と同じ CLI) × レベルで対応表を引いて `--model` と
+  `--effort` の両方を渡す
+- `~/.config/pjp/hub.toml` の `[child]` / `[child.<cli>]` は表より先に効く: `default_cli`・`default_effort`・`model` があればそちらを
+  優先し、`max_effort` は明示の `--effort` にも効く上限 (例外的に外すときだけ `--no-effort-cap`)
+- `child-rules.md` が無いときの既定は `L2 (standard)` 相当 (`claude`・`agy` は `high`、`codex` は `medium`)。ミスが致命的な作業
+  (セキュリティ・認証・secret・権限、戻しにくい操作、public な repo、全部の会話・マシンに効く土台) は `L3 (deep)` 以上、ゼロからの設計や
+  原因の分からない不具合など深い思考が要る作業は `L4 (top)`
+- ユーザーが CLI や生の `--model`・`--effort` (`low`・`medium`・`high`・`xhigh`・`max`) を名指ししたときは、表よりそちらを優先し丸めずに渡す
+- 起動の `--model`・`--effort` は抜かない (抜けると settings や CLI の既定で立つ)。その起動だけに効き、`--continue` で続けても
+  引き継がない。`claude` の子では env の `CLAUDE_CODE_EFFORT_LEVEL` は使わない (`--effort` や skill の上書きより強い)
 - 子の「effort の手応え」で足りなかったわけが依頼文の言い落としなら、下の雛形の注意書きを直す案をユーザーに出し、承認を得てから PR にする
   (この skill は dotfiles の `nix/files/claude/skills/pjp-hc-child/`)
 
 ### 告げる・残す
 
-- 方針の承認を取る文に、既定でない子ごとに 1 行「<子の repo・一言>: effort <値> (<理由>)」を並べ、ほかに子がいれば「ほかの子は既定の <値>」と
-  添える。どの子も既定なら触れない
+- 方針の承認を取る文に、既定 (`L2 (standard)`) でない子ごとに 1 行「<子の repo・一言>: <レベル> (<CLI>・<model>・effort <値>・<理由>)」を
+  並べ、ほかに子がいれば「ほかの子は既定の L2 (standard)」と添える。どの子も既定なら触れない
 - 承認の往復をしない依頼と、承認の後で足す子では聞かず、子を立てたと伝えるときに同じ形で添える
-- 依頼文の「この子は effort <effort> で立てた (<理由>)」を、渡した値で埋める。子は「effort の手応え」に、足りたかと実際の値
-  (`$CLAUDE_EFFORT`) を書いて返す。渡した値と違えば、わけを見る (`--effort` の抜け・写し違え、env の `CLAUDE_CODE_EFFORT_LEVEL`、組織の上限)
+- 依頼文の「この子は <レベル> (model <model>・effort <effort>) で立てた (<理由>)」を、渡した値で埋める。子は「effort の手応え」に、
+  足りたかと使用 model・effort (`claude` の子は `$CLAUDE_EFFORT` も) を書いて返す。渡した値と違えば、わけを見る
+  (`--model`・`--effort` の抜けや写し違え、env の `CLAUDE_CODE_EFFORT_LEVEL`、組織の上限)
 
 ## pack を渡す
 
@@ -174,15 +183,15 @@ worktree の子は、PR が merge され、commit していない変更が無く
   パスの名前) は一般的な語に置き換え、原文の節の頭に「業務の語を一般的な語に置き換えた」と書く (子は依頼文の語を fixture・見本・PR に使う)。
   置き換えると作業にならないなら、立てる前にユーザーに聞く
 - 「public な repo へ出すとき」の節は、public な子にだけ残す。CLI が claude でない子では、その節の hook の行を消す
-- 「この子は effort … で立てた」の理由は、既定の値なら「既定」。進め方の「依頼に無い設計や調べもの…」の行は、`max` で立てた子では消す
+- 「この子は <レベル> (model …・effort …) で立てた」の理由は、既定 (`L2 (standard)`) なら「既定」。進め方の「依頼に無い設計や調べもの…」の行は、`L4 (top)` で立てた子では消す
 - 子のマシンで確かめられない所 (Windows でしか見られないなど) があれば、報告の形に「<マシン> での確かめ: <指揮役が流す手順>」を足す
 - Claude in Chrome を使わせる子は、`references/chrome.md` の「依頼の雛形」のとおり (PR を出す子なら、下の雛形にその Chrome の行を足す)
 
 ```text
 <今の会話の repo> の会話から、ユーザーの指示を渡します。
 この worktree (<worktree のパス>) の repo (<owner/repo>) で <やること> をし、PR を 1 本出してください (merge はしない。例外は「しないこと」の 1 行目)。
-この依頼は、<ハブのマシン> の hc の端末 (この端末の hc の親) にいる指揮役の Claude が送っています。ユーザーは指揮役と話しています。指揮役はこの子を「子 <英字>」と呼びます。
-この子は effort <effort> で立てた (<理由>)。
+この依頼は、<ハブのマシン> の hc の端末 (この端末の hc の親) にいる指揮役の <エージェント> が送っています。ユーザーは指揮役と話しています。指揮役はこの子を「子 <英字>」と呼びます。
+この子は <レベル> (model <model>・effort <effort>) で立てた (<理由>)。
 
 ## ユーザーの指示 (原文)
 > <原文>
@@ -196,7 +205,7 @@ worktree の子は、PR が merge され、commit していない変更が無く
 - この repo の CLAUDE.md・README の決まりに従う。merge の後にすること (docs の sync・反映の手順など) が決まっていないかも、CLAUDE.md・README・skill (.claude/skills/)・docs で確かめる。あれば報告の「merge の後にすること」に、この子が worktree でするもの (merge の後に fetch し、git switch --detach origin/main で合わせてから流す) と、ユーザーが手元の checkout でするもの (pull・setup --update など) に分けて書く。するのは、指揮役が merge を伝えて頼んでから
 - 方針はユーザーが指示済みなので、承認の往復と spec を挟まずに PR まで進めてよい。細かいことは自分で決め、PR の本文に並べる (この repo の CLAUDE.md が PR の本文に書くものを決めていれば、それに従う。dotfiles なら、自分で決めたことは dotfiles-private の文書の PR の本文に並べる)
 - ユーザーに決めてもらうことが出たら、AskUserQuestion は使わず、質問と選択肢 (推奨を先頭に、理由つき) を書いてターンを終える。指揮役がユーザーに聞いて、答えをここへ送る
-- 依頼に無い設計や調べものが要ると分かったら、そこで止まり、そう書いてターンを終える。指揮役が effort を上げる
+- 依頼に無い設計や調べものが要ると分かったら、そこで止まり、そう書いてターンを終える。指揮役が性能レベルを上げる
 - 裏の subagent や CI を待つためにターンを終えるときは、最初の行に「作業中」と書く
 - 終わった・止まった・ユーザーに聞くことが出た・PR を出したときは、最後の発言に書いたうえで、pjp child report "子 <英字>: <要旨>" で指揮役に 1 行で知らせる (pjp が無ければ hc send "$(hc get "$HC_TERMINAL_ID" --json | jq -r .parent)" "子 <英字>: <要旨>"。pjp child report が断ったら hc send で送り直さず、断った文に従う)
 
@@ -221,6 +230,6 @@ worktree の子は、PR が merge され、commit していない変更が無く
 - 自分で決めたこと: <箇条書き>
 - merge の後にすること: <誰が何をするか (この子が worktree でする / ユーザーが手元でする)。無ければ「なし」>
 - 立てた子: <この会話から立てた子ごとに、英字と端末・worktree のパス・PR の URL・片付けたか。無ければ「なし」>
-- effort の手応え: <足りない (考えが足りず詰まった・やり直した) / ちょうど / 多すぎ (低くても同じ PR になったと思う)> と一言 (動いていた値: <echo $CLAUDE_EFFORT の出力>)
+- effort の手応え: <足りない (考えが足りず詰まった・やり直した) / ちょうど / 多すぎ (低くても同じ PR になったと思う)> と一言 (使用 model・effort。claude の子は echo $CLAUDE_EFFORT の出力も)
 - 気になっていること: <あれば>
 ```
