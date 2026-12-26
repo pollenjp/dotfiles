@@ -25,8 +25,8 @@ run "minimum_defaults_leave_pilots_inactive" {
   }
 
   assert {
-    condition     = length(output.supported_pilot_steps) == 21
-    error_message = "supported_pilot_steps は 21 件のはず"
+    condition     = length(output.supported_pilot_steps) == 40
+    error_message = "supported_pilot_steps は 40 件のはず"
   }
 
   assert {
@@ -43,18 +43,35 @@ run "minimum_defaults_leave_pilots_inactive" {
     condition = (
       length(windotfiles_env_var.orca_telemetry_disabled) == 0
       && length(windotfiles_env_var.do_not_track) == 0
+      && length(windotfiles_env_var.t3_code_telemetry_disabled) == 0
       && length(windotfiles_user_path.mise_shims_path) == 0
       && length(windotfiles_user_path.orca_cli_path) == 0
       && length(windotfiles_managed_file.pr_assignee) == 0
       && length(windotfiles_managed_file.claude_tokens) == 0
       && length(windotfiles_managed_file.github_tokens) == 0
       && length(windotfiles_managed_file.claude_t3) == 0
+      && length(windotfiles_json_merge.terminal) == 0
+      && length(windotfiles_json_merge.herdr_app_keys) == 0
+      && length(windotfiles_json_merge.t3_code_settings) == 0
+      && length(windotfiles_json_merge.claude_env) == 0
+      && length(windotfiles_registry_value.alt_tab) == 0
+      && length(windotfiles_registry_value.privacy_user) == 0
+      && length(windotfiles_registry_value.international) == 0
       && length(windotfiles_release_binary.cua_driver) == 0
       && length(windotfiles_user_path.cua_driver) == 0
       && length(windotfiles_managed_file.cua_driver_manifest) == 0
+      && length(windotfiles_release_binary.cc_pages) == 0
+      && length(windotfiles_user_path.cc_pages) == 0
+      && length(windotfiles_managed_file.cc_pages_config) == 0
+      && length(windotfiles_scheduled_task.cc_pages) == 0
       && length(windotfiles_winget_package.packages) == 0
+      && length(windotfiles_msi_package.ask_reason) == 0
+      && length(windotfiles_msi_package.link_picker) == 0
+      && length(windotfiles_msi_package.pjpd) == 0
+      && length(windotfiles_managed_file.op_reason_skill) == 0
+      && length(windotfiles_skill_deploy.herdr_app_mods) == 0
     )
-    error_message = "pilot_steps 空のときは全リソースが 0 件のはず"
+    error_message = "pilot_steps 空のときは全 10 種のリソースがすべて 0 件のはず"
   }
 }
 
@@ -247,6 +264,133 @@ run "tier1_state_files_gates_and_empty_defaults" {
   }
 }
 
+run "phase3c_json_merge_steps_in_all_group" {
+  command = apply
+
+  variables {
+    group                      = "all"
+    pilot_steps                = ["terminal", "herdr-app-keys", "t3-code-settings", "claude-env"]
+    pr_assignee                = "alice"
+    herdr_app_home             = "D:\\herdr-home"
+    t3_clear_claude_entrypoint = true
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_json_merge.terminal) == 1
+      && windotfiles_json_merge.terminal[0].path == "C:\\Users\\example\\AppData\\Local\\Packages\\Microsoft.WindowsTerminal_8wekyb3d8bbwe\\LocalState\\settings.json"
+      && windotfiles_json_merge.terminal[0].create_if_missing == false
+      && jsondecode(windotfiles_json_merge.terminal[0].managed_json).profiles.defaults.font.face == "MesloLGM Nerd Font"
+    )
+    error_message = "terminal が create_if_missing=false で win/windows-terminal/managed.json を適用するはず"
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_json_merge.herdr_app_keys) == 1
+      && windotfiles_json_merge.herdr_app_keys[0].path == "D:\\herdr-home\\keys.json"
+      && windotfiles_json_merge.herdr_app_keys[0].create_if_missing == false
+      && jsondecode(windotfiles_json_merge.herdr_app_keys[0].managed_json).global["ctrl-k"] == "mod.open:pjp-prefix"
+    )
+    error_message = "herdr-app-keys が herdr_app_home 上書きかつ create_if_missing=false で keys.json を適用するはず"
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_env_var.t3_code_telemetry_disabled) == 1
+      && windotfiles_env_var.t3_code_telemetry_disabled[0].name == "T3CODE_TELEMETRY_ENABLED"
+      && windotfiles_env_var.t3_code_telemetry_disabled[0].value == "false"
+      && length(windotfiles_json_merge.t3_code_settings) == 1
+      && windotfiles_json_merge.t3_code_settings[0].path == "C:\\Users\\example\\.t3\\userdata\\settings.json"
+      && windotfiles_json_merge.t3_code_settings[0].create_if_missing == true
+      && jsondecode(windotfiles_json_merge.t3_code_settings[0].managed_json).providerInstances.claudeAgent.driver == "claudeAgent"
+      && jsondecode(windotfiles_json_merge.t3_code_settings[0].managed_json).providerInstances.claudeAgent.config.homePath == "~/.claude-t3"
+      && jsondecode(windotfiles_json_merge.t3_code_settings[0].managed_json).providerInstances.claudeAgent.config.launchArgs == "--settings C:\\Users\\example\\.claude\\t3\\settings.json --append-system-prompt-file C:\\Users\\example\\.claude\\t3\\CLAUDE.t3.md"
+      && jsondecode(windotfiles_json_merge.t3_code_settings[0].managed_json).providerInstances.claudeAgent.environment[0].name == "CLAUDE_CODE_ENTRYPOINT"
+      && jsondecode(windotfiles_json_merge.t3_code_settings[0].managed_json).defaultThreadEnvMode == "worktree"
+    )
+    error_message = "t3-code-settings が環境変数と settings.json (launchArgs・environment 含む) を生成するはず"
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_json_merge.claude_env) == 1
+      && windotfiles_json_merge.claude_env[0].path == "C:\\Users\\example\\.claude\\settings.json"
+      && windotfiles_json_merge.claude_env[0].create_if_missing == true
+      && jsondecode(windotfiles_json_merge.claude_env[0].managed_json).env.GIT_CONFIG_COUNT == "5"
+      && jsondecode(windotfiles_json_merge.claude_env[0].managed_json).env.GIT_CONFIG_KEY_0 == "commit.gpgsign"
+      && jsondecode(windotfiles_json_merge.claude_env[0].managed_json).env.GIT_CONFIG_VALUE_4 == "!gh auth git-credential"
+      && jsondecode(windotfiles_json_merge.claude_env[0].managed_json).env.GCM_INTERACTIVE == "never"
+      && jsondecode(windotfiles_json_merge.claude_env[0].managed_json).env.CLAUDE_CODE_USE_POWERSHELL_TOOL == "1"
+      && jsondecode(windotfiles_json_merge.claude_env[0].managed_json).env.PJP_PR_ASSIGNEE == "alice"
+    )
+    error_message = "claude-env が GIT_CONFIG 5 組・静的 8 変数・PJP_PR_ASSIGNEE を生成するはず"
+  }
+}
+
+run "phase3c_json_merge_gates_and_optional_fields" {
+  command = apply
+
+  variables {
+    group        = "minimum"
+    user_profile = "C:\\Users\\Example User"
+    tools = {
+      windowsT3Code     = true
+      windowsClaudeCode = false
+    }
+    pilot_steps = ["terminal", "herdr-app-keys", "t3-code-settings", "claude-env"]
+  }
+
+  assert {
+    condition     = length(windotfiles_json_merge.terminal) == 1
+    error_message = "terminal は Gate::Always のため minimum でも有効のはず"
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_json_merge.herdr_app_keys) == 0
+      && length(windotfiles_json_merge.claude_env) == 0
+    )
+    error_message = "windowsHerdr / windowsClaudeCode が false のとき herdr-app-keys と claude-env は 0 件のはず"
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_json_merge.t3_code_settings) == 1
+      && !contains(keys(jsondecode(windotfiles_json_merge.t3_code_settings[0].managed_json).providerInstances.claudeAgent.config), "launchArgs")
+      && !contains(keys(jsondecode(windotfiles_json_merge.t3_code_settings[0].managed_json).providerInstances.claudeAgent), "environment")
+    )
+    error_message = "windowsClaudeCode = false かつ t3_clear_claude_entrypoint = false のとき launchArgs と environment は含めないはず"
+  }
+}
+
+run "phase3c_t3_launch_args_quotes_spaces_and_claude_env_omits_null_assignee" {
+  command = apply
+
+  variables {
+    group        = "minimum"
+    user_profile = "C:\\Users\\Example User"
+    tools = {
+      windowsT3Code     = true
+      windowsClaudeCode = true
+    }
+    pilot_steps = ["t3-code-settings", "claude-env"]
+  }
+
+  assert {
+    condition = (
+      jsondecode(windotfiles_json_merge.t3_code_settings[0].managed_json).providerInstances.claudeAgent.config.launchArgs
+      == "--settings \"C:\\Users\\Example User\\.claude\\t3\\settings.json\" --append-system-prompt-file \"C:\\Users\\Example User\\.claude\\t3\\CLAUDE.t3.md\""
+    )
+    error_message = "user_profile に空白があるとき t3-code-settings の launchArgs パスが二重引用符で囲まれるはず"
+  }
+
+  assert {
+    condition     = !contains(keys(jsondecode(windotfiles_json_merge.claude_env[0].managed_json).env), "PJP_PR_ASSIGNEE")
+    error_message = "pr_assignee 未指定 (null) のとき claude-env に PJP_PR_ASSIGNEE を含めないはず"
+  }
+}
+
 run "pilot_cua_driver_creates_binary_path_and_manifest_in_all_group" {
   command = apply
 
@@ -312,6 +456,7 @@ run "tier2_winget_packages_in_minimum_only_activate_always_gates" {
   variables {
     group = "minimum"
     pilot_steps = [
+      "agy",
       "aws-cli",
       "discord",
       "fzf",
@@ -322,8 +467,11 @@ run "tier2_winget_packages_in_minimum_only_activate_always_gates" {
       "mise",
       "notion-app",
       "ntn",
+      "orca",
       "slack",
       "starship",
+      "t3-code",
+      "thorium",
       "treesize",
     ]
   }
@@ -338,18 +486,20 @@ run "tier2_winget_packages_in_minimum_only_activate_always_gates" {
       windotfiles_winget_package.packages["fzf"].package_id == "junegunn.fzf"
       && windotfiles_winget_package.packages["fzf"].scope == "user"
       && windotfiles_winget_package.packages["fzf"].source == "winget"
+      && windotfiles_winget_package.packages["fzf"].version_policy == "exact"
       && can(regex("^[0-9]+\\.[0-9]+", windotfiles_winget_package.packages["fzf"].version))
     )
-    error_message = "fzf の package_id / scope / source / win/pins.json 由来の version が設定されるはず"
+    error_message = "fzf の package_id / scope / source / version_policy=exact / win/pins.json 由来の version が設定されるはず"
   }
 }
 
-run "tier2_winget_packages_in_all_group_activate_all_13_packages" {
+run "tier2_winget_packages_in_all_group_activate_all_17_packages" {
   command = apply
 
   variables {
     group = "all"
     pilot_steps = [
+      "agy",
       "aws-cli",
       "discord",
       "fzf",
@@ -360,15 +510,18 @@ run "tier2_winget_packages_in_all_group_activate_all_13_packages" {
       "mise",
       "notion-app",
       "ntn",
+      "orca",
       "slack",
       "starship",
+      "t3-code",
+      "thorium",
       "treesize",
     ]
   }
 
   assert {
-    condition     = length(windotfiles_winget_package.packages) == 13
-    error_message = "all グループでは 13 個すべての winget パッケージが有効になるはず"
+    condition     = length(windotfiles_winget_package.packages) == 17
+    error_message = "all グループでは 17 個すべての winget パッケージが有効になるはず"
   }
 
   assert {
@@ -376,10 +529,34 @@ run "tier2_winget_packages_in_all_group_activate_all_13_packages" {
       for k in ["aws-cli", "fzf", "ghq", "glab", "mise", "ntn", "starship"] : (
         windotfiles_winget_package.packages[k].scope == "user"
         && windotfiles_winget_package.packages[k].source == "winget"
+        && windotfiles_winget_package.packages[k].version_policy == "exact"
         && can(regex("^[0-9]+\\.[0-9]+", windotfiles_winget_package.packages[k].version))
       )
     ])
-    error_message = "版固定 CLI 7 種はすべて scope=\"user\", source=\"winget\", win/pins.json 由来の version を持つはず"
+    error_message = "版固定 CLI 7 種はすべて scope=\"user\", source=\"winget\", version_policy=\"exact\", win/pins.json 由来の version を持つはず"
+  }
+
+  assert {
+    condition = alltrue([
+      for k in ["agy", "t3-code", "thorium"] : (
+        windotfiles_winget_package.packages[k].scope == "user"
+        && windotfiles_winget_package.packages[k].source == "winget"
+        && windotfiles_winget_package.packages[k].version_policy == "at_least"
+        && can(regex("^[0-9]+\\.[0-9]+", windotfiles_winget_package.packages[k].version))
+      )
+    ])
+    error_message = "自己更新許容 winget 3 種 (agy, t3-code, thorium) は scope=\"user\", version_policy=\"at_least\" を持つはず"
+  }
+
+  assert {
+    condition = (
+      windotfiles_winget_package.packages["orca"].package_id == "StablyAI.Orca"
+      && windotfiles_winget_package.packages["orca"].scope == ""
+      && windotfiles_winget_package.packages["orca"].source == "winget"
+      && windotfiles_winget_package.packages["orca"].version_policy == "at_least"
+      && can(regex("^[0-9]+\\.[0-9]+", windotfiles_winget_package.packages["orca"].version))
+    )
+    error_message = "orca は scope=\"\" (--scope 省略), version_policy=\"at_least\", win/pins.json 由来の version を持つはず"
   }
 
   assert {
@@ -388,6 +565,7 @@ run "tier2_winget_packages_in_all_group_activate_all_13_packages" {
         windotfiles_winget_package.packages[k].version == null
         && windotfiles_winget_package.packages[k].scope == ""
         && windotfiles_winget_package.packages[k].source == "winget"
+        && windotfiles_winget_package.packages[k].version_policy == "exact"
       )
     ])
     error_message = "非固定 winget アプリ 5 種は version=null, scope=\"\", source=\"winget\" のはず"
@@ -401,6 +579,246 @@ run "tier2_winget_packages_in_all_group_activate_all_13_packages" {
       && windotfiles_winget_package.packages["line"].source == "msstore"
     )
     error_message = "line は msstore ソース (XPFCC4CD725961), version=null, scope=\"\" のはず"
+  }
+}
+
+run "phase3c_msi_packages_in_all_group_and_options" {
+  command = apply
+
+  variables {
+    group                        = "all"
+    pilot_steps                  = ["ask-reason", "link-picker", "pjpd"]
+    link_picker_desktop_shortcut = true
+    link_picker_user_path        = true
+    pjpd_json_dispatcher         = false
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_msi_package.ask_reason) == 1
+      && windotfiles_msi_package.ask_reason[0].name == "ask-reason"
+      && windotfiles_msi_package.ask_reason[0].display_name_prefix == "ask-reason"
+      && can(regex("^[0-9a-f]{64}$", windotfiles_msi_package.ask_reason[0].sha256))
+      && strcontains(windotfiles_msi_package.ask_reason[0].url, "/ask-reason-windows.msi")
+      && contains(windotfiles_msi_package.ask_reason[0].install_args, "ADDLOCAL=Core,PathExe,StartMenuShortcut")
+    )
+    error_message = "ask-reason MSI が win/pins.json から構成されるはず"
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_msi_package.link_picker) == 1
+      && windotfiles_msi_package.link_picker[0].name == "link-picker"
+      && windotfiles_msi_package.link_picker[0].display_name_prefix == "Link Picker"
+      && can(regex("^\\{[0-9A-F-]+\\}$", windotfiles_msi_package.link_picker[0].product_code))
+      && can(regex("^[0-9a-f]{64}$", windotfiles_msi_package.link_picker[0].sha256))
+      && strcontains(windotfiles_msi_package.link_picker[0].url, "/link-picker-windows-x64.msi")
+      && contains(windotfiles_msi_package.link_picker[0].install_args, "ADDLOCAL=Core,Registration,StartMenuShortcut,DesktopShortcut,UserPath")
+    )
+    error_message = "link-picker MSI が LinkPickerDefaultBrowserGuard 互換の属性と選択 Feature で構成されるはず"
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_msi_package.pjpd) == 1
+      && windotfiles_msi_package.pjpd[0].name == "pjpd"
+      && windotfiles_msi_package.pjpd[0].display_name_prefix == "pJPD"
+      && can(regex("^[0-9a-f]{64}$", windotfiles_msi_package.pjpd[0].sha256))
+      && strcontains(windotfiles_msi_package.pjpd[0].url, "/pjpd-windows-x86_64.msi")
+      && contains(windotfiles_msi_package.pjpd[0].install_args, "ADDLOCAL=Core,PathExe,StartMenuShortcut")
+    )
+    error_message = "pjpd MSI が pjpd_json_dispatcher=false のとき JsonDispatcher を省いて構成されるはず"
+  }
+}
+
+run "phase3c_msi_packages_respect_gates_and_default_features" {
+  command = apply
+
+  variables {
+    group = "minimum"
+    tools = {
+      windowsPjpd = true
+    }
+    pilot_steps = ["ask-reason", "link-picker", "pjpd"]
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_msi_package.ask_reason) == 0
+      && length(windotfiles_msi_package.link_picker) == 0
+      && length(windotfiles_msi_package.pjpd) == 1
+      && contains(windotfiles_msi_package.pjpd[0].install_args, "ADDLOCAL=Core,PathExe,StartMenuShortcut,JsonDispatcher")
+    )
+    error_message = "pjpd 既定は JsonDispatcher を含み、Gate off の ask-reason / link-picker は 0 件のはず"
+  }
+}
+
+run "phase3c_hkcu_registry_values_and_gates" {
+  command = apply
+
+  variables {
+    group       = "all"
+    pilot_steps = ["alt-tab", "privacy-user", "international"]
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_registry_value.alt_tab) == 1
+      && windotfiles_registry_value.alt_tab[0].key_path == "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
+      && windotfiles_registry_value.alt_tab[0].value_name == "MultiTaskingAltTabFilter"
+      && windotfiles_registry_value.alt_tab[0].value_type == "REG_DWORD"
+      && windotfiles_registry_value.alt_tab[0].value == "3"
+    )
+    error_message = "alt-tab レジストリ値が MultiTaskingAltTabFilter=3 (REG_DWORD) で構成されるはず"
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_registry_value.privacy_user) == 4
+      && windotfiles_registry_value.privacy_user["inking_typing"].value == "0"
+      && windotfiles_registry_value.privacy_user["tailored_experiences"].value == "0"
+      && windotfiles_registry_value.privacy_user["advertising_id"].value == "0"
+      && windotfiles_registry_value.privacy_user["online_speech"].value == "0"
+    )
+    error_message = "privacy-user が HKCU 4 項目すべて REG_DWORD=0 で構成されるはず"
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_registry_value.international) == 3
+      && windotfiles_registry_value.international["sShortDate"].key_path == "Control Panel\\International"
+      && windotfiles_registry_value.international["sShortDate"].value_type == "REG_SZ"
+      && windotfiles_registry_value.international["sShortDate"].value == "yyyy-MM-dd"
+      && windotfiles_registry_value.international["sTimeFormat"].value == "HH:mm:ss"
+      && windotfiles_registry_value.international["sShortTime"].value == "HH:mm"
+    )
+    error_message = "international が win/international/managed.json の 3 値を REG_SZ で構成するはず"
+  }
+}
+
+run "phase3c_hkcu_registry_privacy_gate_off_in_minimum" {
+  command = apply
+
+  variables {
+    group       = "minimum"
+    pilot_steps = ["alt-tab", "privacy-user", "international"]
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_registry_value.alt_tab) == 1
+      && length(windotfiles_registry_value.international) == 3
+      && length(windotfiles_registry_value.privacy_user) == 0
+    )
+    error_message = "minimum では alt-tab と international (Always) のみ有効で privacy-user は 0 件のはず"
+  }
+}
+
+run "phase3c_cc_pages_binary_path_config_and_task" {
+  command = apply
+
+  variables {
+    group         = "all"
+    pilot_steps   = ["cc-pages"]
+    cc_pages_port = 7778
+    cc_pages_arch = "arm64"
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_release_binary.cc_pages) == 1
+      && windotfiles_release_binary.cc_pages[0].name == "cc-pages"
+      && can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", windotfiles_release_binary.cc_pages[0].version))
+      && can(regex("^[0-9a-f]{64}$", windotfiles_release_binary.cc_pages[0].sha256))
+      && strcontains(windotfiles_release_binary.cc_pages[0].url, "cc-pages-windows-arm64.zip")
+      && windotfiles_release_binary.cc_pages[0].install_dir == "C:\\Users\\example\\AppData\\Local\\Programs\\cc-pages"
+    )
+    error_message = "cc-pages バイナリが win/pins.json の指定 arch から解決されるはず"
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_user_path.cc_pages) == 1
+      && windotfiles_user_path.cc_pages[0].position == "append"
+      && length(windotfiles_managed_file.cc_pages_config) == 1
+      && windotfiles_managed_file.cc_pages_config[0].path == "C:\\Users\\example\\.config\\cc-pages\\config.toml"
+      && windotfiles_managed_file.cc_pages_config[0].content == "addr = \"127.0.0.1:7778\"\n"
+      && length(windotfiles_scheduled_task.cc_pages) == 1
+      && windotfiles_scheduled_task.cc_pages[0].task_name == "cc-pages-serve"
+      && windotfiles_scheduled_task.cc_pages[0].execute == "C:\\Windows\\System32\\conhost.exe"
+      && windotfiles_scheduled_task.cc_pages[0].trigger_type == "logon"
+      && strcontains(windotfiles_scheduled_task.cc_pages[0].arguments, "--headless ")
+      && strcontains(windotfiles_scheduled_task.cc_pages[0].arguments, "cc-pages.exe\" serve")
+    )
+    error_message = "cc-pages の PATH・config.toml・スケジュールタスクが揃って構成されるはず"
+  }
+}
+
+run "phase3c_cc_pages_omits_config_when_port_is_null" {
+  command = apply
+
+  variables {
+    group       = "all"
+    pilot_steps = ["cc-pages"]
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_release_binary.cc_pages) == 1
+      && length(windotfiles_managed_file.cc_pages_config) == 0
+      && length(windotfiles_scheduled_task.cc_pages) == 1
+    )
+    error_message = "cc_pages_port 未指定 (null) のときは config.toml を作らずバイナリとタスクのみ構成するはず"
+  }
+}
+
+run "phase3c_tool_skills_and_herdr_app_mods" {
+  command = apply
+
+  variables {
+    group       = "all"
+    pilot_steps = ["op-reason-skill", "agy-op-reason-skill", "codex-op-reason-skill", "herdr-app-mods"]
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_managed_file.op_reason_skill) == 3
+      && windotfiles_managed_file.op_reason_skill["op-reason-skill"].path == "C:\\Users\\example\\.claude\\skills\\op-reason\\SKILL.md"
+      && windotfiles_managed_file.op_reason_skill["agy-op-reason-skill"].path == "C:\\Users\\example\\.gemini\\config\\skills\\op-reason\\SKILL.md"
+      && windotfiles_managed_file.op_reason_skill["codex-op-reason-skill"].path == "C:\\Users\\example\\.codex\\skills\\op-reason\\SKILL.md"
+      && windotfiles_managed_file.op_reason_skill["op-reason-skill"].source == "C:\\Users\\example\\AppData\\Local\\Programs\\op-reason\\SKILL.md"
+    )
+    error_message = "op-reason-skill 系 3 手順が各エージェントの skills 配下へ source 指定で配置されるはず"
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_skill_deploy.herdr_app_mods) == 5
+      && !contains(keys(windotfiles_skill_deploy.herdr_app_mods), "pjp-spaces")
+      && contains(keys(windotfiles_skill_deploy.herdr_app_mods), "pjp-hub-panel")
+      && windotfiles_skill_deploy.herdr_app_mods["pjp-hub-panel"].dest_dir == "C:\\Users\\example\\.config\\herdr-app\\mods\\pjp-hub-panel"
+      && contains(windotfiles_skill_deploy.herdr_app_mods["pjp-hub-panel"].exclude_patterns, "gpui-kit.d.ts")
+      && contains(windotfiles_skill_deploy.herdr_app_mods["pjp-hub-panel"].exclude_patterns, "jsconfig.json")
+    )
+    error_message = "herdr-app-mods が pjp-spaces を除く 5 mod を windotfiles_skill_deploy で配置するはず"
+  }
+}
+
+run "phase3c_op_reason_skills_require_one_password_gate" {
+  command = apply
+
+  variables {
+    group = "minimum"
+    tools = {
+      windowsClaudeCode = true
+      windowsCodex      = true
+    }
+    pilot_steps = ["op-reason-skill", "agy-op-reason-skill", "codex-op-reason-skill"]
+  }
+
+  assert {
+    condition     = length(windotfiles_managed_file.op_reason_skill) == 0
+    error_message = "onePassword = false のとき op-reason-skill 系はすべて 0 件のはず"
   }
 }
 
@@ -482,6 +900,30 @@ run "invalid_pr_assignee_fails_validation" {
 
   expect_failures = [
     var.pr_assignee,
+  ]
+}
+
+run "invalid_cc_pages_arch_fails_validation" {
+  command = plan
+
+  variables {
+    cc_pages_arch = "386"
+  }
+
+  expect_failures = [
+    var.cc_pages_arch,
+  ]
+}
+
+run "invalid_cc_pages_port_fails_validation" {
+  command = plan
+
+  variables {
+    cc_pages_port = 70000
+  }
+
+  expect_failures = [
+    var.cc_pages_port,
   ]
 }
 

@@ -30,6 +30,12 @@ variable "local_app_data" {
   description = "Windows LOCALAPPDATA directory path."
 }
 
+variable "system_root" {
+  type        = string
+  default     = "C:\\Windows"
+  description = "Windows SystemRoot directory path (used for System32\\conhost.exe in scheduled tasks)."
+}
+
 variable "pilot_steps" {
   type        = set(string)
   default     = []
@@ -40,7 +46,7 @@ variable "pr_assignee" {
   type        = string
   default     = null
   nullable    = true
-  description = "Default GitHub PR assignee ('@me' or GitHub username, or null) written to pr-assignee.json when pilot_steps includes pr-assignee."
+  description = "Default GitHub PR assignee ('@me' or GitHub username, or null) written to pr-assignee.json and claude-env (PJP_PR_ASSIGNEE)."
 
   validation {
     condition = (
@@ -126,6 +132,36 @@ variable "mise_shims_dir" {
   description = "Optional override directory for mise shims when pilot_steps includes mise-shims-path (defaults to <local_app_data>\\mise\\shims)."
 }
 
+variable "herdr_app_home" {
+  type        = string
+  default     = ""
+  description = "Optional override for herdr-app home directory (defaults to <user_profile>\\.config\\herdr-app)."
+}
+
+variable "t3_clear_claude_entrypoint" {
+  type        = bool
+  default     = false
+  description = "Whether to set CLAUDE_CODE_ENTRYPOINT='' in T3 Code settings.json ([t3Code] clearClaudeEntrypoint)."
+}
+
+variable "link_picker_desktop_shortcut" {
+  type        = bool
+  default     = false
+  description = "Whether to include the DesktopShortcut MSI feature for link-picker ([linkPicker] desktopShortcut)."
+}
+
+variable "link_picker_user_path" {
+  type        = bool
+  default     = false
+  description = "Whether to include the UserPath MSI feature for link-picker ([linkPicker] userPath)."
+}
+
+variable "pjpd_json_dispatcher" {
+  type        = bool
+  default     = true
+  description = "Whether to include the JsonDispatcher MSI feature for pJPD ([pjpd] jsonDispatcher)."
+}
+
 variable "cua_driver_version" {
   type        = string
   default     = ""
@@ -142,4 +178,59 @@ variable "cua_driver_url" {
   type        = string
   default     = ""
   description = "Optional override URL for Cua Driver binary zip (defaults to upstream release URL)."
+}
+
+variable "cc_pages_version" {
+  type        = string
+  default     = ""
+  description = "Optional override cc-pages version when pilot_steps includes cc-pages (defaults to pinned version in win/pins.json)."
+}
+
+variable "cc_pages_arch" {
+  type        = string
+  default     = "amd64"
+  description = "Target CPU architecture for cc-pages release zip: amd64 or arm64."
+
+  validation {
+    condition     = contains(["amd64", "arm64"], var.cc_pages_arch)
+    error_message = "cc_pages_arch must be one of: amd64, arm64."
+  }
+}
+
+variable "cc_pages_sha256" {
+  type        = string
+  default     = ""
+  description = "Optional override cc-pages zip SHA-256 (defaults to pinned SHA-256 in win/pins.json)."
+}
+
+variable "cc_pages_url" {
+  type        = string
+  default     = ""
+  description = "Optional override URL for cc-pages release zip (defaults to upstream GitHub Release URL)."
+}
+
+variable "cc_pages_port" {
+  type        = number
+  default     = null
+  nullable    = true
+  description = "Optional TCP port for cc-pages serve written to ~/.config/cc-pages/config.toml ([ccPages] port)."
+
+  validation {
+    condition = (
+      var.cc_pages_port == null
+      ? true
+      : (
+        floor(var.cc_pages_port) == var.cc_pages_port
+        && var.cc_pages_port >= 1
+        && var.cc_pages_port <= 65535
+      )
+    )
+    error_message = "cc_pages_port must be null or an integer between 1 and 65535."
+  }
+}
+
+variable "cc_pages_task_name" {
+  type        = string
+  default     = "cc-pages-serve"
+  description = "Scheduled task name for cc-pages serve under \\dotfiles\\."
 }

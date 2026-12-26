@@ -24,6 +24,7 @@ use crate::process::CommandSpec;
 use crate::report::Kind;
 use std::time::Duration;
 
+// dotfiles-ref.LINT.IfChange(claude-env-vars)
 /// Claude のセッションの git に足す設定 (git の `-c <キー>=<値>` の組。並びもこのまま)。Linux の home/modules/claude.nix の gitConfigBase
 /// (commit・tag を無署名に) と nix/lib/git-via-gh.nix (GitHub の ssh の URL を https に読み替え、資格情報を gh から取る) を写したもの
 pub const GIT_CONFIG: &[(&str, &str)] = &[
@@ -54,6 +55,7 @@ pub const VARS: &[(&str, &str)] = &[
     ("GCM_INTERACTIVE", "never"),
     ("CLAUDE_CODE_USE_POWERSHELL_TOOL", "1"),
 ];
+// dotfiles-ref.LINT.ThenChange(win/tofu/modules/base/locals.tf:claude-env-vars)
 
 /// ホストの値によって動的に出し入れする管理対象の環境変数名 (未設定時は env から外す)。
 pub const PR_ASSIGNEE_ENV: &str = "PJP_PR_ASSIGNEE";

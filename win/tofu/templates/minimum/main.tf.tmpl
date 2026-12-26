@@ -27,7 +27,7 @@ terraform {
 provider "windotfiles" {}
 
 module "base" {
-  source         = "__DOTFILES_REPO_ROOT__/win/tofu/modules/base"
+  source         = "__DOTFILES_BASE_MODULE_SOURCE__"
   repo_root      = "__DOTFILES_REPO_ROOT__"
   group          = "minimum"
   user_profile   = "__USER_PROFILE__"
