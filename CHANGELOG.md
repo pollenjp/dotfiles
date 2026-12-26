@@ -4,6 +4,24 @@
 
 ## Unreleased
 
+## 1.30.0 — 2026-12-27
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+- Linux・WSL・macOS では、`pjp-tools` (`pjp-mq`・`pjp-hc-child`) と公開 skill (`pjp-hc-child`) が更新されます (#658・#660)。稼働中の `pjp mq work` 常駐はバイナリ更新を検知して自発終了し、次回依頼時に新しい版で起動します (#658)。
+- Windows では、`pjp-tools` (`pjp-mq.exe`・`pjp-hc-child` 等) と公開 skill (`pjp-hc-child`) が更新されます (#658・#660)。
+- `pjp mq` の `[merge].allowed_pr_authors`・`[release].allowed_pr_authors` は省略時無制限 (`schema = 1` 後方互換) のため既存設定のまま動作しますが、同一 repo 必須 (`isCrossRepository == false`) と bot release PR の `bot_pr_authors` 必須化は常時有効になります。許可リストで PR 作成者を制限する場合は、repo の `.pjp/mq.toml` または `~/.config/pjp/mq.toml` に設定を追加してください (#658)。
+
+**変わったこと**
+
+- **`pjp mq` に外部 fork PR 遮断 (`isCrossRepository == false` 必須化) と PR 作成者許可リスト (`allowed_pr_authors`) を追加しました (#658)。**
+  - 常時有効な fail-closed 防御として、`observe.rs` の GraphQL クエリ (`open`・`recentMerged`・`PR_FRAGMENT`) に `isCrossRepository` と `author` (`__typename`・`login`) を追加し、`is_cross_repository != Some(false)`（外部 fork PR または観測不能時）を版上げ PR・bot release PR・`recent_merged` 候補として認識しないようにしました。あわせて `is_bot_release_pr` / `is_merged_bot_release_pr` を `bot_pr_authors` 一致必須 (`bot_pr_labels` も非空なら両方一致、手元の積集合縮小で空になった場合は全拒否) へ安全化しました。
+  - `model.rs` の `[merge]`・`[release]` に `allowed_pr_authors: Option<Vec<String>>` (`schema = 1` 後方互換・省略時無制限・`[]` で全員拒否・ASCII 小文字正規化と重複排除、`[bot]` 付き可、空白・制御文字等の不正値はパースエラー) を追加し、`[[defaults]]` の広域 (`owner/*`)・完全一致 (`owner/repo`) および Stage 2 / Stage 3 の `tighten` (無制限 → 許可リスト採用、許可リスト同士は積集合縮小・追加無視を `unused_notes` へ記録) に対応しました。`decide.rs` / `observe.rs` では制限時に許可外・作成者不明の PR を版上げ PR・bot release PR から除外し、`[merge]` では `mode = "mechanical"` を `escalated` へ、`mode = "shadow"` を手確認つきの `merge-turn` へ落とします。
+  - `cli.rs` の `pjp mq doctor <repo>` に `PR 作成者の制限` 表示と項目由来・厳格化明細を追加し、`assets/mq.toml`・`assets/user-mq.toml`・`nix/README.md`・単体および結合テストを更新しました。
+
+- **`pjp-hc-child` に子の確認画面で出る `mise` trust プロンプトの検知・専用ヒントと事前審査・自動承認ルールを追加しました (#660)。** `nix/pkgs/pjp-tools/crates/pjp-hc-child/src/child/new.rs` の `confirm()` で起動待ち後の画面 (末尾 30 行) から `mise` trust 確認プロンプト (長いパスでの行折り返しを含む) を検知した際に、初期選択 `No` への注意・事前審査・`All` 承認・エスカレーションの専用ヒントを出すようにしました。あわせて公開 skill `nix/files/claude/skills/pjp-hc-child/references/common.md`・`references/delegate.md` に `mise trust --show` と関連設定ファイル全件閲覧による事前審査・安全確認時の `All` 承認・判断不能時のエスカレーション手順を追記し、`src/child/tests.rs` に検知・行折り返し・通常確認画面との見分け・`finished` 時抑止の単体テストを追加しました。
+
 ## 1.29.0 — 2026-12-26
 
 **反映のときにすること**
