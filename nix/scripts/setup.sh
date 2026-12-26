@@ -107,6 +107,7 @@ fi
 # --self-update: 手順を実行する前に本体リポジトリを git で最新にする。
 # exec で自分を張り替えたかどうかは環境変数で子に伝える (二重更新の防止)。
 self_update=0
+self_update_main=0
 self_updated=${DOTFILES_SETUP_SELF_UPDATED:-0}
 
 # --flake-update / メニューの f。本体の flake.lock (nixpkgs / home-manager) を
@@ -143,6 +144,7 @@ README.md 「適用 > 新規マシンの手順」を対話的に実行する。
   setup.sh --steps a,b,c   指定した手順だけ実行 (id は --list で確認)
   setup.sh --list          手順の一覧を出す
   setup.sh --self-update   本体と skill などの clone を git で最新にしてから続ける (下記)
+  setup.sh --main          --self-update の追従先を origin/dist/ready でなく origin/main 先端にする
   setup.sh --flake-update  「flake.lock を更新」を手順に足す (下記)
   setup.sh --host <名前>   対象ホスト (既定は下の順で決める。決まらなければ止まる)
   setup.sh --which-host    対象ホストと決め方 (タブ区切り) を出して終わる
@@ -180,10 +182,15 @@ dotfiles-private (private な repo) の取得:
   指定が無いときは、中断しそうなファイルが在ればメニューで訊く。
 
 本体の更新 (このファイルは本体への symlink なので、更新 = 本体の git pull):
-  setup.sh --self-update            fetch -> fast-forward -> 新しい自分で続行
-  setup.sh --self-update --update   最新にしてから home-manager switch
+  setup.sh --self-update                 fetch -> fast-forward -> 新しい自分で続行
+  setup.sh --self-update --update        最新にしてから home-manager switch
+  setup.sh --self-update --main --update origin/main 先端を追ってから switch
 
-  未 commit の変更 / detached HEAD / upstream 無し / fast-forward できない
+  main ブランチ (upstream が origin/main) にいるときは、全 OS でバイナリ公開済みの commit に
+  揃えるため既定で origin/dist/ready を追う (--main を付けると origin/main 先端を追う。
+  リモートに dist/ready が無ければ自動で origin/main へフォールバックする)。
+  ローカル main が origin/dist/ready より先行しているだけなら警告にせず最新として続ける。
+  未 commit の変更 / detached HEAD / upstream 無し / fast-forward できない (分岐)
   ときは警告だけ出して何もしない (本体は開発対象でもあるため)。
   flake.lock はここでは扱わない (別軸なので下の --flake-update)。
   dotfiles.claude.gitViaGh.enable のマシンでは、origin が GitHub の ssh の URL なら
@@ -1052,15 +1059,37 @@ git_repo_ok() {
 # **fetch はしない** (起動のたびにネットワークへ出たくない) ので、最後に fetch
 # した時点の話になる。ヘッダにもそう書いてある。
 repo_behind() {
+  local branch merge target="@{u}"
   if ! git_repo_ok; then
     return 0
   fi
-  git -C "${repo_dir}" rev-list --count "HEAD..@{u}" 2>/dev/null || true
+  branch=$(git -C "${repo_dir}" symbolic-ref --short -q HEAD 2>/dev/null || true)
+  if [[ ${self_update_main} == 0 && ${branch} == main ]]; then
+    merge=$(git -C "${repo_dir}" config "branch.${branch}.merge" 2>/dev/null || true)
+    if [[ ${merge} == refs/heads/main ]] \
+      && git -C "${repo_dir}" rev-parse --verify --quiet "refs/remotes/origin/dist/ready^{commit}" &>/dev/null; then
+      target="refs/remotes/origin/dist/ready"
+    fi
+  fi
+  git -C "${repo_dir}" rev-list --count "HEAD..${target}" 2>/dev/null || true
+}
+
+# pull_repo 内部ヘルパ: remote から refspec を fetch する (GitHub ssh URL は git_github 経由)
+fetch_repo_ref() {
+  local remote=$1 refspec=$2 url=$3
+  case ${url} in
+    git@github.com:* | ssh://git@github.com/*)
+      run git_github -C "${repo_dir}" fetch "${remote}" "${refspec}"
+      ;;
+    *)
+      run git -C "${repo_dir}" fetch "${remote}" "${refspec}"
+      ;;
+  esac
 }
 
 # fetch して fast-forward できるなら進める。進めたら 0、何もしなければ 1。
 pull_repo() {
-  local branch remote behind url
+  local branch remote merge behind ahead url use_ready=0 target_ref target_label
   if ! git_repo_ok; then
     warn "git の作業ツリーではないので更新できません: ${repo_dir}"
     return 1
@@ -1079,35 +1108,66 @@ pull_repo() {
     warn "${branch} に upstream が無いので本体は更新しません。"
     return 1
   fi
+  merge=$(git -C "${repo_dir}" config "branch.${branch}.merge" || true)
+  if [[ ${self_update_main} == 0 && ${branch} == main && ${merge} == refs/heads/main ]]; then
+    use_ready=1
+  fi
   # origin が GitHub の ssh の URL なら git_github を通す (gitViaGh のマシンでは gh の資格情報で先に試す。
   # bootstrap の取得と同じ)。https などの origin は ssh-agent に頼らないので、今までどおり git で取り、
   # ssh や gh の案内も付けない。URL は insteadOf で読み替える前の、設定に書いてある値で見る
   url=$(git -C "${repo_dir}" config --get "remote.${remote}.url" || true)
-  case ${url} in
-    git@github.com:* | ssh://git@github.com/*)
-      if ! run git_github -C "${repo_dir}" fetch "${remote}" "${branch}"; then
+  if [[ ${use_ready} == 1 ]]; then
+    if ! fetch_repo_ref "${remote}" "+refs/heads/dist/ready:refs/remotes/${remote}/dist/ready" "${url}"; then
+      # リモートに dist/ready が無い場合 (初回移行前・テスト環境など) は origin/main へフォールバックする
+      if fetch_repo_ref "${remote}" "${branch}" "${url}"; then
+        note "リモートに dist/ready が無いため ${remote}/${branch} へフォールバックします。"
+        use_ready=0
+      else
+        if [[ -n ${git_github_hint} ]]; then
+          warn "fetch に失敗しました。オフラインなら無視して続けます。" "${git_github_hint}"
+        else
+          warn "fetch に失敗しました。オフラインなら無視して続けます。"
+        fi
+        return 1
+      fi
+    fi
+  else
+    if ! fetch_repo_ref "${remote}" "${branch}" "${url}"; then
+      if [[ -n ${git_github_hint} ]]; then
         warn "fetch に失敗しました。オフラインなら無視して続けます。" "${git_github_hint}"
-        return 1
-      fi
-      ;;
-    *)
-      if ! run git -C "${repo_dir}" fetch "${remote}" "${branch}"; then
+      else
         warn "fetch に失敗しました。オフラインなら無視して続けます。"
-        return 1
       fi
-      ;;
-  esac
+      return 1
+    fi
+  fi
   if [[ ${dry_run} == 1 ]]; then
     note '(--dry-run なので更新はしません)'
     return 1
   fi
-  behind=$(git -C "${repo_dir}" rev-list --count "HEAD..@{u}" 2>/dev/null || printf '0')
+  if [[ ${use_ready} == 1 ]]; then
+    target_ref="refs/remotes/${remote}/dist/ready"
+    target_label="dist/ready"
+  else
+    target_ref="@{u}"
+    target_label="${branch}"
+  fi
+  behind=$(git -C "${repo_dir}" rev-list --count "HEAD..${target_ref}" 2>/dev/null || printf '0')
+  ahead=$(git -C "${repo_dir}" rev-list --count "${target_ref}..HEAD" 2>/dev/null || printf '0')
   if [[ ${behind} == 0 ]]; then
-    note "本体は既に最新です (${branch})。"
+    if [[ ${use_ready} == 1 && ${ahead} -gt 0 ]]; then
+      note "本体は最新です (${branch}。dist/ready より ${ahead} commit 先行)。"
+    else
+      note "本体は既に最新です (${branch})。"
+    fi
     return 1
   fi
-  note "${behind} commit 遅れています。fast-forward します。"
-  if ! run git -C "${repo_dir}" merge --ff-only "@{u}"; then
+  if [[ ${ahead} -gt 0 ]]; then
+    warn "fast-forward できませんでした (ローカルに ${ahead} commit・${target_label} に ${behind} commit の分岐)。手で確認してください。"
+    return 1
+  fi
+  note "${behind} commit 遅れています (${target_label})。fast-forward します。"
+  if ! run git -C "${repo_dir}" merge --ff-only "${target_ref}"; then
     warn "fast-forward できませんでした (ローカルに commit がある?)。手で確認してください。"
     return 1
   fi
@@ -2983,6 +3043,7 @@ while [[ $# -gt 0 ]]; do
       backup_chosen=1
       ;;
     --self-update) self_update=1 ;;
+    --main) self_update_main=1 ;;
     --flake-update) flake_update=1 ;;
     --dry-run) dry_run=1 ;;
     --list) mode=list ;;

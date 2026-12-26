@@ -330,9 +330,31 @@ fn refused(release_tag: &str, why: String) -> Stop {
     ))
 }
 
+/// Release から落とせず、cargo も無いときの理由。
+enum AcquireMiss {
+    NotFound,
+    /// 第 1 段が 404 で、第 2 段公式 Release は別 key のため使えない (第 1 段が未公開)
+    FallbackKeyMismatch {
+        fallback_tag: String,
+        got_key: String,
+    },
+    Failed(String),
+}
+
+/// Release 検証時の失敗区分。
+enum ReleaseErr {
+    /// 改ざん・破損・第 1 段での不一致 (cargo に戻らず即停止)
+    Hard(Stop),
+    /// 第 2 段公式 Release のバイナリが別 key (第 1 段が未公開。キャッシュ掃除して未公開経路へ)
+    FallbackKeyMismatch {
+        fallback_tag: String,
+        got_key: String,
+    },
+}
+
 /// Release から落とせず、cargo も無いときの止まるわけと直し方
-fn unavailable(ctx: &Ctx, spec: &ReleaseBinSpec, key: &str, fetch: &Fetch) -> Stop {
-    if let Fetch::Failed(why) = fetch {
+fn unavailable(ctx: &Ctx, spec: &ReleaseBinSpec, key: &str, miss: &AcquireMiss) -> Stop {
+    if let AcquireMiss::Failed(why) = miss {
         return Stop::new(format!(
             "key {} の Release を落とせず ({why})、cargo も無いので置けない",
             short(key)
@@ -340,21 +362,41 @@ fn unavailable(ctx: &Ctx, spec: &ReleaseBinSpec, key: &str, fetch: &Fetch) -> St
         .note("github.com に届くか (ネットワーク・プロキシ) を確かめて dotfiles apply を打ち直す")
         .note("手元で作るなら Install-Bootstrap.ps1 -Rust で Build Tools と rustup を入れる");
     }
-    Stop::new(format!(
-        "key {} の Release ({}) が無く (HTTP 404)、cargo も無いので置けない",
-        short(key),
-        spec.tag(key)
-    ))
-    .note(format!(
-        "merge の直後なら、CI ({}) が exe を作り終えるまで数分待って dotfiles apply を打ち直す",
-        spec.workflow_file
-    ))
-    .note(format!(
-        "clone が main より先 ({} を変えた commit が手元にある) なら、main に戻す (git -C '{}' switch main) か merge まで待つ。手元で作るなら Install-Bootstrap.ps1 -Rust で Build Tools と rustup を入れる",
-        spec.workspace_rel,
-        super::ps1::ps_quote(&ctx.repo.to_string_lossy())
-    ))
-    .note("clone が古ければ dotfiles --self-update apply で進める (古い key の Release は 30 日で消える)")
+    let headline = match miss {
+        AcquireMiss::FallbackKeyMismatch {
+            fallback_tag,
+            got_key,
+        } => {
+            let shown = if got_key.is_empty() {
+                "無い".to_string()
+            } else {
+                short(got_key)
+            };
+            format!(
+                "key {} の Release ({}) が未公開 (公式 Release {} は別 key {} のため使えない) で、cargo も無いので置けない",
+                short(key),
+                spec.tag(key),
+                fallback_tag,
+                shown
+            )
+        }
+        _ => format!(
+            "key {} の Release ({}) が無く (HTTP 404)、cargo も無いので置けない",
+            short(key),
+            spec.tag(key)
+        ),
+    };
+    Stop::new(headline)
+        .note(format!(
+            "merge の直後なら、CI ({}) が exe を作り終えるまで数分待って dotfiles apply を打ち直す",
+            spec.workflow_file
+        ))
+        .note(format!(
+            "clone が main より先 ({} を変えた commit が手元にある) なら、main に戻す (git -C '{}' switch main) か merge まで待つ。手元で作るなら Install-Bootstrap.ps1 -Rust で Build Tools と rustup を入れる",
+            spec.workspace_rel,
+            super::ps1::ps_quote(&ctx.repo.to_string_lossy())
+        ))
+        .note("clone が古ければ dotfiles --self-update apply で進める (古い key の Release は 30 日で消える)")
 }
 
 /// 置き場所 (workspace・写しの根・bin)。
@@ -954,7 +996,8 @@ fn fetch_tag(
 /// 写しを作る:
 ///   1. 第 1 段 (`<tag_prefix><key12>`) からダウンロード → 検証
 ///   2. 第 1 段が 404 で `<repo>/VERSION` が読めるときは第 2 段 (`v<VERSION>`) へフォールバック → 検証
-///   3. Release が無い・届かないときは cargo があればビルド (sha256/key 不一致時は cargo に戻らず停止)
+///      (第 2 段で `.sha256` 不一致・zip 破損は改ざん/破損として即停止。key 不一致のみ第 1 段未公開としてキャッシュ掃除のうえ cargo 経路または未公開案内へ回す)
+///   3. Release が無い・届かない・未公開のときは cargo があればビルド (第 1 段の sha256/key 不一致および第 2 段の sha256 不一致時は cargo に戻らず停止)
 fn acquire(
     ctx: &mut Ctx,
     spec: &ReleaseBinSpec,
@@ -966,8 +1009,8 @@ fn acquire(
     let _ = std::fs::remove_file(dir.join(MARK_NAME));
     std::fs::create_dir_all(dir)
         .map_err(|e| Stop::new(format!("写しの置き場を作れない: {} ({e})", dir.display())))?;
-    let fetch = match find_powershell(ctx) {
-        None => Fetch::Failed("PowerShell が見つからない (pwsh・powershell)".to_string()),
+    let miss = match find_powershell(ctx) {
+        None => AcquireMiss::Failed("PowerShell が見つからない (pwsh・powershell)".to_string()),
         Some(shell) => {
             let _cleanup = Downloads {
                 dir: dir.to_path_buf(),
@@ -977,8 +1020,11 @@ fn acquire(
             let primary_tag = spec.tag(key);
             match fetch_tag(ctx, spec, &shell, &primary_tag, dir) {
                 Fetch::Done => {
-                    return from_release(ctx, spec, &shell, key, &primary_tag, dir)
-                        .map(|m| (m, None));
+                    return match from_release(ctx, spec, &shell, key, &primary_tag, dir, false) {
+                        Ok(m) => Ok((m, None)),
+                        Err(ReleaseErr::Hard(stop)) => Err(stop),
+                        Err(ReleaseErr::FallbackKeyMismatch { .. }) => unreachable!(),
+                    };
                 }
                 Fetch::NotFound => {
                     if let Some(ver) = read_repo_version(&ctx.repo) {
@@ -988,30 +1034,63 @@ fn acquire(
                         ));
                         match fetch_tag(ctx, spec, &shell, &fallback_tag, dir) {
                             Fetch::Done => {
-                                return from_release(ctx, spec, &shell, key, &fallback_tag, dir)
-                                    .map(|m| (m, None));
+                                match from_release(ctx, spec, &shell, key, &fallback_tag, dir, true)
+                                {
+                                    Ok(m) => return Ok((m, None)),
+                                    Err(ReleaseErr::Hard(stop)) => return Err(stop),
+                                    Err(ReleaseErr::FallbackKeyMismatch {
+                                        fallback_tag,
+                                        got_key,
+                                    }) => {
+                                        // 落とした不整合ファイルをキャッシュから確実に消去する
+                                        let _ = std::fs::remove_dir_all(dir);
+                                        AcquireMiss::FallbackKeyMismatch {
+                                            fallback_tag,
+                                            got_key,
+                                        }
+                                    }
+                                }
                             }
-                            other => other,
+                            Fetch::NotFound => AcquireMiss::NotFound,
+                            Fetch::Failed(why) => AcquireMiss::Failed(why),
                         }
                     } else {
-                        Fetch::NotFound
+                        AcquireMiss::NotFound
                     }
                 }
-                other => other,
+                Fetch::Failed(why) => AcquireMiss::Failed(why),
             }
         }
     };
-    let reason = match &fetch {
-        Fetch::Failed(why) => format!("Release を落とせない ({why})"),
-        _ => format!("Release ({}) が無い (HTTP 404)", spec.tag(key)),
+    let reason = match &miss {
+        AcquireMiss::Failed(why) => format!("Release を落とせない ({why})"),
+        AcquireMiss::FallbackKeyMismatch {
+            fallback_tag,
+            got_key,
+        } => {
+            let shown = if got_key.is_empty() {
+                "無い".to_string()
+            } else {
+                short(got_key)
+            };
+            format!(
+                "Release ({}) が未公開 (公式 Release {} は別 key {} のため使えない)",
+                spec.tag(key),
+                fallback_tag,
+                shown
+            )
+        }
+        AcquireMiss::NotFound => format!("Release ({}) が無い (HTTP 404)", spec.tag(key)),
     };
     let Some(cargo) = cargo else {
-        return Err(unavailable(ctx, spec, key, &fetch));
+        return Err(unavailable(ctx, spec, key, &miss));
     };
     ctx.say(format!(
         "· key {} の {reason} ので、cargo で作る",
         short(key)
     ));
+    std::fs::create_dir_all(dir)
+        .map_err(|e| Stop::new(format!("写しの置き場を作れない: {} ({e})", dir.display())))?;
     let channel = read_channel(spec, ws)?;
     let out = build(ctx, spec, cargo, ws, &channel, Some(key))?;
     for name in spec.exe_names() {
@@ -1022,7 +1101,11 @@ fn acquire(
             ))
         })?;
     }
-    let mark = verify(ctx, spec, key, &spec.tag(key), dir, Source::Cargo)?;
+    let mark = match verify(ctx, spec, key, &spec.tag(key), dir, Source::Cargo, false) {
+        Ok(m) => m,
+        Err(ReleaseErr::Hard(stop)) => return Err(stop),
+        Err(ReleaseErr::FallbackKeyMismatch { .. }) => unreachable!(),
+    };
     Ok((
         mark,
         Some(format!(
@@ -1040,34 +1123,35 @@ fn from_release(
     key: &str,
     release_tag: &str,
     dir: &Path,
-) -> Result<Mark, Stop> {
+    is_fallback: bool,
+) -> Result<Mark, ReleaseErr> {
     let expected = std::fs::read_to_string(dir.join(spec.sha_name))
         .ok()
         .and_then(|t| parse_sha256(&t))
         .ok_or_else(|| {
-            refused(
+            ReleaseErr::Hard(refused(
                 release_tag,
                 format!(
                     "Release の {} が読めない (sha256sum の形でない)",
                     spec.sha_name
                 ),
-            )
+            ))
         })?;
     let zip = dir.join(spec.zip_name);
     let actual = fsutil::sha256_file(&zip).map_err(|e| {
-        refused(
+        ReleaseErr::Hard(refused(
             release_tag,
             format!("落とした {} が読めない ({e})", spec.zip_name),
-        )
+        ))
     })?;
     if actual != expected {
-        return Err(refused(
+        return Err(ReleaseErr::Hard(refused(
             release_tag,
             format!(
                 "落とした zip の sha256 ({actual}) が Release の {} の値 ({expected}) と合わない",
                 spec.sha_name
             ),
-        ));
+        )));
     }
     ctx.say(format!("sha256 が合う。解く: {}", dir.display()));
     let r = ctx.sys.run(
@@ -1083,12 +1167,20 @@ fn from_release(
             .find_map(|l| l.trim().strip_prefix("error=").map(str::to_string))
             .filter(|e| !e.is_empty())
             .unwrap_or_else(|| format!("{:?}: {}", r.exit, r.output.join(" / ")));
-        return Err(refused(
+        return Err(ReleaseErr::Hard(refused(
             release_tag,
             format!("Release の zip を解けない ({why})"),
-        ));
+        )));
     }
-    verify(ctx, spec, key, release_tag, dir, Source::Release)
+    verify(
+        ctx,
+        spec,
+        key,
+        release_tag,
+        dir,
+        Source::Release,
+        is_fallback,
+    )
 }
 
 /// 写しの dir の全 exe が揃い、入口 exe が clone の key を名乗るのを確かめて、印を書く
@@ -1099,17 +1191,18 @@ fn verify(
     release_tag: &str,
     dir: &Path,
     source: Source,
-) -> Result<Mark, Stop> {
+    is_fallback: bool,
+) -> Result<Mark, ReleaseErr> {
     let what = match source {
         Source::Release => "Release の zip",
         Source::Cargo => "作った exe",
     };
     let fail = |why: String| match source {
-        Source::Release => refused(release_tag, why),
-        Source::Cargo => Stop::new(why).note(format!(
+        Source::Release => ReleaseErr::Hard(refused(release_tag, why)),
+        Source::Cargo => ReleaseErr::Hard(Stop::new(why).note(format!(
             "{} の target を消して dotfiles apply --steps {} を流し直す",
             spec.workspace_rel, spec.id
-        )),
+        ))),
     };
     let mut sums = BTreeMap::new();
     for name in spec.exe_names() {
@@ -1119,9 +1212,17 @@ fn verify(
     }
     let entry_path = dir.join(exe_name(spec.entry_tool));
     let got = exe_key(ctx, &entry_path).map_err(|e| {
-        Stop::new(format!("{} を起こせない ({e})", entry_path.display())).note(LAUNCH_HINT)
+        ReleaseErr::Hard(
+            Stop::new(format!("{} を起こせない ({e})", entry_path.display())).note(LAUNCH_HINT),
+        )
     })?;
     if got != key {
+        if source == Source::Release && is_fallback {
+            return Err(ReleaseErr::FallbackKeyMismatch {
+                fallback_tag: release_tag.to_string(),
+                got_key: got,
+            });
+        }
         let shown = if got.is_empty() {
             "無い".to_string()
         } else {
@@ -1139,8 +1240,9 @@ fn verify(
         sums,
     };
     let path = dir.join(MARK_NAME);
-    fsutil::write_atomic(&path, mark.render_for(&spec.exe_names()).as_bytes())
-        .map_err(|e| Stop::new(format!("印を書けない: {} ({e})", path.display())))?;
+    fsutil::write_atomic(&path, mark.render_for(&spec.exe_names()).as_bytes()).map_err(|e| {
+        ReleaseErr::Hard(Stop::new(format!("印を書けない: {} ({e})", path.display())))
+    })?;
     ctx.say(format!(
         "確かめて印を付けた: {} (key {}・出どころ {})",
         dir.display(),

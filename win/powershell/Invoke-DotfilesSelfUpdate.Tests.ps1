@@ -9,8 +9,11 @@
 # ## 確かめること
 #
 #   - ファイル: BOM 付きの UTF-8 で、PowerShell 7 にしか無い書き方を使わない (Windows PowerShell 5.1 の dotfiles 関数からも呼ぶ)
-#   - 引数: --self-update の直後の --dry-run・-h・--help を読み、- で始まらない最初の引数から後ろを runner の引数にする (runner の引数の中の
+#   - 引数: --self-update の直後の --dry-run・--main・-h・--help を読み、- で始まらない最初の引数から後ろを runner の引数にする (runner の引数の中の
 #     --dry-run は runner のもの)。知らない option は誤り (大文字小文字を区別する)
+#   - dist/ready ポインタ: dotfiles 本体が main (upstream origin/main) のときは既定で origin/dist/ready を追い、--main を付けると origin/main 先端を追う。
+#     リモートに dist/ready が無ければ自動で origin/main へフォールバックし案内を 1 行出す。ローカル main が origin/dist/ready より先行しているだけなら
+#     ⚠ にせず「最新 (dist/ready より N commit 先行)」で正常通過させる (分岐しているときは ⚠)。dotfiles 以外の repo と main 以外のブランチは @{upstream} のまま
 #   - GitHub の URL (ssh・ssh://・https) だけを gh の資格情報で通し、組は nix/lib/git-via-gh.nix と同じ (前に github.com の helper を空にする 1 組)
 #   - 公開の agent-skills の clone が無ければ、資格情報なしの HTTPS で clone する (--dry-run では clone すると出すだけ。git が無い・clone が落ちたら ⚠)
 #   - 4 つの clone を fetch して fast-forward し、進めた commit を新しい順に出す。最新なら最新と出す。未追跡のファイルは数えない
@@ -99,24 +102,28 @@ Test-Case 'Join-Path に 3 つ目の引数を渡していない (5.1 は 2 つ�
 function Format-Parsed {
     param([object[]]$Arguments)
     $p = ConvertFrom-DotfilesSelfUpdateArgs -Arguments $Arguments
-    "dry=$($p.DryRun) help=$($p.Help) runner=[$(@($p.RunnerArgs) -join '|')] error=[$($p.Error)]"
+    "dry=$($p.DryRun) main=$($p.UseMain) help=$($p.Help) runner=[$(@($p.RunnerArgs) -join '|')] error=[$($p.Error)]"
 }
 
-Test-Case '引数: 何も無ければ更新だけ' 'dry=False help=False runner=[] error=[]' { Format-Parsed @() }
-Test-Case '引数: --dry-run' 'dry=True help=False runner=[] error=[]' { Format-Parsed @('--dry-run') }
-Test-Case '引数: - で始まらない最初の引数から後ろを runner の引数にする' 'dry=False help=False runner=[apply] error=[]' { Format-Parsed @('apply') }
-Test-Case '引数: runner の引数の中の --dry-run は runner のもの (更新は dry-run にしない)' 'dry=False help=False runner=[apply|--dry-run] error=[]' {
+Test-Case '引数: 何も無ければ更新だけ' 'dry=False main=False help=False runner=[] error=[]' { Format-Parsed @() }
+Test-Case '引数: --dry-run' 'dry=True main=False help=False runner=[] error=[]' { Format-Parsed @('--dry-run') }
+Test-Case '引数: --main' 'dry=False main=True help=False runner=[] error=[]' { Format-Parsed @('--main') }
+Test-Case '引数: --main と runner の引数' 'dry=False main=True help=False runner=[apply] error=[]' { Format-Parsed @('--main', 'apply') }
+Test-Case '引数: --dry-run と --main の併用' 'dry=True main=True help=False runner=[apply] error=[]' { Format-Parsed @('--dry-run', '--main', 'apply') }
+Test-Case '引数: - で始まらない最初の引数から後ろを runner の引数にする' 'dry=False main=False help=False runner=[apply] error=[]' { Format-Parsed @('apply') }
+Test-Case '引数: runner の引数の中の --dry-run は runner のもの (更新は dry-run にしない)' 'dry=False main=False help=False runner=[apply|--dry-run] error=[]' {
     Format-Parsed @('apply', '--dry-run')
 }
-Test-Case '引数: --dry-run の後ろの runner の引数' 'dry=True help=False runner=[check|--steps|files,ntn] error=[]' { Format-Parsed @('--dry-run', 'check', '--steps', 'files,ntn') }
-Test-Case '引数: runner の引数の中の - で始まる引数もそのまま' 'dry=False help=False runner=[import|--|-x] error=[]' { Format-Parsed @('import', '--', '-x') }
+Test-Case '引数: --dry-run の後ろの runner の引数' 'dry=True main=False help=False runner=[check|--steps|files,ntn] error=[]' { Format-Parsed @('--dry-run', 'check', '--steps', 'files,ntn') }
+Test-Case '引数: runner の引数の中の - で始まる引数もそのまま' 'dry=False main=False help=False runner=[import|--|-x] error=[]' { Format-Parsed @('import', '--', '-x') }
 # script を直に呼んで --steps files,ntn と打つと、PowerShell が files,ntn を配列にする。dotfiles 関数と同じく , でつなぐ (空白でつながない)
-Test-Case '引数: 配列の引数は , でつなぐ' 'dry=False help=False runner=[check|--steps|files,ntn] error=[]' { Format-Parsed @('check', '--steps', @('files', 'ntn')) }
-Test-Case '引数: --self-update の重ねは読み捨てる' 'dry=False help=False runner=[list] error=[]' { Format-Parsed @('--self-update', 'list') }
-Test-Case '引数: -h' 'dry=False help=True runner=[] error=[]' { Format-Parsed @('-h') }
-Test-Case '引数: --help' 'dry=False help=True runner=[] error=[]' { Format-Parsed @('--help') }
-Test-Case '引数: runner のコマンドより前の runner の option は誤り' 'dry=False help=False runner=[apply] error=[知らない option です: --force]' { Format-Parsed @('--force', 'apply') }
-Test-Case '引数: 大文字小文字を区別する' 'dry=False help=False runner=[] error=[知らない option です: --Dry-Run]' { Format-Parsed @('--Dry-Run') }
+Test-Case '引数: 配列の引数は , でつなぐ' 'dry=False main=False help=False runner=[check|--steps|files,ntn] error=[]' { Format-Parsed @('check', '--steps', @('files', 'ntn')) }
+Test-Case '引数: --self-update の重ねは読み捨てる' 'dry=False main=False help=False runner=[list] error=[]' { Format-Parsed @('--self-update', 'list') }
+Test-Case '引数: -h' 'dry=False main=False help=True runner=[] error=[]' { Format-Parsed @('-h') }
+Test-Case '引数: --help' 'dry=False main=False help=True runner=[] error=[]' { Format-Parsed @('--help') }
+Test-Case '引数: runner のコマンドより前の runner の option は誤り' 'dry=False main=False help=False runner=[apply] error=[知らない option です: --force]' { Format-Parsed @('--force', 'apply') }
+Test-Case '引数: 大文字小文字を区別する' 'dry=False main=False help=False runner=[] error=[知らない option です: --Dry-Run]' { Format-Parsed @('--Dry-Run') }
+Test-Case '引数: --Main は大文字小文字を区別し誤り' 'dry=False main=False help=False runner=[] error=[知らない option です: --Main]' { Format-Parsed @('--Main') }
 
 # ---------------------------------------------------------------------------
 # gh の資格情報 (Test-DotfilesGitHubUrl・Get-DotfilesGitHubConfigArguments)
@@ -169,10 +176,10 @@ Test-Case 'CommandLine: 末尾のバックスラッシュと内部の二重引�
 # ---------------------------------------------------------------------------
 
 function New-Result {
-    param([string]$State, [int]$Count = 0, [string[]]$Log = @(), [string]$Message = '', [string[]]$Detail = @(), [int]$Ahead = 0, [string]$Branch = 'main')
+    param([string]$State, [int]$Count = 0, [string[]]$Log = @(), [string]$Message = '', [string[]]$Detail = @(), [int]$Ahead = 0, [string]$Branch = 'main', [string]$TargetLabel = '', [string]$Notice = '')
     [pscustomobject]@{
         Name = 'dotfiles'; Directory = 'x'; State = $State; Branch = $Branch; Before = '1111111aaaa'; After = '2222222bbbb'; Count = $Count; Ahead = $Ahead
-        Log = $Log; Message = $Message; Detail = $Detail; WatchChanged = $false
+        Log = $Log; Message = $Message; Detail = $Detail; WatchChanged = $false; TargetLabel = $TargetLabel; Notice = $Notice
     }
 }
 
@@ -187,6 +194,9 @@ Test-Case '結果の行: --dry-run は進められる数を出す (色なし)' '
 }
 Test-Case '結果の行: 最新 (push していない commit があれば添える)' '✔ dotfiles (main): 最新 (push していない commit が 2)' {
     @(Format-DotfilesCloneResult -Result (New-Result -State 'current' -Ahead 2))[0].Text
+}
+Test-Case '結果の行: 最新 (dist/ready より先行しているときは先行 commit 数を添える)' '✔ dotfiles (main): 最新 (dist/ready より 2 commit 先行)' {
+    @(Format-DotfilesCloneResult -Result (New-Result -State 'current' -Ahead 2 -TargetLabel 'dist/ready'))[0].Text
 }
 Test-Case '結果の行: ⚠ は黄で、下に git の出力の終わりを出す' '⚠ dotfiles (main): fetch に失敗した → x|    git: fatal: a|    git: fatal: b|Yellow' {
     $l = @(Format-DotfilesCloneResult -Result (New-Result -State 'skipped' -Message 'fetch に失敗した → x' -Detail @('fatal: a', 'fatal: b')))
@@ -311,7 +321,7 @@ if ($realGit.Count -eq 0) {
     # 一時の HOME に、4 つの repo の remote (bare) と、それを clone した ghq の clone を作る。seed は remote に commit を足すための作業場。
     # dotfiles には runner の Cargo.toml (-NoRunner なら無し)・dotfiles.ps1・この script の写し (dotfiles 関数が clone の中から呼ぶ) を置く
     function New-Fixture {
-        param([switch]$NoRunner, [switch]$WithLauncher)
+        param([switch]$NoRunner, [switch]$WithLauncher, [switch]$NoDistReady)
         $root = Join-Path ([IO.Path]::GetTempPath()) ("dotfiles-self-update-tests-" + [Guid]::NewGuid())
         $fx = [pscustomobject]@{
             Root    = $root
@@ -319,6 +329,7 @@ if ($realGit.Count -eq 0) {
             Remotes = Join-Path $root 'remotes'
             Seeds   = Join-Path $root 'seeds'
             Clones  = [IO.Path]::Combine($root, 'home', 'ghq', 'github.com', 'pollenjp')
+            HasDistReady = (-not $NoDistReady)
         }
         foreach ($n in $names) {
             $bare = Join-Path $fx.Remotes "$n.git"
@@ -336,19 +347,25 @@ if ($realGit.Count -eq 0) {
             $null = Invoke-TestGit @('-C', $seed, 'commit', '--quiet', '-m', "$n 1")
             $null = Invoke-TestGit @('-C', $seed, 'remote', 'add', 'origin', $bare)
             $null = Invoke-TestGit @('-C', $seed, 'push', '--quiet', '-u', 'origin', 'main')
+            if (($n -eq 'dotfiles') -and (-not $NoDistReady)) {
+                $null = Invoke-TestGit @('-C', $seed, 'push', '--quiet', 'origin', 'HEAD:refs/heads/dist/ready')
+            }
             $null = Invoke-TestGit @('clone', '--quiet', $bare, (Join-Path $fx.Clones $n))
         }
         $fx
     }
 
-    # remote に commit を 1 つ足す (seed で書いて push)。足した commit の SHA を返す
+    # remote に commit を 1 つ足す (seed で書いて push)。dotfiles で HasDistReady が真かつ -NoAdvanceReady でなければ dist/ready も進める。足した commit の SHA を返す
     function Add-RemoteCommit {
-        param($Fixture, [string]$Name, [string]$Path, [string]$Text, [string]$Message)
+        param($Fixture, [string]$Name, [string]$Path, [string]$Text, [string]$Message, [switch]$NoAdvanceReady)
         $seed = Join-Path $Fixture.Seeds $Name
         Write-TestFile (Join-Path $seed $Path) $Text
         $null = Invoke-TestGit @('-C', $seed, 'add', '--all')
         $null = Invoke-TestGit @('-C', $seed, 'commit', '--quiet', '-m', $Message)
         $null = Invoke-TestGit @('-C', $seed, 'push', '--quiet', 'origin', 'main')
+        if (($Name -eq 'dotfiles') -and $Fixture.HasDistReady -and (-not $NoAdvanceReady)) {
+            $null = Invoke-TestGit @('-C', $seed, 'push', '--quiet', 'origin', 'HEAD:refs/heads/dist/ready')
+        }
         @(Invoke-TestGit @('-C', $seed, 'rev-parse', 'HEAD'))[0]
     }
 
@@ -671,7 +688,7 @@ if ($realGit.Count -eq 0) {
         Test-Case '--dry-run: 進められる commit を出す' "· dotfiles (main): 1 commit 進められる ($(Get-Short $startDot) → $(Get-Short $d1)。--dry-run なので進めない)|    $(Get-Abbrev $fx 'dotfiles' $d1) dotfiles 2" {
             Get-CloneLines $out 'dotfiles'
         }
-        Test-Case '--dry-run: HEAD は動かさないが、fetch はする (remote-tracking の ref は進む)' "$startDot $d1" { "$(Get-Rev $dot) $(Get-Rev $dot 'origin/main')" }
+        Test-Case '--dry-run: HEAD は動かさないが、fetch はする (remote-tracking の ref は進む)' "$startDot $d1" { "$(Get-Rev $dot) $(Get-Rev $dot 'origin/dist/ready')" }
         Test-Case '--dry-run: git の repo でなければ進めない' "⚠ dotfiles-private: git の repo でない ($private) → 退けてから win\bootstrap\Install-Bootstrap.ps1 で clone し直す" { Get-CloneLines $out 'dotfiles-private' }
         Test-Case '--dry-run: push していない commit だけなら最新' '✔ claude-skills (main): 最新 (push していない commit が 1)' { Get-CloneLines $out 'claude-skills' }
         Test-Case '--dry-run: runner は流さない' '· --dry-run なので runner は流さない (進めてから流すなら、--dry-run を外す: dotfiles --self-update apply)|0' {
@@ -775,16 +792,90 @@ if ($realGit.Count -eq 0) {
         $startTracking = Get-Rev $dot 'origin/main'
         $null = Add-RemoteCommit $fx 'dotfiles' 'more.txt' "more`n" 'dotfiles 2'
         $out = @(Invoke-SelfUpdateChild -Fixture $fx -Command '& $Script --force apply')
-        Test-Case '引数の誤り: 誤りと使い方を出す' 'dotfiles --self-update: 知らない option です: --force|使い方: dotfiles --self-update [--dry-run] [<runner の引数>…]' {
+        Test-Case '引数の誤り: 誤りと使い方を出す' 'dotfiles --self-update: 知らない option です: --force|使い方: dotfiles --self-update [--dry-run] [--main] [<runner の引数>…]' {
             "$($out | Where-Object { $_ -clike 'dotfiles --self-update: *' })|$($out | Where-Object { $_ -clike '使い方: *' })"
         }
         Test-Case '引数の誤り: 何も fetch せず、runner も流さない' "$startTracking|0" { "$(Get-Rev $dot 'origin/main')|$(@($out | Where-Object { $_ -like 'cargo-*' }).Count)" }
         Test-Case '引数の誤り: 終了コードは 2' '2' { Get-ChildValue $out 'code' }
         $help = @(Invoke-SelfUpdateChild -Fixture $fx -Command '& $Script --help')
-        Test-Case '--help: 使い方を出し、何も fetch しない' "使い方: dotfiles --self-update [--dry-run] [<runner の引数>…]|0|$startTracking" {
+        Test-Case '--help: 使い方を出し、何も fetch しない' "使い方: dotfiles --self-update [--dry-run] [--main] [<runner の引数>…]|0|$startTracking" {
             "$($help | Where-Object { $_ -clike '使い方: *' })|$(@($help | Where-Object { $_ -clike '==> *' }).Count)|$(Get-Rev $dot 'origin/main')"
         }
         Test-Case '--help: 終了コードは 0' '0' { Get-ChildValue $help 'code' }
+    } finally {
+        Remove-Fixture $fx
+    }
+
+    # --- dist/ready ポインタ運用: 既定は origin/dist/ready 追従、--main で origin/main 先端追従、先行時は正常通過、分岐時は ⚠
+    $fx = New-Fixture
+    try {
+        $dot = Join-Path $fx.Clones 'dotfiles'
+        $dReady = Add-RemoteCommit $fx 'dotfiles' 'ready.txt' "ready`n" 'dotfiles 2 (ready)'
+        $dMainOnly = Add-RemoteCommit $fx 'dotfiles' 'unbuilt.txt' "unbuilt`n" 'dotfiles 3 (main only)' -NoAdvanceReady
+        # 既定では origin/dist/ready (dReady) までだけ進み、dMainOnly には進まない
+        $out = @(Invoke-SelfUpdateChild -Fixture $fx -Command '& $Script')
+        Test-Case 'dist/ready: 既定では origin/dist/ready まで進み、未準備の origin/main 先端は踏まない' "$dReady 0" {
+            "$(Get-Rev $dot) $(Get-ChildValue $out 'code')"
+        }
+        # --main を付けると origin/main 先端 (dMainOnly) まで進む
+        $outMain = @(Invoke-SelfUpdateChild -Fixture $fx -Command '& $Script --main')
+        Test-Case 'dist/ready: --main で origin/main 先端まで進む' "$dMainOnly 0" {
+            "$(Get-Rev $dot) $(Get-ChildValue $outMain 'code')"
+        }
+        # ローカル main が origin/dist/ready より 1 commit 先行している状態で既定の --self-update を実行 → ⚠ にせず正常通過
+        $outAhead = @(Invoke-SelfUpdateChild -Fixture $fx -Command '& $Script')
+        Test-Case 'dist/ready: ローカル main が origin/dist/ready より先行していても ⚠ にせず最新 (先行) で正常通過' '✔ dotfiles (main): 最新 (dist/ready より 1 commit 先行)|0' {
+            "$(Get-CloneLines $outAhead 'dotfiles')|$(Get-ChildValue $outAhead 'code')"
+        }
+        # ローカルに別 commit を積んで origin/dist/ready も別方向へ進んだ (分岐) → 従来どおり ⚠ で終了コード 1
+        $null = Invoke-TestGit @('-C', $dot, 'reset', '--hard', '--quiet', $dReady)
+        $null = Invoke-TestGit @('-C', $dot, 'commit', '--quiet', '--allow-empty', '-m', 'local diverged')
+        $null = Invoke-TestGit @('-C', (Join-Path $fx.Seeds 'dotfiles'), 'push', '--quiet', 'origin', 'HEAD:refs/heads/dist/ready')
+        $outDiv = @(Invoke-SelfUpdateChild -Fixture $fx -Command '& $Script')
+        Test-Case 'dist/ready: 本当に分岐しているとき (ahead > 0 && behind > 0) は ⚠ で終了コード 1' '⚠ dotfiles (main): fast-forward できない (ローカルにだけ 1 commit・dist/ready にだけ 1 commit) → merge か rebase を自分で|1' {
+            "$(Get-CloneLines $outDiv 'dotfiles')|$(Get-ChildValue $outDiv 'code')"
+        }
+    } finally {
+        Remove-Fixture $fx
+    }
+
+    # --- リモートに dist/ready が無い場合: 自動で origin/main へフォールバックし、案内を 1 行出す
+    $fx = New-Fixture -NoDistReady
+    try {
+        $dot = Join-Path $fx.Clones 'dotfiles'
+        $d1 = Add-RemoteCommit $fx 'dotfiles' 'fallback.txt' "fb`n" 'dotfiles 2 (no dist/ready)'
+        $out = @(Invoke-SelfUpdateChild -Fixture $fx -Command '& $Script')
+        Test-Case 'dist/ready 無し: 自動で origin/main へフォールバックして進める' "$d1 0" {
+            "$(Get-Rev $dot) $(Get-ChildValue $out 'code')"
+        }
+        Test-Case 'dist/ready 無し: フォールバック案内を 1 行出す' $true {
+            [bool]($out | Where-Object { $_ -clike '*リモートに dist/ready が無いため origin/main へフォールバックした*' })
+        }
+    } finally {
+        Remove-Fixture $fx
+    }
+
+    # --- dotfiles が main 以外のブランチにいるときは @{upstream} を追う (dist/ready ではない)
+    $fx = New-Fixture
+    try {
+        $dot = Join-Path $fx.Clones 'dotfiles'
+        $seed = Join-Path $fx.Seeds 'dotfiles'
+        $null = Invoke-TestGit @('-C', $seed, 'switch', '--quiet', '-c', 'feat/sample')
+        Write-TestFile (Join-Path $seed 'feat.txt') "v1`n"
+        $null = Invoke-TestGit @('-C', $seed, 'add', 'feat.txt')
+        $null = Invoke-TestGit @('-C', $seed, 'commit', '--quiet', '-m', 'feat 1')
+        $null = Invoke-TestGit @('-C', $seed, 'push', '--quiet', '-u', 'origin', 'feat/sample')
+        $null = Invoke-TestGit @('-C', $dot, 'fetch', '--quiet', 'origin', 'feat/sample')
+        $null = Invoke-TestGit @('-C', $dot, 'switch', '--quiet', '-t', 'origin/feat/sample')
+        Write-TestFile (Join-Path $seed 'feat.txt') "v2`n"
+        $null = Invoke-TestGit @('-C', $seed, 'add', 'feat.txt')
+        $null = Invoke-TestGit @('-C', $seed, 'commit', '--quiet', '-m', 'feat 2')
+        $null = Invoke-TestGit @('-C', $seed, 'push', '--quiet', 'origin', 'feat/sample')
+        $featTip = @(Invoke-TestGit @('-C', $seed, 'rev-parse', 'HEAD'))[0]
+        $out = @(Invoke-SelfUpdateChild -Fixture $fx -Command '& $Script')
+        Test-Case 'main 以外のブランチ: dist/ready ではなく @{upstream} を追う' "$featTip 0" {
+            "$(Get-Rev $dot) $(Get-ChildValue $out 'code')"
+        }
     } finally {
         Remove-Fixture $fx
     }
@@ -807,7 +898,7 @@ if ($realGit.Count -eq 0) {
             $d1 = Add-RemoteCommit $fx 'dotfiles' 'more.txt' "more`n" 'dotfiles 2'
             $out = @(Invoke-SelfUpdateChild -Fixture $fx -Command '& $Script' -PathPrefix $bin)
             $calls = @(Get-Content -LiteralPath $log)
-            Test-Case 'gh の資格情報: GitHub の remote の fetch に gh の組を渡す' "-c credential.https://github.com.helper= -c credential.https://github.com.helper=!'$bin/gh' auth git-credential -c url.https://github.com/.insteadOf=git@github.com: -c url.https://github.com/.insteadOf=ssh://git@github.com/ -C $dot fetch --quiet origin refs/heads/main" {
+            Test-Case 'gh の資格情報: GitHub の remote の fetch に gh の組を渡す' "-c credential.https://github.com.helper= -c credential.https://github.com.helper=!'$bin/gh' auth git-credential -c url.https://github.com/.insteadOf=git@github.com: -c url.https://github.com/.insteadOf=ssh://git@github.com/ -C $dot fetch --quiet origin +refs/heads/dist/ready:refs/remotes/origin/dist/ready" {
                 $calls | Where-Object { $_ -clike "* -C $dot fetch *" }
             }
             Test-Case 'gh の資格情報: 手元の remote の fetch には gh の組を渡さない' "-C $private fetch --quiet origin refs/heads/main" { $calls | Where-Object { $_ -clike "* -C $private fetch *" -or $_ -clike "-C $private fetch *" } }

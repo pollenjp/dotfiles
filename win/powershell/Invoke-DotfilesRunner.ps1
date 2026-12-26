@@ -513,30 +513,48 @@ function Install-DotfilesRunnerExeFromTag {
 #   第 1 段: win-runner-<key12> (Pre-release)
 #   第 2 段: 第 1 段が download 失敗 (404 等) かつ clone の VERSION が有効な SemVer なら公式 Release v<VERSION>
 # 第 1 段で sha256 不一致等の hard 失敗になった場合はフォールバックせず即座に止める。
+# 戻り値に Tag (取得に使ったタグ) と IsFallback (第 2 段を使ったか) を添える。
 function Install-DotfilesRunnerExe {
     param([string]$Dir, [string]$Key, [string]$BaseUrl, [string]$Version = '')
     $primaryTag = Get-DotfilesRunnerTag -Key $Key
     $r1 = Install-DotfilesRunnerExeFromTag -Dir $Dir -Tag $primaryTag -BaseUrl $BaseUrl
-    if ($r1.Ok -or ($r1.Kind -eq 'hard')) { return $r1 }
-    if (-not (Test-DotfilesSemVer -Value $Version)) { return $r1 }
+    if ($r1.Ok -or ($r1.Kind -eq 'hard')) {
+        return [pscustomobject]@{ Ok = $r1.Ok; Kind = $r1.Kind; Reason = $r1.Reason; Tag = $primaryTag; IsFallback = $false }
+    }
+    if (-not (Test-DotfilesSemVer -Value $Version)) {
+        return [pscustomobject]@{ Ok = $false; Kind = $r1.Kind; Reason = $r1.Reason; Tag = $primaryTag; IsFallback = $false }
+    }
     $fallbackTag = Get-DotfilesReleaseTag -Version $Version
     Write-DotfilesRunnerLine "==> $primaryTag から落とせないので、公式 Release $fallbackTag へフォールバックする ($BaseUrl)"
     $r2 = Install-DotfilesRunnerExeFromTag -Dir $Dir -Tag $fallbackTag -BaseUrl $BaseUrl
-    if ($r2.Ok -or ($r2.Kind -eq 'hard')) { return $r2 }
+    if ($r2.Ok -or ($r2.Kind -eq 'hard')) {
+        return [pscustomobject]@{ Ok = $r2.Ok; Kind = $r2.Kind; Reason = $r2.Reason; Tag = $fallbackTag; IsFallback = $true }
+    }
     [pscustomobject]@{
-        Ok     = $false
-        Kind   = 'download'
-        Reason = "$($r1.Reason); 公式 Release $fallbackTag も $($r2.Reason)"
+        Ok         = $false
+        Kind       = 'download'
+        Reason     = "$($r1.Reason); 公式 Release $fallbackTag も $($r2.Reason)"
+        Tag        = $fallbackTag
+        IsFallback = $true
     }
 }
 
 # 置き場の exe が名乗る key を確かめ、合えば印 (この exe の sha256 と key) を置く。結果は Ok・Kind (起こせない・0 でなく終わったは launch、
-# key が合わないは hard)・Reason
+# 第 1 段・置き場での key 不一致は hard、第 2 段公式 Release フォールバックでの key 不一致は未公開扱いの download)・Reason
 function Confirm-DotfilesRunnerExe {
-    param([string]$Dir, [string]$Key, [string]$ExeSha)
+    param([string]$Dir, [string]$Key, [string]$ExeSha, [switch]$IsFallback, [string]$PrimaryTag = '', [string]$FallbackTag = '')
     $v = Read-DotfilesRunnerVersion -ExePath (Join-Path $Dir $script:DotfilesRunnerExeName)
     if ($v.Error) { return [pscustomobject]@{ Ok = $false; Kind = 'launch'; Reason = $v.Error } }
     if ($v.Key -cne $Key) {
+        if ($IsFallback) {
+            $pTag = if ($PrimaryTag) { $PrimaryTag } else { Get-DotfilesRunnerTag -Key $Key }
+            $fTag = if ($FallbackTag) { $FallbackTag } else { '公式 Release' }
+            return [pscustomobject]@{
+                Ok     = $false
+                Kind   = 'download'
+                Reason = "第 1 段 ($pTag) が未公開のため $fTag を確認したが、名乗る key ($($v.Key)) が clone の key と異なる (CI ビルド中の可能性)"
+            }
+        }
         return [pscustomobject]@{ Ok = $false; Kind = 'hard'; Reason = "exe が名乗る key ($($v.Key)) が clone の key と合わない" }
     }
     Set-Content -LiteralPath (Join-Path $Dir $script:DotfilesRunnerMarkName) -Value "$ExeSha $Key $((Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz'))" -Encoding ascii
@@ -622,6 +640,8 @@ function Resolve-DotfilesRunner {
         $fallback = Get-DotfilesRunnerFallback -Mode $mode -HaveCargo ([bool]$cargo) -Kind 'hard' -Reason "置き場の $($script:DotfilesRunnerExeName) が $($script:DotfilesRunnerShaName) と合わない" -CacheDir $dir
     }
     $downloadedNow = $false
+    $downloadedFallback = $false
+    $downloadedTag = ''
     if (($null -eq $fallback) -and ($decision.Action -eq 'download')) {
         $baseUrl = $script:DotfilesRunnerBaseUrl
         if ($env:DOTFILES_RUNNER_BASE_URL) { $baseUrl = "$env:DOTFILES_RUNNER_BASE_URL" }
@@ -630,6 +650,8 @@ function Resolve-DotfilesRunner {
         $r = Install-DotfilesRunnerExe -Dir $dir -Key $key -BaseUrl $baseUrl -Version $cloneVersion
         if ($r.Ok) {
             $downloadedNow = $true
+            $downloadedFallback = [bool]$r.IsFallback
+            $downloadedTag = "$($r.Tag)"
             # 置いた物を読み直す (落とした物の sha256 は確かめた。印はまだ無いので unverified)
             $cached = Test-DotfilesRunnerCached -Dir $dir
             if ($cached.State -eq 'bad') {
@@ -641,9 +663,9 @@ function Resolve-DotfilesRunner {
     }
     if (($null -eq $fallback) -and ($cached.State -eq 'unverified')) {
         # 落とした直後と、手で置いた物は、使う前に 1 回だけ version で key を確かめる (起こせなければ、ここで Smart App Control などが分かる)
-        $c = Confirm-DotfilesRunnerExe -Dir $dir -Key $key -ExeSha $cached.ExeSha
+        $c = Confirm-DotfilesRunnerExe -Dir $dir -Key $key -ExeSha $cached.ExeSha -IsFallback:$downloadedFallback -PrimaryTag (Get-DotfilesRunnerTag -Key $key) -FallbackTag $downloadedTag
         if (-not $c.Ok) {
-            if ($downloadedNow -and ($c.Kind -eq 'hard')) {
+            if ($downloadedNow -and (($c.Kind -eq 'hard') -or ($c.Kind -eq 'download'))) {
                 foreach ($f in @($script:DotfilesRunnerExeName, $script:DotfilesRunnerShaName, $script:DotfilesRunnerMarkName)) {
                     $p = Join-Path $dir $f
                     if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
