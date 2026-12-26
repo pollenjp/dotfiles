@@ -218,8 +218,8 @@ src = "mise/dotfiles-settings.toml"
 dst = "%USERPROFILE%/.config/mise/conf.d/dotfiles-settings.toml"
 hint = "mise はコマンドのたびに読むので、読み直しは要らない。値を変えるなら mise settings set <名前> <値> で config.toml に書く (そちらが勝つ。このファイルを書き換えると dotfiles apply が衝突として知らせる)"
 
-# mise で全体に入れる道具 (go) と固定した版。mise は conf.d の *.toml の [tools] もグローバルの設定として読み、runner の手順 mise-tools が
-# mise install <道具>@<版> で入れる (README.md の「mise で入れる道具 (go)」)
+# mise で全体に入れる道具 (bottom・go) と固定した版。mise は conf.d の *.toml の [tools] もグローバルの設定として読み、runner の手順 mise-tools が
+# mise install <道具>@<版> で入れる (README.md の「mise で入れる道具」)
 [[files]]
 src = "mise/dotfiles-tools.toml"
 dst = "%USERPROFILE%/.config/mise/conf.d/dotfiles-tools.toml"
