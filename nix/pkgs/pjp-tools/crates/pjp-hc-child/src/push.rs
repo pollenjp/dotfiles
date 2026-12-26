@@ -21,6 +21,7 @@
 
 pub mod ccpages;
 pub mod figures;
+pub mod mq;
 pub mod record;
 pub mod ticket_qa;
 pub mod tree;
@@ -76,6 +77,8 @@ pub struct Plan {
     pub tree: Option<tree::Material>,
     /// hc 端末の `pjp.ticket` の値 (空なら None。Orca 等でチケット label が無いときは None)。
     pub ticket: Option<String>,
+    /// `pjp mq` の自動注入 (`mq-auto`) に使う、この会話の端末・チケットの文脈。
+    pub mq: mq::MqContext,
 }
 
 fn read_bytes(source: &Path) -> Result<Vec<u8>> {
@@ -271,14 +274,16 @@ pub fn publish(
 
     match &plan.app {
         App::Write(home) => {
+            let app_panel = mq::inject(r, &panel, &plan.mq);
+            let app_fp = fingerprint(&app_panel, &figs);
             let copy = panel_copy_of(source);
-            let same = rec.fingerprint(HERDR).is_some_and(|(f, _)| f == fp) && copy.is_file();
+            let same = rec.fingerprint(HERDR).is_some_and(|(f, _)| f == app_fp) && copy.is_file();
             if !force && same {
                 let _ = writeln!(out, "herdr-app: 変わっていない ({})", copy.display());
             } else {
-                match write_app(&panel, &figs, home, &key, &copy) {
+                match write_app(&app_panel, &figs, home, &key, &copy) {
                     Ok((wrote, n)) => {
-                        rec.set_sent(HERDR, &fp, &at, None);
+                        rec.set_sent(HERDR, &app_fp, &at, None);
                         let what = if wrote {
                             "写した"
                         } else {
@@ -453,9 +458,16 @@ pub fn plan_hc(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
+    let mut mq = mq::MqContext::for_terminal(id, ticket.as_deref());
     let tree = term.filter(|_| any).and_then(|term| {
         Kids::gather(r, id, term, note, ask_hc).map(|k| {
             k.save(note);
+            for row in &k.live {
+                mq.add_terminal(&row.terminal);
+            }
+            for t in k.tickets.values() {
+                mq.add_ticket(t);
+            }
             k.material(label_of(term, LABEL_TICKET))
         })
     });
@@ -465,6 +477,7 @@ pub fn plan_hc(
         session,
         tree,
         ticket,
+        mq,
     }
 }
 
@@ -655,6 +668,7 @@ fn plan_orca(r: &dyn Runner, session: std::result::Result<String, String>) -> Re
         session,
         tree: Some(tree),
         ticket: None,
+        mq: mq::MqContext::default(),
     })
 }
 
@@ -712,6 +726,7 @@ pub fn mark_orca(
                 session: Ok(session),
                 tree: None,
                 ticket: None,
+                mq: mq::MqContext::default(),
             }
         }
     };

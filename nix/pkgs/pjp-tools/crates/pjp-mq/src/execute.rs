@@ -25,9 +25,10 @@ use crate::decide::{
     Action, Decision, EventDraft, LeaseDraft, after_repair, decide, decide_local, escalation,
     merged_event, numbers, plus, stalled,
 };
+use crate::mirror::{self, MirrorKind, is_mirror_intent_id, is_prefixed_label};
 use crate::model::{
-    CallerInfo, DispatchRecord, EventKind, GITHUB, Lease, LeasePurpose, MergeMethod, MqConfig,
-    OutboxEvent, ReleaseStrategy, RepoKey, is_full_sha, repo_config,
+    CallerInfo, DispatchRecord, EventKind, GITHUB, Lease, LeasePurpose, MergeMethod, MirrorConfig,
+    MqConfig, OutboxEvent, ReleaseStrategy, RepoKey, is_full_sha, repo_config,
 };
 use crate::observe::{Contains, Observation, clean, confirm, observe, observe_workflow_runs};
 use crate::store::{LocalState, RepoStore, Store, new_id};
@@ -78,26 +79,61 @@ pub fn tick(
     known: &mut Contains,
     limit: Duration,
 ) -> Result<Tick> {
+    tick_inner(r, store, repo, known, limit, false)
+}
+
+/// [`tick`] と同じだが、`force_observe = true` のときは手元に依頼が無くても 1 回 GitHub を読む (`pjp mq tick <R>` で別マシンのミラー承認を取り込む用)。
+pub fn tick_with_observe(
+    r: &dyn Runner,
+    store: &Store,
+    repo: &RepoStore,
+    known: &mut Contains,
+    limit: Duration,
+    force_observe: bool,
+) -> Result<Tick> {
+    tick_inner(r, store, repo, known, limit, force_observe)
+}
+
+fn tick_inner(
+    r: &dyn Runner,
+    store: &Store,
+    repo: &RepoStore,
+    known: &mut Contains,
+    limit: Duration,
+    force_observe: bool,
+) -> Result<Tick> {
     let Some(exec) = repo.exec_lock(limit)? else {
         return Ok(Tick::Busy);
     };
     let now = r.now()?;
     let state = repo.load(store, now)?;
-    let (decision, trouble) = plan(r, store, repo, &state, known, now)?;
+    let (decision, config, trouble) = plan(r, store, repo, &state, known, now, force_observe)?;
     let mut report = Report {
         waiting: decision.view.waiting_reason.clone(),
         next_eval_at: decision.view.next_eval_at,
         trouble,
         ..Report::default()
     };
-    apply(r, store, repo, &state, decision, now, &mut report.lines)?;
+    apply(
+        r,
+        store,
+        repo,
+        &state,
+        config.as_ref(),
+        decision,
+        now,
+        &mut report.lines,
+    )?;
     drop(exec);
     // 送るのは時間がかかりうる (書きかけの入力を待つ) ので、1 手の錠を外してから
     report.lines.extend(deliver(r, store, repo)?);
     let now = r.now()?;
     let after = repo.load(store, now)?;
+    crate::labels::sync_for_repo(r, store, repo, now);
     // 止めてある repo は、動かす (resume) まで見なくてよい
-    let working = after.has_pending() || after.lease.as_ref().is_some_and(|l| l.alive(now));
+    let working = after.has_pending()
+        || after.mirror_has_work
+        || after.lease.as_ref().is_some_and(|l| l.alive(now));
     report.busy = (working && !after.circuit.paused) || undelivered(repo, &after.events, now)?;
     Ok(Tick::Done(report))
 }
@@ -109,9 +145,21 @@ pub fn preview(
     repo: &RepoStore,
     known: &mut Contains,
 ) -> Result<(Decision, Option<String>)> {
+    preview_with_observe(r, store, repo, known, false)
+}
+
+/// [`preview`] の `force_observe` 付き版。
+pub fn preview_with_observe(
+    r: &dyn Runner,
+    store: &Store,
+    repo: &RepoStore,
+    known: &mut Contains,
+    force_observe: bool,
+) -> Result<(Decision, Option<String>)> {
     let now = r.now()?;
     let state = repo.load(store, now)?;
-    plan(r, store, repo, &state, known, now)
+    let (decision, _, trouble) = plan(r, store, repo, &state, known, now, force_observe)?;
+    Ok((decision, trouble))
 }
 
 /// 決める。GitHub か設定を読めなければ、することの無い判断と、そのわけ。
@@ -122,16 +170,25 @@ fn plan(
     state: &LocalState,
     known: &mut Contains,
     now: Timestamp,
-) -> Result<(Decision, Option<String>)> {
-    if let Some(d) = decide_local(now, state) {
-        return Ok((d, None));
+    force_observe: bool,
+) -> Result<(Decision, Option<MqConfig>, Option<String>)> {
+    if state.circuit.paused
+        && let Some(d) = decide_local(now, state)
+    {
+        return Ok((d, None, None));
+    }
+    if !force_observe && let Some(d) = decide_local(now, state) {
+        return Ok((d, None, None));
     }
     let seen = look(r, store, &repo.key, state, known);
     match seen {
-        Ok((config, obs)) => Ok((decide(now, &config, state, &obs), None)),
+        Ok((config, obs)) => {
+            let decision = decide(now, &config, state, &obs);
+            Ok((decision, Some(config), None))
+        }
         Err(e) => {
             let why = e.message().to_owned();
-            Ok((stalled(now, state, &why), Some(why)))
+            Ok((stalled(now, state, &why), None, Some(why)))
         }
     }
 }
@@ -160,6 +217,23 @@ pub fn look(
         })
         .flatten()
         .collect();
+    if config.mirror.enabled {
+        let prefix = &config.mirror.label_prefix;
+        for mp in &obs.recent_merged {
+            if mp.labels.iter().any(|l| is_prefixed_label(prefix, l))
+                && let Some(mc) = &mp.merge_commit
+            {
+                commits.insert(mc.oid.clone());
+            }
+        }
+        for pr in obs.prs.values() {
+            if pr.labels.iter().any(|l| is_prefixed_label(prefix, l))
+                && let Some(mc) = &pr.merge_commit
+            {
+                commits.insert(mc.clone());
+            }
+        }
+    }
     if config.release.strategy == ReleaseStrategy::BumpPr && !commits.is_empty() {
         for mp in &obs.recent_merged {
             if Observation::is_bump_pr_fields(&mp.head_ref, &mp.files, &config)
@@ -185,7 +259,16 @@ pub fn look(
                 .map(|n| obs.prs.get(n)?.merge_commit.as_deref())
                 .collect();
             cs.is_some_and(|c| obs.tag_with(&c).is_some())
-        });
+        }) || (config.mirror.enabled
+            && obs.recent_merged.iter().any(|mp| {
+                mp.labels
+                    .iter()
+                    .any(|l| is_prefixed_label(&config.mirror.label_prefix, l))
+                    && mp
+                        .merge_commit
+                        .as_ref()
+                        .is_some_and(|mc| obs.tag_with(&[mc.oid.as_str()]).is_some())
+            }));
         if any_tagged {
             workflows.insert(wf.clone());
         }
@@ -198,15 +281,21 @@ pub fn look(
 }
 
 /// 決めたことを順に行い、写しを書く。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "1 か所からだけ、行う事柄をそのまま渡す"
+)]
 fn apply(
     r: &dyn Runner,
     store: &Store,
     repo: &RepoStore,
     state: &LocalState,
+    config: Option<&MqConfig>,
     decision: Decision,
     now: Timestamp,
     lines: &mut Vec<String>,
 ) -> Result<()> {
+    let mirror_cfg = config.map(|c| &c.mirror);
     for action in decision.actions {
         match action {
             Action::DropLease { why } => {
@@ -219,7 +308,7 @@ fn apply(
                 lines.push(ev.summary);
             }
             Action::ExecuteMerge { pr, head, method } => {
-                merge(r, store, repo, pr, &head, method, now, lines)?;
+                merge(r, store, repo, mirror_cfg, pr, &head, method, now, lines)?;
             }
             Action::ExecuteReleasePrMerge {
                 pr,
@@ -255,6 +344,7 @@ fn apply(
                     r,
                     store,
                     repo,
+                    mirror_cfg,
                     &tag,
                     &commit,
                     &intent_ids,
@@ -285,6 +375,9 @@ fn apply(
                     lines,
                 )?;
             }
+            Action::SpawnReleaseWorker(plan) => {
+                crate::release_worker::spawn(r, store, repo, &plan, now, lines)?;
+            }
             Action::LogShadowMerge { pr, head, method } => {
                 store.audit(
                     now,
@@ -312,8 +405,91 @@ fn apply(
                 repo.update_circuit(|c| c.release_breaker.trip(&why, now))?;
                 store.audit(now, Some(&repo.key), "release-breaker", json!({"why": why}))?;
             }
+            Action::AddMirrorLabel { pr, label } => {
+                let prefix = mirror_cfg.map_or(crate::model::DEFAULT_MIRROR_LABEL_PREFIX, |m| {
+                    m.label_prefix.as_str()
+                });
+                match mirror::add_label(r, &repo.key, pr, &label, prefix) {
+                    Ok(created) => {
+                        store.audit(
+                            now,
+                            Some(&repo.key),
+                            "mirror-label-add",
+                            json!({"pr": pr, "label": label, "created": created}),
+                        )?;
+                        lines.push(format!(
+                            "{} #{pr}: ミラーラベル {label} を付与した{}",
+                            repo.key,
+                            if created { " (新規作成)" } else { "" }
+                        ));
+                    }
+                    Err(err) => {
+                        // 失敗してもローカル処理は壊さず警告と監査ログに留める
+                        store.audit(
+                            now,
+                            Some(&repo.key),
+                            "mirror-label-error",
+                            json!({"op": "add", "pr": pr, "label": label, "error": err}),
+                        )?;
+                        lines.push(format!(
+                            "{} #{pr}: ミラーラベル {label} の付与に失敗 (ローカル処理は継続): {err}",
+                            repo.key
+                        ));
+                    }
+                }
+            }
+            Action::RemoveMirrorLabel { pr, label } => {
+                match mirror::remove_label(r, &repo.key, pr, &label) {
+                    Ok(true) => {
+                        store.audit(
+                            now,
+                            Some(&repo.key),
+                            "mirror-label-remove",
+                            json!({"pr": pr, "label": label}),
+                        )?;
+                        lines.push(format!(
+                            "{} #{pr}: 不要なミラーラベル {label} を削除した",
+                            repo.key
+                        ));
+                    }
+                    Ok(false) => {}
+                    Err(err) => {
+                        store.audit(
+                            now,
+                            Some(&repo.key),
+                            "mirror-label-error",
+                            json!({"op": "remove", "pr": pr, "label": label, "error": err}),
+                        )?;
+                        lines.push(format!(
+                            "{} #{pr}: ミラーラベル {label} の削除に失敗 (ローカル処理は継続): {err}",
+                            repo.key
+                        ));
+                    }
+                }
+            }
+            Action::WarnMirrorLabel(rej) => {
+                let key = rej.dedup_key();
+                let is_new = repo.update_mirror_state(|ms| ms.mark_warned(&key))?;
+                if is_new {
+                    store.audit(
+                        now,
+                        Some(&repo.key),
+                        "mirror-label-rejected",
+                        json!({
+                            "pr": rej.pr,
+                            "label": rej.label,
+                            "actor": rej.actor,
+                            "head_oid": rej.head_oid,
+                            "code": rej.code.name(),
+                            "reason": rej.reason,
+                        }),
+                    )?;
+                    lines.push(format!("{}: [mirror 警告] {}", repo.key, rej.reason));
+                }
+            }
         }
     }
+    repo.update_mirror_state(|ms| ms.has_work = decision.mirror_has_work)?;
     let mut view = decision.view;
     view.lease = repo.lease()?.filter(|l| l.alive(now));
     view.paused = state.circuit.paused;
@@ -336,7 +512,12 @@ fn take(
         .flat_map(|m| m.intent_ids)
         .chain(fresh.pending_releases().into_iter().map(|q| q.id))
         .collect();
-    if fresh.circuit.paused || !l.intent_ids.iter().all(|i| pending.contains(i)) {
+    if fresh.circuit.paused
+        || !l
+            .intent_ids
+            .iter()
+            .all(|i| pending.contains(i) || is_mirror_intent_id(i))
+    {
         lines.push(format!(
             "{}: 番を渡す直前に止められたか取り消されたので、渡さない",
             repo.key
@@ -351,6 +532,7 @@ fn take(
         reason: l.reason,
         intent_ids: l.intent_ids,
         dispatch: None,
+        worker: None,
     };
     match repo.take_lease(want, now)? {
         Ok(l) => {
@@ -394,6 +576,7 @@ fn merge(
     r: &dyn Runner,
     store: &Store,
     repo: &RepoStore,
+    mirror_cfg: Option<&MirrorConfig>,
     pr: u64,
     head: &str,
     method: MergeMethod,
@@ -406,15 +589,17 @@ fn merge(
         .pending_merges()
         .into_iter()
         .find(|m| m.pr == pr && m.head == head);
-    let Some(request) =
-        request.filter(|_| !fresh.circuit.paused && !fresh.circuit.merge_breaker.open)
-    else {
+    let allow_mirror = request.is_none() && mirror_cfg.is_some_and(|m| m.enabled);
+    if fresh.circuit.paused
+        || fresh.circuit.merge_breaker.open
+        || (request.is_none() && !allow_mirror)
+    {
         lines.push(format!(
             "{} #{pr}: merge の直前に止められたか取り消されたので、merge しない",
             repo.key
         ));
         return Ok(());
-    };
+    }
     let name = repo.key.to_string();
     let out = r.run(
         &Cmd::new("gh")
@@ -443,7 +628,7 @@ fn merge(
         Some(&repo.key),
         "merge",
         json!({
-            "pr": pr, "head": head, "method": method.name(), "error": error,
+            "pr": pr, "head": head, "method": method.name(), "mirror": allow_mirror, "error": error,
             "seen": seen.as_ref().map_or_else(|e| json!({"error": e.message()}), Clone::clone),
         }),
     )?;
@@ -454,11 +639,41 @@ fn merge(
         .map(|v| v["mergeCommit"]["oid"].as_str().map(ToOwned::to_owned));
     if let Some(sha) = merged {
         repo.update_circuit(|c| c.merge_breaker.succeed())?;
-        let url = seen
-            .ok()
-            .and_then(|v| v["url"].as_str().map(ToOwned::to_owned));
-        let e = merged_event(&repo.key, &request, sha.as_deref(), url);
-        lines.push(emit(store, repo, e, now)?.summary);
+        if let Some(request) = request {
+            let url = seen
+                .ok()
+                .and_then(|v| v["url"].as_str().map(ToOwned::to_owned));
+            let e = merged_event(&repo.key, &request, sha.as_deref(), url);
+            lines.push(emit(store, repo, e, now)?.summary);
+        } else {
+            lines.push(format!(
+                "{name} #{pr} を merge した{} (mirror)",
+                sha.as_deref()
+                    .map_or_else(String::new, |s| format!(" ({})", crate::model::short(s)))
+            ));
+        }
+        if let Some(m) = mirror_cfg.filter(|m| m.enabled) {
+            let label = MirrorKind::Merge.label_name(&m.label_prefix);
+            match mirror::remove_label(r, &repo.key, pr, &label) {
+                Ok(true) => {
+                    store.audit(
+                        now,
+                        Some(&repo.key),
+                        "mirror-label-remove",
+                        json!({"pr": pr, "label": label}),
+                    )?;
+                }
+                Ok(false) => {}
+                Err(err) => {
+                    store.audit(
+                        now,
+                        Some(&repo.key),
+                        "mirror-label-error",
+                        json!({"op": "remove", "pr": pr, "label": label, "error": err}),
+                    )?;
+                }
+            }
+        }
         return Ok(());
     }
     let error = error.unwrap_or_else(|| {
@@ -498,7 +713,9 @@ fn merge_release_pr(
     let pending: BTreeSet<String> = fresh.pending_releases().into_iter().map(|q| q.id).collect();
     if fresh.circuit.paused
         || fresh.circuit.release_breaker.open
-        || !intent_ids.iter().any(|i| pending.contains(i))
+        || !intent_ids
+            .iter()
+            .any(|i| pending.contains(i) || is_mirror_intent_id(i))
     {
         lines.push(format!(
             "{} #{pr}: release PR の merge 直前に止められたか取り消されたので、merge しない",
@@ -572,6 +789,7 @@ fn create_tag(
     r: &dyn Runner,
     store: &Store,
     repo: &RepoStore,
+    mirror_cfg: Option<&MirrorConfig>,
     tag: &str,
     commit: &str,
     intent_ids: &[String],
@@ -587,7 +805,11 @@ fn create_tag(
         .into_iter()
         .filter(|q| intent_ids.contains(&q.id))
         .collect();
-    if fresh.circuit.paused || fresh.circuit.release_breaker.open || pending.is_empty() {
+    let has_mirror = intent_ids.iter().any(|id| is_mirror_intent_id(id));
+    if fresh.circuit.paused
+        || fresh.circuit.release_breaker.open
+        || (pending.is_empty() && !has_mirror)
+    {
         lines.push(format!(
             "{}: タグ {tag} 作成の直前に止められたか取り消されたので、作成しない",
             repo.key
@@ -622,7 +844,9 @@ fn create_tag(
             // release_workflow が無ければ全対象 PR を含む commit に打てたので即通知する
             if release_workflow.is_none() {
                 let url = (!repo_url.is_empty()).then(|| format!("{repo_url}/releases/tag/{tag}"));
+                let mut released_prs: BTreeSet<u64> = BTreeSet::new();
                 for q in &pending {
+                    released_prs.extend(q.requires.iter().copied());
                     let ev = EventDraft {
                         kind: EventKind::Released,
                         pr: None,
@@ -639,6 +863,45 @@ fn create_tag(
                         merge_sha: None,
                     };
                     lines.push(emit(store, repo, ev, now)?.summary);
+                }
+                for id in intent_ids {
+                    if let Some(pr_num) = id
+                        .strip_prefix("mirror:release:")
+                        .and_then(|rest| rest.rsplit_once(':'))
+                        .and_then(|(_, n)| n.parse::<u64>().ok())
+                    {
+                        released_prs.insert(pr_num);
+                    }
+                }
+                if let Some(m) = mirror_cfg.filter(|m| m.enabled) {
+                    let labels = [
+                        MirrorKind::ReleaseTrain.label_name(&m.label_prefix),
+                        MirrorKind::ReleaseNow.label_name(&m.label_prefix),
+                        MirrorKind::Merge.label_name(&m.label_prefix),
+                    ];
+                    for pr_num in released_prs {
+                        for label in &labels {
+                            match mirror::remove_label(r, &repo.key, pr_num, label) {
+                                Ok(true) => {
+                                    store.audit(
+                                        now,
+                                        Some(&repo.key),
+                                        "mirror-label-remove",
+                                        json!({"pr": pr_num, "label": label}),
+                                    )?;
+                                }
+                                Ok(false) => {}
+                                Err(err) => {
+                                    store.audit(
+                                        now,
+                                        Some(&repo.key),
+                                        "mirror-label-error",
+                                        json!({"op": "remove", "pr": pr_num, "label": label, "error": err}),
+                                    )?;
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -846,7 +1109,9 @@ fn dispatch_workflow(
     let pending: BTreeSet<String> = fresh.pending_releases().into_iter().map(|q| q.id).collect();
     if fresh.circuit.paused
         || fresh.circuit.release_breaker.open
-        || !intent_ids.iter().any(|i| pending.contains(i))
+        || !intent_ids
+            .iter()
+            .any(|i| pending.contains(i) || is_mirror_intent_id(i))
     {
         lines.push(format!(
             "{}: workflow {workflow} 起動の直前に止められたか取り消されたので、起動しない",
@@ -868,6 +1133,7 @@ fn dispatch_workflow(
             head_oid: head_oid.to_owned(),
             dispatched_at: now,
         }),
+        worker: None,
     };
     match repo.take_lease(lease, now)? {
         Ok(l) => {
@@ -993,7 +1259,7 @@ pub fn look_pr(r: &dyn Runner, repo: &RepoKey, pr: u64) -> Result<Value> {
 }
 
 /// 失敗の文から、数 (番号・時間) と commit の hash を除いたもの (違う PR の同じ失敗を、同じ失敗とみる)。
-fn fingerprint(error: &str) -> String {
+pub(crate) fn fingerprint(error: &str) -> String {
     error
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())

@@ -21,16 +21,21 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pjp_core::time::Timestamp;
 
+use crate::mirror::{
+    MirrorKind, RejectedMirrorLabel, is_mirror_intent_id, is_prefixed_label, mirror_caller,
+    mirror_merge_intent_id, mirror_release_intent_id, verify_pr_labels,
+};
 use crate::model::{
     CallerInfo, DispatchRecord, EventKind, ExtractedVersion, Intent, IntentRecord, Lease,
     LeasePurpose, Level, MergeMethod, MergeMode, MergeView, MqConfig, ReleaseMode, ReleaseStrategy,
-    ReleaseView, RepoKey, SemVer, View, extract_version_from_pr, infer_pr_level,
-    is_bot_release_file, iso, path_matches, short,
+    ReleaseView, ReleaseWorkerConfig, RepoKey, SemVer, View, extract_version_from_pr,
+    infer_pr_level, is_bot_release_file, iso, path_matches, short,
 };
 use crate::observe::{
     CheckObs, CheckResult, MergeState, Mergeable, MergedPr, Observation, OpenPr, PrObs, PrState,
     Review, clean, summarize_checks,
 };
+use crate::release_worker::{is_safe_branch, is_safe_pattern, is_safe_tag};
 use crate::store::{LocalState, MergeRequest, ReleaseRequest};
 
 /// check も保護の状態も落ち着くのを待つ長さ (秒)。push の直後は check がまだ並んでいないので、無い・止められているとすぐには決めない。
@@ -82,6 +87,8 @@ pub enum Action {
         intent_ids: Vec<String>,
         targets: Vec<CallerInfo>,
     },
+    /// `strategy = "bump-pr"` で可視 space 付き release 専用ワーカーを自動起動する。
+    SpawnReleaseWorker(ReleaseWorkerPlan),
     /// 機械ならこう merge した、と控えるだけ。
     LogShadowMerge {
         pr: u64,
@@ -94,6 +101,27 @@ pub enum Action {
     AcquireReleaseLease(LeaseDraft),
     /// release の遮断器を開く。
     OpenReleaseBreaker { why: String },
+    /// PR にミラーラベルを付与する (ラベル未作成なら作成して付与。失敗してもローカル処理を壊さない)。
+    AddMirrorLabel { pr: u64, label: String },
+    /// PR から不要なミラーラベルを削除する (冪等。失敗してもローカル処理を壊さない)。
+    RemoveMirrorLabel { pr: u64, label: String },
+    /// セキュリティ検証を通らなかったミラーラベルを監査ログへ警告記録する (dedup つき)。
+    WarnMirrorLabel(RejectedMirrorLabel),
+}
+
+/// `strategy = "bump-pr"` で自動起動する release 専用ワーカーの計画 (検証済み・構造化済みの値のみ)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseWorkerPlan {
+    pub repo: RepoKey,
+    pub default_branch: String,
+    pub prs: Vec<u64>,
+    pub max_level: Level,
+    /// 検証済みの基準 SemVer タグ (例: `"v1.2.0"`)。
+    pub base_tag: String,
+    pub bump_pr_patterns: Vec<String>,
+    pub worker: ReleaseWorkerConfig,
+    pub intent_ids: Vec<String>,
+    pub targets: Vec<CallerInfo>,
 }
 
 /// これから書く知らせ (id と時刻は書くときに付ける)。
@@ -124,6 +152,8 @@ pub struct LeaseDraft {
 pub struct Decision {
     pub actions: Vec<Action>,
     pub view: View,
+    /// 次回 tick でも GitHub を観測してミラー承認・ラベル後片付けを続ける必要があるか。
+    pub mirror_has_work: bool,
 }
 
 /// 待っている merge の PR の今。
@@ -179,7 +209,7 @@ pub fn decide_local(now: Timestamp, state: &LocalState) -> Option<Decision> {
         d.describe_plainly("止めてある");
         return Some(d.finish());
     }
-    if state.has_pending() || !state.untold_cancels().is_empty() {
+    if state.has_pending() || !state.untold_cancels().is_empty() || state.mirror_has_work {
         return None;
     }
     d.gate_lease(None);
@@ -202,17 +232,26 @@ pub fn decide(
     state: &LocalState,
     obs: &Observation,
 ) -> Decision {
-    if let Some(d) = decide_local(now, state) {
+    if state.circuit.paused {
+        return decide_local(now, state).expect("paused は常にローカルで決まる");
+    }
+    if !config.mirror.enabled
+        && let Some(d) = decide_local(now, state)
+    {
         return d;
     }
     let mut d = Deciding::new(now, state);
     let round = Round::new(now, config, state, obs);
+    for rej in &round.mirror_rejected {
+        d.actions.push(Action::WarnMirrorLabel(rej.clone()));
+    }
     // 0. の札 (外す札はここで外す)。1. の版上げ PR。どちらも新しい仕事だけを止める
     let lease = d.gate_lease(Some(&round));
     let bump = round.gate_bump_pr();
     // 2. 済んだこと・直すこと
     let left = d.tell(&round, lease.as_ref());
     if let Some(why) = d.blocked_by_lease() {
+        d.sync_mirror_labels(&round, &left);
         d.describe(&round, &left, &why);
         return d.finish();
     }
@@ -223,6 +262,7 @@ pub fn decide(
             if !d.start_merge(&round, &left, Some(pr)) {
                 d.wait(format!("版上げ PR #{pr} の merge を待つ"));
             }
+            d.sync_mirror_labels(&round, &left);
             d.describe(&round, &left, "版上げ PR の後");
             return d.finish();
         }
@@ -232,10 +272,12 @@ pub fn decide(
                 && d.start_bump_pr_open(&round, &left)
             {
                 d.view.waiting_reason = None;
+                d.sync_mirror_labels(&round, &left);
                 d.describe(&round, &left, "");
                 return d.finish();
             }
             d.wait(why.clone());
+            d.sync_mirror_labels(&round, &left);
             d.describe(&round, &left, &why);
             return d.finish();
         }
@@ -244,6 +286,7 @@ pub fn decide(
     if round.config.release.strategy == ReleaseStrategy::BumpPr
         && d.handle_merged_bump_pr(&round, &left)
     {
+        d.sync_mirror_labels(&round, &left);
         d.describe(&round, &left, "");
         return d.finish();
     }
@@ -256,6 +299,7 @@ pub fn decide(
     } else {
         d.explain_idle(&left);
     }
+    d.sync_mirror_labels(&round, &left);
     d.describe(&round, &left, "");
     d.finish()
 }
@@ -273,9 +317,13 @@ enum Bump {
 struct Round<'a> {
     config: &'a MqConfig,
     obs: &'a Observation,
+    /// `obs.prs` に、`mirror.enabled` 時の `open_prs` / `recent_merged` 由来の PR を補完した辞書。
+    prs: BTreeMap<u64, PrObs>,
     merges: Vec<MergeRequest>,
     releases: Vec<ReleaseRequest>,
     health: BTreeMap<u64, Health>,
+    /// セキュリティ検証を通らなかったミラーラベル (監査ログへ警告記録)。
+    mirror_rejected: Vec<RejectedMirrorLabel>,
 }
 
 /// 2. の後に残っている依頼。
@@ -286,18 +334,161 @@ struct Left<'a> {
 
 impl<'a> Round<'a> {
     fn new(now: Timestamp, config: &'a MqConfig, state: &LocalState, obs: &'a Observation) -> Self {
-        let merges = state.pending_merges();
+        let mut prs = obs.prs.clone();
+        let mut merges = state.pending_merges();
+        let mut releases = state.pending_releases();
+        let mut mirror_rejected = Vec::new();
+
+        if config.mirror.enabled {
+            for p in &obs.open_prs {
+                prs.entry(p.number).or_insert_with(|| p.to_pr_obs());
+            }
+            for p in &obs.recent_merged {
+                prs.entry(p.number).or_insert_with(|| p.to_pr_obs());
+            }
+
+            let local_merge_prs: BTreeSet<u64> = merges.iter().map(|m| m.pr).collect();
+            let local_release_prs: BTreeSet<u64> = releases
+                .iter()
+                .flat_map(|q| q.requires.iter().copied())
+                .collect();
+            // ローカルで cancel された依頼の (pr, kind) -> 取り消し時刻。取り消し以前のラベルは復活させず削除する
+            let mut canceled_before: BTreeMap<(u64, MirrorKind), Timestamp> = BTreeMap::new();
+            let by_id: BTreeMap<&str, &IntentRecord> =
+                state.intents.iter().map(|r| (r.id.as_str(), r)).collect();
+            for rec in &state.intents {
+                let Intent::Cancel { intent_ids } = &rec.intent else {
+                    continue;
+                };
+                for id in intent_ids {
+                    let Some(orig) = by_id.get(id.as_str()) else {
+                        continue;
+                    };
+                    match &orig.intent {
+                        Intent::Merge { pr, .. } => {
+                            canceled_before
+                                .entry((*pr, MirrorKind::Merge))
+                                .and_modify(|t| *t = (*t).max(rec.at))
+                                .or_insert(rec.at);
+                        }
+                        Intent::Release { requires, mode, .. } => {
+                            let kind = match mode {
+                                ReleaseMode::Train => MirrorKind::ReleaseTrain,
+                                ReleaseMode::Now => MirrorKind::ReleaseNow,
+                            };
+                            for pr in requires {
+                                canceled_before
+                                    .entry((*pr, kind))
+                                    .and_modify(|t| *t = (*t).max(rec.at))
+                                    .or_insert(rec.at);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let mut next_order = state.intents.len();
+
+            for pr in prs.values() {
+                if pr.state == PrState::Closed {
+                    continue;
+                }
+                let ver = verify_pr_labels(
+                    now,
+                    config,
+                    obs.viewer_login.as_deref(),
+                    pr.number,
+                    &pr.head_oid,
+                    &pr.labels,
+                    &pr.timeline,
+                );
+                // ローカル依頼で既にカバーされているラベル種別はローカルが正なので不要な警告を出さない
+                for rej in ver.rejected {
+                    let covered_by_local = match rej.kind {
+                        MirrorKind::Merge => local_merge_prs.contains(&rej.pr),
+                        MirrorKind::ReleaseTrain | MirrorKind::ReleaseNow => {
+                            local_release_prs.contains(&rej.pr)
+                        }
+                    };
+                    if !covered_by_local {
+                        mirror_rejected.push(rej);
+                    }
+                }
+
+                if pr.state == PrState::Open
+                    && !local_merge_prs.contains(&pr.number)
+                    && let Some(v) = ver.verified.iter().find(|v| {
+                        v.kind == MirrorKind::Merge
+                            && canceled_before
+                                .get(&(v.pr, MirrorKind::Merge))
+                                .is_none_or(|c| v.labeled_at > *c)
+                    })
+                {
+                    merges.push(MergeRequest {
+                        pr: v.pr,
+                        head: v.head_oid.clone(),
+                        method: None,
+                        expires_at: v.expires_at,
+                        order: next_order,
+                        approved_at: v.labeled_at,
+                        latest_at: v.labeled_at,
+                        intent_ids: vec![mirror_merge_intent_id(v.pr, &v.head_oid)],
+                        callers: vec![mirror_caller(&v.actor)],
+                    });
+                    next_order += 1;
+                }
+
+                if !local_release_prs.contains(&pr.number) {
+                    // release-train と release-now が両方有効なら新しい方を優先 (同時刻なら安全側の train)
+                    let chosen = ver
+                        .verified
+                        .iter()
+                        .filter(|v| {
+                            matches!(v.kind, MirrorKind::ReleaseTrain | MirrorKind::ReleaseNow)
+                                && canceled_before
+                                    .get(&(v.pr, v.kind))
+                                    .is_none_or(|c| v.labeled_at > *c)
+                        })
+                        .max_by_key(|v| (v.labeled_at, v.kind == MirrorKind::ReleaseTrain));
+                    if let Some(v) = chosen {
+                        let mode = match v.kind {
+                            MirrorKind::ReleaseNow => ReleaseMode::Now,
+                            MirrorKind::ReleaseTrain | MirrorKind::Merge => ReleaseMode::Train,
+                        };
+                        releases.push(ReleaseRequest {
+                            id: mirror_release_intent_id(mode, v.pr),
+                            mode,
+                            // 合成承認の max_level は安全側の既定 minor (major は自動実行しない)
+                            max_level: Some(Level::Minor),
+                            requires: vec![v.pr],
+                            expires_at: v.expires_at,
+                            order: next_order,
+                            approved_at: v.labeled_at,
+                            caller: mirror_caller(&v.actor),
+                        });
+                        next_order += 1;
+                    }
+                }
+            }
+        }
+
         let health = merges
             .iter()
-            .map(|m| (m.pr, health(now, config, m, obs)))
+            .map(|m| (m.pr, health(now, config, m, obs, &prs)))
             .collect();
         Self {
             config,
             obs,
+            prs,
             merges,
-            releases: state.pending_releases(),
+            releases,
             health,
+            mirror_rejected,
         }
+    }
+
+    fn pr(&self, number: u64) -> Option<&PrObs> {
+        self.prs.get(&number)
     }
 
     fn of(&self, m: &MergeRequest) -> &Health {
@@ -306,7 +497,7 @@ impl<'a> Round<'a> {
 
     /// merge の commit (merge されていなければ None)。
     fn merged(&self, pr: u64) -> Option<(&str, Option<Timestamp>)> {
-        let p = self.obs.prs.get(&pr)?;
+        let p = self.pr(pr)?;
         if p.state != PrState::Merged {
             return None;
         }
@@ -394,8 +585,14 @@ impl<'a> Round<'a> {
 }
 
 /// PR の今を見分ける。
-fn health(now: Timestamp, config: &MqConfig, m: &MergeRequest, obs: &Observation) -> Health {
-    let Some(pr) = obs.prs.get(&m.pr) else {
+fn health(
+    now: Timestamp,
+    config: &MqConfig,
+    m: &MergeRequest,
+    obs: &Observation,
+    prs: &BTreeMap<u64, PrObs>,
+) -> Health {
+    let Some(pr) = prs.get(&m.pr) else {
         return Health::Missing;
     };
     match pr.state {
@@ -486,6 +683,10 @@ struct Deciding<'a> {
     lease_reason: Option<String>,
     /// 今回の判断の中で既に終わらせた release 依頼の id (二重通知防止)。
     closed_releases: BTreeSet<String>,
+    /// 次回 tick でミラーの観測・後片付けを継続する必要があるか。
+    mirror_has_work: bool,
+    /// 今回の tick で無効化・取り消し・完了した (pr, label_kind) のクリーンアップ候補。
+    mirror_cleanup_kinds: BTreeSet<(u64, MirrorKind)>,
 }
 
 impl<'a> Deciding<'a> {
@@ -507,6 +708,8 @@ impl<'a> Deciding<'a> {
             next: None,
             lease_reason: None,
             closed_releases: BTreeSet::new(),
+            mirror_has_work: false,
+            mirror_cleanup_kinds: BTreeSet::new(),
         }
     }
 
@@ -515,6 +718,7 @@ impl<'a> Deciding<'a> {
         Decision {
             actions: self.actions,
             view: self.view,
+            mirror_has_work: self.mirror_has_work,
         }
     }
 
@@ -550,6 +754,9 @@ impl<'a> Deciding<'a> {
         };
         if let Some(dispatch) = l.dispatch.clone() {
             return self.gate_dispatch_lease(&l, &dispatch, round);
+        }
+        if l.is_worker() {
+            return self.gate_worker_lease(&l, round);
         }
         if !l.alive(self.now) {
             drop(self, "期限が切れた");
@@ -652,17 +859,25 @@ impl<'a> Deciding<'a> {
                             ),
                         };
                         self.closed_releases.insert(q.id.clone());
-                        self.emit(EventDraft {
-                            kind: EventKind::Released,
-                            pr: None,
-                            intent_ids: vec![q.id.clone()],
-                            targets: vec![q.caller.clone()],
-                            summary,
-                            detail: None,
-                            tag,
-                            url,
-                            merge_sha: None,
-                        });
+                        for pr in &q.requires {
+                            self.mirror_cleanup_kinds
+                                .insert((*pr, MirrorKind::ReleaseTrain));
+                            self.mirror_cleanup_kinds
+                                .insert((*pr, MirrorKind::ReleaseNow));
+                        }
+                        if !is_mirror_intent_id(&q.id) {
+                            self.emit(EventDraft {
+                                kind: EventKind::Released,
+                                pr: None,
+                                intent_ids: vec![q.id.clone()],
+                                targets: vec![q.caller.clone()],
+                                summary,
+                                detail: None,
+                                tag,
+                                url,
+                                merge_sha: None,
+                            });
+                        }
                     }
                     return None;
                 }
@@ -706,6 +921,58 @@ impl<'a> Deciding<'a> {
         Some(l.clone())
     }
 
+    /// `strategy = "bump-pr"` で起動した release 専用ワーカー (`mq-worker`) の札を観測する。
+    /// 生きたワーカーが作業中の間は二重起動を防いで待機し、版上げ PR が開いた・merge された・版タグが出た・期限切れになったら札を外す。
+    fn gate_worker_lease(&mut self, l: &Lease, round: Option<&Round<'_>>) -> Option<Lease> {
+        let drop = |d: &mut Self, why: &str| {
+            d.actions.push(Action::DropLease {
+                why: why.to_owned(),
+            });
+            d.view.lease = None;
+        };
+        let Some(r) = round else {
+            drop(self, "札の仕事が済んだ");
+            return None;
+        };
+        let batch: Vec<&ReleaseRequest> = r
+            .releases
+            .iter()
+            .filter(|q| l.intent_ids.contains(&q.id))
+            .collect();
+        if batch.is_empty() {
+            drop(self, "札の仕事が済んだ");
+            return None;
+        }
+        let all_tagged = batch.iter().all(|q| {
+            r.released_tag(&q.requires)
+                .is_some_and(|t| r.release_workflow_state(t) == CheckResult::Pass)
+        });
+        if all_tagged {
+            drop(self, "版タグが出た");
+            return None;
+        }
+        // ワーカーが版上げ PR を作成済みなら札を外し、bump-pr 後半機械化へ引き継ぐ
+        if !r.obs.open_bump_prs(r.config).is_empty() {
+            drop(self, "release 専用ワーカーが版上げ PR を作成した");
+            return None;
+        }
+        if find_untagged_merged_bump_pr(r).is_some() {
+            drop(self, "release 専用ワーカーの版上げ PR が merge された");
+            return None;
+        }
+        if !l.alive(self.now) {
+            drop(self, "期限が切れた");
+            return None;
+        }
+        self.look_again(l.expires_at);
+        self.lease_reason = Some(format!(
+            "release 専用ワーカー ({}) が版上げ PR を作成中 ({} まで)",
+            l.owner,
+            clock(l.expires_at)
+        ));
+        Some(l.clone())
+    }
+
     fn blocked_by_lease(&mut self) -> Option<String> {
         let why = self.lease_reason.clone()?;
         self.wait(why.clone());
@@ -739,6 +1006,21 @@ impl<'a> Deciding<'a> {
     /// 2. の知らせ。終わった依頼を除いた残りを返す。
     fn tell<'r>(&mut self, r: &'r Round<'_>, lease: Option<&Lease>) -> Left<'r> {
         for i in self.state.untold_cancels() {
+            match &i.intent {
+                Intent::Merge { pr, .. } => {
+                    self.mirror_cleanup_kinds.insert((*pr, MirrorKind::Merge));
+                }
+                Intent::Release { requires, mode, .. } => {
+                    let kind = match mode {
+                        ReleaseMode::Train => MirrorKind::ReleaseTrain,
+                        ReleaseMode::Now => MirrorKind::ReleaseNow,
+                    };
+                    for pr in requires {
+                        self.mirror_cleanup_kinds.insert((*pr, kind));
+                    }
+                }
+                _ => {}
+            }
             self.emit(canceled(self.repo(), i));
         }
         let covered = |id: &String| lease.is_some_and(|l| l.intent_ids.contains(id));
@@ -748,8 +1030,14 @@ impl<'a> Deciding<'a> {
         };
         for m in &r.merges {
             let in_turn = m.intent_ids.iter().any(covered);
+            let is_mirror = m.intent_ids.iter().all(|id| is_mirror_intent_id(id));
             match self.merge_news(r, m, in_turn) {
-                Some(e) => self.emit(e),
+                Some(e) => {
+                    self.mirror_cleanup_kinds.insert((m.pr, MirrorKind::Merge));
+                    if !is_mirror {
+                        self.emit(e);
+                    }
+                }
                 None => left.merges.push(m),
             }
         }
@@ -757,8 +1045,20 @@ impl<'a> Deciding<'a> {
             if self.closed_releases.contains(&q.id) {
                 continue;
             }
+            let is_mirror = is_mirror_intent_id(&q.id);
             match self.release_news(r, q, covered(&q.id)) {
-                Some(e) => self.emit(e),
+                Some(e) => {
+                    let kind = match q.mode {
+                        ReleaseMode::Train => MirrorKind::ReleaseTrain,
+                        ReleaseMode::Now => MirrorKind::ReleaseNow,
+                    };
+                    for pr in &q.requires {
+                        self.mirror_cleanup_kinds.insert((*pr, kind));
+                    }
+                    if !is_mirror {
+                        self.emit(e);
+                    }
+                }
                 None => left.releases.push(q),
             }
         }
@@ -769,7 +1069,7 @@ impl<'a> Deciding<'a> {
     fn merge_news(&self, r: &Round<'_>, m: &MergeRequest, in_turn: bool) -> Option<EventDraft> {
         let repo = self.repo();
         let name = format!("{repo} #{}", m.pr);
-        let pr = r.obs.prs.get(&m.pr);
+        let pr = r.pr(m.pr);
         let mut e = EventDraft {
             kind: EventKind::Merged,
             pr: Some(m.pr),
@@ -910,7 +1210,7 @@ impl<'a> Deciding<'a> {
         if let Some(n) = q
             .requires
             .iter()
-            .find(|n| r.obs.prs.get(n).is_none_or(|p| p.state == PrState::Closed))
+            .find(|n| r.pr(**n).is_none_or(|p| p.state == PrState::Closed))
         {
             e.kind = EventKind::Withdrawn;
             e.summary = format!("{what} をやめた: #{n} が merge されずに閉じた (か見つからない)");
@@ -933,15 +1233,11 @@ impl<'a> Deciding<'a> {
     fn held_back(&self, r: &Round<'_>, left: &Left<'_>, m: &MergeRequest) -> Option<String> {
         // base が、まだ merge していない承認済みの PR の branch (積んだ PR)。fork の PR の branch が既定の branch と同じ名前でも、積んだと見ない
         let base = r
-            .obs
-            .prs
-            .get(&m.pr)
+            .pr(m.pr)
             .map(|p| p.base_ref.as_str())
             .filter(|b| *b != r.obs.default_branch);
         if let Some(under) = left.merges.iter().find(|o| {
-            o.pr != m.pr
-                && base.is_some()
-                && r.obs.prs.get(&o.pr).map(|p| p.head_ref.as_str()) == base
+            o.pr != m.pr && base.is_some() && r.pr(o.pr).map(|p| p.head_ref.as_str()) == base
         }) {
             return Some(format!("#{} の上に積んであるので、その後", under.pr));
         }
@@ -1152,7 +1448,7 @@ impl<'a> Deciding<'a> {
             ));
             return false;
         }
-        let quiet = plus(self.last_activity(&merged), rules.debounce_seconds);
+        let quiet = plus(self.last_activity(&merged, &batch), rules.debounce_seconds);
         if self.now < quiet {
             self.look_again(quiet);
             self.wait(format!(
@@ -1165,7 +1461,7 @@ impl<'a> Deciding<'a> {
     }
 
     /// まとめの release に関わる最後の動き: 前の release の後の依頼 (merge・release) と merge のうち、いちばん新しいもの。
-    fn last_activity(&self, merged: &[Timestamp]) -> Timestamp {
+    fn last_activity(&self, merged: &[Timestamp], batch: &[&ReleaseRequest]) -> Timestamp {
         let since = self
             .state
             .events
@@ -1187,6 +1483,7 @@ impl<'a> Deciding<'a> {
             .map(|e| e.at);
         submits
             .chain(merges)
+            .chain(batch.iter().map(|q| q.approved_at))
             .filter(|t| since.is_none_or(|s| *t > s))
             .chain(merged.iter().copied())
             .max()
@@ -1232,9 +1529,135 @@ impl<'a> Deciding<'a> {
             ReleaseStrategy::Tag => self.start_release_tag(r, batch),
             ReleaseStrategy::ReleasePrBot => self.start_release_bot_pr(r, batch),
             ReleaseStrategy::WorkflowDispatch => self.start_release_workflow_dispatch(r, batch),
-            // bump-pr で open な版上げ PR も未タグの merged 版上げ PR も無いときは代表会話へ番を渡す
-            ReleaseStrategy::BumpPr => self.start_release_turn(r, batch),
+            // bump-pr で open な版上げ PR も未タグの merged 版上げ PR も無いとき:
+            // release.worker.enabled = true なら専用ワーカー自動起動、false なら従来どおり代表会話へ番を渡す
+            ReleaseStrategy::BumpPr => {
+                if r.config.release.worker.enabled {
+                    self.start_release_bump_pr_worker(r, batch)
+                } else {
+                    self.start_release_turn(r, batch)
+                }
+            }
         }
+    }
+
+    /// `strategy = "bump-pr"` + `release.worker.enabled = true`: 検証済み条件を満たせば専用ワーカー自動起動を返す。
+    fn start_release_bump_pr_worker(&mut self, r: &Round<'_>, batch: &[&ReleaseRequest]) -> bool {
+        let used = self.state.circuit.worker_daily_count(self.now);
+        let limit = r.config.release.worker.daily_limit;
+        if limit == 0 || used >= limit {
+            self.escalate_batch(
+                batch,
+                &format!(
+                    "release 専用ワーカーの 1 日の起動上限 ({used}/{limit}) に達したため自動起動できない"
+                ),
+            );
+            return false;
+        }
+        let prs = merged_union(batch);
+        if !r.all_on_default_branch(&prs) {
+            self.escalate_batch(
+                batch,
+                &format!(
+                    "{} の merge commit が既定の branch ({}) の祖先でないため release 専用ワーカーを起動できない",
+                    numbers(&prs),
+                    clean(&r.obs.default_branch, 60)
+                ),
+            );
+            return false;
+        }
+        if !is_safe_branch(&r.obs.default_branch) {
+            self.escalate_batch(
+                batch,
+                "既定の branch 名が安全な文字セットを満たさないため release 専用ワーカーを起動できない",
+            );
+            return false;
+        }
+        if r.config.release.bump_pr_patterns.is_empty()
+            || !r
+                .config
+                .release
+                .bump_pr_patterns
+                .iter()
+                .all(|p| is_safe_pattern(p))
+        {
+            self.escalate_batch(
+                batch,
+                "bump_pr_patterns が空か不正なため release 専用ワーカーを起動できない",
+            );
+            return false;
+        }
+        let requested_max = max_level_of(batch);
+        if requested_max == Some(Level::Major) {
+            self.escalate_batch(
+                batch,
+                "major 上げは release 専用ワーカーでは自動起動できない",
+            );
+            return false;
+        }
+        let needed = prs
+            .iter()
+            .filter_map(|n| r.pr(*n))
+            .map(|p| infer_pr_level(&p.title, &p.head_ref))
+            .max()
+            .unwrap_or(Level::Patch);
+        if needed == Level::Major {
+            self.escalate_batch(
+                batch,
+                "major 上げが含まれるため release 専用ワーカーを自動起動できない",
+            );
+            return false;
+        }
+        if let Some(max) = requested_max
+            && needed > max
+        {
+            self.escalate_batch(
+                batch,
+                &format!(
+                    "必要な上げ幅 ({}) が --max-level {} を超えるため release 専用ワーカーを起動できない",
+                    needed.name(),
+                    max.name()
+                ),
+            );
+            return false;
+        }
+        let prefix = &r.config.release.tag_prefix;
+        let Some(current) = latest_semver(r.obs, prefix) else {
+            self.escalate_batch(
+                batch,
+                "初回 release (既存の版タグが無い) のため release 専用ワーカーを自動起動できない",
+            );
+            return false;
+        };
+        if has_newer_prerelease(r.obs, prefix, current) {
+            self.escalate_batch(
+                batch,
+                "pre-release のタグまたは Release があるため release 専用ワーカーを自動起動できない",
+            );
+            return false;
+        }
+        let base_tag = format!("{prefix}{current}");
+        if !is_safe_tag(&base_tag) {
+            self.escalate_batch(
+                batch,
+                "基準 tag 名が安全な文字セットを満たさないため release 専用ワーカーを起動できない",
+            );
+            return false;
+        }
+        let max_level = requested_max.unwrap_or(Level::Minor);
+        self.actions
+            .push(Action::SpawnReleaseWorker(ReleaseWorkerPlan {
+                repo: self.repo().clone(),
+                default_branch: r.obs.default_branch.clone(),
+                prs,
+                max_level,
+                base_tag,
+                bump_pr_patterns: r.config.release.bump_pr_patterns.clone(),
+                worker: r.config.release.worker.clone(),
+                intent_ids: batch.iter().map(|q| q.id.clone()).collect(),
+                targets: callers(batch),
+            }));
+        true
     }
 
     /// `strategy = "tag"`: 既定の branch へ注釈つきタグを機械作成する。
@@ -1607,38 +2030,7 @@ impl<'a> Deciding<'a> {
             return false;
         }
         // 直近の merged 版上げ PR (既定 branch 宛て・次版が読める・まだタグが無い) を探す
-        let Some((mp, extracted)) = r.obs.recent_merged.iter().find_map(|p| {
-            if !p.base_ref.is_empty() && p.base_ref != r.obs.default_branch {
-                return None;
-            }
-            if !Observation::is_bump_pr_fields(&p.head_ref, &p.files, r.config) {
-                return None;
-            }
-            let ext = extract_version_from_pr(&p.title, &p.head_ref, &r.config.release.tag_prefix);
-            match ext {
-                ExtractedVersion::Release(v) => {
-                    let tag = format!("{}{v}", r.config.release.tag_prefix);
-                    if r.obs.tags.iter().any(|t| t.name == tag) {
-                        // 既にタグがある過去の版上げ PR は無視
-                        return None;
-                    }
-                    // merge commit が既定 branch の祖先 (または head) であるものだけ対象
-                    let mc_oid = p.merge_commit.as_ref().map(|m| m.oid.as_str())?;
-                    if mc_oid != r.obs.head_oid && !r.obs.default_branch_has(mc_oid) {
-                        return None;
-                    }
-                    Some((p, ext))
-                }
-                ExtractedVersion::Prerelease => {
-                    let mc_oid = p.merge_commit.as_ref().map(|m| m.oid.as_str())?;
-                    if mc_oid != r.obs.head_oid {
-                        return None;
-                    }
-                    Some((p, ext))
-                }
-                ExtractedVersion::None => None,
-            }
-        }) else {
+        let Some((mp, extracted)) = find_untagged_merged_bump_pr(r) else {
             return false;
         };
         let prs = merged_union(&batch);
@@ -1732,12 +2124,21 @@ impl<'a> Deciding<'a> {
 
     /// 機械 release が自動処理できない理由を元会話へ返し、該当依頼を終える。
     fn escalate_batch(&mut self, batch: &[&ReleaseRequest], why: &str) {
-        let ids: Vec<String> = batch.iter().map(|q| q.id.clone()).collect();
+        let local_batch: Vec<&ReleaseRequest> = batch
+            .iter()
+            .copied()
+            .filter(|q| !is_mirror_intent_id(&q.id))
+            .collect();
+        if local_batch.is_empty() {
+            self.wait(why);
+            return;
+        }
+        let ids: Vec<String> = local_batch.iter().map(|q| q.id.clone()).collect();
         self.emit(EventDraft {
             kind: EventKind::Escalated,
             pr: None,
             intent_ids: ids,
-            targets: callers(batch),
+            targets: callers(&local_batch),
             summary: format!("{}: {why}", self.repo()),
             detail: Some(
                 "自動で release を進められないため元会話へ返した。条件を確認して手で進めるか、修正後に依頼し直す"
@@ -1939,6 +2340,154 @@ impl<'a> Deciding<'a> {
         self.wait("GitHub が動くのを待つ");
     }
 
+    /// `mirror.enabled == true` のとき、PR ラベルの付与・自動削除アクションを算出する。
+    fn sync_mirror_labels(&mut self, r: &Round<'_>, left: &Left<'_>) {
+        if !r.config.mirror.enabled {
+            return;
+        }
+        let prefix = &r.config.mirror.label_prefix;
+        let merge_label = MirrorKind::Merge.label_name(prefix);
+        let train_label = MirrorKind::ReleaseTrain.label_name(prefix);
+        let now_label = MirrorKind::ReleaseNow.label_name(prefix);
+
+        // この tick で即 merge / 即 release 完了する PR には新規ラベル付与を省く
+        let merging_now: BTreeSet<u64> = self
+            .actions
+            .iter()
+            .filter_map(|a| match a {
+                Action::ExecuteMerge { pr, .. } => Some(*pr),
+                _ => None,
+            })
+            .collect();
+        let tagging_now_ids: BTreeSet<&str> = self
+            .actions
+            .iter()
+            .filter_map(|a| match a {
+                Action::CreateTag {
+                    intent_ids,
+                    release_workflow: None,
+                    ..
+                } => Some(intent_ids.iter().map(String::as_str)),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+
+        // 1. 現在有効に維持すべきラベル (ローカル + 検証済み合成承認)
+        let mut want_keep: BTreeMap<u64, BTreeSet<String>> = BTreeMap::new();
+        let mut want_add: BTreeMap<u64, BTreeSet<String>> = BTreeMap::new();
+        for m in &left.merges {
+            want_keep
+                .entry(m.pr)
+                .or_default()
+                .insert(merge_label.clone());
+            let has_local = m.intent_ids.iter().any(|id| !is_mirror_intent_id(id));
+            if has_local && !merging_now.contains(&m.pr) {
+                want_add
+                    .entry(m.pr)
+                    .or_default()
+                    .insert(merge_label.clone());
+            }
+        }
+        for q in &left.releases {
+            let label = match q.mode {
+                ReleaseMode::Train => &train_label,
+                ReleaseMode::Now => &now_label,
+            };
+            let is_local = !is_mirror_intent_id(&q.id);
+            let finishing_now = tagging_now_ids.contains(q.id.as_str());
+            for pr in &q.requires {
+                want_keep.entry(*pr).or_default().insert(label.clone());
+                if is_local && !finishing_now {
+                    want_add.entry(*pr).or_default().insert(label.clone());
+                }
+            }
+        }
+
+        // 2. ローカル依頼に未付与のミラーラベルを追加
+        let mut added_any = false;
+        for (pr_num, labels) in &want_add {
+            let Some(pr) = r.pr(*pr_num) else {
+                continue;
+            };
+            if pr.state == PrState::Closed {
+                continue;
+            }
+            for label in labels {
+                if label == &merge_label && pr.state != PrState::Open {
+                    continue;
+                }
+                if !pr.labels.iter().any(|l| l == label) {
+                    self.actions.push(Action::AddMirrorLabel {
+                        pr: *pr_num,
+                        label: label.clone(),
+                    });
+                    added_any = true;
+                }
+            }
+        }
+
+        // 3. 失効した本人承認ラベルをクリーンアップ候補へ追加
+        for rej in &r.mirror_rejected {
+            if rej.code.is_invalidated_approval() {
+                self.mirror_cleanup_kinds.insert((rej.pr, rej.kind));
+            }
+        }
+
+        // 4. 不要になった `<prefix>*` ラベルを削除
+        let mut to_remove: BTreeSet<(u64, String)> = BTreeSet::new();
+        for pr in r.prs.values() {
+            let kept = want_keep.get(&pr.number);
+            let is_kept = |l: &str| kept.is_some_and(|s| s.contains(l));
+            for label in &pr.labels {
+                if !is_prefixed_label(prefix, label) || is_kept(label) {
+                    continue;
+                }
+                match pr.state {
+                    PrState::Closed => {
+                        to_remove.insert((pr.number, label.clone()));
+                    }
+                    PrState::Merged => {
+                        if label == &merge_label {
+                            to_remove.insert((pr.number, label.clone()));
+                        } else if let Some(kind) = MirrorKind::from_label(prefix, label) {
+                            let explicitly_cleaned =
+                                self.mirror_cleanup_kinds.contains(&(pr.number, kind));
+                            let already_released = r
+                                .released_tag(&[pr.number])
+                                .is_some_and(|t| r.release_workflow_state(t) == CheckResult::Pass);
+                            if explicitly_cleaned || already_released {
+                                to_remove.insert((pr.number, label.clone()));
+                            }
+                        } else {
+                            // 未知の `<prefix>*` ラベルが MERGED PR に残っている場合もクリーンアップ
+                            to_remove.insert((pr.number, label.clone()));
+                        }
+                    }
+                    PrState::Open => {
+                        if let Some(kind) = MirrorKind::from_label(prefix, label)
+                            && self.mirror_cleanup_kinds.contains(&(pr.number, kind))
+                        {
+                            to_remove.insert((pr.number, label.clone()));
+                        }
+                    }
+                }
+            }
+        }
+        let removed_any = !to_remove.is_empty();
+        for (pr, label) in to_remove {
+            self.actions.push(Action::RemoveMirrorLabel { pr, label });
+        }
+
+        // 5. 次回 tick でもミラー処理を継続すべきか (合成承認が残っている、またはラベル同期を行った)
+        let has_mirror_merge = left
+            .merges
+            .iter()
+            .any(|m| m.intent_ids.iter().all(|id| is_mirror_intent_id(id)));
+        let has_mirror_release = left.releases.iter().any(|q| is_mirror_intent_id(&q.id));
+        self.mirror_has_work = has_mirror_merge || has_mirror_release || added_any || removed_any;
+    }
+
     /// 依頼の今を写しに書く (`fallback` は止めているわけ)。
     fn describe(&mut self, r: &Round<'_>, left: &Left<'_>, fallback: &str) {
         for m in &left.merges {
@@ -1961,7 +2510,7 @@ impl<'a> Deciding<'a> {
             self.look_again(until);
             self.view.pending_merges.push(MergeView {
                 pr: m.pr,
-                url: r.obs.prs.get(&m.pr).map(|p: &PrObs| p.url.clone()),
+                url: r.pr(m.pr).map(|p: &PrObs| p.url.clone()),
                 head: m.head.clone(),
                 state,
                 approved_at: m.approved_at,
@@ -2266,7 +2815,7 @@ fn compute_next_tag_for_prs(
     }
     let needed = prs
         .iter()
-        .filter_map(|n| r.obs.prs.get(n))
+        .filter_map(|n| r.pr(*n))
         .map(|p| infer_pr_level(&p.title, &p.head_ref))
         .max()
         .unwrap_or(Level::Patch);
@@ -2499,6 +3048,40 @@ fn checks_all_passed(checks: &[CheckObs], truncated: bool, config: &MqConfig) ->
     sum.failed.is_empty()
         && sum.pending.is_empty()
         && (sum.total > 0 || config.merge.allow_no_checks)
+}
+
+/// 直近の merged 版上げ PR (既定 branch 宛て・次版が読める・まだタグが無い) を探す。
+fn find_untagged_merged_bump_pr<'a>(r: &'a Round<'_>) -> Option<(&'a MergedPr, ExtractedVersion)> {
+    r.obs.recent_merged.iter().find_map(|p| {
+        if !p.base_ref.is_empty() && p.base_ref != r.obs.default_branch {
+            return None;
+        }
+        if !Observation::is_bump_pr_fields(&p.head_ref, &p.files, r.config) {
+            return None;
+        }
+        let ext = extract_version_from_pr(&p.title, &p.head_ref, &r.config.release.tag_prefix);
+        match ext {
+            ExtractedVersion::Release(v) => {
+                let tag = format!("{}{v}", r.config.release.tag_prefix);
+                if r.obs.tags.iter().any(|t| t.name == tag) {
+                    return None;
+                }
+                let mc_oid = p.merge_commit.as_ref().map(|m| m.oid.as_str())?;
+                if mc_oid != r.obs.head_oid && !r.obs.default_branch_has(mc_oid) {
+                    return None;
+                }
+                Some((p, ext))
+            }
+            ExtractedVersion::Prerelease => {
+                let mc_oid = p.merge_commit.as_ref().map(|m| m.oid.as_str())?;
+                if mc_oid != r.obs.head_oid {
+                    return None;
+                }
+                Some((p, ext))
+            }
+            ExtractedVersion::None => None,
+        }
+    })
 }
 
 /// 同 tree 最適化判定: merge commit の tree が版上げ PR head の tree と一致し、PR 時点の check と第 1 親 (merge 前 main) の必須 check が全通過しているか。

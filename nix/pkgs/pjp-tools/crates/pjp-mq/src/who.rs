@@ -25,7 +25,11 @@ pub struct Me {
 }
 
 /// 依頼を出してはいけない会話の役割。子の会話と、常駐・その下の作業の会話は、ユーザーの承認を受けていない。
-const NOT_APPROVERS: [&str; 3] = ["child", crate::worker::ROLE, "mq-worker"];
+const NOT_APPROVERS: [&str; 3] = [
+    "child",
+    crate::worker::ROLE,
+    crate::release_worker::ROLE_MQ_WORKER,
+];
 
 impl Me {
     pub fn look(r: &dyn Runner) -> Self {

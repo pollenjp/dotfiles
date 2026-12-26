@@ -11,7 +11,9 @@ use pjp_hc_child::mqbox::{Reader, read_jsonl};
 use serde_json::{Value, json};
 
 use crate::decide::{EventDraft, numbers, plus, returned_event};
-use crate::execute::{Tick, emit, look, look_pr, message, preview, tick};
+use crate::execute::{
+    Tick, emit, look, look_pr, message, preview_with_observe, tick, tick_with_observe,
+};
 use crate::model::{
     CallerInfo, EventKind, Intent, IntentRecord, Lease, LeasePurpose, Level, MergeMethod, MqConfig,
     OutboxEvent, ReleaseMode, RepoKey, exit_code, iso, short,
@@ -417,6 +419,9 @@ fn submit_merge(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<
     }
     for repo in &repos {
         notes.extend(go_on(r, &store, repo));
+        if let Ok(now) = r.now() {
+            crate::labels::sync_for_repo(r, &store, repo, now);
+        }
     }
     let merged: Vec<Value> = merged
         .iter()
@@ -508,6 +513,9 @@ fn submit_release(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Resul
         );
     }
     notes.extend(go_on(r, &store, &repo));
+    if let Ok(now) = r.now() {
+        crate::labels::sync_for_repo(r, &store, &repo, now);
+    }
     let ids =
         [json!({"id": rec.id, "repo": key.slug(), "requires": requires, "mode": mode.name()})];
     tell_wait(out, &ids, &[], &notes, p.flag("--json"));
@@ -767,7 +775,9 @@ fn events(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
             tail: None,
         };
         let unread = if ack {
-            repo.files.claim(&who)?.events
+            let claimed = repo.files.claim(&who)?.events;
+            crate::labels::sync_for_repo(r, &store, &repo, now);
+            claimed
         } else {
             repo.files.unread(&who)?
         };
@@ -915,6 +925,7 @@ fn cancel(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
         if !who::off(r) {
             notes.extend(go_on(r, &store, &repo));
         }
+        crate::labels::sync_for_repo(r, &store, &repo, now);
         for l in notes {
             let _ = writeln!(out, "  {l}");
         }
@@ -975,6 +986,7 @@ fn lease_acquire(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result
                 reason,
                 intent_ids: Vec::new(),
                 dispatch: None,
+                worker: None,
             },
             now,
         )?;
@@ -985,6 +997,9 @@ fn lease_acquire(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result
     })?;
     match taken {
         Ok(l) => {
+            if let Ok(now) = r.now() {
+                crate::labels::sync_for_repo(r, &store, &repo, now);
+            }
             let _ = writeln!(
                 out,
                 "{}: {} の札を取った ({} まで。持ち主 {})。済んだら pjp mq lease release {0}",
@@ -1109,6 +1124,9 @@ fn lease_release(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result
             let _ = writeln!(out, "  {l}");
         }
     }
+    if let Ok(now) = r.now() {
+        crate::labels::sync_for_repo(r, &store, &repo, now);
+    }
     Ok(exit::OK)
 }
 
@@ -1231,13 +1249,14 @@ fn tick_now(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> 
     };
     let mut code = exit::OK;
     let mut results = Vec::new();
+    let force_observe = p.repo.is_some();
     for repo in p.repos(&store) {
         let (lines, waiting, trouble) = if p.flag("--dry-run") {
-            let (d, trouble) = preview(r, &store, &repo, &mut known)?;
+            let (d, trouble) = preview_with_observe(r, &store, &repo, &mut known, force_observe)?;
             let lines = d.actions.iter().map(|a| format!("{a:?}")).collect();
             (lines, d.view.waiting_reason, trouble)
         } else {
-            match tick(r, &store, &repo, &mut known, limit)? {
+            match tick_with_observe(r, &store, &repo, &mut known, limit, force_observe)? {
                 Tick::Busy => (vec!["ほかの process が進めている".to_owned()], None, None),
                 Tick::Done(rep) => (rep.lines, rep.waiting, rep.trouble),
             }
@@ -1292,6 +1311,26 @@ fn switch(r: &dyn Runner, rest: &[String], out: &mut dyn Write, pause: bool) -> 
         })?;
         let what = if pause { "pause" } else { "resume" };
         store.audit(now, Some(&repo.key), what, json!({"reason": reason}))?;
+        // view.json の paused もすぐ反映する (pjp hub panel push が次の tick を待たずに見られるように)
+        if let Ok(state) = repo.load(&store, now) {
+            let view = crate::decide::decide_local(now, &state)
+                .map(|d| d.view)
+                .unwrap_or(crate::model::View {
+                    updated_at: now,
+                    repo: repo.key.slug(),
+                    paused: pause,
+                    lease: state.lease.filter(|l| l.alive(now)),
+                    pending_merges: Vec::new(),
+                    pending_releases: Vec::new(),
+                    waiting_reason: if pause {
+                        Some("止めてある (pause)".to_owned())
+                    } else {
+                        None
+                    },
+                    next_eval_at: None,
+                });
+            let _ = repo.write_view(&view);
+        }
         let _ = writeln!(
             out,
             "{}: {}",
@@ -1307,6 +1346,7 @@ fn switch(r: &dyn Runner, rest: &[String], out: &mut dyn Write, pause: bool) -> 
                 let _ = writeln!(out, "  {l}");
             }
         }
+        crate::labels::sync_for_repo(r, &store, &repo, now);
     }
     Ok(exit::OK)
 }
@@ -1402,8 +1442,13 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
         match look(r, &store, &repo.key, &state, &mut Contains::new()) {
             Err(e) => line(false, "repo の設定", e.message()),
             Ok((c, obs)) => {
+                let mirror_desc = if c.mirror.enabled {
+                    format!("on (prefix={})", c.mirror.label_prefix)
+                } else {
+                    "off".to_owned()
+                };
                 let what = format!(
-                    "merge.mode={}・release.strategy={}・まとめる待ち {} 秒 (上限 {} 秒)・承認の期限 {} 秒・版上げ PR の merge {}",
+                    "merge.mode={}・release.strategy={}・まとめる待ち {} 秒 (上限 {} 秒)・承認の期限 {} 秒・版上げ PR の merge {}・mirror={mirror_desc}",
                     c.merge.mode.name(),
                     c.release.strategy.name(),
                     c.release.debounce_seconds,

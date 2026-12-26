@@ -11,6 +11,7 @@ use pjp_core::process::Output;
 use serde_json::{Map, Value, json};
 
 use super::tree::{Child, Material, PrRef, ci_of, graft};
+use crate::hc::Runner;
 use crate::ledger::{Ledger, Row};
 use crate::testutil::{Fake, fail, ok};
 
@@ -1168,4 +1169,95 @@ fn ticket_qa_still_runs_when_herdr_and_cc_pages_are_both_off() {
         "{out}"
     );
     assert_eq!(t.record_json()["qaTicket"]["ticket"], "ABC-1");
+}
+
+#[test]
+fn push_injects_mq_auto_into_herdr_copy_without_touching_source() {
+    let t = T::new(true);
+    let now = t.f.now().unwrap();
+    let future = pjp_core::time::Timestamp {
+        secs: now.secs + 300,
+        nanos: 0,
+    };
+    let mq_dir =
+        t.f.state_dir()
+            .unwrap()
+            .join("mq")
+            .join("repos")
+            .join("github.com")
+            .join("example")
+            .join("demo");
+    std::fs::create_dir_all(&mq_dir).unwrap();
+    std::fs::write(
+        mq_dir.join("view.json"),
+        json!({
+            "schema": 1,
+            "updated_at": crate::mqbox::iso(now),
+            "repo": "github.com/example/demo",
+            "paused": false,
+            "lease": null,
+            "pending_merges": [{
+                "pr": 5,
+                "url": PR5,
+                "head": "a".repeat(40),
+                "state": "CI 待ち",
+                "approved_at": crate::mqbox::iso(now),
+                "expires_at": crate::mqbox::iso(future),
+                "intent_ids": ["m1"],
+                "callers": ["ABC-1 (t8)"]
+            }],
+            "pending_releases": [],
+            "waiting_reason": "CI 待ち",
+            "next_eval_at": null
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let src_panel = json!({
+        "version": 1,
+        "title": "ABC-1 テスト",
+        "sections": [
+            {
+                "type": "work",
+                "id": "work",
+                "title": "チケット・進み具合・PR",
+                "rows": [
+                    {
+                        "id": "ABC-1",
+                        "who": "ハブ",
+                        "children": [
+                            {"kind": "pr", "id": "demo#5", "url": PR5, "state": "open"}
+                        ]
+                    }
+                ]
+            }
+        ]
+    });
+    t.write_panel(&src_panel);
+    let (code, out, err) = t.mark(&[]);
+    assert_eq!(code, OK, "{out}\n{err}");
+
+    // herdr-app の写しには mq-auto が自動注入されている
+    let copy = t.copy_json();
+    let mq = copy["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["type"] == "mq")
+        .expect("mq-auto が写しに差し込まれている");
+    assert_eq!(mq["id"], "mq-auto");
+    assert_eq!(mq["repos"][0]["repo"], "example/demo");
+    assert!(pjp_panel_schema::check(&copy).is_empty());
+
+    // 正本 panel.json は書き換わっていない
+    let source_after: Value =
+        serde_json::from_str(&std::fs::read_to_string(&t.source).unwrap()).unwrap();
+    assert!(
+        !source_after["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["type"] == "mq")
+    );
 }

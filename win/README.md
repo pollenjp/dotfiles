@@ -80,10 +80,10 @@ PowerShell の `Install-*`。
 | `starship/Install-Starship.ps1` | `%USERPROFILE%\.config\powershell\Install-Starship.ps1` | starship (プロンプト) を winget の `Starship.Starship` の portable で、Linux と同じ固定した版に揃える (MSI の starship が入っていれば、何も入れずに外し方を出す)。PowerShell の `Install-Starship` から呼ぶ。入れて揃えるのは runner の `starship` (いつも)。`$PROFILE` の init の 1 行は runner の `starship-init` が足す ([後述](#starship)) |
 | `mise/Install-Mise.ps1` | `%USERPROFILE%\.config\powershell\Install-Mise.ps1` | mise (言語のランタイムと道具の版を `mise.toml` で決めて入れる CLI) を winget の `jdx.mise` の portable で固定した版に揃える (manifest の依存の VCRedist は入れない)。PowerShell の `Install-Mise` から呼ぶ。入れて揃えるのは runner の `mise` (いつも)。shims の置き場をユーザーの PATH の頭に置くのは runner の `mise-shims-path` ([後述](#mise)) |
 | `mise/dotfiles-settings.toml` | `%USERPROFILE%\.config\mise\conf.d\dotfiles-settings.toml` | mise の設定のうち dotfiles が決める既定 (`minimum_release_age` などは Linux の mise と同じ値。mise は `config.toml` より弱い設定として読む) ([後述](#mise-の設定)) |
-| `mise/dotfiles-tools.toml` | `%USERPROFILE%\.config\mise\conf.d\dotfiles-tools.toml` | mise で全体に入れる道具 (go) と固定した版の `[tools]` (mise は `config.toml` より弱いグローバルの設定として読む)。入れるのは runner の `mise-tools` (いつも) ([後述](#mise-で入れる道具-go)) |
+| `mise/dotfiles-tools.toml` | `%USERPROFILE%\.config\mise\conf.d\dotfiles-tools.toml` | mise で全体に入れる道具 (bottom・go) と固定した版の `[tools]` (mise は `config.toml` より弱いグローバルの設定として読む)。入れるのは runner の `mise-tools` (いつも) ([後述](#mise-で入れる道具)) |
 | `openssh/Install-Sshd.ps1` | `%USERPROFILE%\.config\powershell\Install-Sshd.ps1` | dotfiles が winget で固定した OpenSSH の MSI に sshd (Server の機能) を足し、Tailscale (tailnet) と localhost からだけ、鍵でだけ SSH で入れる形 (sshd_config・Windows Firewall の拒否の規則・`administrators_authorized_keys`・自動の起動) に揃える。PowerShell の `Install-Sshd` から呼ぶ。入れるのは runner の `sshd` で、ホストの値の `[tools] windowsSshd` が on (minimum では既定で off) のマシンだけ ([後述](#sshd)) |
 | `tailscale/Install-Tailscale.ps1` | `%USERPROFILE%\.config\powershell\Install-Tailscale.ps1` | Tailscale を winget の `Tailscale.Tailscale` (machine スコープの MSI) で、固定した版で入れる (入っていないときだけ。入れた後は Tailscale の自動更新に任せる)。PowerShell の `Install-Tailscale` から呼ぶ。入れるのは runner の `tailscale` で、ホストの値の `[tools] windowsTailscale` が on (minimum では既定で off) のマシンだけ ([後述](#tailscale)) |
-| `tailscale/Set-TailscaleUnattended.ps1` | `%USERPROFILE%\.config\powershell\Set-TailscaleUnattended.ps1` | Tailscale を無人運転 (Run unattended) にするシステムポリシー (`HKLM\SOFTWARE\Policies\Tailscale` の `UnattendedMode` = `always`) を書く・dotfiles が書いた値を外す (UAC の確認が 1 回出る)。PowerShell の `Set-TailscaleUnattended` から呼ぶ。書くのは runner の `tailscale-unattended` で、ホストの値の `[tailscale] unattended = true` のマシンだけ (既定は false で、グループ all でも書かない。[後述](#tailscale-の無人運転)) |
+| `tailscale/Set-TailscaleUnattended.ps1` | `%USERPROFILE%\.config\powershell\Set-TailscaleUnattended.ps1` | Tailscale を無人運転 (Run unattended) にするシステムポリシー (`HKLM\SOFTWARE\Policies\Tailscale` の `UnattendedMode` = `always`) を書く・dotfiles が書いた値を外す (UAC の確認が 1 回出る)。PowerShell の `Set-TailscaleUnattended` から呼ぶ。書くのは runner の `tailscale-unattended` で、`[tools] windowsTailscale` が on のマシンは既定で書く (`[tailscale] unattended` の既定は true。外したいホストだけ `unattended = false` と明示する。[後述](#tailscale-の無人運転)) |
 | `t3-code/Install-T3Code.ps1` | `%USERPROFILE%\.config\powershell\Install-T3Code.ps1` | T3 Code を winget の `T3Tools.T3Code` (user スコープ) で、固定した版で入れる (入っていないときだけ。入れた後は T3 Code の自動更新に任せる)。PowerShell の `Install-T3Code` から呼ぶ。入れるのは runner の `t3-code` で、ホストの値の `[tools] windowsT3Code = true` (minimum では既定で false) のマシンだけ ([後述](#t3-code)) |
 | `thorium/Install-Thorium.ps1` | `%USERPROFILE%\.config\powershell\Install-Thorium.ps1` | Thorium Reader を winget の `EDRLab.Thorium` (user スコープ) で、固定した版で入れる (入っていないときだけ。UAC は出ない。入っている版の方が新しくても下げない)。PowerShell の `Install-Thorium` から呼ぶ。入れるのは runner の `thorium` で、ホストの値の `[tools] windowsThorium = true` (minimum では既定で false) のマシンだけ ([後述](#thorium-reader)) |
 | `glab/Install-Glab.ps1` | `%USERPROFILE%\.config\powershell\Install-Glab.ps1` | GitLab CLI (`glab`) を winget の `GLab.GLab` (user スコープの Inno Setup) で固定した版に揃える (UAC は出ない。machine スコープが入っていれば手を出さず外し方を出す)。PowerShell の `Install-Glab` から呼ぶ。入れて揃えるのは runner の `glab` で、ホストの値の `[tools] windowsGlab` が on (既定は almost・all で on、minimum で off) のマシンだけ ([後述](#gitlab-cli-glab)) |
@@ -839,7 +839,7 @@ allowFrom = ["100.64.0.0/10", "fd7a:115c:a1e0::/48", "127.0.0.1", "::1"]   # 入
 clearClaudeEntrypoint = true  # CLAUDE_CODE_ENTRYPOINT="" を渡す (既定 false。クレジットを使う間だけ)
 
 [tailscale]                   # Tailscale の無人運転 (効くのは [tools] windowsTailscale = true のとき)
-unattended = true             # 無人運転のポリシー (HKLM の UnattendedMode) を always にする (既定 false。グループ all でも false。false は dotfiles が書いた値を外す)
+unattended = true             # 無人運転のポリシー (HKLM の UnattendedMode) を always にするか (既定 true。false を明示すると dotfiles が書いた値を外す)
 
 [power]                       # 電源とスクリーンセーバー (効くのは [tools] windowsPower = true のとき。電源につないだときの値で、分。0 はしない)
 monitorOffMinutes = 120       # 画面を消すまで (書かなければ 120)
@@ -935,9 +935,8 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 - `windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsTypeClipboard` を書かなければ、`openssh`・`tailscale`・`sshd`・`type-clipboard` の行は off
   ([OpenSSH](#openssh)・[Tailscale](#tailscale)・[sshd](#sshd)・[type-clipboard](#type-clipboard))。`openssh` が off なら Windows に初めからある OpenSSH の
   まま使う (固定した版に入れ替えない)
-- `[tailscale] unattended` は、Tailscale を無人運転 (Run unattended) にするホストが `true` で書く (書かなければ false。道具の switch でなく値なので、
-  グループ all でも false)。効くのは `windowsTailscale` が on のときで、手順 `tailscale-unattended` が `HKLM\SOFTWARE\Policies\Tailscale` の
-  `UnattendedMode` を `always` にする (UAC の確認が出る)。false に戻すと、dotfiles が書いた値だけを外す。`true`・`false` でない値と知らないキーは
+- `[tailscale] unattended` は、Tailscale を無人運転 (Run unattended) にするかの設定 (書かなければ true の opt-out 方式)。効くのは `windowsTailscale` が on のときで、手順 `tailscale-unattended` が `HKLM\SOFTWARE\Policies\Tailscale` の
+  `UnattendedMode` を `always` にする (UAC の確認が出る)。無人運転にしたくないホストだけ `unattended = false` を明示すると、dotfiles が書いた値だけを外す。`true`・`false` でない値と知らないキーは
   runner が止める ([Tailscale の無人運転](#tailscale-の無人運転))
 - `[sshd] authorizedKeys` は sshd に入れる公開鍵 ([鍵の置き方](#鍵の置き方))。runner の手順 `sshd` が Windows の `%LOCALAPPDATA%\dotfiles\sshd\authorized_keys` に写しを置く。書かなければ null で、写しを
   置かない (前の写しは消す)。`[]` は鍵 0 本 (誰も入れない)。1 つの文字列が authorized_keys の 1 行 (前に `from="…"` を付けてよい) で、改行を含む値・
@@ -1126,7 +1125,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 98 | `herdr-app-mods` | `herdr-app/mods/<名前>/` を herdr-app の home の `mods\<名前>\` へ記録つきのコピーで置く (ハブの mod `pjp-spaces` は配らない。herdr-app が mod のフォルダに書くファイルと、home のほかの場所には触らない。[後述](#herdr-app-の-mod)) | `windowsHerdr` | 有る |
 | 98 | `herdr-app-pjp-spaces` | dotfiles のハブの mod `herdr-app/mods/pjp-spaces/` を herdr-app の home の `mods\pjp-spaces\` へ記録つきのコピーで置き、同梱の layout `main` を写した `layouts\pjp-main.json` の spaces を pjp-spaces に替え、`pjp-sidebar-tabs` が置けていれば sidebar の Spaces と Agents をタブで切り替える stack にする (初めては `herdr-app do layout.clone` で写し、表示する layout が pjp-main に替わる。main が変わったら作り直す。[後述](#herdr-app-の印-pjp-spaces)) | `herdrHub` | 有る |
 | 98 | `mise-shims-path` | mise の shims の置き場 (`%LOCALAPPDATA%\mise\shims`。環境変数 `MISE_DATA_DIR`・`XDG_DATA_HOME` があれば mise と同じくその下) を、ユーザーの PATH の頭 (最初の要素) に置く (無ければ頭に足し、ほかの所にあれば同じものを指す要素を全部抜いて頭へ移す。展開した絶対パスで、値の型と、ほかの要素の並びと `%VAR%` の書き方は変えない。`%VAR%` を展開して大文字小文字を見ずに比べる)。置き場がまだ無くても足す (mise が初めて道具を入れたときに作る)。足したら、新しく開く端末から効くことを ※ で出す。check と dry-run は読むだけ ([shims の置き場](#shims-の置き場)) | いつも | 有る |
-| 98 | `mise-tools` | `mise/dotfiles-tools.toml` の `[tools]` の道具 (go) を、固定した版で入れる。`mise where <道具>@<版>` で入っているかを見て、無ければ apply で `mise install <道具>@<版>` を打ち、読み直して確かめる (mise は `%USERPROFILE%` で起こす。PATH に無ければ winget の置き場の `mise.exe`)。版が全部の桁まで数字で書かれていなければ読まずに ⚠。mise のグローバルの設定の版が違う (`config.toml` が勝っている)・mise の `minimum_release_age` を過ぎた新しい版があるときは ※ で知らせる。check と dry-run は入れない ([mise で入れる道具 (go)](#mise-で入れる道具-go)) | いつも | 有る |
+| 98 | `mise-tools` | `mise/dotfiles-tools.toml` の `[tools]` の道具 (bottom・go) を、固定した版で入れる。`mise where <道具>@<版>` で入っているかを見て、無ければ apply で `mise install <道具>@<版>` を打ち、読み直して確かめる (mise は `%USERPROFILE%` で起こす。PATH に無ければ winget の置き場の `mise.exe`)。版が全部の桁まで数字で書かれていなければ読まずに ⚠。mise のグローバルの設定の版が違う (`config.toml` が勝っている)・mise の `minimum_release_age` を過ぎた新しい版があるときは ※ で知らせる。check と dry-run は入れない ([mise で入れる道具](#mise-で入れる道具)) | いつも | 有る |
 | 98 | `op-reason-skill`・`agy-op-reason-skill`・`codex-op-reason-skill` | 手順 `op-reason` が入れた `%LOCALAPPDATA%\Programs\op-reason\SKILL.md` (op-reason の手引き。`op-reason --skill` と同じ中身) を、Claude Code・agy・Codex の skill の置き場の `op-reason\SKILL.md` に置く。違えば書き直す (op-reason を上げると写し直る)。claude-<名前> のアカウントへは `claude-accounts` が写す ([op-reason の手引き (skill)](#op-reason-の手引き-skill)) | `onePassword` と、`windowsClaudeCode`・`windowsAgy`・`windowsCodex` | 有る |
 | 98 | `orca-agent-models` | Orca の起動時デフォルトモデルと effort (TUI・Native Chat 共通の `agentLaunchChoices`) を、`agent-selector` (`nix/pkgs/agent-selector/src/choice.rs`) の既定 (`claude`・`antigravity`・`codex`) と同期する。Orca の profile の SQLite (`%APPDATA%\orca\profiles\<profile>\profile-state.db`) の settings の `agentLaunchChoices` を、`orca-update-delay` と共通の排他 (`%APPDATA%\orca\.profile-state-access` の `maintenance`)・二重チェック・バックアップ (`%LOCALAPPDATA%\dotfiles\state\orca-agent-models\backup\`) で、Orca が閉じているときだけ書く (権限設定・`defaultTuiAgent`・他エージェント・`fastMode` 等の他オプションはそのまま保持する)。Orca が動いていれば書かず、`[段 2: 画面]` の ※ で Orca を終えて流し直すよう出す。check と dry-run は読むだけ ([Orca の既定モデルと effort](#orca-の既定モデルと-effort)) | `windowsOrca` | 有る |
 | 98 | `orca-cli-path` | Orca の CLI (`orca.exe`) の置き場 `%LOCALAPPDATA%\Programs\orca\resources\bin` を、ユーザーの PATH の末尾に足す (展開した絶対パスで、値の型と、ほかの要素の `%VAR%` の書き方は変えない。`%VAR%` を展開して大文字小文字を見ずに比べ、入っていれば何もしない。`orca.exe` が無ければ足さない)。足したら、新しく開く端末から効くことを ※ で出す。check と dry-run は読むだけ ([Orca の CLI を PATH に足す](#orca-の-cli-を-path-に足す)) | `windowsOrca` | 有る |
@@ -1135,7 +1134,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 98 | `orca-update-delay` | Orca の Settings → Updates の「Update delay」を dotfiles の版の猶予 (7 日。`pin-updates` の `GRACE_DAYS`) にする。Orca の profile の SQLite (`%APPDATA%\orca\profiles\<profile>\profile-state.db`) の settings の `updateDelayDays` を、Orca が閉じているときだけ、Orca の CLI と同じ排他 (`%APPDATA%\orca\.profile-state-access` の `maintenance`) を取ってから書く (書く前に db を `%LOCALAPPDATA%\dotfiles\state\orca-update-delay\backup\` に写す。値の字だけを替える)。Orca が動いていれば (participants の印と `orca status` で見る) 書かず、Orca を終えて流し直すよう `[段 2: 画面]` の ※ で出す。確かめた形と違えば書かず、画面で選ぶよう ※ で出す。前に落ちた runner の印は apply が片付ける。check と dry-run は読むだけ ([Orca の Update delay](#orca-の-update-delay)) | `windowsOrca` | 有る |
 | 98 | `t3-code-settings` | T3 Code のテレメトリを切るユーザー環境変数 `T3CODE_TELEMETRY_ENABLED=false` と、`%USERPROFILE%\.t3\userdata\settings.json` の決めたキー (Claude の home・Launch arguments・新しいスレッドの既定・`CLAUDE_CODE_ENTRYPOINT`) を合わせる (ほかのキーと順は残す。Launch arguments は `claude-t3` の置き先に 2 つのファイルがそろっているときだけ書く。前の中身は `%LOCALAPPDATA%\dotfiles\state\t3-code-settings\backup\` へ。[後述](#t3-code)) | `windowsT3Code` | 有る |
 | 98 | `t3-hub` | T3 Code のハブ `%USERPROFILE%\t3-hub` を、手順 `pjp-tools` が置いた公開の `pjp-hub.exe init --dir %USERPROFILE%\t3-hub --flavor t3` で作る (作り済みなら雛形との差だけ直す。決め方は `hc-hub` と同じで、`pjp-hub.exe check` で差を見て、ほかの種類のハブなど init が止まる所では init を打たない)。ハブが無かったときは、T3 Code の画面でハブをプロジェクトとして足すよう `[段 2: 画面]` の ※ で出す (runner は足さない。[T3 Code のハブ](#t3-code-のハブ-t3-hub)) | `windowsT3Code`・`herdrHub` | 有る |
-| 98 | `tailscale-unattended` | `Set-TailscaleUnattended.ps1`: Tailscale の無人運転のポリシー (`HKLM\SOFTWARE\Policies\Tailscale` の `UnattendedMode`) を、ホストの値の `[tailscale] unattended` に揃える。true なら値が無いときだけ `always` を書き (System32 の Windows PowerShell を UAC で昇格させて書く。確認が 1 回出る。管理者の権限で動いていれば直に書き、管理者でない SSH の会話では揃えずに知らせる)、書かない・false なら dotfiles が書いた `always` だけを外す。dotfiles が書いていない値 (組織の管理・手で書いた値) は書き換えも外しもせずに知らせる。書いた・外した後は `tailscale syspolicy reload` で Tailscale に読み直させる (サービスは再起動しない)。書いた記録は `%LOCALAPPDATA%\dotfiles\state\tailscale-unattended.previous.json` ([Tailscale の無人運転](#tailscale-の無人運転)) | `windowsTailscale` | 有る |
+| 98 | `tailscale-unattended` | `Set-TailscaleUnattended.ps1`: Tailscale の無人運転のポリシー (`HKLM\SOFTWARE\Policies\Tailscale` の `UnattendedMode`) を、ホストの値の `[tailscale] unattended` に揃える。書かない・true なら値が無いときだけ `always` を書き (System32 の Windows PowerShell を UAC で昇格させて書く。確認が 1 回出る。管理者の権限で動いていれば直に書き、管理者でない SSH の会話では揃えずに知らせる)、false なら dotfiles が書いた `always` だけを外す。dotfiles が書いていない値 (組織の管理・手で書いた値) は書き換えも外しもせずに知らせる。書いた・外した後は `tailscale syspolicy reload` で Tailscale に読み直させる (サービスは再起動しない)。書いた記録は `%LOCALAPPDATA%\dotfiles\state\tailscale-unattended.previous.json` ([Tailscale の無人運転](#tailscale-の無人運転)) | `windowsTailscale` | 有る |
 | 99 | `agent-selector` | agent-selector (略語 `c`・`cs`・`a`・`x`、別名 `*-selector`。claude・agy・codex のコマンドと option を矢印キーで選んで起こす単一バイナリ) の exe を、clone の `nix/pkgs/agent-selector` に合う Release から落として (無く、cargo があれば作って) `%LOCALAPPDATA%\dotfiles\bin\agent-selector.exe` に置き、ユーザーの PATH に足す。旧 `claude-selector.exe` と旧控えも掃除する (check と dry-run は落とさず・cargo を打たない。[後述](#agent-selector-c--cs--a--x)) | `windowsClaudeCode` か `windowsAgy` か `windowsCodex` | 有る |
 | 99 | `agy-skill-list` | 配り終えた `%USERPROFILE%\.gemini\config\skills\` の、agy の skill の一覧の大きさを数え、上限の 8 割を超えたら ⚠ で知らせる (何も書かない。apply では毎回流す。[agy の一覧](../nix/README.md#agy-antigravity-の一覧)) | `windowsAgy` | 有る |
 | 99 | `alt-tab` | `Set-AltTab.ps1`: Alt+Tab に Microsoft Edge のタブを表示しない設定 (`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced` の `MultiTaskingAltTabFilter` = `3`) に揃える (管理者の権限は要らない)。組織の管理 (グループ ポリシー `BrowserAltTabBlowout` / MDM) が別の値に決めているときは書かずに知らせる。書く前の値を残し、書き換えたときはエクスプローラーの再起動かサインアウトし直しを案内する ([Alt+Tab のタブ表示](#alttab-のタブ表示)) | いつも | 有る |
@@ -6805,8 +6804,8 @@ WSL・Linux の ghq と fzf は別に home-manager (`nix/home/modules/packages.n
 `mise/Install-Mise.ps1` は、mise (言語のランタイムと道具の版を `mise.toml` で決めて入れる CLI。`jdx/mise`) を、winget の `jdx.mise` の
 portable で固定した版に揃える。Linux では mise は基本の道具 (home-manager が入れる) で、言語のランタイムは mise で入れる (dotfiles-private の
 ADR 001 の決定 6)。Windows には Nix が無いので、repo や script に閉じた依存 (python と uv など) は mise で用意する (設計は dotfiles-private の
-`docs/superpowers/specs/2026-12-14-win-mise-design.md`)。入れて揃えるのは runner の手順 `mise` (いつも)。go は mise のグローバルの設定で、
-固定した版で入れる ([mise で入れる道具 (go)](#mise-で入れる道具-go))。
+`docs/superpowers/specs/2026-12-14-win-mise-design.md`)。入れて揃えるのは runner の手順 `mise` (いつも)。bottom・go は mise のグローバルの設定で、
+固定した版で入れる ([mise で入れる道具](#mise-で入れる道具))。
 
 | 道具 | winget の ID | 固定した版 | 置き場所 |
 | --- | --- | --- | --- |
@@ -6823,7 +6822,7 @@ ADR 001 の決定 6)。Windows には Nix が無いので、repo や script に�
 | --- | --- |
 | `Install-Mise -Check` (PowerShell) | 差を出すだけ。揃っていれば終了コード 0、差があれば 1、入っていなければ 3 (昇格した PowerShell で winget を打てなければ 1) |
 | `Install-Mise` (PowerShell。昇格していないもの) | 揃える (入れる・入れ替える (上げる・下げる)・pin を足す) |
-| `dotfiles apply --steps mise,mise-shims-path,mise-tools` (PowerShell) | runner の手順で揃える (入っていなければ入れ、版か pin がずれていれば揃え、shims の置き場をユーザーの PATH の頭に置き、[mise で入れる道具 (go)](#mise-で入れる道具-go) を入れる。PATH の mise のずれは知らせるだけ) |
+| `dotfiles apply --steps mise,mise-shims-path,mise-tools` (PowerShell) | runner の手順で揃える (入っていなければ入れ、版か pin がずれていれば揃え、shims の置き場をユーザーの PATH の頭に置き、[mise で入れる道具](#mise-で入れる道具) を入れる。PATH の mise のずれは知らせるだけ) |
 | `nix/scripts/check-winget-version.sh mise` (WSL・CI) | 固定した版を winget の版の一覧と比べる。GitHub Actions の `winget-versions` が週 1 回流し、新しい版が winget に載って 30 日たつと落ちて知らせる ([後述](#mise-の新しい版が出たとき)) |
 
 揃えるときにすることは [ntn](#ntn) と同じ (取得を確かめてから外して入れ、pin を足し、読み直す)。入れ替えるときに置き場所の `mise.exe` が動いている
@@ -6888,30 +6887,32 @@ uv venv              # uv も mise.toml の版。uv は mise の python を見�
 
 - `"latest"` や `"3.12"` は、`minimum_release_age` を過ぎた版の中の最新になる
 - 道具の置き場は `%LOCALAPPDATA%\mise\installs\<道具>\<版>` (python は python-build-standalone の build)
-- 全体で使う道具は、dotfiles が `mise/dotfiles-tools.toml` で決めるもの (go) だけを入れる ([mise で入れる道具 (go)](#mise-で入れる道具-go))。
+- 全体で使う道具は、dotfiles が `mise/dotfiles-tools.toml` で決めるもの (bottom・go) だけを入れる ([mise で入れる道具](#mise-で入れる道具))。
   Linux の setup が mise で入れるほかの道具 (node・agy など) は、Windows では入れないか、winget・bootstrap が入れる
 
-### mise で入れる道具 (go)
+### mise で入れる道具
 
 `mise/dotfiles-tools.toml` を `%USERPROFILE%\.config\mise\conf.d\dotfiles-tools.toml` に配り (manifest。手順 `files`)、runner の手順
-`mise-tools` (order 98。いつも on) が、その `[tools]` の道具を固定した版で入れる。今は go だけ (ちょっとした script を `go run` で流す。cgo を
-使わなければ MSVC も Windows SDK も要らない)。設計は dotfiles-private の `docs/superpowers/specs/2026-12-16-win-go-mise-design.md`。
+`mise-tools` (order 98。いつも on、`minimum` 含む全グループ) が、その `[tools]` の道具を固定した版で入れる。今は bottom (リソースモニタ。コマンド名は
+`btm`。Linux と同じく全グループで入れる) と go (ちょっとした script を `go run` で流す。cgo を使わなければ MSVC も Windows SDK も要らない)。
+仕組みの設計は dotfiles-private の `docs/superpowers/specs/2026-12-16-win-go-mise-design.md`。
 
 | 道具 | 版を書く所 | 入る所 |
 | --- | --- | --- |
+| bottom (`btm`) | `mise/dotfiles-tools.toml` の `bottom` | `%LOCALAPPDATA%\mise\installs\bottom\<版>` (shims の `btm.exe` から引ける) |
 | go | `mise/dotfiles-tools.toml` の `go` | `%LOCALAPPDATA%\mise\installs\go\<版>` (shims の `go.exe`・`gofmt.exe` から引ける) |
 
 - mise は conf.d の `[tools]` もグローバルの設定として読む (mise.toml の無いディレクトリでは、この版になる)。`mise install` は conf.d の
   ファイルに lock (`mise.lock`) を書かない
 - 版は全部の桁まで書く (`1.27` や `latest` は mise が入れる版を決めるので、版がずれたかを確かめられない。手順は読まずに ⚠ で止まる)。Linux の
-  setup は版を書かずに `mise use -g go` で入れる (入っている版のまま。上げるのは `mise up go`) ので、版は Linux とは揃えない
-- `mise-tools` がすること: `mise where go@<版>` で入っているかを見て、無ければ apply で `mise install go@<版>` を打ち、読み直して確かめる。
+  setup は go を版を書かずに `mise use -g go` で入れ (入っている版のまま。上げるのは `mise up go`)、bottom は Nix で入れるので、版は Linux とは揃えない
+- `mise-tools` がすること: 道具ごとに `mise where <道具>@<版>` で入っているかを見て、無ければ apply で `mise install <道具>@<版>` を打ち、読み直して確かめる。
   mise は `%USERPROFILE%` で起こす (clone などの `mise.toml` を読まない)。同じ apply で手順 `mise` が mise を入れた直後で PATH に無ければ、
   winget の置き場 (`%LOCALAPPDATA%\Microsoft\WinGet\Packages\jdx.mise_…\mise\bin\mise.exe`) を見る
 - 知らせるだけのこと (行の ※。直すことに数えない):
-  - mise のグローバルの設定 (`mise ls --global --json`) で go の版が固定した版でない。`mise use -g go@<版>` で `config.toml` に書いた版が勝って
+  - mise のグローバルの設定 (`mise ls --global --json`) で道具の版が固定した版でない。`mise use -g <道具>@<版>` で `config.toml` に書いた版が勝って
     いる (このマシンだけ別の版にするなら、それでよい)・`dotfiles-tools.toml` がまだ置かれていない (手順 `files` が置く)
-  - 固定した版より新しい版がある。`mise latest go` で、mise の `minimum_release_age` (9d) を過ぎた版の中の最新と比べる (mise は go の版の
+  - 固定した版より新しい版がある。`mise latest <道具>` で、mise の `minimum_release_age` (9d) を過ぎた版の中の最新と比べる (mise は版の
     出た日を知っていて、猶予の中の版を隠す)。runner の `pin-updates` と `nix/scripts/windows-pin-updates.sh` (依存の更新の skill の口) には
     入れていない
 - `go install` で入れた道具: mise は go を起こすときに `GOBIN` を `%LOCALAPPDATA%\mise\installs\go\<版>\bin` (go の版ごとの置き場) にするので、
@@ -6920,10 +6921,10 @@ uv venv              # uv も mise.toml の版。uv は mise の python を見�
 
 上げるとき:
 
-1. Windows で `mise latest go` を打ち、猶予を過ぎた版の中の最新を見る (`mise ls-remote go` に版の一覧)。release notes
-   (`https://go.dev/doc/devel/release`) を見る
-2. `mise/dotfiles-tools.toml` の `go` の版を書き換えて PR を出す
-3. merge したら、Windows で `dotfiles --self-update apply` (`--steps files,mise-tools` で絞れる) を流し、`go version` が新しい版を出すことを確かめる
+1. Windows で `mise latest <道具>` を打ち、猶予を過ぎた版の中の最新を見る (`mise ls-remote <道具>` に版の一覧)。release notes
+   (bottom は `https://github.com/ClementTsang/bottom/releases`、go は `https://go.dev/doc/devel/release`) を見る
+2. `mise/dotfiles-tools.toml` の版を書き換えて PR を出す
+3. merge したら、Windows で `dotfiles --self-update apply` (`--steps files,mise-tools` で絞れる) を流し、`btm --version`・`go version` などが新しい版を出すことを確かめる
 
 ### mise の新しい版が出たとき
 
@@ -7018,25 +7019,25 @@ Tailscale の自動更新に任せる ([Tailscale を入れる](#tailscale-を�
 無人運転 (Run unattended) が off の Windows では、Tailscale は、ログオンしたユーザーのタスクトレイの Tailscale がつなぐまで tailnet につながらない。
 Windows を再起動するとログオンするまで tailnet から届かず、tailnet と localhost だけで受ける [sshd](#sshd) にも hc にも入れない。
 `tailscale/Set-TailscaleUnattended.ps1` は、Tailscale のシステムポリシー `HKLM\SOFTWARE\Policies\Tailscale` の `UnattendedMode` (文字列) を
-`always` にして、無人運転に決める (dotfiles-private の ADR 166 (`docs/adr/166_win_tailscale_unattended_*`))。`tailscale up --unattended` は、
+`always` にして、無人運転に決める (dotfiles-private の ADR 166 (`docs/adr/166_win_tailscale_unattended_*`)・ADR 186 (`docs/adr/186_win_tailscale_unattended_default_true_*`))。`tailscale up --unattended` は、
 ほかの flag も全部打ち直すことになるので使わない。
 
-- 書くのは runner の手順 `tailscale-unattended` (order 98。手順 `tailscale` で入れた後) で、ホストの値の `[tailscale] unattended = true` のマシンだけ。
-  道具の switch でなく値なので、書かなければ false (グループ all でも false)。効くのは `[tools] windowsTailscale` が on のとき:
+- 書くのは runner の手順 `tailscale-unattended` (order 98。手順 `tailscale` で入れた後) で、`[tools] windowsTailscale` が on のマシンは既定で書く (`[tailscale] unattended` の既定は true の opt-out 方式)。無人運転にしたくないホストだけ `unattended = false` を明示する:
 
   ```toml
   [tools]
   windowsTailscale = true
 
+  # 無人運転にしたくないホストだけ明示する (書かなければ true)
   [tailscale]
-  unattended = true
+  unattended = false
   ```
 
 - 無人運転 (tailscaled の prefs の `ForceDaemon`) が on なら:
   - Windows を起こすとログオンの前につながり、ログオフした後もつながったまま。tailnet の上では、無人運転が on になったときに Tailscale を使って
     いたユーザーの端末のまま (そのユーザーの tailnet のアカウントでつなぐ)
   - ポリシーで `always` にすると、タスクトレイの Tailscale のメニューから「Run unattended」が消え、トレイの設定からは切り替えられない。切るときは
-    ホストの値を false に戻す (下の「外す」)
+    ホストの値に `[tailscale] unattended = false` を書く (下の「外す」)
   - 同じ PC のほかの Windows のユーザーは、その間 Tailscale を使えない (Tailscale が「running in server mode」で断る)
 - tailscaled 自身がポリシーを `ForceDaemon` に当て、`ForceDaemon` が on になると、そのときのプロファイルを覚えて、次に Windows を起こしたときから
   ログオンの前につなぐ。Windows の Tailscale は、手で書いたレジストリの値をグループ ポリシーの更新を知らされるまで読まないので、書いた・外した後に
@@ -7044,8 +7045,8 @@ Windows を再起動するとログオンするまで tailnet から届かず、
   ので、Tailscale 越しの接続 (sshd・hc) は切れない**
 - 書くのは値が無いときだけ。ほかの値 (`never`・`user-decides` など。組織の管理 (グループ ポリシー・MDM) か手で書いたもの) があれば、書き換えずに
   ⚠ と ※ で知らせる
-- 書いたら、書いた記録 (`%LOCALAPPDATA%\dotfiles\state\tailscale-unattended.previous.json`。書く前の値で、いつも null) を残す。外すのは、ホストの値を
-  false に戻した (か書かない) ときで、記録があって値が `always` のままのときだけ (記録も消す)。dotfiles が書いていない値 (記録の無い値。同じ PC の
+- 書いたら、書いた記録 (`%LOCALAPPDATA%\dotfiles\state\tailscale-unattended.previous.json`。書く前の値で、いつも null) を残す。外すのは、ホストの値に
+  `[tailscale] unattended = false` を明示したときで、記録があって値が `always` のままのときだけ (記録も消す)。dotfiles が書いていない値 (記録の無い値。同じ PC の
   ほかのユーザーが書いた値も) は外さない
 - ポリシーを外しても、無人運転そのもの (`ForceDaemon`) は on のまま残る (値が無いときは、Tailscale は今の値を変えない)。切るなら、外した後に
   タスクトレイの Tailscale のメニューで「Run unattended」を外す (ps1 が ※ で知らせる)
@@ -7062,7 +7063,7 @@ Windows を再起動するとログオンするまで tailnet から届かず、
 | `Set-TailscaleUnattended -Check` (PowerShell) | 差を出すだけ。揃っていれば終了コード 0、差があれば 1 (dotfiles が書いていない値があって書き換えないときも 1)、レジストリを読めなければ 2 |
 | `Set-TailscaleUnattended` (PowerShell) | `always` を書く (値が無いときだけ。UAC の確認が出る)。書いた後に `tailscale syspolicy reload` |
 | `Set-TailscaleUnattended -Unattended unset` (PowerShell) | dotfiles が書いた `always` を外す (UAC の確認が出る) |
-| `dotfiles apply` (runner の手順 `tailscale-unattended`。order 98。`windowsTailscale` のマシンだけ) | ホストの値の `[tailscale] unattended` (true は `-Unattended always`、書かない・false は `-Unattended unset`) に揃える |
+| `dotfiles apply` (runner の手順 `tailscale-unattended`。order 98。`windowsTailscale` のマシンだけ) | ホストの値の `[tailscale] unattended` (書かない・true は `-Unattended always`、false は `-Unattended unset`) に揃える |
 
 確かめ方 (`dotfiles apply` で書いた後):
 
@@ -8339,6 +8340,7 @@ Windows dotfiles に宣言的な設定削除 → 自動撤去 (uninstall) を取
 
 - `opentofu/Install-OpenTofu.ps1`: OpenTofu `v1.13.12` (SHA-256 固定・公開 7 日猶予遵守) を `%LOCALAPPDATA%\Programs\opentofu\tofu.exe` へ配置し、ユーザー PATH に追加 (UAC なし)。
 - `tofu/provider/`: 純 Go (`CGO_ENABLED=0`) の自前 Provider (`registry.opentofu.org/pollenjp/windotfiles` v0.1.0)。ローカル `filesystem_mirror` (`%LOCALAPPDATA%\dotfiles\tofu\mirror\`) から完全オフライン解決する。Provider バイナリ更新時は `TF_DATA_DIR` のキャッシュと `.terraform.lock.hcl` の `windotfiles` ブロックのみを安全に再初期化する。
+  - 事前ビルド配布 (key12 Pre-release): 手順 `tofu-provider` (order 88) は、clone の `win/tofu/provider/release-key-paths.txt` から算出した 40 字 key に合う GitHub Pre-release `win-tofu-provider-<key12>` ([`.github/workflows/win-tofu-provider-release.yml`](../.github/workflows/win-tofu-provider-release.yml) が純 Go ビルド・SLSA attestation 付きで公開。gate は repo 変数 `WIN_TOFU_PROVIDER_PUBLISH=true` または `main` での手動 `workflow_dispatch` の `publish=true`、来歴確認は `gh attestation verify terraform-provider-windotfiles.exe -R pollenjp/dotfiles`) から `terraform-provider-windotfiles.exe` と `.sha256` を優先取得し、SHA-256 検証のうえ mirror へ配置する (`%LOCALAPPDATA%\dotfiles\tofu\provider-build.json` 一致時は再取得しない)。そのため Go 未導入の `minimum` PC でもそのまま動作する。Pre-release が 404 (初回公開前・未公開ブランチ・30 日超かつ最新 20 本外の GC 後) や取得不能のとき、および未 commit 変更時や `DOTFILES_TOFU_PROVIDER_LOCAL_BUILD=1` 指定時はローカルの `CGO_ENABLED=0 go build` へフォールバックする (`DOTFILES_TOFU_PROVIDER_BIN` で任意の事前ビルド済み exe を直接指定することもできる。取得できたアセットの SHA-256 が合わないときは差し替えを隠さないよう `go build` へ戻らず停止する)。
   - 共通機能: `origin = "installed" | "adopted"` 所有権保護、`ModifyPlan` 3-way 衝突ガード (`[DOTFILES_CONFLICT_3WAY]` + diff + 解決 3 択)、`sync.Once` 共有 `winget list` キャッシュ。
   - 全 10 リソース: `windotfiles_release_binary`・`windotfiles_managed_file`・`windotfiles_env_var`・`windotfiles_user_path`・`windotfiles_winget_package` (`version_policy = "exact" | "at_least"`)・`windotfiles_registry_value`・`windotfiles_msi_package`・`windotfiles_scheduled_task`・`windotfiles_skill_deploy`・`windotfiles_json_merge`。
 - `tofu/modules/base/`: `win/runner/groups.json` を `jsondecode` で読み込み、グループ (`minimum` / `almost` / `all`) と `[tools]` 上書きを扱う共通モジュール。

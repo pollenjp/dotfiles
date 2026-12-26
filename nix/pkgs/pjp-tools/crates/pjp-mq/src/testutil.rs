@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 
 use crate::model::{CallerInfo, Intent, IntentRecord, MergeMethod, ReleaseMode, iso};
 use crate::observe::{
-    CheckObs, CheckResult, MergeState, Mergeable, Observation, OpenPr, PrObs, PrState, Review,
-    TagObs,
+    CheckObs, CheckResult, MergeState, Mergeable, MirrorTimeline, Observation, OpenPr, PrObs,
+    PrState, Review, TagObs,
 };
 
 /// 偽の時計の始まり (2026-11-16T10:05:00+09:00)。
@@ -321,6 +321,8 @@ pub fn open_pr(number: u64, head: char) -> PrObs {
         merged_at: None,
         checks: vec![check("test", CheckResult::Pass)],
         checks_truncated: false,
+        labels: Vec::new(),
+        timeline: MirrorTimeline::default(),
     }
 }
 
@@ -396,10 +398,19 @@ pub fn other_pr(number: u64, head_ref: &str, files: &[&str]) -> OpenPr {
         files_truncated: false,
         checks: vec![check("test", CheckResult::Pass)],
         checks_truncated: false,
+        timeline: MirrorTimeline::default(),
     }
 }
 
 // ---- 偽の GitHub と hc ----
+
+/// 偽の `LABELED_EVENT`。
+#[derive(Debug, Clone)]
+pub struct FakeLabeledEvent {
+    pub label: String,
+    pub actor: Option<(String, &'static str)>,
+    pub created_at: i64,
+}
 
 /// 偽の GitHub の PR。
 #[derive(Debug, Clone)]
@@ -414,6 +425,10 @@ pub struct FakePr {
     pub branch: String,
     pub author: Option<(String, bool)>,
     pub labels: Vec<String>,
+    pub labeled_events: Vec<FakeLabeledEvent>,
+    pub force_pushed_at: Option<i64>,
+    pub commit_pushed_at: Option<i64>,
+    pub commit_committed_at: Option<i64>,
     pub files: Vec<String>,
     /// check の結果 (`SUCCESS`・`FAILURE`・`PENDING`・`NONE`)。
     pub check: &'static str,
@@ -441,6 +456,22 @@ pub struct FakeWorkflowRun {
 #[derive(Default)]
 pub struct State {
     pub prs: BTreeMap<u64, FakePr>,
+    /// GraphQL `viewer.login` (None のときは既定 `"alice"`、Some("") のときは viewer 不明を模擬)。
+    pub viewer_login: Option<String>,
+    /// repo に存在しないものとして扱い、`gh label create` を要するラベル名。
+    pub missing_labels: HashSet<String>,
+    /// 付与したラベル `(pr, label)`。
+    pub added_labels: Vec<(u64, String)>,
+    /// 作成したラベル。
+    pub created_labels: Vec<String>,
+    /// 削除したラベル `(pr, label)`。
+    pub removed_labels: Vec<(u64, String)>,
+    /// `gh pr edit --add-label` が落ちる文 (None なら通る)。
+    pub label_add_error: Option<String>,
+    /// `gh label create` が落ちる文 (None なら通る)。
+    pub label_create_error: Option<String>,
+    /// `gh pr edit --remove-label` が落ちる文 (None なら通る)。
+    pub label_remove_error: Option<String>,
     /// 既定 branch の head SHA (空なら `sha('0')`)。
     pub head_oid: String,
     /// 既定 branch の check (`""` は `"SUCCESS"` と同じ)。
@@ -482,6 +513,20 @@ pub struct State {
     pub crash_on_send: bool,
     /// `hc run` の argv。
     pub runs: Vec<Vec<String>>,
+    /// `hc run` が落ちる文 (None なら通る)。
+    pub hc_run_error: Option<String>,
+    /// `hc label` が落ちる文 (None なら通る)。
+    pub hc_label_error: Option<String>,
+    /// `hc run` が時間切れになる。
+    pub hc_run_timeout: bool,
+    /// `hc run` の直後に、道具の process が落ちる。
+    pub crash_after_hc_run: bool,
+    /// `herdr-app do space.new` の引数 JSON。
+    pub spaces_created: Vec<Value>,
+    /// `herdr-app do space.close` の引数 JSON。
+    pub spaces_closed: Vec<Value>,
+    /// `herdr-app do space.new` が落ちる文 (None なら通る)。
+    pub space_new_error: Option<String>,
     /// 使われている hc の端末の名前 (`hc run --name` が断る)。
     pub names: Vec<String>,
     /// 時刻 (始まりからの秒) が来たら、次に gh が打たれたときに起きること。
@@ -521,6 +566,10 @@ impl World {
                     branch: format!("feat/{number}"),
                     author: None,
                     labels: Vec::new(),
+                    labeled_events: Vec::new(),
+                    force_pushed_at: None,
+                    commit_pushed_at: Some(-600),
+                    commit_committed_at: Some(-600),
                     files: vec!["src/a.rs".to_owned()],
                     check: "SUCCESS",
                     merge_commit: None,
@@ -656,6 +705,32 @@ impl State {
         }
     }
 
+    fn timeline_json(p: &FakePr) -> Value {
+        let mut nodes: Vec<Value> = p
+            .labeled_events
+            .iter()
+            .map(|ev| {
+                let actor = match &ev.actor {
+                    Some((login, typename)) => json!({"__typename": typename, "login": login}),
+                    None => Value::Null,
+                };
+                json!({
+                    "__typename": "LabeledEvent",
+                    "createdAt": iso(at(ev.created_at)),
+                    "actor": actor,
+                    "label": {"name": ev.label},
+                })
+            })
+            .collect();
+        if let Some(fp) = p.force_pushed_at {
+            nodes.push(json!({
+                "__typename": "HeadRefForcePushedEvent",
+                "createdAt": iso(at(fp)),
+            }));
+        }
+        json!({"nodes": nodes})
+    }
+
     fn pr_json(&self, n: u64) -> Value {
         let Some(p) = self.prs.get(&n) else {
             return Value::Null;
@@ -675,8 +750,12 @@ impl State {
             "reviewDecision": null,
             "mergedAt": p.merged_at.map(|t| iso(at(t))),
             "mergeCommit": p.merge_commit.as_ref().map(|c| json!({"oid": c})),
+            "labels": {"nodes": p.labels.iter().map(|l| json!({"name": l})).collect::<Vec<_>>()},
+            "timelineItems": Self::timeline_json(p),
             "commits": {"nodes": [{"commit": {
                 "tree": {"oid": p.head_tree},
+                "committedDate": p.commit_committed_at.map(|t| iso(at(t))),
+                "pushedDate": p.commit_pushed_at.map(|t| iso(at(t))),
                 "statusCheckRollup": {"contexts": {
                     "pageInfo": {"hasNextPage": false}, "nodes": checks,
                 }}
@@ -757,9 +836,12 @@ impl State {
                 "reviewDecision": null,
                 "author": Self::author_json(&p.author),
                 "labels": {"nodes": p.labels.iter().map(|l| json!({"name": l})).collect::<Vec<_>>()},
+                "timelineItems": Self::timeline_json(p),
                 "files": {"pageInfo": {"hasNextPage": false}, "nodes": p.files.iter().map(|f| json!({"path": f})).collect::<Vec<_>>()},
                 "commits": {"nodes": [{"commit": {
                     "tree": {"oid": p.head_tree},
+                    "committedDate": p.commit_committed_at.map(|t| iso(at(t))),
+                    "pushedDate": p.commit_pushed_at.map(|t| iso(at(t))),
                     "statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": Self::checks_json(p.check)}}
                 }}]},
             })).collect::<Vec<_>>()},
@@ -777,9 +859,12 @@ impl State {
                     "mergedAt": p.merged_at.map(|t| iso(at(t))),
                     "author": Self::author_json(&p.author),
                     "labels": {"nodes": p.labels.iter().map(|l| json!({"name": l})).collect::<Vec<_>>()},
+                    "timelineItems": Self::timeline_json(p),
                     "files": {"pageInfo": {"hasNextPage": false}, "nodes": p.files.iter().map(|f| json!({"path": f})).collect::<Vec<_>>()},
                     "commits": {"nodes": [{"commit": {
                         "tree": {"oid": p.head_tree},
+                        "committedDate": p.commit_committed_at.map(|t| iso(at(t))),
+                        "pushedDate": p.commit_pushed_at.map(|t| iso(at(t))),
                         "statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": Self::checks_json(p.check)}}
                     }}]},
                     "mergeCommit": {
@@ -807,7 +892,12 @@ impl State {
                 errors.push(json!({"type": "NOT_FOUND", "path": ["repository", format!("pr_{n}")], "message": "Could not resolve"}));
             }
         }
-        let mut v = json!({"data": {"repository": repo}});
+        let viewer_v = match self.viewer_login.as_deref() {
+            Some("") => Value::Null,
+            Some(login) => json!({"login": login}),
+            None => json!({"login": "alice"}),
+        };
+        let mut v = json!({"data": {"viewer": viewer_v, "repository": repo}});
         if errors.is_empty() {
             return ok(&v.to_string());
         }
@@ -997,6 +1087,57 @@ impl State {
                 }
                 ok("")
             }
+            ["gh", "pr", "edit", n, "--repo", _, "--add-label", label] => {
+                if let Some(e) = &s.label_add_error {
+                    return fail(1, e);
+                }
+                if s.missing_labels.contains(*label) {
+                    return fail(1, &format!("label {label:?} not found\n"));
+                }
+                let n: u64 = n.parse().unwrap();
+                let actor = match s.viewer_login.as_deref() {
+                    Some("") => None,
+                    Some(v) => Some((v.to_owned(), "User")),
+                    None => Some(("alice".to_owned(), "User")),
+                };
+                let Some(p) = s.prs.get_mut(&n) else {
+                    return fail(1, "GraphQL: Could not resolve to a PullRequest\n");
+                };
+                if !p.labels.iter().any(|l| l == label) {
+                    p.labels.push((*label).to_owned());
+                }
+                p.labeled_events.push(FakeLabeledEvent {
+                    label: (*label).to_owned(),
+                    actor,
+                    created_at: now,
+                });
+                s.added_labels.push((n, (*label).to_owned()));
+                ok("")
+            }
+            ["gh", "pr", "edit", n, "--repo", _, "--remove-label", label] => {
+                if let Some(e) = &s.label_remove_error {
+                    return fail(1, e);
+                }
+                let n: u64 = n.parse().unwrap();
+                let Some(p) = s.prs.get_mut(&n) else {
+                    return fail(1, "GraphQL: Could not resolve to a PullRequest\n");
+                };
+                let before = p.labels.len();
+                p.labels.retain(|l| l != label);
+                if p.labels.len() == before {
+                    return fail(1, &format!("label {label:?} not found on pull request\n"));
+                }
+                s.removed_labels.push((n, (*label).to_owned()));
+                ok("")
+            }
+            ["gh", "label", "create", label, "--repo", _, ..] => {
+                if let Some(e) = &s.label_create_error {
+                    return fail(1, e);
+                }
+                s.missing_labels.remove(*label);
+                s.created_labels.push((*label).to_owned());
+                ok("")
+            }
             ["gh", "pr", "view", n, "--repo", _, "--json", _] => {
                 let n: u64 = n.parse().unwrap();
                 match s.prs.get(&n) {
@@ -1018,6 +1159,32 @@ impl State {
                     r#"{"error":{"kind":"not_found","message":"no such terminal"}}"#,
                 ),
             },
+            ["hc", "label", addr, pairs @ .., "--json"] => {
+                if let Some(e) = &s.hc_label_error {
+                    return fail(
+                        1,
+                        &json!({"error": {"kind": "failed", "message": e}}).to_string(),
+                    );
+                }
+                let Some(term) = s.terminals.get_mut(*addr) else {
+                    return fail(
+                        3,
+                        r#"{"error":{"kind":"not_found","message":"no such terminal"}}"#,
+                    );
+                };
+                if let Some(labels) = term["labels"].as_object_mut() {
+                    for pair in pairs {
+                        if let Some((k, v)) = pair.split_once('=') {
+                            if v.is_empty() {
+                                labels.remove(k);
+                            } else {
+                                labels.insert(k.to_owned(), Value::String(v.to_owned()));
+                            }
+                        }
+                    }
+                }
+                ok("{}")
+            }
             ["hc", "send", "--json", addr, "--", text] => {
                 s.sent.push(((*addr).to_owned(), (*text).to_owned()));
                 if s.crash_on_send {
@@ -1031,6 +1198,20 @@ impl State {
             ["hc", "server", "status", "--json"] => ok(r#"{"pid":1,"version":"0.1.23"}"#),
             ["hc", "run", ..] => {
                 s.runs.push(argv.to_vec());
+                if s.hc_run_timeout {
+                    return Output {
+                        code: None,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        timed_out: true,
+                    };
+                }
+                if let Some(e) = &s.hc_run_error {
+                    return fail(
+                        1,
+                        &json!({"error": {"kind": "failed", "message": e}}).to_string(),
+                    );
+                }
                 let name = a.iter().position(|x| *x == "--name").map(|i| a[i + 1]);
                 if name.is_some_and(|n| s.names.iter().any(|x| x == n)) {
                     return fail(
@@ -1038,7 +1219,28 @@ impl State {
                         r#"{"error":{"kind":"name_taken","message":"a live terminal is already named"}}"#,
                     );
                 }
+                if s.crash_after_hc_run {
+                    s.crash_after_hc_run = false;
+                    drop(s);
+                    panic!("偽の落下: hc run の直後");
+                }
                 ok(r#"{"address":"t99"}"#)
+            }
+            ["herdr-app", "commands"] => ok(
+                r#"[{"name":"space.new","args":[{"name":"name","required":false},{"name":"folder","required":false},{"name":"machine","required":false},{"name":"focus","required":false}]}]"#,
+            ),
+            ["herdr-app", "do", "space.new", body] => {
+                let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+                if let Some(e) = &s.space_new_error {
+                    return ok(&json!({"error": e}).to_string());
+                }
+                s.spaces_created.push(v);
+                ok(r#"{"space":"sp99","tab":"tb99"}"#)
+            }
+            ["herdr-app", "do", "space.close", body] => {
+                let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+                s.spaces_closed.push(v);
+                ok(r#"{"ok":true}"#)
             }
             ["gh", "auth", "status", ..] => ok(""),
             ["git", ..] => fail(1, ""),

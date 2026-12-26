@@ -34,12 +34,54 @@ use serde_json::Value;
 
 use crate::model::{
     CallerInfo, CircuitState, EventKind, Intent, IntentRecord, Lease, LeasePurpose, Level,
-    MergeMethod, OutboxEvent, ReleaseMode, RepoKey, USER_CONFIG, UserConfig, View, iso,
+    MergeMethod, OutboxEvent, ReleaseMode, RepoKey, USER_CONFIG, UserConfig, View, iso, jst_date,
 };
 
 const INTENTS: &str = "intents.jsonl";
 const CIRCUIT: &str = "circuit.json";
 const VIEW: &str = "view.json";
+const MIRROR_STATE: &str = "mirror_state.json";
+/// 警告 dedup キーの保持上限 (古いものから落とす)。
+const MAX_MIRROR_WARNED: usize = 200;
+
+/// PR ラベルミラーの軽量状態 (`mirror_state.json`)。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MirrorState {
+    /// 未完了の合成承認または要クリーンアップラベルが残っているか。
+    pub has_work: bool,
+    /// 監査ログへ出力済みの検証不合格キー (毎 tick の洪水防止)。
+    pub warned: Vec<String>,
+}
+
+impl MirrorState {
+    pub fn to_json(&self) -> Value {
+        serde_json::json!({
+            "schema": crate::model::SCHEMA,
+            "has_work": self.has_work,
+            "warned": self.warned,
+        })
+    }
+
+    pub fn from_json(v: &Value) -> Self {
+        Self {
+            has_work: v["has_work"].as_bool().unwrap_or(false),
+            warned: crate::model::str_list(&v["warned"]),
+        }
+    }
+
+    /// `key` が未記録なら追加して `true` (既出なら `false`)。
+    pub fn mark_warned(&mut self, key: &str) -> bool {
+        if self.warned.iter().any(|k| k == key) {
+            return false;
+        }
+        self.warned.push(key.to_owned());
+        if self.warned.len() > MAX_MIRROR_WARNED {
+            let excess = self.warned.len() - MAX_MIRROR_WARNED;
+            self.warned.drain(..excess);
+        }
+        true
+    }
+}
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -184,12 +226,11 @@ impl Store {
         what: &str,
         detail: Value,
     ) -> Result<()> {
-        let d = now.to_jst();
         let path = self
             .boxes
             .root
             .join("log")
-            .join(format!("{:04}-{:02}-{:02}.jsonl", d.year, d.month, d.day));
+            .join(format!("{}.jsonl", jst_date(now)));
         let mut v =
             serde_json::json!({"schema": crate::model::SCHEMA, "at": iso(now), "what": what});
         if let Some(k) = repo {
@@ -276,6 +317,7 @@ impl RepoStore {
         let (events, bad_events) = self.files.events(None)?;
         bad += bad_events;
         let circuit = self.circuit()?;
+        let mirror_state = self.mirror_state()?;
         let mut s = LocalState {
             key: self.key.clone(),
             intents,
@@ -285,6 +327,7 @@ impl RepoStore {
             waiting: BTreeSet::new(),
             unreachable: BTreeSet::new(),
             bad_lines: bad,
+            mirror_has_work: mirror_state.has_work,
         };
         let live = store.live_waiters();
         for c in s.pending_callers() {
@@ -336,6 +379,13 @@ impl RepoStore {
         Ok(Ok(want))
     }
 
+    /// 札を上書きする (呼び出し元が `exec_lock` を持ち、直前に自分が取った札の持ち主・端末住所を確定させるとき)。
+    pub fn replace_lease(&self, want: Lease) -> Result<Lease> {
+        let _held = self.files.state_lock()?;
+        write_json(&self.files.dir.join(LEASE), &want.to_json())?;
+        Ok(want)
+    }
+
     /// 札を外す (無ければ何もしない)。
     pub fn drop_lease(&self) -> Result<()> {
         let _held = self.files.state_lock()?;
@@ -371,6 +421,25 @@ impl RepoStore {
     pub fn view(&self) -> Result<Option<Value>> {
         read_json(&self.files.dir.join(VIEW))
     }
+
+    pub fn mirror_state(&self) -> Result<MirrorState> {
+        Ok(read_json(&self.files.dir.join(MIRROR_STATE))?
+            .map(|v| MirrorState::from_json(&v))
+            .unwrap_or_default())
+    }
+
+    /// `mirror_state.json` を読み直して `change` で変え、必要時だけ書く (`mirror.enabled = false` で空ならファイルを作らない)。
+    pub fn update_mirror_state<T>(&self, change: impl FnOnce(&mut MirrorState) -> T) -> Result<T> {
+        let _held = self.files.state_lock()?;
+        let path = self.files.dir.join(MIRROR_STATE);
+        let existed = path.exists();
+        let mut m = self.mirror_state()?;
+        let out = change(&mut m);
+        if existed || m.has_work || !m.warned.is_empty() {
+            write_json(&path, &m.to_json())?;
+        }
+        Ok(out)
+    }
 }
 
 /// 番の知らせを送れなかった宛先に、番を渡さない長さ (秒)。過ぎたら、もう一度渡してみる。
@@ -390,6 +459,8 @@ pub struct LocalState {
     pub unreachable: BTreeSet<String>,
     /// 読めなかった行の数。
     pub bad_lines: usize,
+    /// 前回観測で未完了のミラー承認または要クリーンアップラベルが残っていたか。
+    pub mirror_has_work: bool,
 }
 
 /// 同じ PR の待っている merge の依頼を 1 つにまとめたもの。
@@ -611,6 +682,7 @@ mod tests {
             waiting: BTreeSet::new(),
             unreachable: BTreeSet::new(),
             bad_lines: 0,
+            mirror_has_work: false,
         }
     }
 
@@ -725,6 +797,7 @@ mod tests {
             reason: String::new(),
             intent_ids: Vec::new(),
             dispatch: None,
+            worker: None,
         };
         assert_eq!(repo.lease().unwrap(), None);
         assert!(repo.take_lease(lease("a", 100), at(0)).unwrap().is_ok());
@@ -797,5 +870,26 @@ mod tests {
         let (lines, bad) = read_jsonl(&path, None).unwrap();
         assert_eq!((lines.len(), bad), (1, 0));
         assert_eq!(lines[0]["what"], "tick");
+    }
+
+    #[test]
+    fn worker_daily_persists_across_reload_and_resets_next_day() {
+        let f = Fake::quiet();
+        let store = Store::open(&f).unwrap();
+        let repo = store.repo(&RepoKey::parse("owner/demo-repo").unwrap());
+        assert_eq!(repo.circuit().unwrap().worker_daily_count(at(0)), 0);
+        assert_eq!(
+            repo.update_circuit(|c| c.record_worker_spawn(at(0)))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            repo.update_circuit(|c| c.record_worker_spawn(at(30)))
+                .unwrap(),
+            2
+        );
+        let loaded = repo.load(&store, at(60)).unwrap();
+        assert_eq!(loaded.circuit.worker_daily_count(at(60)), 2);
+        assert_eq!(loaded.circuit.worker_daily_count(at(86_400)), 0);
     }
 }

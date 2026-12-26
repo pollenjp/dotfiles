@@ -58,7 +58,7 @@
 //! clearClaudeEntrypoint = true  # T3 Code の Claude に CLAUDE_CODE_ENTRYPOINT="" を渡す (書かなければ false)。効くのは [tools] windowsT3Code = true のとき
 //!
 //! [tailscale]
-//! unattended = true             # Tailscale の無人運転のポリシー (HKLM の UnattendedMode) を always にする (書かなければ false で、dotfiles が書いた値を外す)。効くのは [tools] windowsTailscale = true のとき
+//! unattended = true             # Tailscale の無人運転のポリシー (HKLM の UnattendedMode) を always にするか (true・false。書かなければ true。false は dotfiles が書いた値を外す)。効くのは [tools] windowsTailscale = true のとき
 //!
 //! [ccPages]
 //! port = 7778                   # cc-pages の待ち受けの port (1〜65535。書かなければ null で、cc-pages の既定の 7777)。status line の 📄top と footer の規則も同じ値
@@ -1059,9 +1059,9 @@ pub struct HostValues {
     /// T3 Code の Claude に `CLAUDE_CODE_ENTRYPOINT=""` を渡すか (`[t3Code] clearClaudeEntrypoint`。書かなければ false)。クレジットを使う間
     /// だけの手当て (dotfiles-private の docs/adr/091_t3_code_opt_in_*)。Linux の `dotfiles.t3Code.clearClaudeEntrypoint` と同じ
     pub t3_clear_claude_entrypoint: bool,
-    /// Tailscale の無人運転 (Run unattended) のポリシーを always にするか (`[tailscale] unattended`。書かなければ false)。道具の switch でなく
-    /// 値にするのは、グループ all でも既定を off にするため (all は道具の switch を全部 on にする)。使うのは道具の switch `windowsTailscale` の手順
-    /// tailscale-unattended だけ (true なら HKLM のポリシー UnattendedMode を always にし、false なら dotfiles が書いた always だけを外す)
+    /// Tailscale の無人運転 (Run unattended) のポリシーを always にするか (`[tailscale] unattended`。書かなければ true。opt-out 方式)。
+    /// 効くのは道具の switch `windowsTailscale` が on のときで、true なら HKLM のポリシー UnattendedMode を always にし、
+    /// false なら dotfiles が書いた always だけを外す
     pub tailscale_unattended: bool,
     /// 電源とスクリーンセーバーの値 (`[power]`。書かなければ `PowerValues::default` の値)。使うのは道具の switch `windowsPower` の手順 power だけ
     pub power: PowerValues,
@@ -1106,7 +1106,7 @@ impl HostValues {
             sshd_allow_from: None,
             sshd_tailnet_tcp_ports: None,
             t3_clear_claude_entrypoint: false,
-            tailscale_unattended: false,
+            tailscale_unattended: true,
             power: PowerValues::default(),
             wsl: WslValues::default(),
             cc_pages_port: None,
@@ -1900,7 +1900,7 @@ fn parse_tailscale(v: &toml::Value) -> Result<bool, String> {
         ));
     }
     match t.get("unattended") {
-        None => Ok(false),
+        None => Ok(true),
         Some(v) => v.as_bool().ok_or_else(|| {
             "[tailscale] の unattended は true か false で書いてください".to_string()
         }),
@@ -2374,7 +2374,7 @@ pub fn parse_with_version(
         Some(v) => parse_t3_code(v).map_err(fail)?,
     };
     let tailscale_unattended = match t.get("tailscale") {
-        None => false,
+        None => true,
         Some(v) => parse_tailscale(v).map_err(fail)?,
     };
     let power = match t.get("power") {
@@ -2608,14 +2608,14 @@ mod tests {
         assert!(e.contains("[t3Code] の表"), "{e}");
     }
 
-    /// [tailscale] unattended は道具の switch でなく値: 書かなければ false で、グループ all でも false (道具の switch は all で全部 on になる)
+    /// [tailscale] unattended は既定 true (opt-out): 未指定でも true で、unattended = false を明示したときだけ false になる
     #[test]
-    fn tailscale_unattended_defaults_to_false_even_in_all() {
+    fn tailscale_unattended_defaults_to_true_and_allows_opt_out() {
         let h = host("[tools]\nwindowsTailscale = true\n[tailscale]\nunattended = true\n").unwrap();
         assert!(h.tool("windowsTailscale"));
         assert!(h.tailscale_unattended);
-        assert!(!host("").unwrap().tailscale_unattended);
-        assert!(!host("[tailscale]\n").unwrap().tailscale_unattended);
+        assert!(host("").unwrap().tailscale_unattended);
+        assert!(host("[tailscale]\n").unwrap().tailscale_unattended);
         assert!(
             !host("[tailscale]\nunattended = false\n")
                 .unwrap()
@@ -2623,8 +2623,11 @@ mod tests {
         );
         let all = host("group = \"all\"\n").unwrap();
         assert!(all.tool("windowsTailscale"));
-        assert!(!all.tailscale_unattended);
-        assert!(!HostValues::missing(Path::new("h.toml"), groups()).tailscale_unattended);
+        assert!(all.tailscale_unattended);
+        let all_off = host("group = \"all\"\n[tailscale]\nunattended = false\n").unwrap();
+        assert!(all_off.tool("windowsTailscale"));
+        assert!(!all_off.tailscale_unattended);
+        assert!(HostValues::missing(Path::new("h.toml"), groups()).tailscale_unattended);
         let e = host("[tailscale]\nunattended = \"always\"\n").unwrap_err();
         assert!(
             e.contains("[tailscale] の unattended は true か false"),

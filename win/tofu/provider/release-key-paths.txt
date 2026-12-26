@@ -1,0 +1,6 @@
+# Go Provider (terraform-provider-windotfiles) の Release の key を作るパス (1 行 1 つ。repo の root からの相対パス。dir でもファイルでもよい。# で始まる行と空行は読まない)。
+#
+# key は、1 つならその git の object (dir は tree・ファイルは blob) の hash (git rev-parse HEAD:<パス>)、2 つ以上なら「<パス> <hash>」の行
+# (LF で終える) をこの並びでつないだ字の SHA-256 の頭 40 字 (小文字の 16 進。.github/scripts/tree-key.sh)。
+# win/tofu/provider は独立した Go module で外のローカル package を読まないため、この dir 1 つで exe の中身が決まる。並びや中身を変えると key が変わり、Release を作り直す。
+win/tofu/provider

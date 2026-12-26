@@ -19,8 +19,11 @@
 pub mod cli;
 pub mod decide;
 pub mod execute;
+pub mod labels;
+pub mod mirror;
 pub mod model;
 pub mod observe;
+pub mod release_worker;
 pub mod store;
 pub mod who;
 pub mod worker;

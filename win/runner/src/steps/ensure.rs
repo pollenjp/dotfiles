@@ -547,11 +547,11 @@ pub const SPECS: &[EnsureSpec] = &[
             "[段 1: コマンド] 入れるには dotfiles apply --steps wsl を流し直す (PowerShell の Install-Wsl には、ホストの値と同じ -Distribution・-Name を渡す。WSL の機能は UAC の確認で「はい」を押す。SSH の会話では出せないので、デスクトップの端末で流す)",
         ],
     },
-    // Tailscale の無人運転 (Run unattended) のシステムポリシー。ホストの値の [tailscale] unattended が true なら HKLM\SOFTWARE\Policies\Tailscale の
-    // UnattendedMode を always にし (値が無いときだけ書く。ps1 が System32 の Windows PowerShell を UAC で昇格させる)、書かなければ・false なら
-    // dotfiles が書いた always だけを外す (書いた記録は ps1 が %LOCALAPPDATA%\dotfiles\state\tailscale-unattended.previous.json に置く)。書いた・
-    // 外した後は ps1 が tailscale syspolicy reload で Tailscale に読み直させる (サービスは再起動しないので、Tailscale 越しの接続は切れない)。
-    // Tailscale を入れる手順 tailscale (96) の後に流す
+    // Tailscale の無人運転 (Run unattended) のシステムポリシー。ホストの値の [tailscale] unattended が true (書かなければ true) なら
+    // HKLM\SOFTWARE\Policies\Tailscale の UnattendedMode を always にし (値が無いときだけ書く。ps1 が System32 の Windows PowerShell を UAC で
+    // 昇格させる)、false なら dotfiles が書いた always だけを外す (書いた記録は ps1 が
+    // %LOCALAPPDATA%\dotfiles\state\tailscale-unattended.previous.json に置く)。書いた・外した後は ps1 が tailscale syspolicy reload で
+    // Tailscale に読み直させる (サービスは再起動しないので、Tailscale 越しの接続は切れない)。Tailscale を入れる手順 tailscale (96) の後に流す
     EnsureSpec {
         id: "tailscale-unattended",
         order: 98,
@@ -580,7 +580,7 @@ pub const SPECS: &[EnsureSpec] = &[
     },
 ];
 
-/// 手順 tailscale-unattended に渡す、ホストの値の [tailscale] unattended (true なら always、書かなければ・false なら unset。unset は dotfiles が
+/// 手順 tailscale-unattended に渡す、ホストの値の [tailscale] unattended (書かなければ・true なら always、false なら unset。unset は dotfiles が
 /// 書いた always だけを外す)
 fn tailscale_unattended_params(h: &HostValues) -> Vec<(&'static str, String)> {
     let value = if h.tailscale_unattended {
@@ -2195,16 +2195,16 @@ mod tests {
         assert_eq!(ends(&calls), vec!["-Check", ""]);
     }
 
-    /// tailscale-unattended: ホストの値の [tailscale] unattended (書かなければ false) を -Unattended always・unset にして、-Check にも揃える流れにも
-    /// 渡す。道具の switch は windowsTailscale (Tailscale を入れる手順 tailscale と同じ) で、order は入れる手順 (96) の後の 98。書く・外す締めの行は
-    /// どちらも「→ Set-TailscaleUnattended で揃える」を含むので、apply は ps1 を流し直す (UAC を先に知らせる)。dotfiles が書いていない値は揃えずに知らせる
+    /// tailscale-unattended: ホストの値の [tailscale] unattended (書かなければ true、false を明示したときだけ unset) を -Unattended always・unset にして、
+    /// -Check にも揃える流れにも渡す。道具の switch は windowsTailscale (Tailscale を入れる手順 tailscale と同じ) で、order は入れる手順 (96) の後の 98。
+    /// 書く・外す締めの行はどちらも「→ Set-TailscaleUnattended で揃える」を含むので、apply は ps1 を流し直す (UAC を先に知らせる)。dotfiles が書いていない値は揃えずに知らせる
     #[test]
     fn tailscale_unattended_passes_the_host_value_and_follows_the_closing_lines() {
         let groups = Groups::embedded().unwrap();
         let default = HostValues::missing(Path::new("h.toml"), groups.clone());
         assert_eq!(
             tailscale_unattended_params(&default),
-            vec![("Unattended", "unset".to_string())]
+            vec![("Unattended", "always".to_string())]
         );
         let on = crate::host::parse(
             "[tools]\nwindowsTailscale = true\n[tailscale]\nunattended = true\n",
@@ -2216,10 +2216,31 @@ mod tests {
             tailscale_unattended_params(&on),
             vec![("Unattended", "always".to_string())]
         );
-        // グループ all でも、書かなければ unset (道具の switch と違い、all で on にならない)
-        let all = crate::host::parse("group = \"all\"\n", Path::new("h.toml"), groups).unwrap();
+        let off = crate::host::parse(
+            "[tools]\nwindowsTailscale = true\n[tailscale]\nunattended = false\n",
+            Path::new("h.toml"),
+            groups.clone(),
+        )
+        .unwrap();
+        assert_eq!(
+            tailscale_unattended_params(&off),
+            vec![("Unattended", "unset".to_string())]
+        );
+        // グループ all でも既定は always、unattended = false を明示すれば unset
+        let all =
+            crate::host::parse("group = \"all\"\n", Path::new("h.toml"), groups.clone()).unwrap();
         assert_eq!(
             tailscale_unattended_params(&all),
+            vec![("Unattended", "always".to_string())]
+        );
+        let all_off = crate::host::parse(
+            "group = \"all\"\n[tailscale]\nunattended = false\n",
+            Path::new("h.toml"),
+            groups,
+        )
+        .unwrap();
+        assert_eq!(
+            tailscale_unattended_params(&all_off),
             vec![("Unattended", "unset".to_string())]
         );
 
@@ -2266,10 +2287,10 @@ mod tests {
             let (o, out, calls) = run("tailscale-unattended", &sys(drift, (0, vec![])), APPLY);
             assert_eq!(o, vec![Outcome::new(Kind::Ok, "揃えた")], "{line}");
             assert_eq!(ends(&calls), vec!["-Check", ""]);
-            // 書かないホスト (既定) の値を、-Check にも揃える流れにも渡す
+            // 書かないホスト (既定 true) の値を、-Check にも揃える流れにも渡す
             for c in &calls {
                 assert!(
-                    c.contains("Set-TailscaleUnattended.ps1' -Unattended 'unset'"),
+                    c.contains("Set-TailscaleUnattended.ps1' -Unattended 'always'"),
                     "{c}"
                 );
             }

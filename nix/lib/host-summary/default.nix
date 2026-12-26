@@ -1079,7 +1079,7 @@ let
           {
             k = "Tailscale の無人運転のポリシーを書くか ([tailscale] unattended)";
             v =
-              if (toml.tailscale or { }).unattended or false then
+              if (toml.tailscale or { }).unattended or true then
                 "書く (always。効くのは windowsTailscale が効くとき)"
               else
                 "書かない (dotfiles が書いた値は外す)";

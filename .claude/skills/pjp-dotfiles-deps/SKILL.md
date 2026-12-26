@@ -39,7 +39,7 @@ dotfiles の依存の更新の、この repo 固有の手順と設定 (repo の�
 | `nix/pkgs/herdr-core/`・`nix/pkgs/codex/`・`nix/pkgs/claude-code/` の fetchurl | 版は隣の `releases.json` に固定し、Windows に固定した版 (pins) で見る。印 `# release-source:` を置かない (build の確かめは `[[checks]]` のまま流れる) |
 | `nix/pkgs/superpowers/` | agy・Codex に配る superpowers の skill。`release.json` の固定を、Claude Code の plugin の版と揃えて手で上げる (`nix/README.md` の「superpowers を agy・Codex に配る」) |
 | mise のグローバルの道具 (go・node・usage) | repo に版を書いていない。ここでは上げず、merge の後の反映で案内する (「反映」)。claude は mise でなく pins の claude-code |
-| Windows の mise の go (`win/mise/dotfiles-tools.toml`) | 版は repo に固定しているが、repo の口に入れていない (新しい版は Windows の runner の手順 `mise-tools` が知らせる)。上げるときは `win/README.md` の「mise で入れる道具 (go)」の「上げるとき」 |
+| Windows の mise の道具 (`win/mise/dotfiles-tools.toml` の bottom・go) | 版は repo に固定しているが、repo の口に入れていない (新しい版は Windows の runner の手順 `mise-tools` が知らせる)。上げるときは `win/README.md` の「mise で入れる道具」の「上げるとき」 |
 
 ほかの対象 (`nix/flake.lock`・印 `# release-source:` のある `nix/pkgs/ntn`・GitHub Actions・Go の検査の道具の `.github/mise.toml` と `mise.lock`) は、
 依存の更新の skill のいつもの扱いのまま。`go.mod` の `go` の行は下限で、標準ライブラリの脆弱性でも上げない (上げるのは `.github/mise.toml` の go と、
@@ -115,6 +115,6 @@ merge の後に、ユーザーが各マシンで打つ。Claude は打たない 
 - Windows に固定した版は setup が触らない。Windows で `dotfiles --self-update apply` を流す。名前ごとの揃い方は `references/windows-pins.md` の
   「merge の後」
 - mise のグローバルの go・node は setup が上げない (agy だけ猶予 1 日で上げる)。依存の更新の skill の PC の範囲の案 (上げ先と打つコマンド) を
-  見せ、ユーザーの了承を得てから `mise up go node` を打つ (mise の猶予が効く)。了承が無ければ打たない。Windows の go は `mise up` で上げず、
+  見せ、ユーザーの了承を得てから `mise up go node` を打つ (mise の猶予が効く)。了承が無ければ打たない。Windows の mise の道具 (bottom・go) は `mise up` で上げず、
   `win/mise/dotfiles-tools.toml` の版を上げる PR の merge の後に `dotfiles --self-update apply` が入れる
 - 設定グループ・道具の switch で入れないホスト (`nix/README.md` の「設定グループ」) では、その道具を setup も switch も runner も揃えない
