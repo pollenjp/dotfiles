@@ -142,7 +142,8 @@ README.md 「適用 > 新規マシンの手順」を対話的に実行する。
   setup.sh --update        「既存マシン更新」をそのまま実行 (switch + 冪等な手順)
   setup.sh --steps a,b,c   指定した手順だけ実行 (id は --list で確認)
   setup.sh --list          手順の一覧を出す
-  setup.sh --self-update   本体と skill などの clone を git で最新にしてから続ける (下記)
+  setup.sh --self-update       本体と skill などの clone を git で最新にしてから続ける (下記)
+  setup.sh --self-update-only  本体と skill などの clone の更新だけを行って終了する (下記)
   setup.sh --flake-update  「flake.lock を更新」を手順に足す (下記)
   setup.sh --host <名前>   対象ホスト (既定は下の順で決める。決まらなければ止まる)
   setup.sh --which-host    対象ホストと決め方 (タブ区切り) を出して終わる
@@ -181,6 +182,7 @@ dotfiles-private (private な repo) の取得:
 
 本体の更新 (このファイルは本体への symlink なので、更新 = 本体の git pull):
   setup.sh --self-update            fetch -> fast-forward -> 新しい自分で続行
+  setup.sh --self-update-only       本体と clone の更新だけを行って終了 (非対話でも動く)
   setup.sh --self-update --update   最新にしてから home-manager switch
 
   未 commit の変更 / detached HEAD / upstream 無し / fast-forward できない
@@ -1140,6 +1142,7 @@ build_rebuild_args() {
   case ${mode} in
     new-machine) rebuild_args+=(--new-machine) ;;
     update) rebuild_args+=(--update) ;;
+    self-update-only) rebuild_args+=(--self-update-only) ;;
     steps) rebuild_args+=("--steps=${steps_arg}") ;;
     list) rebuild_args+=(--list) ;;
     which-host) rebuild_args+=(--which-host) ;;
@@ -2940,21 +2943,185 @@ execute() {
   return 0
 }
 
+# --update / --new-machine の全手順完走時 (--dry-run を除く) に、適用済みの版番号・commit・日時を
+# ~/.local/state/dotfiles/applied.json へ原子的に記録する (既存の applied_migrations は保持する)。
+# 既存ファイルが壊れている場合は破壊を避けて警告だけ出す。macOS の bash 3.2 でも動く。
+applied_state_file="${HOME}/.local/state/dotfiles/applied.json"
+record_applied_state() {
+  local version_file="${repo_dir}/VERSION" ver="" commit="" updated_at="" jq_bin="" state_dir="" tmp=""
+  local preserved=""
+  if [[ ! -f ${version_file} ]]; then
+    warn "${version_file} が無いため ${applied_state_file} を更新しませんでした。"
+    return 0
+  fi
+  ver=$(tr -d '[:space:]' <"${version_file}")
+  if [[ ! ${ver} =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+    warn "${version_file} が SemVer 形式ではないため ${applied_state_file} を更新しませんでした: ${ver}"
+    return 0
+  fi
+  if have git && git -C "${repo_dir}" rev-parse --is-inside-work-tree &>/dev/null; then
+    commit=$(git -C "${repo_dir}" rev-parse HEAD 2>/dev/null || true)
+    if [[ ! ${commit} =~ ^[0-9a-f]{40}$ ]]; then
+      commit=""
+    fi
+  fi
+  updated_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  if have jq; then
+    jq_bin="jq"
+  elif [[ -x ${HOME}/.nix-profile/bin/jq ]]; then
+    jq_bin="${HOME}/.nix-profile/bin/jq"
+  fi
+  state_dir=$(dirname "${applied_state_file}")
+  mkdir -p "${state_dir}" || {
+    warn "${state_dir} を作れないため ${applied_state_file} を更新しませんでした。"
+    return 0
+  }
+  tmp=$(mktemp "${applied_state_file}.tmp.XXXXXX") || {
+    warn "${applied_state_file} の一時ファイルを作れませんでした。"
+    return 0
+  }
+  if [[ -n ${jq_bin} ]]; then
+    if [[ -f ${applied_state_file} ]]; then
+      if ! "${jq_bin}" -e 'type == "object" and ((.applied_migrations // {}) | type == "object")' "${applied_state_file}" >/dev/null 2>&1; then
+        rm -f "${tmp}"
+        warn "${applied_state_file} が壊れているため更新しませんでした。中身を確認してください。"
+        return 0
+      fi
+      # dotfiles-ref.LINT.IfChange(applied-state-schema)
+      # shellcheck disable=SC2016 # jq 変数 ($ver・$commit・$at) は jq が展開する
+      if ! "${jq_bin}" --arg ver "${ver}" --arg commit "${commit}" --arg at "${updated_at}" '
+        {
+          schema_version: 1,
+          version: $ver,
+          commit: $commit,
+          updated_at: $at,
+          applied_migrations: (.applied_migrations // {})
+        }
+      ' "${applied_state_file}" >"${tmp}"; then
+        # dotfiles-ref.LINT.ThenChange(win/runner/src/applied_state.rs:applied-state-schema, tools/dotfiles-migrations/internal/migrations/state.go:applied-state-schema)
+        rm -f "${tmp}"
+        warn "${applied_state_file} の生成に失敗しました。"
+        return 0
+      fi
+    else
+      # shellcheck disable=SC2016 # jq 変数 ($ver・$commit・$at) は jq が展開する
+      if ! "${jq_bin}" -n --arg ver "${ver}" --arg commit "${commit}" --arg at "${updated_at}" '
+        {
+          schema_version: 1,
+          version: $ver,
+          commit: $commit,
+          updated_at: $at,
+          applied_migrations: {}
+        }
+      ' >"${tmp}"; then
+        rm -f "${tmp}"
+        warn "${applied_state_file} の生成に失敗しました。"
+        return 0
+      fi
+    fi
+  else
+    if [[ ! -f ${applied_state_file} ]]; then
+      printf '{\n  "schema_version": 1,\n  "version": "%s",\n  "commit": "%s",\n  "updated_at": "%s",\n  "applied_migrations": {}\n}\n' \
+        "${ver}" "${commit}" "${updated_at}" >"${tmp}"
+    else
+      # jq が無い環境でも、既存 applied.json から applied_migrations の JSON オブジェクト部分を抽出して保持する
+      if ! preserved=$(awk '
+        { text = text (NR > 1 ? "\n" : "") $0 }
+        END {
+          idx = index(text, "\"applied_migrations\"")
+          if (idx == 0) {
+            if (text ~ /^[[:space:]]*\{[[:space:]]*.*[\}][[:space:]]*$/) {
+              print "{}"
+              exit 0
+            }
+            exit 1
+          }
+          rest = substr(text, idx + length("\"applied_migrations\""))
+          colon = index(rest, ":")
+          if (colon == 0) exit 1
+          rest = substr(rest, colon + 1)
+          sub(/^[[:space:]]+/, "", rest)
+          if (substr(rest, 1, 1) != "{") exit 1
+          depth = 0
+          in_str = 0
+          esc = 0
+          out = ""
+          n = length(rest)
+          for (i = 1; i <= n; i++) {
+            c = substr(rest, i, 1)
+            out = out c
+            if (in_str) {
+              if (esc) { esc = 0 }
+              else if (c == "\\") { esc = 1 }
+              else if (c == "\"") { in_str = 0 }
+            } else {
+              if (c == "\"") { in_str = 1 }
+              else if (c == "{") { depth++ }
+              else if (c == "}") {
+                depth--
+                if (depth == 0) {
+                  print out
+                  exit 0
+                }
+              }
+            }
+          }
+          exit 1
+        }
+      ' "${applied_state_file}"); then
+        rm -f "${tmp}"
+        warn "${applied_state_file} が壊れているか jq が無いため更新しませんでした。中身を確認してください。"
+        return 0
+      fi
+      printf '{\n  "schema_version": 1,\n  "version": "%s",\n  "commit": "%s",\n  "updated_at": "%s",\n  "applied_migrations": %s\n}\n' \
+        "${ver}" "${commit}" "${updated_at}" "${preserved}" >"${tmp}"
+    fi
+  fi
+  if ! mv -f "${tmp}" "${applied_state_file}"; then
+    rm -f "${tmp}"
+    warn "${applied_state_file} の置き換えに失敗しました。"
+    return 0
+  fi
+}
+
 ##########
 # main   #
 ##########
 
 while [[ $# -gt 0 ]]; do
   case $1 in
-    --new-machine) mode=new-machine ;;
-    --update) mode=update ;;
+    --new-machine)
+      if [[ ${mode} == self-update-only ]]; then
+        die "--self-update-only は --new-machine と併用できません"
+      fi
+      mode=new-machine
+      ;;
+    --update)
+      if [[ ${mode} == self-update-only ]]; then
+        die "--self-update-only は --update と併用できません"
+      fi
+      mode=update
+      ;;
+    --self-update-only)
+      if [[ -n ${mode} && ${mode} != self-update-only ]]; then
+        die "--self-update-only は --${mode} と併用できません"
+      fi
+      self_update=1
+      mode=self-update-only
+      ;;
     --steps)
+      if [[ ${mode} == self-update-only ]]; then
+        die "--self-update-only は --steps と併用できません"
+      fi
       shift
       [[ $# -gt 0 ]] || die "--steps に手順 id を渡してください (一覧は --list)"
       steps_arg=$1
       mode=steps
       ;;
     --steps=*)
+      if [[ ${mode} == self-update-only ]]; then
+        die "--self-update-only は --steps と併用できません"
+      fi
       steps_arg=${1#*=}
       mode=steps
       ;;
@@ -2985,8 +3152,18 @@ while [[ $# -gt 0 ]]; do
     --self-update) self_update=1 ;;
     --flake-update) flake_update=1 ;;
     --dry-run) dry_run=1 ;;
-    --list) mode=list ;;
-    --which-host) mode=which-host ;;
+    --list)
+      if [[ ${mode} == self-update-only ]]; then
+        die "--self-update-only は --list と併用できません"
+      fi
+      mode=list
+      ;;
+    --which-host)
+      if [[ ${mode} == self-update-only ]]; then
+        die "--self-update-only は --which-host と併用できません"
+      fi
+      mode=which-host
+      ;;
     --version)
       version_file="${repo_dir}/VERSION"
       if [[ ! -f ${version_file} ]]; then
@@ -3032,7 +3209,7 @@ unset DOTFILES_SETUP_SELF_UPDATE_WARNINGS
 
 # 何かを実行する前に本体を最新にする。ホストの自動判定より前に置くのは、
 # 更新後の (新しい) 判定ロジックに任せるため。更新できれば戻ってこない。
-if [[ ${self_update} == 1 ]]; then
+if [[ ${self_update} == 1 && ${self_updated} == 0 ]]; then
   self_update_and_reexec || true
 fi
 
@@ -3044,6 +3221,11 @@ private_init
 # 置くのは、取ってきた dotfiles-private の登録で判定させるため
 if [[ ${self_update} == 1 || ${self_updated} == 1 ]]; then
   self_update_clones
+fi
+
+if [[ ${mode} == self-update-only ]]; then
+  print_warning_summary "本体の更新" self-update "clone の更新" self-update-clones
+  exit 0
 fi
 
 if [[ -z ${host} && -n ${DOTFILES_HOST:-} ]]; then
@@ -3117,4 +3299,8 @@ fi
 
 if ! execute; then
   exit 1
+fi
+
+if [[ ${dry_run} == 0 && (${mode} == update || ${mode} == new-machine) ]]; then
+  record_applied_state
 fi

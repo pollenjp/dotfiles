@@ -30,8 +30,9 @@ dotfiles を Nix home-manager で宣言的に管理するためのディレク�
 dotfiles はリポジトリ直下の `VERSION` と `nix/lib/version.nix` (`nix eval --raw path:./nix#lib.version`) で Semantic Versioning (`v1.0.0`〜) を管理している。
 
 - 版の確認: `~/dotfiles/setup --version` (`dotfiles v1.0.0`)
-- 変更履歴と移行手順: リポジトリ直下の `CHANGELOG.md`
-- 整合検査: `.github/workflows/nix.yml` の `lint` ジョブが `VERSION`・`nix/lib/version.nix`・`CHANGELOG.md`・`.github/release-artifacts.json` の一致を常時検証する (`nix/` が flake root のため pure eval では `../VERSION` を直接読めず、`nix/lib/version.nix` に写しを持つ)。
+- 変更履歴と移行手順: リポジトリ直下の `CHANGELOG.md` および `migrations/<YYYYMMDD>-<slug>.md`（[形式と運用](../migrations/README.md)）
+- 適用済み状態の記録: `setup.sh --update` / `--new-machine` 完走時（`--dry-run`・`--steps`・失敗時を除く）に `~/.local/state/dotfiles/applied.json` へ適用済みの `version`・`commit`・`updated_at` を原子的に記録する（既存の `applied_migrations` は保持）。`/pjp-dotfiles-apply-all`・`/pjp-dotfiles-apply-single` は純 Go CLI `tools/dotfiles-migrations` (`plan` / `mark`) で差分を照合し、`pre-apply` / `post-apply` の migration を処理する
+- 整合検査: `.github/workflows/nix.yml` の `lint` ジョブが `VERSION`・`nix/lib/version.nix`・`CHANGELOG.md`・`.github/release-artifacts.json`・`migrations/` の一致と構文を常時検証する (`nix/` が flake root のため pure eval では `../VERSION` を直接読めず、`nix/lib/version.nix` に写しを持つ)。
 - ホスト定義の最小バージョン検査: `mkHome` の引数に `minVersion = "1.0.0";` (または `modules` で `dotfiles.minVersion = "1.0.0";`) を書ける。`mkHome` は未知引数や `modules` の評価より **先に** `nix/lib/version.nix` と比較し、不足していれば `~/dotfiles/setup --self-update --update` を案内して停止する。
 - 公式 Release (`v*`) とバイナリ配布の統合 (2 層 Release・`.github/release-artifacts.json`・新規バイナリ配布の追加手順) は [`win/README.md`](../win/README.md#semantic-versioning2-層-release新規バイナリ配布の追加) を参照。
 
@@ -164,6 +165,7 @@ root で single-user install する場合は `/etc/nix/nix.conf` に `build-user
 
 ```sh
 ~/dotfiles/setup --self-update            # fetch -> fast-forward -> 新しい自分で続行
+~/dotfiles/setup --self-update-only       # 本体と clone の更新だけを行って終了 (非対話でも動く)
 ~/dotfiles/setup --self-update --update   # 最新にしてから home-manager switch
 ```
 

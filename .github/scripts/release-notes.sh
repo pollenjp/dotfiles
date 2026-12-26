@@ -5,15 +5,16 @@
 # VERSION・nix/lib/version.nix・CHANGELOG.md・.github/release-artifacts.json・タグ名の整合を検証し、
 # CHANGELOG.md の該当版の節とアセット案内を stdout へ出力する。
 #
-#   bash .github/scripts/release-notes.sh [--check] [--repo <dir>] [<tag>]
+#   bash .github/scripts/release-notes.sh [--check] [--repo <dir>] [--check-release-since <tag>] [<tag>]
 #
 # - --check: 整合検査のみ行い、stdout には何も出さず exit 0 (CI の nix.yml lint でも常時実行)
-# - <tag>: 渡された場合、v<VERSION> または v<VERSION>-<prerelease> であることを検査する
+# - --check-release-since <tag>: 前タグ以降に追加された migrations/ が CHANGELOG.md 現行版から参照されているかも検証する
+# - <tag>: 渡された場合、v<VERSION> または v<VERSION>-<prerelease> であることを検査する (git 履歴に前タグがあれば連動検証も行う)
 # - 終了コード: 0 = 正常・1 = 不整合・2 = 引数の誤り
 set -eu -o pipefail
 
 usage() {
-  echo "使い方: $0 [--check] [--repo <dir>] [<tag>]" >&2
+  echo "使い方: $0 [--check] [--repo <dir>] [--check-release-since <tag>] [<tag>]" >&2
   exit 2
 }
 
@@ -23,10 +24,12 @@ die() {
 }
 
 check_only=0
-root=$(
+script_repo=$(
   cd -- "$(dirname "$0")/../.." &>/dev/null || exit
   pwd -P
 )
+root=${script_repo}
+since_tag=""
 tag=""
 
 while (($# > 0)); do
@@ -40,6 +43,15 @@ while (($# > 0)); do
     --repo=*)
       root=${1#*=}
       [[ -n ${root} ]] || usage
+      ;;
+    --check-release-since)
+      since_tag=${2:-}
+      [[ -n ${since_tag} ]] || usage
+      shift
+      ;;
+    --check-release-since=*)
+      since_tag=${1#*=}
+      [[ -n ${since_tag} ]] || usage
       ;;
     -h | --help) usage ;;
     -*) usage ;;
@@ -155,6 +167,34 @@ while IFS= read -r tree_path; do
     die ".github/release-artifacts.json の tree_path が存在しません: ${tree_path}"
   fi
 done < <(jq -r '.artifacts[].tree_path' "${artifacts_file}")
+
+# 6. migrations/ の構文検証と (前タグ指定・検出時は) CHANGELOG.md 参照連動検証
+mig_mod=""
+if [[ -f "${root}/tools/dotfiles-migrations/go.mod" ]]; then
+  mig_mod="${root}/tools/dotfiles-migrations"
+elif [[ -f "${script_repo}/tools/dotfiles-migrations/go.mod" ]]; then
+  mig_mod="${script_repo}/tools/dotfiles-migrations"
+fi
+if [[ -n ${mig_mod} ]] && command -v go &>/dev/null; then
+  effective_since=${since_tag}
+  if [[ -z ${effective_since} && -n ${tag} ]] && command -v git &>/dev/null \
+    && git -C "${root}" rev-parse --is-inside-work-tree &>/dev/null; then
+    tags_out=$(git -C "${root}" tag --list 'v*' --merged HEAD --sort=-v:refname 2>/dev/null || true)
+    while IFS= read -r t; do
+      [[ ${t} =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || continue
+      [[ ${t} == "v${version}" ]] && continue
+      effective_since=${t}
+      break
+    done <<<"${tags_out}"
+  fi
+  lint_args=(lint --repo "${root}")
+  if [[ -n ${effective_since} ]]; then
+    lint_args+=(--check-release-since "${effective_since}")
+  fi
+  if ! lint_err=$(CGO_ENABLED=0 go -C "${mig_mod}" tool dotfiles-migrations "${lint_args[@]}" 2>&1 >/dev/null); then
+    die "migrations/ の検証に失敗しました: ${lint_err}"
+  fi
+fi
 
 if ((check_only == 1)); then
   exit 0

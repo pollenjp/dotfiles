@@ -24,6 +24,7 @@ on:
       - "nix/pkgs/pjp-exe-exec-trace/exe_exec_trace.py"
       - "nix/home/modules/exe-exec-trace.nix"
       - "nix/scripts/check-go.sh"
+      - "migrations/**"
       - ".github/workflows/go.yml"
   pull_request:
     paths:
@@ -40,6 +41,7 @@ on:
       - "nix/pkgs/pjp-exe-exec-trace/exe_exec_trace.py"
       - "nix/home/modules/exe-exec-trace.nix"
       - "nix/scripts/check-go.sh"
+      - "migrations/**"
       - ".github/workflows/go.yml"
   schedule:
     # 毎週月曜 6:27 (JST)

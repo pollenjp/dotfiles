@@ -534,6 +534,10 @@ dotfiles manifest                      # manifest.toml を検証する (--json �
 - 終了コードは bootstrap と同じ: 0 = 直すことが無い・3 = 入っていない・無いものだけ (apply で揃う)・1 = ほかに直すことがある (足りない・
   ずれている・runner では直らない差・落ちた手順・apply を止めた)・2 = runner が動けない (引数・ホストの値・`groups.json` の誤り、Windows の
   環境変数が無い)
+- `dotfiles apply` の全手順完走時 (`--dry-run`・`--steps` 部分実行、および `Failed`/`Blocker`/`Missing`/`Fix` が残る未完走時を除く) に、
+  Linux・WSL・macOS と同じ形式・同じホーム相対パスの `%USERPROFILE%\.local\state\dotfiles\applied.json` へ適用済みの `version`・`commit`・`updated_at` を
+  原子的に記録する (既存の `applied_migrations` は保持する。`migrations/` と `tools/dotfiles-migrations` を使った `/pjp-dotfiles-apply-all`・`/pjp-dotfiles-apply-single` の
+  アップグレード差分確認に使う。形式は `migrations/README.md`)
 - 1 つの手順が落ちても、残りの手順も流す (ps1 は clone の中のものを呼ぶので、files に頼らない)
 - `dotfiles import <id>` (`terminal`・`fancyzones`・`international`・`google-ime`) は、Windows 側の値を repo のファイルへ写し、PC の設定の
   ファイル (settings.json など) やレジストリには書かない (terminal・international・google-ime は runner の記録を取り込んだ値にする)。repo のファイルに commit して
