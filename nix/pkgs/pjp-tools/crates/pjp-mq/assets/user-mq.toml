@@ -1,0 +1,69 @@
+# pjp mq の手元の設定 (~/.config/pjp/mq.toml、Windows は %USERPROFILE%\.config\pjp\mq.toml)。
+# dotfiles-private の pjp/mq.toml があるホストではそちらが配られ、アクセスできないホストではこの既定テンプレートが初期配置される。
+#
+# 設定は 3 段階で解決される (`pjp mq doctor owner/repo` で土台・適用ルール・項目ごとの由来を確かめられる):
+#   1. 土台: repo の既定 branch に .pjp/mq.toml があればその設定のみを使う (省略キーは組み込み既定で、[[defaults]] は一切使わない)。
+#      .pjp/mq.toml が無い repo にだけ、一致した [[defaults]] を広域 (owner/*) → 完全一致 (owner/repo) の順に組み込み既定へ重ねる。
+#   2. 手元の全体キャップ: トップレベルの [merge]・[release]・[mirror] で、土台より厳しくする方向にだけ絞る。
+#   3. 手元の repo 別キャップ: [repos."owner/repo"] で、その repo だけさらに厳しくする方向に絞る。
+#
+# 組み込み既定値 (.pjp/mq.toml も一致する [[defaults]] も無いときの値):
+#   merge:   mode = "delegate"・method = GitHub 既定・advisory_checks = []・allow_no_checks = false・approval_ttl_seconds = 21600
+#   release: strategy = "ai"・debounce_seconds = 60・max_hold_seconds = 900・bump_pr_auto_merge = true・
+#            bump_pr_patterns = ["VERSION"]・tag_prefix = "v"・skip_main_ci_on_same_tree = true・
+#            worker.enabled = false・worker.backend = "auto"
+#   mirror:  enabled = false
+#   (注意: トップレベルの [merge] 等に既定値を書くと .pjp/mq.toml 配置済み repo もその値へ厳格化されるため、普段はコメントのままにする)
+schema = 1
+
+[worker]
+# 常駐 (pjp mq work) が、することが無くなってから自動終了するまでの秒 (既定 600)
+idle_seconds = 600
+
+# --- 未配置 repo (.pjp/mq.toml が無い repo) 向けの既定ルール ([[defaults]]) ---
+#
+# 広域ルール (owner/* または host/owner/*):
+#   - include_forks の既定は false (外部 OSS の fork への誤適用を防ぐ)
+#   - visibility = ["private", "internal"] 等で公開範囲を絞れる (省略時は全公開範囲)
+#   - exclude = ["example-user/legacy-app"] で特定の repo を除外できる
+#   - 安全上限: allow_no_checks・advisory_checks・機械 release (tag / bump-pr / release-pr-bot / workflow-dispatch)・
+#     release.worker.enabled = true・mirror.* は広域ルールでは使えない
+#
+# [[defaults]]
+# name = "own-unconfigured"
+# match = ["example-user/*"]
+# exclude = ["example-user/legacy-app"]
+# visibility = ["private", "public"]
+# include_forks = false
+# [defaults.merge]
+# mode = "mechanical"
+# approval_ttl_seconds = 21600
+# [defaults.release]
+# strategy = "ai"
+# debounce_seconds = 60
+# max_hold_seconds = 900
+
+# 完全一致ルール (owner/repo または host/owner/repo):
+#   - include_forks の既定は true (個別名指しのため fork にも効く)
+#   - 広域ルールより後に重ねられるため、特定の未配置 repo だけ設定を上書きできる
+#   - 安全上限: advisory_checks・allow_no_checks・機械 release とその付随キーまで使える。
+#     release.worker.enabled = true と mirror.* は完全一致でも使えない (repo の .pjp/mq.toml で明示する)
+#
+# [[defaults]]
+# name = "managed-app"
+# match = ["example-org/managed-app"]
+# [defaults.merge]
+# mode = "mechanical"
+# method = "squash"
+# advisory_checks = ["audit / scan"]
+# [defaults.release]
+# strategy = "tag"
+# tag_prefix = "v"
+
+# --- 厳格化キャップ (repo の .pjp/mq.toml の有無に関わらず、厳しくする方向にだけ上書きする緊急ブレーキ) ---
+#
+# [merge]
+# mode = "shadow"
+#
+# [repos."example-org/managed-app".release]
+# strategy = "ai"

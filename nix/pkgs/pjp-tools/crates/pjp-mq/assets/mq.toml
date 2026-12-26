@@ -1,10 +1,11 @@
 # pjp mq の repo の設定の見本。repo の `.pjp/mq.toml` に置く (既定の branch に入ったものだけが効く)。書いてある値は既定で、置かなければ全部
 # この値になる。知らないキーがあると、その repo では何も進めずに知らせる。
 #
-# 手元の ~/.config/pjp/mq.toml にも同じ [merge]・[release]・[mirror] を書ける (全体の既定)。repo ごとの値は
-# [repos."owner/repo".merge]・[repos."owner/repo".release]・[repos."owner/repo".mirror] に書く。手元の値は、repo の設定より厳しくする方
-# (機械の merge をやめる・待ちを長くする・承認の期限を短くする・ミラーを無効化するなど) だけが効き、緩める値は使わない
-# (`pjp mq doctor owner/repo` がわけを出す)。[worker] の idle_seconds (常駐がすることの無いまま終わるまでの秒。既定 600) は手元の設定だけに書ける。
+# 手元の ~/.config/pjp/mq.toml にも設定を書ける (見本は隣の user-mq.toml)。.pjp/mq.toml が無い repo 向けの既定値は [[defaults]]
+# (広域の example-user/* や完全一致の example-org/managed-app ごとのルール) に書き、全体の [merge]・[release]・[mirror] と
+# [repos."owner/repo".*] は厳しくする方 (機械の merge をやめる・待ちを長くする・承認の期限を短くする・ミラーを無効化するなど) だけが効く。
+# .pjp/mq.toml がある repo では [[defaults]] は使われず、緩める手元の値も使わない (`pjp mq doctor owner/repo` が由来とわけを出す)。
+# [worker] の idle_seconds (常駐がすることの無いまま終わるまでの秒。既定 600) は手元の設定だけに書ける。
 schema = 1
 
 [merge]

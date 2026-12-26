@@ -1638,3 +1638,43 @@ fn bump_pr_release_worker_orca_failures_timeouts_and_explicit_backend() {
     assert_eq!(w5.with(|s| s.runs.len()), 1);
     assert!(w5.with(|s| s.orca_worktrees_created.is_empty()));
 }
+
+#[test]
+fn global_defaults_respect_repo_config_and_fail_closed_on_fork_or_invalid_blob() {
+    // 1. 未配置 repo でも fork の場合は広域 [[defaults]] が効かず delegate (merge-turn) になる
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    let cfg_path = f.config().join("mq.toml");
+    std::fs::create_dir_all(cfg_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &cfg_path,
+        "schema = 1\n[[defaults]]\nmatch = [\"owner/*\"]\n[defaults.merge]\nmode = \"mechanical\"\n",
+    )
+    .unwrap();
+    w.with(|s| {
+        s.config = None;
+        s.is_fork = Some(Some(true));
+    });
+    w.put(12, 'a');
+    b.submit("m1", 0, 1, merge_intent(12, 'a', DAY));
+    b.tick(&f);
+    assert!(
+        w.with(|s| s.merges.is_empty()),
+        "fork には広域 mechanical を適用しない"
+    );
+    assert_eq!(b.kinds(), ["merge-turn"]);
+
+    // 2. 非 Blob の .pjp/mq.toml が置かれている repo では未配置と誤認せず stalled で安全停止する
+    let w2 = World::default();
+    let f2 = w2.fake().beside(&f);
+    let b2 = bench(&f2, &w2);
+    w2.with(|s| {
+        s.raw_config_json = Some(json!({}));
+    });
+    w2.put(20, 'b');
+    b2.submit("m2", 0, 1, merge_intent(20, 'b', DAY));
+    let rep = b2.tick(&f2);
+    assert!(rep.trouble.as_deref().unwrap().contains("Blob"), "{rep:?}");
+    assert!(w2.with(|s| s.merges.is_empty()));
+}

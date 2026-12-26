@@ -909,6 +909,7 @@ DOTFILES_BACKUP_EXT=bak ~/dotfiles/setup --update
 | `bootstrap-child-rules.sh` | 60 | `pjp child rules sync` を打つ。前の shim の `~/.cargo/bin/pjp` が残っていると home-manager の `pjp` を覆うので、それを外す `bootstrap-pjp.sh`（55）の後（[後述](#子の運用ルールの既定-child-rulesmd)） |
 | `bootstrap-claude-accounts.sh` | 60 | `bootstrap-claude-skills.sh`（50）・`bootstrap-agent-skills.sh`（56）が `~/.claude/skills` へ置いた skill を写す |
 | `bootstrap-claude-skill-overrides.sh` | 60 | `bootstrap-claude-skills.sh`（50）・`bootstrap-agent-skills.sh`（56）が置いた skill の `SKILL.md`（pack の割り当て）と入口の skill（`pjp-pack-<pack>`）を読む（[後述](#skill-の一覧を枠に収める-pack-と同期された-skill)） |
+| `bootstrap-mq-config.sh` | 60 | dotfiles-private（50）に `pjp/mq.toml` があれば `~/.config/pjp/mq.toml` へ張り、無ければ既定テンプレートを手元の変更を残して置く（[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
 | `bootstrap-ssh-config.sh` | 60 | dotfiles-private（50）の `ssh/*.ssh_config` を `~/.ssh/config.d/` へ張る（[後述](#ssh-について)） |
 | `bootstrap-t3-code.sh` | 70 | `bootstrap-claude-accounts.sh`（60）が claude のアカウント `t3`（`~/.claude-t3`）を用意した後に、T3 Code の settings.json の決めたキーを合わせ、状態（service・nix-ld・linger・claude-t3 のログイン・T3 Connect）を出す（`dotfiles.t3Code.enable = true` のマシンだけ（`# tool: t3Code`。minimum では既定で false）。[後述](#t3-code)） |
 
@@ -1017,6 +1018,7 @@ clone がまだ無かったので stub を指している。setup はこれを�
 | 6.5.2 | `./nix/scripts/bootstrap-pjp.sh` | `bootstrap-pjp` | claude-skills の Rust の道具の shim を `pjp-skills` として入れ、道具を作る (`pjp-skills --build`)。6.5 の後に走る（[後述](#claude-skills-の-rust-の道具-shim-の-pjp)） |
 | 6.5.3 | `./nix/scripts/bootstrap-agent-skills.sh` | `bootstrap-agent-skills` | public な skill 置き場 agent-skills の取得と、Claude Code・Antigravity・Codex CLI への配置（`claude.enable`・`agy.enable`・`codex.enable` のいずれかのマシンだけ。`privateSkills.enable` によらない。[後述](#公開の-skill-置き場-agent-skills)） |
 | 6.5.4 | `./nix/scripts/bootstrap-child-rules.sh` | `bootstrap-child-rules` | 子の運用ルールの既定を、手元の変更を残して `~/.config/pjp/child-rules.md` に配る（`dotfiles.herdrCore.enable` のマシンだけ。[後述](#子の運用ルールの既定-child-rulesmd)） |
+| 6.5.5 | `./nix/scripts/bootstrap-mq-config.sh` | `bootstrap-mq-config` | `pjp mq` の手元設定を `~/.config/pjp/mq.toml` に配る（dotfiles-private に `pjp/mq.toml` があれば張り、アクセスできないホストでは既定テンプレートを手元の変更を残して置く。[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
 | 6.6 | `./nix/scripts/bootstrap-local-env.sh` | `bootstrap-local-env` | `~/.config/pjp/env` を置き、頭の「dotfiles が書く欄」を書き直す（[後述](#マシンローカルの環境変数-configpjpenv)） |
 | 6.6.1 | `./nix/scripts/bootstrap-notion-tokens.sh` | `bootstrap-notion-tokens` | Notion の API キーを宣言したプロファイル（`dotfiles.notion.tokens`）ごとに、`~/.config/pjp/env` に変数の行があるかと権限を、値を出さずに確かめて知らせる（書き換えない。`claude.enable`・`agy.enable`・`codex.enable`・`privateSkills.enable` のいずれかのマシンだけ。[後述](#notion-の-api-キーの種類を宣言する)） |
 | 6.7 | `./nix/scripts/bootstrap-claude-accounts.sh` | `bootstrap-claude-accounts` | `claude-personal` / `claude-work` が使う `~/.claude-<名前>/` を用意（[後述](#claude-code-のアカウントを分ける-claude-personal--claude-work)） |
@@ -1909,6 +1911,7 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | `~/.claude/skills/hc/SKILL.md` | `nix/pkgs/herdr-core/claude-skill.nix` (生成。同じ package の `hc --skill` に `claude-skill-head.md` の frontmatter を足したもの。`dotfiles.herdrCore.enable` のマシン。[後述](#hc-の-skill-claudeskillshc)) |
 | `pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`・`pjp-mq` (PATH) | `nix/pkgs/pjp-tools/` (`dotfiles.herdrCore.enable`・`dotfiles.privateSkills.enable`・`claude.enable`・`agy.enable`・`codex.enable` のどれかが on のマシン。Rust。ハブと子の道具・merge と release の中央調停・skill と共通指示の render と入口。[後述](#ハブと子の道具-pjp-tools)) |
 | `~/.config/pjp/child-rules.md`・`~/.local/state/pjp/child-rules-sync/` | `nix/scripts/bootstrap-child-rules.sh` (`nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md` を `pjp child rules sync` で配ったもの。手で書き換えてよいファイルで、Nix 管理ではない。`dotfiles.herdrCore.enable` のマシン。[後述](#子の運用ルールの既定-child-rulesmd)) |
+| `~/.config/pjp/mq.toml`・`~/.local/state/dotfiles/mq-config.template-sha256` | `nix/scripts/bootstrap-mq-config.sh` (dotfiles-private に `pjp/mq.toml` があれば symlink で張り、アクセスできないホストでは `nix/pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml` を手元の変更を残して置く。Nix 管理ではない。全ホスト。[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)) |
 | `~/.claude/skills/pjp-hc-hub` などハブと子の土台の skill・`~/.local/state/dotfiles/claude-base-skills.tsv` | `nix/files/claude/skills/` と `nix/home/modules/claude.nix` (`nix/lib/groups.nix` の `skills` の表の道具のマシン。claude-skills を使うマシンは張らずに tsv に書き、`bootstrap-claude-skills.sh` が張る。[後述](#ハブと子の土台の-skillclaude-skills-に同じ名前がある間は譲る)) |
 | `~/.claude/skills/<名前>/`・`~/.gemini/config/skills/<名前>/`・`~/.codex/skills/<名前>/` のうち agent-skills の skill（`pjp-drawio` など）・`~/.local/state/dotfiles/agent-skills-dir`・`<エージェント>-agent-skills.deployed.json` | `nix/scripts/bootstrap-agent-skills.sh` (public な agent-skills の clone から実体展開したもの。Nix 管理ではない。`claude.enable`・`agy.enable`・`codex.enable` のマシン。[後述](#公開の-skill-置き場-agent-skills)) |
 | `~/.cargo/bin/pjp-skills` | `nix/scripts/bootstrap-pjp.sh` (agent-skills-private の `crates/pjp-shim` を使い捨ての root に `cargo install` して、`pjp-skills` の名前で置いたもの。Nix 管理ではない。`dotfiles.privateSkills.enable` のマシン。前の手順が入れた `~/.cargo/bin/pjp` は外す。[後述](#claude-skills-の-rust-の道具-shim-の-pjp)) |
@@ -6340,8 +6343,21 @@ pjp child rules sync --accept-local   # 手元を残す・手でマージした�
 <!-- dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml:mq-mirror) -->
 - **手を動かす会話**: 既定では、道具は merge も release もせず、番の回ってきた会話に占有札つきで知らせる。repo の
   `.pjp/mq.toml` で `merge.mode = "mechanical"` や `release.strategy`（`tag`・`bump-pr`・`release-pr-bot`・`workflow-dispatch`）を指定すると、
-  道具が機械で進める。設定の見本と既定は
+  道具が機械で進める。repo 側の設定の見本と既定は
   [`crates/pjp-mq/assets/mq.toml`](pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml)
+- **`.pjp/mq.toml` 未配置 repo 向けの既定ルール（`[[defaults]]`）と 3 段階解決**: 手元の `~/.config/pjp/mq.toml`（`schema = 1`）に `[[defaults]]` を書くと、
+  `.pjp/mq.toml` を置いていない repo にだけ既定の設定を当てられる（`example-user/*` や `example-org/managed-app` など）。解決は 3 段階で行う:
+  1. **土台（Stage 1）**: repo に `.pjp/mq.toml` があるときはその値だけを使い、省略キーを含め `[[defaults]]` は一切混ぜない（空ファイルや非 Blob は設定エラーとして fail-closed に止め、未配置扱いしない）。`.pjp/mq.toml` が無いときだけ、一致した `[[defaults]]` を広域（`owner/*`・`host/owner/*`）→ 完全一致（`owner/repo`・`host/owner/repo`）の具体度順（同じ具体度なら記述順）に組み込み既定へ重ねる
+  2. **手元全体の上限（Stage 2）**: トップレベルの `[merge]`・`[release]`・`[mirror]` で安全側に絞る（`tighten` 専用）
+  3. **repo 個別の上限（Stage 3）**: `[repos."owner/repo"]` でさらに安全側に絞る（緊急ブレーキ）
+- **`[[defaults]]` の 4 層安全弁**:
+  1. **パターン制限**: `match` に書けるのは `owner/*`（または `host/owner/*`）と `owner/repo`（または `host/owner/repo`）の 2 種類のみ。`*`・`*/*`・部分ワイルドカード（`owner/app-*`）・空 `match`・1 ルール内での広域と完全一致の混在・空 `visibility = []` はパース時に拒否する
+  2. **安全上限**: 広域（`owner/*`）は `merge.mode`・`method`・`approval_ttl_seconds`、`release.strategy`（`"none"` / `"ai"` のみ）・`debounce_seconds`・`max_hold_seconds`・`bump_pr_auto_merge`・`skip_main_ci_on_same_tree`、`release.worker` の環境既定（`enabled = false` のままの `cli` / `effort` / `machine` / `daily_limit` / `backend`）だけを許可し、`allow_no_checks`・`advisory_checks`・機械 release は拒否する。完全一致（`owner/repo`）はそれに加えて `allow_no_checks`・`advisory_checks`・機械 `release.strategy` と付随キーまで許可する。`release.worker.enabled = true` と `mirror.*` は完全一致でも拒否し、repo 側の `.pjp/mq.toml` 明示必須を保つ
+  3. **fork・公開範囲・除外フィルタ**: `include_forks` の既定は広域ルールが `false`・完全一致ルールが `true`（`is_fork` が観測できないときは安全側＝fork 扱い）。`visibility`（`"public"` / `"private"` / `"internal"`）を指定したルールは公開範囲が観測できないとき不一致に倒し、`exclude` で特定 repo を外せる
+  4. **由来の可視化**: `pjp mq doctor <repo>` が `.pjp/mq.toml` の有無（`visibility`・`fork`）・適用/除外された `[[defaults]]`・各項目の由来・手元での厳格化を出す（`submit` の `--ttl` 省略時の既定値も対象 repo の `[[defaults]]` と厳格化上限を反映する）
+- **手元設定 `~/.config/pjp/mq.toml` の配布**: Linux の `bootstrap-mq-config.sh`（order 60）と Windows runner の手順 `mq-config`（order 60）が全ホストへ配る。
+  `dotfiles-private` の clone に `pjp/mq.toml` があるホストではそれを正本として配り（Linux は symlink、Windows は記録つきコピー。未編集の既定テンプレートがあれば自動で切り替え、手書き変更があれば上書きせず警告し `--force` で `.dotfiles-bak-<日時>` に退避）、
+  `dotfiles-private` にアクセスできないホストでは同梱の既定テンプレート（[`crates/pjp-mq/assets/user-mq.toml`](pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml)）を初期配置して、その後の手元編集を残す
 - **知らせ**: `pjp mq wait` で待っている会話が読む。待っていなければ、hc の端末の会話には 1 件 1 回だけ文を送る（頭は
   `<hc from="pjp-mq">`。ターンの途中なら、終わるのをしばらく待ってから）。送れなかったものは、次に発言が届いたときに hook
   （`pjp mark hook prompt`）が差し込む
@@ -6366,7 +6382,7 @@ pjp mq doctor owner/repo                     # gh・hc・設定を確かめ、�
 - 会話の側の手順は、agent-skills の skill `pjp-merge-pr`・`pjp-release` が持つ（打つ形は `crates/pjp-mq` の試験が見る）。使わないときは、
   端末に `PJP_MQ=off` を立てると依頼を断る（前からの手順で進める）
 - 同じ失敗が 2 回続くと止まって知らせる。直したら `pjp mq resume`
-- 設計は dotfiles-private の ADR 180（`docs/adr/180_*`）
+- 設計は dotfiles-private の ADR 183（`docs/adr/183_*`）・ADR 191（`docs/adr/191_*`）
 
 ## claude-skills の Rust の道具 (shim の pjp)
 

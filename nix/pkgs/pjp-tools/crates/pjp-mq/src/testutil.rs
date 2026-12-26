@@ -481,6 +481,12 @@ pub struct State {
     /// GitHub Release (tag_name, is_prerelease)。
     pub releases: Vec<(String, bool)>,
     pub config: Option<String>,
+    /// `config` の生 JSON を直接指定したいとき (非 Blob `{}` 等の試験用。Some なら `config` より優先)。
+    pub raw_config_json: Option<Value>,
+    /// GraphQL `repository.visibility` (None なら既定 `"PUBLIC"`、`Some("")` なら欠落を模擬)。
+    pub visibility: Option<&'static str>,
+    /// GraphQL `repository.isFork` (None なら既定 `Some(false)`、`Some(None)` なら欠落を模擬)。
+    pub is_fork: Option<Option<bool>>,
     /// した merge (番号・方法・head)。
     pub merges: Vec<(u64, String, String)>,
     /// 作成したタグ (tag, commit)。
@@ -828,8 +834,27 @@ impl State {
             .collect();
         let head_oid = self.current_head();
         let head_checks = Self::checks_json(self.head_check);
+        let config_json = match &self.raw_config_json {
+            Some(raw) => raw.clone(),
+            None => self
+                .config
+                .as_ref()
+                .map_or(Value::Null, |c| json!({"text": c, "isTruncated": false})),
+        };
+        let visibility_json = match self.visibility {
+            Some("") => Value::Null,
+            Some(v) => json!(v),
+            None => json!("PUBLIC"),
+        };
+        let is_fork_json = match self.is_fork {
+            Some(None) => Value::Null,
+            Some(Some(b)) => json!(b),
+            None => json!(false),
+        };
         repo = json!({
             "url": "https://github.com/owner/demo-repo",
+            "visibility": visibility_json,
+            "isFork": is_fork_json,
             "defaultBranchRef": {
                 "name": "main",
                 "target": {
@@ -901,7 +926,7 @@ impl State {
                     }
                 })
             }).collect::<Vec<_>>()},
-            "config": self.config.as_ref().map(|c| json!({"text": c, "isTruncated": false})),
+            "config": config_json,
         });
         let mut errors = Vec::new();
         for part in q.split("pr_").skip(1) {
