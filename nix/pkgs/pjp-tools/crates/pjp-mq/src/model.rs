@@ -2151,6 +2151,7 @@ mod tests {
     //! - 依頼・札・遮断器の形は、書いて読むと元に戻る。SHA の足りない merge の依頼は承認として読まない
     //! - 遮断器は同じ失敗が 2 回続くと開き、違う失敗では数え直し、resume で閉じる
     //! - 設定の見本 (assets/mq.toml) は、書けるキーが全部あり、値は既定と同じ (文書はこの見本を指すだけで、表を写さない)
+    //! - この repo 直下の .pjp/mq.toml がエラーなく読め、advisory_checks・bump_pr_patterns・release_workflow が実ファイルおよび判定と整合する
     //! - 設定: 知らないキー・版の違いは失敗。手元の設定は厳しくする方だけ効き、緩める値はわけを返して使わない
     //! - 版のタグ: v1.2.3 は数え、rc と、CI の付ける <名前>-<hash> は数えない
     //! - wait の終了コードは、番 → 直すもの → 済んだものの順に選ぶ
@@ -2967,5 +2968,165 @@ allowed_actors = ["charlie"]
         let (got, notes) = loose.apply(&repo, def.clone());
         assert_eq!(got, def);
         assert_eq!(notes.len(), 3, "{notes:?}");
+    }
+
+    #[test]
+    fn repo_dotfiles_mq_config_parses_and_matches_workflows() {
+        use crate::observe::{CheckObs, CheckResult, Observation, summarize_checks};
+
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../..");
+        let path = repo_root.join(REPO_CONFIG);
+        if !path.is_file() {
+            // Nix flake の sandbox は nix/ 以下だけを source にするため、repo 直下の .pjp/mq.toml が見えない
+            assert!(
+                !repo_root.join(".git").exists(),
+                "repo checkout 内に {} が見当たらない",
+                path.display()
+            );
+            return;
+        }
+
+        let raw = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{} を読めない: {e}", path.display()));
+        let cfg = repo_config(Some(&raw))
+            .unwrap_or_else(|e| panic!("{} のパースに失敗: {e}", path.display()));
+
+        assert_eq!(cfg.merge.mode, MergeMode::Mechanical);
+        assert_eq!(cfg.merge.method, None);
+        assert!(!cfg.merge.allow_no_checks);
+        assert_eq!(cfg.merge.approval_ttl_seconds, 21_600);
+        assert_eq!(
+            cfg.merge.advisory_checks,
+            [
+                "herdr-app-installers / 固定した版と新しい版",
+                "claude-code-version / 固定した版と新しい版",
+                "codex-version / 固定した版と新しい版",
+                "gcloud-version / Google Cloud CLI の固定した版 (GCS)",
+            ]
+        );
+
+        assert_eq!(cfg.release.strategy, ReleaseStrategy::BumpPr);
+        assert_eq!(cfg.release.debounce_seconds, 60);
+        assert_eq!(cfg.release.max_hold_seconds, 900);
+        assert!(cfg.release.bump_pr_auto_merge);
+        assert_eq!(
+            cfg.release.bump_pr_patterns,
+            ["VERSION", "nix/lib/version.nix", "CHANGELOG.md"]
+        );
+        assert_eq!(cfg.release.tag_prefix, "v");
+        assert!(cfg.release.skip_main_ci_on_same_tree);
+        assert_eq!(cfg.release.release_workflow.as_deref(), Some("release.yml"));
+
+        assert!(!cfg.release.worker.enabled);
+        assert_eq!(cfg.release.worker.daily_limit, 3);
+        assert_eq!(cfg.release.worker.cli, None);
+        assert_eq!(cfg.release.worker.effort, WorkerEffort::High);
+        assert_eq!(cfg.release.worker.machine, None);
+
+        assert!(!cfg.mirror.enabled);
+        assert_eq!(cfg.mirror.label_prefix, DEFAULT_MIRROR_LABEL_PREFIX);
+        assert!(cfg.mirror.allowed_actors.is_empty());
+
+        // advisory_checks の各 `<workflow> / <job>` が実在の workflow ファイルと job 名に一致すること
+        let wf_dir = repo_root.join(".github/workflows");
+        for entry in &cfg.merge.advisory_checks {
+            let (wf, job) = entry
+                .split_once(" / ")
+                .unwrap_or_else(|| panic!("advisory_checks は `<workflow> / <job>` 形式: {entry}"));
+            let wf_path = wf_dir.join(format!("{wf}.yml"));
+            let wf_body = std::fs::read_to_string(&wf_path)
+                .unwrap_or_else(|e| panic!("{} を読めない: {e}", wf_path.display()));
+            assert!(
+                wf_body.lines().any(|l| l.trim() == format!("name: {wf}")),
+                "{} に `name: {wf}` が無い",
+                wf_path.display()
+            );
+            assert!(
+                wf_body.lines().any(|l| l.trim() == format!("name: {job}")),
+                "{} に `name: {job}` が無い",
+                wf_path.display()
+            );
+        }
+
+        // release_workflow と bump_pr_patterns の各ファイルが実在すること
+        let rel_wf = wf_dir.join(cfg.release.release_workflow.as_deref().unwrap());
+        assert!(rel_wf.is_file(), "{} が無い", rel_wf.display());
+        for pat in &cfg.release.bump_pr_patterns {
+            let target = repo_root.join(pat);
+            assert!(target.is_file(), "{} が無い", target.display());
+        }
+
+        // advisory_checks 判定: 指定 4 件が落ちても通るが、必須 check や別 workflow の同名 job は落ちる
+        let mk = |wf: &str, name: &str, result: CheckResult| CheckObs {
+            workflow: Some(wf.to_owned()),
+            name: name.to_owned(),
+            result,
+            started_at: None,
+            finished_at: None,
+        };
+        let mut checks: Vec<CheckObs> = cfg
+            .merge
+            .advisory_checks
+            .iter()
+            .map(|e| {
+                let (wf, job) = e.split_once(" / ").unwrap();
+                mk(wf, job, CheckResult::Fail)
+            })
+            .collect();
+        checks.push(mk("nix", "lint", CheckResult::Pass));
+        checks.push(mk(
+            "herdr-app-installers",
+            "公式の install.ps1 と記録",
+            CheckResult::Pass,
+        ));
+        let sum = summarize_checks(&checks, &cfg.merge.advisory_checks);
+        assert!(sum.failed.is_empty(), "{:?}", sum.failed);
+        assert!(sum.pending.is_empty(), "{:?}", sum.pending);
+
+        checks.push(mk(
+            "other-workflow",
+            "固定した版と新しい版",
+            CheckResult::Fail,
+        ));
+        checks.push(mk(
+            "herdr-app-installers",
+            "公式の install.ps1 と記録",
+            CheckResult::Fail,
+        ));
+        let sum = summarize_checks(&checks, &cfg.merge.advisory_checks);
+        assert_eq!(
+            sum.failed,
+            [
+                "other-workflow / 固定した版と新しい版",
+                "herdr-app-installers / 公式の install.ps1 と記録",
+            ]
+        );
+
+        // bump_pr_patterns 判定: 版上げ 3 ファイルは全部マッチし、通常ファイルはマッチしない
+        let bump_files: Vec<String> = ["VERSION", "nix/lib/version.nix", "CHANGELOG.md"]
+            .into_iter()
+            .map(ToOwned::to_owned)
+            .collect();
+        assert!(Observation::is_bump_pr_fields("feat/x", &bump_files, &cfg));
+        assert!(bump_files.iter().all(|f| {
+            cfg.release
+                .bump_pr_patterns
+                .iter()
+                .any(|pat| path_matches(pat, f))
+        }));
+        for non_bump in ["README.md", "nix/flake.nix", ".pjp/mq.toml"] {
+            assert!(!Observation::is_bump_pr_fields(
+                "feat/x",
+                &[non_bump.to_owned()],
+                &cfg
+            ));
+            assert!(
+                !cfg.release
+                    .bump_pr_patterns
+                    .iter()
+                    .any(|pat| path_matches(pat, non_bump)),
+                "{non_bump}"
+            );
+        }
     }
 }
