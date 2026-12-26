@@ -263,7 +263,8 @@ func (r *WingetPackageResource) Create(ctx context.Context, req resource.CreateR
 		}
 	}
 
-	entry, found, err := r.cfg.Backend.Winget.FindInstalled(ctx, pkgID)
+	source := plan.Source.ValueString()
+	entry, found, err := r.cfg.Backend.Winget.FindInstalled(ctx, pkgID, source)
 	if err != nil {
 		resp.Diagnostics.AddError("Query winget list failed", err.Error())
 		return
@@ -285,7 +286,7 @@ func (r *WingetPackageResource) Create(ctx context.Context, req resource.CreateR
 			resp.Diagnostics.AddError("winget install failed", err.Error())
 			return
 		}
-		after, ok, findErr := r.cfg.Backend.Winget.FindInstalled(ctx, pkgID)
+		after, ok, findErr := r.cfg.Backend.Winget.FindInstalled(ctx, pkgID, source)
 		if findErr != nil {
 			resp.Diagnostics.AddError("Verify winget install failed", findErr.Error())
 			return
@@ -310,7 +311,7 @@ func (r *WingetPackageResource) Read(ctx context.Context, req resource.ReadReque
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	entry, found, err := r.cfg.Backend.Winget.FindInstalled(ctx, state.PackageID.ValueString())
+	entry, found, err := r.cfg.Backend.Winget.FindInstalled(ctx, state.PackageID.ValueString(), state.Source.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Query winget list failed", err.Error())
 		return
@@ -353,7 +354,7 @@ func (r *WingetPackageResource) Update(ctx context.Context, req resource.UpdateR
 			resp.Diagnostics.AddError("winget update failed", err.Error())
 			return
 		}
-		if after, ok, err := r.cfg.Backend.Winget.FindInstalled(ctx, pkgID); err == nil && ok {
+		if after, ok, err := r.cfg.Backend.Winget.FindInstalled(ctx, pkgID, plan.Source.ValueString()); err == nil && ok {
 			installedVer = after.Version
 		} else {
 			installedVer = wantVer
