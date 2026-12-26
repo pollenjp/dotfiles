@@ -67,7 +67,7 @@ pub struct CallerInfo {
     pub via: String,
     /// 会話のチケットの ID。
     pub ticket: Option<String>,
-    /// hc の端末 (`t8`)。
+    /// hc の端末 (`t8`) または Orca の端末 handle (`term_…`)。
     pub terminal: Option<String>,
     /// マシンの名前。
     pub machine: Option<String>,
@@ -115,7 +115,8 @@ impl CallerInfo {
     pub fn key(&self) -> String {
         let machine = self.machine.as_deref().unwrap_or_default();
         if let Some(t) = &self.terminal {
-            return format!("hc:{machine}/{t}");
+            let prefix = if self.via == "orca" { "orca" } else { "hc" };
+            return format!("{prefix}:{machine}/{t}");
         }
         if let Some(t) = &self.ticket {
             return format!("ticket:{t}");
@@ -133,7 +134,8 @@ impl CallerInfo {
             (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
             _ => true,
         };
-        if same(&self.terminal, &me.terminal) && machine_ok {
+        let via_ok = self.via == me.via || self.via.is_empty() || me.via.is_empty();
+        if via_ok && same(&self.terminal, &me.terminal) && machine_ok {
             return true;
         }
         if same(&self.ticket, &me.ticket) {

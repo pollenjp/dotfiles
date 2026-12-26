@@ -511,6 +511,12 @@ pub struct State {
     pub sent: Vec<(String, String)>,
     /// `hc send` の途中で、道具の process が落ちる。
     pub crash_on_send: bool,
+    /// `orca orchestration send` の (to, subject, body)。
+    pub orca_sent: Vec<(String, String, String)>,
+    /// `orca orchestration send` が断るエラー (None なら成功)。
+    pub orca_send_error: Option<String>,
+    /// `orca orchestration send` の途中で、道具の process が落ちる。
+    pub crash_on_orca_send: bool,
     /// `hc run` の argv。
     pub runs: Vec<Vec<String>>,
     /// `hc run` が落ちる文 (None なら通る)。
@@ -599,6 +605,11 @@ impl World {
     /// 送った文の宛先と文。
     pub fn sent(&self) -> Vec<(String, String)> {
         self.with(|s| s.sent.clone())
+    }
+
+    /// Orca へ送った通知の (to, subject, body)。
+    pub fn orca_sent(&self) -> Vec<(String, String, String)> {
+        self.with(|s| s.orca_sent.clone())
     }
 
     /// エージェントの動いている hc の端末を置く。
@@ -1243,6 +1254,35 @@ impl State {
                 ok(r#"{"ok":true}"#)
             }
             ["gh", "auth", "status", ..] => ok(""),
+            [bin, "orchestration", "send", ..]
+                if bin.ends_with("orca") || bin.ends_with("orca.exe") =>
+            {
+                let arg = |flag: &str| {
+                    a.iter()
+                        .position(|x| *x == flag)
+                        .and_then(|i| a.get(i + 1))
+                        .copied()
+                        .unwrap_or_default()
+                        .to_owned()
+                };
+                if let Some(e) = &s.orca_send_error {
+                    let mut out = fail(1, "");
+                    out.stdout = json!({
+                        "ok": false,
+                        "error": {"code": "SEND_FAILED", "message": e}
+                    })
+                    .to_string();
+                    return out;
+                }
+                s.orca_sent
+                    .push((arg("--to"), arg("--subject"), arg("--body")));
+                if s.crash_on_orca_send {
+                    s.crash_on_orca_send = false;
+                    drop(s);
+                    panic!("偽の落下: Orca 送信の途中");
+                }
+                ok(&json!({"ok": true, "result": {"messageId": "msg_1"}}).to_string())
+            }
             ["git", ..] => fail(1, ""),
             _ => fail(127, &format!("偽物が知らないコマンド: {}", a.join(" "))),
         }

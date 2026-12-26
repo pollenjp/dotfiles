@@ -688,10 +688,14 @@ fn orca_flavor_makes_home_o_with_its_templates() {
         "pjp-orca-hub の pjp hub init でハブの決まりのファイルを書く",
     );
     assert!(!t.hub.exists(), "~/h は作らない");
-    // Orca のハブの hook は guard と、ターンの終わりに cc-pages の panel を出し直す Stop (答え待ちの印の hook は無い)
+    // Orca のハブの hook は guard・発言時の mq 未読差し込み (UserPromptSubmit) と、ターンの終わりに cc-pages の panel を出し直す Stop
     let v = settings_of(&o);
     let hooks: Vec<&String> = v["hooks"].as_object().unwrap().keys().collect();
-    assert_eq!(hooks, ["PreToolUse", "Stop"], "{v}");
+    assert_eq!(hooks, ["PreToolUse", "UserPromptSubmit", "Stop"], "{v}");
+    assert_eq!(
+        v["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"], "pjp mark hook prompt; exit 0",
+        "{v}"
+    );
     assert_eq!(
         v["hooks"]["Stop"][0]["hooks"][0]["command"], "pjp mark hook stop; exit 0",
         "{v}"

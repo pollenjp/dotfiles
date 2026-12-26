@@ -1213,3 +1213,166 @@ fn mirror_end_to_end_label_sync_join_dedup_and_fault_tolerance() {
     assert_eq!(w3.with(|s| s.merges.len()), 1);
     assert_eq!(b3.kinds(), ["merged"]);
 }
+
+fn orca_caller(ticket: Option<&str>, handle: Option<&str>) -> CallerInfo {
+    CallerInfo {
+        via: "orca".to_owned(),
+        ticket: ticket.map(ToOwned::to_owned),
+        terminal: handle.map(ToOwned::to_owned),
+        machine: Some("host-a".to_owned()),
+        worktree: Some("/w/o".to_owned()),
+        ..CallerInfo::default()
+    }
+}
+
+#[test]
+fn deliver_to_orca_sends_notification_and_records_ack() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.put(12, 'a');
+    let me = orca_caller(Some("ABC-1"), Some("term_hub"));
+    b.repo
+        .append_intent(&record("m1", 0, me.clone(), merge_intent(12, 'a', DAY)))
+        .unwrap();
+    let rep = b.tick(&f);
+    assert_eq!(b.kinds(), ["merged"]);
+    assert!(w.sent().is_empty(), "Orca 宛てには hc send を打たない");
+    let orca = w.orca_sent();
+    assert_eq!(orca.len(), 1, "{orca:?}");
+    assert_eq!(orca[0].0, "term_hub");
+    assert!(
+        orca[0].1.starts_with("[pjp mq] owner/demo-repo #12"),
+        "{orca:?}"
+    );
+    assert!(
+        orca[0].2.starts_with("[pjp mq] owner/demo-repo #12") && !orca[0].2.contains("<hc from="),
+        "Orca 本文は <hc> で包まない: {:?}",
+        orca[0]
+    );
+    // CLI 引数に --type notification と --json が付いている
+    let send_call = f
+        .calls()
+        .into_iter()
+        .find(|c| c.get(1).map(String::as_str) == Some("orchestration"))
+        .unwrap();
+    assert!(
+        send_call
+            .windows(2)
+            .any(|p| p == ["--type", "notification"])
+            && send_call.last().map(String::as_str) == Some("--json"),
+        "{send_call:?}"
+    );
+    // AckState::Pushed が記録され、再送も未読読み出しもしない
+    let ev_id = b.repo.files.events(None).unwrap().0[0].id.clone();
+    let acks = b.repo.files.acks(&me.key()).unwrap();
+    assert_eq!(acks.get(&ev_id).unwrap().state, AckState::Pushed);
+    assert!(!acks.unread(&ev_id, at(10)));
+    assert!(!rep.busy, "{rep:?}");
+    // 2 回目の tick では再送しない
+    b.tick(&f);
+    assert_eq!(w.orca_sent().len(), 1);
+}
+
+#[test]
+fn deliver_to_orca_failure_leaves_unread_for_mqbox_and_drops_turn() {
+    // 1. Orca 未起動・宛先不在で送信失敗 → Failed を記録し、次回の mqbox (hook) で拾える
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.with(|s| s.orca_send_error = Some("terminal not found".to_owned()));
+    w.put(12, 'a');
+    let me = orca_caller(Some("ABC-1"), Some("term_gone"));
+    b.repo
+        .append_intent(&record("m1", 0, me.clone(), merge_intent(12, 'a', DAY)))
+        .unwrap();
+    let rep = b.tick(&f);
+    assert!(w.orca_sent().is_empty());
+    assert!(
+        rep.lines.iter().any(|l| l.contains("terminal not found")),
+        "{rep:?}"
+    );
+    let ev_id = b.repo.files.events(None).unwrap().0[0].id.clone();
+    let acks = b.repo.files.acks(&me.key()).unwrap();
+    assert_eq!(acks.get(&ev_id).unwrap().state, AckState::Failed);
+    assert!(acks.unread(&ev_id, at(10)), "失敗した通知は未読のまま残る");
+    // 次の tick で同じ失敗宛先へ暴走リトライしない
+    assert!(!b.tick(&f).busy);
+    // mqbox::prompt_note が未読として拾って既読化する
+    let note = pjp_hc_child::mqbox::prompt_note(
+        &f,
+        b.store.boxes(),
+        &CallerInfo {
+            via: "orca".to_owned(),
+            terminal: Some("term_gone".to_owned()),
+            ticket: Some("ABC-1".to_owned()),
+            ..CallerInfo::default()
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(note.contains("owner/demo-repo #12"), "{note}");
+    assert!(!b.repo.files.acks(&me.key()).unwrap().unread(&ev_id, at(20)));
+
+    // 2. Orca 宛ての番 (merge-turn) が届かないと札を外して別の会話 (hc t1) へ回る
+    let w2 = World::default();
+    let f2 = w2.fake();
+    let b2 = bench(&f2, &w2);
+    w2.with(|s| {
+        s.config = None;
+        s.orca_send_error = Some("orca offline".to_owned());
+    });
+    w2.put(12, 'a');
+    b2.submit("a1", 0, 1, merge_intent(12, 'a', DAY));
+    b2.repo
+        .append_intent(&record(
+            "a2",
+            1,
+            orca_caller(Some("ABC-2"), Some("term_off")),
+            merge_intent(12, 'a', DAY),
+        ))
+        .unwrap();
+    b2.tick(&f2);
+    assert_eq!(
+        b2.repo.lease().unwrap(),
+        None,
+        "届かなかった Orca の番の札は外す"
+    );
+    b2.tick(&f2);
+    assert_eq!(b2.repo.lease().unwrap().unwrap().owner, "hc:host-a/t1");
+    assert_eq!(w2.sent().len(), 1);
+}
+
+#[test]
+fn deliver_to_orca_self_tick_prints_instead_of_sending() {
+    let w = World::default();
+    let f = w
+        .fake()
+        .env("ORCA_WORKTREE_ID", "r0::/w/o")
+        .env("ORCA_TERMINAL_HANDLE", "term_self");
+    let b = bench(&f, &w);
+    w.put(12, 'a');
+    let me = orca_caller(Some("ABC-1"), Some("term_self"));
+    b.repo
+        .append_intent(&record("m1", 0, me.clone(), merge_intent(12, 'a', DAY)))
+        .unwrap();
+    let rep = b.tick(&f);
+    assert!(w.orca_sent().is_empty(), "自分自身へは orca send しない");
+    assert!(
+        rep.lines
+            .iter()
+            .any(|l| l.starts_with("この会話へ: [pjp mq] owner/demo-repo #12")),
+        "{rep:?}"
+    );
+    let ev_id = b.repo.files.events(None).unwrap().0[0].id.clone();
+    assert_eq!(
+        b.repo
+            .files
+            .acks(&me.key())
+            .unwrap()
+            .get(&ev_id)
+            .unwrap()
+            .state,
+        AckState::Read
+    );
+}

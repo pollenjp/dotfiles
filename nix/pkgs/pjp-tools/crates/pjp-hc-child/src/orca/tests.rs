@@ -73,6 +73,39 @@ fn active_only_without_hc_terminal() {
 }
 
 #[test]
+fn orca_worktree_helpers_extract_handle_ticket_and_child_status() {
+    // ORCA_TERMINAL_HANDLE: 未設定・空・空白のみは None、前後の空白は trim
+    assert_eq!(super::terminal_handle(&orca_fake()), None);
+    assert_eq!(
+        super::terminal_handle(&orca_fake().env("ORCA_TERMINAL_HANDLE", "")),
+        None
+    );
+    assert_eq!(
+        super::terminal_handle(&orca_fake().env("ORCA_TERMINAL_HANDLE", "   ")),
+        None
+    );
+    assert_eq!(
+        super::terminal_handle(&orca_fake().env("ORCA_TERMINAL_HANDLE", " term_abc ")),
+        Some("term_abc".to_owned())
+    );
+    // displayName からチケット ID を抽出し、parentWorktreeId で子 worktree を判定する
+    let hub = json!({"id": "r0::/w/hub", "displayName": "ABC-1 ハブ", "parentWorktreeId": null});
+    assert_eq!(super::ticket_of_worktree(&hub).as_deref(), Some("ABC-1"));
+    assert!(!super::is_child_worktree(&hub));
+    let child =
+        json!({"id": "r1::/w/c", "displayName": "A: repo: 作業", "parentWorktreeId": "r0::/w/hub"});
+    assert_eq!(super::ticket_of_worktree(&child), None);
+    assert!(super::is_child_worktree(&child));
+    let empty_parent =
+        json!({"id": "r0::/w/hub", "displayName": "WRK-ABC-2 調査", "parentWorktreeId": "  "});
+    assert_eq!(
+        super::ticket_of_worktree(&empty_parent).as_deref(),
+        Some("WRK-ABC-2")
+    );
+    assert!(!super::is_child_worktree(&empty_parent));
+}
+
+#[test]
 fn orca_child_rules_hub_toml_and_freshness_guard() {
     let f = orca_fake();
     let cfg = f.base().join("config").join("pjp");
