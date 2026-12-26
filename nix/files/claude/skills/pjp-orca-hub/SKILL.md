@@ -50,8 +50,8 @@ pjp-hc-hub の 2.・3. と同じ (読むだけなら子を立てない・repo �
 出す前に `pjp child rules` を読み、CLI・effort・model を選ぶ (`pjp-hc-child` の `references/common.md` の「起動する」の 1. と
 「effort を選ぶ」)。違いは子の立て方で、立てる・見る・問いに答える・片付ける手順は `references/children.md` を読む。
 
-- 子は `pjp child new` で立てる (Orca の子 worktree と agent。別のマシンは pair したサーバーに `--environment <名前>`)。見る・頼み足すのは
-  `pjp child ls`・`send`・`read` (`restart`・`cleanup`・`report` は使えない)
+- 子は `pjp child new` で立てる (Orca の子 worktree と agent。CLI は `--cli claude|agy|codex` で、省くとこの会話と同じ。別のマシンは pair した
+  サーバーに `--environment <名前>`)。見る・頼み足すのは `pjp child ls`・`send`・`read` (`restart`・`cleanup`・`report` は使えない)
 - pair したサーバーに無い repo は、ユーザーに 1 回聞いてから clone して Orca に登録する (登録から子の起動まで人の手を通らないため)
 - 子の報告と問いは Orca の mail で届く。知らせが打たれたら `orca orchestration check --json` で読み、問いには reply で答える
 - 子を立てることは、方針の承認のときに一緒に了解を取る
@@ -75,8 +75,9 @@ Orca の worktree は Orca を通してだけ消す (`git worktree remove`・wor
 Windows の `%USERPROFILE%\o` は、dotfiles の Windows の runner (手順 orca-hub) が `pjp hub init --flavor orca` で作り・直す。ほかの OS は、ハブに
 するマシンで打つ (`check --flavor orca` は差を見るだけ、`--dir '<一時ディレクトリ>'` は雛形を試す)。
 
-- 雛形は dotfiles の `nix/pkgs/pjp-tools/crates/pjp-hc-hub/assets/hub/orca/`。hook は guard と、Claude Code のターンの終わりに panel を出し直す
-  Stop だけ。`~/h` に `--flavor orca`、`~/o` に `--flavor` なしを打つと、何も書かずに止まる
+- 雛形は dotfiles の `nix/pkgs/pjp-tools/crates/pjp-hc-hub/assets/hub/orca/`。hook は guard と、ターンの終わりに panel を出し直す Stop だけ
+  (Claude Code・agy・Codex CLI とも。Codex CLI の hook は、足した・変わったときに `/hooks` で信頼すると動く)。`~/h` に `--flavor orca`、`~/o` に
+  `--flavor` なしを打つと、何も書かずに止まる
 - **Orca に登録する** (一度だけ): Windows は runner が登録する。ほかの OS はユーザーが Orca の画面の Add Project で `~/o` を開くか、Orca の端末で
   `orca repo add --path '<~/o の絶対パス>' --json`
 

@@ -28,7 +28,7 @@
 ### 打ち方
 
 - 立て直す: 新しい worktree なら `pjp child new` (前の子は PR が merge されたら片付ける)。同じ worktree なら
-  `pjp child restart <英字> --fresh --brief <依頼>` (`--continue` なしの新しい会話。effort・pack・chrome は引き継ぐ。子のチケットの印
+  `pjp child restart <英字> --fresh --brief <依頼>` (`--continue` なしの新しい会話。effort・pack は引き継ぐ。子のチケットの印
   `pjp.ticket` は引き継がないので、チケットのある子には依頼で `pjp mark name` を打たせる)。止まった・`!!` が出たら、下の「effort を上げる」の
   箇条書きを見る
 - 立て直した子の依頼には、「この子は effort …」の行の後ろに「この子は前の作業 (<前の PR か作業の名前>) の会話を続けずに立て直した。前の作業から
@@ -58,8 +58,8 @@
 | 立て直す (同じ worktree で続きから) | 今の文脈のまま続けさせたい | `pjp child restart <英字> --effort <値> --brief <続きの依頼>` |
 | 新しい子に引き継がせる | やり方を組み直したい・散らかった文脈を引きずらせたくない | `pjp child new` (依頼に branch・PR・残っていること・詰まった所を書き、前の子の branch と PR を使わせる) |
 
-- `restart` は前の端末を終えて (working なら `--force` が要る)、同じ worktree・名前・英字・space で `claude --continue` を立てる。effort・pack・
-  chrome は前の値を引き継ぎ、替えるものだけを渡す (`--pack` か `--synced` を 1 つでも渡すと、pack は渡したものだけになる)
+- `restart` は前の端末を終えて (working なら `--force` が要る)、同じ worktree・名前・英字・space で `claude --continue` を立てる。effort・pack は
+  前の値を引き継ぎ、替えるものだけを渡す (`--pack` か `--synced` を 1 つでも渡すと、pack は渡したものだけになる)
 - `!! 前の端末 … が立てた端末が N つ生きている` が出たら、その端末の親は消えた端末のまま残り、Agents 欄の木で子の下に出ない。続きの
   依頼に、その端末を閉じさせてから子の端末で `hc run --outlive-parent` で立て直させる (使わせるとき)・閉じさせる (要らないとき) を書く (閉じずに
   立て直すと二重に動く。止めてよいか分からなければユーザーに聞く)。前の端末と一緒に終わる孫がいれば止まる (終わってよければ `--force`)
@@ -76,7 +76,7 @@
   変わったと出たら、差分を見せてどちらを取り込むかをユーザーに聞き、答えが届いてから出たコマンドをそのまま打つ (自分で選ばない。
   `pjp child rules sync --force` は既定を取り込み、手元を `child-rules.md.dotfiles-bak-<日時>` に退避する。`--accept-local` は手元を残す)
 - **子のマシンが選べない:** 自動で選ぶのは、空きコア (コア数 - 1 分の負荷) 1・空きメモリ 4 GiB・ディスクの空き 10% 以上で、ハブと同じ
-  アカウントの用意がある SSH 先の Linux (`--chrome` の子は WSL だけ)。外したわけは出力の頭に出る (用意の手まで見るなら
+  アカウントの用意がある SSH 先の Linux。外したわけは出力の頭に出る (用意の手まで見るなら
   `--on <その machine> --dry-run`)。`--on wsl` は手元の WSL の machine を名前によらず選び、無ければ足し方を出して止まる (`pjp-hc-hub` の
   `references/hub-setup.md` の「子を立てるマシンを足す (hc の machine)」。WSL の中の Linux のハブなら、足さずに `--on local`)
 - **既定を替える・確かめる:** `~/.config/pjp/hub.toml` の鍵 (`default_machine`、`[auto]` の order・exclude・last・下限、`[child]` と `[child.claude|agy|codex]`

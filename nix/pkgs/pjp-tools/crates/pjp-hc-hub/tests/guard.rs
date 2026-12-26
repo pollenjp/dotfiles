@@ -330,8 +330,8 @@ fn t3_hub_reasons_name_the_t3_flow() {
     assert!(!reason.contains("pjp child new"), "{reason}");
 }
 
-/// Orca のハブ (pjp.hub.skill = pjp-orca-hub) では、止める理由の文が pjp-orca-hub の手順 (Orca の子 worktree) を指す。
-/// pjp child new は hc の端末の外の Orca の会話では止まるので、勧めない
+/// Orca のハブ (pjp.hub.skill = pjp-orca-hub) では、止める理由の文が pjp-orca-hub の手順 (Orca の子 worktree) を指し、herdr-app と hc の
+/// ハブの文 (pjp child new) は出ない
 #[test]
 fn orca_hub_reasons_name_the_orca_flow() {
     let t = T::new("orca");

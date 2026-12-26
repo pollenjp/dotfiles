@@ -235,7 +235,7 @@ fn new_codex_clamps_effort_max_to_xhigh_and_keeps_xhigh() {
 }
 
 #[test]
-fn new_codex_ignores_pack_and_synced_and_rejects_account_and_chrome() {
+fn new_codex_ignores_pack_and_synced_and_rejects_account() {
     let w = world(Sc {
         child: vec![codex_child_term("working")],
         ..Sc::default()
@@ -268,15 +268,6 @@ fn new_codex_ignores_pack_and_synced_and_rejects_account_and_chrome() {
         r2.err.contains("--account は --cli codex では使えません"),
         "{}",
         r2.err
-    );
-
-    let w3 = world(Sc::default());
-    let r3 = run(&w3, &new_args(&w3, &["--cli", "codex", "--chrome"]));
-    assert_eq!(r3.code, CONFIG, "{}\n{}", r3.out, r3.err);
-    assert!(
-        r3.err.contains("--chrome は --cli codex では使えません"),
-        "{}",
-        r3.err
     );
 }
 

@@ -12,7 +12,7 @@ use pjp_core::{Error, Result};
 /// 受ける option。名前は `--` から書く。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Spec<'a> {
-    /// 値を取らない option (`--chrome` など)。
+    /// 値を取らない option (`--force` など)。
     pub flags: &'a [&'a str],
     /// 値を取る option (`--on <machine>` など)。繰り返してよいかは読む側が [`Parsed::value`]・[`Parsed::values`] で決める。
     pub values: &'a [&'a str],
@@ -106,7 +106,7 @@ mod tests {
     }
 
     const SPEC: Spec<'static> = Spec {
-        flags: &["--chrome", "--partial"],
+        flags: &["--force", "--partial"],
         values: &["--on", "--pack", "--lines"],
     };
 
@@ -120,7 +120,7 @@ mod tests {
                 "--pack=lang",
                 "--pack",
                 "notion",
-                "--chrome",
+                "--force",
                 "B",
             ]),
             &SPEC,
@@ -129,17 +129,17 @@ mod tests {
         assert_eq!(p.positionals, s(&["A", "B"]));
         assert_eq!(p.value("--on").unwrap(), Some("wsl1"));
         assert_eq!(p.values("--pack"), s(&["lang", "notion"]));
-        assert!(p.flag("--chrome"));
+        assert!(p.flag("--force"));
         assert!(!p.flag("--partial"));
         assert!(!p.help());
     }
 
     #[test]
     fn value_may_start_with_dash_and_double_dash_ends_options() {
-        let p = parse(&s(&["--lines", "-1", "--", "--chrome", "-x"]), &SPEC).unwrap();
+        let p = parse(&s(&["--lines", "-1", "--", "--force", "-x"]), &SPEC).unwrap();
         assert_eq!(p.value("--lines").unwrap(), Some("-1"));
-        assert_eq!(p.positionals, s(&["--chrome", "-x"]));
-        assert!(!p.flag("--chrome"));
+        assert_eq!(p.positionals, s(&["--force", "-x"]));
+        assert!(!p.flag("--force"));
     }
 
     #[test]
@@ -148,7 +148,7 @@ mod tests {
             s(&["--nope"]),
             s(&["-x"]),
             s(&["--on"]),
-            s(&["--chrome=yes"]),
+            s(&["--force=yes"]),
         ] {
             let e = parse(&bad, &SPEC).unwrap_err();
             assert_eq!(e.code(), CONFIG, "{bad:?}: {e}");

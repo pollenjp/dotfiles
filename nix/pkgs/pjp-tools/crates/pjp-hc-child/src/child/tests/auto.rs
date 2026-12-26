@@ -627,7 +627,7 @@ fn new_without_machines_says_how_to_choose() {
     assert_nothing_made(&w);
 }
 
-// ---- --dry-run・--chrome
+// ---- --dry-run
 
 #[test]
 fn new_dry_run_measures_and_shows_the_choice() {
@@ -645,25 +645,6 @@ fn new_dry_run_measures_and_shows_the_choice() {
             "(--dry-run) 子 A を立てるなら",
             "  マシン: host-a (自動で選んだ)\n",
             "hc run --bg --json --on host-a --cwd /home/u/.herdr/worktrees/claude-skills/w22",
-        ],
-    );
-}
-
-#[test]
-fn chrome_child_is_chosen_from_wsl_only() {
-    // Claude in Chrome は WSL の子で確かめた (Windows の Chrome につながる)。SSH 先は見ない
-    let w = world_auto(Sc::default(), three(), &[]);
-    let r = run(&w, &auto_args(&w, &["--chrome"]));
-    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
-    assert_eq!(measured_on(&w), ["wsl1"]);
-    assert_eq!(value_after(&run_call(&w), "--on"), Some("wsl1"));
-    assert_out(
-        &r,
-        &[
-            "子のマシンを自動で選んだ: wsl1 (WSL・空きコア 10.3 = 16 コア - 1 分の負荷 5.74・空きメモリ 21.0 GiB・ディスクの空き 50.0% (50.0 / 100.0 GiB))",
-            "見る順: WSL (--chrome の子は WSL から選ぶ)",
-            "  - 見ていない host-a (SSH 先): --chrome の子は WSL から選ぶ",
-            "  - 見ていない pc2 (SSH 先): --chrome の子は WSL から選ぶ",
         ],
     );
 }

@@ -24,7 +24,7 @@ use crate::ledger::{Ledger, Row};
 
 pub use agent::not_typeable;
 pub use machine::WSL_ADD;
-pub(crate) use new::claude_config_args;
+pub(crate) use new::cli_effort;
 
 const USAGE: &str = "\
 pjp child — hc と herdr-app で子のエージェント (Claude Code・Antigravity agy・Codex CLI codex) を立てる・読む・送る・片付ける (ハブの会話から打つ)
@@ -33,10 +33,10 @@ pjp child — hc と herdr-app で子のエージェント (Claude Code・Antigr
   pjp child new --agent <名前> --label '<repo>: <一言>' --brief <依頼のファイル>
                 (--repo <owner/repo> | --checkout <子のマシンの repo> | --dir <子のマシンのディレクトリ>)
                 [--on <machine>|local|wsl|auto] [--base <branch>] [--effort low|medium|high|xhigh|max (既定 high)]
-                [--cli claude|agy|codex] [--model <id>] [--no-effort-cap] [--pack <pack>]… [--synced <名前>]… [--chrome]
+                [--cli claude|agy|codex] [--model <id>] [--no-effort-cap] [--pack <pack>]… [--synced <名前>]…
                 [--account <名前>|default] [--ticket <TKT-n>] [--dry-run]
   pjp child restart <英字> [--effort …] [--cli claude|agy|codex] [--model <id>] [--no-effort-cap] [--pack …]… [--synced …]…
-                [--chrome | --no-chrome] [--session <会話の ID> | --fresh] [--brief <ファイル>] [--force]
+                [--session <会話の ID> | --fresh] [--brief <ファイル>] [--force]
                 [--account <名前>|default] [--ticket <TKT-n>]
   pjp child rules [--path] [--init] [--ticket <TKT-n>]
                 ハブ PC 上のローカルルール (~/.config/pjp/hub.toml の [child]・[handoff] と ~/.config/pjp/child-rules.md) を確認する・無ければ作る
@@ -59,7 +59,7 @@ new      子のマシンで checkout を探し (無ければ ghq get)、fetch �
          cli=agy のときは agy --dangerously-skip-permissions --effort <effort> -i <依頼>、cli=codex のときは
          codex --dangerously-bypass-approvals-and-sandbox -c model_reasoning_effort=\"<effort>\" <依頼> で立て、
          どちらも git の無署名と GitHub HTTPS の GIT_CONFIG_* と、子のマシンの PR の既定の Assignee (PJP_PR_ASSIGNEE か
-         ~/.local/state/dotfiles/pr-assignee.json) があれば PJP_PR_ASSIGNEE を env で渡す (--account・--chrome は断る)。
+         ~/.local/state/dotfiles/pr-assignee.json) があれば PJP_PR_ASSIGNEE を env で渡す (--account は断る)。
          --pack は、その話題の skill を子の一覧に出す (claude は --settings、agy は子のマシンの入口の dir を --add-dir で渡す)。--pack は codex で、
          --synced は agy と codex で無視して note を出す。
          依頼は起動の引数で渡す。英字は親のチケットごとに A・B… と振る (使い回さない)。
@@ -74,7 +74,7 @@ new      子のマシンで checkout を探し (無ければ ghq get)、fetch �
 restart  同じ worktree・英字で子を立て直す (claude・agy は --continue / --session なら --resume <ID>、codex は resume --last /
          --session なら resume <ID>)。effort を上げるときなど。
          --fresh は前の会話を続けずに新しい会話で立てる (前の作業の文脈を持ち越さない。--brief が要り、pjp.ticket は引き継がない)
-         cli・effort・model・pack・chrome・アカウントは、渡さなければ前の起動の値を引き継ぐ (--cli で別 CLI へ切り替えたときは前の CLI の
+         cli・effort・model・pack・アカウントは、渡さなければ前の起動の値を引き継ぐ (--cli で別 CLI へ切り替えたときは前の CLI の
          model を引き継がず、新 CLI 向けの hub.toml [child.<cli>].model があればそれを使う。--pack か --synced を渡すと pack は渡したものだけ。
          effort は控えに前の値が無ければ high、cli は空なら claude。--no-effort-cap が無ければ hub.toml の max_effort で上限キャップする)
          herdr-app の無いマシンでは、前の端末を消すのを新しい端末が space に入った後にし (space を空にしない。立てられなければ
@@ -127,7 +127,7 @@ connected の machine を hc exec 1 回で測り (uname -s・nproc・/proc/loada
 立てるアカウントの用意 (--repo の子は checkout か ghq も) がある最初の machine を選ぶ。[auto] の last に書いた machine は、同じ種類の
 中で書いていない machine の後ろに書いた順に回す (空きコアの順より先に効き、種類はまたがない)。SSH 先は空きコア 1・空きメモリ 4 GiB・
 ディスクの空き 10% 以上の所だけを使い、使える SSH 先が無ければ WSL に落ちる (下限は SSH 先だけに効き、WSL は負荷によらず使う。
-ディスクを測れない machine は、ディスクの下限を見ずに使い、そう出す)。--chrome の子は WSL だけから選ぶ。選んだマシンと測った値・外したわけは出力の頭に出て、選んだマシンと値は
+ディスクを測れない machine は、ディスクの下限を見ずに使い、そう出す)。選んだマシンと測った値・外したわけは出力の頭に出て、選んだマシンと値は
 note 用の行にも出る (--dry-run でも測って選ぶ)。WSL でしか動かない作業 (WSL の中を直す・Windows の WSL に依る) は --on wsl、
 既にあるパスを --dir で渡す子は --on で渡す。--checkout は --on が要る (自動でよければ --on auto。同じパスのほかのマシンの repo を
 選びうるため)。restart・cleanup は立てたときのマシン (wsl で選んだなら、その machine の名前) を使う。hub.toml で変えられる:
@@ -244,6 +244,15 @@ impl Cli {
             Self::Claude => "Claude",
             Self::Agy => "agy",
             Self::Codex => "codex",
+        }
+    }
+
+    /// `pjp child ls` の行に足す印 (既定の `claude` は出さない)。
+    pub(super) fn ls_suffix(self) -> &'static str {
+        match self {
+            Self::Claude => "",
+            Self::Agy => "  cli agy",
+            Self::Codex => "  cli codex",
         }
     }
 }
