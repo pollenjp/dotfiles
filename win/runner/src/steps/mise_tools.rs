@@ -1,4 +1,4 @@
-//! mise-tools (order 98): mise で全体に入れる道具 (`win/mise/dotfiles-tools.toml` の `[tools]`。今は go) を、固定した版で入れる。Windows にしか
+//! mise-tools (order 98): mise で全体に入れる道具 (`win/mise/dotfiles-tools.toml` の `[tools]`。bottom・go) を、固定した版で入れる。Windows にしか
 //! 無い手順で、mise を入れるのは ps1 の手順 mise (order 97。`Install-Mise.ps1`)、`dotfiles-tools.toml` を mise の conf.d に置くのは手順 files
 //! (order 90)。
 //!
@@ -41,7 +41,7 @@ const QUERY_SECS: u64 = 60;
 /// `mise install` を待つ上限 (go は落として解くのに 20 秒ほど)
 const INSTALL_SECS: u64 = 900;
 /// 入れた後の ※ の行
-pub const INSTALLED_NOTE: &str = "shims (mise-shims-path がユーザーの PATH の頭に置く) から引ける。新しく開く端末で go version などを打って確かめる (mise.toml で別の版を決めたディレクトリでは、その版になる)";
+pub const INSTALLED_NOTE: &str = "shims (mise-shims-path がユーザーの PATH の頭に置く) から引ける。新しく開く端末で go version・btm --version などを打って確かめる (mise.toml で別の版を決めたディレクトリでは、その版になる)";
 
 pub struct MiseTools;
 
@@ -50,7 +50,7 @@ impl Step for MiseTools {
         StepInfo {
             id: ID,
             order: 98,
-            title: "mise で全体に入れる道具 (win/mise/dotfiles-tools.toml の go など) を固定した版で入れる",
+            title: "mise で全体に入れる道具 (win/mise/dotfiles-tools.toml の bottom・go など) を固定した版で入れる",
             gate: Gate::Always,
             ported: true,
         }
@@ -409,7 +409,7 @@ fn newer_note(ctx: &mut Ctx, mise: &Path, name: &str, want: &str) -> Option<Stri
         .unwrap_or_default();
     match compare(&latest, want) {
         Some(Ordering::Greater) => Some(format!(
-            "{name} の新しい版 {latest} がある (mise の minimum_release_age を過ぎた版の中の最新) → 上げるなら {TOOLS_FILE} の版を書き換える (win/README.md の「mise で入れる道具 (go)」)"
+            "{name} の新しい版 {latest} がある (mise の minimum_release_age を過ぎた版の中の最新) → 上げるなら {TOOLS_FILE} の版を書き換える (win/README.md の「mise で入れる道具」)"
         )),
         Some(_) => None,
         None => {
@@ -457,8 +457,9 @@ mod tests {
         installed: Arc<TrackedMutex<Vec<String>>>,
         /// `mise ls --global --json` の出力
         global: String,
-        /// `mise latest <道具>` の出力
+        /// `mise latest <道具>` の出力 (道具ごとの指定があればそちら、無ければ既定の `latest`)
         latest: String,
+        latest_by_tool: std::collections::BTreeMap<String, String>,
         /// install を 1 で終わらせる
         install_fails: bool,
         /// install が 0 で終わっても入れない
@@ -477,6 +478,7 @@ mod tests {
                     "C:\\h\\.config\\mise\\conf.d\\dotfiles-tools.toml",
                 ),
                 latest: "1.27.4".to_string(),
+                latest_by_tool: std::collections::BTreeMap::new(),
                 install_fails: false,
                 install_noop: false,
             }
@@ -551,13 +553,18 @@ mod tests {
                         done(vec![stderr_line(&format!("mise ✓ {spec}"))], 0)
                     }
                     ["ls", "--global", "--json"] => done(vec![f.global.clone()], 0),
-                    ["latest", _] => {
+                    ["latest", name] => {
                         assert_eq!(
                             c.env_value(LATEST_ENV.0).as_deref(),
                             Some(LATEST_ENV.1),
                             "版の一覧の cache を使わずに引く"
                         );
-                        done(vec![f.latest.clone()], 0)
+                        let out = f
+                            .latest_by_tool
+                            .get(*name)
+                            .cloned()
+                            .unwrap_or_else(|| f.latest.clone());
+                        done(vec![out], 0)
                     }
                     _ => panic!("知らないコマンド: {args:?}"),
                 }
@@ -611,10 +618,12 @@ mod tests {
     fn real_repo_tools_are_pinned_and_deployed_to_the_mise_conf_d() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
         let tools = read_tools(&repo.join("win").join("mise").join("dotfiles-tools.toml")).unwrap();
-        assert!(
-            tools.iter().any(|(n, _)| n == "go"),
-            "go を入れる: {tools:?}"
-        );
+        for want in ["bottom", "go"] {
+            assert!(
+                tools.iter().any(|(n, _)| n == want),
+                "{want} を入れる: {tools:?}"
+            );
+        }
         let home = Path::new("/mnt/c/Users/u");
         let plan = manifest::load(&repo, &Roots::from_home(home)).unwrap();
         let f = plan
@@ -821,5 +830,64 @@ mod tests {
             assert!(rows[0].notes.is_empty(), "{latest} {rows:?}");
             assert_eq!(out.contains("!! go の新しい版"), warn, "{latest} {out}");
         }
+    }
+
+    #[test]
+    fn handles_multiple_tools_independently() {
+        let w = World::new("[tools]\nbottom = \"0.15.0\"\ngo = \"1.27.4\"\n");
+        let conf_d = "C:\\h\\.config\\mise\\conf.d\\dotfiles-tools.toml";
+        let mut fake = Fake::new(&["go@1.27.4"]);
+        fake.global = serde_json::json!({
+            "bottom": [{
+                "version": "0.15.0",
+                "requested_version": "0.15.0",
+                "source": { "type": "mise.toml", "path": conf_d },
+                "installed": true,
+                "active": true,
+            }],
+            "go": [{
+                "version": "1.27.4",
+                "requested_version": "1.27.4",
+                "source": { "type": "mise.toml", "path": conf_d },
+                "installed": true,
+                "active": true,
+            }],
+        })
+        .to_string();
+        fake.latest_by_tool
+            .insert("bottom".to_string(), "0.15.0".to_string());
+        fake.latest_by_tool
+            .insert("go".to_string(), "1.27.5".to_string());
+
+        let sys = w.sys(&fake, true);
+        let (rows, _) = w.run(&sys, Mode::Check);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0].kind, Kind::Missing, "bottom は未導入: {rows:?}");
+        assert!(rows[0].text.contains("bottom 0.15.0"), "{rows:?}");
+        assert!(rows[0].notes.is_empty(), "{rows:?}");
+        assert_eq!(rows[1].kind, Kind::Ok, "go は導入済み: {rows:?}");
+        assert!(rows[1].text.contains("go 1.27.4"), "{rows:?}");
+        assert_eq!(rows[1].notes.len(), 1, "go だけ新しい版の ※: {rows:?}");
+        assert!(
+            rows[1].notes[0].contains("go の新しい版 1.27.5"),
+            "{rows:?}"
+        );
+        assert!(installs(&sys).is_empty());
+
+        let (rows, _) = w.run(&sys, APPLY);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0].kind, Kind::Ok, "{rows:?}");
+        assert!(
+            rows[0].text.contains("bottom 0.15.0 を mise で入れた"),
+            "{rows:?}"
+        );
+        assert_eq!(rows[0].notes, vec![INSTALLED_NOTE.to_string()]);
+        assert_eq!(rows[1].kind, Kind::Ok, "{rows:?}");
+        assert_eq!(rows[1].notes.len(), 1, "{rows:?}");
+        assert_eq!(
+            installs(&sys),
+            vec!["install bottom@0.15.0"],
+            "未導入の bottom だけ入れる"
+        );
     }
 }

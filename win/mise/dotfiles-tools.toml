@@ -1,4 +1,4 @@
-# Windows の mise で、全体 (どのディレクトリでも) に入れる道具と、その固定した版 (win/README.md の「mise で入れる道具 (go)」)。
+# Windows の mise で、全体 (どのディレクトリでも) に入れる道具と、その固定した版 (win/README.md の「mise で入れる道具」)。
 # %USERPROFILE%\.config\mise\conf.d\ に置き、mise は config.toml より弱いグローバルの設定として読む。runner の手順 mise-tools が、ここの [tools] の
 # 版を mise install <道具>@<版> で入れ、新しい版 (minimum_release_age を過ぎたもの) が出ていれば知らせる。
 #
@@ -9,5 +9,7 @@
 #   次の dotfiles apply が衝突として知らせる
 
 [tools]
+# リソースモニタ (コマンド名は btm。Linux と同じく minimum 含む全グループで入れる)
+bottom = "0.15.0"
 # ちょっとした script を go run で流す (cgo を使わなければ MSVC も Windows SDK も要らない)
 go = "1.27.4"

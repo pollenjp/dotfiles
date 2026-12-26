@@ -568,7 +568,7 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // mise の shims の置き場をユーザーの PATH の頭に置く (Windows にしか無い手順。mise を入れるのは ps1 の手順 mise。dotfiles-private の
         // docs/superpowers/specs/2026-12-14-win-mise-design.md)
         Box::new(mise_shims_path::MiseShimsPath),
-        // mise で全体に入れる道具 (win/mise/dotfiles-tools.toml の go) を固定した版で入れる (Windows にしか無い手順。dotfiles-private の
+        // mise で全体に入れる道具 (win/mise/dotfiles-tools.toml の bottom・go) を固定した版で入れる (Windows にしか無い手順。dotfiles-private の
         // docs/superpowers/specs/2026-12-16-win-go-mise-design.md)
         Box::new(mise_tools::MiseTools),
         // Orca のハブ ~/o を公開の pjp-hub.exe init --flavor orca で作り、Orca に登録する (Windows にしか無い手順。dotfiles-private の
