@@ -47,7 +47,7 @@
 
 use super::github::{self, Reply};
 use super::herdr::{SHA_KEYS, artifact_url, final_response, http_date, title_of};
-use super::winget::{Dates, ReleaseKey, SPECS, id_value, manifest_dir, pinned_value};
+use super::winget::{Dates, PinSource, ReleaseKey, SPECS, id_value, manifest_dir, pinned_value};
 use super::*;
 use crate::host::{Groups, parse};
 use crate::manifest::Roots;
@@ -188,34 +188,69 @@ fn releases_json(app: &str, core: &str, generation: &str) -> String {
     )
 }
 
-/// `base` に作り物の repo のファイル (ps1・releases.json) を書く (見送りの一覧は無い)。
+/// 作り物の `win/pins.json` を組む (`overrides` で特定のツールの定義を上書きできる)
+fn pins_json_text(overrides: &[(&str, Value)]) -> String {
+    let mut tools = serde_json::Map::new();
+    for s in SPECS.iter().filter(|s| s.pin_source == PinSource::PinsJson) {
+        tools.insert(
+            s.name.to_string(),
+            json!({
+                "kind": "winget",
+                "package_id": id_of(s.name),
+                "version": pinned_of(s.name),
+            }),
+        );
+    }
+    tools.insert(
+        "cua-driver".to_string(),
+        json!({
+            "kind": "release",
+            "version": pinned_of("cua-driver"),
+            "releases": {
+                pinned_of("cua-driver"): { "zip": "a".repeat(64) }
+            }
+        }),
+    );
+    tools.insert(
+        "gcloud".to_string(),
+        json!({
+            "kind": "release",
+            "version": pinned_of("gcloud"),
+            "releases": {
+                pinned_of("gcloud"): { "zip": "b".repeat(64) }
+            }
+        }),
+    );
+    for (k, v) in overrides {
+        tools.insert((*k).to_string(), v.clone());
+    }
+    json!({
+        "schema_version": 1,
+        "tools": tools,
+    })
+    .to_string()
+}
+
+/// `base` に作り物の repo のファイル (`win/pins.json`・`Install-Bootstrap.ps1`・`releases.json`) を書く (見送りの一覧は無い)。
 fn write_repo(base: &Path) {
     let write = |rel: &str, text: &str| {
         let p = crate::context::join_segments(base, rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, text).unwrap();
     };
-    for s in SPECS
-        .iter()
-        .filter(|s| !s.ps1.starts_with("win/bootstrap/"))
-    {
-        write(
-            s.ps1,
-            &ps1_text(
-                &[(s.version_param, pinned_of(s.name))],
-                &[(s.id_var, id_of(s.name))],
-            ),
-        );
+    write(crate::pins::PINS_REL, &pins_json_text(&[]));
+    let mut params: Vec<(&str, &str)> = Vec::new();
+    let mut ids: Vec<(&str, &str)> = Vec::new();
+    for s in SPECS {
+        if let PinSource::BootstrapPs1 {
+            version_param,
+            id_var,
+        } = s.pin_source
+        {
+            params.push((version_param, pinned_of(s.name)));
+            ids.push((id_var, id_of(s.name)));
+        }
     }
-    let boot: Vec<&winget::WingetSpec> = SPECS
-        .iter()
-        .filter(|s| s.ps1.starts_with("win/bootstrap/"))
-        .collect();
-    let params: Vec<(&str, &str)> = boot
-        .iter()
-        .map(|s| (s.version_param, pinned_of(s.name)))
-        .collect();
-    let ids: Vec<(&str, &str)> = boot.iter().map(|s| (s.id_var, id_of(s.name))).collect();
     write(
         "win/bootstrap/Install-Bootstrap.ps1",
         &ps1_text(&params, &ids),
@@ -231,14 +266,6 @@ fn write_repo(base: &Path) {
     write(
         claude_code::RELEASES_REL,
         &claude_code_releases_json(pinned_of("claude-code")),
-    );
-    write(
-        cua_driver::PS1_REL,
-        &ps1_text(&[("Version", pinned_of("cua-driver"))], &[]),
-    );
-    write(
-        gcloud::PS1_REL,
-        &ps1_text(&[("Version", pinned_of("gcloud"))], &[]),
     );
 }
 
@@ -1608,7 +1635,7 @@ fn winget_trouble_reasons() {
     assert!(w.found("gh").newer.is_empty());
 }
 
-/// ps1 と見送りの一覧の誤りは、問い合わせに入れずに確かめられない (WSL と同じ文)
+/// pins.json・Install-Bootstrap.ps1 と見送りの一覧の誤りは、問い合わせに入れずに確かめられない (WSL と同じ文)
 #[test]
 fn ps1_and_skip_list_troubles() {
     let first_reason = |w: &World| -> (String, String) {
@@ -1616,46 +1643,75 @@ fn ps1_and_skip_list_troubles() {
         let f = r.outcomes.iter().find(|o| o.kind == Kind::Failed).unwrap();
         (f.notes[0].clone(), r.queries()[0].clone())
     };
+    // pins.json 自体が読めない / JSON でない
     let w = World::new();
-    std::fs::remove_file(w.t.path().join("repo/win/ntn/Install-Ntn.ps1")).unwrap();
+    std::fs::remove_file(w.t.path().join("repo/win/pins.json")).unwrap();
     let (why, q) = first_reason(&w);
     assert_eq!(
         why,
-        "ntn: Install-Ntn.ps1 が読めません: win/ntn/Install-Ntn.ps1"
+        "openssh: pins.json が読めません (無い・JSON でない): win/pins.json"
     );
     assert!(!q.contains("w_ntn") && !q.contains("o_ntn"), "{q}");
 
-    w.write("win/ntn/Install-Ntn.ps1", "$packageId = 'Notion.ntn'\n");
+    // tools.ntn の version 欠損・形式不正・package_id 欠損
+    w.write(
+        "win/pins.json",
+        &pins_json_text(&[("ntn", json!({"kind": "winget", "package_id": "Notion.ntn"}))]),
+    );
     assert_eq!(
         first_reason(&w).0,
-        "ntn: 固定した版が読めません: win/ntn/Install-Ntn.ps1 に [string]$Version = '<版>' の行がありません。"
+        "ntn: 固定した版が読めません: win/pins.json の tools.ntn.version がありません。"
     );
     w.write(
-        "win/ntn/Install-Ntn.ps1",
-        "[string]$Version = '0.23'\n$packageId = 'Notion.ntn'\n",
+        "win/pins.json",
+        &pins_json_text(&[(
+            "ntn",
+            json!({"kind": "winget", "package_id": "Notion.ntn", "version": "0.23"}),
+        )]),
     );
     assert_eq!(
         first_reason(&w).0,
-        "ntn: 固定した版が読めません: win/ntn/Install-Ntn.ps1 の -Version の既定値 '0.23' が Windows の ntn の版の形ではありません (例: 0.23.28)。"
+        "ntn: 固定した版が読めません: win/pins.json の tools.ntn.version の値 '0.23' が Windows の ntn の版の形ではありません (例: 0.23.28)。"
     );
-    w.write("win/ntn/Install-Ntn.ps1", "[string]$Version = '0.23.28'\n");
+    w.write(
+        "win/pins.json",
+        &pins_json_text(&[("ntn", json!({"kind": "winget", "version": "0.23.28"}))]),
+    );
     assert_eq!(
         first_reason(&w).0,
-        "ntn: パッケージ ID が読めません: win/ntn/Install-Ntn.ps1 に $packageId = '<ID>' の行がありません。"
+        "ntn: パッケージ ID が読めません: win/pins.json の tools.ntn.package_id がありません。"
     );
     // tailscale の固定した版は X.Y.Z だけ (winget-pkgs の版は 4 つ区切りも読む)
     let mut w = World::new();
     w.host = "[tools]\nwindowsTailscale = true\n".to_string();
     w.write(
-        "win/tailscale/Install-Tailscale.ps1",
-        &ps1_text(
-            &[("Version", "1.104.5.0")],
-            &[("packageId", "Tailscale.Tailscale")],
-        ),
+        "win/pins.json",
+        &pins_json_text(&[(
+            "tailscale",
+            json!({"kind": "winget", "package_id": "Tailscale.Tailscale", "version": "1.104.5.0"}),
+        )]),
     );
     assert_eq!(
         first_reason(&w).0,
-        "tailscale: 固定した版が読めません: win/tailscale/Install-Tailscale.ps1 の -Version の既定値 '1.104.5.0' が Windows の Tailscale の版の形ではありません (例: 1.104.5)。"
+        "tailscale: 固定した版が読めません: win/pins.json の tools.tailscale.version の値 '1.104.5.0' が Windows の Tailscale の版の形ではありません (例: 1.104.5)。"
+    );
+    // bootstrap の ps1 (Install-Bootstrap.ps1) の誤り
+    let w = World::new();
+    w.bootstrapped();
+    std::fs::remove_file(w.t.path().join("repo/win/bootstrap/Install-Bootstrap.ps1")).unwrap();
+    let (why, q) = first_reason(&w);
+    assert_eq!(
+        why,
+        "git: Install-Bootstrap.ps1 が読めません: win/bootstrap/Install-Bootstrap.ps1"
+    );
+    assert!(!q.contains("w_git"), "{q}");
+    w.write(
+        "win/bootstrap/Install-Bootstrap.ps1",
+        "$gitPackageId = 'Git.Git'\n",
+    );
+    assert_eq!(
+        first_reason(&w).0,
+        "git: 固定した版が読めません: win/bootstrap/Install-Bootstrap.ps1 に [string]$GitVersion = '<版>' の行がありません。"
     );
     // 見送りの一覧の書き損じ (理由が無い・版の形でない)
     let w = World::new();
@@ -1677,13 +1733,7 @@ fn ps1_and_skip_list_troubles() {
     let w = World::new();
     w.write(herdr::RELEASES_REL, "not json");
     w.write(claude_code::RELEASES_REL, "not json");
-    for p in [
-        "win/openssh/Install-OpenSSH.ps1",
-        "win/google-japanese-input/Install-GoogleJapaneseInput.ps1",
-        "win/ntn/Install-Ntn.ps1",
-    ] {
-        std::fs::remove_file(w.t.path().join("repo").join(p)).unwrap();
-    }
+    std::fs::remove_file(w.t.path().join("repo/win/pins.json")).unwrap();
     let r = w.run(CHECK);
     assert_eq!(r.calls, vec!["gh auth token"]);
     assert_eq!(r.outcomes[0].kind, Kind::Failed);
@@ -1834,18 +1884,27 @@ fn unicode_spaces_follow_bash_in_c_utf8() {
         "\u{3000}\n\u{2028}# 注釈\napp 0.1.16 窓が開かなかった\n",
     );
     w.set_tags("herdr-app", &["v0.1.15", "v0.1.16"]);
-    w.write(
-        "win/ntn/Install-Ntn.ps1",
-        "\u{3000}[string]$Version\u{2003}=\u{3000}'0.23.28'\n\u{1680}$packageId = 'Notion.ntn'\n",
-    );
-    w.add("ntn", "0.23.29", 10);
+    w.bootstrapped();
+    let boot_text =
+        std::fs::read_to_string(w.t.path().join("repo/win/bootstrap/Install-Bootstrap.ps1"))
+            .unwrap()
+            .replace(
+                "    [string]$RustupVersion = '1.29.3',",
+                "\u{3000}[string]$RustupVersion\u{2003}=\u{3000}'1.29.3',",
+            )
+            .replace(
+                "    $rustupPackageId = 'Rustlang.Rustup'",
+                "\u{1680}$rustupPackageId = 'Rustlang.Rustup'",
+            );
+    w.write("win/bootstrap/Install-Bootstrap.ps1", &boot_text);
+    w.add("rustup", "1.29.4", 10);
     let r = w.run(CHECK);
     assert_eq!(
         r.out,
         vec![
             format!("!! {HEADING}"),
-            "   Windows の ntn: 0.23.28 → 0.23.29".to_string(),
             "   Claude Code: 2.1.318 → 2.1.320".to_string(),
+            "   Windows の rustup: 1.29.3 → 1.29.4".to_string(),
         ]
     );
     w.write(claude_code::SKIPPED_REL, "\u{a0}\n");
@@ -2745,7 +2804,7 @@ fn key_of(jq: &str) -> ReleaseKey {
     }
 }
 
-/// 名前ごとの題・ps1・見送りの一覧・param・変数・版の形・例・Preview・出た日の取り方は WSL の check-winget-version.sh と同じ
+/// 名前ごとの題・読み先・見送りの一覧・param・変数・版の形・例・Preview・出た日の取り方は WSL の check-winget-version.sh と同じ
 #[test]
 fn winget_specs_match_the_wsl_script() {
     let s = script_text("nix/scripts/check-winget-version.sh");
@@ -2771,28 +2830,39 @@ fn winget_specs_match_the_wsl_script() {
             "{}",
             spec.name
         );
-        let ps1_name = value(block, "ps1_name").unwrap();
-        let ps1 = value(block, "ps1_rel")
-            .map(|r| format!("win/{r}"))
-            .unwrap_or_else(|| format!("win/{}/{ps1_name}", spec.name));
-        assert_eq!(ps1, spec.ps1, "{}", spec.name);
-        assert!(spec.ps1.ends_with(&ps1_name));
+        let pin_source = value(block, "pin_source").unwrap_or_else(|| "pins".into());
+        let pin_file = format!(
+            "win/{}",
+            value(block, "pin_rel").unwrap_or_else(|| "pins.json".into())
+        );
+        assert_eq!(pin_file, spec.pin_file, "{}", spec.name);
         let skipped = value(block, "skipped_rel")
             .map(|r| format!("win/{r}"))
             .unwrap_or_else(|| format!("win/{}/skipped-versions.txt", spec.name));
         assert_eq!(skipped, spec.skipped, "{}", spec.name);
-        assert_eq!(
-            value(block, "version_param").unwrap_or_else(|| "Version".into()),
-            spec.version_param,
-            "{}",
-            spec.name
-        );
-        assert_eq!(
-            value(block, "id_var").unwrap_or_else(|| "packageId".into()),
-            spec.id_var,
-            "{}",
-            spec.name
-        );
+        match spec.pin_source {
+            PinSource::PinsJson => {
+                assert_eq!(pin_source, "pins", "{}", spec.name);
+            }
+            PinSource::BootstrapPs1 {
+                version_param,
+                id_var,
+            } => {
+                assert_eq!(pin_source, "ps1", "{}", spec.name);
+                assert_eq!(
+                    value(block, "version_param").unwrap_or_else(|| "Version".into()),
+                    version_param,
+                    "{}",
+                    spec.name
+                );
+                assert_eq!(
+                    value(block, "id_var").unwrap_or_else(|| "packageId".into()),
+                    id_var,
+                    "{}",
+                    spec.name
+                );
+            }
+        }
         assert_eq!(
             parts_of(&value(block, "version_re").unwrap()),
             spec.version_parts,
@@ -2849,12 +2919,16 @@ fn winget_specs_match_the_wsl_script() {
     // 読み方と誤りの文の形・出た日の数え方
     for needle in [
         r#"releases_per_page=30"#,
+        r#"cannot_check "pins.json が読めません (無い・JSON でない): ${pin_label}""#,
+        r#"cannot_check "固定した版が読めません: ${pin_label} の tools.${name}.version がありません。""#,
+        r#"cannot_check "固定した版が読めません: ${pin_label} の tools.${name}.version の値 '${pinned}' が ${title} の版の形ではありません (例: ${version_example})。""#,
+        r#"cannot_check "パッケージ ID が読めません: ${pin_label} の tools.${name}.package_id がありません。""#,
         r#"pinned_re="^[[:space:]]*\\[string\\][\$]${version_param}[[:space:]]*=[[:space:]]*'([^']*)'""#,
         r#"id_re="^[[:space:]]*[\$]${id_var}[[:space:]]*=[[:space:]]*'([A-Za-z0-9][A-Za-z0-9.-]*)'""#,
-        r#"cannot_check "${ps1_name} が読めません: ${ps1_label}""#,
-        r#"cannot_check "固定した版が読めません: ${ps1_label} に [string]\$${version_param} = '<版>' の行がありません。""#,
-        r#"cannot_check "固定した版が読めません: ${ps1_label} の -${version_param} の既定値 '${pinned}' が ${title} の版の形ではありません (例: ${version_example})。""#,
-        r#"cannot_check "パッケージ ID が読めません: ${ps1_label} に \$${id_var} = '<ID>' の行がありません。""#,
+        r#"cannot_check "${ps1_name} が読めません: ${pin_label}""#,
+        r#"cannot_check "固定した版が読めません: ${pin_label} に [string]\$${version_param} = '<版>' の行がありません。""#,
+        r#"cannot_check "固定した版が読めません: ${pin_label} の -${version_param} の既定値 '${pinned}' が ${title} の版の形ではありません (例: ${version_example})。""#,
+        r#"cannot_check "パッケージ ID が読めません: ${pin_label} に \$${id_var} = '<ID>' の行がありません。""#,
         r#"manifest_dir="manifests/${initial,,}/${package_id//.//}""#,
         r#"cannot_check "見送りの一覧の ${n} 行目が読めません (${skipped_label}): ${line}" \"#,
         r#""1 行に「版 理由」を空白で区切って書く。版は ${title} の版の形 (例: ${version_example} 試したら設定が読めなかった)。""#,
@@ -3143,13 +3217,13 @@ fn reads_the_real_repo_files() {
             .any(|l| l.starts_with("   Claude Code: ") && l.ends_with(" → 99.0.0")),
         "{out}"
     );
-    // cua-driver は win/cua-driver/Install-CuaDriver.ps1 の版と、隣の見送りの一覧
+    // cua-driver は win/pins.json の版と、見送りの一覧
     assert!(
         out.lines()
             .any(|l| l.starts_with("   Cua Driver: ") && l.ends_with(" → 99.0.0")),
         "{out}"
     );
-    // gcloud は win/gcloud/Install-Gcloud.ps1 の版と、隣の見送りの一覧
+    // gcloud は win/pins.json の版と、見送りの一覧
     assert!(
         out.lines().any(
             |l| l.starts_with("   Windows の Google Cloud CLI (gcloud): ")
@@ -3904,16 +3978,24 @@ exit "${rc}"
             "win/bootstrap/skipped-versions/git.txt",
             "\u{3000}\n\u{3000}# 全角の空白の後ろの注釈\n\u{2003}\u{205f}\t\n2.56.0.5 速すぎた\n",
         );
-        // ps1 の行頭と = の前後の Unicode の空白 (C.UTF-8 の [[:space:]])
-        w.write(
-            "win/google-japanese-input/Install-GoogleJapaneseInput.ps1",
-            "\u{3000}[string]$Version\u{2003}=\u{3000}'3.35.6300.0'\n\u{1680}$packageId = 'Google.JapaneseIME'\n",
-        );
+        // Install-Bootstrap.ps1 の行頭と = の前後の Unicode の空白 (C.UTF-8 の [[:space:]])
+        let boot_text =
+            std::fs::read_to_string(w.t.path().join("repo/win/bootstrap/Install-Bootstrap.ps1"))
+                .unwrap()
+                .replace(
+                    "    [string]$RustupVersion = '1.29.3',",
+                    "\u{3000}[string]$RustupVersion\u{2003}=\u{3000}'1.29.3',",
+                )
+                .replace(
+                    "    $rustupPackageId = 'Rustlang.Rustup'",
+                    "\u{1680}$rustupPackageId = 'Rustlang.Rustup'",
+                );
+        w.write("win/bootstrap/Install-Bootstrap.ps1", &boot_text);
         w.add("google-japanese-input", "3.35.6301.0", 12);
         // テストの repo は World の repo なので、Pw の repo にも写す
         for rel in [
             "win/bootstrap/skipped-versions/git.txt",
-            "win/google-japanese-input/Install-GoogleJapaneseInput.ps1",
+            "win/bootstrap/Install-Bootstrap.ps1",
         ] {
             p.write(
                 rel,
@@ -3930,23 +4012,29 @@ exit "${rc}"
         for n in ["ntn", "rustup", "pwsh"] {
             p.same_winget(&w.net, n);
         }
-        // ps1 と見送りの一覧の誤り
-        p.write("win/ntn/Install-Ntn.ps1", "$packageId = 'Notion.ntn'\n");
-        p.write("win/ghq/Install-Ghq.ps1", "[string]$Version = '1.12.0'\n");
-        std::fs::remove_file(p.repo.join("win/openssh/Install-OpenSSH.ps1")).unwrap();
+        // pins.json・Install-Bootstrap.ps1 と見送りの一覧の誤り
+        p.write(
+            "win/pins.json",
+            pins_json_text(&[
+                ("ntn", json!({"kind": "winget", "package_id": "Notion.ntn"})),
+                ("ghq", json!({"kind": "winget", "version": "1.12.0"})),
+                (
+                    "tailscale",
+                    json!({"kind": "winget", "package_id": "Tailscale.Tailscale", "version": "1.104.5.0"}),
+                ),
+            ]),
+        );
         p.write("win/bootstrap/skipped-versions/gh.txt", "# x\n2.104.0\n");
         p.write(
             "win/bootstrap/skipped-versions/rustup.txt",
             "v1.29.4 速い\n",
         );
-        p.write(
-            "win/tailscale/Install-Tailscale.ps1",
-            ps1_text(
-                &[("Version", "1.104.5.0")],
-                &[("packageId", "Tailscale.Tailscale")],
-            ),
-        );
-        for n in ["ntn", "ghq", "openssh", "gh", "rustup", "tailscale"] {
+        for n in ["ntn", "ghq", "gh", "rustup", "tailscale"] {
+            p.same_winget(&w.net, n);
+        }
+        std::fs::remove_file(p.repo.join("win/pins.json")).unwrap();
+        std::fs::remove_file(p.repo.join("win/bootstrap/Install-Bootstrap.ps1")).unwrap();
+        for n in ["openssh", "git"] {
             p.same_winget(&w.net, n);
         }
     }

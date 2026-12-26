@@ -32,8 +32,7 @@ $Script = Join-Path $PSScriptRoot 'Install-LinkPicker.ps1'
 # dot-source は ps1 の param もこの scope の変数にする ([switch]$Check・[ValidateSet] の $Method など。型が付くので、同じ名前 (大文字小文字は
 # 問わない) に別の値を入れると止まる)。この script では、その名前の変数を使わない
 . $Script
-$Version = ([Management.Automation.Language.Parser]::ParseFile($Script, [ref]$null, [ref]$null).ParamBlock.Parameters |
-        Where-Object { $_.Name.VariablePath.UserPath -eq 'Version' }).DefaultValue.Value
+$Version = Get-LinkPickerDefaultVersion
 $Rel = (Get-LinkPickerReleases)[$Version]
 $UpgradeCode = Get-LinkPickerUpgradeCode
 

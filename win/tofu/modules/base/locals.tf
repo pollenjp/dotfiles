@@ -1,5 +1,6 @@
 locals {
   groups_spec     = jsondecode(file("${var.repo_root}/win/runner/groups.json"))
+  win_pins        = jsondecode(file("${var.repo_root}/win/pins.json")).tools
   group_defaults  = local.groups_spec.groups[var.group].tools
   effective_tools = merge(local.group_defaults, var.tools)
 
@@ -149,10 +150,10 @@ locals {
   } : {}
 
   # ---------------------------------------------------------------------------
-  # Tier 1: Cua Driver (single source of truth from Install-CuaDriver.ps1 & cua_driver.rs)
+  # Tier 1: Cua Driver (single source of truth from win/pins.json & cua_driver.rs)
   # ---------------------------------------------------------------------------
-  cua_driver_ps1            = file("${var.repo_root}/win/cua-driver/Install-CuaDriver.ps1")
-  cua_driver_pinned_version = regex("\\[string\\]\\$Version\\s*=\\s*'([^']+)'", local.cua_driver_ps1)[0]
+  cua_driver_pin            = local.win_pins["cua-driver"]
+  cua_driver_pinned_version = local.cua_driver_pin.version
   cua_driver_effective_version = (
     var.cua_driver_version != ""
     ? var.cua_driver_version
@@ -161,7 +162,7 @@ locals {
   cua_driver_effective_sha256 = (
     var.cua_driver_sha256 != ""
     ? var.cua_driver_sha256
-    : regex("'${replace(local.cua_driver_effective_version, ".", "\\.")}'\\s*=\\s*'([0-9a-f]{64})'", local.cua_driver_ps1)[0]
+    : local.cua_driver_pin.releases[local.cua_driver_effective_version].zip
   )
   cua_driver_install_dir = "${var.local_app_data}\\Programs\\cua-driver"
   cua_driver_zip_url = (
@@ -291,106 +292,68 @@ locals {
 
   # ---------------------------------------------------------------------------
   # Tier 2: user-scope / portable winget packages
-  # Pinned versions are read directly from win/*/Install-*.ps1 to prevent dual maintenance.
+  # Pinned versions and package IDs are read directly from win/pins.json (SSOT).
   # ---------------------------------------------------------------------------
-  pinned_winget_scripts = {
-    "ntn"      = "win/ntn/Install-Ntn.ps1"
-    "ghq"      = "win/ghq/Install-Ghq.ps1"
-    "fzf"      = "win/fzf/Install-Fzf.ps1"
-    "starship" = "win/starship/Install-Starship.ps1"
-    "mise"     = "win/mise/Install-Mise.ps1"
-    "glab"     = "win/glab/Install-Glab.ps1"
-    "aws-cli"  = "win/aws-cli/Install-AwsCli.ps1"
-  }
+  pinned_winget_steps = [
+    "ntn",
+    "ghq",
+    "fzf",
+    "starship",
+    "mise",
+    "glab",
+    "aws-cli",
+  ]
 
-  pinned_winget_versions = {
-    for step_id, rel in local.pinned_winget_scripts :
-    step_id => regex("\\[string\\]\\$Version\\s*=\\s*'([^']+)'", file("${var.repo_root}/${rel}"))[0]
-  }
-
-  winget_package_specs = {
+  winget_package_specs = merge(
     # Pinned user-scope / portable CLI tools (Policy::Sync in win/runner/src/steps/ps1.rs)
-    "ntn" = {
-      package_id = "Notion.ntn"
-      version    = local.pinned_winget_versions["ntn"]
-      source     = "winget"
-      scope      = "user"
-    }
-    "ghq" = {
-      package_id = "x-motemen.ghq"
-      version    = local.pinned_winget_versions["ghq"]
-      source     = "winget"
-      scope      = "user"
-    }
-    "fzf" = {
-      package_id = "junegunn.fzf"
-      version    = local.pinned_winget_versions["fzf"]
-      source     = "winget"
-      scope      = "user"
-    }
-    "starship" = {
-      package_id = "Starship.Starship"
-      version    = local.pinned_winget_versions["starship"]
-      source     = "winget"
-      scope      = "user"
-    }
-    "mise" = {
-      package_id = "jdx.mise"
-      version    = local.pinned_winget_versions["mise"]
-      source     = "winget"
-      scope      = "user"
-    }
-    "glab" = {
-      package_id = "GLab.GLab"
-      version    = local.pinned_winget_versions["glab"]
-      source     = "winget"
-      scope      = "user"
-    }
-    "aws-cli" = {
-      package_id = "Amazon.AWSCLI"
-      version    = local.pinned_winget_versions["aws-cli"]
-      source     = "winget"
-      scope      = "user"
-    }
-
+    {
+      for step_id in local.pinned_winget_steps : step_id => {
+        package_id = local.win_pins[step_id].package_id
+        version    = local.win_pins[step_id].version
+        source     = "winget"
+        scope      = "user"
+      }
+    },
     # Unpinned user-scope applications (Install-WingetApp.ps1 without --scope in win/runner/src/steps/ensure.rs)
-    "notion-app" = {
-      package_id = "Notion.Notion"
-      version    = null
-      source     = "winget"
-      scope      = ""
-    }
-    "discord" = {
-      package_id = "Discord.Discord"
-      version    = null
-      source     = "winget"
-      scope      = ""
-    }
-    "slack" = {
-      package_id = "SlackTechnologies.Slack"
-      version    = null
-      source     = "winget"
-      scope      = ""
-    }
-    "gemini-desktop" = {
-      package_id = "Google.GeminiDesktop"
-      version    = null
-      source     = "winget"
-      scope      = ""
-    }
-    "treesize" = {
-      package_id = "JAMSoftware.TreeSize.Free"
-      version    = null
-      source     = "winget"
-      scope      = ""
-    }
-    "line" = {
-      package_id = "XPFCC4CD725961"
-      version    = null
-      source     = "msstore"
-      scope      = ""
-    }
-  }
+    {
+      "notion-app" = {
+        package_id = "Notion.Notion"
+        version    = null
+        source     = "winget"
+        scope      = ""
+      }
+      "discord" = {
+        package_id = "Discord.Discord"
+        version    = null
+        source     = "winget"
+        scope      = ""
+      }
+      "slack" = {
+        package_id = "SlackTechnologies.Slack"
+        version    = null
+        source     = "winget"
+        scope      = ""
+      }
+      "gemini-desktop" = {
+        package_id = "Google.GeminiDesktop"
+        version    = null
+        source     = "winget"
+        scope      = ""
+      }
+      "treesize" = {
+        package_id = "JAMSoftware.TreeSize.Free"
+        version    = null
+        source     = "winget"
+        scope      = ""
+      }
+      "line" = {
+        package_id = "XPFCC4CD725961"
+        version    = null
+        source     = "msstore"
+        scope      = ""
+      }
+    },
+  )
 
   active_winget_packages = {
     for step_id, spec in local.winget_package_specs :

@@ -1,7 +1,8 @@
 //! winget で入れるもの (openssh・google-japanese-input・ntn・tailscale・ghq・fzf・starship・mise・agy・thorium・orca・glab・aws-cli と、bootstrap の
-//! git・gh・pwsh・vs-buildtools・rustup) の、固定した版より新しい版。WSL の `nix/scripts/check-winget-version.sh --json` の読み方を写した: ps1 から
-//! 固定した版とパッケージ ID を、隣の見送りの一覧から見送った版を読み (`read_local`)、winget-pkgs の manifest のディレクトリの中の版のうち固定した版
-//! より新しいものを、古い順に出す (`newer`)。ディレクトリの一覧と出た日は、呼ぶ側が GitHub の GraphQL でまとめて引いて渡す (`github.rs`)。
+//! git・gh・pwsh・vs-buildtools・rustup) の、固定した版より新しい版。WSL の `nix/scripts/check-winget-version.sh --json` の読み方を写した:
+//! bootstrap の 5 つは `win/bootstrap/Install-Bootstrap.ps1`、それ以外は `win/pins.json` から固定した版とパッケージ ID を、見送りの一覧から
+//! 見送った版を読み (`read_local`)、winget-pkgs の manifest のディレクトリの中の版のうち固定した版より新しいものを、古い順に出す (`newer`)。
+//! ディレクトリの一覧と出た日は、呼ぶ側が GitHub の GraphQL でまとめて引いて渡す (`github.rs`)。
 //! 確かめられなければ、WSL の口が stderr に出す行を返す (文も同じ)。
 
 use super::{
@@ -9,20 +10,31 @@ use super::{
     version_cmp, version_form,
 };
 use crate::context::Ctx;
+use crate::pins::{PINS_REL, is_winget_id, load_root, tool_entry};
+
+/// 固定した版とパッケージ ID の読み先 (WSL の check-winget-version.sh の `pin_source` と同じ)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PinSource {
+    /// `win/pins.json` の `tools.<name>` (`version` と `package_id`)
+    PinsJson,
+    /// `win/bootstrap/Install-Bootstrap.ps1` の `[string]$<version_param> = '<版>'` と `$<id_var> = '<ID>'`
+    BootstrapPs1 {
+        version_param: &'static str,
+        id_var: &'static str,
+    },
+}
 
 /// 名前ごとに違うもの (WSL の check-winget-version.sh の `case ${name}` の写し。試験が script の字と比べる)。
 #[derive(Clone, Copy, Debug)]
 pub struct WingetSpec {
     pub name: &'static str,
     pub title: &'static str,
-    /// 固定した版を書く ps1 (repo からの相対)
-    pub ps1: &'static str,
+    /// 固定した版を書くファイル (repo からの相対: `win/pins.json` または `win/bootstrap/Install-Bootstrap.ps1`)
+    pub pin_file: &'static str,
     /// 見送りの一覧 (repo からの相対)
     pub skipped: &'static str,
-    /// ps1 の固定した版の param (`[string]$<名前> = '<版>'`)
-    pub version_param: &'static str,
-    /// ps1 のパッケージ ID の変数 (`$<名前> = '<ID>'`)
-    pub id_var: &'static str,
+    /// 固定した版とパッケージ ID の読み先
+    pub pin_source: PinSource,
     /// 版の形: `.` で区切った数の欄の数の下限と上限 (WSL の version_re)
     pub version_parts: (usize, usize),
     /// 固定した版に許す形 (WSL の pinned_version_re。None なら version_parts)
@@ -112,10 +124,9 @@ pub const SPECS: &[WingetSpec] = &[
     WingetSpec {
         name: "openssh",
         title: "Windows の OpenSSH",
-        ps1: "win/openssh/Install-OpenSSH.ps1",
+        pin_file: PINS_REL,
         skipped: "win/openssh/skipped-versions.txt",
-        version_param: "Version",
-        id_var: "packageId",
+        pin_source: PinSource::PinsJson,
         version_parts: PARTS_2_TO_4,
         pinned_parts: None,
         version_example: "10.1.0.0",
@@ -130,10 +141,9 @@ pub const SPECS: &[WingetSpec] = &[
     WingetSpec {
         name: "google-japanese-input",
         title: "Google 日本語入力",
-        ps1: "win/google-japanese-input/Install-GoogleJapaneseInput.ps1",
+        pin_file: PINS_REL,
         skipped: "win/google-japanese-input/skipped-versions.txt",
-        version_param: "Version",
-        id_var: "packageId",
+        pin_source: PinSource::PinsJson,
         version_parts: PARTS_2_TO_4,
         pinned_parts: None,
         version_example: "3.35.6300.0",
@@ -144,10 +154,9 @@ pub const SPECS: &[WingetSpec] = &[
     WingetSpec {
         name: "ntn",
         title: "Windows の ntn",
-        ps1: "win/ntn/Install-Ntn.ps1",
+        pin_file: PINS_REL,
         skipped: "win/ntn/skipped-versions.txt",
-        version_param: "Version",
-        id_var: "packageId",
+        pin_source: PinSource::PinsJson,
         version_parts: PARTS_3,
         pinned_parts: None,
         version_example: "0.23.28",
@@ -158,10 +167,9 @@ pub const SPECS: &[WingetSpec] = &[
     WingetSpec {
         name: "tailscale",
         title: "Windows の Tailscale",
-        ps1: "win/tailscale/Install-Tailscale.ps1",
+        pin_file: PINS_REL,
         skipped: "win/tailscale/skipped-versions.txt",
-        version_param: "Version",
-        id_var: "packageId",
+        pin_source: PinSource::PinsJson,
         version_parts: PARTS_3_TO_4,
         pinned_parts: Some(PARTS_3),
         version_example: "1.104.5",
@@ -172,10 +180,9 @@ pub const SPECS: &[WingetSpec] = &[
     WingetSpec {
         name: "ghq",
         title: "Windows の ghq",
-        ps1: "win/ghq/Install-Ghq.ps1",
+        pin_file: PINS_REL,
         skipped: "win/ghq/skipped-versions.txt",
-        version_param: "Version",
-        id_var: "packageId",
+        pin_source: PinSource::PinsJson,
         version_parts: PARTS_3,
         pinned_parts: None,
         version_example: "1.12.0",
@@ -186,10 +193,9 @@ pub const SPECS: &[WingetSpec] = &[
     WingetSpec {
         name: "fzf",
         title: "Windows の fzf",
-        ps1: "win/fzf/Install-Fzf.ps1",
+        pin_file: PINS_REL,
         skipped: "win/fzf/skipped-versions.txt",
-        version_param: "Version",
-        id_var: "packageId",
+        pin_source: PinSource::PinsJson,
         version_parts: PARTS_3,
         pinned_parts: None,
         version_example: "0.75.0",
@@ -200,10 +206,9 @@ pub const SPECS: &[WingetSpec] = &[
     WingetSpec {
         name: "starship",
         title: "Windows の starship",
-        ps1: "win/starship/Install-Starship.ps1",
+        pin_file: PINS_REL,
         skipped: "win/starship/skipped-versions.txt",
-        version_param: "Version",
-        id_var: "packageId",
+        pin_source: PinSource::PinsJson,
         version_parts: PARTS_3,
         pinned_parts: None,
         version_example: "1.27.0",
@@ -214,10 +219,9 @@ pub const SPECS: &[WingetSpec] = &[
     WingetSpec {
         name: "mise",
         title: "Windows の mise",
-        ps1: "win/mise/Install-Mise.ps1",
+        pin_file: PINS_REL,
         skipped: "win/mise/skipped-versions.txt",
-        version_param: "Version",
-        id_var: "packageId",
+        pin_source: PinSource::PinsJson,
         version_parts: PARTS_3,
         pinned_parts: None,
         version_example: "2026.12.0",
@@ -228,10 +232,9 @@ pub const SPECS: &[WingetSpec] = &[
     WingetSpec {
         name: "agy",
         title: "Windows の Antigravity (agy)",
-        ps1: "win/agy/Install-Agy.ps1",
+        pin_file: PINS_REL,
         skipped: "win/agy/skipped-versions.txt",
-        version_param: "Version",
-        id_var: "packageId",
+        pin_source: PinSource::PinsJson,
         version_parts: PARTS_3,
         pinned_parts: None,
         version_example: "1.5.14",
@@ -242,10 +245,9 @@ pub const SPECS: &[WingetSpec] = &[
     WingetSpec {
         name: "thorium",
         title: "Windows の Thorium Reader",
-        ps1: "win/thorium/Install-Thorium.ps1",
+        pin_file: PINS_REL,
         skipped: "win/thorium/skipped-versions.txt",
-        version_param: "Version",
-        id_var: "packageId",
+        pin_source: PinSource::PinsJson,
         version_parts: PARTS_3,
         pinned_parts: None,
         version_example: "3.5.1",
@@ -256,10 +258,9 @@ pub const SPECS: &[WingetSpec] = &[
     WingetSpec {
         name: "orca",
         title: "Windows の Orca",
-        ps1: "win/orca/Install-Orca.ps1",
+        pin_file: PINS_REL,
         skipped: "win/orca/skipped-versions.txt",
-        version_param: "Version",
-        id_var: "packageId",
+        pin_source: PinSource::PinsJson,
         version_parts: PARTS_3,
         pinned_parts: None,
         version_example: "1.4.286",
@@ -270,10 +271,9 @@ pub const SPECS: &[WingetSpec] = &[
     WingetSpec {
         name: "glab",
         title: "Windows の GitLab CLI (glab)",
-        ps1: "win/glab/Install-Glab.ps1",
+        pin_file: PINS_REL,
         skipped: "win/glab/skipped-versions.txt",
-        version_param: "Version",
-        id_var: "packageId",
+        pin_source: PinSource::PinsJson,
         version_parts: PARTS_3,
         pinned_parts: None,
         version_example: "1.140.0",
@@ -284,10 +284,9 @@ pub const SPECS: &[WingetSpec] = &[
     WingetSpec {
         name: "aws-cli",
         title: "Windows の AWS CLI",
-        ps1: "win/aws-cli/Install-AwsCli.ps1",
+        pin_file: PINS_REL,
         skipped: "win/aws-cli/skipped-versions.txt",
-        version_param: "Version",
-        id_var: "packageId",
+        pin_source: PinSource::PinsJson,
         version_parts: PARTS_3,
         pinned_parts: None,
         version_example: "2.44.1",
@@ -298,10 +297,12 @@ pub const SPECS: &[WingetSpec] = &[
     WingetSpec {
         name: "git",
         title: "Windows の Git for Windows",
-        ps1: "win/bootstrap/Install-Bootstrap.ps1",
+        pin_file: "win/bootstrap/Install-Bootstrap.ps1",
         skipped: "win/bootstrap/skipped-versions/git.txt",
-        version_param: "GitVersion",
-        id_var: "gitPackageId",
+        pin_source: PinSource::BootstrapPs1 {
+            version_param: "GitVersion",
+            id_var: "gitPackageId",
+        },
         version_parts: PARTS_3_TO_4,
         pinned_parts: None,
         version_example: "2.56.0.4",
@@ -316,10 +317,12 @@ pub const SPECS: &[WingetSpec] = &[
     WingetSpec {
         name: "gh",
         title: "Windows の GitHub CLI",
-        ps1: "win/bootstrap/Install-Bootstrap.ps1",
+        pin_file: "win/bootstrap/Install-Bootstrap.ps1",
         skipped: "win/bootstrap/skipped-versions/gh.txt",
-        version_param: "GhVersion",
-        id_var: "ghPackageId",
+        pin_source: PinSource::BootstrapPs1 {
+            version_param: "GhVersion",
+            id_var: "ghPackageId",
+        },
         version_parts: PARTS_3,
         pinned_parts: None,
         version_example: "2.103.3",
@@ -334,10 +337,12 @@ pub const SPECS: &[WingetSpec] = &[
     WingetSpec {
         name: "pwsh",
         title: "Windows の PowerShell 7",
-        ps1: "win/bootstrap/Install-Bootstrap.ps1",
+        pin_file: "win/bootstrap/Install-Bootstrap.ps1",
         skipped: "win/bootstrap/skipped-versions/pwsh.txt",
-        version_param: "PwshVersion",
-        id_var: "pwshPackageId",
+        pin_source: PinSource::BootstrapPs1 {
+            version_param: "PwshVersion",
+            id_var: "pwshPackageId",
+        },
         version_parts: PARTS_4,
         pinned_parts: None,
         version_example: "7.6.10.0",
@@ -350,10 +355,12 @@ pub const SPECS: &[WingetSpec] = &[
     WingetSpec {
         name: "vs-buildtools",
         title: "Windows の Visual Studio Build Tools 2022",
-        ps1: "win/bootstrap/Install-Bootstrap.ps1",
+        pin_file: "win/bootstrap/Install-Bootstrap.ps1",
         skipped: "win/bootstrap/skipped-versions/vs-buildtools.txt",
-        version_param: "VsBuildToolsVersion",
-        id_var: "vsBuildToolsPackageId",
+        pin_source: PinSource::BootstrapPs1 {
+            version_param: "VsBuildToolsVersion",
+            id_var: "vsBuildToolsPackageId",
+        },
         version_parts: PARTS_3,
         pinned_parts: None,
         version_example: "17.14.44",
@@ -364,10 +371,12 @@ pub const SPECS: &[WingetSpec] = &[
     WingetSpec {
         name: "rustup",
         title: "Windows の rustup",
-        ps1: "win/bootstrap/Install-Bootstrap.ps1",
+        pin_file: "win/bootstrap/Install-Bootstrap.ps1",
         skipped: "win/bootstrap/skipped-versions/rustup.txt",
-        version_param: "RustupVersion",
-        id_var: "rustupPackageId",
+        pin_source: PinSource::BootstrapPs1 {
+            version_param: "RustupVersion",
+            id_var: "rustupPackageId",
+        },
         version_parts: PARTS_3,
         pinned_parts: None,
         version_example: "1.29.3",
@@ -416,14 +425,80 @@ pub fn read_skipped(ctx: &Ctx, spec: &WingetSpec) -> Result<Vec<(String, String)
     )
 }
 
-/// ps1 から固定した版とパッケージ ID を読む (WSL と同じ順に確かめ、同じ文を返す)。
+/// 固定した版とパッケージ ID を読む (WSL と同じ順に確かめ、同じ文を返す)。
 pub fn read_pins(ctx: &Ctx, spec: &WingetSpec) -> Result<(String, String), Trouble> {
-    let ps1_name = spec.ps1.rsplit('/').next().unwrap_or(spec.ps1);
-    let text = match std::fs::read(ctx.repo_path(spec.ps1)) {
+    match spec.pin_source {
+        PinSource::PinsJson => read_pins_json(ctx, spec),
+        PinSource::BootstrapPs1 {
+            version_param,
+            id_var,
+        } => read_pins_ps1(ctx, spec, version_param, id_var),
+    }
+}
+
+fn read_pins_json(ctx: &Ctx, spec: &WingetSpec) -> Result<(String, String), Trouble> {
+    let root = load_root(&ctx.repo_path(spec.pin_file)).map_err(|_| {
+        cannot_check(
+            &format!(
+                "pins.json が読めません (無い・JSON でない): {}",
+                spec.pin_file
+            ),
+            &[],
+        )
+    })?;
+    let entry = tool_entry(&root, spec.name);
+    let Some(pinned) = entry
+        .and_then(|t| t.get("version"))
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+    else {
+        return Err(cannot_check(
+            &format!(
+                "固定した版が読めません: {} の tools.{}.version がありません。",
+                spec.pin_file, spec.name
+            ),
+            &[],
+        ));
+    };
+    if !version_form(&pinned, spec.pinned_parts.unwrap_or(spec.version_parts)) {
+        return Err(cannot_check(
+            &format!(
+                "固定した版が読めません: {} の tools.{}.version の値 '{pinned}' が {} の版の形ではありません (例: {})。",
+                spec.pin_file, spec.name, spec.title, spec.version_example
+            ),
+            &[],
+        ));
+    }
+    let Some(id) = entry
+        .and_then(|t| t.get("package_id"))
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| is_winget_id(s))
+        .map(str::to_string)
+    else {
+        return Err(cannot_check(
+            &format!(
+                "パッケージ ID が読めません: {} の tools.{}.package_id がありません。",
+                spec.pin_file, spec.name
+            ),
+            &[],
+        ));
+    };
+    Ok((pinned, id))
+}
+
+fn read_pins_ps1(
+    ctx: &Ctx,
+    spec: &WingetSpec,
+    version_param: &str,
+    id_var: &str,
+) -> Result<(String, String), Trouble> {
+    let ps1_name = spec.pin_file.rsplit('/').next().unwrap_or(spec.pin_file);
+    let text = match std::fs::read(ctx.repo_path(spec.pin_file)) {
         Ok(b) => String::from_utf8_lossy(&b).into_owned(),
         Err(_) => {
             return Err(cannot_check(
-                &format!("{ps1_name} が読めません: {}", spec.ps1),
+                &format!("{ps1_name} が読めません: {}", spec.pin_file),
                 &[],
             ));
         }
@@ -432,20 +507,20 @@ pub fn read_pins(ctx: &Ctx, spec: &WingetSpec) -> Result<(String, String), Troub
     let mut id = None;
     for line in read_lines(&text) {
         if pinned.is_none()
-            && let Some(v) = pinned_value(line, spec.version_param)
+            && let Some(v) = pinned_value(line, version_param)
         {
             pinned = Some(v);
             continue;
         }
         if id.is_none() {
-            id = id_value(line, spec.id_var);
+            id = id_value(line, id_var);
         }
     }
     let Some(pinned) = pinned else {
         return Err(cannot_check(
             &format!(
-                "固定した版が読めません: {} に [string]${} = '<版>' の行がありません。",
-                spec.ps1, spec.version_param
+                "固定した版が読めません: {} に [string]${version_param} = '<版>' の行がありません。",
+                spec.pin_file
             ),
             &[],
         ));
@@ -453,8 +528,8 @@ pub fn read_pins(ctx: &Ctx, spec: &WingetSpec) -> Result<(String, String), Troub
     if !version_form(&pinned, spec.pinned_parts.unwrap_or(spec.version_parts)) {
         return Err(cannot_check(
             &format!(
-                "固定した版が読めません: {} の -{} の既定値 '{pinned}' が {} の版の形ではありません (例: {})。",
-                spec.ps1, spec.version_param, spec.title, spec.version_example
+                "固定した版が読めません: {} の -{version_param} の既定値 '{pinned}' が {} の版の形ではありません (例: {})。",
+                spec.pin_file, spec.title, spec.version_example
             ),
             &[],
         ));
@@ -462,8 +537,8 @@ pub fn read_pins(ctx: &Ctx, spec: &WingetSpec) -> Result<(String, String), Troub
     let Some(id) = id else {
         return Err(cannot_check(
             &format!(
-                "パッケージ ID が読めません: {} に ${} = '<ID>' の行がありません。",
-                spec.ps1, spec.id_var
+                "パッケージ ID が読めません: {} に ${id_var} = '<ID>' の行がありません。",
+                spec.pin_file
             ),
             &[],
         ));

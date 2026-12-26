@@ -74,9 +74,7 @@ Test-Case '表の版はどれも X.Y.Z' 0 { @((Get-LinkPickerReleases).Keys | Wh
 
 # -Version の既定値 (固定した版) が表にある。既定値は param の AST から読む (関数からは見えない)
 function Get-DefaultVersion {
-    $ast = [Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$null)
-    $param = $ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'Version' }
-    $param.DefaultValue.Value
+    Get-LinkPickerDefaultVersion
 }
 Test-Case '-Version の既定値は表にある (今は 0.1.2)' 'True 0.1.2' { (Get-LinkPickerReleases).Contains((Get-DefaultVersion)); Get-DefaultVersion }
 

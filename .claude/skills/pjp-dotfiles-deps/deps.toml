@@ -63,12 +63,18 @@ name = "superpowers"
 run = ["nix", "build", "--no-link", "-L", "./nix#checks.x86_64-linux.superpowers-skills-test"]
 when = ["nix/pkgs/superpowers/"]
 
+# win/pins.json・win/pins/WinPins.ps1 のテスト
+[[checks]]
+name = "win-pins"
+run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/pins/WinPins.Tests.ps1"]
+when = ["win/pins.json", "win/pins/"]
+
 # win/ の ps1 のテスト。CI の lint と同じく、flake が固定している nixpkgs の pwsh で流す (Windows には触らない)。
 # 上げた名前のテストだけが流れるよう、名前ごとに分ける
 [[checks]]
 name = "win-openssh"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/openssh/Install-OpenSSH.Tests.ps1"]
-when = ["win/openssh/"]
+when = ["win/openssh/", "win/pins.json", "win/pins/"]
 
 # sshd (OpenSSH の MSI の Server) の ps1 のテスト。作る sshd_config を sshd -G で読ませるので openssh も借りる
 [[checks]]
@@ -79,12 +85,12 @@ when = ["win/openssh/"]
 [[checks]]
 name = "win-google-japanese-input"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/google-japanese-input/Install-GoogleJapaneseInput.Tests.ps1"]
-when = ["win/google-japanese-input/"]
+when = ["win/google-japanese-input/", "win/pins.json", "win/pins/"]
 
 [[checks]]
 name = "win-ntn"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/ntn/Install-Ntn.Tests.ps1"]
-when = ["win/ntn/", "win/winget/"]
+when = ["win/ntn/", "win/winget/", "win/pins.json", "win/pins/"]
 
 # Install-ClaudeCode.Tests.ps1 は repo の nix/pkgs/claude-code/releases.json も読む
 [[checks]]
@@ -100,49 +106,49 @@ when = ["nix/pkgs/t3-code/"]
 [[checks]]
 name = "win-t3-code"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/t3-code/Install-T3Code.Tests.ps1"]
-when = ["win/t3-code/"]
+when = ["win/t3-code/", "win/pins.json", "win/pins/"]
 
 [[checks]]
 name = "win-claude-desktop"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/claude-desktop/Install-ClaudeDesktop.Tests.ps1"]
-when = ["win/claude-desktop/"]
+when = ["win/claude-desktop/", "win/pins.json", "win/pins/"]
 
 [[checks]]
 name = "win-tailscale"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/tailscale/Install-Tailscale.Tests.ps1"]
-when = ["win/tailscale/"]
+when = ["win/tailscale/", "win/pins.json", "win/pins/"]
 
 [[checks]]
 name = "win-ghq"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/ghq/Install-Ghq.Tests.ps1"]
-when = ["win/ghq/", "win/winget/"]
+when = ["win/ghq/", "win/winget/", "win/pins.json", "win/pins/"]
 
 [[checks]]
 name = "win-fzf"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/fzf/Install-Fzf.Tests.ps1"]
-when = ["win/fzf/", "win/winget/"]
+when = ["win/fzf/", "win/winget/", "win/pins.json", "win/pins/"]
 
 [[checks]]
 name = "win-starship"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/starship/Install-Starship.Tests.ps1"]
-when = ["win/starship/", "win/winget/"]
+when = ["win/starship/", "win/winget/", "win/pins.json", "win/pins/"]
 
 [[checks]]
 name = "win-mise"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/mise/Install-Mise.Tests.ps1"]
-when = ["win/mise/", "win/winget/"]
+when = ["win/mise/", "win/winget/", "win/pins.json", "win/pins/"]
 
 [[checks]]
 name = "win-winget"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/winget/Install-WinGet.Tests.ps1"]
-when = ["win/winget/"]
+when = ["win/winget/", "win/pins.json", "win/pins/"]
 
 # winget の portable の道具の共通の枠 (win/winget/WingetPortable.ps1)。道具ごとの入口 (ntn・ghq・fzf・starship・mise) の
 # 試験も、枠を読むので when に win/winget/ を持つ。この試験は枠を使う入口を全部起こすので、入口の版を上げたときも流す
 [[checks]]
 name = "win-winget-portable"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/winget/WingetPortable.Tests.ps1"]
-when = ["win/winget/", "win/ntn/", "win/ghq/", "win/fzf/", "win/starship/", "win/mise/"]
+when = ["win/winget/", "win/ntn/", "win/ghq/", "win/fzf/", "win/starship/", "win/mise/", "win/pins.json", "win/pins/"]
 
 [[checks]]
 name = "win-codex"
@@ -152,37 +158,37 @@ when = ["win/codex/", "nix/pkgs/codex/"]
 [[checks]]
 name = "win-agy"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/agy/Install-Agy.Tests.ps1"]
-when = ["win/agy/"]
+when = ["win/agy/", "win/pins.json", "win/pins/"]
 
 [[checks]]
 name = "win-thorium"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/thorium/Install-Thorium.Tests.ps1"]
-when = ["win/thorium/"]
+when = ["win/thorium/", "win/pins.json", "win/pins/"]
 
 [[checks]]
 name = "win-orca"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/orca/Install-Orca.Tests.ps1"]
-when = ["win/orca/"]
+when = ["win/orca/", "win/pins.json", "win/pins/"]
 
 [[checks]]
 name = "win-glab"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/glab/Install-Glab.Tests.ps1"]
-when = ["win/glab/"]
+when = ["win/glab/", "win/pins.json", "win/pins/"]
 
 [[checks]]
 name = "win-aws-cli"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/aws-cli/Install-AwsCli.Tests.ps1"]
-when = ["win/aws-cli/"]
+when = ["win/aws-cli/", "win/pins.json", "win/pins/"]
 
 [[checks]]
 name = "win-gcloud"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/gcloud/Install-Gcloud.Tests.ps1"]
-when = ["win/gcloud/"]
+when = ["win/gcloud/", "win/pins.json", "win/pins/"]
 
 [[checks]]
 name = "win-opentofu"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/opentofu/Install-OpenTofu.Tests.ps1"]
-when = ["win/opentofu/"]
+when = ["win/opentofu/", "win/pins.json", "win/pins/"]
 
 # bootstrap の 5 つ (git・gh・pwsh・vs-buildtools・rustup) の版は、どれも win/bootstrap/Install-Bootstrap.ps1 の param の既定値
 [[checks]]

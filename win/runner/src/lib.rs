@@ -21,6 +21,7 @@ pub mod link;
 pub mod manifest;
 pub mod ojson;
 pub mod onboarding;
+pub mod pins;
 pub mod process;
 pub mod record;
 pub mod report;

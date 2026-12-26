@@ -1,6 +1,6 @@
 //! ## 確かめること
 //!
-//! - release.json の読み方 (版・CPU ごとの SHA-256・null・知らないキー・形の違う値)。repo の release.json も読める
+//! - win/pins.json の tools.cc-pages の読み方 (版・CPU ごとの SHA-256・null・知らないキー・形の違う値)。repo の win/pins.json も読める
 //! - 版を固定していない (null)・この CPU の SHA-256 が無い・CPU が amd64・arm64 でない: · で知らせ、何も落とさず・起こさない
 //! - 版を固定して Release が無い (HTTP 404): check は「無い → apply で入れる」、apply は · (終了コードに数えない) で何も置かない
 //! - 落とせない (つながらない)・SHA-256 が合わない・zip に exe が無い・--version が版を名乗らない: ⚠ で、置いてある exe はそのまま
@@ -154,16 +154,19 @@ impl World {
         serde_json::from_str(&text).unwrap()
     }
 
-    /// release.json を書く
+    /// win/pins.json を書く
     fn pin(&self, version: Option<&str>, amd64: Option<&str>) {
         let q = |v: Option<&str>| v.map(|s| format!("\"{s}\"")).unwrap_or("null".to_string());
-        std::fs::create_dir_all(self.repo().join("win").join("cc-pages")).unwrap();
+        std::fs::create_dir_all(self.repo().join("win")).unwrap();
+        let releases = match version {
+            Some(v) => format!("{{\"{v}\": {{\"amd64\": {}, \"arm64\": null}}}}", q(amd64)),
+            None => "{}".to_string(),
+        };
         std::fs::write(
             self.repo().join(PIN_REL),
             format!(
-                "{{\"version\": {}, \"sha256\": {{\"amd64\": {}, \"arm64\": null}}}}\n",
+                "{{\"schema_version\": 1, \"tools\": {{\"cc-pages\": {{\"kind\": \"release\", \"version\": {}, \"releases\": {releases}}}}}}}\n",
                 q(version),
-                q(amd64)
             ),
         )
         .unwrap();
@@ -387,10 +390,12 @@ const DRY: Mode = Mode::DryRun { force: false };
 #[test]
 fn reads_the_pin() {
     let sha = "a".repeat(64);
+    let wrap =
+        |inner: &str| format!("{{\"schema_version\": 1, \"tools\": {{\"cc-pages\": {inner}}}}}");
     assert_eq!(
-        parse_pin(&format!(
-            "{{\"version\": \"0.1.0\", \"sha256\": {{\"amd64\": \"{sha}\", \"arm64\": null}}}}"
-        ))
+        parse_pin(&wrap(&format!(
+            "{{\"kind\": \"release\", \"version\": \"0.1.0\", \"releases\": {{\"0.1.0\": {{\"amd64\": \"{sha}\", \"arm64\": null}}}}}}"
+        )))
         .unwrap(),
         Pin {
             version: Some("0.1.0".to_string()),
@@ -398,39 +403,52 @@ fn reads_the_pin() {
         }
     );
     assert_eq!(
-        parse_pin("{\"version\": null, \"sha256\": {\"amd64\": null, \"arm64\": null}}").unwrap(),
+        parse_pin(&wrap(
+            "{\"kind\": \"release\", \"version\": null, \"releases\": {}}"
+        ))
+        .unwrap(),
         Pin {
             version: None,
             sha256: BTreeMap::new(),
         }
     );
-    assert_eq!(parse_pin("{}").unwrap().version, None);
+    assert_eq!(parse_pin(&wrap("{}")).unwrap().version, None);
     for (text, want) in [
-        ("[]", "object"),
-        ("{", "JSON として読めない"),
-        ("{\"versions\": null}", "知らないキーがある: versions"),
-        ("{\"version\": \"v0.1.0\"}", "頭に v を付けない"),
-        ("{\"version\": \"0.1\"}", "MAJOR.MINOR.PATCH"),
-        ("{\"version\": 1}", "MAJOR.MINOR.PATCH"),
+        ("[]".to_string(), "object"),
+        ("{".to_string(), "JSON として読めない"),
+        ("{}".to_string(), "tools が object"),
+        ("{\"tools\": {}}".to_string(), "tools.cc-pages が object"),
+        (wrap("{\"versions\": null}"), "知らないキーがある: versions"),
+        (wrap("{\"kind\": \"winget\"}"), "kind は \"release\""),
+        (wrap("{\"version\": \"v0.1.0\"}"), "頭に v を付けない"),
+        (wrap("{\"version\": \"0.1\"}"), "MAJOR.MINOR.PATCH"),
+        (wrap("{\"version\": 1}"), "MAJOR.MINOR.PATCH"),
         (
-            "{\"version\": \"0.1.0\", \"sha256\": {\"x86\": null}}",
+            wrap("{\"version\": \"0.1.0\", \"releases\": {\"0.1.0\": {\"x86\": null}}}"),
             "知らない CPU がある: x86",
         ),
         (
-            "{\"version\": \"0.1.0\", \"sha256\": {\"amd64\": \"ABC\"}}",
+            wrap("{\"version\": \"0.1.0\", \"releases\": {\"0.1.0\": {\"amd64\": \"ABC\"}}}"),
             "64 字の小文字の 16 進",
         ),
-        ("{\"version\": \"0.1.0\", \"sha256\": []}", "の形で書く"),
+        (
+            wrap("{\"version\": \"0.1.0\", \"releases\": []}"),
+            "の形で書く",
+        ),
+        (
+            wrap("{\"version\": \"0.1.0\", \"releases\": {\"0.1.0\": []}}"),
+            "の形で書く",
+        ),
     ] {
-        let e = parse_pin(text).unwrap_err();
+        let e = parse_pin(&text).unwrap_err();
         assert!(e.contains(want), "{text}: {e}");
     }
-    let e = parse_pin(&format!(
-        "{{\"version\": null, \"sha256\": {{\"amd64\": \"{sha}\"}}}}"
-    ))
+    let e = parse_pin(&wrap(&format!(
+        "{{\"version\": null, \"releases\": {{\"0.1.0\": {{\"amd64\": \"{sha}\"}}}}}}"
+    )))
     .unwrap_err();
     assert!(e.contains("一緒に書く"), "{e}");
-    // repo の release.json も読める
+    // repo の win/pins.json も読める
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     parse_pin(&std::fs::read_to_string(repo.join(PIN_REL)).unwrap()).unwrap();
     assert!(version_ok("1.2.3") && version_ok("0.1.0-rc.1") && version_ok("10.20.30"));

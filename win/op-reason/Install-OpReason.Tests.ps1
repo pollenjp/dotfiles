@@ -105,9 +105,7 @@ Test-Case '表の版はどれも X.Y.Z' 0 { @((Get-OpReasonReleases).Keys | Wher
 
 # -Version の既定値 (固定した版) が表にあり、Msi を持つ。既定値は param の AST から読む (関数からは見えない)
 function Get-DefaultVersion {
-    $ast = [Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$null)
-    $param = $ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'Version' }
-    $param.DefaultValue.Value
+    Get-OpReasonDefaultVersion
 }
 function Get-DefaultMethod {
     $ast = [Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$null)

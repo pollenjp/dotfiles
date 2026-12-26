@@ -13,7 +13,7 @@
 #   - PATH の判定: WinGet\Links の symlink (自パッケージを指す) は links、置き場所は package、他は other、無ければ none
 #   - 終了コード: 入っていなければ 3、版 (newer も)・pin・PATH が揃えば 0、ほかは 1
 #   - 流れ: -Check は何も打たない、-IfMissing は入っていれば打たず無ければ install → pin、newer は何もしない、upgrade は download → pin remove → uninstall → install → pin add、busy・not-listed・elevated は何も打たない
-#   - 入口の版の知らせが読む 2 行 ([string]$Version = '<版>'・$packageId = 'Google.AntigravityCLI') を持つ
+#   - 固定版とパッケージ ID (Google.AntigravityCLI) を win/pins.json から読む
 #
 # BOM 付きの UTF-8 で保存すること (win/README.md の「dotfiles.ps1 を書くときの注意」)。
 $ErrorActionPreference = 'Stop'
@@ -115,9 +115,8 @@ Test-Case 'newer (自己更新) は ⚠ 無しで、下げないと出す' '0 Tr
     $verdict = Format-AgyVerdict -State $s -Target $V -PackageId $Id
     "$(@($rows | Where-Object { $_.Warn }).Count) $($verdict -eq '揃っている (入っている版の方が新しい。下げない)')"
 }
-Test-Case '入口は check-winget-version.sh が読む 2 行を持つ' 'True True' {
-    $text = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Install-Agy.ps1') -Raw
-    "$($text -match '(?m)^\s*\[string\]\$Version\s*=\s*''(\d+\.\d+\.\d+)''') $($text -match '(?m)^\s*\$packageId\s*=\s*''Google\.AntigravityCLI''')"
+Test-Case 'win/pins.json から固定版 (X.Y.Z) とパッケージ ID (Google.AntigravityCLI) を読む' 'True True' {
+    "$((Get-AgyDefaultVersion) -match '^\d+\.\d+\.\d+$') $((Get-AgyPackageId) -ceq 'Google.AntigravityCLI')"
 }
 
 # ---------------------------------------------------------------------------

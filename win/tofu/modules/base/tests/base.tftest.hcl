@@ -266,7 +266,7 @@ run "pilot_cua_driver_creates_binary_path_and_manifest_in_all_group" {
       && can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", windotfiles_release_binary.cua_driver[0].version))
       && can(regex("^[0-9a-f]{64}$", windotfiles_release_binary.cua_driver[0].sha256))
     )
-    error_message = "cua_driver バイナリの version と sha256 が Install-CuaDriver.ps1 から自動解決されるはず"
+    error_message = "cua_driver バイナリの version と sha256 が win/pins.json から自動解決されるはず"
   }
 
   assert {
@@ -340,7 +340,7 @@ run "tier2_winget_packages_in_minimum_only_activate_always_gates" {
       && windotfiles_winget_package.packages["fzf"].source == "winget"
       && can(regex("^[0-9]+\\.[0-9]+", windotfiles_winget_package.packages["fzf"].version))
     )
-    error_message = "fzf の package_id / scope / source / Install-Fzf.ps1 由来の version が設定されるはず"
+    error_message = "fzf の package_id / scope / source / win/pins.json 由来の version が設定されるはず"
   }
 }
 
@@ -379,7 +379,7 @@ run "tier2_winget_packages_in_all_group_activate_all_13_packages" {
         && can(regex("^[0-9]+\\.[0-9]+", windotfiles_winget_package.packages[k].version))
       )
     ])
-    error_message = "版固定 CLI 7 種はすべて scope=\"user\", source=\"winget\", Install-*.ps1 由来の version を持つはず"
+    error_message = "版固定 CLI 7 種はすべて scope=\"user\", source=\"winget\", win/pins.json 由来の version を持つはず"
   }
 
   assert {

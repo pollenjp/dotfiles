@@ -41,31 +41,54 @@ zip を落として展開する作業のディレクトリ。既定は %LOCALAPP
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '3.5.1',
+    [string]$Version = '',
     [switch]$Check,
     [switch]$IfMissing,
     [string]$FontDir = '',
     [string]$WorkDir = ''
 )
 
+$script:NerdFontScriptRoot = $PSScriptRoot
+$winPinsHelper = @(
+    (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'pins') 'WinPins.ps1'),
+    (Join-Path $PSScriptRoot 'WinPins.ps1')
+) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $winPinsHelper) {
+    $missing = "固定版の読み込みヘルパー (WinPins.ps1) が $PSScriptRoot に無い。dotfiles apply で配り直す"
+    if ($MyInvocation.InvocationName -eq '.') { throw $missing }
+    Write-Host $missing -ForegroundColor Red
+    exit 2
+}
+. $winPinsHelper
+
 # ---------------------------------------------------------------------------
 # 副作用の無い関数 (Install-NerdFont.Tests.ps1 で確かめる)
 # ---------------------------------------------------------------------------
 
-# 版ごとの Meslo.zip の SHA-256 (GitHub の Release の asset の digest と同じ) と、入れる 4 つの字体 (zip の中のファイル名・字体の名前
-# (name の表の Full name)・ファイルの SHA-256)。どれも小文字の 16 進。版を上げるときは行を足して -Version の既定値を変える
+function Get-NerdFontDefaultVersion {
+    Get-WinPinVersion -Name 'nerd-font' -ScriptRoot $script:NerdFontScriptRoot
+}
+
+# 版ごとの Meslo.zip と 4 フォントの SHA-256 (win/pins.json の tools.nerd-font.releases から読む)。
 function Get-NerdFontReleases {
-    [ordered]@{
-        '3.5.1' = @{
-            Zip   = 'fb104893ecd8f57e8afacbc0a7086b42657120448d056d6093c728a9afb8e237'
-            Fonts = @(
-                @{ File = 'MesloLGMNerdFont-Regular.ttf'; Name = 'MesloLGM Nerd Font Regular'; Sha256 = '40ae698bae08550d467ddb837ccbf0fab867b028030df3f72beb495e3df2685d' }
-                @{ File = 'MesloLGMNerdFont-Bold.ttf'; Name = 'MesloLGM Nerd Font Bold'; Sha256 = '4fca6f1bda421f4983c8865f900c810adfb548469efc4a43e1d177a762b56029' }
-                @{ File = 'MesloLGMNerdFont-Italic.ttf'; Name = 'MesloLGM Nerd Font Italic'; Sha256 = '7c60fc01f876e1082be117449f2fdb04c6986575666a7f5fb6272623493a9337' }
-                @{ File = 'MesloLGMNerdFont-BoldItalic.ttf'; Name = 'MesloLGM Nerd Font Bold Italic'; Sha256 = 'c2f6797317ed5ade13894016600d92045041d63c30f0f4c6be9a1b9a0506fb65' }
-            )
+    $raw = Get-WinPinReleases -Name 'nerd-font' -ScriptRoot $script:NerdFontScriptRoot
+    $out = [ordered]@{}
+    foreach ($ver in $raw.Keys) {
+        $src = $raw[$ver]
+        $fonts = @()
+        foreach ($f in @($src['fonts'])) {
+            $fonts += @{
+                File   = [string]$f['file']
+                Name   = [string]$f['name']
+                Sha256 = [string]$f['sha256']
+            }
+        }
+        $out[$ver] = @{
+            Zip   = [string]$src['zip']
+            Fonts = $fonts
         }
     }
+    $out
 }
 
 # 版の Release の Meslo.zip の URL
@@ -314,6 +337,7 @@ function Install-NerdFontMissing {
 
 function Invoke-InstallNerdFont {
     param([string]$Version, [switch]$Check, [string]$FontDir, [string]$WorkDir)
+    if (-not $Version) { $Version = Get-NerdFontDefaultVersion }
     $release = (Get-NerdFontReleases)[$Version]
     if (-not $release) {
         Write-Host "MesloLGM Nerd Font (Nerd Fonts の Meslo.zip。v$Version に固定)"

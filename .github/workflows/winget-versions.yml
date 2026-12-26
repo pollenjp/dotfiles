@@ -2,7 +2,7 @@ name: winget-versions
 
 # Windows で winget の版を固定しているもの (OpenSSH・Google 日本語入力・ntn・Tailscale・ghq・fzf・starship・mise と、bootstrap が
 # 入れる Git for Windows・GitHub CLI・PowerShell 7・Visual Studio Build Tools・rustup) が、winget の最新に追いついているかを確かめる (TKT-110・TKT-156)。
-# 固定した版は win/<名前>/Install-*.ps1 の -Version の既定値 (bootstrap の 5 つは win/bootstrap/Install-Bootstrap.ps1 の
+# 固定した版は win/pins.json の tools.<名前> (bootstrap の 5 つは win/bootstrap/Install-Bootstrap.ps1 の
 # -GitVersion などの既定値)。
 #
 # 新しい版が出ても、手元では setup --update の ※ の 1 行でしか見えず、流さない間は気付けない。
@@ -32,31 +32,19 @@ on:
   # 別の理由でこれらを直す PR も赤くなる (merge は止まらない)
   pull_request:
     paths:
-      - "win/openssh/Install-OpenSSH.ps1"
+      - "win/pins.json"
       - "win/openssh/skipped-versions.txt"
-      - "win/google-japanese-input/Install-GoogleJapaneseInput.ps1"
       - "win/google-japanese-input/skipped-versions.txt"
-      - "win/ntn/Install-Ntn.ps1"
       - "win/ntn/skipped-versions.txt"
-      - "win/tailscale/Install-Tailscale.ps1"
       - "win/tailscale/skipped-versions.txt"
-      - "win/ghq/Install-Ghq.ps1"
       - "win/ghq/skipped-versions.txt"
-      - "win/fzf/Install-Fzf.ps1"
       - "win/fzf/skipped-versions.txt"
-      - "win/starship/Install-Starship.ps1"
       - "win/starship/skipped-versions.txt"
-      - "win/mise/Install-Mise.ps1"
       - "win/mise/skipped-versions.txt"
-      - "win/agy/Install-Agy.ps1"
       - "win/agy/skipped-versions.txt"
-      - "win/thorium/Install-Thorium.ps1"
       - "win/thorium/skipped-versions.txt"
-      - "win/orca/Install-Orca.ps1"
       - "win/orca/skipped-versions.txt"
-      - "win/glab/Install-Glab.ps1"
       - "win/glab/skipped-versions.txt"
-      - "win/aws-cli/Install-AwsCli.ps1"
       - "win/aws-cli/skipped-versions.txt"
       - "win/bootstrap/Install-Bootstrap.ps1"
       - "win/bootstrap/skipped-versions/**"

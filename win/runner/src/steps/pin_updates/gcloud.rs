@@ -1,22 +1,24 @@
-//! Google Cloud CLI (gcloud) の、固定した版より新しい版。`win/gcloud/Install-Gcloud.ps1` から固定した版
-//! (`[string]$Version = '<版>'`) を読み、隣の見送りの一覧 (`win/gcloud/skipped-versions.txt`) を読み (`read_local`)、
+//! Google Cloud CLI (gcloud) の、固定した版より新しい版。`win/pins.json` (`tools.gcloud.version`) から固定した版を
+//! 読み、見送りの一覧 (`win/gcloud/skipped-versions.txt`) を読み (`read_local`)、
 //! GCS JSON API (`storage.googleapis.com/storage/v1/b/cloud-sdk-release/o`) を `curl` で読んで
 //! `google-cloud-sdk-<X.Y.Z>-windows-x86_64-bundled-python.zip` の一覧と公開日時 (`timeCreated`) を取得し、
 //! 固定した版より新しい版を古い順に出す (`fetch` / `found`)。
 
-use super::winget::pinned_value;
 use super::{
     Age, Found, Newer, Trouble, cannot_check, newer_than, read_version_skips, remaining, run_split,
     timed_out, version_cmp, version_form,
 };
 use crate::context::Ctx;
 use crate::jv::Jv;
+use crate::pins::{PINS_REL, load_root, tool_entry};
 use crate::process::{CommandSpec, Exit};
 use std::path::Path;
 use std::time::Instant;
 
-/// 固定した版を持つ ps1 (repo からの相対)
-pub const PS1_REL: &str = "win/gcloud/Install-Gcloud.ps1";
+/// 固定した版を持つ JSON (repo からの相対)
+pub const PIN_REL: &str = PINS_REL;
+/// `win/pins.json` の `tools` 内のキー
+pub const TOOL_KEY: &str = "gcloud";
 /// 見送りの一覧 (「版 理由」)
 pub const SKIPPED_REL: &str = "win/gcloud/skipped-versions.txt";
 /// GCS JSON API のオブジェクト一覧 URL
@@ -47,23 +49,23 @@ pub struct GcsRelease {
     pub published_at: i64,
 }
 
-/// `Install-Gcloud.ps1` から固定した版を読み、見送りの一覧を読む (ネットワークを使わない)
+/// `win/pins.json` から固定した版を読み、見送りの一覧を読む (ネットワークを使わない)
 pub fn read_local(ctx: &Ctx) -> Result<Local, Trouble> {
-    let ps1 = ctx.repo_path(PS1_REL);
-    let text = match std::fs::read(&ps1) {
-        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
-        Err(_) => {
-            return Err(cannot_check(
-                &format!("Install-Gcloud.ps1 が読めません: {PS1_REL}"),
-                &[],
-            ));
-        }
-    };
-    let body = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    let Some(pinned) = body.lines().find_map(|l| pinned_value(l, "Version")) else {
+    let root = load_root(&ctx.repo_path(PIN_REL)).map_err(|_| {
+        cannot_check(
+            &format!("pins.json が読めません (無い・JSON でない): {PIN_REL}"),
+            &[],
+        )
+    })?;
+    let Some(pinned) = tool_entry(&root, TOOL_KEY)
+        .and_then(|t| t.get("version"))
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+    else {
         return Err(cannot_check(
             &format!(
-                "固定した版が読めません: {PS1_REL} に [string]$Version = '<版>' の行がありません。"
+                "固定した版が読めません: {PIN_REL} の tools.{TOOL_KEY}.version がありません。"
             ),
             &[],
         ));
@@ -71,7 +73,7 @@ pub fn read_local(ctx: &Ctx) -> Result<Local, Trouble> {
     if !version_form(&pinned, PARTS_3) {
         return Err(cannot_check(
             &format!(
-                "固定した版が読めません: {PS1_REL} の -Version の既定値 '{pinned}' が {TITLE} の版の形ではありません (例: {VERSION_EXAMPLE})。"
+                "固定した版が読めません: {PIN_REL} の tools.{TOOL_KEY}.version の値 '{pinned}' が {TITLE} の版の形ではありません (例: {VERSION_EXAMPLE})。"
             ),
             &[],
         ));
@@ -292,7 +294,7 @@ mod tests {
     //!
     //! - `google-cloud-sdk-<X.Y.Z>-windows-x86_64-bundled-python.zip` のみを受理し、他 OS・Python なし・不正版を除外する
     //! - GCS JSON API のページ応答のパースと、7 日猶予 (`cutoff`)・`skipped-versions.txt` の見送り判定が正しく効く
-    //! - 本物の `win/gcloud/Install-Gcloud.ps1` と `skipped-versions.txt` を読める
+    //! - 本物の `win/pins.json` と `win/gcloud/skipped-versions.txt` を読める
 
     use super::*;
     use crate::host::{Groups, HostValues};
