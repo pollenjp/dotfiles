@@ -85,7 +85,7 @@ T3 の Launch arguments) を見る。Orca の会話 (env に HC_TERMINAL_ID が�
 登録 (orca repo list に Orca のハブがあるか) を見る。
 
 init は git init・決まりのファイル 6 つ (AGENTS.md・CLAUDE.md・.claude/settings.json・.agents/hooks.json・.codex/hooks.json・.gitignore。
-中身はハブの種類ごと。Orca と T3 Code のハブの hook は guard と、Orca のハブの Claude Code だけ cc-pages の panel を出し直す Stop)・git config pjp.devtracker.repo (DIR の頭のホームを ~ にしたもの) と
+中身はハブの種類ごと。hook は、Orca のハブでは guard・発言時の pjp mq の未読・ターンの終わりの cc-pages の panel、T3 Code のハブでは guard だけ)・git config pjp.devtracker.repo (DIR の頭のホームを ~ にしたもの) と
 pjp.hub.skill (pjp-hc-hub・pjp-orca-hub・pjp-t3-hub)・署名しない commit をする。別の repo の中・remote を持つ repo・
 ハブの worktree・ほかの skill のハブ (ほかの種類のハブなら、その --flavor を添える)・まだハブでないのに雛形の外のものがある
 場所では、何も書かずに止まる (終了コード 1)。

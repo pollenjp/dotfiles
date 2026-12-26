@@ -14,7 +14,7 @@ Stop の hook (pjp mark hook stop) ────────────┘    (�
 Orca の内部ブラウザのタブ (/s/<session id>/) <── panel が変わると読み直す ┘
 ```
 
-- URL は会話の中で変わらない (cc-pages が session id から会話のトップへ送る)。毎ターン新しいページを作らない
+- URL は会話の中で変わらない (道具が会話の id を session id にし、cc-pages がそこから会話のトップへ送る)。毎ターン新しいページを作らない
 - `pjp hub panel push` (`pjp mark panel '<正本>'` も同じ) は正本を確かめ (誤りがあれば出さずに終了コード 1)、進み具合の木に道具が引いた子と
   PR のうち木に無い行を足し、`updated` を今にして `cc-pages panel` に渡す。正本のパスは控え (`pjp` の state の `orca-panel\`) に残り、
   Orca のハブの雛形の Stop の hook (`pjp mark hook stop`) がターンの終わりに木を引き直し、変わっていれば出し直す (子の状態と PR を追いつかせる)
@@ -22,8 +22,11 @@ Orca の内部ブラウザのタブ (/s/<session id>/) <── panel が変わ�
 - この会話に関係する active な `pjp mq` キュー (占有札・merge 待ち・release 待ち・paused 等) があれば、push / Stop の hook が
   cc-pages 互換の `markdown` 節 (`id: "mq-auto"`) を自動注入する (正本に既に `type: "mq"` または `id: "mq-auto"` があれば正本を優先。
   Orca の `worktree.comment` は `pjp mark asking` 用なので `pjp mq` では書き換えない)
-- cc-pages が PATH に無い・cc-pages に `panel` のサブコマンドが無い (古い cc-pages)・session id が無い (Claude Code 以外の CLI) ときは、
-  道具が `note:` を出して何も出さない (`pjp hub panel open` は「panel は使わない」)。そのときは panel を使わず、返答の文だけで進める
+<!-- @agent: codex -->
+- hook は、ユーザーが `/hooks` で信頼するまで動かない (panel は、push を打てば出る)
+<!-- @end -->
+- cc-pages が PATH に無い・cc-pages に `panel` のサブコマンドが無い (古い cc-pages) ときは、道具が `note:` を出して何も出さない
+  (`pjp hub panel open` は「panel は使わない」)。そのときは panel を使わず、返答の文だけで進める
 
 ## 開く (会話の始め)
 

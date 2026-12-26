@@ -5633,7 +5633,7 @@ switch の後に消えるもの・手で消すもの:
 | 動いている旧 herdr の server | 止まらない。switch の前に `herdr server stop`（named session は `herdr session stop <名前>`）で止める。switch の後は包んだ `herdr` が PATH に無いので、server のプロセスを止めるか、マシン（WSL）を立ち上げ直す |
 | 控え（`~/.local/state/pjp-agent-link/`・`~/.local/state/pjp-ssh-agent-notice/` の `herdr-down` など）と固定名の symlink（`~/.ssh/agent.sock`・`~/.ssh/agent.<session>.sock`） | 残る。もう読むものは無いので消してよい（固定名は旧 herdr の server を止めてから） |
 | Windows の `herdr.exe`（`hr`）が ssh 先に入れた `~/.local/bin/herdr` | home-manager のものでないので残る（PATH の `herdr` も残る）。要らなければ消す |
-| `~/h` とその worktree（`~/.herdr/worktrees/h/`） | 残る。使わないなら消してよい（消す前に未 commit のものが無いか見る）。Chrome の子の置き場所に使う・hc 版のハブにするなら残す |
+| `~/h` とその worktree（`~/.herdr/worktrees/h/`） | 残る。使わないなら消してよい（消す前に未 commit のものが無いか見る）。PR の無い子 (ブラウザの作業など) の置き場所に使う・hc 版のハブにするなら残す |
 | NixOS などの ssh 先の sshd の `AcceptEnv PJP_SSH_CLIENT` | 別の repo の設定なので、ここでは外さない。残っても害は無い |
 
 ### 長い応答を読む web ビューア (cc-pages)

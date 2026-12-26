@@ -32,7 +32,20 @@ fn orca_answer(a: &[String]) -> Output {
             "worktree": {"id": "repo-1::/w/c1", "path": "/w/c1", "branch": "refs/heads/child-a"},
             "launch": {"outcome": {"handle": "term_child"}, "prompt": {"outcome": "journaled"}}
         })),
-        "terminal create" => wrap(&json!({"terminal": {"handle": "term_chrome"}})),
+        // この会話の端末は、handle の後ろの字の agent で動いている (term_codex など)。term_gone は Orca が知らない
+        "terminal show" => match a.last().map(String::as_str) {
+            Some("--json") if a.iter().any(|x| x == "term_gone") => Output {
+                code: Some(1),
+                ..ok(
+                    &json!({"ok": false, "error": {"code": "terminal_gone", "message": "gone"}})
+                        .to_string(),
+                )
+            },
+            _ => {
+                let agent = a[4].trim_start_matches("term_");
+                wrap(&json!({"terminal": {"handle": a[4], "agentIdentity": agent}}))
+            }
+        },
         "orchestration send" => wrap(&json!({"messageId": "msg_1"})),
         "terminal read" => wrap(&json!({"terminal": {"tail": ["l1", "l2"]}})),
         _ => wrap(&json!({})),
@@ -444,39 +457,267 @@ fn child_new_environment_passes_brief_text_and_identity() {
     assert!(send.contains("--on srv"), "{send}");
 }
 
+/// `pjp child new` (依頼と repo は決まったもの) を打ち、(終了コード, `orca worktree create` の行, stdout, stderr) を返す。
+fn new_child(f: &Fake, extra: &[&str]) -> (u8, Option<String>, String, String) {
+    let b = brief(f, "やること");
+    let mut args = vec![
+        "new",
+        "--label",
+        "dotfiles: 直す",
+        "--brief",
+        &b,
+        "--repo",
+        "id:repo-1",
+    ];
+    args.extend(extra);
+    let (code, out, err) = child(f, &args);
+    let create = f
+        .lines()
+        .into_iter()
+        .rfind(|l| l.contains("worktree create"));
+    (code, create, out, err)
+}
+
+/// hub.toml を書く。
+fn hub_toml(f: &Fake, text: &str) {
+    let cfg = f.base().join("config").join("pjp");
+    std::fs::create_dir_all(&cfg).unwrap();
+    std::fs::write(cfg.join("hub.toml"), text).unwrap();
+}
+
+/// 控えの最後の子の (cli, model, effort)。
+fn last_row(f: &Fake) -> (String, String, String) {
+    let dir = f.base().join("state").join("pjp").join("children");
+    let rows = crate::ledger::Ledger::open(&dir, "TKT-9")
+        .unwrap()
+        .rows()
+        .unwrap();
+    let r = rows.last().unwrap();
+    (r.cli.clone(), r.model.clone(), r.effort.clone())
+}
+
 #[test]
-fn child_new_chrome_creates_worktree_then_terminal() {
-    let f = orca_fake();
-    let b = brief(&f, "ブラウザで");
-    let (code, _, err) = child(
-        &f,
-        &["new", "--label", "web: 見る", "--brief", &b, "--chrome"],
-    );
+fn child_new_launches_each_cli_with_its_orca_agent() {
+    for (cli, agent, ls) in [
+        ("claude", "claude", ""),
+        ("agy", "antigravity", "  cli agy"),
+        ("codex", "codex", "  cli codex"),
+    ] {
+        let f = orca_fake();
+        let (code, create, out, err) =
+            new_child(&f, &["--cli", cli, "--model", "m1", "--effort", "medium"]);
+        assert_eq!((code, err.as_str()), (OK, ""), "{cli}");
+        let create = create.unwrap();
+        assert!(
+            create.contains(&format!("--agent {agent} --prompt ")),
+            "{create}"
+        );
+        assert!(create.contains("--model m1 --effort medium"), "{create}");
+        assert!(
+            out.contains(&format!("  CLI: {cli} (--cli から)\n  model: m1 (--model から)\n  effort: medium (--effort から)\n")),
+            "{out}"
+        );
+        assert_eq!(last_row(&f), (cli.into(), "m1".into(), "medium".into()));
+        // 一覧にも CLI が出る (claude は既定なので出さない)
+        let (_, out, _) = child(&f, &["ls"]);
+        let want = format!("worktree repo-1::/w/c1{ls}  Orca に worktree が無い");
+        assert!(out.contains(&want), "{want}\n{out}");
+    }
+}
+
+#[test]
+fn child_new_without_cli_follows_hub_toml_then_the_parent() {
+    // hub.toml の default_cli → この会話の端末の agent → claude
+    for (handle, hub, want, why) in [
+        (
+            Some("term_antigravity"),
+            "",
+            "antigravity",
+            "agy (親の端末が Antigravity のため既定)",
+        ),
+        (
+            Some("term_codex"),
+            "",
+            "codex",
+            "codex (親の端末が Codex のため既定)",
+        ),
+        (Some("term_claude"), "", "claude", "claude (既定)"),
+        (Some("term_cursor"), "", "claude", "claude (既定)"),
+        (None, "", "claude", "claude (既定)"),
+        (
+            Some("term_antigravity"),
+            "default_cli = \"codex\"\n",
+            "codex",
+            "codex (hub.toml の [child].default_cli から)",
+        ),
+        (
+            Some("term_antigravity"),
+            "default_cli = \"inherit\"\n",
+            "antigravity",
+            "agy (親の端末が Antigravity のため既定)",
+        ),
+    ] {
+        let f = orca_fake();
+        let f = match handle {
+            Some(h) => f.env("ORCA_TERMINAL_HANDLE", h),
+            None => f,
+        };
+        hub_toml(&f, &format!("[child]\n{hub}"));
+        let (code, create, out, err) = new_child(&f, &[]);
+        assert_eq!((code, err.as_str()), (OK, ""), "{handle:?} {hub}");
+        let create = create.unwrap();
+        assert!(create.contains(&format!("--agent {want} ")), "{create}");
+        assert!(out.contains(&format!("  CLI: {why}\n")), "{out}");
+        // --dry-run も同じ CLI を出し、何も立てない
+        let made = f
+            .lines()
+            .iter()
+            .filter(|l| l.contains("worktree create"))
+            .count();
+        let (code, _, out, _) = new_child(&f, &["--dry-run"]);
+        assert_eq!(code, OK);
+        assert!(out.contains(&format!("  CLI: {why}\n")), "{out}");
+        assert_eq!(
+            f.lines()
+                .iter()
+                .filter(|l| l.contains("worktree create"))
+                .count(),
+            made
+        );
+    }
+    // 端末を読めなければ、そう知らせて claude
+    let f = orca_fake().env("ORCA_TERMINAL_HANDLE", "term_gone");
+    let (code, create, _, err) = new_child(&f, &[]);
     assert_eq!(code, OK, "{err}");
-    let lines = f.lines();
-    let create = lines
-        .iter()
-        .find(|l| l.contains("worktree create"))
-        .unwrap();
-    assert!(
-        !create.contains("--agent") && !create.contains("--prompt") && !create.contains("--repo"),
-        "{create}"
+    assert!(create.unwrap().contains("--agent claude "));
+    assert!(err.contains("note: 親の端末の agent が分からない"), "{err}");
+}
+
+#[test]
+fn child_new_reads_the_hub_toml_section_of_the_chosen_cli() {
+    let f = orca_fake().env("ORCA_TERMINAL_HANDLE", "term_antigravity");
+    hub_toml(
+        &f,
+        "[child]\ndefault_effort = \"high\"\n[child.claude]\nmodel = \"claude-m\"\n\
+         [child.agy]\nmodel = \"agy-m\"\ndefault_effort = \"medium\"\nmax_effort = \"low\"\n\
+         [child.codex]\nmodel = \"codex-m\"\nmax_effort = \"medium\"\n",
     );
-    let term = lines
-        .iter()
-        .find(|l| l.contains("terminal create"))
-        .unwrap();
-    assert!(
-        term.contains("--worktree id:repo-1::/w/c1")
-            && term.contains("claude '--dangerously-skip-permissions'"),
-        "{term}"
-    );
-    assert!(term.contains("--chrome '"), "{term}");
-    let send = lines
-        .iter()
-        .find(|l| l.contains("orchestration send"))
-        .unwrap();
-    assert!(send.contains("--to term_chrome"), "{send}");
+    for (extra, agent, launch, capped) in [
+        // 親と同じ agy: [child.agy] の model・既定の effort・上限
+        (&[][..], "antigravity", "--model agy-m --effort low", true),
+        (
+            &["--cli", "codex"][..],
+            "codex",
+            "--model codex-m --effort medium",
+            true,
+        ),
+        (
+            &["--cli", "claude"][..],
+            "claude",
+            "--model claude-m --effort high",
+            false,
+        ),
+        (
+            &["--no-effort-cap"][..],
+            "antigravity",
+            "--model agy-m --effort medium",
+            false,
+        ),
+    ] {
+        let (code, create, _, err) = new_child(&f, extra);
+        assert_eq!(code, OK, "{extra:?}: {err}");
+        let create = create.unwrap();
+        assert!(create.contains(&format!("--agent {agent} ")), "{create}");
+        assert!(create.contains(launch), "{create}");
+        assert_eq!(err.contains("丸めて起動"), capped, "{extra:?}: {err}");
+    }
+    // model の無い CLI の --effort は、その CLI の節を案内して断る
+    let f = orca_fake();
+    let (code, create, _, err) = new_child(&f, &["--cli", "codex", "--effort", "high"]);
+    assert_eq!((code, create), (CONFIG, None));
+    assert!(err.contains("[child.codex].model を設定する"), "{err}");
+}
+
+#[test]
+fn child_new_fits_the_effort_to_what_orca_accepts() {
+    // (CLI, model, --effort, 渡す引数, 控えの effort, note)
+    for (cli, model, effort, launch, kept, note) in [
+        ("claude", "m1", "max", "--model m1 --effort max", "max", ""),
+        (
+            "codex",
+            "m1",
+            "max",
+            "--model m1 --effort xhigh",
+            "xhigh",
+            "effort max が無い",
+        ),
+        (
+            "codex",
+            "m1",
+            "xhigh",
+            "--model m1 --effort xhigh",
+            "xhigh",
+            "",
+        ),
+        (
+            "agy",
+            "fam-high",
+            "high",
+            "--model fam-high --effort high",
+            "high",
+            "",
+        ),
+        // Orca は agy の --effort に xhigh を受けない: 名前に水準があれば名前だけ、無ければ high
+        (
+            "agy",
+            "fam-xhigh",
+            "xhigh",
+            "--model fam-xhigh",
+            "xhigh",
+            "",
+        ),
+        (
+            "agy",
+            "fam",
+            "xhigh",
+            "--model fam --effort high",
+            "high",
+            "--effort に xhigh を受けない",
+        ),
+        (
+            "agy",
+            "famxhigh",
+            "xhigh",
+            "--model famxhigh --effort high",
+            "high",
+            "--effort に xhigh を受けない",
+        ),
+        (
+            "agy",
+            "fam",
+            "max",
+            "--model fam --effort high",
+            "high",
+            "effort max を持つモデルが無い",
+        ),
+    ] {
+        let f = orca_fake();
+        let (code, create, _, err) =
+            new_child(&f, &["--cli", cli, "--model", model, "--effort", effort]);
+        let what = format!("{cli} {model} {effort}: {err}");
+        assert_eq!(code, OK, "{what}");
+        let create = create.unwrap();
+        assert!(
+            create.ends_with(&format!("{launch} --json")),
+            "{what}\n{create}"
+        );
+        assert_eq!(last_row(&f).2, kept, "{what}");
+        if note.is_empty() {
+            assert_eq!(err, "", "{what}");
+        } else {
+            assert!(err.contains(note), "{what}");
+        }
+    }
 }
 
 #[test]
@@ -495,8 +736,8 @@ fn child_new_rejects_bad_combinations() {
         CONFIG,
         "--effort だけ"
     );
-    assert_eq!(with(&["--chrome", "--environment", "srv"]), CONFIG);
-    assert_eq!(with(&["--repo", "id:r", "--cli", "codex"]), CONFIG);
+    assert_eq!(with(&["--repo", "id:r", "--cli", "cursor"]), CONFIG);
+    assert_eq!(with(&["--repo", "id:r", "--chrome"]), CONFIG);
     assert_eq!(child(&f, &["cleanup", "A"]).0, CONFIG);
     assert!(f.lines().iter().all(|l| !l.contains("worktree create")));
 }

@@ -15,16 +15,15 @@
    ```text
    pjp child new --repo <owner/repo> --label '<repo>: <一言>' --agent <名前> --brief <依頼のファイル> [--on <machine>]
                  [--cli claude|agy|codex] [--model <id>] [--effort <値>] [--no-effort-cap] [--pack <pack>]… [--synced <名前>]…
-                 [--chrome] [--account <名前>|default]
+                 [--account <名前>|default]
    ```
 
 - **子のマシン (`--on`):** 省くと (`hub.toml` の `default_machine` が無ければ) SSH 先の Linux を空きの多い順に自動で選び、無ければ手元の
   WSL (重い作業・nix や bash の試験の要る作業・どのマシンでもできる作業は省く。重い作業は、手元や親の subagent より SSH 先がよい)。
-  WSL でしか動かない作業 (Claude in Chrome・WSL の中を直す・`/mnt/c` や Windows の道具を使う) は `--on wsl`、Windows にある中身・Windows 向けの
+  WSL でしか動かない作業 (WSL の中を直す・`/mnt/c` や Windows の道具を使う) は `--on wsl`、Windows にある中身・Windows 向けの
   ファイル (`win/`・PowerShell) は Windows のハブから `--on local` (nix や bash の試験も要るなら `--on` を省く。Windows で流せない確かめは
   CI に任せて PR の本文に書かせる)
-- **CLI (`--cli`)・model:** 省くと `hub.toml` の `[child]`、無ければ親と同じ CLI。`--pack` は `claude` と `agy`、`--synced`・`--account`・`--chrome` は `claude` の子だけ
-- **`--chrome`:** Claude in Chrome を使わせる子だけ (`references/chrome.md`)
+- **CLI (`--cli`)・model:** 省くと `hub.toml` の `[child]`、無ければ親と同じ CLI。`--pack` は `claude` と `agy`、`--synced`・`--account` は `claude` の子だけ
 - **アカウント:** 子はハブと同じ Claude のアカウントで立つ (`--account` で替える)。子のマシンに用意が無ければ何も作らずに止まる
 - **名前:** `--agent` は 1〜32 字の a-z・0-9・`-`・`_`。何の子か分かる名前にする (`dotfiles-ssh` など。worktree と branch の名前にもなる)。space の
   名前は 42 桁 (半角 1・全角と絵文字 2) で、`--label` に使えるのは頭の `A ` を引いた 40 桁
@@ -125,7 +124,6 @@ pack は、`pjp child new --pack <pack>` で説明つきに戻す (起動のと�
 | 確認の中身 | してよいこと |
 | --- | --- |
 | 起動直後の、今作った worktree の信頼の確認 (Claude の bypass permissions の警告と一緒のもの、`agy` の `Do you trust the contents of this project?` も) | 承認してよい |
-| 起動直後の「Claude in Chrome」の案内 (「Enter to confirm · Esc to cancel」。ユーザーが Claude in Chrome を頼んだ子) | Enter で確定してよい |
 | 子の scratchpad の中だけを消すもの | 全文を確かめてから承認してよい |
 | 何も消さず書き換えない (読むだけの) もの | 全文を確かめてから承認してよい |
 | Autocompact の選択 (「Autocompact now defaults to <size> tokens」) | Keep 1M を選んでよい (下の箇条) |
@@ -176,7 +174,9 @@ worktree の子は、PR が merge され、commit していない変更が無く
 - 「public な repo へ出すとき」の節は、public な子にだけ残す。CLI が claude でない子では、その節の hook の行を消す
 - 「この子は effort … で立てた」の理由は、既定の値なら「既定」。進め方の「依頼に無い設計や調べもの…」の行は、`max` で立てた子では消す
 - 子のマシンで確かめられない所 (Windows でしか見られないなど) があれば、報告の形に「<マシン> での確かめ: <指揮役が流す手順>」を足す
-- Claude in Chrome を使わせる子は、`references/chrome.md` の「依頼の雛形」のとおり (PR を出す子なら、下の雛形にその Chrome の行を足す)
+<!-- @host: privateSkills -->
+- ブラウザを操作させる子には、`references/chrome.md` の「子に任せる」の行を足す
+<!-- @end -->
 
 ```text
 <今の会話の repo> の会話から、ユーザーの指示を渡します。
