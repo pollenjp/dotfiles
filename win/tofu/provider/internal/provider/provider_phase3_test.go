@@ -462,7 +462,7 @@ func TestWingetPackageVersionPolicyUnit(t *testing.T) {
 	if wg.installCallCount() != 1 {
 		t.Fatalf("expected 1 upgrade install call when 0.9.0 < 1.0.0, got %d", wg.installCallCount())
 	}
-	if e, ok, _ := wg.FindInstalled(ctx, "Old.App"); !ok || e.Version != "1.0.0" {
+	if e, ok, _ := wg.FindInstalled(ctx, "Old.App", "winget"); !ok || e.Version != "1.0.0" {
 		t.Fatalf("expected Old.App upgraded to 1.0.0, got %+v ok=%v", e, ok)
 	}
 

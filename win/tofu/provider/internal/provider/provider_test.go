@@ -41,7 +41,7 @@ func newFakeWinget(initial map[string]string) *fakeWinget {
 	return &fakeWinget{installed: m}
 }
 
-func (f *fakeWinget) FindInstalled(_ context.Context, packageID string) (backend.WingetEntry, bool, error) {
+func (f *fakeWinget) FindInstalled(_ context.Context, packageID, _ string) (backend.WingetEntry, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	e, ok := f.installed[strings.ToLower(packageID)]

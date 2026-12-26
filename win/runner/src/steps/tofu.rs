@@ -1509,6 +1509,15 @@ impl Step for Tofu {
             Err(e) => return vec![Outcome::new(Kind::Failed, e)],
         };
 
+        let winget_cache_path = if !mode.writes() {
+            ctx.sys
+                .cache()
+                .and_then(|c| c.winget_cache_path(ctx.sys))
+                .map(Path::to_path_buf)
+        } else {
+            None
+        };
+
         let build_cmd = |secs: u64, force: bool| {
             let mut spec = CommandSpec::new(&tofu_exe)
                 .arg(format!("-chdir={}", tofu_dir.display()))
@@ -1523,6 +1532,11 @@ impl Step for Tofu {
                 spec = spec.env_remove("DOTFILES_FORCE");
             }
             // dotfiles-ref.LINT.ThenChange(win/tofu/provider/internal/provider/provider.go:windotfiles-force-env)
+            if let Some(cache_path) = &winget_cache_path {
+                spec = spec.env(crate::cache::WINGET_CACHE_ENV, cache_path);
+            } else {
+                spec = spec.env_remove(crate::cache::WINGET_CACHE_ENV);
+            }
             spec
         };
 
@@ -1575,6 +1589,17 @@ impl Step for Tofu {
                     }
                 }
             }
+        }
+        if init_res.exit == Exit::TimedOut {
+            for line in &init_res.output {
+                ctx.say(strip_ansi(line));
+            }
+            let msg = format!("tofu init がタイムアウトした ({INIT_SECS} 秒で返らなかった)");
+            ctx.say(format!("!! {msg}"));
+            return vec![
+                Outcome::new(Kind::Failed, msg)
+                    .note("ローカル mirror の Provider 配置や環境負荷を確認して再実行する"),
+            ];
         }
         if init_res.code() != Some(0) {
             for line in &init_res.output {
@@ -1630,6 +1655,18 @@ impl Step for Tofu {
                     .arg("-no-color")
                     .arg(plan_file.path().as_os_str());
                 let show_res = ctx.sys.run(&show_spec, &mut |_| {});
+                if show_res.exit == Exit::TimedOut {
+                    for line in &show_res.output {
+                        ctx.say(strip_ansi(line));
+                    }
+                    let msg = format!(
+                        "tofu show -json がタイムアウトした ({SHOW_SECS} 秒で返らなかった) ため撤去前提ガードを検証できず停止した"
+                    );
+                    ctx.say(format!("!! {msg}"));
+                    return vec![Outcome::new(Kind::Failed, msg).note(
+                        "安全のため tofu apply は実行していません。環境を確認して再実行する",
+                    )];
+                }
                 if show_res.code() != Some(0) {
                     for line in &show_res.output {
                         ctx.say(strip_ansi(line));
@@ -1760,10 +1797,16 @@ impl Step for Tofu {
                                 Kind::Ok,
                                 format!("OpenTofu: 適用完了 ({summary})"),
                             )],
-                            Exit::TimedOut => vec![Outcome::new(
-                                Kind::Failed,
-                                format!("tofu apply が {APPLY_SECS} 秒で返らなかった"),
-                            )],
+                            Exit::TimedOut => {
+                                let msg = format!(
+                                    "tofu apply がタイムアウトした ({APPLY_SECS} 秒で返らなかった)"
+                                );
+                                ctx.say(format!("!! {msg}"));
+                                vec![
+                                    Outcome::new(Kind::Failed, msg)
+                                        .note("上の tofu apply 出力を確認し、外部インストーラの応答や状態を確認して再実行する"),
+                                ]
+                            }
                             _ => vec![
                                 Outcome::new(Kind::Failed, "tofu apply に失敗した")
                                     .note("上の tofu apply 出力を確認する"),
@@ -1789,10 +1832,14 @@ impl Step for Tofu {
                     ]
                 }
             }
-            Exit::TimedOut => vec![Outcome::new(
-                Kind::Failed,
-                format!("tofu plan が {PLAN_SECS} 秒で返らなかった"),
-            )],
+            Exit::TimedOut => {
+                let msg = format!("tofu plan がタイムアウトした ({PLAN_SECS} 秒で返らなかった)");
+                ctx.say(format!("!! {msg}"));
+                vec![
+                    Outcome::new(Kind::Failed, msg)
+                        .note("上の tofu plan 出力を確認し、高負荷・外部コマンドの応答待ちが無いか確認して再実行する"),
+                ]
+            }
             _ => vec![Outcome::new(Kind::Failed, "tofu plan が異常終了した")],
         }
     }
@@ -2133,7 +2180,7 @@ pub fn state_rm(ctx: &mut Ctx, tofu_dir: Option<&Path>, addresses: &[String]) ->
         .note("次回の dotfiles apply で再作成されないよう、main.tf 側の宣言も整理してください"),
         Exit::TimedOut => Outcome::new(
             Kind::Failed,
-            format!("tofu state rm が {STATE_RM_SECS} 秒で返らなかった"),
+            format!("tofu state rm がタイムアウトした ({STATE_RM_SECS} 秒で返らなかった)"),
         ),
         _ => Outcome::new(
             Kind::Failed,
@@ -4403,6 +4450,226 @@ provider "registry.opentofu.org/pollenjp/windotfiles" {
         assert_eq!(
             guard.match_deletes(&deletes),
             vec!["module.base.windotfiles_msi_package.link_picker[0]"]
+        );
+    }
+
+    #[test]
+    fn tofu_init_plan_show_apply_timeout_diagnostics_include_reason_and_seconds() {
+        // 1. tofu init timeout
+        {
+            let (t, roots, host, tofu_dir) = setup_tofu_world("tofu-init-timeout");
+            let sys = FakeSys::new(|c| {
+                assert!(c.args_lossy().iter().any(|a| a == "init"));
+                RunResult {
+                    exit: Exit::TimedOut,
+                    output: vec!["initializing...".into()],
+                }
+            })
+            .with_program("tofu", "C:/tofu/tofu.exe");
+            let (res, _) = run_tofu_with_mock(&t, &roots, &host, &tofu_dir, &sys, Mode::Check);
+            assert_eq!(res[0].kind, Kind::Failed);
+            assert!(
+                res[0].text.contains("tofu init")
+                    && res[0].text.contains("タイムアウト")
+                    && res[0].text.contains(&format!("{INIT_SECS} 秒")),
+                "unexpected init timeout text: {}",
+                res[0].text
+            );
+        }
+
+        // 2. tofu plan timeout
+        {
+            let (t, roots, host, tofu_dir) = setup_tofu_world("tofu-plan-timeout");
+            let sys = FakeSys::new(|c| {
+                let args = c.args_lossy();
+                if args.iter().any(|a| a == "init") {
+                    RunResult {
+                        exit: Exit::Code(0),
+                        output: vec![],
+                    }
+                } else {
+                    RunResult {
+                        exit: Exit::TimedOut,
+                        output: vec!["refreshing...".into()],
+                    }
+                }
+            })
+            .with_program("tofu", "C:/tofu/tofu.exe");
+            let (res, _) = run_tofu_with_mock(&t, &roots, &host, &tofu_dir, &sys, Mode::Check);
+            assert_eq!(res[0].kind, Kind::Failed);
+            assert!(
+                res[0].text.contains("tofu plan")
+                    && res[0].text.contains("タイムアウト")
+                    && res[0].text.contains(&format!("{PLAN_SECS} 秒")),
+                "unexpected plan timeout text: {}",
+                res[0].text
+            );
+        }
+
+        // 3. tofu show -json timeout
+        {
+            let (t, roots, host, tofu_dir) = setup_tofu_world("tofu-show-timeout");
+            let sys = FakeSys::new(|c| {
+                let args = c.args_lossy();
+                if args.iter().any(|a| a == "init") {
+                    RunResult {
+                        exit: Exit::Code(0),
+                        output: vec![],
+                    }
+                } else if args.iter().any(|a| a == "plan") {
+                    RunResult {
+                        exit: Exit::Code(2),
+                        output: vec!["Plan: 1 to add, 0 to change, 0 to destroy.".into()],
+                    }
+                } else {
+                    RunResult {
+                        exit: Exit::TimedOut,
+                        output: vec![],
+                    }
+                }
+            })
+            .with_program("tofu", "C:/tofu/tofu.exe");
+            let (res, _) = run_tofu_with_mock(&t, &roots, &host, &tofu_dir, &sys, Mode::Check);
+            assert_eq!(res[0].kind, Kind::Failed);
+            assert!(
+                res[0].text.contains("tofu show -json")
+                    && res[0].text.contains("タイムアウト")
+                    && res[0].text.contains(&format!("{SHOW_SECS} 秒")),
+                "unexpected show timeout text: {}",
+                res[0].text
+            );
+        }
+
+        // 4. tofu apply timeout
+        {
+            let (t, roots, host, tofu_dir) = setup_tofu_world("tofu-apply-timeout");
+            let sys = FakeSys::new(|c| {
+                let args = c.args_lossy();
+                if args.iter().any(|a| a == "init") {
+                    RunResult {
+                        exit: Exit::Code(0),
+                        output: vec![],
+                    }
+                } else if args.iter().any(|a| a == "plan") {
+                    RunResult {
+                        exit: Exit::Code(2),
+                        output: vec!["Plan: 1 to add, 0 to change, 0 to destroy.".into()],
+                    }
+                } else if args.iter().any(|a| a == "show") {
+                    RunResult {
+                        exit: Exit::Code(0),
+                        output: vec![r#"{"resource_changes":[]}"#.into()],
+                    }
+                } else {
+                    RunResult {
+                        exit: Exit::TimedOut,
+                        output: vec!["applying...".into()],
+                    }
+                }
+            })
+            .with_program("tofu", "C:/tofu/tofu.exe");
+            let (res, _) = run_tofu_with_mock(
+                &t,
+                &roots,
+                &host,
+                &tofu_dir,
+                &sys,
+                Mode::Apply { force: false },
+            );
+            assert_eq!(res[0].kind, Kind::Failed);
+            assert!(
+                res[0].text.contains("tofu apply")
+                    && res[0].text.contains("タイムアウト")
+                    && res[0].text.contains(&format!("{APPLY_SECS} 秒")),
+                "unexpected apply timeout text: {}",
+                res[0].text
+            );
+        }
+    }
+
+    #[test]
+    fn tofu_passes_winget_cache_in_check_and_removes_it_in_apply() {
+        let (t, roots, host, tofu_dir) = setup_tofu_world("tofu-winget-cache-env");
+        let sys = FakeSys::new(|c| {
+            let prog = c.program.to_string_lossy().to_ascii_lowercase();
+            if prog.contains("winget") {
+                return RunResult {
+                    exit: Exit::Code(0),
+                    output: vec![
+                        "Name Id Version".into(),
+                        "-------------------------".into(),
+                        "ghq  x-motemen.ghq 1.12.0".into(),
+                    ],
+                };
+            }
+            let args = c.args_lossy();
+            if args.iter().any(|a| a == "init") {
+                RunResult {
+                    exit: Exit::Code(0),
+                    output: vec![],
+                }
+            } else {
+                RunResult {
+                    exit: Exit::Code(0),
+                    output: vec!["No changes.".into()],
+                }
+            }
+        })
+        .with_program("winget", "C:/winget/winget.exe")
+        .with_program("tofu", "C:/tofu/tofu.exe");
+
+        // Check mode with RunCache -> DOTFILES_WINGET_CACHE_FILE is passed to tofu
+        let needs = crate::steps::WingetNeeds {
+            list_winget: true,
+            ..Default::default()
+        };
+        let cache = crate::cache::RunCache::new(needs, 1);
+        let cached_sys = crate::cache::CachedSys::new(&sys, &cache);
+        let mut out = Vec::new();
+        let mut ctx = Ctx {
+            repo: t.path().join("repo"),
+            roots: roots.clone(),
+            state_dir: t.path().join("state"),
+            host: host.clone(),
+            sys: &cached_sys,
+            out: &mut out,
+        };
+        let res = Tofu {
+            tofu_dir: Some(tofu_dir.clone()),
+        }
+        .run(&mut ctx, Mode::Check);
+        assert_eq!(res[0].kind, Kind::Ok, "{res:?}");
+        let check_calls = sys.calls();
+        let plan_call = check_calls
+            .iter()
+            .find(|c| c.args_lossy().iter().any(|a| a == "plan"))
+            .expect("tofu plan call");
+        assert!(
+            plan_call
+                .env_value(crate::cache::WINGET_CACHE_ENV)
+                .is_some(),
+            "Mode::Check + RunCache では DOTFILES_WINGET_CACHE_FILE が渡されるはず"
+        );
+
+        // Apply mode -> DOTFILES_WINGET_CACHE_FILE is explicitly removed
+        let (apply_res, _) = run_tofu_with_mock(
+            &t,
+            &roots,
+            &host,
+            &tofu_dir,
+            &sys,
+            Mode::Apply { force: false },
+        );
+        assert_eq!(apply_res[0].kind, Kind::Ok, "{apply_res:?}");
+        let all_calls = sys.calls();
+        let apply_plan_call = all_calls
+            .iter()
+            .rev()
+            .find(|c| c.args_lossy().iter().any(|a| a == "plan"))
+            .expect("apply tofu plan call");
+        assert!(
+            apply_plan_call.removes_env(crate::cache::WINGET_CACHE_ENV),
+            "Mode::Apply では DOTFILES_WINGET_CACHE_FILE が明示除去されるはず"
         );
     }
 }

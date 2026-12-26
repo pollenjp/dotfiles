@@ -17,7 +17,7 @@ use std::time::Duration;
 /// OpenTofu 導入スクリプト (repo 相対)
 pub const SCRIPT_REL: &str = "win/opentofu/Install-OpenTofu.ps1";
 
-const CHECK_SECS: u64 = 60;
+const CHECK_SECS: u64 = 120;
 const INSTALL_SECS: u64 = 300;
 const HEADER_NEEDLE: &str = "OpenTofu (GitHub の Release、";
 
@@ -274,6 +274,34 @@ mod tests {
         assert_eq!(
             step.run(&mut ctx, Mode::Apply { force: false })[0].kind,
             Kind::Ok
+        );
+    }
+
+    #[test]
+    fn reports_check_timeout_with_120_secs() {
+        let t = TempDir::new("opentofu-timeout");
+        t.write("repo/win/opentofu/Install-OpenTofu.ps1", "# stub\n");
+        t.write("tofu/main.tf", "# stub\n");
+        let sys = FakeSys::new(|c| {
+            assert_eq!(c.timeout, Some(Duration::from_secs(120)));
+            RunResult {
+                exit: Exit::TimedOut,
+                output: Vec::new(),
+            }
+        })
+        .with_program("pwsh", "C:/pwsh/pwsh.exe");
+        let mut out = Vec::new();
+        let mut ctx = make_ctx(&t, &sys, &mut out);
+        let step = OpenTofu {
+            tofu_dir: Some(t.path().join("tofu")),
+            explicit_selected: false,
+        };
+        let res = step.run(&mut ctx, Mode::Check);
+        assert_eq!(res[0].kind, Kind::Failed);
+        assert!(
+            res[0].text.contains("120 秒"),
+            "タイムアウト秒数 (120 秒) が含まれるはず: {}",
+            res[0].text
         );
     }
 }
