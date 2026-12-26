@@ -709,6 +709,7 @@ mod tests {
                 (97, "line"),
                 (97, "link-picker"),
                 (97, "mise"),
+                (97, "mupdf"),
                 (97, "nerd-font"),
                 (97, "nodejs"),
                 (97, "notion-app"),

@@ -632,7 +632,7 @@ let
         && hasInfix "| [`dave@three`](./win/dave@three.md) |" files."README.md"
         && hasInfix "[`dave@three`](./win/dave@three.md) |\n" files."README.md"
         &&
-          hasInfix "| [`erin@four`](./win/erin@four.md) | `minimum` (選んでいない。既定) | 1 / 53 |"
+          hasInfix "| [`erin@four`](./win/erin@four.md) | `minimum` (選んでいない。既定) | 1 / 54 |"
             files."README.md"
         && hasInfix "(書き方は dotfiles の `win/README.md` の「ホストの値」)" files.win."dave@three.md"
         &&

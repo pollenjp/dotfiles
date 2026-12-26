@@ -56,7 +56,7 @@ mod tests {
     //! ## 確かめること
     //!
     //! - 本物の `win/pins.json` が `schema_version == 1` の有効な JSON で、全ツールの `kind`・`package_id`・`version`・`releases` の SHA-256 が整合する
-    //! - OpenTofu `modules/base`・Phase 3c 対象を含む全 26 ツールが `win/pins.json` に載っている
+    //! - OpenTofu `modules/base`・Phase 3c 対象を含む全 27 ツールが `win/pins.json` に載っている
 
     use super::*;
 
@@ -84,6 +84,7 @@ mod tests {
             "google-japanese-input",
             "link-picker",
             "mise",
+            "mupdf",
             "nerd-font",
             "ntn",
             "op-reason",
