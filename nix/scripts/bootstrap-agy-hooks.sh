@@ -177,6 +177,11 @@ compact_guard_timeout=10
 # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/agy_hooks.rs:compact-guard-key)
 cmd_compact_pre="pjp hub compact-guard pre-invocation"
 cmd_compact_stop="pjp hub compact-guard stop"
+# dotfiles-ref.LINT.IfChange(child-watch-key)
+child_watch_key=dotfiles-child-watch
+child_watch_timeout=10
+# dotfiles-ref.LINT.ThenChange(win/runner/src/steps/agy_hooks.rs:child-watch-key)
+cmd_child_watch_stop="pjp hub child-watch stop"
 
 managed_json=$(jq -n \
   --arg cmd_entry "${cmd_entry}" \
@@ -193,6 +198,9 @@ managed_json=$(jq -n \
   --argjson compact_guard_timeout "${compact_guard_timeout}" \
   --arg cmd_compact_pre "${cmd_compact_pre}" \
   --arg cmd_compact_stop "${cmd_compact_stop}" \
+  --arg child_watch_key "${child_watch_key}" \
+  --argjson child_watch_timeout "${child_watch_timeout}" \
+  --arg cmd_child_watch_stop "${cmd_child_watch_stop}" \
   '{
     "dotfiles-hooks": {
       "PreToolUse": [
@@ -217,6 +225,11 @@ managed_json=$(jq -n \
       ],
       "Stop": [
         {"type": "command", "command": $cmd_compact_stop, "timeout": $compact_guard_timeout}
+      ]
+    },
+    ($child_watch_key): {
+      "Stop": [
+        {"type": "command", "command": $cmd_child_watch_stop, "timeout": $child_watch_timeout}
       ]
     }
   }

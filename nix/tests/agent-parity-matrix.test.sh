@@ -364,6 +364,9 @@ actual_linux_agy=$(
       if grep -Fq 'cmd_compact_pre=' "${boot_agy}"; then printf 'compact-guard\tPreInvocation\n'; fi
       if grep -Fq 'cmd_compact_stop=' "${boot_agy}"; then printf 'compact-guard\tStop\n'; fi
     fi
+    if grep -Fq 'child_watch_key=dotfiles-child-watch' "${boot_agy}"; then
+      if grep -Fq 'cmd_child_watch_stop=' "${boot_agy}"; then printf 'child-watch\tStop\n'; fi
+    fi
     if grep -Fq '"dotfiles-op-reason"' "${boot_agy}" && grep -Fq -- '--hook agy' "${boot_agy}"; then
       printf 'op-reason-ssh-hook\tPreToolUse\n'
     fi

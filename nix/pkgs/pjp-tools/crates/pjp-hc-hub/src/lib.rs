@@ -18,6 +18,7 @@
 //!   `pjp hub panel qa`・`memo`: 正本の Q&A・メモの節に項目を足して出す。`pjp hub panel marks`: mod のペインが書いた印を読む。`pjp hub panel open` は Orca の会話では cc-pages の会話のトップをタブで開く
 
 pub mod bake;
+pub mod child_watch;
 pub mod cli;
 pub mod compact_guard;
 pub mod flavor;

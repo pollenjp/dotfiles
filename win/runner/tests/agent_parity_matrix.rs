@@ -280,6 +280,7 @@ fn win_agy_hooks_match_matrix() {
 
     for (key, logical_id) in [
         (agy_hooks::COMPACT_GUARD_KEY, "compact-guard"),
+        (agy_hooks::CHILD_WATCH_KEY, "child-watch"),
         (agy_hooks::OP_REASON_KEY, "op-reason-ssh-hook"),
         (agy_hooks::ASK_REASON_KEY, "ask-reason-hook"),
     ] {
