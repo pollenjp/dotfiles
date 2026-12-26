@@ -234,6 +234,13 @@ fn win_claude_hooks_match_matrix() {
         add_event(&mut actual, "ask-reason-hook", ev);
     }
 
+    assert_eq!(claude_hook::CHILD_WATCH_TIMEOUT_SECS, 10);
+    assert_eq!(
+        claude_hook::CHILD_WATCH_ARGS,
+        &["child-watch", "stop", "--agent", "claude"]
+    );
+    add_event(&mut actual, "child-watch", claude_hook::CHILD_WATCH_EVENT);
+
     assert_eq!(
         actual, expected,
         "win.claude の実物 hook・イベント集合が nix/tests/agent-parity-matrix.toml と一致しない"
@@ -330,12 +337,13 @@ fn win_codex_hooks_match_matrix() {
         "codex_hooks の nudge 登録と hooks::codex::NUDGES が一致しない"
     );
 
-    // with_hooks の実出力から op-reason-ssh-hook / ask-reason-hook の登録イベントを抽出
+    // with_hooks の実出力から op-reason-ssh-hook / ask-reason-hook / child-watch の登録イベントを抽出
     let empty = OValue::parse("{}").unwrap();
     let exe = Path::new(r"C:\Users\u\.codex\hooks\dotfiles-codex.exe");
+    let hub = Path::new(r"C:\Users\u\AppData\Local\dotfiles\bin\pjp-hub.exe");
     let op = Path::new(r"C:\Users\u\AppData\Local\Programs\op-reason\op-reason.exe");
     let ask = Path::new(r"C:\Users\u\AppData\Local\Programs\ask-reason\ask-reason.exe");
-    let v = codex_hooks::with_hooks(&empty, exe, Some(op), Some(ask), true)
+    let v = codex_hooks::with_hooks(&empty, exe, hub, Some(op), Some(ask), true)
         .unwrap()
         .to_value();
 
@@ -348,6 +356,9 @@ fn win_codex_hooks_match_matrix() {
                 }
                 if cmd.contains("'hook' 'codex'") {
                     add_event(&mut actual, "ask-reason-hook", ev);
+                }
+                if cmd.contains("'child-watch' 'stop' '--agent' 'codex'") {
+                    add_event(&mut actual, "child-watch", ev);
                 }
             }
         }
@@ -429,6 +440,7 @@ fn win_workarounds_match_matrix() {
     let codex_v = codex_hooks::with_hooks(
         &empty,
         Path::new(r"C:\h\dotfiles-codex.exe"),
+        Path::new(r"C:\b\pjp-hub.exe"),
         None,
         None,
         true,

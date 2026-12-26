@@ -33,6 +33,7 @@
 //! args が hook claude の組。別の場所の exe も) も外す。今の形でないものも外して置き直す。op-reason の hook と並べて置く (どれも event の
 //! 末尾の組。Claude Code は合う hook を並べて流すので、並びは効かない)。
 
+use super::agy_hooks::pjp_hub_exe;
 use super::ask_reason_hook;
 use super::claude_settings::{self, HOOK_EXE, hook_exe};
 use super::op_reason_hook;
@@ -150,6 +151,8 @@ impl Step for ClaudeHook {
             }
         };
         let exe = hook_exe(ctx);
+        let pjp_hub = pjp_hub_exe(ctx);
+        let pjp_hub_cmd = pjp_hub.to_string_lossy().into_owned();
         let op_exe = op_reason_hook::wanted(ctx);
         let op_cmd = op_exe.as_ref().map(|p| p.to_string_lossy().into_owned());
         let ask = ask_reason_hook::wanted(ctx);
@@ -167,6 +170,7 @@ impl Step for ClaudeHook {
         let after = match with_entries(
             &before,
             &exe.to_string_lossy(),
+            &pjp_hub_cmd,
             &wanted(current || !mode.writes()),
             op_cmd.as_deref(),
             ask_hooks,
@@ -205,6 +209,12 @@ impl Step for ClaudeHook {
                 exe.display()
             ));
         }
+        if !pjp_hub.is_file() {
+            o = o.note(format!(
+                "pjp-hub.exe が無い ({})。手順 pjp-tools が置く (dotfiles apply --steps pjp-tools)",
+                pjp_hub.display()
+            ));
+        }
         if let Some(op) = op_exe.filter(|p| !p.is_file()) {
             o = o.note(op_reason_hook::missing_note(&op));
         }
@@ -239,6 +249,64 @@ pub(super) fn exe_is_current(ctx: &Ctx, exe: &std::path::Path) -> bool {
         return false;
     };
     matches!((std::fs::read(own), std::fs::read(exe)), (Ok(a), Ok(b)) if a == b)
+}
+
+// dotfiles-ref.LINT.IfChange(claude-child-watch)
+/// `~/h` ハブ向け子完了通知監視 (`pjp-hub.exe child-watch stop --agent claude`) の timeout (秒)
+pub const CHILD_WATCH_TIMEOUT_SECS: u64 = 10;
+// dotfiles-ref.LINT.ThenChange(nix/scripts/bootstrap-claude-hook.sh:claude-child-watch)
+
+/// child-watch を置く event
+pub const CHILD_WATCH_EVENT: &str = "Stop";
+
+/// child-watch の hook に渡す引数
+pub const CHILD_WATCH_ARGS: &[&str] = &["child-watch", "stop", "--agent", "claude"];
+
+const PJP_HUB_EXE_NAME: &str = "pjp-hub.exe";
+
+fn child_watch_args_val() -> OValue {
+    OValue::Array(
+        CHILD_WATCH_ARGS
+            .iter()
+            .map(|a| OValue::String((*a).to_string()))
+            .collect(),
+    )
+}
+
+/// child-watch の hook の登録の 1 件 (`{type, command, args, timeout, onFailure}`)
+fn child_watch_entry(exe: &str) -> OValue {
+    OValue::Object(vec![
+        ("type".to_string(), OValue::String("command".to_string())),
+        ("command".to_string(), OValue::String(exe.to_string())),
+        ("args".to_string(), child_watch_args_val()),
+        (
+            "timeout".to_string(),
+            OValue::Number(CHILD_WATCH_TIMEOUT_SECS.into()),
+        ),
+        (
+            "onFailure".to_string(),
+            OValue::String("continue".to_string()),
+        ),
+    ])
+}
+
+/// child-watch の hook の登録か (command の名前が pjp-hub.exe で args の先頭が `["child-watch", "stop"]`)
+fn is_child_watch(h: &OValue) -> bool {
+    let command = str_of(h, "command");
+    let name = command.rsplit(['/', '\\']).next().unwrap_or(command);
+    if !name.eq_ignore_ascii_case(PJP_HUB_EXE_NAME) {
+        return false;
+    }
+    matches!(
+        h.get("args"),
+        Some(OValue::Array(args))
+            if matches!(args.first(), Some(OValue::String(s)) if s == "child-watch")
+                && matches!(args.get(1), Some(OValue::String(s)) if s == "stop")
+    )
+}
+
+fn is_wanted_child_watch(event: &str, matcher: &str, h: &OValue, pjp_hub: &str) -> bool {
+    event == CHILD_WATCH_EVENT && matcher.is_empty() && *h == child_watch_entry(pjp_hub)
 }
 
 /// op-reason の SSH の理由の hook の組の matcher (コマンドを読むほかの hook と同じく、PowerShell の tool も読む。Linux は Bash)
@@ -456,11 +524,12 @@ fn registered(hooks: &OValue, want: &Entry, exe: &str) -> bool {
     })
 }
 
-/// settings.json に、この手順の登録 `entries` を入れたもの (ほかの hook とキーの順は残す)。`op` は置く op-reason の hook の op-reason.exe (None なら
+/// settings.json に、この手順の登録 `entries` と child-watch (`pjp_hub`) を入れたもの (ほかの hook とキーの順は残す)。`op` は置く op-reason の hook の op-reason.exe (None なら
 /// 前に置いたものを外すだけ)、`ask` は ask-reason の hook の揃え方
 fn with_entries(
     settings: &OValue,
     exe: &str,
+    pjp_hub: &str,
     entries: &[Entry],
     op: Option<&str>,
     ask: AskHooks,
@@ -470,9 +539,12 @@ fn with_entries(
         Some(v @ OValue::Object(_)) => v.clone(),
         Some(_) => return Err("hooks が object でない".to_string()),
     };
-    // 1. この手順の口の登録と op-reason・ask-reason の hook で、今は入れない組を外す。外して空になった組と event は消す (もとから空の
+    // 1. この手順の口の登録と child-watch・op-reason・ask-reason の hook で、今は入れない組を外す。外して空になった組と event は消す (もとから空の
     //    ものは残す)
     let keep = |event: &str, matcher: &str, h: &OValue| -> bool {
+        if is_child_watch(h) {
+            return is_wanted_child_watch(event, matcher, h, pjp_hub);
+        }
         if is_op_reason(h) {
             return is_wanted_op_reason(event, matcher, h, op);
         }
@@ -525,6 +597,27 @@ fn with_entries(
         };
         list.push(OValue::Object(group));
         hooks.set(event, OValue::Array(list));
+    }
+    // 2b. child-watch の Stop hook が無ければ足す (matcher なし・末尾に 1 件だけの組として)
+    {
+        let mut list = match hooks.get(CHILD_WATCH_EVENT) {
+            Some(OValue::Array(a)) => a.clone(),
+            None | Some(OValue::Null) => Vec::new(),
+            Some(_) => return Err(format!("hooks.{CHILD_WATCH_EVENT} が配列でない")),
+        };
+        let present = list.iter().any(|g| {
+            let matcher = str_of(g, "matcher");
+            matches!(g.get("hooks"), Some(OValue::Array(hs)) if hs
+                .iter()
+                .any(|h| is_wanted_child_watch(CHILD_WATCH_EVENT, matcher, h, pjp_hub)))
+        });
+        if !present {
+            list.push(OValue::Object(vec![(
+                "hooks".to_string(),
+                OValue::Array(vec![child_watch_entry(pjp_hub)]),
+            )]));
+            hooks.set(CHILD_WATCH_EVENT, OValue::Array(list));
+        }
     }
     // 3. op-reason の hook が無ければ足す (PreToolUse の末尾に、1 件だけの組として)
     if let Some(op_exe) = op {
@@ -622,6 +715,7 @@ mod tests {
     use std::path::Path;
 
     const EXE: &str = "C:\\Users\\u\\.claude\\hooks\\dotfiles-claude.exe";
+    const HUB: &str = "C:\\Users\\u\\AppData\\Local\\dotfiles\\bin\\pjp-hub.exe";
     const OP: &str = "C:\\Users\\u\\AppData\\Local\\Programs\\op-reason\\op-reason.exe";
 
     /// まとめた登録を入れる
@@ -631,7 +725,7 @@ mod tests {
         op: Option<&str>,
         ask: AskHooks,
     ) -> Result<OValue, String> {
-        with_entries(settings, exe, &wanted(true), op, ask)
+        with_entries(settings, exe, HUB, &wanted(true), op, ask)
     }
 
     /// PreToolUse の op-reason の hook (command の名前が op-reason.exe で args が --hook claude) を、組の matcher と一緒に並べる
@@ -833,10 +927,10 @@ mod tests {
     fn single_entries_turn_into_the_grouped_one_and_back() {
         let empty = OValue::parse("{}").unwrap();
         let form = |from: &OValue, grouped: bool| {
-            with_entries(from, EXE, &wanted(grouped), None, ASK_OFF).unwrap()
+            with_entries(from, EXE, HUB, &wanted(grouped), None, ASK_OFF).unwrap()
         };
         let (single, grouped) = (form(&empty, false), form(&empty, true));
-        // 前の版の形 (1 本ずつ・timeout なし) から
+        // 前の版の形 (1 本ずつ・timeout なし。Stop の child-watch は除く) から
         assert_eq!(
             single.to_value()["hooks"]["PreToolUse"]
                 .as_array()
@@ -844,7 +938,14 @@ mod tests {
                 .len(),
             10
         );
-        assert!(!single.to_pretty().contains("timeout"));
+        for ev in ["PreToolUse", "PostToolUse", "PostToolUseFailure"] {
+            assert!(
+                !single.to_value()["hooks"][ev]
+                    .to_string()
+                    .contains("timeout"),
+                "{ev}"
+            );
+        }
         let sorted = |v: &OValue| {
             let mut v = v.to_value();
             for groups in v["hooks"].as_object_mut().unwrap().values_mut() {
@@ -874,6 +975,7 @@ mod tests {
             out: &mut out,
         };
         let place = "home/.claude/hooks/dotfiles-claude.exe";
+        t.write("home/AppData/Local/dotfiles/bin/pjp-hub.exe", "x");
         for (have, grouped) in [("old", false), ("new", true), ("old", false)] {
             t.write(place, have);
             let o = ClaudeHook
@@ -916,9 +1018,51 @@ mod tests {
             pre.iter()
                 .all(|g| g["hooks"][0]["command"] != "D:/old/dotfiles-claude.exe")
         );
-        // もとから空の Stop は残し、外して空になった SessionStart は消す
-        assert_eq!(after["hooks"]["Stop"], serde_json::json!([]));
+        // Stop には child-watch が 1 件入り、外して空になった SessionStart は消す
+        assert_eq!(
+            after["hooks"]["Stop"],
+            serde_json::json!([{"hooks": [{"type": "command", "command": HUB, "args": ["child-watch", "stop", "--agent", "claude"], "timeout": 10, "onFailure": "continue"}]}])
+        );
         assert!(after["hooks"].get("SessionStart").is_none());
+    }
+
+    #[test]
+    fn places_and_replaces_the_child_watch_hook() {
+        let before = OValue::parse(
+            r#"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine.exe"}]}, {"hooks": [{"type": "command", "command": "D:/old/PJP-HUB.EXE", "args": ["child-watch", "stop"], "timeout": 5}]}]}}"#,
+        )
+        .unwrap();
+        let after = with_hooks(&before, EXE, None, ASK_OFF).unwrap().to_value();
+        let stop = after["hooks"]["Stop"].as_array().unwrap();
+        assert_eq!(stop.len(), 2, "{after}");
+        assert_eq!(stop[0]["hooks"][0]["command"], "mine.exe");
+        assert_eq!(
+            stop[1]["hooks"][0],
+            serde_json::json!({
+                "type": "command",
+                "command": HUB,
+                "args": ["child-watch", "stop", "--agent", "claude"],
+                "timeout": 10,
+                "onFailure": "continue"
+            })
+        );
+    }
+
+    #[test]
+    fn child_watch_hook_follows_linux() {
+        let text = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../nix/scripts/bootstrap-claude-hook.sh"),
+        )
+        .unwrap();
+        assert!(
+            text.contains(&format!("child_watch_timeout={CHILD_WATCH_TIMEOUT_SECS}")),
+            "Linux の child-watch timeout が変わった"
+        );
+        assert!(
+            text.contains(r#"args: ["hub", "child-watch", "stop", "--agent", "claude"]"#),
+            "Linux の child-watch args が変わった"
+        );
     }
 
     #[test]

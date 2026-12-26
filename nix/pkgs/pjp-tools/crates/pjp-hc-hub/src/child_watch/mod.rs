@@ -1,9 +1,11 @@
-//! Antigravity CLI (`agy`) ハブ向けの子完了通知取りこぼし防止 (`pjp hub child-watch stop|watch`)。
+//! `~/h` ハブ (Antigravity CLI `agy`・Claude Code・Codex CLI) 向けの子完了通知取りこぼし防止 (`pjp hub child-watch stop|watch`)。
 //!
 //! 設計詳細は dotfiles-private の `docs/superpowers/specs/2026-12-26-agy-hub-child-watch-design.md`。
 //!
-//! - `stop`: `agy` の `Stop` hook から同期実行される。常に `{"decision":"allow"}` (終了コード 0・fail-open)。
-//!   `HC_TERMINAL_ID` があり、`~/h` 系ハブのトップレベル会話で、ロックが空いており、
+//! - `stop`: 各エージェントの `Stop` hook から同期実行される (常に終了コード 0・fail-open。
+//!   `--agent agy` では `{"decision":"allow"}` を出力、`--agent claude` / `--agent codex` では空 stdout)。
+//!   `HC_TERMINAL_ID` 未設定の非 herdr 会話ではファイル I/O やサブプロセス呼び出しなしで即終了し、
+//!   `~/h` 系ハブのトップレベル会話で、ロックが空いており、
 //!   控え (`<XDG_STATE_HOME>/pjp/children/<key>.tsv`) に `live` な子がいるときだけ、
 //!   切り離し裏プロセス (`pjp-hub child-watch watch`) を起動する。
 //! - `watch`: ハブホスト側で切り離されて動作し、ハブ端末ごとの OS ファイルロックで多重起動を防ぎつつ
@@ -52,6 +54,25 @@ pub const MIN_POLL_INTERVAL_MS: u64 = 10;
 /// `stop` hook 内でローカル `hc get <hub>` を待つ上限時間 (hook timeout 10s より十分に短く保つ)。
 const STOP_HC_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// `Stop` hook の呼び出し元エージェント (`--agent agy|claude|codex`)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Agent {
+    Agy,
+    Claude,
+    Codex,
+}
+
+impl Agent {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "agy" => Some(Self::Agy),
+            "claude" => Some(Self::Claude),
+            "codex" => Some(Self::Codex),
+            _ => None,
+        }
+    }
+}
+
 /// `stop` 判定時の環境コンテキスト (テスト時は偽値を渡す)。
 pub struct Context {
     pub home: Option<PathBuf>,
@@ -60,6 +81,7 @@ pub struct Context {
     pub hc_terminal_id: Option<String>,
     pub windows: bool,
     pub self_exe: Option<PathBuf>,
+    pub cwd: Option<PathBuf>,
 }
 
 impl Context {
@@ -71,6 +93,7 @@ impl Context {
             hc_terminal_id: env_nonempty("HC_TERMINAL_ID"),
             windows: cfg!(windows),
             self_exe: std::env::current_exe().ok(),
+            cwd: std::env::current_dir().ok(),
         }
     }
 }
@@ -206,24 +229,47 @@ pub(crate) fn save_state(path: &Path, state: &WatchState) {
 }
 
 /// `Stop` hook の判定を実行し、必要に応じてハブ側裏監視 (`pjp-hub child-watch watch`) を切り離し起動する。
-/// 常に `{"decision":"allow"}` を返す (fail-open)。
+/// 常に `{"decision":"allow"}` を返す (`agy` 向け・fail-open)。
 pub fn stop(
     input: &[u8],
     ctx: &Context,
     env: &dyn watch::WatchEnv,
     spawner: &dyn Spawner,
 ) -> String {
-    let _ = try_start_watcher(input, ctx, env, spawner);
-    ALLOW_JSON.to_owned()
+    stop_for_agent(input, Agent::Agy, ctx, env, spawner).unwrap_or_else(|| ALLOW_JSON.to_owned())
+}
+
+/// エージェントごとの `Stop` hook の出力契約に合わせて判定を実行する (常に fail-open)。
+///
+/// - `Agent::Agy`: `Some({"decision":"allow"})`
+/// - `Agent::Claude` / `Agent::Codex`: `None` (空 stdout・終了コード 0)
+pub fn stop_for_agent(
+    input: &[u8],
+    agent: Agent,
+    ctx: &Context,
+    env: &dyn watch::WatchEnv,
+    spawner: &dyn Spawner,
+) -> Option<String> {
+    let _ = try_start_watcher(input, agent, ctx, env, spawner);
+    match agent {
+        Agent::Agy => Some(ALLOW_JSON.to_owned()),
+        Agent::Claude | Agent::Codex => None,
+    }
 }
 
 fn try_start_watcher(
     input: &[u8],
+    agent: Agent,
     ctx: &Context,
     env: &dyn watch::WatchEnv,
     spawner: &dyn Spawner,
 ) -> bool {
-    let Some(v) = parse_input(input) else {
+    // 非 herdr 会話 (HC_TERMINAL_ID 未設定) ではファイル I/O やサブプロセス呼び出しなしで即戻る
+    let Some(hub) = ctx.hc_terminal_id.as_deref() else {
+        return false;
+    };
+
+    let Some(v) = parse_input_for_agent(input, agent) else {
         return false;
     };
 
@@ -237,15 +283,10 @@ fn try_start_watcher(
     }
 
     // subagent は親端末の環境変数を継承しているため絶対に起動しない
-    let conv_id = v["conversationId"].as_str().unwrap_or("");
-    let root_id = v["rootConversationId"].as_str().unwrap_or("");
-    if !root_id.is_empty() && !conv_id.is_empty() && root_id != conv_id {
+    if is_subagent_payload(&v) {
         return false;
     }
 
-    let Some(hub) = ctx.hc_terminal_id.as_deref() else {
-        return false;
-    };
     let Some(state_dir) = ctx.state_dir.as_deref() else {
         return false;
     };
@@ -314,8 +355,25 @@ fn try_start_watcher(
     spawner.spawn(&cmd)
 }
 
+fn is_subagent_payload(v: &Value) -> bool {
+    let conv_id = v["conversationId"].as_str().unwrap_or("");
+    let root_id = v["rootConversationId"].as_str().unwrap_or("");
+    if !root_id.is_empty() && !conv_id.is_empty() && root_id != conv_id {
+        return true;
+    }
+    if v["is_subagent"].as_bool() == Some(true) || v["subagent"].as_bool() == Some(true) {
+        return true;
+    }
+    let parent_session = v["parent_session_id"]
+        .as_str()
+        .or_else(|| v["parentSessionId"].as_str())
+        .unwrap_or("");
+    !parent_session.trim().is_empty()
+}
+
 /// `hc` ハブ (`~/h`・`~/.herdr/worktrees/h/...`、または `git config pjp.hub.skill == pjp-hc-hub`) か判定する。
 pub fn is_hc_hub(input: &Value, ctx: &Context) -> bool {
+    let fallback_cwd = ctx.cwd.as_ref().map(|p| p.to_string_lossy().into_owned());
     let Some(cwd_str) = input["cwd"]
         .as_str()
         .filter(|s| !s.trim().is_empty())
@@ -326,6 +384,7 @@ pub fn is_hc_hub(input: &Value, ctx: &Context) -> bool {
                 .and_then(Value::as_str)
                 .filter(|s| !s.trim().is_empty())
         })
+        .or(fallback_cwd.as_deref().filter(|s| !s.trim().is_empty()))
     else {
         return false;
     };
@@ -384,10 +443,13 @@ fn is_exit_command(last_user_input: &str) -> bool {
     )
 }
 
-fn parse_input(input: &[u8]) -> Option<Value> {
+fn parse_input_for_agent(input: &[u8], agent: Agent) -> Option<Value> {
     let text = decode_text(input);
     if text.trim().is_empty() {
-        return None;
+        return match agent {
+            Agent::Agy => None,
+            Agent::Claude | Agent::Codex => Some(Value::Object(serde_json::Map::new())),
+        };
     }
     serde_json::from_str::<Value>(&text)
         .ok()

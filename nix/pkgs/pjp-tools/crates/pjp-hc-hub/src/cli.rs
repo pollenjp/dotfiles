@@ -78,7 +78,8 @@ pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-h
                                        ハブ向けの自動 /compact トリガ (Stop)。stdin の JSON を読み、常に終了コード 0 で返す
   pjp hub compact-guard auto-compact --backend orca|hc --target ID
                                        compact-guard stop が切り離し起動する裏プロセス (端末の idle 確認後に /compact を送信)
-  pjp hub child-watch stop             Antigravity CLI (agy) の Stop hook。常に {\"decision\":\"allow\"} (終了コード 0) を返し、
+  pjp hub child-watch stop [--agent agy|claude|codex]
+                                       Stop hook (既定 --agent agy)。常に終了コード 0 (fail-open。agy は {\"decision\":\"allow\"}、claude/codex は空出力) で、
                                        ~/h ハブに未片付けの live な子がいるときだけ切り離し裏監視 (child-watch watch) を起動する
   pjp hub child-watch watch --hub ID --children-file PATH [--state-dir DIR] [--interval-ms N] [--timeout-ms N]
                                        child-watch stop が切り離し起動する裏プロセス (ハブホスト側から子の状態遷移を定期監視し、
@@ -852,7 +853,7 @@ fn parse_auto_compact(args: &[OsString]) -> Result<Option<dispatch::Options>, St
 }
 
 /// `pjp hub child-watch stop|watch …`。
-/// `stop` は agy の Stop hook から呼ばれるため常に fail-open (終了コード 0 + `{"decision":"allow"}`)。
+/// `stop` は各エージェントの Stop hook から呼ばれるため常に fail-open (終了コード 0。`agy` は `{"decision":"allow"}`、`claude`/`codex` は空 stdout)。
 fn child_watch_command(args: &[OsString]) -> ExitCode {
     let Some((sub, rest)) = args.split_first() else {
         return usage_error("pjp hub child-watch", "stop・watch のどれかを渡す");
@@ -862,27 +863,33 @@ fn child_watch_command(args: &[OsString]) -> ExitCode {
             print!("{USAGE}");
             ExitCode::SUCCESS
         }
-        Some("stop") => {
-            if rest.iter().any(|a| a == "-h" || a == "--help") {
-                print!("{USAGE}");
-                return ExitCode::SUCCESS;
+        Some("stop") => match parse_child_watch_stop(rest) {
+            Ok(Some(agent)) => {
+                let ctx = child_watch::Context::from_env();
+                let bytes = if ctx.hc_terminal_id.is_some() {
+                    read_hook_stdin().unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                if let Some(line) = child_watch::stop_for_agent(
+                    &bytes,
+                    agent,
+                    &ctx,
+                    &child_watch::watch::SystemWatchEnv::new(),
+                    &compact_guard::DetachedSpawner,
+                ) {
+                    let mut out = std::io::stdout();
+                    let _ = writeln!(out, "{line}");
+                    let _ = out.flush();
+                }
+                ExitCode::SUCCESS
             }
-            let line = read_hook_stdin().map_or_else(
-                || child_watch::ALLOW_JSON.to_owned(),
-                |bytes| {
-                    child_watch::stop(
-                        &bytes,
-                        &child_watch::Context::from_env(),
-                        &child_watch::watch::SystemWatchEnv::new(),
-                        &compact_guard::DetachedSpawner,
-                    )
-                },
-            );
-            let mut out = std::io::stdout();
-            let _ = writeln!(out, "{line}");
-            let _ = out.flush();
-            ExitCode::SUCCESS
-        }
+            Ok(None) => {
+                print!("{USAGE}");
+                ExitCode::SUCCESS
+            }
+            Err(message) => usage_error("pjp hub child-watch stop", &message),
+        },
         Some("watch") => match parse_child_watch(rest) {
             Ok(Some(opts)) => {
                 let _ = child_watch::watch::run(&opts, &child_watch::watch::SystemWatchEnv::new());
@@ -899,6 +906,43 @@ fn child_watch_command(args: &[OsString]) -> ExitCode {
             &format!("知らない command: {} (stop・watch)", sub.to_string_lossy()),
         ),
     }
+}
+
+fn parse_child_watch_stop(args: &[OsString]) -> Result<Option<child_watch::Agent>, String> {
+    let mut agent = child_watch::Agent::Agy;
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        let (flag, inline) = match a.to_str() {
+            Some(s) if s.starts_with("--") && s.contains('=') => {
+                let (f, v) = s.split_once('=').unwrap_or((s, ""));
+                (f.to_owned(), Some(v.to_owned()))
+            }
+            Some(s) => (s.to_owned(), None),
+            None => return Err(format!("知らない引数: {}", a.to_string_lossy())),
+        };
+        match flag.as_str() {
+            "--agent" => {
+                let raw = match inline {
+                    Some(v) => v,
+                    None => {
+                        i += 1;
+                        args.get(i)
+                            .and_then(|v| v.to_str())
+                            .map(str::to_owned)
+                            .ok_or("--agent に agy・claude・codex のどれかを渡す")?
+                    }
+                };
+                agent = child_watch::Agent::parse(&raw).ok_or_else(|| {
+                    format!("--agent は agy・claude・codex のどれかにする ({raw})")
+                })?;
+            }
+            "-h" | "--help" => return Ok(None),
+            _ => return Err(format!("知らない引数: {}", a.to_string_lossy())),
+        }
+        i += 1;
+    }
+    Ok(Some(agent))
 }
 
 fn parse_child_watch(args: &[OsString]) -> Result<Option<child_watch::watch::Options>, String> {
@@ -1523,6 +1567,35 @@ mod tests {
             &["--hub", "t8", "--children-file", "/tmp/a.tsv", "--unknown"],
         ] {
             assert!(parse_child_watch(&argv(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn parse_child_watch_stop_args() {
+        assert_eq!(
+            parse_child_watch_stop(&argv(&[])).unwrap(),
+            Some(child_watch::Agent::Agy)
+        );
+        assert_eq!(
+            parse_child_watch_stop(&argv(&["--agent", "agy"])).unwrap(),
+            Some(child_watch::Agent::Agy)
+        );
+        assert_eq!(
+            parse_child_watch_stop(&argv(&["--agent", "claude"])).unwrap(),
+            Some(child_watch::Agent::Claude)
+        );
+        assert_eq!(
+            parse_child_watch_stop(&argv(&["--agent=codex"])).unwrap(),
+            Some(child_watch::Agent::Codex)
+        );
+        assert_eq!(parse_child_watch_stop(&argv(&["--help"])).unwrap(), None);
+        for bad in [
+            &["--agent"][..],
+            &["--agent", "unknown"],
+            &["--agent=other"],
+            &["--unknown"],
+        ] {
+            assert!(parse_child_watch_stop(&argv(bad)).is_err(), "{bad:?}");
         }
     }
 }

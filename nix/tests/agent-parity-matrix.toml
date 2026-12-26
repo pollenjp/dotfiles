@@ -528,33 +528,31 @@ reason = "agy の自動コンパクション不足を補う agy 専用の安全�
 [[hooks]]
 id = "child-watch"
 category = "lifecycle"
-summary = "agy ハブ (~/h) の Stop 時にハブ側切り離し裏監視を起こし、リモート子の完了通知取りこぼしを防ぐ"
+summary = "~/h ハブの Stop 時にハブ側切り離し裏監視 (pjp hub child-watch) を起こし、リモート子の完了通知取りこぼしを防ぐ"
 
 [hooks.linux.claude]
-status = "not_applicable"
-reason = "agy ハブ向けの完了通知取りこぼし防止の安全装置"
+status = "supported"
+events = ["Stop"]
 
 [hooks.linux.agy]
-status = "workaround"
+status = "supported"
 events = ["Stop"]
-reason = "リモート子からの逆向き hc 送信切断による通知取りこぼしを防ぐため dotfiles-child-watch (pjp hub child-watch stop) でハブ側裏監視を起動する"
 
 [hooks.linux.codex]
-status = "not_applicable"
-reason = "agy ハブ向けの完了通知取りこぼし防止の安全装置"
+status = "supported"
+events = ["Stop"]
 
 [hooks.win.claude]
-status = "not_applicable"
-reason = "agy ハブ向けの完了通知取りこぼし防止の安全装置"
+status = "supported"
+events = ["Stop"]
 
 [hooks.win.agy]
-status = "workaround"
+status = "supported"
 events = ["Stop"]
-reason = "リモート子からの逆向き hc 送信切断による通知取りこぼしを防ぐため dotfiles-child-watch (pjp-hub.exe child-watch stop) でハブ側裏監視を起動する"
 
 [hooks.win.codex]
-status = "not_applicable"
-reason = "agy ハブ向けの完了通知取りこぼし防止の安全装置"
+status = "supported"
+events = ["Stop"]
 
 [[hooks]]
 id = "op-reason-ssh-hook"

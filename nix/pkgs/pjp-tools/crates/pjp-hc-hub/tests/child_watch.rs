@@ -44,8 +44,18 @@ fn child_watch_stop_is_fail_open() {
 
     for body in ["", "not json", r#"{"cwd":"/tmp/other"}"#] {
         let (code, stdout) = run_hub_stdin(home, &["child-watch", "stop"], body);
-        assert_eq!(code, 0, "body={body}");
+        assert_eq!(code, 0, "agy default body={body}");
         assert_eq!(stdout.trim(), r#"{"decision":"allow"}"#, "body={body}");
+
+        for agent in ["claude", "codex"] {
+            let (code, stdout) =
+                run_hub_stdin(home, &["child-watch", "stop", "--agent", agent], body);
+            assert_eq!(code, 0, "agent={agent} body={body}");
+            assert!(
+                stdout.is_empty(),
+                "agent={agent} body={body} stdout={stdout:?}"
+            );
+        }
     }
 }
 

@@ -23,7 +23,7 @@
 //! 落とすのと解くのは PowerShell (`Invoke-WebRequest -UseBasicParsing`・`Expand-Archive`。launcher の `Invoke-DotfilesRunner.ps1` と同じ道具)。
 //! 値は env で渡し、script は ASCII だけにする (`user_path` と同じ)。止まっても、落ちるのはこの手順の行だけ (ほかの手順は進む)。
 //!
-//! gate は herdrHub・privateSkills・windowsAgy のいずれか (ハブの道具を使うホスト・agent-skills-private の道具を入口 `pjp` から起こすホスト・Antigravity の compact-guard hook が `pjp-hub.exe` を使うホスト)。
+//! gate は herdrHub・privateSkills・windowsAgy・windowsClaudeCode・windowsCodex のいずれか (ハブの道具を使うホスト・agent-skills-private の道具を入口 `pjp` から起こすホスト・3 エージェントの hook が `pjp-hub.exe` を使うホスト)。
 
 use super::release_bin::{self, ReleaseBinSpec, exe_name as bin_exe_name};
 use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo};
@@ -136,7 +136,13 @@ impl Step for PjpTools {
             // 手順 pjp (55) と hc-hub (60) より先 (どちらも pjp を打つ)
             order: 54,
             title: "ハブと子の道具 (pjp・pjp-hub・pjp-child・pjp-mark・pjp-pack・pjp-render・pjp-mq) の exe を、clone の nix/pkgs/pjp-tools に合う Release から落として (無く、cargo があれば作って) %LOCALAPPDATA%\\dotfiles\\bin に置き、ユーザーの PATH に足す",
-            gate: Gate::AnyTool(&["herdrHub", "privateSkills", "windowsAgy"]),
+            gate: Gate::AnyTool(&[
+                "herdrHub",
+                "privateSkills",
+                "windowsAgy",
+                "windowsClaudeCode",
+                "windowsCodex",
+            ]),
             ported: true,
         }
     }
@@ -541,7 +547,13 @@ mod tests {
         assert_eq!((i.id, i.order), ("pjp-tools", 54));
         assert_eq!(
             i.gate,
-            Gate::AnyTool(&["herdrHub", "privateSkills", "windowsAgy"])
+            Gate::AnyTool(&[
+                "herdrHub",
+                "privateSkills",
+                "windowsAgy",
+                "windowsClaudeCode",
+                "windowsCodex"
+            ])
         );
         assert!(i.ported);
     }

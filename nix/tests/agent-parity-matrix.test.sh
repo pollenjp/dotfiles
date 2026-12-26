@@ -325,6 +325,10 @@ actual_linux_claude=$(
         printf 'ask-reason-hook\t%s\n' "${ev}"
       fi
     done
+    # ハブ向け子完了通知監視: child-watch (Stop)
+    if grep -Fq 'sync_child_watch_hook' "${boot_claude}" && grep -Fq '"child-watch", "stop", "--agent", "claude"' "${boot_claude}"; then
+      printf 'child-watch\tStop\n'
+    fi
   } | pairs_to_map | jq -cS .
 )
 want_linux_claude=$(matrix_linux_map claude)
@@ -424,6 +428,9 @@ actual_linux_codex=$(
       if grep -Fq 'other_group "${ask_matcher}" "${cmd_ask_hook}" "${ask_post_timeout}"' "${boot_codex}"; then
         printf 'ask-reason-hook\tPostToolUse\n'
       fi
+    fi
+    if grep -Fq 'cmd_child_watch_stop="pjp hub child-watch stop --agent codex"' "${boot_codex}" && grep -Fq '.hooks.Stop =' "${boot_codex}"; then
+      printf 'child-watch\tStop\n'
     fi
   } | pairs_to_map | jq -cS .
 )

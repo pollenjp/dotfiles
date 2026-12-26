@@ -50,9 +50,12 @@ impl Drop for TempDir {
 
 use super::ledger::{self, ChildRow};
 use super::watch::{self, Options, WatchEnv, WatchOutcome};
-use super::{ALLOW_JSON, Context, WATCH_STATE_SUBDIR, is_hc_hub_path, lock_path, state_path, stop};
+use super::{
+    ALLOW_JSON, Agent, Context, WATCH_STATE_SUBDIR, is_hc_hub_path, lock_path, state_path, stop,
+    stop_for_agent,
+};
 use crate::compact_guard::Spawner;
-use crate::compact_guard::dispatch::prompt_holds_text;
+use crate::compact_guard::dispatch::{prompt_holds_text, screen_is_idle_candidate};
 
 struct RecordingSpawner {
     cmds: Mutex<Vec<Cmd>>,
@@ -241,6 +244,7 @@ fn base_ctx(tmp: &TempDir) -> Context {
         hc_terminal_id: Some("t8".to_owned()),
         windows: false,
         self_exe: Some(PathBuf::from("/bin/pjp-hub")),
+        cwd: None,
     }
 }
 
@@ -1012,4 +1016,169 @@ fn prompt_holds_text_detects_tail_and_ignores_clear_prompt() {
     let stuck = format!("────\n> {msg}\n────\n");
     assert!(prompt_holds_text(&stuck, msg));
     assert!(!prompt_holds_text(IDLE_SCREEN, msg));
+
+    // Claude Code (❯)
+    let claude_idle = "● OK\n\n────────────────────────────────────────\n❯\u{00a0}\n────────────────────────────────────────\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n";
+    let claude_stuck = format!(
+        "────────────────────────────────────────\n❯\u{00a0}{msg}\n────────────────────────────────────────\n"
+    );
+    assert!(screen_is_idle_candidate(claude_idle));
+    assert!(!prompt_holds_text(claude_idle, msg));
+    assert!(prompt_holds_text(&claude_stuck, msg));
+
+    // Codex CLI (› + Ask Codex to do anything + 空行後フッター)
+    let codex_idle = "› 前の依頼\n\n● 完了しました\n\n› Ask Codex to do anything\n\n  model-x default · ~/work/demo\n  ← for agents · ? for shortcuts\n";
+    let codex_busy = "› 前の依頼\n\n• Working (2s • esc to interrupt)\n\n› Ask Codex to do anything\n\n  model-x default · ~/work/demo\n";
+    let codex_typing = "› 書きかけのメッセージ\n\n  model-x default · ~/work/demo\n";
+    let codex_stuck = format!("› {msg}\n\n  model-x default · ~/work/demo\n");
+    assert!(screen_is_idle_candidate(codex_idle));
+    assert!(!screen_is_idle_candidate(codex_busy));
+    assert!(!screen_is_idle_candidate(codex_typing));
+    assert!(!prompt_holds_text(codex_idle, msg));
+    assert!(prompt_holds_text(&codex_stuck, msg));
+}
+
+#[test]
+fn stop_for_claude_and_codex_outputs_empty_and_supports_cwd_fallback() {
+    let t = TempDir::new("cw-stop-agents");
+    let hub_cwd = t.path().join("home").join(".herdr/worktrees/h/topic");
+    let tsv = t.path().join("state/children/ABC-100.tsv");
+    write_tsv(&tsv, &[("A", "live", "host-a/t11", "work-a")]);
+
+    let make_env = || {
+        FakeWatchEnv::new(|cmd| {
+            let a = cmd_args(cmd);
+            if a.starts_with(&["get".into(), "t8".into()]) {
+                return Some(ok_out(&hub_json("live", Some("idle"), Some("ABC-100"))));
+            }
+            None
+        })
+    };
+
+    for agent in [Agent::Claude, Agent::Codex] {
+        // 1. cwd 入り JSON → 空 stdout で watch 起動
+        let ctx = base_ctx(&t);
+        let payload = json!({
+            "hook_event_name": "Stop",
+            "session_id": "s-1",
+            "cwd": hub_cwd.to_string_lossy(),
+            "stop_hook_active": false
+        })
+        .to_string()
+        .into_bytes();
+        let env = make_env();
+        let spawner = RecordingSpawner::new();
+        assert_eq!(stop_for_agent(&payload, agent, &ctx, &env, &spawner), None);
+        assert_eq!(spawner.take().len(), 1, "{agent:?}: cwd 入り JSON で起動");
+
+        // 2. 空 stdin でも ctx.cwd が ~/h ならフォールバックして起動
+        let mut ctx_cwd = base_ctx(&t);
+        ctx_cwd.cwd = Some(hub_cwd.clone());
+        let env = make_env();
+        let spawner = RecordingSpawner::new();
+        assert_eq!(stop_for_agent(b"", agent, &ctx_cwd, &env, &spawner), None);
+        assert_eq!(
+            spawner.take().len(),
+            1,
+            "{agent:?}: 空 stdin + ctx.cwd で起動"
+        );
+
+        // 3. HC_TERMINAL_ID 無し (非 herdr) → hc を一度も呼ばず即 return
+        let mut ctx_no_hc = base_ctx(&t);
+        ctx_no_hc.hc_terminal_id = None;
+        ctx_no_hc.cwd = Some(hub_cwd.clone());
+        let env = make_env();
+        let spawner = RecordingSpawner::new();
+        assert_eq!(
+            stop_for_agent(&payload, agent, &ctx_no_hc, &env, &spawner),
+            None
+        );
+        assert!(spawner.take().is_empty());
+        assert!(
+            env.calls().is_empty(),
+            "{agent:?}: HC_TERMINAL_ID 未設定では hc を呼ばない"
+        );
+
+        // 4. subagent 印・不正 JSON → 起動しない
+        for bad in [
+            br#"not json"#.to_vec(),
+            json!({"cwd": hub_cwd.to_string_lossy(), "is_subagent": true})
+                .to_string()
+                .into_bytes(),
+            json!({"cwd": hub_cwd.to_string_lossy(), "parent_session_id": "root-1"})
+                .to_string()
+                .into_bytes(),
+        ] {
+            let env = make_env();
+            let spawner = RecordingSpawner::new();
+            assert_eq!(stop_for_agent(&bad, agent, &ctx, &env, &spawner), None);
+            assert!(spawner.take().is_empty());
+        }
+    }
+}
+
+#[test]
+fn watch_notifies_claude_and_codex_hub_screens_with_enter_retry() {
+    let claude_idle = "● OK\n\n────────────────────────────────────────\n❯\u{00a0}\n────────────────────────────────────────\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n";
+    let codex_idle = "› 前の依頼\n\n● 完了\n\n› Ask Codex to do anything\n\n  model-x default · ~/work/demo\n  ← for agents · ? for shortcuts\n";
+
+    for (label, idle_screen, stuck_prefix) in [
+        ("claude", claude_idle, "────\n❯\u{00a0}"),
+        ("codex", codex_idle, "› "),
+    ] {
+        let t = TempDir::new(&format!("cw-tui-{label}"));
+        let tsv = t.path().join("state/children/ABC-100.tsv");
+        write_tsv(&tsv, &[("A", "live", "host-a/t11", "work-a")]);
+        let opts = fast_opts(&t, tsv);
+
+        let reads = Mutex::new(VecDeque::from([
+            idle_screen.to_owned(),
+            format!(
+                "{stuck_prefix}[child-watch] 子 A (host-a/t11・ABC-101) が done になりました。未確認なら pjp child read A で確認してください\n\n  model-x default · ~/work/demo\n"
+            ),
+            idle_screen.to_owned(),
+        ]));
+        let env = FakeWatchEnv::new(move |cmd| {
+            let a = cmd_args(cmd);
+            match a.first().map(String::as_str) {
+                Some("get") if a.get(1).map(String::as_str) == Some("t8") => {
+                    Some(ok_out(&hub_json("live", Some("idle"), Some("ABC-100"))))
+                }
+                Some("get") if a.get(1).map(String::as_str) == Some("host-a/t11") => {
+                    Some(ok_out(&child_json(
+                        "host-a/t11",
+                        "work-a",
+                        "A",
+                        "live",
+                        Some("done"),
+                        0,
+                        Some("ABC-101"),
+                    )))
+                }
+                Some("read") => {
+                    let screen = reads
+                        .lock()
+                        .unwrap()
+                        .pop_front()
+                        .unwrap_or_else(|| idle_screen.to_owned());
+                    Some(ok_out(&json!({"text": screen}).to_string()))
+                }
+                Some("send") => Some(ok_out(r#"{"started":true}"#)),
+                Some("keys") => Some(ok_out(r#"{"ok":true}"#)),
+                _ => None,
+            }
+        });
+
+        assert_eq!(watch::run(&opts, &env), WatchOutcome::AllSettled, "{label}");
+        assert_eq!(send_messages(&env.calls()).len(), 1, "{label}");
+        let enter_calls = env
+            .calls()
+            .into_iter()
+            .filter(|c| cmd_args(c).first().map(String::as_str) == Some("keys"))
+            .count();
+        assert_eq!(
+            enter_calls, 1,
+            "{label}: 残存プロンプトへ Enter を 1 回追撃"
+        );
+    }
 }
