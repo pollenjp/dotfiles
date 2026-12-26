@@ -73,10 +73,13 @@ pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-h
                                        捨てる) を 1 行ずつ、節と項目の id と欄の名前つきで出す。誤りがあれば終了コード 1
                                        (JSON として読めないときも)、警告だけなら 0、ファイルを読めなければ 2
   pjp hub compact-guard pre-invocation|stop
-                                       Antigravity CLI (agy) の長大コンテキスト早期警告・反復ブレーキ (PreInvocation) と、
-                                       ハブ向けの自動 /compact トリガ (Stop)。stdin の JSON を読み、常に終了コード 0 で返す
+                                       Antigravity CLI (agy) の長大コンテキスト早期警告・反復ブレーキ (行/行内)・
+                                       ターン間ループ 2 段階介入 (PreInvocation) と、ハブ向け自動 /compact・hc 子停止時の
+                                       親ハブ異常通知トリガ (Stop)。stdin の JSON を読み、常に終了コード 0 で返す
   pjp hub compact-guard auto-compact --backend orca|hc --target ID
-                                       compact-guard stop が切り離し起動する裏プロセス (端末の idle 確認後に /compact を送信)
+                                       compact-guard stop が切り離し起動する裏プロセス (ハブ端末の idle 確認後に /compact を送信)
+  pjp hub compact-guard notify-parent --terminal ID --reason REASON
+                                       compact-guard stop が切り離し起動する裏プロセス (hc 子の異常停止を親ハブへ 1 回通知)
 
 hello は、T3 Code の会話 (env に HC_TERMINAL_ID が無く T3CODE_THREAD_ID がある) では、この端末の代わりに T3 のスレッド・
 T3 のリンク (子のスレッドを立てる先。T3CODE_CLI_PATH の t3 environment list)・T3 の設定 (~/.claude/t3/ のファイルと
@@ -716,13 +719,13 @@ fn handoff_argv_command(args: &[OsString]) -> ExitCode {
     }
 }
 
-/// `pjp hub compact-guard pre-invocation|stop|auto-compact …`。
+/// `pjp hub compact-guard pre-invocation|stop|auto-compact|notify-parent …`。
 /// `pre-invocation` と `stop` は agy の hook から呼ばれるため常に fail-open (終了コード 0 + 妥当な JSON)。
 fn compact_guard_command(args: &[OsString]) -> ExitCode {
     let Some((sub, rest)) = args.split_first() else {
         return usage_error(
             "pjp hub compact-guard",
-            "pre-invocation・stop・auto-compact のどれかを渡す",
+            "pre-invocation・stop・auto-compact・notify-parent のどれかを渡す",
         );
     };
     match sub.to_str() {
@@ -775,10 +778,21 @@ fn compact_guard_command(args: &[OsString]) -> ExitCode {
             }
             Err(message) => usage_error("pjp hub compact-guard auto-compact", &message),
         },
+        Some("notify-parent") => match parse_notify_parent(rest) {
+            Ok(Some(opts)) => {
+                let _ = dispatch::notify_parent(&opts, &dispatch::SystemExecutor);
+                ExitCode::SUCCESS
+            }
+            Ok(None) => {
+                print!("{USAGE}");
+                ExitCode::SUCCESS
+            }
+            Err(message) => usage_error("pjp hub compact-guard notify-parent", &message),
+        },
         _ => usage_error(
             "pjp hub compact-guard",
             &format!(
-                "知らない command: {} (pre-invocation・stop・auto-compact)",
+                "知らない command: {} (pre-invocation・stop・auto-compact・notify-parent)",
                 sub.to_string_lossy()
             ),
         ),
@@ -842,6 +856,55 @@ fn parse_auto_compact(args: &[OsString]) -> Result<Option<dispatch::Options>, St
     let backend = backend.ok_or("--backend に orca か hc を渡す")?;
     let target = target.ok_or("--target に端末識別子を渡す")?;
     Ok(Some(dispatch::Options { backend, target }))
+}
+
+fn parse_notify_parent(args: &[OsString]) -> Result<Option<dispatch::NotifyOptions>, String> {
+    let mut terminal: Option<String> = None;
+    let mut reason: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        let (flag, inline) = match a.to_str() {
+            Some(s) if s.starts_with("--") && s.contains('=') => {
+                let (f, v) = s.split_once('=').unwrap_or((s, ""));
+                (f.to_owned(), Some(v.to_owned()))
+            }
+            Some(s) => (s.to_owned(), None),
+            None => return Err(format!("知らない引数: {}", a.to_string_lossy())),
+        };
+        let mut value = || -> Result<String, String> {
+            if let Some(v) = &inline {
+                return Ok(v.clone());
+            }
+            i += 1;
+            args.get(i)
+                .and_then(|v| v.to_str())
+                .map(str::to_owned)
+                .ok_or_else(|| format!("{flag} に値を渡す"))
+        };
+        match flag.as_str() {
+            "--terminal" => {
+                let v = value()?;
+                if v.trim().is_empty() {
+                    return Err("--terminal に端末 ID を渡す".to_owned());
+                }
+                terminal = Some(v);
+            }
+            "--reason" => {
+                let v = value()?;
+                if v.trim().is_empty() {
+                    return Err("--reason に停止理由を渡す".to_owned());
+                }
+                reason = Some(v);
+            }
+            "-h" | "--help" => return Ok(None),
+            _ => return Err(format!("知らない引数: {}", a.to_string_lossy())),
+        }
+        i += 1;
+    }
+    let terminal = terminal.ok_or("--terminal に端末 ID を渡す")?;
+    let reason = reason.ok_or("--reason に停止理由を渡す")?;
+    Ok(Some(dispatch::NotifyOptions { terminal, reason }))
 }
 
 #[cfg(test)]
@@ -1329,5 +1392,37 @@ mod tests {
         ] {
             assert!(parse_handoff_argv(&argv(bad)).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn parse_notify_parent_args() {
+        assert_eq!(
+            parse_notify_parent(&argv(&["--terminal", "t5s", "--reason", "ループ停止"])).unwrap(),
+            Some(dispatch::NotifyOptions {
+                terminal: "t5s".to_owned(),
+                reason: "ループ停止".to_owned(),
+            })
+        );
+        assert_eq!(
+            parse_notify_parent(&argv(&["--terminal=t5s", "--reason=反復停止"])).unwrap(),
+            Some(dispatch::NotifyOptions {
+                terminal: "t5s".to_owned(),
+                reason: "反復停止".to_owned(),
+            })
+        );
+        assert_eq!(parse_notify_parent(&argv(&["--help"])).unwrap(), None);
+        for bad in [
+            &[][..],
+            &["--terminal", "t5s"],
+            &["--reason", "loop"],
+            &["--terminal", "", "--reason", "loop"],
+            &["--terminal", "t5s", "--reason", "   "],
+            &["--terminal", "t5s", "--reason", "loop", "--bogus"],
+        ] {
+            assert!(parse_notify_parent(&argv(bad)).is_err(), "{bad:?}");
+        }
+        assert!(
+            USAGE.contains("pjp hub compact-guard notify-parent --terminal ID --reason REASON")
+        );
     }
 }

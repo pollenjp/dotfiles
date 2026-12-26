@@ -1,5 +1,6 @@
 //! Antigravity (`agy`) の `transcript.jsonl` を末尾から高速に逆走査し、
-//! 最新 `CHECKPOINT`（compaction 境界）以降の最新 `PLANNER_RESPONSE` のトークン数と本文を読む。
+//! 最新 `CHECKPOINT`（compaction 境界）以降の直近複数件の `PLANNER_RESPONSE` から
+//! `step_index`・トークン数・応答本文・`tool_calls` を読む。
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -12,6 +13,8 @@ use serde_json::Value;
 const CHUNK_SIZE: usize = 64 * 1024;
 /// 1 ファイルで遡る最大バイト数 (32 MiB。異常に巨大なログで hook を詰まらせない安全上限)。
 const MAX_SCAN_BYTES: u64 = 32 * 1024 * 1024;
+/// 最新 `CHECKPOINT` 以降で収集する直近 `PLANNER_RESPONSE` の最大件数。
+pub const MAX_RECENT_PLANNERS: usize = 16;
 
 /// `transcript.jsonl` から取り出した最新の状態。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -20,8 +23,22 @@ pub struct TranscriptSummary {
     pub checkpoint_step: u64,
     /// 最新の `CHECKPOINT` の作成時刻 (UNIX 秒。読めなければ None)。
     pub checkpoint_created_at: Option<i64>,
+    /// 最新 `CHECKPOINT` 以降の直近 `PLANNER_RESPONSE` 群 (最大 [`MAX_RECENT_PLANNERS`] 件、時系列昇順)。
+    pub recent_planners: Vec<PlannerStep>,
+}
+
+impl TranscriptSummary {
     /// 最新 `CHECKPOINT` 以降の最新 `PLANNER_RESPONSE` (compaction 直後は None)。
-    pub latest_planner: Option<PlannerStep>,
+    pub fn latest_planner(&self) -> Option<&PlannerStep> {
+        self.recent_planners.last()
+    }
+}
+
+/// `PLANNER_RESPONSE` 内のツール呼び出し 1 件。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolCall {
+    pub name: String,
+    pub args: Value,
 }
 
 /// `PLANNER_RESPONSE` 1 件の要約。
@@ -32,6 +49,8 @@ pub struct PlannerStep {
     pub context_tokens: Option<u64>,
     /// 応答本文 (`content`、無ければ `response`)。
     pub text: String,
+    /// このステップのツール呼び出し一覧。
+    pub tool_calls: Vec<ToolCall>,
 }
 
 /// `path` の `transcript.jsonl` を末尾から逆走査して [`TranscriptSummary`] を返す。
@@ -48,8 +67,8 @@ pub fn scan(path: &Path) -> TranscriptSummary {
     }
 
     let mut summary = TranscriptSummary::default();
+    let mut planners_rev: Vec<PlannerStep> = Vec::new();
     let mut found_checkpoint = false;
-    let mut found_planner = false;
 
     let mut pos = file_len;
     let mut scanned: u64 = 0;
@@ -95,7 +114,7 @@ pub fn scan(path: &Path) -> TranscriptSummary {
             if inspect_line(
                 line_bytes,
                 &mut summary,
-                &mut found_planner,
+                &mut planners_rev,
                 &mut found_checkpoint,
             ) {
                 break;
@@ -108,11 +127,13 @@ pub fn scan(path: &Path) -> TranscriptSummary {
         let _ = inspect_line(
             &carry,
             &mut summary,
-            &mut found_planner,
+            &mut planners_rev,
             &mut found_checkpoint,
         );
     }
 
+    planners_rev.reverse();
+    summary.recent_planners = planners_rev;
     summary
 }
 
@@ -120,7 +141,7 @@ pub fn scan(path: &Path) -> TranscriptSummary {
 fn inspect_line(
     line_bytes: &[u8],
     summary: &mut TranscriptSummary,
-    found_planner: &mut bool,
+    planners_rev: &mut Vec<PlannerStep>,
     found_checkpoint: &mut bool,
 ) -> bool {
     let Ok(line) = std::str::from_utf8(line_bytes) else {
@@ -132,8 +153,9 @@ fn inspect_line(
     }
 
     // 高速事前フィルタ: 対象外の行 (GENERIC・USER_INPUT 等) は JSON パースしない
+    let need_more_planners = planners_rev.len() < MAX_RECENT_PLANNERS;
     let maybe_checkpoint = trimmed.contains("\"CHECKPOINT\"");
-    let maybe_planner = !*found_planner && trimmed.contains("\"PLANNER_RESPONSE\"");
+    let maybe_planner = need_more_planners && trimmed.contains("\"PLANNER_RESPONSE\"");
     if !maybe_checkpoint && !maybe_planner {
         return false;
     }
@@ -151,7 +173,7 @@ fn inspect_line(
             *found_checkpoint = true;
             true
         }
-        Some("PLANNER_RESPONSE") if !*found_planner => {
+        Some("PLANNER_RESPONSE") if need_more_planners => {
             let step_index = v["step_index"].as_u64().unwrap_or(0);
             let input = v["input_tokens"].as_u64();
             let cache = v["cache_read_tokens"].as_u64();
@@ -167,14 +189,36 @@ fn inspect_line(
                 .or_else(|| v["response"].as_str())
                 .unwrap_or("")
                 .to_owned();
-            summary.latest_planner = Some(PlannerStep {
+            let tool_calls = parse_tool_calls(&v);
+            planners_rev.push(PlannerStep {
                 step_index,
                 context_tokens,
                 text,
+                tool_calls,
             });
-            *found_planner = true;
             false
         }
         _ => false,
     }
+}
+
+fn parse_tool_calls(v: &Value) -> Vec<ToolCall> {
+    v["tool_calls"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let name = item["name"].as_str()?.trim();
+                    if name.is_empty() {
+                        return None;
+                    }
+                    let args = item.get("args").cloned().unwrap_or(Value::Null);
+                    Some(ToolCall {
+                        name: name.to_owned(),
+                        args,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }

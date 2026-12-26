@@ -123,4 +123,75 @@ fn compact_guard_cli_pre_invocation_and_stop() {
     assert_eq!(code, 0);
     let v: Value = serde_json::from_str(stdout.trim()).unwrap();
     assert_eq!(v["terminationBehavior"], "terminate");
+
+    // 強化 A (行内反復) でも terminationBehavior: "terminate"
+    std::fs::write(
+        &tr,
+        format!(
+            "{}\n",
+            json!({
+                "step_index": 7,
+                "type": "PLANNER_RESPONSE",
+                "input_tokens": 1000,
+                "cache_read_tokens": 1000,
+                "content": "確認中です。もう少々確認中です。もう少々確認中です。もう少々確認中です。もう少々"
+            })
+        ),
+    )
+    .unwrap();
+    let (code, stdout) = run_hub_stdin(home, &["compact-guard", "pre-invocation"], &payload);
+    assert_eq!(code, 0);
+    let v: Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(v["terminationBehavior"], "terminate");
+    assert!(
+        v["injectSteps"][0]["errorMessage"]["userMessage"]
+            .as_str()
+            .unwrap()
+            .contains("行内連続反復")
+    );
+
+    // 強化 B (同一ツール 5 連続) -> Stage 1 注入、3 ステップ継続 -> Stage 2 強制停止
+    let mut loop_lines: Vec<String> = (10..=14u64)
+        .map(|s| {
+            json!({
+                "step_index": s,
+                "type": "PLANNER_RESPONSE",
+                "input_tokens": 1000,
+                "cache_read_tokens": 1000,
+                "content": "",
+                "tool_calls": [{"name": "run_command", "args": {"CommandLine": "\"gh pr checks\""}}]
+            })
+            .to_string()
+        })
+        .collect();
+    std::fs::write(&tr, loop_lines.join("\n") + "\n").unwrap();
+    let (code, stdout) = run_hub_stdin(home, &["compact-guard", "pre-invocation"], &payload);
+    assert_eq!(code, 0);
+    let v: Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert!(v.get("terminationBehavior").is_none());
+    assert!(
+        v["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Stage 1")
+    );
+
+    for s in 15..=17u64 {
+        loop_lines.push(
+            json!({
+                "step_index": s,
+                "type": "PLANNER_RESPONSE",
+                "input_tokens": 1000,
+                "cache_read_tokens": 1000,
+                "content": "",
+                "tool_calls": [{"name": "run_command", "args": {"CommandLine": "\"gh pr checks\""}}]
+            })
+            .to_string(),
+        );
+    }
+    std::fs::write(&tr, loop_lines.join("\n") + "\n").unwrap();
+    let (code, stdout) = run_hub_stdin(home, &["compact-guard", "pre-invocation"], &payload);
+    assert_eq!(code, 0);
+    let v: Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(v["terminationBehavior"], "terminate");
 }

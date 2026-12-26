@@ -1,13 +1,20 @@
-//! ハブの自動 `/compact` を実行する切り離し裏プロセス (`pjp hub compact-guard auto-compact`)。
+//! ハブの自動 `/compact` (`auto-compact`) および hc 子エージェント停止時の親ハブ即座異常通知
+//! (`notify-parent`) を実行する切り離し裏プロセス。
 //!
-//! - Orca (`ORCA_TERMINAL_HANDLE`): `orca terminal read --screen --json` の画面ポーリングで
-//!   終了済みでないことと連続 2 回の idle 候補 (空プロンプトかつ直上に実行中インジケータ無し) を確認後、
-//!   `orca terminal send --text "/compact" --enter --json` で送信。スラッシュ補完メニューが最初の Enter を
-//!   吸収した可能性を送信後の `orca terminal read --screen --json` で確認し、プロンプト入力欄に `/compact` が
-//!   残っていれば 1 回だけ追撃 Enter を送る。
-//! - herdr (`HC_TERMINAL_ID`): `hc get` で `state == "live"` かつ `status.state` が `working`/`blocked` 以外に
-//!   なるまで待機後、`hc keys` で `/ c o m p a c t` と `enter` を送信 (`hc send` は `<hc from=...>` で包まれるため
-//!   使わない)。`hc read --lines 0 --json` でプロンプトに `/compact` が残っていれば 1 回だけ `enter` を追撃する。
+//! - `auto-compact`:
+//!   - Orca (`ORCA_TERMINAL_HANDLE`): `orca terminal read --screen --json` の画面ポーリングで
+//!     終了済みでないことと連続 2 回の idle 候補 (空プロンプトかつ直上に実行中インジケータ無し) を確認後、
+//!     `orca terminal send --text "/compact" --enter --json` で送信。スラッシュ補完メニューが最初の Enter を
+//!     吸収した可能性を送信後の `orca terminal read --screen --json` で確認し、プロンプト入力欄に `/compact` が
+//!     残っていれば 1 回だけ追撃 Enter を送る。
+//!   - herdr (`HC_TERMINAL_ID`): `hc get` で `state == "live"` かつ `status.state` が `working`/`blocked` 以外に
+//!     なるまで待機後、`hc keys` で `/ c o m p a c t` と `enter` を送信 (`hc send` は `<hc from=...>` で包まれるため
+//!     使わない)。`hc read --lines 0 --json` でプロンプトに `/compact` が残っていれば 1 回だけ `enter` を追撃する。
+//! - `notify-parent`:
+//!   - `hc get <terminal> --json` で自端末の `parent` が非空文字列であることを確認 (`null`/空の通常会話は無視)。
+//!   - `hc get <parent> --json` で親端末が `state == "live"` かつエージェント稼働中であることを確認
+//!     (終了済み・シェル前面・確認不能なら送信せず静かに終了)。
+//!   - `hc send --json <parent> -- <通知文>` で親ハブへ異常通知を 1 回送る。
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -15,7 +22,7 @@ use std::time::Duration;
 use pjp_core::herdr;
 use pjp_core::process::{self, Cmd, Output};
 use pjp_core::sleep;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// `Stop` hook 終了後、TUI がプロンプトへ戻るまでの初期待機。
 const INITIAL_DELAY: Duration = Duration::from_millis(1500);
@@ -86,6 +93,32 @@ pub enum DispatchOutcome {
     SendFailed,
 }
 
+/// `notify-parent` 裏プロセスの引数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotifyOptions {
+    pub terminal: String,
+    pub reason: String,
+}
+
+/// 親ハブ異常通知の結果 (テストで検証しやすい形)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotifyOutcome {
+    /// 親ハブへ `hc send` で異常通知を送った。
+    Sent,
+    /// `hc` CLI が見つからない。
+    MissingCli,
+    /// 自端末の取得または JSON 解釈に失敗した。
+    SelfUnavailable,
+    /// `parent` が null または空のため通常会話とみなし何もしなかった。
+    NoParent,
+    /// 親端末の取得または JSON 解釈に失敗した。
+    ParentUnavailable,
+    /// 親端末が終了済み・シェル前面・稼働確認不能のため送信を見送った。
+    ParentNotRunning,
+    /// `hc send` が失敗した。
+    SendFailed,
+}
+
 /// 外部コマンド実行と待機を差し替えるトレイト (ユニットテスト用)。
 pub trait Executor {
     fn which(&self, name: &str) -> Option<PathBuf>;
@@ -93,6 +126,9 @@ pub trait Executor {
     fn sleep(&self, d: Duration);
     fn windows(&self) -> bool {
         cfg!(windows)
+    }
+    fn descendant_names(&self, pid: u32) -> std::io::Result<Vec<String>> {
+        process::descendant_names(pid)
     }
 }
 
@@ -120,6 +156,201 @@ pub fn run(opts: &Options, exec: &dyn Executor) -> DispatchOutcome {
         Backend::Orca => dispatch_orca(&opts.target, exec),
         Backend::Hc => dispatch_hc(&opts.target, exec),
     }
+}
+
+/// hc 子エージェントの異常停止を親ハブへ 1 回通知する。
+/// 親が不在・終了済み・シェル前面・確認不能な場合は何も送らず静かに終了する。
+pub fn notify_parent(opts: &NotifyOptions, exec: &dyn Executor) -> NotifyOutcome {
+    if exec.which("hc").is_none() {
+        return NotifyOutcome::MissingCli;
+    }
+
+    let self_cmd = herdr::command("hc")
+        .args(["get", &opts.terminal, "--json"])
+        .timeout(HC_CMD_TIMEOUT);
+    let Some(me) = exec
+        .run(&self_cmd)
+        .filter(Output::success)
+        .and_then(|o| parse_json_object(&o.stdout))
+    else {
+        return NotifyOutcome::SelfUnavailable;
+    };
+
+    let Some(parent) = me["parent"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return NotifyOutcome::NoParent;
+    };
+
+    let letter = me["labels"]["pjp.letter"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let ticket = me["labels"]["pjp.ticket"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let parent_cmd = herdr::command("hc")
+        .args(["get", parent, "--json"])
+        .timeout(HC_CMD_TIMEOUT);
+    let Some(parent_term) = exec
+        .run(&parent_cmd)
+        .filter(Output::success)
+        .and_then(|o| parse_json_object(&o.stdout))
+    else {
+        return NotifyOutcome::ParentUnavailable;
+    };
+
+    if !parent_agent_is_running(exec, &parent_term) {
+        return NotifyOutcome::ParentNotRunning;
+    }
+
+    let message = format_parent_notice(&opts.terminal, letter, ticket, &opts.reason);
+    let send_cmd = herdr::command("hc")
+        .args(["send", "--json", parent, "--", &message])
+        .timeout(HC_CMD_TIMEOUT);
+    let Some(out) = exec.run(&send_cmd) else {
+        return NotifyOutcome::SendFailed;
+    };
+    if !out.success() {
+        return NotifyOutcome::SendFailed;
+    }
+    if let Some(v) = parse_json_object(&out.stdout)
+        && v.get("error").is_some_and(|e| !e.is_null())
+    {
+        return NotifyOutcome::SendFailed;
+    }
+
+    NotifyOutcome::Sent
+}
+
+fn format_parent_notice(
+    terminal_id: &str,
+    letter: Option<&str>,
+    ticket: Option<&str>,
+    reason: &str,
+) -> String {
+    let ident = match (letter, ticket) {
+        (Some(l), Some(t)) => format!("子 {l} ({t} / {terminal_id})"),
+        (Some(l), None) => format!("子 {l} ({terminal_id})"),
+        (None, Some(t)) => format!("{t} ({terminal_id})"),
+        (None, None) => format!("子端末 ({terminal_id})"),
+    };
+    let read_hint = match letter {
+        Some(l) => format!("pjp child read {l}"),
+        None => format!("hc read {terminal_id} --lines 0"),
+    };
+    let clean_reason = collapse_single_line(reason);
+    let reason_text = if clean_reason.is_empty() {
+        "異常停止"
+    } else {
+        clean_reason.as_str()
+    };
+    format!(
+        "[compact-guard] {ident} が異常検知により停止しました ({reason_text})。{read_hint} で画面を確認し、/compact または立て直しを判断してください。"
+    )
+}
+
+fn collapse_single_line(s: &str) -> String {
+    let mut out = String::new();
+    for (i, part) in s.split_whitespace().enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        out.push_str(part);
+    }
+    out
+}
+
+/// 親端末でエージェント (Claude Code・Antigravity `agy`・Codex CLI `codex`) が稼働中かを判定する。
+/// 裸のシェルへ文がコマンドとして打ち込まれるのを防ぐため、`state == "live"` かつ前面プロセス・
+/// Windows 手元子孫プロセス・OSC 7501 状態報告で安全確認する。
+pub(crate) fn parent_agent_is_running(exec: &dyn Executor, term: &Value) -> bool {
+    if term["state"].as_str() != Some("live") {
+        return false;
+    }
+    let fg = term.get("foreground").and_then(Value::as_object);
+    if fg.is_some_and(is_agent_fg) {
+        return true;
+    }
+    let reported = term["status"]["state"].as_str().is_some();
+    if let Some(below) = agents_below(exec, term, fg) {
+        return below;
+    }
+    reported
+}
+
+fn agents_below(
+    exec: &dyn Executor,
+    term: &Value,
+    fg: Option<&Map<String, Value>>,
+) -> Option<bool> {
+    if !exec.windows() || !is_local_hc_term(term) {
+        return None;
+    }
+    let pid = fg
+        .and_then(|f| f.get("pid"))
+        .and_then(Value::as_u64)
+        .or_else(|| term["pid"].as_u64())
+        .and_then(|p| u32::try_from(p).ok())?;
+    let names = exec.descendant_names(pid).ok()?;
+    if names.iter().any(|n| is_agent_exe_name(n)) {
+        return Some(true);
+    }
+    if names.iter().any(|n| is_bridge_exe_name(n)) {
+        return None;
+    }
+    Some(false)
+}
+
+fn is_local_hc_term(term: &Value) -> bool {
+    term["address"]
+        .as_str()
+        .is_some_and(|a| !a.is_empty() && !a.contains('/'))
+}
+
+fn stem_of(s: &str) -> String {
+    let base = s
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(s)
+        .to_ascii_lowercase();
+    base.strip_suffix(".exe").unwrap_or(&base).to_owned()
+}
+
+fn is_codex_stem(stem: &str) -> bool {
+    stem == "codex" || stem.starts_with("codex-")
+}
+
+fn is_agent_exe_name(name: &str) -> bool {
+    let stem = stem_of(name);
+    stem == "claude" || stem == "agy" || is_codex_stem(&stem)
+}
+
+fn is_bridge_exe_name(name: &str) -> bool {
+    matches!(stem_of(name).as_str(), "wsl" | "wslhost" | "ssh")
+}
+
+fn is_agent_fg(fg: &Map<String, Value>) -> bool {
+    let name = fg.get("name").and_then(Value::as_str).unwrap_or_default();
+    let argv: Vec<&str> = fg
+        .get("argv")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let name_stem = stem_of(name);
+    let argv0_stem = argv.first().map(|a| stem_of(a));
+    matches!(name_stem.as_str(), "claude" | "agy")
+        || is_codex_stem(&name_stem)
+        || argv0_stem
+            .as_deref()
+            .is_some_and(|s| matches!(s, "claude" | "agy") || is_codex_stem(s))
+        || argv
+            .iter()
+            .any(|a| a.replace('\\', "/").contains("@anthropic-ai/claude-code"))
 }
 
 /// Orca バックエンドへ `/compact` を送る。
