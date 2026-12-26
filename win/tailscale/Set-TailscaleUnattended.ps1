@@ -5,7 +5,7 @@ Windows の Tailscale を無人運転 (Run unattended) にするシステムポ�
 .DESCRIPTION
 dotfiles の win/tailscale/Set-TailscaleUnattended.ps1 を %USERPROFILE%\.config\powershell\ へ配り、PowerShell では dotfiles.ps1 の
 Set-TailscaleUnattended から呼ぶ (win/README.md の「Tailscale の無人運転」)。runner の手順 tailscale-unattended が、ホストの値の
-[tailscale] unattended (true なら -Unattended always、書かなければ・false なら -Unattended unset) を渡して流す (道具の switch windowsTailscale)。
+[tailscale] unattended (書かなければ・true なら -Unattended always、false なら -Unattended unset) を渡して流す (道具の switch windowsTailscale)。
 
 無人運転は、tailscaled の prefs の ForceDaemon。on なら、Windows を起こしてからログオンする前も、ログオフした後も、on にしたユーザーの端末として
 tailnet につながったままになる (off なら、ログオンしたユーザーのタスクトレイの Tailscale がつなぐまでつながらない)。ポリシー UnattendedMode は
