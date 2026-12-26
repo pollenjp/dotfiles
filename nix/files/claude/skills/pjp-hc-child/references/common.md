@@ -45,13 +45,14 @@
 
 ### 起動直後の画面
 
-`pjp child new`・`restart` は、子が状態を報告するまで最長 30 秒待つ。`状態: working` と出れば済み。確認の画面で止まった・報告が無い・
+`pjp child new`・`restart` は、子が状態を報告するまで最長 30 秒待つ。`状態: working` と出れば済み。確認の画面 (`mise` の trust 確認も) で止まった・報告が無い・
 claude が終わったときは、画面と `!!` の行が出る。
 
 1. 画面を読む (足りなければ `pjp child read <英字> --lines 0`)
-2. 下の「答えてよい範囲」なら `hc keys <子の端末> <キー>…` で答え (並びは画面で確かめる。承認が 2 番目なら `down enter`)、ほかの画面は
-   ユーザーに聞く
-3. 答えたら `pjp child ls` で working になったかを見る (`hc wait <子の端末>` は働き終わるまで待つので使わない)
+2. 下の「答えてよい範囲」なら、その手順どおりに `hc keys <子の端末> <キー>…` で答え (並びと初期選択は画面で確かめる。承認が 2 番目なら `down enter`、
+   `mise` の trust 確認は初期選択が `No` なので下の「mise の trust 確認画面」の事前審査をしてから `All` を選ぶ)、ほかの画面はユーザーに聞く
+3. 答えたら `pjp child ls`・`pjp child read <英字> --lines 0` で working になったか (続いて worktree の信頼確認など次の画面が出ていないかも) を見る
+   (`hc wait <子の端末>` は働き終わるまで待つので使わない)
 
 ## effort を選ぶ
 
@@ -129,12 +130,13 @@ pack は、`pjp child new --pack <pack>` で説明つきに戻す (起動のと�
 
 ## 答えてよい範囲
 
-子が確認の画面 (blocked) で止まったときに、指揮役がユーザーに聞かずに答えてよいもの (ユーザーが決めた範囲)。
+子が確認の画面 (blocked や、起動時の `mise` の問いでまだ報告が無いとき) で止まったときに、指揮役がユーザーに聞かずに答えてよいもの (ユーザーが決めた範囲)。
 
 | 確認の中身 | してよいこと |
 | --- | --- |
 | 起動直後の、今作った worktree の信頼の確認 (Claude の bypass permissions の警告と一緒のもの、`agy` の `Do you trust the contents of this project?` も) | 承認してよい |
 | 起動直後の「Claude in Chrome」の案内 (「Enter to confirm · Esc to cancel」。ユーザーが Claude in Chrome を頼んだ子) | Enter で確定してよい |
+| `mise` の trust 確認 (`mise config files in <dir> are not trusted. Trust them?` の `Yes / No / All` の画面) | 別経路で関連ファイルを全件審査し、危険がなければ `All` で承認してよい。判断がつかなければキーを送らず理由を添えてユーザーに聞く (下の「mise の trust 確認画面」) |
 | 子の scratchpad の中だけを消すもの | 全文を確かめてから承認してよい |
 | 何も消さず書き換えない (読むだけの) もの | 全文を確かめてから承認してよい |
 | Autocompact の選択 (「Autocompact now defaults to <size> tokens」) | Keep 1M を選んでよい (下の箇条) |
@@ -146,6 +148,27 @@ pack は、`pjp child new --pack <pack>` で説明つきに戻す (起動のと�
 - Autocompact: 並びとカーソルを画面で見て Keep 1M を選ぶ (3 番目なら `hc keys <子の端末> down down enter`)。閉じてしまった
   (「Auto now compacts near <size> tokens · /autocompact 1m to opt out」) なら `hc keys <子の端末> / a u t o c o m p a c t space 1 m enter` で
   打ち、「Auto-compact window for <モデル> set to 1m tokens」を確かめる。ハブ自身の会話で出たときも同じ
+
+<!-- dotfiles-ref.LINT.IfChange(mise-trust-confirm) -->
+### mise の trust 確認画面
+
+未 trust の `mise.toml` 等がある作業場所で子を起動したりコマンドを流したりすると、`mise` が `mise config files in <dir> are not trusted. Trust them?` (`Yes / No / All`、`←/→ toggle • y/n/a/enter submit`) の確認画面を出して止まる。初期選択が真ん中の `No` のため、そのまま `enter` を送らず、別経路で関連ファイルを全件審査して問題なければ `All` (`a` または `right enter`) で承認し、判断がつかなければキーを送らず理由を添えてユーザーに聞く。
+<!-- dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-hc-child/src/child/new.rs:mise-trust-confirm) -->
+
+1. **すぐキーを送らない**: 初期選択が真ん中の `No` のため、そのまま `enter` を送るとそのディレクトリが恒久的に ignore される。また `All` を選ぶと、その実行中に遭遇する未 trust の設定ルートすべてが承認される。必ず関連ファイルを全件読み終えてから、画面でボタンの並びと選択位置を確かめてキーを送る
+2. **別経路で関連ファイルを全件閲覧する**: 子の端末の PTY は確認待ちで止まっているため、別経路 (リモートの子なら `hc exec --on <machine> --cwd <worktree の絶対パス> -- …`、ローカルの子ならそのディレクトリに対して直接) で調べる
+   - `mise trust --show` (信頼状態を変えずに表示する) で、親〜カレントの未 trust 設定を一覧する
+   - 作業ツリーと親階層の `mise.toml`・`.mise.toml`・`mise.local.toml`・`mise.*.toml`・`.mise/*.toml`・`mise/*.toml`・`mise/config.toml`・`.tool-versions`・idiomatic version files (`.node-version`・`.python-version` 等) を探し、配下の未 trust 設定も含めて確認する
+   - 見つかった設定から参照されるファイル (`[env]` の `_.file` / `_.source`、`[settings]` の `env_file`、`[tasks]` の `file` / `dir` / `includes`、タスクディレクトリ (`.mise/tasks/`・`mise/tasks/` 等) のスクリプト、symlink 先など) もすべて読む
+3. **安全性チェック (確認する危険要素)**:
+   - `[hooks]` (`enter` / `leave` / `cd` / `preinstall` / `postinstall` / `watch` 等) に意図しないコマンド・外部通信・破壊的操作がないか
+   - `[env]` の `_.source` (シェル実行)、`_.file` / `env_file`、Tera テンプレート構文 (`{{ exec(...) }}` 等) によるコマンド実行・不審な環境改変がないか
+   - `[tools]` のインラインオプション (`postinstall`、`url`、`api_url`、`git` ソース、tarball 等) やカスタム `[plugins]` / backend、`path:` 指定 (既存コマンド乗っ取りの恐れ) による危険なツール install や自動実行がないか
+   - `[settings]` にセキュリティを下げる設定 (`minimum_release_age` の無効化、`paranoid` / `yes` / `trusted_config_paths` の書き換え等) がないか
+   - symlink がプロジェクト外 (グローバル設定や別ディレクトリ) を指していないか
+   - 難読化・エンコードされた文字列、未確認 URL からのダウンロード・パイプ実行 (`curl … | sh` 等)、読めない・大きすぎて全件確認できないファイルがないか
+4. **承認してよい場合**: 関連するすべてを読み終え、危険な自動スクリプト実行や意図しないツール install が走らないと明確に判断できたときだけ、画面 (`pjp child read <英字> --lines 0`) でボタンの並びと選択位置を確かめたうえで、`hc keys <子の端末> …` で `All` (`←/→ toggle • y/n/a/enter submit` の画面なら `hc keys <子の端末> a`、または初期選択 `No` から `hc keys <子の端末> right enter`) を選んで承認する。承認後、`pjp child ls`・`pjp child read <英字> --lines 0` で起動が進んだか (続いて worktree の信頼確認などが出ていないかも) を確かめる
+5. **ユーザーに判断を仰ぐ場合**: 1 つでも危険・不審な要素がある、参照先まで見切れない、または安全と言い切れないときは、キーを送らず (`No` を押して ignore にしない)、確認したファイル一覧と判断できなかった理由 (該当箇所・懸念点) を添えてユーザーに聞く
 
 ## 片付け
 

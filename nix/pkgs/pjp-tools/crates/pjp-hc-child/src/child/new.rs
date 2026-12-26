@@ -1472,6 +1472,36 @@ fn check_parent(term: &Value, addr: &str, me: &str, m: Option<&str>, out: &mut d
     false
 }
 
+// dotfiles-ref.LINT.IfChange(mise-trust-confirm)
+/// 画面の末尾行に `mise` の trust 確認プロンプト (`mise config files in <dir> are not trusted. Trust them?` 等) が出ているか。
+/// 長いパスで折り返されていても拾えるよう、空白を 1 つに潰した文字列と改行を除いた文字列の両方で確かめる。
+pub(super) fn is_mise_trust_prompt(lines: &[&str]) -> bool {
+    let compact_ws = lines
+        .iter()
+        .flat_map(|l| l.split_whitespace())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let joined = lines.concat();
+    compact_ws.contains("not trusted. Trust")
+        || joined.contains("not trusted. Trust")
+        || ((compact_ws.contains("mise") || joined.contains("mise"))
+            && (compact_ws.contains("not trusted") || joined.contains("not trusted"))
+            && (compact_ws.contains("Trust ")
+                || compact_ws.contains("Trust?")
+                || joined.contains("Trustthem?")
+                || joined.contains("Trustit?")))
+}
+
+fn mise_trust_hint(addr: &str) -> String {
+    format!(
+        "  !! mise の trust 確認画面です。初期選択が No なので、そのまま enter を送らない (恒久的に ignore される)。\
+         pjp-hc-child の手順 (references/common.md の「mise の trust 確認画面」) に従い、別経路から関連ファイルを全件確認し、\
+         問題なければ画面で並びを確かめて All (hc keys {addr} a または hc keys {addr} right enter) で承認する。\
+         判断がつかなければキーを送らず、理由を添えてユーザーに聞く"
+    )
+}
+// dotfiles-ref.LINT.ThenChange(nix/files/claude/skills/pjp-hc-child/references/common.md:mise-trust-confirm)
+
 /// 立てた子が状態を報告するのを、最長 30 秒待って確かめる (spec §7.4 の 7)。確認の画面で止まっていれば画面を出す。
 /// 子の親がこの会話の端末 (`me`) かも確かめ、違えば false を返す。
 fn confirm(
@@ -1527,11 +1557,14 @@ fn confirm(
             "30 秒たっても状態の報告がありません".to_owned()
         };
         let _ = writeln!(out, "  !! {why}。画面:");
+        let mut mise_trust = false;
         match hc.read(addr, 0) {
             Ok(text) => {
                 let lines: Vec<&str> = text.lines().collect();
                 let start = lines.len().saturating_sub(30);
-                for l in &lines[start..] {
+                let tail = &lines[start..];
+                mise_trust = is_mise_trust_prompt(tail);
+                for l in tail {
                     let _ = writeln!(out, "     | {l}");
                 }
             }
@@ -1540,16 +1573,20 @@ fn confirm(
             }
         }
         if !finished(&term) {
-            let hint = match cli {
-                Cli::Claude => format!(
-                    "  !! 今作った worktree の信頼の確認・Claude in Chrome の案内 (--chrome の子) なら、hc keys {addr} <キー>… で答える (並びは画面で確かめる)。ほかの画面はユーザーに聞く"
-                ),
-                Cli::Agy => format!(
-                    "  !! 今作った worktree の信頼の確認 (Do you trust the contents of this project?) なら hc keys {addr} enter で承認できる。ほかの画面はユーザーに聞く"
-                ),
-                Cli::Codex => format!(
-                    "  !! 今作った worktree の信頼の確認・承認画面なら hc keys {addr} <キー>… で答える (並びは画面で確かめる)。ほかの画面はユーザーに聞く"
-                ),
+            let hint = if mise_trust {
+                mise_trust_hint(addr)
+            } else {
+                match cli {
+                    Cli::Claude => format!(
+                        "  !! 今作った worktree の信頼の確認・Claude in Chrome の案内 (--chrome の子) なら、hc keys {addr} <キー>… で答える (並びは画面で確かめる)。ほかの画面はユーザーに聞く"
+                    ),
+                    Cli::Agy => format!(
+                        "  !! 今作った worktree の信頼の確認 (Do you trust the contents of this project?) なら hc keys {addr} enter で承認できる。ほかの画面はユーザーに聞く"
+                    ),
+                    Cli::Codex => format!(
+                        "  !! 今作った worktree の信頼の確認・承認画面なら hc keys {addr} <キー>… で答える (並びは画面で確かめる)。ほかの画面はユーザーに聞く"
+                    ),
+                }
             };
             let _ = writeln!(out, "{hint}");
         }
