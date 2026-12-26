@@ -1120,7 +1120,8 @@ impl<'a> Vocab<'a> {
         out
     }
 
-    /// 印の無い出すものを「- …」の行にする (commit は 10 個まで)
+    /// 印の無い出すものを「- …」の行にする (commit は 10 個まで)。検査して印を付けられるものがあれば check、読めないファイルがあれば
+    /// nofile、印を付けられない操作 (special) があれば ask を fixes に足す (止める文のどうするかを、emit がこれで選ぶ)
     fn need_lines(&mut self, job: &Job) -> String {
         let mut lines: Vec<String> = Vec::new();
         let todo: Vec<String> = job
@@ -1130,6 +1131,7 @@ impl<'a> Vocab<'a> {
             .cloned()
             .collect();
         if !todo.is_empty() {
+            self.add_fix("check");
             let shown: Vec<String> = todo.iter().take(10).cloned().collect();
             for (sha, subj) in self.commit_subjects(&job.dir, &shown) {
                 let short: String = sha.chars().take(7).collect();
@@ -1143,6 +1145,7 @@ impl<'a> Vocab<'a> {
             let k = text_key(t);
             if !self.marked(&format!("text {k}")) {
                 lines.push(format!("- {label} (印の鍵 text:{})", &k[..12]));
+                self.add_fix("check");
                 self.add_fix("text");
             }
         }
@@ -1152,13 +1155,18 @@ impl<'a> Vocab<'a> {
                 (true, Some(k)) => {
                     if !self.marked(&format!("file {k}")) {
                         lines.push(format!("- {label} (印の鍵 file:{})", &k[..12]));
+                        self.add_fix("check");
                     }
                 }
-                _ => lines.push(format!("- {label} (ファイルを読めない)")),
+                _ => {
+                    lines.push(format!("- {label} (ファイルを読めない)"));
+                    self.add_fix("nofile");
+                }
             }
         }
         for s in &job.special {
             lines.push(format!("- {s}"));
+            self.add_fix("ask");
         }
         lines.join("\n")
     }
@@ -1220,6 +1228,9 @@ impl<'a> Vocab<'a> {
         let need = self.need_lines(job);
         if !need.is_empty() {
             self.need_sections.push(format!("{head}\n{need}"));
+            if vis != "PUBLIC" {
+                self.add_fix("vis");
+            }
         }
     }
 
@@ -1896,6 +1907,12 @@ impl<'a> Vocab<'a> {
             return;
         }
         for (typed, kv) in fields {
+            // repo を public にする欄は special が伝える (値に、検査する語は無い)
+            if !job.special.is_empty()
+                && matches!(kv.as_str(), "visibility=public" | "private=false")
+            {
+                continue;
+            }
             let (k, v) = kv.split_once('=').unwrap_or((kv.as_str(), kv.as_str()));
             if typed && let Some(p) = v.strip_prefix('@') {
                 if p == "-" {
@@ -3345,6 +3362,7 @@ impl<'a> Vocab<'a> {
         } else {
             ("PJP_PUBLIC_VOCAB=skip", "PJP_PUBLIC_VOCAB=allow")
         };
+        let who = "指揮役から任された子の会話なら、聞く文を書いて止まり、指揮役に";
         let mut msg = String::new();
         if !self.hit_sections.is_empty() || !self.block_sections.is_empty() {
             msg.push_str("[public-vocab-guard] ");
@@ -3395,17 +3413,30 @@ impl<'a> Vocab<'a> {
                 msg.push_str(s);
             }
             msg.push_str("\n\nどうするか:");
-            msg.push_str("\n- ユーザーに (指揮役から任された子の会話なら、聞く文を書いて止まり、指揮役に)、今回 public 語彙の検査をするかを聞く。検査は skill pjp-public-vocab-check の手順で、subagent が差分・commit の message・画像・本文を読むので、時間と費用がかかる");
-            msg.push_str(
-                "\n- する → skill の手順で検査し、通ったものに印を付けて、同じコマンドを打ち直す",
-            );
-            msg.push_str(&format!(
-                "\n- しない → ユーザーがしないと言ったときだけ、コマンドの頭に {skip_env} を付けて打ち直す (自分の判断では付けない。禁止語の一覧との突き合わせは skip でも流す)"
-            ));
-            if self.has_fix("text") {
-                msg.push_str("\n- 本文はファイルに書いて --body-file で渡すと、skill がそのファイルを確かめて印を付けられる");
+            if self.has_fix("nofile") {
+                msg.push_str("\n- 読めないファイルは検査できない。検査の前に、パスを直すか、glob や変数を使わずに 1 つずつ名前を書いて打ち直す");
             }
-            msg.push_str("\n- public な repo への push は、不要な細かい push を避け、commit を手元に積んで PR を出すとき (と CI やレビューの直しを出すとき) にまとめて押す (印の無い push のたびに聞くことになる。重い自動テストは CI に同じテストがあれば任せてよいが、語彙・秘密の確かめは各 push の前に毎回行う)");
+            if self.has_fix("vis") {
+                msg.push_str("\n- 公開範囲を確かめられない行き先は、public とみて検査する。わけ (上の見出し) が時間切れや通信の失敗なら、検査の前に打ち直す (private と分かれば、検査なしで通る)");
+            }
+            if self.has_fix("check") {
+                msg.push_str("\n- 検査するかを聞かずに、skill pjp-public-vocab-check の手順で検査する (subagent が差分・commit の message・画像・本文を読む)。怪しい語や画像が無ければ、印を付けて、同じコマンドを打ち直す");
+                msg.push_str(&format!(
+                    "\n- 怪しい語や画像が見つかったら (読み切れないものも)、ユーザーに ({who}) 見せて、直すか出してよいかを聞く"
+                ));
+                msg.push_str(&format!(
+                    "\n- 検査を飛ばすのは、ユーザーが今回はしないと言ったときだけ。コマンドの頭に {skip_env} を付けて打ち直す (自分の判断では付けない。禁止語の一覧との突き合わせは skip でも流す)"
+                ));
+                if self.has_fix("text") {
+                    msg.push_str("\n- 本文はファイルに書いて --body-file で渡すと、skill がそのファイルを確かめて印を付けられる");
+                }
+                msg.push_str("\n- public な repo への push は、不要な細かい push を避け、commit を手元に積んで PR を出すとき (と CI やレビューの直しを出すとき) にまとめて押す (印の無い push のたびに、検査の時間と費用がかかる。重い自動テストは CI に同じテストがあれば任せてよいが、語彙・秘密の確かめは各 push の前に毎回行う)");
+            }
+            if self.has_fix("ask") {
+                msg.push_str(&format!(
+                    "\n- 「いつも聞く」の項目は、検査しても印を付けられない。ユーザーに ({who}) 出してよいかを聞き、よいと言われたときだけ、コマンドの頭に {skip_env} を付けて打ち直す (自分の判断では付けない。skip は検査も飛ばすので、ほかの項目の検査は先に済ませる)"
+                ));
+            }
         }
         if self.s1_skipped {
             msg.push_str(&format!(
@@ -3415,7 +3446,7 @@ impl<'a> Vocab<'a> {
         }
         if self.marks_bad {
             msg.push_str(&format!(
-                "\n\n印のファイル ({}) を読めないので、印は無いものとして扱った。",
+                "\n\n印のファイル ({}) を読めないので、印は無いものとして扱った。このままでは検査しても通らないので、先に読み書きできるように直す。",
                 self.marks_file().to_string_lossy()
             ));
         }
@@ -3754,8 +3785,8 @@ mod tests {
     //! - 1 段目の突き合わせ (大文字小文字・端の判定・日本語・一覧の空行と # の行) と、git log の出力の場所の書き方 (message・足した行・
     //!   ファイルの名前の当たりでパスを出さない・消した行を見ない)
     //! - 文の鍵が CRLF と末尾の空白・改行によらないこと、remote の URL の読み方 (GitLab の入れ子の group・ssh の形)、URL encode
-    //! - PowerShell の tool のコマンド (通す口の $env:・here-string の本文) を bash と同じに読み、止める文の通す口は PowerShell の形。wsl の後ろの
-    //!   git push は止める
+    //! - PowerShell の tool のコマンド (通す口の $env:・here-string の本文) を bash と同じに読み、止める文の通す口は PowerShell の形。印の無い
+    //!   ものには検査を流す文、印を付けられない操作には聞く文を返す。wsl の後ろの git push は止める
     //! - bash の版の試験 (nix/tests/public-vocab-guard.test.sh) を hook と CLI の口に流して通る (`tests/guard_suites.rs`。bash と jq と git が
     //!   ある Linux)
 
@@ -3965,7 +3996,18 @@ mod tests {
         };
         let why = deny("git push -u origin feat").expect("印の無い push を止める");
         assert!(why.contains("commit "), "{why}");
+        assert!(why.contains("検査するかを聞かずに"), "{why}");
+        assert!(!why.contains("「いつも聞く」の項目は"), "{why}");
         assert!(why.contains("$env:PJP_PUBLIC_VOCAB='skip';"), "{why}");
+        // 印を付けられない操作だけなら、検査を流す文でなく、出してよいかを聞く文を返す (通す口は PowerShell の形)
+        let why = deny("gh repo edit --visibility public --accept-visibility-change-consequences")
+            .expect("repo を public にする操作は止める");
+        assert!(why.contains("「いつも聞く」の項目は"), "{why}");
+        assert!(!why.contains("検査するかを聞かずに"), "{why}");
+        assert!(
+            why.contains("コマンドの頭に $env:PJP_PUBLIC_VOCAB='skip';"),
+            "{why}"
+        );
         assert!(deny("$env:PJP_PUBLIC_VOCAB = 'skip'; git push").is_none());
         assert!(
             deny("$env:PJP_PUBLIC_VOCAB = 'skip'; Remove-Item Env:PJP_PUBLIC_VOCAB; git push")

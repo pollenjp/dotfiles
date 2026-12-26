@@ -173,7 +173,7 @@ worktree の子は、PR が merge され、commit していない変更が無く
   中身) の語を依頼文に書き写さない。形 (画面の並び・表の列・処理の流れ) だけを伝え、語 (顧客・案件・社内の名前、画面のラベル、ファイルや
   パスの名前) は一般的な語に置き換え、原文の節の頭に「業務の語を一般的な語に置き換えた」と書く (子は依頼文の語を fixture・見本・PR に使う)。
   置き換えると作業にならないなら、立てる前にユーザーに聞く
-- 「public な repo へ出すとき」の節は、public な子にだけ残す。CLI が claude でない子では、その節の hook の行を消す
+- 「public な repo へ出すとき」の節は、public な子にだけ残す
 - 「この子は effort … で立てた」の理由は、既定の値なら「既定」。進め方の「依頼に無い設計や調べもの…」の行は、`max` で立てた子では消す
 - 子のマシンで確かめられない所 (Windows でしか見られないなど) があれば、報告の形に「<マシン> での確かめ: <指揮役が流す手順>」を足す
 - Claude in Chrome を使わせる子は、`references/chrome.md` の「依頼の雛形」のとおり (PR を出す子なら、下の雛形にその Chrome の行を足す)
@@ -204,7 +204,7 @@ worktree の子は、PR が merge され、commit していない変更が無く
 - 試験の fixture・見本・PR の画像と本文・commit の message・branch の名前には、一般的な架空の語だけを使う。業務から来たかもしれない語 (この依頼にある固有の名前、ユーザーの素材にありそうな語) を使いたくなったら、PR を出す前に止まり、質問として書いてターンを終える
 - 各 push の前に必ずローカルで、業務語・private 情報・秘密・チケット ID や URL が混入していないかの語彙・秘密チェックを行う。それ以外の自動テスト (特に重い E2E やフルスイート) は、対象 repo の CI 上で同じテストが走るなら、ローカルでの完走を待たず push・PR 作成して CI に任せてよい
 - 不要な細かい push は避け、commit は手元に積んで PR を出すとき (と CI やレビューの直しを出すとき) にまとめて push する。push と gh は別々のコマンドで打ち、commit を作る・branch を動かす・本文のファイルを書くコマンドとも同じコマンドに並べない (並べると、hook が中身を確かめられずに止める)
-- hook (public-vocab-guard) に止められたら、AskUserQuestion は使わず、「今回 public 語彙の検査をするか」を質問と選択肢 (検査する (推奨。skill pjp-public-vocab-check)・今回はしない) で書いてターンを終える。コマンドの頭の PJP_PUBLIC_VOCAB=skip は「しない」と、allow は禁止語も出してよいと、指揮役からユーザーの答えが届いたときだけ付ける
+- hook (public-vocab-guard) に止められたら、聞かずに skill pjp-public-vocab-check で検査し、印を付けて打ち直す。指揮役に聞くのは、怪しい語や画像が見つかった (読み切れないものも)・禁止語の一覧に当たった (語を替える前に)・hook の文が「いつも聞く」とした操作のときだけ。コマンドの頭の PJP_PUBLIC_VOCAB=skip (検査を飛ばす)・allow (禁止語の突き合わせも飛ばす) は、そうしてよいとユーザーの答えが指揮役から届いたときだけ付ける
 
 ## しないこと
 - merge (ユーザーの CLAUDE.md かこの repo の CLAUDE.md が、出したらすぐ merge すると決めた PR は除く。その決まりどおり merge し、報告の PR の行に merge したと書く)・main への push・この worktree の外 (main の checkout・ほかの worktree) を触る・新しい worktree を作る・git stash (この repo の CLAUDE.md が決めた文書の置き場の repo (dotfiles の dotfiles-private) に文書を書くための worktree は除く)

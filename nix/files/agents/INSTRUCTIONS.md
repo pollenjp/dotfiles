@@ -39,10 +39,10 @@ public な repo (GitHub・GitLab) に一度出した語と画像は、force push
   CI に任せてよい
 - push はまとめる。commit は手元に積み、PR を出すときと、CI やレビューの直しを出すときに push する
 <!-- @agent: claude -->
-- hook (public-vocab-guard) は、確かめの印の無いものを出す push・PR などを、PR の後の追加の push も毎回止める。止められたら、返る文のとおり、
-  今回の確かめ (`pjp-public-vocab-check` skill。時間と費用がかかる) をするかをユーザーに聞く (上の節の止まる所に当たる)
+- hook (public-vocab-guard) は、確かめの印の無い push・PR などを、PR の後の push も毎回止める。止められたら、返る文のとおり、聞かずに
+  `pjp-public-vocab-check` skill で確かめて打ち直す。聞くのは怪しいものと「いつも聞く」の操作、飛ばすのはユーザーが言ったときだけ
 - push・gh・glab は、commit を作る・branch を動かす・本文のファイルを書くコマンドと同じコマンドに並べず、分けて打つ (並べると hook が
-  中身を確かめられずに止まり、確かめを飛ばす口でも通らない)
+  中身を確かめられずに止まり、飛ばす口でも通らない)
 <!-- @end -->
 
 ## 参照する repo を読む前に最新にする
