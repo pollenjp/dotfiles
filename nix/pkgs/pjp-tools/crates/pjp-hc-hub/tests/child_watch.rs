@@ -2,7 +2,8 @@
 //!
 //! ## 確かめること
 //!
-//! - `stop` は不正 JSON・空入力・非ハブでも常に終了コード 0 で `{"decision":"allow"}` を返す (fail-open)
+//! - `stop` は不正 JSON・空入力・非ハブ・パイプバッファ超の大きめ stdin でも EPIPE (BrokenPipe) を
+//!   起こさず常に終了コード 0 でエージェントごとの期待出力を返す (fail-open)
 //! - `watch` は偽の `hc` を使い、`working` → `done` の遷移を検知してローカル `hc send` を 1 回だけ実行し、
 //!   状態ファイルへ記録して終了する (Unix 環境では偽 `hc` シェルスクリプトで実プロセス疎通を検証)
 
@@ -54,6 +55,35 @@ fn child_watch_stop_is_fail_open() {
             assert!(
                 stdout.is_empty(),
                 "agent={agent} body={body} stdout={stdout:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn child_watch_stop_drains_large_stdin_without_broken_pipe() {
+    let sb = common::Sandbox::new("child-watch-stop-large-stdin");
+    let home = &sb.home;
+    // Linux の既定パイプバッファ (64 KiB) を超えるペイロードで、
+    // HC_TERMINAL_ID 未設定の早期終了時でも書き手側で EPIPE が起きないことを確かめる。
+    let padding = "x".repeat(128 * 1024);
+    let large_body = format!(r#"{{"cwd":"/tmp/other","padding":"{padding}"}}"#);
+
+    for _ in 0..3 {
+        let (code, stdout) = run_hub_stdin(home, &["child-watch", "stop"], &large_body);
+        assert_eq!(code, 0, "agy default large stdin");
+        assert_eq!(stdout.trim(), r#"{"decision":"allow"}"#);
+
+        for agent in ["claude", "codex"] {
+            let (code, stdout) = run_hub_stdin(
+                home,
+                &["child-watch", "stop", "--agent", agent],
+                &large_body,
+            );
+            assert_eq!(code, 0, "agent={agent} large stdin");
+            assert!(
+                stdout.is_empty(),
+                "agent={agent} large stdin stdout={stdout:?}"
             );
         }
     }

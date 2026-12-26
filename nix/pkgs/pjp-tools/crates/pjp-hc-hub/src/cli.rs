@@ -803,6 +803,15 @@ fn read_hook_stdin() -> Option<Vec<u8>> {
     Some(buf)
 }
 
+/// 早期終了時に書き手 (hook ランナー) 側で BrokenPipe (EPIPE) が起きないよう、パイプの stdin を読み捨てる。
+fn drain_hook_stdin() {
+    let mut stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return;
+    }
+    let _ = std::io::copy(&mut stdin, &mut std::io::sink());
+}
+
 fn parse_auto_compact(args: &[OsString]) -> Result<Option<dispatch::Options>, String> {
     let mut backend: Option<dispatch::Backend> = None;
     let mut target: Option<String> = None;
@@ -869,6 +878,7 @@ fn child_watch_command(args: &[OsString]) -> ExitCode {
                 let bytes = if ctx.hc_terminal_id.is_some() {
                     read_hook_stdin().unwrap_or_default()
                 } else {
+                    drain_hook_stdin();
                     Vec::new()
                 };
                 if let Some(line) = child_watch::stop_for_agent(

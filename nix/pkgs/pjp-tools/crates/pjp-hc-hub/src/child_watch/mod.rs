@@ -4,7 +4,8 @@
 //!
 //! - `stop`: 各エージェントの `Stop` hook から同期実行される (常に終了コード 0・fail-open。
 //!   `--agent agy` では `{"decision":"allow"}` を出力、`--agent claude` / `--agent codex` では空 stdout)。
-//!   `HC_TERMINAL_ID` 未設定の非 herdr 会話ではファイル I/O やサブプロセス呼び出しなしで即終了し、
+//!   `HC_TERMINAL_ID` 未設定の非 herdr 会話では呼び出し元側の EPIPE を防ぐために stdin を読み切ったうえで、
+//!   JSON パース・ファイル I/O・サブプロセス呼び出しなしで即終了し、
 //!   `~/h` 系ハブのトップレベル会話で、ロックが空いており、
 //!   控え (`<XDG_STATE_HOME>/pjp/children/<key>.tsv`) に `live` な子がいるときだけ、
 //!   切り離し裏プロセス (`pjp-hub child-watch watch`) を起動する。
@@ -86,11 +87,23 @@ pub struct Context {
 
 impl Context {
     pub fn from_env() -> Self {
+        let hc_terminal_id = env_nonempty("HC_TERMINAL_ID");
+        if hc_terminal_id.is_none() {
+            return Self {
+                home: None,
+                state_dir: None,
+                git: None,
+                hc_terminal_id: None,
+                windows: cfg!(windows),
+                self_exe: None,
+                cwd: None,
+            };
+        }
         Self {
             home: paths::home_dir().ok(),
             state_dir: paths::pjp_state_dir().ok(),
             git: Git::find(),
-            hc_terminal_id: env_nonempty("HC_TERMINAL_ID"),
+            hc_terminal_id,
             windows: cfg!(windows),
             self_exe: std::env::current_exe().ok(),
             cwd: std::env::current_dir().ok(),
