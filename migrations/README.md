@@ -25,7 +25,7 @@ dotfiles のアップグレード時に追加作業・手動対応が要る変�
 | `phase` | 必須 | string | 実行タイミング: `pre-apply`（通常 apply の前）または `post-apply`（通常 apply の後） |
 | `mode` | 必須 | string | エージェントの自律度: `auto` / `confirm` / `manual` |
 | `blocking` | 任意 | bool | 既定 `false`。`phase: pre-apply` かつ `mode: manual` で通常 apply 自体を止めるべき時のみ `true` を許可 |
-| `introduced_in` | 任意 | string | 導入された SemVer (`MAJOR.MINOR.PATCH`、`v` 接頭辞なし)。未設定のまま未リリース `main` で動作し、版上げ PR で補完できる |
+| `introduced_in` | 任意 | string | 導入された SemVer (`MAJOR.MINOR.PATCH`、`v` 接頭辞なし)。機能 PR 作成時に任意で指定でき、未設定でも git 履歴と `CHANGELOG.md` 参照で完結する（版上げ PR で補完しない） |
 | `condition` | 任意 | string | 対象ホストの条件説明または判定コマンド（1 行）。条件を満たさないホストでは `skipped` として記録する |
 <!-- dotfiles-ref.LINT.ThenChange(tools/dotfiles-migrations/internal/migrations/schema.go:migration-frontmatter) -->
 
@@ -70,11 +70,25 @@ pjp hub init
   - `mode: manual` かつ通常 apply をそのまま流すと破損・失敗するケースだけ `blocking: true` を付ける。`blocking: true` の未適用項目がある場合、そのホストの通常 apply は停止する。
 - `post-apply`: 通常 apply 完了後に新しいバイナリ・設定を使って行う手順（例: 新しい `pjp` バイナリでの `pjp hub init` 再実行、新 hook の信頼し直し案内）。
 
-## `CHANGELOG.md` との連動
+## 版番号の基準・版を切る手順・`CHANGELOG.md` との連動
 
-- **機能・修正 PR**: 引き続き `CHANGELOG.md` は編集しない。アップグレード時の追加・手動対応が要る場合は `migrations/<YYYYMMDD>-<slug>.md` を追加し、PR 本文の「反映のときにすること」にも要点を書く。
-- **版上げ PR**: 前タグ以降に追加された `migrations/*.md` を確認し、`CHANGELOG.md` の新バージョン節にある `**反映のときにすること**` へ要点を転記し、各 migration の ID（または `migrations/<id>.md`）を参照する。必要に応じて `introduced_in` にその版番号を補完する。
-- `.github/scripts/release-notes.sh` と `tools/dotfiles-migrations lint` が構文と `CHANGELOG.md` 参照漏れを検証する。
+このリポジトリは [Semantic Versioning 2.0.0](https://semver.org/) に従って版番号 (`VERSION` と `nix/lib/version.nix`) を管理する。運用ガイドをここへ集約し、`CHANGELOG.md` の冒頭は簡潔なリンクのみに留めることで、今後の運用ガイド改訂 PR で `CHANGELOG.md` に差分が出ないようにする。
+
+### 版番号の基準
+
+- **MAJOR** (`X.0.0`): 旧互換エイリアス・旧状態ファイルフォールバックの撤去、ホスト定義スキーマの破壊的変更など、後方互換性のない変更
+- **MINOR** (`x.Y.0`): 後方互換性を保った新機能・新しい道具やエージェント・新しい設定キー・配布バイナリの追加
+- **PATCH** (`x.y.Z`): バグ修正・ドキュメント更新・CI 改善・依存パッケージ更新
+
+### 版を切る時機と手順
+
+- **機能・修正 PR**: 原則 `CHANGELOG.md` を書き換えない（並行して開いている PR どうしが `## Unreleased` で競合するため）。反映の要る変更なら、その PR の本文に「反映のときにすること」（利用者が打つコマンド・手で直すもの）を書いておく。通常 apply 以外の追加作業・手動 migration 手順が要る場合は、`migrations/<YYYYMMDD>-<slug>.md` を 1 件 1 ファイルで追加する（`introduced_in` は任意であり未設定でよい）。
+- **版を切る時機**: 利用者の手元で反映（Linux・WSL・macOS の `~/dotfiles/setup --self-update --update`・Windows の `dotfiles --self-update apply`）が要る変更（新機能・修正）が `main` に入ったら、その日のうちか作業の区切りで版を切る。反映の要らない変更（文書・CI など）だけなら、次の版まで待ってかまわない。
+- **版上げ PR（3 ファイル厳守）**: 変更対象は `.pjp/mq.toml` の `bump_pr_patterns` と一致する **`VERSION`・`nix/lib/version.nix`・`CHANGELOG.md` の 3 ファイルのみ**とし、**`migrations/*.md` は触らない**（版上げ PR が `migrations/*.md` を触ると `pjp mq` の自動 release が `bump_pr_patterns` 外エラーで止まるため。`introduced_in` が未設定でも `release-notes.sh` と `tools/dotfiles-migrations` は git 履歴と `CHANGELOG.md` 参照で完結する）。
+  - 前の版のタグより後に merge した PR（`git log --first-parent v<前の版>..origin/main` の PR と本文）と、前タグ以降に追加された `migrations/*.md` を全部読み、`CHANGELOG.md` 冒頭の空の `## Unreleased` のすぐ下に `## <版> — <YYYY-MM-DD>` の節を足す。
+  - `**反映のときにすること**`（追加された `migrations/` の ID や `migrations/<id>.md` への参照を含む）と `**変わったこと**` を PR をまたいで 1 つにまとめて書く（反映の順や重なる手順は 1 つにする）。`## Unreleased` に残っている項があれば、この節へ移す。
+- **merge の直列化と Release 作成**: 版上げの PR が開いている間は、ほかの PR を merge しない（`CHANGELOG.md` と版の作り直しになるため）。複数の会話から merge・release を頼むときは、`pjp mq` が順番に進める（`nix/README.md` の「PR の merge と release を 1 本ずつ進める (pjp mq)」）。merge の後に merge commit へタグ `v<版>` を付けて push すると、`.github/workflows/release.yml` が公式 Release を作る。
+- **自動検証**: `.github/scripts/release-notes.sh` と `tools/dotfiles-migrations lint` が構文と `CHANGELOG.md` 参照漏れを検証する。
 
 ## 既存の実行時検知型手順 (`local-flake-migrate.md`) との棲み分け
 

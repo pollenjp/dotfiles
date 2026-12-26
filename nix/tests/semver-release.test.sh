@@ -174,7 +174,6 @@ title: サンプル移行
 os: [linux]
 phase: post-apply
 mode: auto
-introduced_in: 1.1.0
 ---
 
 実行手順。

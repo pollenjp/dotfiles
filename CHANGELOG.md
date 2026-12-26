@@ -1,18 +1,6 @@
 # Changelog
 
-このリポジトリは [Semantic Versioning 2.0.0](https://semver.org/) に従って版番号 (`VERSION` と `nix/lib/version.nix`) を管理します。
-
-- **MAJOR** (`X.0.0`): 旧互換エイリアス・旧状態ファイルフォールバックの撤去、ホスト定義スキーマの破壊的変更など、後方互換性のない変更
-- **MINOR** (`x.Y.0`): 後方互換性を保った新機能・新しい道具やエージェント・新しい設定キー・配布バイナリの追加
-- **PATCH** (`x.y.Z`): バグ修正・ドキュメント更新・CI 改善・依存パッケージ更新
-
-版を切る時機と手順:
-
-- **機能・修正の PR では、原則この `CHANGELOG.md` を書き換えません。** 並行して開いている PR どうしが `## Unreleased` で競合するためです。反映の要る変更なら、その PR の本文に「反映のときにすること」(利用者が打つコマンド・手で直すもの) を書いておきます。通常 apply 以外の追加作業・手動 migration 手順が要る場合は、`migrations/<YYYYMMDD>-<slug>.md` を 1 件 1 ファイルで追加します (形式と基準は `migrations/README.md`)。
-- 利用者の手元で反映 (Linux・WSL・macOS の `~/dotfiles/setup --self-update --update`・Windows の `dotfiles --self-update apply`) が要る変更 (新機能・修正) が main に入ったら、その日のうちか作業の区切りで版を切ります。反映の要らない変更 (文書・CI など) だけなら、次の版まで待ってかまいません。
-- 版上げの PR は `VERSION`・`nix/lib/version.nix`・`CHANGELOG.md` (必要に応じて該当 `migrations/*.md` の `introduced_in` 補完を含む) を変えます。前の版のタグより後に merge した PR (`git log --first-parent v<前の版>..origin/main` の PR と本文) と、前タグ以降に追加された `migrations/*.md` を全部読み、頭の空の `## Unreleased` のすぐ下に `## <版> — <YYYY-MM-DD>` の節を足して、「反映のときにすること」(追加された `migrations/` の ID やパスへのリンクを含む) と「変わったこと」を PR をまたいで 1 つにまとめて書きます (反映の順や、重なる手順は 1 つにする)。`## Unreleased` に残っている項があれば、この節へ移します。
-- 版上げの PR が開いている間は、ほかの PR を merge しません (`CHANGELOG.md` と版の作り直しになるため)。複数の会話から merge・release を頼むときは、`pjp mq` が順番に進めます (`nix/README.md` の「PR の merge と release を 1 本ずつ進める (pjp mq)」)。
-- merge の後に、merge の commit へタグ `v<版>` を付けて push すると、`.github/workflows/release.yml` が公式 Release を作ります。
+このリポジトリは [Semantic Versioning 2.0.0](https://semver.org/) に従って版番号 (`VERSION` と `nix/lib/version.nix`) を管理します。版番号の基準・版を切る時機と手順・`migrations/` との連動ルールは [`migrations/README.md`](migrations/README.md) を参照してください。
 
 ## Unreleased
 
