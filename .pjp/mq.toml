@@ -22,7 +22,9 @@ strategy = "bump-pr"
 debounce_seconds = 60
 max_hold_seconds = 900
 bump_pr_auto_merge = true
+# dotfiles-ref.LINT.IfChange(bump-pr-patterns)
 bump_pr_patterns = ["VERSION", "nix/lib/version.nix", "CHANGELOG.md"]
+# dotfiles-ref.LINT.ThenChange(.github/scripts/nix-ci-plan.sh:bump-pr-patterns)
 tag_prefix = "v"
 skip_main_ci_on_same_tree = true
 release_workflow = "release.yml"

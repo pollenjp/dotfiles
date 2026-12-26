@@ -74,7 +74,7 @@ repo の root で流す。比べる起点は、毎回 `origin/main` と書く (s
    nix develop ./nix --command ./nix/scripts/check-claude-frontmatter.sh
    ./nix/scripts/check-skill-dir-refs.sh
    ./nix/scripts/check-skill-docs.sh
-   # win/ の PowerShell (CI の nix の lint の「win/ の PowerShell のテスト」)
+   # win/ の PowerShell (CI の nix の win-ps-tests)
    nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -NonInteractive -File win/<dir>/<名前>.Tests.ps1
    # win/runner と、それが突き合わせる元 (CI の win-runner。Nix・bash・Go の版との突き合わせは DOTFILES_WIN_NIX_PARITY=1・
    # DOTFILES_WIN_BASH_PARITY=1・DOTFILES_WIN_GO_PARITY=1)
