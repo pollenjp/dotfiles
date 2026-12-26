@@ -3248,7 +3248,7 @@ Quick Commands のメニューを開いて「この worktree を消す」を選�
 2. 未 commit の変更・git に無いファイルがあれば (消すと失われる)、並べて消さずに止まる。Orca の画面の Delete (中身を並べて確かめる
    小窓) で消すか、commit・stash してから打ち直す。どの remote にも無い commit は数を出すだけ (branch に残る)
 3. `yes` と打って Enter のときだけ進む (`y` や Enter だけでは止める。押し違いの守り)
-4. 同じ repo の main の worktree に pwsh の端末を作って見せ (`--focus`)、`orca worktree rm --worktree 'id:…' --delete-branch && exit` を
+4. 同じ repo の main の worktree に pwsh の端末を作って見せ (`--focus`)、`orca worktree rm --worktree 'id:…' --delete-branch; if ($?) { exit }` を
    打たせる。Orca は worktree の端末と agent を止めてから worktree と branch を消し (merge 済みと確かめられない branch は残す。Orca の
    Delete と同じ)、成功したらその端末も閉じる。落ちたら、その端末に答えが残る
 

@@ -552,7 +552,7 @@ fn rm_worktree_yes_creates_rm_terminal_in_main() {
     assert_eq!(at("--worktree"), Some("id:r1::C:/w/main"));
     assert_eq!(
         at("--command"),
-        Some("orca worktree rm --worktree 'id:r1::C:/w/child' --delete-branch && exit")
+        Some("orca worktree rm --worktree 'id:r1::C:/w/child' --delete-branch; if ($?) { exit }")
     );
     assert_eq!(at("--shell"), Some("pwsh.exe"));
     assert!(c.iter().any(|a| a == "--focus"));
@@ -564,7 +564,13 @@ fn rm_worktree_not_windows_has_no_shell() {
     assert_eq!(child(&f, &["rm-worktree"]).0, OK);
     let c = creates(&f);
     assert_eq!(c.len(), 1);
-    assert!(!c[0].iter().any(|a| a == "--shell"), "{:?}", c[0]);
+    let c = &c[0];
+    let at = |k: &str| c.iter().position(|a| a == k).map(|i| c[i + 1].as_str());
+    assert_eq!(
+        at("--command"),
+        Some("orca worktree rm --worktree 'id:r1::C:/w/child' --delete-branch && exit")
+    );
+    assert!(!c.iter().any(|a| a == "--shell"), "{c:?}");
 }
 
 #[test]

@@ -6,7 +6,8 @@
 //! - `orca worktree rm` は、消す worktree の端末から打つと CLI が `caller_terminal_in_target_workspace` で断る (消す前に worktree の
 //!   端末と agent を全部止めるので、打った端末が答えを出す前に止まる)。そこで同じ repo の main の worktree に `orca terminal create`
 //!   で端末を作り、そこで `orca worktree rm` を打たせる。消すとこのタブも Orca が止める。落ちたら、その端末に答えが残る
-//!   (`--focus` で見せ、`&& exit` で成功したときだけ閉じる)
+//!   (`--focus` で見せ、成功したときだけ閉じる。Windows の `pwsh.exe` では `&&` の右辺に言語キーワード `exit` を直接置くと
+//!   コマンド未認識エラーになるため `; if ($?) { exit }` を使い、non-Windows は `&& exit` を使う)
 //! - Orca の Delete の小窓と違って中身を並べる画面が無いので、消すと失われるもの (未 commit の変更・git に無いファイル) があれば
 //!   消さずに止める (Orca の画面の Delete で確かめて消す)。押し違いの守りに、`yes` と打ったときだけ進む
 //! - `--delete-branch` は Orca の Delete と同じく、merge 済みと確かめられた branch だけを消す (ほかは残す)。どの remote にも無い
@@ -223,12 +224,21 @@ fn main_worktree(orca: &Orca<'_>, target: &Target) -> Result<String> {
 }
 
 /// main の worktree に `orca worktree rm` を打つ端末を作る `orca` の引数 (`--json` は [`Orca::json`] が足す)。Windows の手元は
-/// pwsh で打つ (`&&` を使う。既定の shell が Windows PowerShell 5.1 や cmd でも同じに動かすため)。
+/// pwsh で打つ (既定の shell が Windows PowerShell 5.1 や cmd でも同じに動かすため)。PowerShell 7 では `&&` の右辺に言語
+/// キーワード `exit` を直接置くとコマンド未認識エラーになるため、Windows は `; if ($?) { exit }`、non-Windows は `&& exit` で
+/// 成功時のみ端末を閉じる。
 fn create_args(r: &dyn Runner, target: &Target, main: &str) -> Vec<String> {
-    let rm = format!(
-        "orca worktree rm --worktree '{}' --delete-branch && exit",
-        target.selector()
-    );
+    let rm = if r.windows() {
+        format!(
+            "orca worktree rm --worktree '{}' --delete-branch; if ($?) {{ exit }}",
+            target.selector()
+        )
+    } else {
+        format!(
+            "orca worktree rm --worktree '{}' --delete-branch && exit",
+            target.selector()
+        )
+    };
     let mut a: Vec<String> = [
         "terminal",
         "create",
