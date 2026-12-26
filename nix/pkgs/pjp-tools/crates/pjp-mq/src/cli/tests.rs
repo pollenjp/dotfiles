@@ -801,6 +801,64 @@ max_hold_seconds = 1200
 }
 
 #[test]
+fn doctor_displays_allowed_pr_authors_and_tightening() {
+    let w = world();
+    let f = shell(&w, 1);
+    let path = f.config().join("mq.toml");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        r#"
+schema = 1
+[merge]
+allowed_pr_authors = ["example-user", "extra-user"]
+[release]
+allowed_pr_authors = ["example-user"]
+"#,
+    )
+    .unwrap();
+    w.with(|s| {
+        s.config = Some(
+            r#"
+schema = 1
+[merge]
+mode = "mechanical"
+allowed_pr_authors = ["example-user", "other-user"]
+[release]
+strategy = "bump-pr"
+"#
+            .to_owned(),
+        );
+    });
+
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    for want in [
+        "OK PR 作成者の制限: merge=example-user・release=example-user",
+        "merge.allowed_pr_authors ← 手元の全体の設定 (厳格化)",
+        "release.allowed_pr_authors ← 手元の全体の設定 (厳格化)",
+        "OK 手元での厳格化: 手元の全体の設定: merge.allowed_pr_authors (2 件 → 1 件)",
+        "OK 手元での厳格化: 手元の全体の設定: release.allowed_pr_authors (無制限 → 1 件 (example-user))",
+        "OK 使わない手元の値: 手元の全体の設定の merge.allowed_pr_authors は使わない",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+
+    // 積集合が空になった場合は「全員拒否 ([])」と表示される
+    std::fs::write(
+        &path,
+        "schema = 1\n[merge]\nallowed_pr_authors = [\"outsider\"]\n",
+    )
+    .unwrap();
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("OK PR 作成者の制限: merge=全員拒否 ([])・release=制限なし"),
+        "{out}"
+    );
+}
+
+#[test]
 fn help_names_every_command_and_code() {
     let f = Fake::quiet();
     for line in ["", "--help", "submit --help", "lease acquire -h"] {
