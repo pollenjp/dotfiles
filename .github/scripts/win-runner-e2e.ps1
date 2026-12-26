@@ -14,7 +14,7 @@
 #   - Release が無い (404) なら、直し方を出して終了コード 2 で止まる
 #   - 第 1 段 (win-runner-<key12>) が 404 のとき、clone の VERSION から第 2 段 (v<VERSION>) へフォールバックして成功する
 #   - 第 2 段 (v<VERSION>) の exe が名乗る key が clone の HEAD の key (win/runner/release-key-paths.txt のパスの git の object から作る) と不一致のときは
-#     終了コード 2 で拒否し、置き場に残さない
+#     未公開扱い (CI 完了待ちの案内) で終了コード 2 で停止し、置き場に残さない
 #
 # 判定は終了コード・置いたファイル・ASCII の字 (tag・HTTP 404・dotfiles --self-update) で見る (windows-latest のコンソールの既定の文字コードでは、
 # 子の pwsh が出す日本語が ? に化けることがある。読めるログのために、コンソールは UTF-8 にもしておく)
@@ -150,7 +150,7 @@ try {
     $lad = Join-Path $root 'lad5'
     $r = Invoke-Launcher -LocalAppData $lad -BaseUrl "$base/fallback" -ClonePath $otherClone
     $otherExe = [IO.Path]::Combine($lad, 'dotfiles', 'runner', $otherKey, 'dotfiles-win.exe')
-    Assert-That '第 2 段の exe の key が clone と違えば 2 で拒否し置き場に残さない' (($r.Code -eq 2) -and -not (Test-Path -LiteralPath $otherExe)) $r.Lines
+    Assert-That '第 2 段の exe の key が clone と違えば未公開扱いで 2 で停止し置き場に残さない' (($r.Code -eq 2) -and -not (Test-Path -LiteralPath $otherExe) -and [bool]($r.Lines | Where-Object { $_ -like '*dotfiles --self-update*' })) $r.Lines
 } finally {
     if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue

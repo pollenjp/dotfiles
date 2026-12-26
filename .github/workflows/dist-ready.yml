@@ -1,0 +1,98 @@
+name: dist-ready
+
+# 全 Windows バイナリの Release が揃った最新 commit を指すポインタブランチ dist/ready を自動前進させる
+# (win/README.md・nix/README.md、dotfiles-private の docs/adr/188_*)。
+#
+# - 発火契機:
+#   - main への push (バイナリを変えない PR なら既存 Pre-release が全揃いのため即前進する)
+#   - 各バイナリ公開 workflow (win-runner-release・pjp-tools-release・agent-selector-release・pjp-ghq-pull-release) の
+#     main ブランチでの成功完了 (workflow_run)
+#   - 手動 workflow_dispatch (初回作成・dry-run・復旧用)
+# - 自動更新は repo 変数 DIST_READY_PUBLISH == 'true' のときのみ有効 (既存の WIN_RUNNER_PUBLISH 等と同じ段階公開・fork 保護の仕組み)。
+#   初回は main から workflow_dispatch で dist/ready を作成し、PC で確認してから変数を入れる。
+# - .github/release-artifacts.json を動的に読み、巻き戻し・force push は一切行わない (fast-forward のみ)。
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows:
+      - win-runner-release
+      - pjp-tools-release
+      - agent-selector-release
+      - pjp-ghq-pull-release
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "push せず、前進候補の判定結果だけを出す"
+        type: boolean
+        default: false
+      max_commits:
+        description: "main 先端から遡る最大 commit 数 (既定 30)"
+        type: string
+        default: "30"
+
+concurrency:
+  group: dist-ready
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  advance:
+    name: advance dist/ready
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (vars.DIST_READY_PUBLISH == 'true' &&
+        (github.event_name == 'push' ||
+        (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: dist/ready の前進判定と更新
+        id: dist_ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+          MAX_COMMITS: ${{ github.event_name == 'workflow_dispatch' && inputs.max_commits || '30' }}
+        run: |
+          args=(
+            --repo .
+            --remote origin
+            --main-ref origin/main
+            --ready-branch dist/ready
+            --max-commits "${MAX_COMMITS}"
+            --output-file "${GITHUB_OUTPUT}"
+          )
+          if [[ ${DRY_RUN} == true ]]; then
+            args+=(--dry-run)
+          fi
+          ./.github/scripts/dist-ready.sh "${args[@]}"
+
+      - name: summary
+        if: always()
+        env:
+          STATUS: ${{ steps.dist_ready.outputs.status }}
+          CURRENT_SHA: ${{ steps.dist_ready.outputs.current_sha }}
+          TARGET_SHA: ${{ steps.dist_ready.outputs.target_sha }}
+          UPDATED: ${{ steps.dist_ready.outputs.updated }}
+        run: |
+          {
+            echo "## dist/ready"
+            echo "- status: \`${STATUS:-unknown}\`"
+            echo "- current: \`${CURRENT_SHA:-なし}\`"
+            echo "- target: \`${TARGET_SHA:-なし}\`"
+            echo "- updated: \`${UPDATED:-false}\`"
+          } >>"${GITHUB_STEP_SUMMARY}"

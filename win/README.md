@@ -567,13 +567,22 @@ runner は clone を取得しない。dotfiles・dotfiles-private・claude-skill
 gh にログインできない PC の扱いは ADR 111 (`docs/adr/111_win_runner_without_gh_*`))。
 
 ```powershell
-dotfiles --self-update                          # clone を fetch して fast-forward する
+dotfiles --self-update                          # clone を fetch して fast-forward する (dotfiles 本体は既定で origin/dist/ready を追う)
 dotfiles --self-update apply                    # 進めてから dotfiles apply (後ろの引数は、そのまま runner に渡す)
+dotfiles --self-update --main apply             # dotfiles 本体の追従先を origin/main 先端にして進めてから apply
 dotfiles --self-update check --steps files,ntn  # 進めてから dotfiles check --steps files,ntn
 dotfiles --self-update --dry-run                # fetch して、進める commit を出すだけ (fast-forward も runner もしない)
 dotfiles --self-update apply --dry-run          # 進めてから dotfiles apply --dry-run (後ろの --dry-run は runner のもの)
 ```
 
+- **バイナリ公開済みポインタ (`dist/ready`) 追従** (経緯は dotfiles-private の ADR 188 (`docs/adr/188_*`)):
+  `dotfiles` 本体が `main` ブランチ (upstream が `origin/main`) にいるときは、既定で CI (`.github/workflows/dist-ready.yml`) が全 Windows バイナリの
+  Release 完了を確認して前進させる **`origin/dist/ready`** へ fast-forward する (ローカルブランチ名は `main` のまま変えない)。PR merge からバイナリ
+  公開完了までの 2〜5 分の間に未公開 commit を踏んでエラーになるのを防ぐ。`--main` を付けると従来どおり `origin/main` 先端を追う。リモートに `dist/ready`
+  が無い場合 (初回移行前など) は自動で `origin/main` へフォールバックし、案内を 1 行出す。`--main` 実行後や手動 `git pull` 後などでローカル `main` が
+  `origin/dist/ready` より先行しているだけ (`ahead > 0 && behind == 0`) のときは ⚠ にせず「最新 (`dist/ready` より N commit 先行)」として正常通過する
+  (分岐しているときは従来どおり ⚠)。`dotfiles-private`・`agent-skills-private` (`claude-skills`)・`agent-skills` と、`dotfiles` の `main` 以外の
+  ブランチは従来どおり `@{upstream}` を追う
 - 進めるのは `%USERPROFILE%\ghq\github.com\pollenjp\` の 4 つの clone (bootstrap が clone する所)。ローカルの事前確認のあと、fetch できる clone の `git fetch` を並列で流してから、clone ごとに規定順で fast-forward して進めた commit を出す (新しい順に 15 まで)。GitHub の remote は gh の資格情報 (HTTPS) で通し (bootstrap の clone と同じ組。SSH の鍵は使わず、
   origin の URL も git の設定も書き換えない)、git にも Git Credential Manager にも対話のプロンプトを出させない (資格情報が無ければ、待たずに ⚠ になる)
 - gh が無い PC (既定の形の bootstrap で揃えた PC) は、GitHub の remote を資格情報なしの HTTPS で取る (見出しにそう出る)。public な dotfiles は取れる。
@@ -585,7 +594,7 @@ dotfiles --self-update apply --dry-run          # 進めてから dotfiles apply
 - 未 commit の変更がある (未追跡のファイルは数えない)・detached HEAD・upstream が無い・fetch が落ちた・fast-forward できない (ローカルにだけ commit が
   ある・進めると上書きされる未追跡のファイルがある)・clone が無い (dotfiles)・git の repo でない clone は、⚠ で直し方を出して進めず、ほかの clone と runner は続ける
   (Linux の setup と同じ扱い)。runner を流したら、⚠ は runner の出力の後にもう一度出す
-- `--self-update` は最初の引数に書く。`--dry-run` (と `-h`・`--help`) は `--self-update` の直後に書き、runner のコマンド (`apply` など) から後ろはそのまま
+- `--self-update` は最初の引数に書く。`--dry-run`・`--main` (と `-h`・`--help`) は `--self-update` の直後に書き、runner のコマンド (`apply` など) から後ろはそのまま
   runner に渡す (runner の option を runner のコマンドより前に書くと、何もせずに止まる)。`--self-update --dry-run` も fetch はする (remote-tracking の ref
   だけが進み、branch と作業ツリーは動かない)
 - 終了コード: runner の終了コード (runner の引数が無ければ 0)。進めなかった clone があれば、0 と 3 を 1 にする。引数の誤り・runner が無いときは 2
@@ -647,7 +656,8 @@ HEAD の runner に合う exe を落として起こす。minimum の PC に Visu
 | key を作るパス (`win/runner`・`nix/pkgs/pjp-tools/crates/pjp-render`・`nix/pkgs/pjp-tools/Cargo.toml`) に commit していない変更がある (手元で直している) | cargo があれば build する (1 行知らせる)。無ければ ⚠ を出して HEAD の exe で流す (変更は効かない) | ⚠ を出して HEAD の exe | 同じ |
 | 落とせない (Release が無い (404)・つながらない) | cargo があれば build する (1 行知らせる)。無ければ直し方を出して止まる (終了コード 2) | 止まる | 同じ |
 | exe を起こせない・`version` が 0 でなく終わった (Smart App Control・App Control・AppLocker に止められた・DLL が無い) | cargo があれば build する (1 行知らせる。`%LOCALAPPDATA%` の exe を止める決まりでも、clone の中で作った exe は通ることがある)。無ければわけを出して止まる | 止まる | 同じ |
-| sha256・key が合わない・置き場の中身が `.sha256` と合わない | cargo があっても build に戻らずに止まる (終了コード 2。置き場を消して打ち直すと落とし直す) | 同じ | 同じ |
+| sha256 が合わない・第 1 段または置き場の key が合わない・置き場の中身が `.sha256` と合わない | cargo があっても build に戻らずに止まる (終了コード 2。置き場を消して打ち直すと落とし直す) | 同じ | 同じ |
+| 第 1 段が 404 で第 2 段 (`v<VERSION>`) へフォールバックした結果、名乗る key が HEAD と異なる | 第 1 段が未公開 (CI ビルド中) として扱い、落とした不整合ファイルを消去したうえで cargo があれば build する。無ければ CI 完了待ちの案内を出して止まる (改ざん扱いにしない) | 止まる (CI 完了待ちの案内) | 同じ |
 
 - Release が無いのは、merge の直後で CI がまだ作り終えていない (数分待つ)・clone が古く、その key の Release が消えた (`dotfiles --self-update` で
   進める)・key を作るパス (`win/runner`・`nix/pkgs/pjp-tools/crates/pjp-render`・`nix/pkgs/pjp-tools/Cargo.toml`) を変えた commit が手元にある (push して merge するか、`Install-Bootstrap.ps1 -Rust` で build できるようにする) のどれか
@@ -765,13 +775,16 @@ dotfiles はリポジトリ直下の `VERSION` と `nix/lib/version.nix` で Sem
 - **2 層 Release**:
   - **第 1 段 (Pre-release)**: `win-runner-<key12>` / `pjp-tools-<key12>` / `agent-selector-<key12>` / `pjp-ghq-pull-<key12>`。main への push ごとに作成され、30 日より古いものは新しい方から 20 本を残して GC される。
   - **第 2 段 (公式 `v*` Release)**: `.github/workflows/release.yml` がタグ `v<VERSION>` (または `v<VERSION>-rc.N`) で作成する。`.github/release-artifacts.json` に登録された全バイナリを既存の `<tag_prefix><key12>` から再利用収集 (未公開時のみ `windows-latest` でビルド) し、`release-manifest.json` (+ `.sha256`) とまとめて永久保存する。
+- **準備完了ポインタ (`dist/ready`)**:
+  - `.github/workflows/dist-ready.yml` (`.github/scripts/dist-ready.sh`) が、`main` への push および各バイナリ公開 workflow の完了時に `.github/release-artifacts.json` を動的に読み、全バイナリの Release (published・非 draft・asset + `.sha256` 完備) が揃った最新 commit へ `dist/ready` ブランチを fast-forward 更新する (巻き戻し・force push は行わない。自動更新の gate は repo 変数 `DIST_READY_PUBLISH == 'true'`、初回作成・dry-run・復旧は `workflow_dispatch`)。
+  - Windows の `dotfiles --self-update` と Linux / WSL / macOS の `~/dotfiles/setup --self-update` は既定で `origin/dist/ready` に追従し (`--main` で `origin/main` 先端を追従)、全 OS でバイナリ公開済みの同じ commit に揃える (経緯は dotfiles-private の ADR 188)。
 - **PC 側の 2 段フォールバック**:
   - `win/powershell/Invoke-DotfilesRunner.ps1` (runner) と `win/runner/src/steps/release_bin.rs` (`pjp-tools`・`agent-selector`・`pjp-ghq-pull` 等) は、第 1 段 (`<tag_prefix><key12>`) が 404 等で取得できない場合、`<clone>/VERSION` を読んで第 2 段 (`v<VERSION>`) へフォールバックする。
-  - 第 2 段でも `.sha256` 一致検査と `--version` / `version` の `key=<40字>` 一致検査を同じ厳格さで通し、不一致なら `cargo` へ戻らずに拒否して停止する。
+  - 第 1 段での `.sha256` / `key` 不一致および第 2 段での `.sha256` 不一致は、改ざん・破損として `cargo` へ戻らずに拒否して停止する。一方、第 2 段 (`v<VERSION>`) で `.sha256` は正当だが名乗る `key` が `HEAD` と異なる場合は「第 1 段が未公開・CI ビルド中」としてキャッシュから不整合ファイルを消去し、自動モードで `cargo` があれば cargo フォールバック、無ければ CI 完了待ちの案内を出して停止する。
 - **新しいバイナリ配布を増やす手順** (`agent-selector`・`pjp-ghq-pull` がこの形):
   1. ソースの置き場所を決める: Linux / Windows 両対応の道具は `nix/pkgs/<tool>/`、Windows 専用は `win/<tool>/` に置く (独立した OSS として配るものは別 repo に切り出す)。
   2. バイナリに tree hash (`git rev-parse HEAD:<tree_path>`) を環境変数で埋め込み、`--version` で `key=<40字>` を出力できるようにする (crate の外を `include_str!` しない)。
-  3. 個別の Pre-release workflow (`.github/workflows/<tool>-release.yml`、公開には共通の `.github/scripts/bin-release-publish.sh --id <id>` を使う) を用意し、共通台帳 [`.github/release-artifacts.json`](../.github/release-artifacts.json) にエントリ (`id`・`tree_path`・`tag_prefix`・`asset`・`sha256`) を追加して `.github/workflows/release.yml` の未公開フォールバック build job に足す。
+  3. 個別の Pre-release workflow (`.github/workflows/<tool>-release.yml`、公開には共通の `.github/scripts/bin-release-publish.sh --id <id>` を使う) を用意し、共通台帳 [`.github/release-artifacts.json`](../.github/release-artifacts.json) にエントリ (`id`・`tree_path`・`tag_prefix`・`asset`・`sha256`) を追加して `.github/workflows/release.yml` の未公開フォールバック build job および `.github/workflows/dist-ready.yml` の `workflow_run.workflows` に足す (`dist-ready.sh` 自体は `.github/release-artifacts.json` を動的に読むため修正不要)。
   4. Windows runner の手順は [`win/runner/src/steps/release_bin.rs`](runner/src/steps/release_bin.rs) の `ReleaseBinSpec` を定義して `release_bin::sync` を呼ぶだけで、キャッシュ管理・2 段フォールバック・検証・安全配置 (`replace_file`)・PATH 同期がそのまま使える。
 - **ホスト定義の最小バージョン検査 (`[runner] min_version`)**:
   - `host.toml` の `[runner]` に `min_version = "1.0.0"` を書くと、runner は未知のトップレベルキーや `[tools]` の未知キー検査より **先に** `<clone>/VERSION` と比較する。

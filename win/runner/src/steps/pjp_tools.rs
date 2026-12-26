@@ -251,6 +251,8 @@ mod tests {
         FallbackV1Good,
         /// 第 1 段は 404、第 2 段 (v1.0.0) の zip の pjp が別の key を名乗る
         FallbackV1WrongKey,
+        /// 第 1 段は 404、第 2 段 (v1.0.0) の zip の sha256 が .sha256 と合わない
+        FallbackV1BadSha,
     }
 
     struct World {
@@ -370,7 +372,7 @@ mod tests {
                                 ],
                             };
                         }
-                        Release::FallbackV1WrongKey if !is_v1 => {
+                        Release::FallbackV1WrongKey | Release::FallbackV1BadSha if !is_v1 => {
                             return RunResult {
                                 exit: Exit::Code(1),
                                 output: vec![
@@ -395,7 +397,9 @@ mod tests {
                         _ => format!("zip key={KEY}"),
                     };
                     let sha = match release {
-                        Release::BadSha => format!("{}  {ZIP_NAME}\n", fsutil::sha256_bytes(b"other")),
+                        Release::BadSha | Release::FallbackV1BadSha => {
+                            format!("{}  {ZIP_NAME}\n", fsutil::sha256_bytes(b"other"))
+                        }
                         Release::BadShaFile => "<html>not a hash</html>\n".to_string(),
                         _ => format!("{}  {ZIP_NAME}\n", fsutil::sha256_bytes(zip.as_bytes())),
                     };
@@ -589,22 +593,79 @@ mod tests {
         }
     }
 
-    /// 第 2 段 (v1.0.0) で落とした zip の pjp が別の key を名乗るときは、cargo があっても戻らず即停止し、キャッシュも残さない
+    /// 第 2 段 (v1.0.0) で落とした zip の pjp が別の key を名乗るときは、第 1 段未公開として扱い、
+    /// キャッシュの不整合ファイルを消去して cargo があれば cargo フォールバックする
     #[test]
-    fn refuses_official_semver_release_when_key_mismatches() {
+    fn falls_back_to_cargo_when_official_semver_release_key_mismatches() {
         let w = World::new();
         w.t.write("g/dotfiles/VERSION", "1.0.0\n");
         let sys = w.sys(Release::FallbackV1WrongKey);
         let (o, out) = w.run(APPLY, &sys);
+        assert_eq!(o.kind, Kind::Ok, "{o:?}\n{out}");
+        assert!(o.text.contains("cargo で作って置いた"), "{o:?}");
+        assert!(
+            o.notes.iter().any(|n| n.contains("未公開")
+                && n.contains("v1.0.0")
+                && n.contains("cargo で作った")),
+            "{o:?}"
+        );
+        assert_eq!(downloads(&sys).len(), 2);
+        assert_eq!(
+            builds(&sys).len(),
+            1,
+            "第 2 段 key 不一致時は cargo へフォールバックする"
+        );
+        let mark = w.mark();
+        assert_eq!((mark.key.as_str(), mark.source), (KEY, Source::Cargo));
+        for tool in TOOLS {
+            assert_eq!(w.read(&w.bin(), tool), format!("{tool} key={KEY} cargo"));
+        }
+    }
+
+    /// 第 2 段 (v1.0.0) の key 不一致かつ cargo が無いときは、改ざん扱いではなく未公開 (CI ビルド待ち) 案内で停止し、キャッシュを残さない
+    #[test]
+    fn stops_with_unpublished_hint_when_official_semver_release_key_mismatches_without_cargo() {
+        let w = World::new();
+        w.remove_cargo();
+        w.t.write("g/dotfiles/VERSION", "1.0.0\n");
+        let sys = w.sys(Release::FallbackV1WrongKey);
+        let (o, out) = w.run(APPLY, &sys);
         assert_eq!(o.kind, Kind::Failed, "{o:?}\n{out}");
-        assert!(o.text.contains("名乗る key"), "{o:?}");
+        assert!(o.text.contains("未公開"), "{o:?}");
+        assert!(o.text.contains("v1.0.0"), "{o:?}");
+        assert!(!o.text.contains("cargo に戻らない"), "{o:?}");
+        assert!(o.notes.iter().any(|n| n.contains("数分待って")), "{o:?}");
+        assert!(
+            !o.notes
+                .iter()
+                .any(|n| n.contains("壊れているか、差し替えられている")),
+            "{o:?}"
+        );
+        assert_eq!(downloads(&sys).len(), 2);
+        assert!(builds(&sys).is_empty());
+        assert!(!w.cache().exists(), "不整合な写しは片付ける");
+        assert!(!w.bin().exists(), "bin には置かない");
+    }
+
+    /// 第 2 段 (v1.0.0) の .sha256 不一致は引き続き改ざん・破損として即停止し、cargo に戻らない
+    #[test]
+    fn refuses_official_semver_release_when_sha256_mismatches() {
+        let w = World::new();
+        w.t.write("g/dotfiles/VERSION", "1.0.0\n");
+        let sys = w.sys(Release::FallbackV1BadSha);
+        let (o, out) = w.run(APPLY, &sys);
+        assert_eq!(o.kind, Kind::Failed, "{o:?}\n{out}");
+        assert!(o.text.contains("sha256"), "{o:?}");
         assert!(o.text.contains("cargo に戻らない"), "{o:?}");
         assert!(
             o.notes.iter().any(|n| n.contains("Release v1.0.0")),
             "{o:?}"
         );
         assert_eq!(downloads(&sys).len(), 2);
-        assert!(builds(&sys).is_empty(), "key 不一致時は cargo に戻らない");
+        assert!(
+            builds(&sys).is_empty(),
+            "第 2 段 sha256 不一致時は cargo に戻らない"
+        );
         assert!(!w.cache().exists(), "不整合な写しは片付ける");
         assert!(!w.bin().exists(), "bin には置かない");
     }

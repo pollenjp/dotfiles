@@ -2,10 +2,12 @@
 # PowerShell の dotfiles 関数 (win/powershell/dotfiles.ps1) が、配った写しでなく clone の中のこの script を呼ぶ。この script を直した pull は、
 # $PROFILE で読んだ関数が古いままでも、次の dotfiles --self-update から効く (今回の分は、pull する前に読み込んだこの script のまま流れる)。
 #
-#   dotfiles --self-update [--dry-run] [<runner の引数>…]
+#   dotfiles --self-update [--dry-run] [--main] [<runner の引数>…]
 #
-# 1. dotfiles・dotfiles-private・claude-skills・agent-skills の clone (%USERPROFILE%\ghq\github.com\pollenjp\<名前>。bootstrap が clone する所) を、upstream から
-#    fetch して fast-forward する。remote が GitHub なら gh の資格情報 (HTTPS) で通す (bootstrap の clone と同じ組。nix/pkgs/git-gh)。git にも
+# 1. dotfiles・dotfiles-private・claude-skills・agent-skills の clone (%USERPROFILE%\ghq\github.com\pollenjp\<名前>。bootstrap が clone する所) を、
+#    fetch して fast-forward する。dotfiles 本体が main ブランチ (upstream が origin/main) にいるときは、既定でバイナリ公開済みのポインタブランチ
+#    origin/dist/ready を追う (--main を付けると従来どおり origin/main 先端を追う。リモートに dist/ready が無ければ自動で origin/main へフォールバック)。
+#    dotfiles-private・agent-skills-private (旧 claude-skills)・agent-skills は従来どおり @{upstream} を追う。remote が GitHub なら gh の資格情報 (HTTPS) で通す (bootstrap の clone と同じ組。nix/pkgs/git-gh)。git にも
 #    Git Credential Manager にも対話のプロンプトを出させない (資格情報が無ければ、待たずに落ちて ⚠ になる)
 # 2. clone が無い・git の repo でない・未 commit の変更がある・detached HEAD・upstream が無い・fetch が落ちた・fast-forward できないものは、⚠ を
 #    出して飛ばし、ほかの clone と runner は続ける (Linux の nix/scripts/setup.sh の --self-update と同じ扱い。未追跡のファイルは数えない)。
@@ -95,22 +97,25 @@ function Add-DotfilesAgentSkillsClone {
 # 使い方 (--help と、引数の誤りで出す)
 function Get-DotfilesSelfUpdateUsage {
     @(
-        '使い方: dotfiles --self-update [--dry-run] [<runner の引数>…]'
+        '使い方: dotfiles --self-update [--dry-run] [--main] [<runner の引数>…]'
         '  dotfiles・dotfiles-private・claude-skills・agent-skills の clone を fetch して fast-forward し、runner の引数があれば、その後に runner に渡す'
         '  (dotfiles --self-update apply・dotfiles --self-update check --steps files,ntn など)'
+        '  dotfiles 本体が main ブランチにいるときは既定で origin/dist/ready (バイナリ公開済みポインタ) を追う (無ければ origin/main へフォールバック)'
         '  --dry-run   fetch して、進める commit を出すだけ (fast-forward も runner もしない。--self-update の直後に書く)'
+        '  --main      dotfiles 本体の追従先を origin/dist/ready でなく origin/main 先端にする (--self-update の直後に書く)'
         '  -h, --help  この使い方を出す'
         '  win/README.md の「clone を進める (dotfiles --self-update)」'
     ) -join "`n"
 }
 
-# dotfiles --self-update の後ろの引数を読む。頭に並んだ --self-update の option (--dry-run・-h・--help。--self-update の重ねは読み捨てる) を読み、
+# dotfiles --self-update の後ろの引数を読む。頭に並んだ --self-update の option (--dry-run・--main・-h・--help。--self-update の重ねは読み捨てる) を読み、
 # - で始まらない最初の引数から後ろを runner の引数にする (runner の引数の中の --dry-run は runner のもの)。知らない option は Error に入れる
 # (runner の option も、--self-update の直後には書けない。runner のコマンドの後ろに書く)。配列の引数 (この script を直に呼んで
 # --steps files,ntn と打つと、PowerShell が files,ntn を配列にする) は、dotfiles 関数の ConvertTo-DotfilesRunnerArgs と同じく , でつなぐ
 function ConvertFrom-DotfilesSelfUpdateArgs {
     param([object[]]$Arguments)
     $dryRun = $false
+    $useMain = $false
     $help = $false
     $errorText = ''
     $runnerArgs = @()
@@ -126,13 +131,14 @@ function ConvertFrom-DotfilesSelfUpdateArgs {
         }
         switch -CaseSensitive ($a) {
             '--dry-run' { $dryRun = $true }
+            '--main' { $useMain = $true }
             '--self-update' { }
             '-h' { $help = $true }
             '--help' { $help = $true }
             default { if (-not $errorText) { $errorText = "知らない option です: $a" } }
         }
     }
-    [pscustomobject]@{ DryRun = $dryRun; Help = $help; RunnerArgs = $runnerArgs; Error = $errorText }
+    [pscustomobject]@{ DryRun = $dryRun; UseMain = $useMain; Help = $help; RunnerArgs = $runnerArgs; Error = $errorText }
 }
 
 # remote の URL (設定ファイルの値。insteadOf を当てる前) が GitHub か (ssh・ssh://・https。大文字小文字は問わない)。GitHub なら gh の資格情報で通す
@@ -376,16 +382,16 @@ function Set-DotfilesCloneFailure {
 }
 
 # clone の fetch 前のローカル確認 (存在・.git・branch・未 commit の変更・detached・upstream・remote URL)。
-# fetch できる状態なら Ready = $true と fetch に使う値 (Remote・Merge・Config・At) を返す。進められない・unused・cloned なら Ready = $false
+# fetch できる状態なら Ready = $true と fetch に使う値 (Remote・Merge・Config・At・UseReadyPointer・FetchSpec) を返す。進められない・unused・cloned なら Ready = $false
 function Test-DotfilesCloneReady {
-    param([string]$Name, [string]$Directory, [string]$Git, [string]$GhPath, [switch]$DryRun)
+    param([string]$Name, [string]$Directory, [string]$Git, [string]$GhPath, [switch]$DryRun, [switch]$UseMain)
     $r = [pscustomobject]@{
         Name = $Name; Directory = $Directory; State = 'skipped'; Branch = ''; Before = ''; After = ''; Count = 0; Ahead = 0
-        Log = @(); Message = ''; Detail = @(); WatchChanged = $false
+        Log = @(); Message = ''; Detail = @(); WatchChanged = $false; TargetLabel = ''; Notice = ''
     }
     $done = {
         param($Res)
-        [pscustomobject]@{ Result = $Res; Ready = $false; At = ''; Remote = ''; Merge = ''; Config = @() }
+        [pscustomobject]@{ Result = $Res; Ready = $false; At = ''; Remote = ''; Merge = ''; Config = @(); UseReadyPointer = $false; FetchSpec = '' }
     }
     if (-not (Test-Path -LiteralPath $Directory -PathType Container)) {
         if ($Name -ceq 'agent-skills') {
@@ -442,14 +448,17 @@ function Test-DotfilesCloneReady {
         return (& $done $r)
     }
 
-    # fetch (upstream の branch だけ。remote-tracking の ref が進む)。GitHub なら gh の資格情報で通す
+    # fetch (dotfiles 本体かつ main ブランチで --main 無指定なら dist/ready ポインタ、それ以外は upstream の branch)。GitHub なら gh の資格情報で通す
     $url = Get-DotfilesGitConfigValue -Git $Git -Directory $Directory -Key "remote.$remote.url"
     $config = @()
     if (Test-DotfilesGitHubUrl -Url $url) { $config = @(Get-DotfilesGitHubConfigArguments -GhPath $GhPath) }
-    [pscustomobject]@{ Result = $r; Ready = $true; At = $at; Remote = $remote; Merge = $merge; Config = $config }
+    $useReady = ($Name -ceq 'dotfiles') -and ($branch -ceq 'main') -and ($merge -ceq 'refs/heads/main') -and (-not $UseMain)
+    $fetchSpec = $merge
+    if ($useReady) { $fetchSpec = "+refs/heads/dist/ready:refs/remotes/$remote/dist/ready" }
+    [pscustomobject]@{ Result = $r; Ready = $true; At = $at; Remote = $remote; Merge = $merge; Config = $config; UseReadyPointer = $useReady; FetchSpec = $fetchSpec }
 }
 
-# fetch 後の処理 (upstream の差分確認・ログ取得・fast-forward)。
+# fetch 後の処理 (dist/ready または upstream の差分確認・ログ取得・fast-forward)。
 function Complete-DotfilesClone {
     param($Prep, $FetchRun, [string]$Git, [string]$GhPath, [switch]$DryRun, [string]$WatchPath = '')
     $r = $Prep.Result
@@ -458,7 +467,19 @@ function Complete-DotfilesClone {
     $remote = $Prep.Remote
     $merge = $Prep.Merge
     $config = @($Prep.Config)
+    $useReady = [bool]$Prep.UseReadyPointer
     $f = $FetchRun
+    if ($useReady -and ($f.ExitCode -ne 0)) {
+        # リモートに dist/ready ブランチが無い場合 (初回移行前・テスト環境など) は origin/main へフォールバックする
+        $fallbackFetch = Invoke-DotfilesGit -Git $Git -Directory $Directory -ConfigArguments $config -Arguments @('fetch', '--quiet', $remote, $merge)
+        if ($fallbackFetch.ExitCode -eq 0) {
+            $useReady = $false
+            $r.Notice = "リモートに dist/ready が無いため $remote/$($r.Branch) へフォールバックした"
+            $f = $fallbackFetch
+        } else {
+            $f = $fallbackFetch
+        }
+    }
     if ($f.ExitCode -ne 0) {
         $hint = 'オフラインなら、つながってから打ち直す'
         if ($config.Count -gt 0) {
@@ -472,16 +493,21 @@ function Complete-DotfilesClone {
         $r.Detail = @(Select-DotfilesTail -Lines $f.Lines)
         return $r
     }
-    $u = Invoke-DotfilesGit -Git $Git -Directory $Directory -Arguments @('rev-parse', '--symbolic-full-name', '@{upstream}')
-    $upstreamRef = ''
-    if ($u.ExitCode -eq 0) { $upstreamRef = Get-DotfilesFirstLine -Lines $u.Lines }
-    if (-not $upstreamRef) {
-        $r.Message = "upstream ($remote の $merge) を引けない → $at branch -vv で見る"
-        $r.Detail = @(Select-DotfilesTail -Lines $u.Lines)
-        return $r
+    $targetRef = ''
+    if ($useReady) {
+        $targetRef = "refs/remotes/$remote/dist/ready"
+        $r.TargetLabel = 'dist/ready'
+    } else {
+        $u = Invoke-DotfilesGit -Git $Git -Directory $Directory -Arguments @('rev-parse', '--symbolic-full-name', '@{upstream}')
+        if ($u.ExitCode -eq 0) { $targetRef = Get-DotfilesFirstLine -Lines $u.Lines }
+        if (-not $targetRef) {
+            $r.Message = "upstream ($remote の $merge) を引けない → $at branch -vv で見る"
+            $r.Detail = @(Select-DotfilesTail -Lines $u.Lines)
+            return $r
+        }
     }
     $head = Get-DotfilesRevision -Git $Git -Directory $Directory -Rev 'HEAD'
-    $target = Get-DotfilesRevision -Git $Git -Directory $Directory -Rev $upstreamRef
+    $target = Get-DotfilesRevision -Git $Git -Directory $Directory -Rev $targetRef
     $behind = -1
     $ahead = -1
     if ($head -and $target) {
@@ -489,7 +515,7 @@ function Complete-DotfilesClone {
         $ahead = Get-DotfilesCommitCount -Git $Git -Directory $Directory -Range "$target..$head"
     }
     if (($behind -lt 0) -or ($ahead -lt 0)) {
-        $r.Message = "HEAD と upstream ($upstreamRef) の差を数えられない → $at status で見る"
+        $r.Message = "HEAD と比較先 ($targetRef) の差を数えられない → $at status で見る"
         return $r
     }
     $r.Before = $head
@@ -500,7 +526,9 @@ function Complete-DotfilesClone {
         return $r
     }
     if ($ahead -gt 0) {
-        $r.Message = "fast-forward できない (ローカルにだけ $ahead commit・upstream にだけ $behind commit) → merge か rebase を自分で"
+        $targetName = 'upstream'
+        if ($useReady) { $targetName = 'dist/ready' }
+        $r.Message = "fast-forward できない (ローカルにだけ $ahead commit・$targetName にだけ $behind commit) → merge か rebase を自分で"
         return $r
     }
 
@@ -520,7 +548,7 @@ function Complete-DotfilesClone {
     # 数えた commit まで進める (fetch し直さない)
     $m = Invoke-DotfilesGit -Git $Git -Directory $Directory -Arguments @('merge', '--ff-only', '--quiet', $target)
     if ($m.ExitCode -ne 0) {
-        $short = $upstreamRef -replace '^refs/remotes/', ''
+        $short = $targetRef -replace '^refs/remotes/', ''
         $r.Message = "fast-forward できなかった (進めると上書きされる未追跡のファイルがあるなど) → $at merge --ff-only $short を打って見る"
         $r.Detail = @(Select-DotfilesTail -Lines $m.Lines -Count 5)
         $r.WatchChanged = $false
@@ -537,10 +565,10 @@ function Complete-DotfilesClone {
 # わけと直し方)。-WatchPath のファイルが進める commit で変わるなら WatchChanged
 # (dotfiles の clone の win/powershell/dotfiles.ps1)。順と飛ばす条件は Linux の setup.sh の pull_repo と同じ
 function Update-DotfilesClone {
-    param([string]$Name, [string]$Directory, [string]$Git, [string]$GhPath, [switch]$DryRun, [string]$WatchPath = '')
-    $prep = Test-DotfilesCloneReady -Name $Name -Directory $Directory -Git $Git -GhPath $GhPath -DryRun:$DryRun
+    param([string]$Name, [string]$Directory, [string]$Git, [string]$GhPath, [switch]$DryRun, [switch]$UseMain, [string]$WatchPath = '')
+    $prep = Test-DotfilesCloneReady -Name $Name -Directory $Directory -Git $Git -GhPath $GhPath -DryRun:$DryRun -UseMain:$UseMain
     if (-not $prep.Ready) { return $prep.Result }
-    $f = Invoke-DotfilesGit -Git $Git -Directory $Directory -ConfigArguments $prep.Config -Arguments @('fetch', '--quiet', $prep.Remote, $prep.Merge)
+    $f = Invoke-DotfilesGit -Git $Git -Directory $Directory -ConfigArguments $prep.Config -Arguments @('fetch', '--quiet', $prep.Remote, $prep.FetchSpec)
     Complete-DotfilesClone -Prep $prep -FetchRun $f -Git $Git -GhPath $GhPath -DryRun:$DryRun -WatchPath $WatchPath
 }
 
@@ -569,13 +597,24 @@ function Format-DotfilesCloneResult {
         'would-update' { $lines += New-DotfilesLine "· $($label): $($Result.Count) commit 進められる ($range。--dry-run なので進めない)" }
         'current' {
             $text = "✔ $($label): 最新"
-            if ($Result.Ahead -gt 0) { $text = "$text (push していない commit が $($Result.Ahead))" }
+            if ($Result.Ahead -gt 0) {
+                $targetLabel = ''
+                if ($null -ne $Result.PSObject.Properties['TargetLabel']) { $targetLabel = "$($Result.TargetLabel)" }
+                if ($targetLabel -ceq 'dist/ready') {
+                    $text = "$text (dist/ready より $($Result.Ahead) commit 先行)"
+                } else {
+                    $text = "$text (push していない commit が $($Result.Ahead))"
+                }
+            }
             $lines += New-DotfilesLine $text 'Green'
         }
         'unused' { $lines += New-DotfilesLine "· $($label): $($Result.Message)" }
         'cloned' { $lines += New-DotfilesLine "✔ $($label): $($Result.Message)" 'Green' }
         'would-clone' { $lines += New-DotfilesLine "· $($label): $($Result.Message)" }
         default { $lines += New-DotfilesLine "⚠ $($label): $($Result.Message)" 'Yellow' }
+    }
+    if (($null -ne $Result.PSObject.Properties['Notice']) -and $Result.Notice) {
+        $lines += New-DotfilesLine "    ※ $($Result.Notice)"
     }
     if (($Result.State -eq 'updated') -or ($Result.State -eq 'would-update')) {
         foreach ($l in @($Result.Log)) { $lines += New-DotfilesLine "    $l" }
@@ -651,6 +690,7 @@ function Invoke-DotfilesSelfUpdate {
     }
     $state.DryRun = $parsed.DryRun
     $state.RunnerArgs = @($parsed.RunnerArgs)
+    $useMain = $parsed.UseMain
     $root = [IO.Path]::Combine($HOME, 'ghq', 'github.com', 'pollenjp')
     $state.DotfilesDir = [IO.Path]::Combine($root, 'dotfiles')
     $state.DeployedProfile = [IO.Path]::Combine($HOME, '.config', 'powershell', 'dotfiles.ps1')
@@ -667,7 +707,7 @@ function Invoke-DotfilesSelfUpdate {
         $watch = ''
         if ($name -ceq 'dotfiles') { $watch = 'win/powershell/dotfiles.ps1' }
         $dir = [IO.Path]::Combine($root, $name)
-        $prep = Test-DotfilesCloneReady -Name $name -Directory $dir -Git $git -GhPath $gh -DryRun:$state.DryRun
+        $prep = Test-DotfilesCloneReady -Name $name -Directory $dir -Git $git -GhPath $gh -DryRun:$state.DryRun -UseMain:$useMain
         $entries += [pscustomobject]@{ Name = $name; Watch = $watch; Prep = $prep; Handle = $null; FetchRun = $null }
     }
     # 2. fetch 可能な clone の git fetch をすべて非同期で並列起動し、完了を待つ
@@ -675,7 +715,7 @@ function Invoke-DotfilesSelfUpdate {
     try {
         foreach ($entry in $entries) {
             if ($entry.Prep.Ready) {
-                $h = Start-DotfilesGitAsync -Git $git -Directory $entry.Prep.Result.Directory -ConfigArguments $entry.Prep.Config -Arguments @('fetch', '--quiet', $entry.Prep.Remote, $entry.Prep.Merge)
+                $h = Start-DotfilesGitAsync -Git $git -Directory $entry.Prep.Result.Directory -ConfigArguments $entry.Prep.Config -Arguments @('fetch', '--quiet', $entry.Prep.Remote, $entry.Prep.FetchSpec)
                 $entry.Handle = $h
                 $handles += $h
             }
