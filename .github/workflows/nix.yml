@@ -19,6 +19,9 @@ on:
       - ".github/workflows/nix.yml"
       - ".github/workflows/release.yml"
   pull_request:
+    # labeled を含めるのは、既存 PR へ ci:full ラベルを後から付与したときにも
+    # 重いチェック (eval-all-systems / check / closure-scan) を起動できるようにするため。
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - "VERSION"
       - "CHANGELOG.md"
@@ -58,38 +61,79 @@ permissions:
   contents: read
 
 jobs:
-  # x86_64-linux 向けに実際にビルドする (macOS ランナーは使わない。aarch64-linux・
-  # aarch64-darwin は下の `--all-systems --no-build` で評価のみ確かめる)。
-  #
-  # NOTE: `nix flake check` は homeConfigurations を評価しない (well-known output では
-  #       ないため)。flake.nix が activationPackage を checks へ再エクスポートしている
-  #       ので、それを通して home-manager 設定が検証される。
-  check:
-    name: flake check (x86_64-linux)
+  # 重いチェック (eval-all-systems / check / closure-scan) の実行要否を判定する軽量ジョブ。
+  # - 通常 PR: false (PR は lint / win-ps-tests / lock-age / head-diff の軽量ゲートのみ)
+  # - PR で ci:full ラベル付与または nix/flake.lock 変更: true (PR 上でもフル検証)
+  # - push (main): 通常は true。ただし直前親との差分が版上げ 3 ファイルのみかつ
+  #   直前親で重い 3 ジョブがすべて success 済みなら false (版上げ PR merge 後の二重実行を省略)
+  # - workflow_dispatch: 常に true
+  plan:
+    name: CI 実行計画
     if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      run_heavy: ${{ steps.decide.outputs.run_heavy }}
+      reason: ${{ steps.decide.outputs.reason }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: 重いチェックの実行要否を判定
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+          PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: ./.github/scripts/nix-ci-plan.sh
+
+  # 全 system の評価のみ (ビルドなし)。CI でビルドしない aarch64-linux・aarch64-darwin も
+  # 含めてオプション名の誤りやプラットフォーム分岐の壊れを検出する。
+  # x86_64-linux のビルド (check) と並列に走らせて main CI の壁時計時間を短縮する。
+  eval-all-systems:
+    # dotfiles-ref.LINT.IfChange(nix-heavy-check-eval)
+    name: flake check (eval all-systems)
+    # dotfiles-ref.LINT.ThenChange(.github/scripts/nix-ci-plan.sh:nix-heavy-checks)
+    needs: plan
+    if: needs.plan.outputs.run_heavy == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
 
-      # 全 system の評価のみ。CI でビルドしない aarch64-linux・aarch64-darwin も含めて
-      # オプション名の誤りやプラットフォーム分岐の壊れを検出できる。
       - name: 全 system を評価 (ビルドなし)
         run: nix flake check --all-systems --no-build ./nix
 
-      # --no-eval-cache は必須。外すと
-      # `error: path '/nix/store/...-hm_screenrc' is not valid` で落ちる
-      # (落ちる check もパスも実行ごとに変わる)。
-      #
-      # 直前の `--no-build` は eval だけして derivation を実体化しないため、
-      # その評価結果を eval cache 経由でこのステップが再利用すると、まだ
-      # store に無いソースを参照する .drv を build しようとする。
-      #
-      # cache を捨てて評価し直させるだけなので検証内容は変わらない。
-      # 外すときは x86_64-linux が通ることを必ず確認すること。
+  # x86_64-linux 向けに実際にビルドする (macOS ランナーは使わない。aarch64-linux・
+  # aarch64-darwin は上の eval-all-systems で評価のみ確かめる)。
+  #
+  # NOTE: `nix flake check` は homeConfigurations を評価しない (well-known output では
+  #       ないため)。flake.nix が activationPackage を checks へ再エクスポートしている
+  #       ので、それを通して home-manager 設定が検証される。
+  check:
+    # dotfiles-ref.LINT.IfChange(nix-heavy-check-linux)
+    name: flake check (x86_64-linux)
+    # dotfiles-ref.LINT.ThenChange(.github/scripts/nix-ci-plan.sh:nix-heavy-checks)
+    needs: plan
+    if: needs.plan.outputs.run_heavy == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+
+      # 以前は同一ランナー上で直前に `nix flake check --all-systems --no-build` を
+      # 実行しており、未実体化 derivation の eval-cache 汚染を避けるため --no-eval-cache が
+      # 必要だった。eval-all-systems を独立ジョブへ分離したため汚染前提が無くなり、
+      # クリーンなランナー上で eval-cache を有効のまま 1 段目として実行する
+      # (後続の sandbox build / warnings eval でもキャッシュを再利用できる)。
       - name: このランナーの system をビルド
-        run: nix flake check --no-eval-cache ./nix
+        run: nix flake check ./nix
 
       # 設定が壊れていないことに加えて、activate まで通ることを確認する。
       # sandbox は homeDirectory を /tmp/hm-sandbox に固定しているので
@@ -300,12 +344,30 @@ jobs:
           fi
           nix shell --inputs-from ./nix nixpkgs#jq nixpkgs#go --command ./.github/scripts/release-notes.sh --check
 
-      # win/ の PowerShell の副作用の無い関数のテスト (win/*/*.Tests.ps1。Install-OpenSSH・Install-HerdrApp など)。
-      # Linux の pwsh で流すので Windows には触らない。flake からは win/ が見えないので、上と同じく checkout の上で
-      # 流す。pwsh と ssh は flake が固定している nixpkgs から借りる (Start-PortForward のテストは PATH の ssh を引く。
-      # ランナーの ssh に頼らない)。ghq と fzf も借りる (dotfiles.Tests.ps1 が cdrepo を本物の ghq・fzf でも流す。無ければ
-      # その 1 件を飛ばす)。python3 も借りる (Invoke-DotfilesRunner.Tests.ps1 が手元の HTTP server から runner の exe を落とす。無ければ
-      # その組を飛ばす)。1 本が落ちても残りを流し、最後にまとめて落とす
+      # CI / Release 公開スクリプト (.github/scripts/nix-ci-plan.sh・bin-release-publish.sh・
+      # win-runner-publish.sh・release-notes.sh・release-publish.sh) の偽 gh テスト。
+      # .github/scripts/ は flake (nix/) の外なので、checkout の上で流す。jq は flake が固定している nixpkgs から借りる。
+      - name: CI / Release スクリプトのテスト
+        run: |
+          nix shell --inputs-from ./nix nixpkgs#jq --command bash ./nix/tests/nix-ci-plan.test.sh
+          nix shell --inputs-from ./nix nixpkgs#jq --command bash ./nix/tests/release-publish.test.sh
+          nix shell --inputs-from ./nix nixpkgs#jq nixpkgs#go --command bash ./nix/tests/semver-release.test.sh
+
+  # win/ の PowerShell の副作用の無い関数のテスト (win/*/*.Tests.ps1。Install-OpenSSH・Install-HerdrApp など)。
+  # Linux の pwsh で流すので Windows には触らない。lint と並列に実行して PR ゲートの待ち時間を短縮する。
+  # pwsh と ssh は flake が固定している nixpkgs から借りる (Start-PortForward のテストは PATH の ssh を引く。
+  # ランナーの ssh に頼らない)。ghq と fzf も借りる (dotfiles.Tests.ps1 が cdrepo を本物の ghq・fzf でも流す。無ければ
+  # その 1 件を飛ばす)。python3 も借りる (Invoke-DotfilesRunner.Tests.ps1 が手元の HTTP server から runner の exe を落とす。無ければ
+  # その組を飛ばす)。1 本が落ちても残りを流し、最後にまとめて落とす
+  win-ps-tests:
+    name: PowerShell のテスト (win/)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+
       - name: win/ の PowerShell のテスト
         run: |
           nix shell --inputs-from ./nix nixpkgs#powershell nixpkgs#openssh nixpkgs#ghq nixpkgs#fzf nixpkgs#python3 --command bash -c '
@@ -317,13 +379,6 @@ jobs:
             done
             exit "${rc}"
           '
-
-      # Release 公開スクリプト (.github/scripts/bin-release-publish.sh・win-runner-publish.sh・release-notes.sh・release-publish.sh) の偽 gh テスト。
-      # .github/scripts/ は flake (nix/) の外なので、checkout の上で流す。jq は flake が固定している nixpkgs から借りる。
-      - name: Release 公開スクリプトのテスト
-        run: |
-          nix shell --inputs-from ./nix nixpkgs#jq --command bash ./nix/tests/release-publish.test.sh
-          nix shell --inputs-from ./nix nixpkgs#jq nixpkgs#go --command bash ./nix/tests/semver-release.test.sh
 
   # 閉包を SBOM 化して OSV / GHSA / NVD と照合する (ADR 006)。
   #
@@ -343,7 +398,11 @@ jobs:
   # 対象と同じ pin になる)。退いたら annotation を出し、summary にどの pin から
   # 取ったかを書く。手順は nix/README.md。
   closure-scan:
+    # dotfiles-ref.LINT.IfChange(nix-heavy-check-closure)
     name: 閉包の脆弱性スキャン
+    # dotfiles-ref.LINT.ThenChange(.github/scripts/nix-ci-plan.sh:nix-heavy-checks)
+    needs: [plan]
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || (needs.plan.result == 'success' && needs.plan.outputs.run_heavy == 'true')) }}
     runs-on: ubuntu-latest
     steps:
       # 履歴を全部取る。sbomnix を前の pin から組むとき、nix/flake.lock の

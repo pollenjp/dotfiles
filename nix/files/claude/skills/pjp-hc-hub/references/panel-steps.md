@@ -52,7 +52,24 @@
 - merge の前に PR の state と CI を引き直す。merge できなければ (CI が落ちた・conflict・draft に戻った・閉じた) merge せず、わけを返答に
   書いて段を `blocked` にする。直ったら `active` に戻す
 - merge したら、PR の行を `merged`、段 `merge` を `done` にし、次の段を `active` にする。続けて SKILL.md の「3. repo の中を変えるとき
-  (集約)」(子の「merge の後にすること」と片付け) と、release の要る repo なら下の問い
+  (集約)」(子の「merge の後にすること」・事後チェック監視と片付け) と、release の要る repo なら下の問い
+
+### merge の後の main CI 監視
+
+重い CI を PR から `push: main` の事後チェックへ分離している repo (`pollenjp/dotfiles` など、PR 時は軽量ゲートのみで `push: main` に
+重いチェックが走る repo) では、PR を merge した担当ハブ会話が `main` の CI 完了まで責任を持って裏で監視する。
+
+- **監視の開始**: merge commit の SHA (`merge_sha`) を控え、`gh run list --repo <o>/<r> --branch <既定の branch> --event push` 等で
+  対象 workflow の実行状況を裏監視する (進み具合の木の段 `main CI` を `active` に置いてもよい)
+- **`cancel-in-progress: true` で `cancelled` になったとき**: 別の PR が直後に merge されて自分の `merge_sha` の run が `cancelled` に
+  なった場合は、失敗とみなさず、同じ workflow の後続の最新 `main` run (`headSha`) が `merge_sha` を含むことを
+  `gh api repos/<o>/<r>/compare/<merge_sha>...<head_sha> --jq .status` (`ahead` または `identical`) で確かめ、その最新 run の完了まで
+  見届ける
+- **失敗したとき**: 監視対象の `main` run が `failure`・`timed_out` 等で失敗したら、ログで原因を確かめ、すぐ子に修正 PR または revert PR
+  を作らせてユーザーへ報告する (同じ repo で release 待ちがあれば止める)
+- **子片付けのタイミング**: 事後チェックのある repo では、merge 直後に `pjp child cleanup` せず、`main` 事後チェックの通過 (および子の
+  「merge の後にすること」と、release をしない判断) を確認してから片付ける。失敗時に既存の子 worktree をそのまま直しに使えるようにする
+  ため (長時間待つために会話を一度終える場合は、SKILL.md の「4. 会話の終わり」と同じく子を残して引き継ぎ方を書く)
 
 ### merge の後の release の問い
 
