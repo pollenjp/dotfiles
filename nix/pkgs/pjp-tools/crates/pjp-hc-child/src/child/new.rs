@@ -47,13 +47,13 @@ pub const HERDR_ENV_NAMES: [&str; 6] = [
     "HERDR_BIN_PATH",
 ];
 
-/// 受ける effort (Claude Code の `--effort` が受ける値の全部)。どれを選ぶかは child-rules.md の「effort」の決まりで、道具は絞らない。
+/// 受ける effort (Claude Code の `--effort` が受ける値の全部)。どれを選ぶかは child-rules.md の性能レベル表の決まりで、道具は絞らない。
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// 立てた子の状態の報告を待つ秒数 (spec §7.4 の 7)。
 const REPORT_WAIT_SECS: u32 = 30;
 
-/// `--effort` を渡さないときの effort (new と、控えに前の値の無い restart)。既定の child-rules.md の「effort」の既定と同じ値。
+/// `--effort` を渡さないときの effort (new と、控えに前の値の無い restart)。既定の child-rules.md の `L2 (standard)` (claude・agy) と同じ値。
 pub(super) const DEFAULT_EFFORT: &str = "high";
 
 /// 子のマシンで、`worktree/<名前>` の worktree と branch が既にある番号 (1 は数字なし、2 は `-2`) を出す `sh` の script。
@@ -106,15 +106,16 @@ pub(crate) fn codex_config_args() -> Result<Vec<String>> {
     parse_config_args(CODEX_ARGS, "assets/codex-args.toml")
 }
 
-/// `cli == agy` の effort を整える。実機の `agy models` に `max` を持つモデルが存在しないため、`max` は `high` に丸めて
-/// `note:` を 1 行出す (`low|medium|high|xhigh` はそのまま)。
+// dotfiles-ref.LINT.IfChange(agy-codex-effort-clamp)
+/// `cli == agy` の effort を整える。実機の `agy models` に `max` を持つモデルが存在せず `xhigh` が最上位のため、
+/// `max` は `xhigh` に丸めて `note:` を 1 行出す (`low|medium|high|xhigh` はそのまま)。
 fn agy_effort<'a>(effort: &'a str, err: &mut dyn Write) -> &'a str {
     if effort == "max" {
         let _ = writeln!(
             err,
-            "note: --cli agy には effort max を持つモデルが無いため high で起動します"
+            "note: --cli agy には effort max を持つモデルが無いため xhigh で起動します"
         );
-        "high"
+        "xhigh"
     } else {
         effort
     }
@@ -133,14 +134,15 @@ fn codex_effort<'a>(effort: &'a str, err: &mut dyn Write) -> &'a str {
         effort
     }
 }
+// dotfiles-ref.LINT.ThenChange(nix/files/claude/skills/pjp-hc-child/references/delegate.md:agy-codex-effort-clamp)
 
 /// 子の端末で動かす argv を組み立てる。shell を通さないので、依頼の改行・引用符・backquote はそのまま届く。`pack_args` は pack の skill を
 /// 一覧に出す引数 ([`settings_args`]・[`agy_pack_args`])。
 ///
 /// - `Cli::Claude`: Unix は `env -u HERDR_* -u CLAUDE_CONFIG_DIR … <claude> <args> --effort <e> --no-chrome|--chrome [--settings <JSON>] [--continue|--resume <ID>] [<依頼>]`、Windows は `pjp child env … -- <claude> …`
 /// - `Cli::Agy`・`Cli::Codex` は、子のマシンの PR の既定の Assignee があれば `GIT_CONFIG_*` の後ろに `PJP_PR_ASSIGNEE=<値>` も足す
-/// - `Cli::Agy`: Unix は `env -u HERDR_* GIT_CONFIG_COUNT=5 … <agy> --dangerously-skip-permissions --effort <e> [--add-dir <入口の dir>]… [--continue|--resume <ID>] [-i <依頼>]`、Windows は `pjp child env -u HERDR_* GIT_CONFIG_COUNT=5 … GCM_INTERACTIVE=never -- <agy> …`
-/// - `Cli::Codex`: Unix は `env -u HERDR_* GIT_CONFIG_COUNT=5 … <codex> --dangerously-bypass-approvals-and-sandbox -c model_reasoning_effort="<e>" [resume --last|resume <ID>] [<依頼>]`、Windows は `pjp child env … -- <codex> …`
+/// - `Cli::Agy`: Unix は `env -u HERDR_* GIT_CONFIG_COUNT=5 … <agy> --dangerously-skip-permissions [--model <m>] --effort <e> [--add-dir <入口の dir>]… [--continue|--resume <ID>] [-i <依頼>]`、Windows は `pjp child env -u HERDR_* GIT_CONFIG_COUNT=5 … GCM_INTERACTIVE=never -- <agy> …`
+/// - `Cli::Codex`: Unix は `env -u HERDR_* GIT_CONFIG_COUNT=5 … <codex> --dangerously-bypass-approvals-and-sandbox [--model <m>] -c model_reasoning_effort="<e>" [resume --last|resume <ID>] [<依頼>]`、Windows は `pjp child env … -- <codex> …`
 #[allow(clippy::too_many_arguments)]
 fn child_argv(
     cli: Cli,

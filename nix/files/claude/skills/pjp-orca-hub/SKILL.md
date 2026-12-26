@@ -47,7 +47,7 @@ skill は `orca skills get orca-cli`・`orca skills get orchestration`。
 ## 2.〜3. 子を立てずに済むとき・repo の中を変えるとき
 
 pjp-hc-hub の 2.・3. と同じ (読むだけなら子を立てない・repo の中を変えるなら直す repo ごとに子に任せる・方針の承認・`bundle`)。方針の案を
-出す前に `pjp child rules` を読み、CLI・effort・model を選ぶ (`pjp-hc-child` の `references/common.md` の「起動する」の 1. と
+出す前に `pjp child rules` を読み、CLI・性能レベルに対応する model と effort を選ぶ (`pjp-hc-child` の `references/common.md` の「起動する」の 1. と
 「effort を選ぶ」)。違いは子の立て方で、立てる・見る・問いに答える・片付ける手順は `references/children.md` を読む。
 
 - 子は `pjp child new` で立てる (Orca の子 worktree と agent。別のマシンは pair したサーバーに `--environment <名前>`)。見る・頼み足すのは

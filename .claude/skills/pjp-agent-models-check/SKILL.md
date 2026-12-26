@@ -85,7 +85,9 @@ AskUserQuestion、指揮役から動かされる子の会話は問いと選択�
 3. claude の既定を変えたら、herdr-app の prefix の mod `win/herdr-app/mods/pjp-prefix/main.js` の `CLAUDE` を同じ並びにする
    (runner の試験 `claude_argv_matches_selector_default` が突き合わせる)。子の claude の引数
    `nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/claude-args.toml` の `--model` も合わせる。
-   claude・agy・codex のいずれかの既定を変えたら、Windows の Orca 向け手順 `win/runner/src/steps/orca_agent_models/mod.rs` の
+   claude・agy・codex のいずれかのモデルや既定を変えたら、子の運用ルールの既定
+   `nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md` の CLI 別 `(model, effort)` 対応表と、Windows の Orca 向け手順
+   `win/runner/src/steps/orca_agent_models/mod.rs` の
    既定定数 (`CLAUDE_DEFAULT_*`・`AGY_DEFAULT_MODEL`・`CODEX_DEFAULT_*`) も同じ値に揃える (runner の試験
    `orca_agent_models::tests::defaults_match_agent_selector` が突き合わせる)
 4. 文書を直す: `nix/README.md` の「コマンドと option を矢印キーで選んで起こす (agent-selector)」の表と既定のコマンド行、

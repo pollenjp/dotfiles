@@ -6271,7 +6271,7 @@ cd nix/pkgs/pjp-tools && nix develop ../..#pjp-tools --command cargo test --work
 
 ### 子の運用ルールの既定 (child-rules.md)
 
-ハブの会話が子を立てる前に読むルール（effort の選定表・CLI・アカウント・マシンの既定）は、PC ごとに書き換えてよい
+ハブの会話が子を立てる前に読むルール（性能レベルと CLI 別 `(model, effort)` の選定表・CLI・アカウント・マシンの既定）は、PC ごとに書き換えてよい
 `~/.config/pjp/child-rules.md` にある。その既定を repo の 1 ファイル
 （[`child-rules.md`](pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md)）に置き、setup の `bootstrap-child-rules` と Windows の runner の
 手順 `child-rules` が `pjp child rules sync` で配る。前に配った版・repo の既定・手元の 3 つを比べて決める。
@@ -6295,7 +6295,7 @@ pjp child rules sync --accept-local   # 手元を残す・手でマージした�
 - `--force` は、手元だけを変えたファイルも既定に戻す。ルールを使わないなら、消さずに空にする（消すと、次の setup がまた置く）
 - 既定を変えるのは repo のファイルを直す PR で。`pjp` にも同じファイルを埋めているので、直すと `pjp-tools` の Release も作り直しになる
 - 配った記録（前の版の SHA-256 と本文）は `~/.local/state/pjp/child-rules-sync/`。`hub.toml` はマシンごとの設定なので配らない
-- わけは dotfiles-private の ADR 171（`docs/adr/171_*`）
+- わけは dotfiles-private の ADR 171（`docs/adr/171_*`）・ADR 190（`docs/adr/190_*`）
 
 ### PR の merge と release を 1 本ずつ進める (pjp mq)
 

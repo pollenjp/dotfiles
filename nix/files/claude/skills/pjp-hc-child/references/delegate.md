@@ -23,15 +23,15 @@
 - 再起動の後の `--continue`: 続きの作業なら使ってよい。立てた直後の残りが 50% 未満なら、依頼の前に compact を挟む
 - 長く動かす運用の子 (bot や常駐の処理): 日をまたいだら立て直し、今の状態 (動いているもの・設定・前の日に起きたこと) を依頼文で渡す。
   同じ日でも、ひとまとまりが済んだ区切りで compact する
-- 作業が替わり、effort も上げるなら、選んだ手の起動に `--effort` を付ける (effort だけを上げる手は下の「effort を上げる」)
+- 作業が替わり、性能レベルも上げるなら、選んだ手の起動に `--model` と `--effort` を付ける (レベルだけを上げる手は下の「effort を上げる」)
 
 ### 打ち方
 
 - 立て直す: 新しい worktree なら `pjp child new` (前の子は PR が merge されたら片付ける)。同じ worktree なら
-  `pjp child restart <英字> --fresh --brief <依頼>` (`--continue` なしの新しい会話。effort・pack・chrome は引き継ぐ。子のチケットの印
+  `pjp child restart <英字> --fresh --brief <依頼>` (`--continue` なしの新しい会話。cli・model・effort・pack・chrome は引き継ぐ。子のチケットの印
   `pjp.ticket` は引き継がないので、チケットのある子には依頼で `pjp mark name` を打たせる)。止まった・`!!` が出たら、下の「effort を上げる」の
   箇条書きを見る
-- 立て直した子の依頼には、「この子は effort …」の行の後ろに「この子は前の作業 (<前の PR か作業の名前>) の会話を続けずに立て直した。前の作業から
+- 立て直した子の依頼には、「この子は <レベル> …」の行の後ろに「この子は前の作業 (<前の PR か作業の名前>) の会話を続けずに立て直した。前の作業から
   要ることは背景に書いた」と書き、「背景」に前の PR・決まったこと・残っていること・今の状態を書く
 - compact してから続ける: 子が idle か done のときに、2 つ続けて打つ (`hc send` の札ごと `/compact` の後ろに入り、command として効く):
 
@@ -50,16 +50,18 @@
 
 ## effort を上げる
 
-子の作業が難しくなったら、上げる手と上げる先は指揮役が選ぶ (ユーザーの決まり)。上げる先は、`high` の子なら `max`、`medium` の子なら `high` か
-`max` (`child-rules.md` の「effort」の表を引き直す)。
+子の作業が難しくなったら、上げる手と上げる先は指揮役が選ぶ (ユーザーの決まり)。`child-rules.md` の 4 段階性能レベル (`L1` → `L2` → `L3` →
+`L4`) と CLI 別 `(model, effort)` 対応表を引き直し、同じ CLI の上位レベルの `--model` と `--effort` を渡す (effort の名前や上限の違いを
+理由に別 CLI へ切り替えない)。
 
 | 手 | 向く場面 | 打つもの |
 | --- | --- | --- |
-| 立て直す (同じ worktree で続きから) | 今の文脈のまま続けさせたい | `pjp child restart <英字> --effort <値> --brief <続きの依頼>` |
+| 立て直す (同じ worktree で続きから) | 今の文脈のまま続けさせたい | `pjp child restart <英字> --model <id> --effort <値> --brief <続きの依頼>` |
 | 新しい子に引き継がせる | やり方を組み直したい・散らかった文脈を引きずらせたくない | `pjp child new` (依頼に branch・PR・残っていること・詰まった所を書き、前の子の branch と PR を使わせる) |
 
-- `restart` は前の端末を終えて (working なら `--force` が要る)、同じ worktree・名前・英字・space で `claude --continue` を立てる。effort・pack・
-  chrome は前の値を引き継ぎ、替えるものだけを渡す (`--pack` か `--synced` を 1 つでも渡すと、pack は渡したものだけになる)
+- `restart` は前の端末を終えて (working なら `--force` が要る)、同じ worktree・名前・英字・space で続きから (`claude`・`agy` は
+  `--continue`、`codex` は `resume --last`) 立てる。cli・model・effort・pack・chrome は前の値を引き継ぎ、替えるものだけを渡す
+  (`--pack` か `--synced` を 1 つでも渡すと、pack は渡したものだけになる)
 - `!! 前の端末 … が立てた端末が N つ生きている` が出たら、その端末の親は消えた端末のまま残り、Agents 欄の木で子の下に出ない。続きの
   依頼に、その端末を閉じさせてから子の端末で `hc run --outlive-parent` で立て直させる (使わせるとき)・閉じさせる (要らないとき) を書く (閉じずに
   立て直すと二重に動く。止めてよいか分からなければユーザーに聞く)。前の端末と一緒に終わる孫がいれば止まる (終わってよければ `--force`)
@@ -68,7 +70,7 @@
 - 再起動で終わった子も `pjp child restart <英字>` で続きから立つ。同じ worktree で後から別の会話を立てていて、それより前の会話を続けたい
   ときだけ `--session <会話の ID>` (子のマシンの `~/.claude/projects/<worktree のパスの / と . を - にした名前>/` の `<ID>.jsonl`。
   `hc exec --on <machine> -- ls -t <その絶対パス>` で新しい順に出る)
-- 続きの依頼の頭に「この子は effort <値> で立て直した (<理由>)」と書き、上げたことと理由をユーザーへの報告で伝える
+- 続きの依頼の頭に「この子は <レベル> (model <id>・effort <値>) で立て直した (<理由>)」と書き、上げたことと理由をユーザーへの報告で伝える
 
 ## 起動で止まった・`!!` が出たとき
 
@@ -196,4 +198,8 @@ git -c credential.https://github.com.helper= -c 'credential.https://github.com.h
 | 人の書きかけ | ハブの入力欄に書きかけがあると、子の報告は最長 60 秒待ち、書きかけに混ざりうる。子の報告は 1 行にさせ、中身は画面で読む |
 | `hc run` を手で打つ | `--parent` を渡さない (この会話の子にならない。`HC_TERMINAL_ID` の端末が親になる) |
 | Remote Control | 子は付けずに立つが、`/config` の「Enable Remote Control for all sessions」が on だと有効になる。そうと分かったら、子をどう立てるかをユーザーに聞く |
-| `agy`・`codex` の子 | `--effort max` は `agy` では `high`、`codex` では `xhigh` に丸める (`note:` が出る)。`agy` は `--dangerously-skip-permissions` で立つので、ほかのディレクトリも絶対パスで触れる。再開は `--continue` か `--resume <id>` |
+| `agy`・`codex` の子 | `agy` は `--dangerously-skip-permissions` で立つので、ほかのディレクトリも絶対パスで触れる。再開は `--continue` か `--resume <id>` |
+
+<!-- dotfiles-ref.LINT.IfChange(agy-codex-effort-clamp) -->
+- `agy`・`codex` の子に `--effort max` を渡すと、どちらも `xhigh` に丸めて `note:` を出す
+<!-- dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-hc-child/src/child/new.rs:agy-codex-effort-clamp) -->
