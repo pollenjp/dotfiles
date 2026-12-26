@@ -3892,12 +3892,18 @@ pjp-dev-tracker の「repo に書くもの」）。判断は script がするの
 `PreToolUse` フック（`nix/files/claude/hooks/public-vocab-guard.sh`。public 語彙の関門）。Claude が public な repo へ commit・PR や
 issue の文・release・`gh api` の書き込みを出そうとしたら、打つ前に 2 段で確かめ、確かめていないものを止める（`permissionDecision`
 の deny）。public な repo に一度出した語と画像は、force push で branch から外しても、古い commit は SHA で、本文の古い版は編集の
-履歴で引けて消しきれないため（設計は dotfiles-private の `docs/superpowers/specs/2026-12-12-public-vocab-gate-design.md`）。
+履歴で引けて消しきれないため（設計は dotfiles-private の `docs/superpowers/specs/2026-12-12-public-vocab-gate-design.md`。2 段目を
+既定で流すわけは `docs/adr/192_public_vocab_check_by_default_20261226T204602JST/README.md`）。
 
 | 段 | 何をするか | いつ | 通す口 |
 | --- | --- | --- | --- |
 | 1 段目 | private な禁止語の一覧と、文字のまま突き合わせる（AI を使わない） | 毎回 | `PJP_PUBLIC_VOCAB=allow` |
-| 2 段目 | 出すものに「確かめた」印があるかを見る。印は skill `pjp-public-vocab-check` が、subagent に差分・commit の message・画像・本文を読ませてから付ける | 印が無ければ止め、ユーザーに今回の検査をするかを聞かせる | `PJP_PUBLIC_VOCAB=skip`（1 段目は流す） |
+| 2 段目 | 出すものに「確かめた」印があるかを見る。印は skill `pjp-public-vocab-check` が、subagent に差分・commit の message・画像・本文を読ませてから付ける | 毎回。印が無ければ止め、聞かずに検査を流して印を付け、打ち直すよう返す | `PJP_PUBLIC_VOCAB=skip`（1 段目は流す） |
+
+ユーザー（指揮役から任された子の会話なら指揮役）に聞かせるのは、1 段目に当たった語をそのまま出したいとき（子の会話では、語を替える
+前にも）・2 段目で怪しい語や画像が見つかったとき（読み切れないものも）・印を付けられない操作（下の表の「いつも聞く」）のときだけ。
+通す口は、ユーザーがそう言ったときだけ付けさせる。検査しても通らないもの（glob で書いた asset の名前・読めない印のファイル）には、検査の
+前にそこを直すよう返し、公開範囲を引けない行き先は public とみて検査させる。
 
 | コマンド | 出すもの |
 | --- | --- |

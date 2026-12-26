@@ -31,12 +31,16 @@
 #     探さない。一覧が無ければ「なし」と探した所を出し、1 段目を飛ばす
 #
 #   hook (git push):
-#   - public な repo へ印の無い commit を押すと止め、行き先・commit の短い SHA と件名・聞く文 (skill の名前・通す口・自分の判断では
-#     付けない・まとめて押す・CI 委任と各 push 前の確かめ) を返す。公開範囲は push 先を github.com を付けて 1 回だけ引く。印があれば通す
+#   - public な repo へ印の無い commit を押すと止め、行き先・commit の短い SHA と件名・どうするかの文 (検査するかを聞かずに skill で検査し、
+#     印を付けて打ち直す・怪しいものが見つかったら聞く・通す口はユーザーが言ったときだけ・まとめて押す・CI 委任と各 push 前の確かめ) を返す
+#     (全文で比べる)。公開範囲は push 先を github.com を付けて 1 回だけ引く。印があれば通す。検査しても通らないとき (印のファイルを
+#     読めない・asset の名前が glob で読めない) は、検査の前に直すよう返す
+#   - 印を付けられない操作 (「いつも聞く」の項目) だけなら、検査でなく、出してよいかを聞くよう返す。印を付けられるものも一緒なら両方を返し、
+#     印が付いた後は聞く方だけを返す。1 段目の当たりと、確かめられないものの文には、検査を流す文を出さない
 #   - PJP_PUBLIC_VOCAB=skip (頭・env の引数) は印を問わず通し、ほかの値は通さない。private・internal は引いて黙る。押すものが無い
 #     push・削除・--dry-run・--help・手元の path への push・git stash push・echo の中・github.com と GitLab でない host は、公開範囲も
 #     引かずに黙る
-#   - 1 段目の当たりは skip では通さず、allow でだけ通す。一覧が無ければ止める文で知らせる。公開範囲を引けない (gh が落ちる) と止める
+#   - 1 段目の当たりは skip では通さず、allow でだけ通す。一覧が無ければ止める文で知らせる。公開範囲を引けない (gh が落ちる) と止め、public とみて検査するよう返す
 #   - 同じコマンドの前の方に、読むだけと分からないコマンド (git commit・switch・reset・merge -n・branch -f・branch -u・remote set-url・
 #     remote add・config の書き込み・fetch の <src>:<dst>・build の script) があれば、push は確かめられないとして止め、skip でも通さず
 #     allow でだけ通す。同じコマンドで足す remote (まだ無い名前) への push は、押す先が決まらないとして止める。手元の path への push は黙る。git status・fetch・add・config --get・remote -v・branch -d・tag <名前> の後の push は見る。押す commit が
@@ -354,8 +358,9 @@ pre() {
   local cmd=$1 cwd=${2:-${repo}}
   shift
   (($# > 0)) && shift
-  jq -cn --arg c "${cmd}" --arg d "${cwd}" \
-    '{session_id: "s", hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $c, description: "d"}, cwd: $d}' \
+  # コマンドは stdin で渡す (1 つの引数の長さの上限の 128 KB を超えると jq が起きず、空の入力で「黙る」を見ることになる)
+  printf '%s' "${cmd}" | jq -Rsc --arg d "${cwd}" \
+    '{session_id: "s", hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: ., description: "d"}, cwd: $d}' \
     >"${work}/in"
   : >"${work}/gh.log"
   : >"${work}/curl.log"
@@ -431,15 +436,45 @@ expect_reason() {
   fi
 }
 
+# expect_text <説明> <コマンド> <cwd> <理由の全文>: 理由が 1 字も違わないか。同じ例を Rust の写しにも流すので、2 つの版の文が同じことも守る
+expect_text() {
+  pre "$2" "$3"
+  if denied && [[ $(reason) == "$4" ]]; then
+    ok "$1"
+  else
+    ng "$1" "$(diff <(printf '%s\n' "$4") <(reason)) / $(detail)"
+  fi
+}
+# 印の無いものを止める文 (頭と、どうするかの段の行。出る順)。how_nofile は読めないファイルがあるとき、how_vis は行き先の公開範囲を引けない
+# とき、how_check と how_push は検査して印を付けられるものがあるとき、how_text はその中に文 (タイトル・本文など) があるとき、how_ask は印を
+# 付けられない操作 (「いつも聞く」の項目) があるときに出る
+need_head="[public-vocab-guard] public な repo へ、public 語彙の検査の印が無いものを出そうとしたので止めた。"
+how_nofile="- 読めないファイルは検査できない。検査の前に、パスを直すか、glob や変数を使わずに 1 つずつ名前を書いて打ち直す"
+how_vis="- 公開範囲を確かめられない行き先は、public とみて検査する。わけ (上の見出し) が時間切れや通信の失敗なら、検査の前に打ち直す (private と分かれば、検査なしで通る)"
+how_check="- 検査するかを聞かずに、skill pjp-public-vocab-check の手順で検査する (subagent が差分・commit の message・画像・本文を読む)。怪しい語や画像が無ければ、印を付けて、同じコマンドを打ち直す
+- 怪しい語や画像が見つかったら (読み切れないものも)、ユーザーに (指揮役から任された子の会話なら、聞く文を書いて止まり、指揮役に) 見せて、直すか出してよいかを聞く
+- 検査を飛ばすのは、ユーザーが今回はしないと言ったときだけ。コマンドの頭に PJP_PUBLIC_VOCAB=skip を付けて打ち直す (自分の判断では付けない。禁止語の一覧との突き合わせは skip でも流す)"
+how_text="- 本文はファイルに書いて --body-file で渡すと、skill がそのファイルを確かめて印を付けられる"
+how_push="- public な repo への push は、不要な細かい push を避け、commit を手元に積んで PR を出すとき (と CI やレビューの直しを出すとき) にまとめて押す (印の無い push のたびに、検査の時間と費用がかかる。重い自動テストは CI に同じテストがあれば任せてよいが、語彙・秘密の確かめは各 push の前に毎回行う)"
+how_ask="- 「いつも聞く」の項目は、検査しても印を付けられない。ユーザーに (指揮役から任された子の会話なら、聞く文を書いて止まり、指揮役に) 出してよいかを聞き、よいと言われたときだけ、コマンドの頭に PJP_PUBLIC_VOCAB=skip を付けて打ち直す (自分の判断では付けない。skip は検査も飛ばすので、ほかの項目の検査は先に済ませる)"
+
 echo "== public-vocab-guard.sh: hook の git push"
 
 repo=$(new_repo p1)
 commit_in "${repo}" "feat: a"
 commit_in "${repo}" "feat: b"
 b=$(sha_of "${repo}")
-expect_reason "印の無い commit の push: 行き先・commit・聞く文・通す口・決まりを返す" "git push -u origin feat" "${repo}" \
-  "[public-vocab-guard]" "git push → pollenjp/dotfiles (public な repo):" "commit ${b:0:7}「feat: b」" \
-  "pjp-public-vocab-check" "PJP_PUBLIC_VOCAB=skip" "自分の判断では付けない" "まとめて押す" "重い自動テストは CI に同じテストがあれば任せてよい" "語彙・秘密の確かめは各 push の前に毎回行う" "指揮役"
+a=$(sha_of "${repo}" HEAD~1)
+expect_text "印の無い commit の push: 行き先・commit と、聞かずに検査して印を付け、打ち直す手順を返す" "git push -u origin feat" "${repo}" \
+  "${need_head}
+
+git push → pollenjp/dotfiles (public な repo):
+- commit ${b:0:7}「feat: b」
+- commit ${a:0:7}「feat: a」
+
+どうするか:
+${how_check}
+${how_push}"
 if [[ $(cat "${work}/gh.log") == "repo view github.com/pollenjp/dotfiles --json nameWithOwner,visibility" ]]; then
   ok "push 先の repo を github.com を付けて 1 回だけ引く"
 else
@@ -473,7 +508,8 @@ expect_allow "git push" "${repo}"
 
 # 同じコマンドの前の方で、押す commit・branch・押す先を変えうるコマンド (読むだけと分からないもの)
 expect_reason "同じコマンドの git commit の後の push は確かめられないとして止め、分けて打つよう返す" \
-  "git commit -q --allow-empty -m 'fix: x' && git push" "${repo}" "同じコマンドの前の方" "分けて打つ" "PJP_PUBLIC_VOCAB=allow"
+  "git commit -q --allow-empty -m 'fix: x' && git push" "${repo}" "同じコマンドの前の方" "分けて打つ" "PJP_PUBLIC_VOCAB=allow" \
+  -- "検査するかを聞かずに"
 for cmd in "git commit --amend --no-edit && git push -f" "git pull --rebase origin main && git push" "git switch -q main && git push" \
   "git checkout -q main && git push origin HEAD" "git reset -q --hard HEAD && git push -f origin feat" "git merge -n main && git push" \
   "./build.sh && git push" "git commit -q --allow-empty -m 'fix: x' && PJP_PUBLIC_VOCAB=skip git push" \
@@ -504,10 +540,11 @@ expect_allow_after_gh "git push" "${r}"
 git -C "${r}" remote set-url origin https://github.com/acme/open.git
 expect_deny "git push" "${r}"
 pre "git push" "${r}" FAKE_GH_MODE=fail
-if denied && [[ $(reason) == *"公開範囲を確かめられない"* && $(reason) == *"gh auth login"* ]]; then
-  ok "gh が落ちたら止め、確かめられないわけを書く"
+if denied && [[ $(reason) == *"公開範囲を確かめられない"* && $(reason) == *"gh auth login"*
+  && $(reason) == *$'どうするか:\n'"${how_vis}"$'\n'"${how_check}"* ]]; then
+  ok "gh が落ちたら止め、確かめられないわけを書き、public とみて検査するよう返す"
 else
-  ng "gh が落ちたら止め、確かめられないわけを書く" "$(detail)"
+  ng "gh が落ちたら止め、確かめられないわけを書き、public とみて検査するよう返す" "$(detail)"
 fi
 git -C "${r}" remote set-url origin https://bitbucket.org/acme/open.git
 expect_allow "git push" "${r}"
@@ -547,7 +584,7 @@ commit_file "${r}" "a.txt" $'ok\nquuxcorp\n' "feat: a"
 s=$(sha_of "${r}")
 expect_reason "1 段目の当たりは場所だけを書き、語を書かない" "git push" "${r}" \
   "禁止語の一覧 (${deny})" "commit ${s:0:7} の a.txt の 2 行目 (一覧の 6 行目)" "PJP_PUBLIC_VOCAB=allow" "自分の判断では付けない" \
-  -- "quuxcorp" "Quuxcorp"
+  -- "quuxcorp" "Quuxcorp" "検査するかを聞かずに"
 expect_deny "PJP_PUBLIC_VOCAB=skip git push" "${r}"
 expect_allow "PJP_PUBLIC_VOCAB=allow git push" "${r}"
 cli "${r}" mark
@@ -560,6 +597,31 @@ if denied && [[ $(reason) == *"禁止語の一覧が無い"* && $(reason) == *"$
 else
   ng "一覧が無ければ止める文で知らせる (探した所も)" "$(detail)"
 fi
+
+# 印のファイルを読めない (検査しても印が効かないので、先に直させる)。root は読めてしまうので飛ばす
+mkdir -p "${work}/badstate/pjp-public-vocab"
+printf 'commit %s 0\n' "$(sha_of "${r}")" >"${work}/badstate/pjp-public-vocab/marks"
+pre "git push" "${r}" XDG_STATE_HOME="${work}/badstate"
+if silent; then ok "印のファイルを読めれば通す"; else ng "印のファイルを読めれば通す" "$(detail)"; fi
+chmod 000 "${work}/badstate/pjp-public-vocab/marks"
+if [[ -r ${work}/badstate/pjp-public-vocab/marks ]]; then
+  echo "  skip 印のファイルを読めないときの文 (root で流しているので読める)"
+else
+  pre "git push" "${r}" XDG_STATE_HOME="${work}/badstate"
+  if denied && [[ $(reason) == *"印のファイル (${work}/badstate/pjp-public-vocab/marks) を読めないので、印は無いものとして扱った"*
+    && $(reason) == *"先に読み書きできるように直す"* ]]; then
+    ok "印のファイルを読めなければ止め、検査の前に直すよう返す"
+  else
+    ng "印のファイルを読めなければ止め、検査の前に直すよう返す" "$(detail)"
+  fi
+  pre "gh repo edit --visibility public --accept-visibility-change-consequences" "${r}" XDG_STATE_HOME="${work}/badstate"
+  if denied && [[ $(reason) != *"印のファイル"* ]]; then
+    ok "印を引かない操作だけなら、印のファイルを読めないことを知らせない"
+  else
+    ng "印を引かない操作だけなら、印のファイルを読めないことを知らせない" "$(detail)"
+  fi
+fi
+chmod 600 "${work}/badstate/pjp-public-vocab/marks"
 
 # 1000 個を超える commit (fast-import で作る)
 r=$(new_repo p5)
@@ -638,8 +700,13 @@ printf 'png' >"${repo}/b.png"
 expect_reason "gh release create の notes と asset" "gh release create v1 a.tgz -n 'リリース'" "${repo}" "- notes" "- asset の 1 個目"
 cli "${repo}" mark --text 'リリース' --file a.tgz
 expect_allow_after_gh "gh release create v1 a.tgz -n 'リリース'"
-expect_deny "gh release upload v1 b.png"
+expect_reason "asset だけでも検査の手順を返す (本文の行は出さない)" "gh release upload v1 b.png" "${repo}" "- asset の 1 個目 (印の鍵 file:" \
+  $'どうするか:\n'"${how_check}"$'\n'"${how_push}"
 expect_deny "gh release upload v1 'b.png#スクショ'"
+expect_reason "glob の asset は読めないので、検査の手順でなく、名前を 1 つずつ書くよう返す" "gh release upload v1 *.tgz" "${repo}" \
+  "- asset の 1 個目 (ファイルを読めない)" $'どうするか:\n'"${how_nofile}" -- "検査するかを聞かずに"
+expect_reason "読めないファイルと検査するものが両方あれば、先にファイルの名前を直すよう返す" "gh release create v1 *.tgz -n 'お知らせ'" "${repo}" \
+  "- notes" "- asset の 1 個目 (ファイルを読めない)" $'どうするか:\n'"${how_nofile}"$'\n'"${how_check}"
 cli "${repo}" mark --file b.png
 expect_allow_after_gh "gh release upload v1 'b.png#スクショ'"
 expect_deny "./build.sh && gh release upload v1 b.png"
@@ -671,10 +738,33 @@ expect_reason "gh repo create --public の説明" "gh repo create pollenjp/newre
 expect_allow "gh repo create pollenjp/newrepo --private -d '説明の文'"
 expect_allow "gh repo create pollenjp/newrepo --public"
 expect_deny "gh repo create pollenjp/newrepo --public=true -d '説明の文'"
-expect_reason "gh repo create --public --template はいつも聞く" "gh repo create pollenjp/newrepo --public --template acme/inner" "${repo}" \
-  "テンプレート"
-expect_reason "gh api で repo を public にする書き込み" "gh api -X PATCH repos/pollenjp/secret -f visibility=public" "${repo}" "public にする"
-expect_deny "gh api -X PATCH repos/pollenjp/secret -F private=false"
+expect_text "gh repo create --public --template はいつも聞く (検査の手順は出さない)" \
+  "gh repo create pollenjp/newrepo --public --template acme/inner" "${repo}" "${need_head}
+
+gh repo create → pollenjp/newrepo (public な repo):
+- テンプレートの repo の中身が public な repo に写る (印を付けられないので、いつも聞く)
+
+どうするか:
+${how_ask}"
+expect_reason "印を付けられるもの (説明) も一緒なら、検査の手順と聞く文の両方を返す" \
+  "gh repo create pollenjp/newrepo --public --template acme/inner -d '雛形から作る'" "${repo}" "- repo の説明" "- テンプレート" \
+  $'どうするか:\n'"${how_check}"$'\n'"${how_text}"$'\n'"${how_push}"$'\n'"${how_ask}"
+cli "${repo}" mark --text '雛形から作る'
+expect_reason "説明に印が付いた後は、聞く文だけを返す" \
+  "gh repo create pollenjp/newrepo --public --template acme/inner -d '雛形から作る'" "${repo}" "- テンプレート" \
+  $'どうするか:\n'"${how_ask}" -- "- repo の説明"
+expect_allow "PJP_PUBLIC_VOCAB=skip gh repo create pollenjp/newrepo --public --template acme/inner -d '雛形から作る'"
+expect_text "gh api で repo を public にする書き込みはいつも聞く (public にする欄の値は、検査するものに数えない)" \
+  "gh api -X PATCH repos/pollenjp/secret -f visibility=public" "${repo}" "${need_head}
+
+gh api → pollenjp/secret (public な repo):
+- repo を public にする (今までの全部の commit・issue・PR が公開される。印を付けられないので、いつも聞く)
+
+どうするか:
+${how_ask}"
+expect_reason "public にする書き込みのほかの欄は、検査するものに数える" \
+  "gh api -X PATCH repos/pollenjp/secret -F private=false -f description='欄の説明'" "${repo}" "- フィールド description" "public にする" \
+  "${how_check}" "${how_ask}" -- "フィールド private"
 expect_deny "gh api -X POST user/repos -f name=newrepo"
 expect_allow "gh api -X POST user/repos -f name=newrepo -F private=true"
 r=$(new_repo q2)
@@ -682,8 +772,8 @@ commit_in "${r}" "feat: first"
 f=$(sha_of "${r}")
 expect_reason "gh repo create --public --push は source の押す commit を見る" "gh repo create pollenjp/newrepo --public --source . --push" "${r}" \
   "commit ${f:0:7}「feat: first」"
-expect_reason "gh repo edit --visibility public はいつも聞く" "gh repo edit --visibility public --accept-visibility-change-consequences" "${repo}" \
-  "public にする"
+expect_reason "gh repo edit --visibility public はいつも聞く (検査の手順は出さない)" \
+  "gh repo edit --visibility public --accept-visibility-change-consequences" "${repo}" "public にする" $'どうするか:\n'"${how_ask}"
 expect_allow "PJP_PUBLIC_VOCAB=skip gh repo edit --visibility public --accept-visibility-change-consequences"
 expect_allow "gh repo edit --visibility private --accept-visibility-change-consequences"
 expect_reason "gh repo edit -d の説明" "gh repo edit -d '新しい説明'" "${repo}" "- repo の説明"
@@ -775,9 +865,10 @@ EOF
 git status" "${repo}"
 gitline=$(printf 'git x %.0s' $(seq 1 30000))
 start=${EPOCHREALTIME/./}
-pre "echo ${gitline}" "${repo}"
+# push の字で頭の前段を通し、中を読まない探し方 (git … push の並びか) に届かせる
+pre "echo push ${gitline}" "${repo}"
 ms=$(((${EPOCHREALTIME/./} - start) / 1000))
-if silent && ((ms < 5000)); then
+if silent && ((ms < 5000 && $(wc -c <"${work}/in") > 180000)); then
   ok "git の多い長い 1 行 (180 KB) も、黙って 5 秒より前に返す (${ms} ms)"
 else
   ng "git の多い長い 1 行 (180 KB) も、黙って 5 秒より前に返す (${ms} ms)" "$(detail)"
