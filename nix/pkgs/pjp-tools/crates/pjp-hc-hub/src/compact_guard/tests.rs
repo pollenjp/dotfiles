@@ -2,21 +2,26 @@
 //!
 //! ## 確かめること
 //!
-//! - 反復崩壊検知: 10 文字以上の同一行 3 連続 (空行挟み含む) を検知し、コードフェンス内・Markdown テーブル区切り線・
-//!   記号/装飾行・10 文字未満の行・非連続反復は誤検知しない
-//! - `transcript.jsonl` 逆走査: 大容量ファイルや複数 `CHECKPOINT` を跨いで最新 `CHECKPOINT` 以降の最新 `PLANNER_RESPONSE` の
-//!   `input_tokens + cache_read_tokens` と `content` を取得し、compaction 直後は `latest_planner = None` になる
+//! - 反復崩壊検知 (強化 A): 10 文字以上の同一行 3 連続 (空行挟み含む) に加え、英数字・かな漢字を含み異なる非空白文字
+//!   3 種以上・6 文字以上の同一フレーズ 4 連続・計 40 文字以上の行内反復 (行末途中切れ含む) を高速に検知し、
+//!   コードフェンス内・Markdown テーブル区切り線・記号/装飾行・通常文・URL・パス・連番は誤検知しない
+//! - `transcript.jsonl` 逆走査: 大容量ファイルや複数 `CHECKPOINT` を跨いで最新 `CHECKPOINT` 以降の直近最大 16 件の
+//!   `PLANNER_RESPONSE` から `input_tokens + cache_read_tokens`・`content`・`tool_calls` を取得し、compaction 直後は
+//!   `latest_planner() == None` になる
+//! - ターン間ループ検知と 2 段階介入 (強化 B): 揮発キー (`toolSummary` 等) を除外した同一ツール 5 ステップ連続・
+//!   2 ステップ周期 4 周期 (8 ステップ)・類似応答 (文字 3-gram Jaccard >= 0.75) 4 ステップ連続を検知し、
+//!   Stage 1 で `injectSteps` (`systemMessage` + `user_markdown`) を注入、脱出時はリセット、さらに 3 ステップ継続で
+//!   Stage 2 強制停止する。復旧コマンドと同一ステップ再復旧は通過させ、優先順位は強化 A > 強化 B > 早期警告
 //! - 残量 % キャッシュ連携: 新鮮なキャッシュを最優先し、5 分超の古いキャッシュ・`CHECKPOINT` より古いキャッシュ・欠損時は
 //!   `transcript.jsonl` のトークン数へフォールバックする
-//! - `PreInvocation` (案 B): 残量 <=25% (未取得時 >=300k) で `invocationNum==0` のみ段階 debounce 警告を出し、`metadata.user_markdown` を
+//! - `PreInvocation`: 残量 <=25% (未取得時 >=300k) で `invocationNum==0` のみ段階 debounce 警告を出し、`metadata.user_markdown` を
 //!   付与する。compaction 後・残量回復後はリセット。反復検知時は全 `invocationNum`・subagent でも `terminationBehavior:"terminate"` で
 //!   停止し、同一ステップでの無限再ブロックを防ぎ、`/compact`・`/clear`・`/new` は常に通す
-//! - `Stop` (案 A): 常に `{"decision":"allow"}` を返す。ハブ (`~/o`・`~/orca/workspaces/o/…`・`~/h`・`~/.herdr/worktrees/h/…` または
-//!   `git config pjp.hub.skill`) かつ `ORCA_TERMINAL_HANDLE` / `HC_TERMINAL_ID` ありのときのみ裏プロセスを起動。通常会話・subagent・
-//!   `USER_CANCELED`・`/compact` 直後・クールダウン内・同境界未進行では起動しない
-//! - `auto-compact` 裏プロセス: Orca は `terminal read --screen --json` の画面ポーリング (連続 2 回 idle 確認) →
-//!   `send "/compact" --enter`、herdr は `hc get` 待機 → `hc keys / c o m p a c t` → `hc keys enter` を実行し、
-//!   送信後にプロンプト入力欄へ `/compact` が残ったときだけ 1 回追撃 Enter を送る
+//! - `Stop`: 常に `{"decision":"allow"}` を返す。ハブ (`~/o`・`~/h` 等) かつ端末環境変数ありのときのみ自動 `/compact` を起動。
+//!   非ハブかつ `HC_TERMINAL_ID` あり (強化 C 案 C-2) で強化 A 反復崩壊または強化 B Stage 2 停止時は、重複抑止通過で
+//!   `notify-parent` 裏プロセスを起動する
+//! - `auto-compact` / `notify-parent` 裏プロセス: Orca/herdr 自動 `/compact` と、hc 子の異常停止時に親ハブの `state == "live"` と
+//!   エージェント稼働を安全確認したうえで `hc send` で 1 回通知する挙動 (親なし・親終了・シェル前面・Windows 古い報告時の抑止含む)
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -26,7 +31,9 @@ use std::time::Duration;
 use pjp_core::process::{Cmd, Output};
 use serde_json::{Value, json};
 
-use super::dispatch::{self, Backend, DispatchOutcome, Executor};
+use super::dispatch::{self, Backend, DispatchOutcome, Executor, NotifyOptions, NotifyOutcome};
+use super::loop_detect::{self, LoopKind};
+use super::repetition::RepetitionKind;
 use super::{
     ALLOW_JSON, Context, EMPTY_JSON, Spawner, detect_hub_target, is_hub_path, is_recovery_command,
     pre_invocation, repetition, stop, transcript,
@@ -118,6 +125,7 @@ fn repetition_detects_consecutive_long_lines_and_ignores_false_positives() {
     // 3 連続の定型文 (日本語 23 文字)
     let deg = "確認しました。\nユーザーからの返信や次の通知を待っています。\nユーザーからの返信や次の通知を待っています。\nユーザーからの返信や次の通知を待っています。\n";
     let rep = repetition::detect(deg).expect("3 連続反復を検知するはず");
+    assert_eq!(rep.kind, RepetitionKind::Line);
     assert_eq!(rep.line, "ユーザーからの返信や次の通知を待っています。");
     assert_eq!(rep.count, 3);
 
@@ -216,7 +224,7 @@ fn transcript_scan_respects_checkpoint_boundary_and_chunked_reading() {
     let s = transcript::scan(&path);
     assert_eq!(s.checkpoint_step, 100);
     assert_eq!(s.checkpoint_created_at, Some(1_797_552_000));
-    let p = s.latest_planner.unwrap();
+    let p = s.latest_planner().unwrap();
     assert_eq!(p.step_index, 102);
     assert_eq!(p.context_tokens, Some(322_000));
     assert_eq!(p.text, "通常の応答です。");
@@ -232,7 +240,7 @@ fn transcript_scan_respects_checkpoint_boundary_and_chunked_reading() {
     );
     let s2 = transcript::scan(&after_cp);
     assert_eq!(s2.checkpoint_step, 11);
-    assert!(s2.latest_planner.is_none());
+    assert!(s2.latest_planner().is_none());
 }
 
 #[test]
@@ -1127,4 +1135,913 @@ fn dispatch_hc_aborts_when_blocked() {
     );
     assert_eq!(r, DispatchOutcome::NotIdle);
     assert_eq!(exec.calls().len(), 1);
+}
+
+// =========================================================================
+// 強化 A: 行内 (インライン) 反復検知
+// =========================================================================
+
+#[test]
+fn repetition_detects_inline_phrases_and_truncated_tail() {
+    // 改行なし同一フレーズ 4 連続 (10 文字 × 4 = 40 文字)
+    let inline = "確認中です。もう少々確認中です。もう少々確認中です。もう少々確認中です。もう少々";
+    let rep = repetition::detect(inline).expect("行内反復を検知するはず");
+    assert_eq!(rep.kind, RepetitionKind::Inline);
+    assert_eq!(rep.count, 4);
+    assert_eq!(rep.line, "確認中です。もう少々");
+
+    // 英語の改行なし連打 (文中に埋め込み)
+    let embedded = "Preface text: Waiting for update. Waiting for update. Waiting for update. Waiting for update. Done.";
+    let rep = repetition::detect(embedded).expect("行中埋め込み反復を検知するはず");
+    assert_eq!(rep.kind, RepetitionKind::Inline);
+    assert!(rep.count >= 4);
+
+    // 最大出力トークン到達による行末途中切れ: 9 文字 × 4 = 36 文字 + 先頭断片 5 文字 = 41 文字 >= 40
+    let truncated =
+        "処理を確認します。処理を確認します。処理を確認します。処理を確認します。処理を確認";
+    let rep = repetition::detect(truncated).expect("行末途中切れを検知するはず");
+    assert_eq!(rep.kind, RepetitionKind::Inline);
+    assert_eq!(rep.count, 4);
+    assert_eq!(rep.line, "処理を確認します。");
+
+    // 10 文字 × 4 = 40 文字 + 途中切れ断片でも count は完全反復回数 4
+    let truncated2 = "Waiting now. Waiting now. Waiting now. Waiting now. Wait";
+    let rep = repetition::detect(truncated2).expect("英語途中切れを検知するはず");
+    assert_eq!(rep.kind, RepetitionKind::Inline);
+    assert_eq!(rep.count, 4);
+
+    // 9 文字 × 4 = 36 文字のあとに途中切れでなく別テキストが続く場合 (合計 36 < 40) は検知しない
+    let not_truncated =
+        "処理を確認します。処理を確認します。処理を確認します。処理を確認します。別の文章です。";
+    assert!(repetition::detect(not_truncated).is_none());
+
+    // 3 回連続のみ (合計 45 文字でも 4 回未満) は検知しない
+    let only_three =
+        "長い文章のテスト確認です。長い文章のテスト確認です。長い文章のテスト確認です。";
+    assert!(repetition::detect(only_three).is_none());
+}
+
+#[test]
+fn repetition_inline_avoids_false_positives_and_handles_large_input_fast() {
+    // 通常の日本語・英語文章
+    let prose = "Antigravity CLI の compact-guard では行内反復とターン間ループを安全に検知し、通常の技術説明やコードレビューでは誤検知しません。";
+    assert!(repetition::detect(prose).is_none());
+
+    // URL・パス・連番
+    let url = "https://example.com/api/v1/workspaces/project-alpha/pipelines/build-status/summary";
+    assert!(repetition::detect(url).is_none());
+    let path = "/home/user/workspace/project/src/modules/handler/validation/rules/default.rs";
+    assert!(repetition::detect(path).is_none());
+    let seq = "item_1, item_2, item_3, item_4, item_5, item_6, item_7, item_8, item_9, item_10";
+    assert!(repetition::detect(seq).is_none());
+
+    // 異なる非空白文字が 2 種以下・記号のみは除外
+    assert!(repetition::detect(&"a".repeat(200)).is_none());
+    assert!(repetition::detect(&"ab ".repeat(80)).is_none());
+    assert!(repetition::detect(&"-=+= ".repeat(40)).is_none());
+    assert!(repetition::detect("| --- | --- | --- | --- | --- | --- | --- | --- |").is_none());
+
+    // コードフェンス内は除外
+    let fenced = "```text\n確認中です。もう少々確認中です。もう少々確認中です。もう少々確認中です。もう少々\n```\n";
+    assert!(repetition::detect(fenced).is_none());
+
+    // 200 KB の長大行 (非反復・不適ラン・末尾反復) を高速に処理できること
+    let mut big_normal = String::with_capacity(200_000);
+    for i in 0..8_000 {
+        big_normal.push_str(&format!("entry-{i:05}: value-ok; "));
+    }
+    let start = std::time::Instant::now();
+    assert!(repetition::detect(&big_normal).is_none());
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "200KB normal line took {:?}",
+        start.elapsed()
+    );
+
+    // 200 KB の単一文字連続 (最悪ケース回避)
+    let big_aaa = "a".repeat(200_000);
+    let start = std::time::Instant::now();
+    assert!(repetition::detect(&big_aaa).is_none());
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "200KB repeated 'a' took {:?}",
+        start.elapsed()
+    );
+
+    // 180 KB 通常テキストの末尾に行内反復が発生したケースも確実に検知
+    let mut big_tail = big_normal;
+    big_tail.push_str(&"確認中です。もう少々".repeat(5));
+    let rep = repetition::detect(&big_tail).expect("長大行の末尾反復を検知するはず");
+    assert_eq!(rep.kind, RepetitionKind::Inline);
+    assert_eq!(rep.count, 5);
+}
+
+#[test]
+fn pre_invocation_brake_message_distinguishes_line_and_inline_repetition() {
+    let t = TempDir::new("cg-brake-inline");
+    let brain = t.path().join("brain");
+    std::fs::create_dir_all(&brain).unwrap();
+    let tr = t.write(
+        "transcript.jsonl",
+        &format!(
+            "{}\n",
+            json!({
+                "step_index": 12,
+                "type": "PLANNER_RESPONSE",
+                "input_tokens": 5_000,
+                "cache_read_tokens": 5_000,
+                "content": "確認中です。もう少々確認中です。もう少々確認中です。もう少々確認中です。もう少々"
+            })
+        ),
+    );
+    let ctx = base_ctx(&t, 1_000);
+    let input = json!({
+        "hookEventName": "PreInvocation",
+        "invocationNum": 2,
+        "conversationId": "conv-inline",
+        "rootConversationId": "conv-inline",
+        "artifactDirectoryPath": brain.to_string_lossy(),
+        "transcriptPath": tr.to_string_lossy(),
+        "lastUserInput": "続けて"
+    })
+    .to_string();
+    let out = pre_invocation(input.as_bytes(), &ctx);
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["terminationBehavior"], "terminate");
+    let msg = v["injectSteps"][0]["errorMessage"]["userMessage"]
+        .as_str()
+        .unwrap();
+    assert!(msg.contains("同一フレーズの行内連続反復"), "{msg}");
+}
+
+// =========================================================================
+// 強化 B: transcript 複数件収集・ターン間ループ検知・2 段階介入
+// =========================================================================
+
+#[test]
+fn transcript_scan_collects_up_to_16_recent_planners_with_tool_calls() {
+    let t = TempDir::new("cg-tr-16");
+    let mut lines = Vec::new();
+    // CHECKPOINT 前のステップは含まれない
+    lines.push(
+        json!({
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "content": "before checkpoint",
+            "tool_calls": [{"name": "run_command", "args": {"CommandLine": "\"old\""}}]
+        })
+        .to_string(),
+    );
+    lines.push(
+        json!({
+            "step_index": 2,
+            "type": "CHECKPOINT",
+            "created_at": "2026-12-26T00:00:00Z"
+        })
+        .to_string(),
+    );
+    // CHECKPOINT 後に 20 件の PLANNER_RESPONSE -> 直近 16 件 (step 7..=22) が昇順で残る
+    for i in 0..20u64 {
+        lines.push(
+            json!({
+                "step_index": 3 + i,
+                "type": "PLANNER_RESPONSE",
+                "input_tokens": 1000,
+                "cache_read_tokens": 2000,
+                "content": format!("step {}", 3 + i),
+                "tool_calls": [{
+                    "name": "run_command",
+                    "args": {
+                        "CommandLine": format!("\"echo {}\"", 3 + i),
+                        "toolSummary": format!("\"Summary {}\"", 3 + i)
+                    }
+                }]
+            })
+            .to_string(),
+        );
+    }
+    let path = t.write("transcript.jsonl", &(lines.join("\n") + "\n"));
+    let summary = transcript::scan(&path);
+    assert_eq!(summary.checkpoint_step, 2);
+    assert_eq!(
+        summary.recent_planners.len(),
+        transcript::MAX_RECENT_PLANNERS
+    );
+    assert_eq!(summary.recent_planners.first().unwrap().step_index, 7);
+    assert_eq!(summary.recent_planners.last().unwrap().step_index, 22);
+    assert_eq!(summary.latest_planner().unwrap().step_index, 22);
+    assert_eq!(
+        summary.latest_planner().unwrap().tool_calls[0].name,
+        "run_command"
+    );
+}
+
+fn planner_tool(step: u64, name: &str, args: Value) -> transcript::PlannerStep {
+    transcript::PlannerStep {
+        step_index: step,
+        context_tokens: Some(10_000),
+        text: String::new(),
+        tool_calls: vec![transcript::ToolCall {
+            name: name.to_owned(),
+            args,
+        }],
+    }
+}
+
+fn planner_text(step: u64, text: &str) -> transcript::PlannerStep {
+    transcript::PlannerStep {
+        step_index: step,
+        context_tokens: Some(10_000),
+        text: text.to_owned(),
+        tool_calls: Vec::new(),
+    }
+}
+
+#[test]
+fn loop_detect_catches_tool_repeat_ignores_volatile_args_and_avoids_paging_fp() {
+    // toolSummary や空白差が変わっても CommandLine が同じなら 5 連続で検知
+    let steps: Vec<_> = (1..=5)
+        .map(|i| {
+            planner_tool(
+                i,
+                "run_command",
+                json!({
+                    "CommandLine": if i % 2 == 0 { "\"gh  pr  checks\"" } else { "\"gh pr checks\"" },
+                    "WaitMsBeforeAsync": format!("{}", 5000 + i * 100),
+                    "toolSummary": format!("\"Poll CI attempt {i}\"")
+                }),
+            )
+        })
+        .collect();
+    let hit = loop_detect::detect(&steps).expect("5 連続同一ツールを検知するはず");
+    assert_eq!(hit.kind, LoopKind::ToolRepeat);
+    assert_eq!(hit.count, 5);
+    assert_eq!(hit.continuous_from_step, 1);
+
+    // 4 連続では検知しない
+    assert!(loop_detect::detect(&steps[..4]).is_none());
+
+    // read_file のページング (StartLine/EndLine が異なる) は誤検知しない
+    let paging: Vec<_> = (1..=6)
+        .map(|i| {
+            planner_tool(
+                i,
+                "read_file",
+                json!({
+                    "Path": "\"/repo/src/main.rs\"",
+                    "StartLine": (i - 1) * 200 + 1,
+                    "EndLine": i * 200
+                }),
+            )
+        })
+        .collect();
+    assert!(loop_detect::detect(&paging).is_none());
+
+    // 別ファイル編集は誤検知しない
+    let edits: Vec<_> = (1..=6)
+        .map(|i| {
+            planner_tool(
+                i,
+                "edit_file",
+                json!({
+                    "Path": format!("\"/repo/src/file_{i}.rs\""),
+                    "Target": "\"old\"",
+                    "Replacement": "\"new\""
+                }),
+            )
+        })
+        .collect();
+    assert!(loop_detect::detect(&edits).is_none());
+}
+
+#[test]
+fn loop_detect_catches_tool_cycle2_and_similar_responses() {
+    // 2 ステップ周期 (A, B) × 4 周期 = 8 ステップ
+    let mut cycle = Vec::new();
+    for i in 1..=8u64 {
+        if i % 2 == 1 {
+            cycle.push(planner_tool(
+                i,
+                "run_command",
+                json!({"CommandLine": "\"hc get t1 --json\"", "toolSummary": format!("\"get {i}\"")}),
+            ));
+        } else {
+            cycle.push(planner_tool(
+                i,
+                "run_command",
+                json!({"CommandLine": "\"hc read t1 --lines 20\"", "toolSummary": format!("\"read {i}\"")}),
+            ));
+        }
+    }
+    assert!(loop_detect::detect(&cycle[..7]).is_none());
+    let hit = loop_detect::detect(&cycle).expect("4 周期 (8 ステップ) を検知するはず");
+    assert_eq!(hit.kind, LoopKind::ToolCycle2);
+    assert_eq!(hit.count, 8);
+    assert_eq!(hit.continuous_from_step, 1);
+
+    // 9 ステップ目 (奇数位相) でも continuous_from_step == 1 のまま継続検知
+    cycle.push(planner_tool(
+        9,
+        "run_command",
+        json!({"CommandLine": "\"hc get t1 --json\""}),
+    ));
+    let hit9 = loop_detect::detect(&cycle).expect("9 ステップ目も継続検知するはず");
+    assert_eq!(hit9.kind, LoopKind::ToolCycle2);
+    assert_eq!(hit9.count, 9);
+    assert_eq!(hit9.continuous_from_step, 1);
+
+    // 類似応答 4 ステップ連続 (文字 3-gram Jaccard >= 0.75)
+    let sim_steps = vec![
+        planner_text(
+            1,
+            "まだビルドが完了していないため、少し待ってから状態を再確認します。(1回目)",
+        ),
+        planner_text(
+            2,
+            "まだビルドが完了していないため、少し待ってから状態を再確認します。(2回目)",
+        ),
+        planner_text(
+            3,
+            "まだビルドが完了していないため、少し待ってから状態を再確認します。(3回目)",
+        ),
+        planner_text(
+            4,
+            "まだビルドが完了していないため、少し待ってから状態を再確認します。(4回目)",
+        ),
+    ];
+    assert!(loop_detect::detect(&sim_steps[..3]).is_none());
+    let hit = loop_detect::detect(&sim_steps).expect("類似応答 4 連続を検知するはず");
+    assert_eq!(hit.kind, LoopKind::SimilarResponse);
+    assert_eq!(hit.count, 4);
+    assert_eq!(hit.continuous_from_step, 1);
+
+    // 明確に異なる応答 (Jaccard < 0.75) は誤検知しない
+    let diff_steps = vec![
+        planner_text(1, "src/foo.rs を読み込んで構成を把握しました。"),
+        planner_text(2, "tests/bar.rs にユニットテストを追加しています。"),
+        planner_text(3, "clippy の警告を修正して再度フォーマットを確認します。"),
+        planner_text(4, "全テストが通過したので PR の本文を準備します。"),
+    ];
+    assert!(loop_detect::detect(&diff_steps).is_none());
+
+    // 異なる応答・短すぎる応答 (15 文字未満)・コードフェンスのみは検知しない
+    let short_steps = vec![
+        planner_text(1, "了解しました。"),
+        planner_text(2, "了解しました。"),
+        planner_text(3, "了解しました。"),
+        planner_text(4, "了解しました。"),
+    ];
+    assert!(loop_detect::detect(&short_steps).is_none());
+
+    let fenced_only = vec![
+        planner_text(1, "```sh\necho identical long command text here\n```"),
+        planner_text(2, "```sh\necho identical long command text here\n```"),
+        planner_text(3, "```sh\necho identical long command text here\n```"),
+        planner_text(4, "```sh\necho identical long command text here\n```"),
+    ];
+    assert!(loop_detect::detect(&fenced_only).is_none());
+}
+
+#[test]
+fn pre_invocation_loop_two_stage_intervention_reset_terminate_and_recovery() {
+    let t = TempDir::new("cg-loop-2stage");
+    let brain = t.path().join("brain");
+    std::fs::create_dir_all(&brain).unwrap();
+    let tr = t.path().join("transcript.jsonl");
+    let ctx = base_ctx(&t, 2_000);
+    // 残量低下も同時に発生させ、優先順位 (強化 B > 残量警告) も確認する
+    write_cache(ctx.state_dir.as_ref().unwrap(), "conv-loop", 10.0, 1_990);
+
+    let write_poll_steps = |steps: &[u64], extra: Option<(u64, &str)>| {
+        let mut lines = Vec::new();
+        for &s in steps {
+            lines.push(
+                json!({
+                    "step_index": s,
+                    "type": "PLANNER_RESPONSE",
+                    "input_tokens": 1000,
+                    "cache_read_tokens": 1000,
+                    "content": "",
+                    "tool_calls": [{"name": "run_command", "args": {"CommandLine": "\"gh pr checks\"", "toolSummary": format!("\"poll {s}\"")}}]
+                })
+                .to_string(),
+            );
+        }
+        if let Some((s, cmd)) = extra {
+            lines.push(
+                json!({
+                    "step_index": s,
+                    "type": "PLANNER_RESPONSE",
+                    "input_tokens": 1000,
+                    "cache_read_tokens": 1000,
+                    "content": "",
+                    "tool_calls": [{"name": "run_command", "args": {"CommandLine": format!("\"{cmd}\"")}}]
+                })
+                .to_string(),
+            );
+        }
+        std::fs::write(&tr, lines.join("\n") + "\n").unwrap();
+    };
+
+    let req = |inv: u64, user: &str, root: &str| {
+        json!({
+            "hookEventName": "PreInvocation",
+            "invocationNum": inv,
+            "conversationId": "conv-loop",
+            "rootConversationId": root,
+            "artifactDirectoryPath": brain.to_string_lossy(),
+            "transcriptPath": tr.to_string_lossy(),
+            "lastUserInput": user
+        })
+        .to_string()
+    };
+
+    // 5 ステップ連続 -> Stage 1 強制注入 (terminationBehavior なし、user_markdown あり、残量警告より優先)
+    write_poll_steps(&[1, 2, 3, 4, 5], None);
+    let out_s1 = pre_invocation(req(0, "続けて", "conv-loop").as_bytes(), &ctx);
+    let v1: Value = serde_json::from_str(&out_s1).unwrap();
+    assert!(v1.get("terminationBehavior").is_none());
+    let sm = &v1["injectSteps"][0]["systemMessage"];
+    assert!(
+        sm["systemMessage"]
+            .as_str()
+            .unwrap()
+            .contains("ポーリングを止め")
+    );
+    assert!(
+        sm["metadata"]["user_markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Stage 1")
+    );
+
+    // 6 ステップ目で別操作へ脱出 -> Stage 1 状態がリセットされる
+    write_poll_steps(&[1, 2, 3, 4, 5], Some((6, "git log -n 5")));
+    let out_break = pre_invocation(req(1, "続けて", "conv-loop").as_bytes(), &ctx);
+    assert_eq!(out_break, EMPTY_JSON);
+
+    // 新たに 5 ステップ連続 (7..=11) -> リセット済みなので再び Stage 1 から始まる (subagent でも動作)
+    write_poll_steps(&[7, 8, 9, 10, 11], None);
+    let out_s1_again = pre_invocation(req(3, "続けて", "parent-conv").as_bytes(), &ctx);
+    let v1b: Value = serde_json::from_str(&out_s1_again).unwrap();
+    assert!(v1b.get("terminationBehavior").is_none());
+    assert!(
+        v1b["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Stage 1")
+    );
+
+    // Stage 1 後に 1・2 ステップ継続 (12, 13) -> まだ Stage 2 停止しない
+    write_poll_steps(&[7, 8, 9, 10, 11, 12], None);
+    assert_eq!(
+        pre_invocation(req(4, "続けて", "parent-conv").as_bytes(), &ctx),
+        EMPTY_JSON
+    );
+    write_poll_steps(&[7, 8, 9, 10, 11, 12, 13], None);
+    assert_eq!(
+        pre_invocation(req(5, "続けて", "parent-conv").as_bytes(), &ctx),
+        EMPTY_JSON
+    );
+
+    // 3 ステップ目継続 (14) -> Stage 2 強制停止!
+    write_poll_steps(&[7, 8, 9, 10, 11, 12, 13, 14], None);
+    let out_s2 = pre_invocation(req(6, "続けて", "parent-conv").as_bytes(), &ctx);
+    let v2: Value = serde_json::from_str(&out_s2).unwrap();
+    assert_eq!(v2["terminationBehavior"], "terminate");
+    assert!(
+        v2["injectSteps"][0]["errorMessage"]["userMessage"]
+            .as_str()
+            .unwrap()
+            .contains("継続したため停止しました")
+    );
+
+    // 同一ステップ (14) でユーザーが復旧プロンプトを送ったときは永久ブロックせず 1 回通す
+    assert_eq!(
+        pre_invocation(req(0, "別手段で調査して", "parent-conv").as_bytes(), &ctx),
+        EMPTY_JSON
+    );
+
+    // /compact・/clear・/new・/exit は常にバイパス
+    write_poll_steps(&[7, 8, 9, 10, 11, 12, 13, 14, 15], None);
+    for cmd in ["/compact", "/clear", "/new", "/exit"] {
+        assert_eq!(
+            pre_invocation(req(0, cmd, "conv-loop").as_bytes(), &ctx),
+            EMPTY_JSON,
+            "{cmd}"
+        );
+    }
+}
+
+// =========================================================================
+// 強化 C 案 C-2: hc 子エージェント停止時の親ハブ即座異常通知
+// =========================================================================
+
+#[test]
+fn stop_spawns_notify_parent_for_hc_child_on_repetition_or_stage2_with_dedup() {
+    let t = TempDir::new("cg-stop-child-notify");
+    let brain = t.path().join("brain");
+    std::fs::create_dir_all(&brain).unwrap();
+    let tr = t.path().join("transcript.jsonl");
+    let child_cwd = t.path().join("worktree/project");
+    std::fs::create_dir_all(&child_cwd).unwrap();
+
+    let mut ctx = base_ctx(&t, 3_000);
+    ctx.hc_terminal_id = Some("t5s".to_owned());
+    let spawner = RecordingSpawner::new();
+
+    let stop_req = |conv: &str, root: &str, reason: &str, user: &str| {
+        json!({
+            "hookEventName": "Stop",
+            "terminationReason": reason,
+            "conversationId": conv,
+            "rootConversationId": root,
+            "artifactDirectoryPath": brain.to_string_lossy(),
+            "transcriptPath": tr.to_string_lossy(),
+            "lastUserInput": user,
+            "cwd": child_cwd.to_string_lossy()
+        })
+        .to_string()
+    };
+
+    // 通常応答 (異常なし) かつ低残量でも、子は自動 /compact も親通知も出さない
+    std::fs::write(
+        &tr,
+        format!(
+            "{}\n",
+            json!({
+                "step_index": 5,
+                "type": "PLANNER_RESPONSE",
+                "input_tokens": 50_000,
+                "cache_read_tokens": 350_000,
+                "content": "通常の応答です。"
+            })
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        stop(
+            stop_req("conv-c", "conv-c", "NO_TOOL_CALL", "続けて").as_bytes(),
+            &ctx,
+            &spawner
+        ),
+        ALLOW_JSON
+    );
+    assert!(spawner.take().is_empty());
+
+    // 強化 A (行内反復) で停止 -> notify-parent を起動 (auto-compact は絶対に起動しない)
+    std::fs::write(
+        &tr,
+        format!(
+            "{}\n",
+            json!({
+                "step_index": 6,
+                "type": "PLANNER_RESPONSE",
+                "input_tokens": 10_000,
+                "cache_read_tokens": 10_000,
+                "content": "確認中です。もう少々確認中です。もう少々確認中です。もう少々確認中です。もう少々"
+            })
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        stop(
+            stop_req("conv-c", "conv-c", "HOOK_TERMINATED", "続けて").as_bytes(),
+            &ctx,
+            &spawner
+        ),
+        ALLOW_JSON
+    );
+    let spawned = spawner.take();
+    assert_eq!(spawned.len(), 1);
+    let args: Vec<String> = spawned[0]
+        .get_args()
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(args[0], "compact-guard");
+    assert_eq!(args[1], "notify-parent");
+    assert_eq!(args[2], "--terminal");
+    assert_eq!(args[3], "t5s");
+    assert_eq!(args[4], "--reason");
+    assert!(args[5].contains("行内連続反復"), "{}", args[5]);
+
+    // クールダウン内 (180 秒未満) は再通知しない
+    ctx.now_secs = 3_100;
+    assert_eq!(
+        stop(
+            stop_req("conv-c", "conv-c", "HOOK_TERMINATED", "続けて").as_bytes(),
+            &ctx,
+            &spawner
+        ),
+        ALLOW_JSON
+    );
+    assert!(spawner.take().is_empty());
+
+    // クールダウン経過後も同一 (checkpoint, step) では二重通知しない
+    ctx.now_secs = 3_500;
+    assert_eq!(
+        stop(
+            stop_req("conv-c", "conv-c", "HOOK_TERMINATED", "続けて").as_bytes(),
+            &ctx,
+            &spawner
+        ),
+        ALLOW_JSON
+    );
+    assert!(spawner.take().is_empty());
+
+    // 強化 B Stage 2 で停止した新ステップ (step 14) -> 親通知が起動する
+    let mut loop_lines = Vec::new();
+    for s in 7..=11u64 {
+        loop_lines.push(
+            json!({
+                "step_index": s,
+                "type": "PLANNER_RESPONSE",
+                "content": "",
+                "tool_calls": [{"name": "run_command", "args": {"CommandLine": "\"gh pr checks\""}}]
+            })
+            .to_string(),
+        );
+    }
+    std::fs::write(&tr, loop_lines.join("\n") + "\n").unwrap();
+    // Stage 1 発火
+    let pre_req = json!({
+        "hookEventName": "PreInvocation",
+        "invocationNum": 1,
+        "conversationId": "conv-c",
+        "rootConversationId": "conv-c",
+        "artifactDirectoryPath": brain.to_string_lossy(),
+        "transcriptPath": tr.to_string_lossy(),
+        "lastUserInput": "続けて"
+    })
+    .to_string();
+    let _ = pre_invocation(pre_req.as_bytes(), &ctx);
+    // 3 ステップ継続 -> Stage 2 発火
+    for s in 12..=14u64 {
+        loop_lines.push(
+            json!({
+                "step_index": s,
+                "type": "PLANNER_RESPONSE",
+                "content": "",
+                "tool_calls": [{"name": "run_command", "args": {"CommandLine": "\"gh pr checks\""}}]
+            })
+            .to_string(),
+        );
+    }
+    std::fs::write(&tr, loop_lines.join("\n") + "\n").unwrap();
+    let s2_out = pre_invocation(pre_req.as_bytes(), &ctx);
+    let s2_v: Value = serde_json::from_str(&s2_out).unwrap();
+    assert_eq!(s2_v["terminationBehavior"], "terminate");
+
+    // subagent・USER_CANCELED・/compact は親通知しない
+    assert_eq!(
+        stop(
+            stop_req("sub-c", "conv-c", "HOOK_TERMINATED", "続けて").as_bytes(),
+            &ctx,
+            &spawner
+        ),
+        ALLOW_JSON
+    );
+    assert!(spawner.take().is_empty());
+    assert_eq!(
+        stop(
+            stop_req("conv-c", "conv-c", "USER_CANCELED", "続けて").as_bytes(),
+            &ctx,
+            &spawner
+        ),
+        ALLOW_JSON
+    );
+    assert!(spawner.take().is_empty());
+    assert_eq!(
+        stop(
+            stop_req("conv-c", "conv-c", "HOOK_TERMINATED", "/compact").as_bytes(),
+            &ctx,
+            &spawner
+        ),
+        ALLOW_JSON
+    );
+    assert!(spawner.take().is_empty());
+
+    // 通常停止で Stage 2 停止を検知 -> notify-parent が起動
+    assert_eq!(
+        stop(
+            stop_req("conv-c", "conv-c", "HOOK_TERMINATED", "続けて").as_bytes(),
+            &ctx,
+            &spawner
+        ),
+        ALLOW_JSON
+    );
+    let spawned2 = spawner.take();
+    assert_eq!(spawned2.len(), 1);
+    let args2: Vec<String> = spawned2[0]
+        .get_args()
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(args2[1], "notify-parent");
+    assert!(args2[5].contains("同一ツール呼び出し"), "{}", args2[5]);
+}
+
+#[test]
+fn stop_hub_keeps_auto_compact_and_does_not_notify_parent() {
+    let t = TempDir::new("cg-stop-hub-keeps-ac");
+    let brain = t.path().join("brain");
+    std::fs::create_dir_all(&brain).unwrap();
+    let hub_cwd = t.path().join("home/h");
+    std::fs::create_dir_all(&hub_cwd).unwrap();
+    let tr = t.write(
+        "transcript.jsonl",
+        &format!(
+            "{}\n",
+            json!({
+                "step_index": 20,
+                "type": "PLANNER_RESPONSE",
+                "input_tokens": 10_000,
+                "cache_read_tokens": 10_000,
+                "content": "確認中です。もう少々確認中です。もう少々確認中です。もう少々確認中です。もう少々"
+            })
+        ),
+    );
+    let mut ctx = base_ctx(&t, 4_000);
+    ctx.hc_terminal_id = Some("t1".to_owned());
+    let spawner = RecordingSpawner::new();
+    let payload = json!({
+        "hookEventName": "Stop",
+        "terminationReason": "HOOK_TERMINATED",
+        "conversationId": "conv-hub",
+        "rootConversationId": "conv-hub",
+        "artifactDirectoryPath": brain.to_string_lossy(),
+        "transcriptPath": tr.to_string_lossy(),
+        "lastUserInput": "続けて",
+        "cwd": hub_cwd.to_string_lossy()
+    })
+    .to_string();
+    assert_eq!(stop(payload.as_bytes(), &ctx, &spawner), ALLOW_JSON);
+    let spawned = spawner.take();
+    assert_eq!(spawned.len(), 1);
+    assert_eq!(
+        spawned[0].get_args(),
+        [
+            "compact-guard",
+            "auto-compact",
+            "--backend",
+            "hc",
+            "--target",
+            "t1"
+        ]
+    );
+}
+
+struct FakeWinExec {
+    inner: FakeExec,
+    descendants: Vec<String>,
+}
+
+impl Executor for FakeWinExec {
+    fn which(&self, name: &str) -> Option<PathBuf> {
+        self.inner.which(name)
+    }
+
+    fn run(&self, cmd: &Cmd) -> Option<Output> {
+        self.inner.run(cmd)
+    }
+
+    fn sleep(&self, d: Duration) {
+        self.inner.sleep(d);
+    }
+
+    fn windows(&self) -> bool {
+        true
+    }
+
+    fn descendant_names(&self, _pid: u32) -> std::io::Result<Vec<String>> {
+        Ok(self.descendants.clone())
+    }
+}
+
+#[test]
+fn dispatch_notify_parent_sends_when_parent_agent_live_and_suppresses_unsafe_cases() {
+    let opts = NotifyOptions {
+        terminal: "t5s".to_owned(),
+        reason: "同一ツール呼び出しの連続反復 (8 ステップ連続: run_command)".to_owned(),
+    };
+
+    // 1. 正常系: 親あり・親 live かつエージェント稼働中 -> hc send で 1 回通知
+    let exec_ok = FakeExec::new(&["hc"], |argv| match argv.get(1).map(String::as_str) {
+        Some("get") if argv.get(2).map(String::as_str) == Some("t5s") => ok_out(
+            &json!({
+                "address": "t5s",
+                "parent": "win/t10",
+                "state": "live",
+                "labels": {"pjp.letter": "A", "pjp.ticket": "ABC-999"}
+            })
+            .to_string(),
+        ),
+        Some("get") if argv.get(2).map(String::as_str) == Some("win/t10") => ok_out(
+            &json!({
+                "address": "win/t10",
+                "state": "live",
+                "foreground": {"name": "pwsh.exe", "argv": ["pwsh.exe"], "pid": 100},
+                "status": {"app": "antigravity", "state": "idle"}
+            })
+            .to_string(),
+        ),
+        Some("send") => ok_out(r#"{"started":true,"status":"idle"}"#),
+        _ => ok_out("{}"),
+    });
+    assert_eq!(
+        dispatch::notify_parent(&opts, &exec_ok),
+        NotifyOutcome::Sent
+    );
+    let calls = exec_ok.calls();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[2][0], "hc");
+    assert_eq!(calls[2][1], "send");
+    assert_eq!(calls[2][2], "--json");
+    assert_eq!(calls[2][3], "win/t10");
+    assert_eq!(calls[2][4], "--");
+    assert!(
+        calls[2][5].contains("子 A (ABC-999 / t5s)"),
+        "{}",
+        calls[2][5]
+    );
+    assert!(calls[2][5].contains("pjp child read A"), "{}", calls[2][5]);
+    assert!(calls[2][5].contains("/compact"), "{}", calls[2][5]);
+
+    // 2. 親なし (通常会話: parent == null) -> 何もしない
+    let exec_no_parent = FakeExec::new(&["hc"], |_| {
+        ok_out(r#"{"address":"t5s","parent":null,"state":"live"}"#)
+    });
+    assert_eq!(
+        dispatch::notify_parent(&opts, &exec_no_parent),
+        NotifyOutcome::NoParent
+    );
+    assert_eq!(exec_no_parent.calls().len(), 1);
+
+    // 3. 親が終了済み -> 送信しない
+    let exec_parent_finished = FakeExec::new(&["hc"], |argv| {
+        if argv.get(2).map(String::as_str) == Some("t5s") {
+            ok_out(r#"{"address":"t5s","parent":"t1","state":"live"}"#)
+        } else {
+            ok_out(r#"{"address":"t1","state":"finished","exit_code":0,"status":null}"#)
+        }
+    });
+    assert_eq!(
+        dispatch::notify_parent(&opts, &exec_parent_finished),
+        NotifyOutcome::ParentNotRunning
+    );
+    assert_eq!(exec_parent_finished.calls().len(), 2);
+
+    // 4. 親がシェル前面かつ OSC 7501 報告なし -> 送信しない
+    let exec_parent_shell = FakeExec::new(&["hc"], |argv| {
+        if argv.get(2).map(String::as_str) == Some("t5s") {
+            ok_out(r#"{"address":"t5s","parent":"t1","state":"live"}"#)
+        } else {
+            ok_out(
+                r#"{"address":"t1","state":"live","foreground":{"name":"bash","argv":["/bin/bash"],"pid":42},"status":null}"#,
+            )
+        }
+    });
+    assert_eq!(
+        dispatch::notify_parent(&opts, &exec_parent_shell),
+        NotifyOutcome::ParentNotRunning
+    );
+    assert_eq!(exec_parent_shell.calls().len(), 2);
+
+    // 5. Windows 手元の親端末で古い status 報告が残った pwsh (子孫にエージェントなし) -> 送信抑止
+    let exec_win_stale = FakeWinExec {
+        inner: FakeExec::new(&["hc"], |argv| {
+            if argv.get(2).map(String::as_str) == Some("t5s") {
+                ok_out(r#"{"address":"t5s","parent":"t10","state":"live"}"#)
+            } else {
+                ok_out(
+                    r#"{"address":"t10","state":"live","foreground":{"name":"pwsh.exe","argv":["pwsh.exe"],"pid":999},"status":{"app":"antigravity","state":"idle"}}"#,
+                )
+            }
+        }),
+        descendants: vec!["conhost.exe".to_owned()],
+    };
+    assert_eq!(
+        dispatch::notify_parent(&opts, &exec_win_stale),
+        NotifyOutcome::ParentNotRunning
+    );
+
+    // 6. Windows 手元の親端末で子孫に agy.exe がいる -> 送信成功
+    let exec_win_live = FakeWinExec {
+        inner: FakeExec::new(&["hc"], |argv| match argv.get(1).map(String::as_str) {
+            Some("get") if argv.get(2).map(String::as_str) == Some("t5s") => {
+                ok_out(r#"{"address":"t5s","parent":"t10","state":"live"}"#)
+            }
+            Some("get") => ok_out(
+                r#"{"address":"t10","state":"live","foreground":{"name":"pwsh.exe","argv":["pwsh.exe"],"pid":999},"status":null}"#,
+            ),
+            Some("send") => ok_out(r#"{"started":true}"#),
+            _ => ok_out("{}"),
+        }),
+        descendants: vec!["agy.exe".to_owned()],
+    };
+    assert_eq!(
+        dispatch::notify_parent(&opts, &exec_win_live),
+        NotifyOutcome::Sent
+    );
 }
