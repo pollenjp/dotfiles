@@ -16,6 +16,32 @@
 
 ## Unreleased
 
+## 1.27.0 — 2026-12-26
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+- Linux・WSL・macOS では、`nix/lib/host-summary` (`[tailscale] unattended` の既定値表示) が更新されます (#642)。`.pjp/mq.toml` は `main` 取り込み後から `pjp mq` が自動で読み込みます (#648)。
+- Windows では、`dotfiles-win.exe` と `%USERPROFILE%\.config\powershell\pins.json`・`WinPins.ps1` および更新済みの `Install-*.ps1` が配布されます (固定版・SHA-256 の値自体は変わらないため既存ツールの再インストールは起きません) (#640)。また全グループで手順 `mise-tools` により `bottom` (`btm`) `0.15.0` が入ります (新しく開いた端末で `btm --version` が `bottom 0.15.0` を返します。絞る場合は `dotfiles --self-update apply --steps files,mise-tools`) (#644)。
+- **Windows で `[tools] windowsTailscale = true` かつ `[tailscale] unattended` 未指定のホスト**では、反映の初回に手順 `tailscale-unattended` が `HKLM\SOFTWARE\Policies\Tailscale\UnattendedMode = always` を書くため、デスクトップ端末で UAC の確認が 1 回出ます (管理者でない SSH セッションでは書かずに ※ で案内されます)。無人運転にしたくないホストは `[tailscale] unattended = false` を明示してから `dotfiles apply` を実行してください (既存ホストの明示的な `unattended = true` を整理する場合は、対象ホストの runner を新版へ更新した後に行ってください) (#642)。
+- Windows の OpenTofu 層を使うホストでは、手順 `tofu-provider` が `win-tofu-provider-<key12>` Pre-release から Go Provider (`terraform-provider-windotfiles.exe`) を優先取得・配置し (Go 未導入のホストでも利用可能、取得不可時はローカル `go build` へフォールバック)、実機 E2E の不具合 4 件を修正した Go Provider と runner が反映されます (#639・#651)。既存の `host.toml` のみのホストでは OpenTofu 層は待機し、新規移管の 19 手順 (計 40 手順) も `pilot_steps` によるオプトインのため既存運用には影響しません (#643)。
+
+**変わったこと**
+
+- **Windows の固定版・SHA-256 の正本を `win/pins.json` (`schema_version: 1`) に統一しました (#640)。** 非 bootstrap かつ Nix と共有しない 26 ツール (winget 系 15・release 系 11) の固定版・`package_id`・SHA-256 を `win/pins.json` へ集約し (`win/cc-pages/release.json` は統合削除)、PowerShell 共通補助 `win/pins/WinPins.ps1` (`%USERPROFILE%\.config\powershell\` へ配布) を新設して対象 25 本の `Install-*.ps1` を参照に切り替えました (`Install-Bootstrap.ps1` と Linux 共有の `nix/pkgs/*/releases.json` は据え置き)。あわせて OpenTofu `win/tofu/modules/base/locals.tf` の `regex()` 抽出を `jsondecode` へ置換し、`.github/workflows/win-tofu.yml`・`win/runner/src/pins.rs`・Nix の pin 監視スクリプトと workflow・`win/README.md`・`pjp-dotfiles-deps` を `win/pins.json` 基準に統一しました。
+
+- **Windows OpenTofu の自前 Go Provider (`terraform-provider-windotfiles`) に `key12` Pre-release 配布と優先取得を追加しました (#639)。** `win/tofu/provider/release-key-paths.txt`・`.github/workflows/win-tofu-provider-release.yml`・`.github/scripts/win-tofu-provider-publish.sh` を新設し、VC++ ランタイム DLL 非依存・煙試験・SLSA attestation (`actions/attest`) 付きの `win-tofu-provider-<key12>` Pre-release 公開と、30 日超かつ最新 20 本外の自動 GC を実装しました (`main` push 時の自動公開はリポジトリ変数 `WIN_TOFU_PROVIDER_PUBLISH == 'true'` で制御)。`win/runner/src/steps/tofu_provider.rs` は `DOTFILES_TOFU_PROVIDER_BIN` → `win-tofu-provider-<key12>` Pre-release 優先取得＋SHA-256 検証＋アトミック配置 (SHA-256 不一致時は `go build` へ戻らず停止) → 404 や未 commit 変更時・`DOTFILES_TOFU_PROVIDER_LOCAL_BUILD=1` 指定時のローカル `CGO_ENABLED=0 go build` フォールバックの順に解決するようになり、Go 未導入の `minimum` ホストでも利用可能になりました。
+
+- **OpenTofu `module "base"` (`win/tofu/modules/base/`) に残存 Tier 1・Tier 2 の 19 手順を追加移管し (計 40 手順・全 10 リソース網羅)、実 OpenTofu `v1.13.12` 検証で見つかった 2 件を修正しました (#643)。** JSON 部分マージ (`terminal`・`herdr-app-keys`・`t3-code-settings`・`claude-env`)、自己更新許容 winget (`agy`・`t3-code`・`thorium`・`orca`)、per-user MSI (`ask-reason`・`link-picker`・`pjpd`)、HKCU レジストリ (`alt-tab`・`privacy-user`・`international`)、スケジュールタスク＋Release バイナリ (`cc-pages`)、ツール付属スキル・mod 配布 (`op-reason-skill`・`agy-op-reason-skill`・`codex-op-reason-skill`・`herdr-app-mods`) の 19 手順を `win/pins.json` 参照で追加し、`base.tftest.hcl` を 30 ケースへ拡充・`win/runner` の `SUPPORTED_PILOT_STEPS` と `win/README.md`・`win-tofu.yml` の `paths:` を更新しました。あわせて `main.tf.tmpl` の `module "base"` `source` を相対パス (`compute_module_source`・別ドライブ時は `file:///` フォールバック) にして Windows 絶対パスでの `tofu init` 失敗を修正し、Provider バイナリ更新時の `.terraform.lock.hcl` チェックサム不一致を `lock-sync.json` と `windotfiles` ブロック限定リセットで自動解消するようにしました。
+
+- **Windows 実機 E2E 検証で特定された OpenTofu Go Provider と Windows runner の不具合・性能課題 4 件を修正しました (#651)。** `windotfiles_scheduled_task` は Windows PowerShell 5.1 の stdin パイプ永久ハングを解消するため `-InputFormat None` と環境変数 `DOTFILES_TASK_REQ_JSON` (16 KiB 超は一時ファイル `DOTFILES_TASK_REQ_FILE`) 渡しへ変更し、`windotfiles_msi_package` は Uninstall レジストリ走査を `HKLM`・`WOW6432Node`・現ユーザー SID の `Installer\UserData\<SID>\Products\*\InstallProperties` へ拡張しました。`windotfiles_winget_package` は `--id <packageID> --exact [--source <source>]` の対象限定クエリ化、`(source, package_id)` 単位の `sync.Once` 並列重複排除 (同時実行上限 3) と変更後の対象キャッシュ失効、`check` / `dry-run` 時の `DOTFILES_WINGET_CACHE_FILE` 連携 (`Mode::Apply` では明示除去) により高速化しました。あわせて `opentofu.rs` の `CHECK_SECS` を 60 秒から 120 秒へ引き上げ、`tofu.rs` のタイムアウト診断メッセージに秒数を明示するようにしました。
+
+- **Windows の mise グローバルツールに `bottom` (`btm`) `0.15.0` を追加しました (#644)。** `win/mise/dotfiles-tools.toml` の `[tools]` に 9 日猶予経過済みの最新安定版 `bottom = "0.15.0"` を追加し、`minimum` を含む全グループで手順 `mise-tools` により常時導入されるようにしました。あわせて `win/runner/src/steps/mise_tools.rs` の複数ツール対応テストと `win/README.md`・`win/manifest.toml`・`.claude/skills/pjp-dotfiles-deps/SKILL.md` を更新しました。
+
+- **Windows runner の `[tailscale] unattended` の既定値を `false` (opt-in) から `true` (opt-out) に変更しました (#642)。** `win/runner/src/host.rs`・`steps/ensure.rs` および `nix/lib/host-summary/default.nix`・`nix/tests/host-summary.nix` の既定値を `true` に揃え、`unattended = false` を明示したホストのみ無効化する動作にしました (`win/manifest.toml`・`win/README.md`・`win/tailscale/Set-TailscaleUnattended.ps1` の説明も更新。設計は dotfiles-private の `docs/adr/186_win_tailscale_unattended_default_true_20261226T101421JST/README.md`)。
+
+- **このリポジトリ用の `pjp mq` 設定ファイル `.pjp/mq.toml` を追加しました (#648)。** 機械 merge (`merge.mode = "mechanical"`・外部 7 日版監視 4 件を `advisory_checks` に指定) と版上げ PR 後半機械化 (`release.strategy = "bump-pr"`・`bump_pr_auto_merge = true`・`skip_main_ci_on_same_tree = true`・`release_workflow = "release.yml"`、`[release.worker]` と `[mirror]` は既定 `enabled = false`) を設定しました。あわせて `pjp-mq` に `.pjp/mq.toml` の実ファイル整合テストを追加し、`.github/workflows/pjp-tools.yml` の `paths` を拡張しました。
+
 ## 1.26.0 — 2026-12-26
 
 **反映のときにすること**
