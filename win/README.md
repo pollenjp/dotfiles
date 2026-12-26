@@ -3204,7 +3204,7 @@ Windows の runner の手順 `pin-updates` (`runner/src/steps/pin_updates/`) は
 
 `win/*/*.Tests.ps1` (`Install-OpenSSH.Tests.ps1`・`Install-HerdrApp.Tests.ps1`、winget の portable の道具の共通の枠の `WingetPortable.Tests.ps1` など) は、`*.ps1` の
 副作用の無い関数を確かめる。
-Linux の pwsh で流すので Windows には触らない。CI の `lint` ([`.github/workflows/nix.yml`](../.github/workflows/nix.yml)) が、
+Linux の pwsh で流すので Windows には触らない。CI の `win-ps-tests` ([`.github/workflows/nix.yml`](../.github/workflows/nix.yml)) が、
 flake が固定している nixpkgs の pwsh で全部を流す (`Start-PortForward.Tests.ps1` は PATH の ssh を引くので、nixpkgs の
 openssh も渡す。`dotfiles.Tests.ps1` は PATH に ghq と fzf があれば cdrepo を本物でも流すので、nixpkgs の ghq と fzf も渡す。
 `Invoke-DotfilesSelfUpdate.Tests.ps1` は PATH の git で一時の repo と手元の remote を作って `dotfiles --self-update` を流す。git の設定は一時の空のファイルに

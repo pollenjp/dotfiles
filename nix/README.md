@@ -494,7 +494,7 @@ mise で入れるもの（言語ランタイム・`agy`・`cursor-agent`・各 r
 **[`closure-scan.sh`](./scripts/closure-scan.sh)** — 実際に入る閉包をビルドして
 SBOM 化し、vulnxscan（OSV + Grype + vulnix）で照合する。サプライチェーン侵害の
 advisory の主戦場が OSV / GHSA なので、NVD しか見ない vulnix は補助線の扱い。
-CI の `closure-scan` ジョブが PR / push に加えて**毎日の定期実行**でも回していて
+CI の `closure-scan` ジョブが `push` (main)（PR では `ci:full` ラベル付与または `nix/flake.lock` 変更時のみ）に加えて**毎日の定期実行**でも回していて
 （advisory は pin より後から出るため）、whitelist
 （[`vulnxscan-whitelist.csv`](./vulnxscan-whitelist.csv)）に無い findings があると落ちる。
 
@@ -513,7 +513,7 @@ stdout にも stderr のログにも出るので拾わない）。findings が 0
 | いつ | 形 |
 | --- | --- |
 | `flake-lock-age.sh update` の完了時（自動） | whitelist があれば `scan`、無ければ `report`。**新しい pin を初めて実行する前に必ず照合が挟まる** |
-| PR / push の CI | `scan`（ゲート） |
+| `push` (main) の CI（PR は `ci:full` ラベルまたは `nix/flake.lock` 変更時） | `scan`（ゲート） |
 | 毎日の定期実行 | `scan`（pin 更新が無い期間も advisory の増分を照合） |
 
 対象の属性は flake で変わる。dotfiles 本体は home 閉包
@@ -6686,15 +6686,23 @@ dotfiles.herdrApp = {
 ## CI
 
 `.github/workflows/nix.yml` が、main への push と PR で走る（`nix/**`・`win/**`・workflow 自身が変わったときだけ）。
+通常 PR では軽量ゲート（`lint`・`win-ps-tests`・`lock-age`・`head-diff`）だけを並列実行し、重いチェック
+（`eval-all-systems`・`check`・`closure-scan`）は `push` (main) の事後チェックと `workflow_dispatch` で実行する
+（PR でも `ci:full` ラベルを付けるか `nix/flake.lock` を変更する PR はフル実行する）。
+また `push` (main) で直前親 commit との差分が版上げ 3 ファイル（`VERSION`・`nix/lib/version.nix`・`CHANGELOG.md`）のみ、かつ
+直前親で重い 3 ジョブがすべて成功済みのときは重いチェックを省略する（`lint` の整合チェック等は毎回実行）。
 毎朝 6:00 (JST) の定期実行では `closure-scan` だけが回る。Actions の画面から手で流すこともできる
 （`workflow_dispatch`。lock-age の下限日数を下げる `min_release_age_days` は[前述](#依存-flakelock-の更新)）。
 
 | ジョブ | 表示名 | ランナー | いつ | 内容 |
 | --- | --- | --- | --- | --- |
-| `check` | flake check (x86_64-linux) | ubuntu-latest | push / PR | 全 system の評価 → x86_64-linux のビルド（home と、`checks` に載せたテスト。[後述](#テスト)）→ sandbox への activate と冪等性 → `warnings` が空か（nixpkgs の例外の消し時の警告は落とさず annotation。[前述](#猶予の日数と例外-release-agenix)） |
-| `lock-age` | flake.lock の遅延ポリシー | ubuntu-latest | push / PR | 本体の `flake.lock` の pin が下限日数を満たすか（図の skill の flake は agent-skills へ移し、そちらの CI が見る。`flake-lock-age.sh check`。日数と例外は `release-age.nix`。[前述](#依存-flakelock-の更新)） |
-| `lint` | lint | ubuntu-latest | push / PR | `nixfmt --check` / `shfmt -d` / `shellcheck` → テストの先頭に「## 確かめること」があるか（`check-test-headers.sh`。[後述](#テスト)）→ テストの判定で `grep -q` をパイプの先に置いていないか（`check-test-grep-q.sh`。[後述](#テスト)）→ Claude Code の skill・agent・command の frontmatter（`check-claude-frontmatter.sh`。[前述](#frontmatter-を確かめる)）→ 公開の skill の文書が写さないディレクトリを相対パスで指していないか（`check-skill-dir-refs.sh`。`nix/files/claude/skills/README.md` の「skill の追加」）→ skill が太り直していないか・名前で指した見出しが切れていないか（`check-skill-docs.sh`。同じ README の「太らせない」）→ `win/manifest.toml` の検証 → `win/google-japanese-input/` のテキストの検証 (`config.txtpb` と `keymap.tsv`。辞書は private repo にあり、ランナーに無い) → `win/windows-terminal/managed.json` と `win/international/managed.json` の検証 → `win/powertoys/fancyzones/` の検証 (`managed.json`、`custom-layouts.json` の中身と形、`layout-rules.json`) → git が追う `rust-toolchain.toml` の `channel` がどれも同じか → win/ の PowerShell のテスト (`win/*/*.Tests.ps1`。nixpkgs の pwsh と openssh で流す。[`win/README.md`](../win/README.md#powershell-のテスト)) → Release 公開スクリプトの偽 gh テスト（`nix/tests/release-publish.test.sh`） |
-| `closure-scan` | 閉包の脆弱性スキャン | ubuntu-latest | push / PR / 毎朝 | 閉包を SBOM にして OSV / GHSA / NVD と照合し、whitelist に無い findings があれば落ちる（`closure-scan.sh scan`。findings の表（`report.txt`）を summary に出す。sbomnix を前の pin から組めるよう履歴を全部取り、どの pin から取ったかも summary に出す。[前述](#閉包のスキャンと-pin先端の差分-遅延の補完)） |
+| `plan` | CI 実行計画 | ubuntu-latest | push / PR / 手動 | `.github/scripts/nix-ci-plan.sh` で重い 3 ジョブ (`eval-all-systems`・`check`・`closure-scan`) の実行要否 (`run_heavy`) を判定する（迷ったとき・API 失敗時は安全側で `true`） |
+| `eval-all-systems` | flake check (eval all-systems) | ubuntu-latest | push (main) / 手動 / PR (`ci:full` または `flake.lock` 変更) | 全 system の評価のみ（`nix flake check --all-systems --no-build ./nix`）。`check` と並列に走る |
+| `check` | flake check (x86_64-linux) | ubuntu-latest | push (main) / 手動 / PR (`ci:full` または `flake.lock` 変更) | x86_64-linux のビルド（home と、`checks` に載せたテスト。[後述](#テスト)）→ sandbox への activate と冪等性 → `warnings` が空か（nixpkgs の例外の消し時の警告は落とさず annotation。[前述](#猶予の日数と例外-release-agenix)） |
+| `lock-age` | flake.lock の遅延ポリシー | ubuntu-latest | push / PR / 手動 | 本体の `flake.lock` の pin が下限日数を満たすか（図の skill の flake は agent-skills へ移し、そちらの CI が見る。`flake-lock-age.sh check`。日数と例外は `release-age.nix`。[前述](#依存-flakelock-の更新)） |
+| `lint` | lint | ubuntu-latest | push / PR / 手動 | `nixfmt --check` / `shfmt -d` / `shellcheck` → テストの先頭に「## 確かめること」があるか（`check-test-headers.sh`。[後述](#テスト)）→ テストの判定で `grep -q` をパイプの先に置いていないか（`check-test-grep-q.sh`。[後述](#テスト)）→ Claude Code の skill・agent・command の frontmatter（`check-claude-frontmatter.sh`。[前述](#frontmatter-を確かめる)）→ 公開の skill の文書が写さないディレクトリを相対パスで指していないか（`check-skill-dir-refs.sh`。`nix/files/claude/skills/README.md` の「skill の追加」）→ skill が太り直していないか・名前で指した見出しが切れていないか（`check-skill-docs.sh`。同じ README の「太らせない」）→ `docs/` を置かない検証 → `nix/scripts/*.sh` の実行 mode → `win/runner/groups.json` の鮮度 → git が追う `rust-toolchain.toml` の `channel` がどれも同じか → `VERSION` / `nix/lib/version.nix` / `CHANGELOG.md` 整合 → CI / Release スクリプトの偽 gh テスト（`nix/tests/nix-ci-plan.test.sh`・`release-publish.test.sh`・`semver-release.test.sh`） |
+| `win-ps-tests` | PowerShell のテスト (win/) | ubuntu-latest | push / PR / 手動 | `win/` の PowerShell のテスト (`win/*/*.Tests.ps1`。nixpkgs の pwsh・openssh・ghq・fzf・python3 で `lint` と並列に流す。[`win/README.md`](../win/README.md#powershell-のテスト)) |
+| `closure-scan` | 閉包の脆弱性スキャン | ubuntu-latest | push (main) / 手動 / 毎朝 / PR (`ci:full` または `flake.lock` 変更) | 閉包を SBOM にして OSV / GHSA / NVD と照合し、whitelist に無い findings があれば落ちる（`closure-scan.sh scan`。findings の表（`report.txt`）を summary に出す。sbomnix を前の pin から組めるよう履歴を全部取り、どの pin から取ったかも summary に出す。[前述](#閉包のスキャンと-pin先端の差分-遅延の補完)） |
 | `head-diff` | pin と先端の閉包差分 | ubuntu-latest | PR | `nix/flake.lock` が動いた PR だけ、pin と先端で閉包を組んで版の差を summary に出す（`closure-head-diff.sh`）。差があっても落とさない |
 
 `aarch64-linux` と `aarch64-darwin` は CI でビルドせず**評価のみ**（`--all-systems --no-build`）。
