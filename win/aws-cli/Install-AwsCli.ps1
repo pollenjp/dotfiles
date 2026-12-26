@@ -40,10 +40,26 @@ BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '2.44.1',
+    [string]$Version = '',
     [switch]$Check,
     [switch]$IfMissing
 )
+
+$script:AwsCliScriptRoot = $PSScriptRoot
+$winPinsHelper = @(
+    (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'pins') 'WinPins.ps1'),
+    (Join-Path $PSScriptRoot 'WinPins.ps1')
+) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $winPinsHelper) {
+    $missing = "固定版の読み込みヘルパー (WinPins.ps1) が $PSScriptRoot に無い。dotfiles apply で配り直す"
+    if ($MyInvocation.InvocationName -eq '.') { throw $missing }
+    Write-Host $missing -ForegroundColor Red
+    exit 2
+}
+. $winPinsHelper
+
+function Get-AwsCliDefaultVersion { Get-WinPinVersion -Name 'aws-cli' -ScriptRoot $script:AwsCliScriptRoot }
+function Get-AwsCliPackageId { Get-WinPinPackageId -Name 'aws-cli' -ScriptRoot $script:AwsCliScriptRoot }
 
 # ---------------------------------------------------------------------------
 # 副作用の無い関数 (Install-AwsCli.Tests.ps1 で確かめる)
@@ -476,7 +492,8 @@ function Write-AwsCliState {
 
 function Invoke-InstallAwsCli {
     param([string]$Version, [switch]$Check, [switch]$IfMissing)
-    $packageId = 'Amazon.AWSCLI'
+    if (-not $Version) { $Version = Get-AwsCliDefaultVersion }
+    $packageId = Get-AwsCliPackageId
     # 書き間違えた -Version は、winget を打つ前にここで例外になる (終了コード 2)
     $target = ConvertTo-AwsCliVersion -Text $Version
     if (-not $target) { throw "-Version の形が違う: $Version" }

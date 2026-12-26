@@ -84,9 +84,7 @@ Test-Case '表の版はどれも X.Y.Z' 0 { @((Get-AskReasonReleases).Keys | Whe
 
 # -Version の既定値 (固定した版) が表にあり、Msi を持つ。既定値は param の AST から読む (関数からは見えない)
 function Get-DefaultVersion {
-    $ast = [Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$null)
-    $param = $ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'Version' }
-    $param.DefaultValue.Value
+    Get-AskReasonDefaultVersion
 }
 Test-Case '-Version の既定値は表にある' 'True' { (Get-AskReasonReleases).Contains((Get-DefaultVersion)) }
 Test-Case '-Version の既定値は Msi を持つ' 'True' { [bool](Get-AskReasonReleases)[(Get-DefaultVersion)]['Msi'] }

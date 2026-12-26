@@ -1,0 +1,305 @@
+{
+  "schema_version": 1,
+  "tools": {
+    "agy": {
+      "kind": "winget",
+      "package_id": "Google.AntigravityCLI",
+      "version": "1.5.24"
+    },
+    "ask-reason": {
+      "kind": "release",
+      "version": "0.4.0",
+      "releases": {
+        "0.1.0": {
+          "zip": "99f3bb0f89139945a17fec9dccf7107528e9d8ff4e32d4a9979a734bcc28c004",
+          "tree": "1485718238f848e9c606ceb5cfca2ce1df87725224c3dc60e0a922b72758e021"
+        },
+        "0.2.0": {
+          "msi": "0cc82bb54f7ae85d6149cf2019e6b4f2c240cc19a48c874d70bdf644e85d5458",
+          "zip": "f48e372a64e9e6f21e7469937f18a5d3b156dd3643c08c70cc206198dee7402a",
+          "tree": "0d86091e646b33a31ecfbc118648aaf2c8603e7f70f29916b1e41d5e91125673"
+        },
+        "0.3.0": {
+          "msi": "fdbb33e727069d3fe5198345e067e42ae88655b4c1d5381c89e7406897883a26",
+          "zip": "f5c4ce8f8e534af0d6c16a8cc6a714b93ff07a632bc920fb92c1b6abd8c2c5dc",
+          "tree": "186081520b23b42846eb5f241d6de4fe1370d298c7bef5c7e6f240ba55f08b78"
+        },
+        "0.4.0": {
+          "msi": "dd9e8952d6e6e2a68828ef4b27a4c118eb03faa237b55065d7b5454c5ea98c1a",
+          "zip": "97c0fc7e1138b89780d17c96a107e4271e684d85f82c3c64657478fae84ff448",
+          "tree": "961798c8aec7f6f8e1725c6312ca5a816609781c7ce650f5aa17ac1ffd25fb84"
+        }
+      }
+    },
+    "aws-cli": {
+      "kind": "winget",
+      "package_id": "Amazon.AWSCLI",
+      "version": "2.44.1"
+    },
+    "cc-pages": {
+      "kind": "release",
+      "version": "0.2.0",
+      "releases": {
+        "0.2.0": {
+          "amd64": "5a9b96058a5769ce261778eed8638e7bb033766a9e484bf7cd91eedab3b8f100",
+          "arm64": "cb040ccb96dcdf2447865001584738cc3c2ff2c93a87b2154ae55e203847e3f8"
+        }
+      }
+    },
+    "claude-desktop": {
+      "kind": "winget",
+      "package_id": "Anthropic.Claude",
+      "version": "5.11492.5"
+    },
+    "cua-driver": {
+      "kind": "release",
+      "version": "0.73.7",
+      "releases": {
+        "0.73.7": {
+          "zip": "6c631eabe1504c613d16567a2df245c441a7f37f11ca7818416e5085f9b2d8c3"
+        }
+      }
+    },
+    "fzf": {
+      "kind": "winget",
+      "package_id": "junegunn.fzf",
+      "version": "0.75.0"
+    },
+    "gcloud": {
+      "kind": "release",
+      "version": "596.0.1",
+      "releases": {
+        "596.0.0": {
+          "zip": "d3ec9c13944f990fc63069251175f5a431141152255ba3deac224dc1d9019bc7"
+        },
+        "596.0.1": {
+          "zip": "8be90bd934a9b0f896f18ac287bddbbd57ff67ba8a0017ba851968d09aac027f"
+        }
+      }
+    },
+    "ghq": {
+      "kind": "winget",
+      "package_id": "x-motemen.ghq",
+      "version": "1.12.0"
+    },
+    "glab": {
+      "kind": "winget",
+      "package_id": "GLab.GLab",
+      "version": "1.140.0"
+    },
+    "google-japanese-input": {
+      "kind": "winget",
+      "package_id": "Google.JapaneseIME",
+      "version": "3.35.6350.0"
+    },
+    "link-picker": {
+      "kind": "release",
+      "version": "0.1.2",
+      "releases": {
+        "0.1.0": {
+          "msi": "a6e9931030722cdc32e3ca083f71eb0c699d26a0cd6c889549fb41988df50c73",
+          "zip": "13b7ac59320879bd581407676319b6ae96a60e3c95ed46dbc5cfce38d8d6805d",
+          "exe": "110d139eff529229e37f895bb052c81ba0c32185b16cbcd199a5f47f433d01e6",
+          "product_code": "{8EDF0C67-8F9F-4B17-895E-14AC633E5D3E}"
+        },
+        "0.1.2": {
+          "msi": "508475b89972631b32e4a6afa153211146e328d72936b4b4bb35fc7749ccd491",
+          "zip": "152770d86b631173f7e3a40bb6c713110ff2203e2a1980860b35a58628cdac52",
+          "exe": "ddaf4e86611012d0ca63d67fce720a45c6d5473b0e050f369f8b9e204c4ca2c6",
+          "product_code": "{EA369A20-F47E-4D9A-9C0E-9F398390DB53}"
+        }
+      }
+    },
+    "mise": {
+      "kind": "winget",
+      "package_id": "jdx.mise",
+      "version": "2026.12.0"
+    },
+    "nerd-font": {
+      "kind": "release",
+      "version": "3.5.1",
+      "releases": {
+        "3.5.1": {
+          "zip": "fb104893ecd8f57e8afacbc0a7086b42657120448d056d6093c728a9afb8e237",
+          "fonts": [
+            {
+              "file": "MesloLGMNerdFont-Regular.ttf",
+              "name": "MesloLGM Nerd Font Regular",
+              "sha256": "40ae698bae08550d467ddb837ccbf0fab867b028030df3f72beb495e3df2685d"
+            },
+            {
+              "file": "MesloLGMNerdFont-Bold.ttf",
+              "name": "MesloLGM Nerd Font Bold",
+              "sha256": "4fca6f1bda421f4983c8865f900c810adfb548469efc4a43e1d177a762b56029"
+            },
+            {
+              "file": "MesloLGMNerdFont-Italic.ttf",
+              "name": "MesloLGM Nerd Font Italic",
+              "sha256": "7c60fc01f876e1082be117449f2fdb04c6986575666a7f5fb6272623493a9337"
+            },
+            {
+              "file": "MesloLGMNerdFont-BoldItalic.ttf",
+              "name": "MesloLGM Nerd Font Bold Italic",
+              "sha256": "c2f6797317ed5ade13894016600d92045041d63c30f0f4c6be9a1b9a0506fb65"
+            }
+          ]
+        }
+      }
+    },
+    "ntn": {
+      "kind": "winget",
+      "package_id": "Notion.ntn",
+      "version": "0.23.36"
+    },
+    "op-reason": {
+      "kind": "release",
+      "version": "0.13.0",
+      "releases": {
+        "0.1.0": {
+          "zip": "4b664af358559faf8e94a1142f579236846d75a8e6698dee66dbf35bb0335fb0",
+          "tree": "b2b09e1c101a7b1da0a9facd81cac8f18ad4018d9a34ecac04db38133d9e796a"
+        },
+        "0.2.0": {
+          "zip": "6e9a104484a019da093726d0bad2ee3da7cedb2e238a592e12c67dcc2336dbf3",
+          "tree": "5ced1fd007b3a92b3bc3539915babdb14c9064548dbb176031427b004342619b"
+        },
+        "0.3.0": {
+          "zip": "28bf706c426fbd3a64097aab8082bd26fda2b9b281cf5bbbfb22b3142bd4d7e1",
+          "tree": "db5677cc7535d97f78d3a9355dac60d22a92aa1fb02b9f771242b4552b57eb5a"
+        },
+        "0.4.0": {
+          "zip": "557ac348182f9adcddb1697db9f8820e551bf7abd7fc0ee0181a766cd543f3db",
+          "tree": "ccb6f0aa1380d4ae0257273d992cd6859b8189b57d0783a32d0aaf8b700730ee"
+        },
+        "0.5.0": {
+          "zip": "ff7c40063b0201e5d0e66c1ed495047c479d5c5eaad21ce1c42889328b15826e",
+          "tree": "7d72ad737aa4b9c87ed325b969fba1f9761cf0fa6cdddbff12edc197e5f20d66"
+        },
+        "0.6.0": {
+          "zip": "0a0ee1e06e3be572a2fc7b4e3e8eea199484410f063a992a4ed6d48581e14c41",
+          "tree": "1a3d3ff97d38f7a2056b1295c5d62320e61dcb3f9b3ef8ea3061344a7eec4141"
+        },
+        "0.7.0": {
+          "zip": "998ce5648effca76c13b6851f237ad4297b56be20966ec9d70124353f43ea56d",
+          "tree": "66643719adc0505c3b64010f573f8be56cc57ee1da652e42ce115502c8511dfc"
+        },
+        "0.8.0": {
+          "zip": "94b1fff595c3684daa9d3be07c0eb65d37eaa4a2e68015ec66820d0aea9a41c1",
+          "tree": "2c50f0f8068ffbc4a06875c840e268a338827b1ecca88473a2a87bd85c2c67ca"
+        },
+        "0.8.1": {
+          "zip": "3b47e7458d80169d1fed5a38bb207520459bfa0ee1bedb76abd4c50d45da36aa",
+          "tree": "918cb136368299769d32194cd5765ccb3ab3b86619c1545fcec95f2f6b67f2e2"
+        },
+        "0.9.0": {
+          "zip": "a7d591849cb06f03000e106e5a6d420cf44ec53bc1e3560cc9d110f158247775",
+          "tree": "d7276a312b9ec761940d7b4199fdc3fa1d2bed89f8e1baedb11dc628a9891b91"
+        },
+        "0.9.1": {
+          "zip": "60a360b5533e5b0555d487ddc5eb6e82f7cd9c24a59dfedfcdfa11526e6e00b4",
+          "tree": "b38465b8b3b8b70cc061781cc67ad64eb251cb8f7d61a562a965e0bd5452998e"
+        },
+        "0.10.0": {
+          "zip": "bad1d7f0521775a76ab5c93ed55c7caf4b9145026fe6c15a4e676cea51ee8568",
+          "tree": "5f42ca74b30050727771371f37e243c18c187064d70bc524187027696eb60407"
+        },
+        "0.11.0": {
+          "msi": "7b9e0476b7930c498fe44565238ff2f9f471d886ed733fbb33cc9dd769e7f510",
+          "zip": "89d2e1c43fbaeb1f313ef1e07b7f851d5d14d3031201ac350cca78510df26a78",
+          "tree": "b66a41c1719874abcd855ba0b9909d002306923ede4d8b123c442d3ea544c794"
+        },
+        "0.12.0": {
+          "msi": "557c01ac5bb24cab6c4ee6b5ff9090360fcf3f834736374cf36744a9af08f086",
+          "zip": "ea9e992b8a0eb067543540022c5bbc716d54cde2869a7ba9af892d844d148a13",
+          "tree": "647aeedee491b5ddd4471259737264ed583e0040abf651732672005bb5600521"
+        },
+        "0.13.0": {
+          "msi": "cbff3d6f2a809717ebe71efee9f5fefcef1a421bd9af5e8def885b41bf388d75",
+          "zip": "6463745a0f20c96540b48b5698a78fcf093b987dd7d49ff4b9d20fcd0c7c6254",
+          "tree": "1f61b657430445032c2439f0a2552ff8874e83acbb2c984c24e780d5966caee7"
+        }
+      }
+    },
+    "openssh": {
+      "kind": "winget",
+      "package_id": "Microsoft.OpenSSH.Preview",
+      "version": "10.4.0.0"
+    },
+    "opentofu": {
+      "kind": "release",
+      "version": "1.13.12",
+      "releases": {
+        "1.13.12": {
+          "windows_amd64": "94cda459f6162a50fe1885dfc56ef38fd5407bccc61eea54bad82259d8397489",
+          "linux_amd64": "8b3aaaedb04ee0744419d9af85b19f86f7c2e9573c1624bb6cadd3d7ed4634db"
+        }
+      }
+    },
+    "orca": {
+      "kind": "winget",
+      "package_id": "StablyAI.Orca",
+      "version": "1.4.288"
+    },
+    "pjpd": {
+      "kind": "release",
+      "version": "0.1.1",
+      "releases": {
+        "0.1.0": {
+          "msi": "27e1df512ab8f492033beff08ab92d46934f77b6b6ae107d8335e81b550e80de",
+          "zip": "7f1e90fe57461622e1c17010cf2b756548a82a547e82c2720092d80d0baf2b5c",
+          "tree": "a0e3db333467c2363aabb5c2648e155438244bc9276fe2446963c4931d1192c5"
+        },
+        "0.1.1": {
+          "msi": "7f114944704097adf76dc6568dbb88ad6093e8b1ed9f975fffbaa7252c2afb6e",
+          "zip": "22a1a229f19229dcb448fa7cf74d920c13beac06b836fa2a89f485d7203de594",
+          "tree": "c5eb775d2db2b7d53ce9c4ead0af57b1957988681ba5f667959e6bdd1587e66f"
+        }
+      }
+    },
+    "starship": {
+      "kind": "winget",
+      "package_id": "Starship.Starship",
+      "version": "1.28.1"
+    },
+    "t3-code": {
+      "kind": "winget",
+      "package_id": "T3Tools.T3Code",
+      "version": "0.1.11"
+    },
+    "tailscale": {
+      "kind": "winget",
+      "package_id": "Tailscale.Tailscale",
+      "version": "1.106.4"
+    },
+    "thorium": {
+      "kind": "winget",
+      "package_id": "EDRLab.Thorium",
+      "version": "3.5.1"
+    },
+    "type-clipboard": {
+      "kind": "release",
+      "version": "0.2.1",
+      "releases": {
+        "0.1.0": {
+          "exe": "6788930f8c18aa1c786297f7a40044ab94931449a84d51fabaa5a5c45457c840"
+        },
+        "0.2.0": {
+          "exe": "5335259f39fc68163087307159eaa2c5ee283fd31f014dfa9b79c68aef3cac15"
+        },
+        "0.2.1": {
+          "exe": "a0c94c37a186d5f57c3c07a6ec2c3371c80fe2543ce6dfacda9027b559241be3"
+        }
+      }
+    },
+    "winget": {
+      "kind": "release",
+      "version": "1.30.310",
+      "releases": {
+        "1.30.310": {
+          "bundle": "152d6e355abd8c17e2fd13fef2c65e795b9a83822a5c5af63dc79f787d099904",
+          "dependencies": "bf52a403c3d70cac68bfe3fd7dfefb497bd94e314fb77d33d5abfc3a35a4f8fd"
+        }
+      }
+    }
+  }
+}

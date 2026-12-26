@@ -31,23 +31,36 @@ Windows PowerShell 5.1 と PowerShell 7 の両方で動く書き方にする。
 #>
 [CmdletBinding()]
 param(
-    # dotfiles-ref.LINT.IfChange(opentofu-version)
-    [string]$Version = '1.13.12',
-    # dotfiles-ref.LINT.ThenChange(.github/workflows/win-tofu.yml:opentofu-version)
+    [string]$Version = '',
     [switch]$Check,
     [switch]$IfMissing,
     [string]$InstallDir = ''
 )
 
+$script:OpenTofuScriptRoot = $PSScriptRoot
+$winPinsHelper = @(
+    (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'pins') 'WinPins.ps1'),
+    (Join-Path $PSScriptRoot 'WinPins.ps1')
+) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $winPinsHelper) {
+    $missing = "固定版の読み込みヘルパー (WinPins.ps1) が $PSScriptRoot に無い。dotfiles apply で配り直す"
+    if ($MyInvocation.InvocationName -eq '.') { throw $missing }
+    Write-Host $missing -ForegroundColor Red
+    exit 2
+}
+. $winPinsHelper
+
 # ---------------------------------------------------------------------------
 # 副作用の無い関数 (Install-OpenTofu.Tests.ps1 で確かめる)
 # ---------------------------------------------------------------------------
 
-# 版ごとの windows_amd64.zip の SHA-256 (公式 tofu_<版>_SHA256SUMS の値。小文字の 64 桁 16 進)。
+function Get-OpenTofuDefaultVersion {
+    Get-WinPinVersion -Name 'opentofu' -ScriptRoot $script:OpenTofuScriptRoot
+}
+
+# 版ごとの windows_amd64.zip の SHA-256 (win/pins.json の tools.opentofu.releases から読む)。
 function Get-OpenTofuReleases {
-    [ordered]@{
-        '1.13.12' = '94cda459f6162a50fe1885dfc56ef38fd5407bccc61eea54bad82259d8397489'
-    }
+    Get-WinPinReleaseStringMap -Name 'opentofu' -Field 'windows_amd64' -ScriptRoot $script:OpenTofuScriptRoot
 }
 
 # zip から展開・配置する必須ファイル
@@ -500,6 +513,7 @@ function Save-OpenTofuPackage {
 
 function Invoke-InstallOpenTofu {
     param([string]$Version, [switch]$Check, [switch]$IfMissing, [string]$InstallDir)
+    if (-not $Version) { $Version = Get-OpenTofuDefaultVersion }
     $releases = Get-OpenTofuReleases
     if (-not $releases.Contains($Version)) {
         Write-Host "版 $Version の SHA-256 が Install-OpenTofu.ps1 の表 (Get-OpenTofuReleases) に無い。表にある版: $(@($releases.Keys) -join ', ')"

@@ -98,11 +98,10 @@ function Get-ParamDefault {
     $param = $ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq $Name }
     $param.DefaultValue.Extent.Text
 }
-Test-Case '-Version の既定値は 0.1.1 で表にある' "True '0.1.1'" {
-    $raw = Get-ParamDefault 'Version'
-    $val = $raw.Trim("'")
+Test-Case 'win/pins.json の固定版は 0.1.1 で表にある' 'True 0.1.1' {
+    $val = Get-PjpdDefaultVersion
     (Get-PjpdReleases).Contains($val)
-    $raw
+    $val
 }
 Test-Case '-Method の既定値は msi' "'msi'" { Get-ParamDefault 'Method' }
 Test-Case '-JsonDispatcher の既定値は $true' '$true' { Get-ParamDefault 'JsonDispatcher' }

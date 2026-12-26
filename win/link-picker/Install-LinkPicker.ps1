@@ -68,7 +68,7 @@ MSI で UserPath (置き場所をユーザーの PATH の末尾に足す) も入
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '0.1.2',
+    [string]$Version = '',
     [switch]$Check,
     [string]$InstallDir = '',
     [ValidateSet('msi', 'zip')]
@@ -77,31 +77,41 @@ param(
     [switch]$UserPath
 )
 
+$script:LinkPickerScriptRoot = $PSScriptRoot
+$winPinsHelper = @(
+    (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'pins') 'WinPins.ps1'),
+    (Join-Path $PSScriptRoot 'WinPins.ps1')
+) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $winPinsHelper) {
+    $missing = "固定版の読み込みヘルパー (WinPins.ps1) が $PSScriptRoot に無い。dotfiles apply で配り直す"
+    if ($MyInvocation.InvocationName -eq '.') { throw $missing }
+    Write-Host $missing -ForegroundColor Red
+    exit 2
+}
+. $winPinsHelper
+
 # ---------------------------------------------------------------------------
 # 副作用の無い関数 (Install-LinkPicker.Tests.ps1 で確かめる)
 # ---------------------------------------------------------------------------
 
-# 版ごとの値。
-#   Msi          Release に置いた link-picker-windows-x64.msi.sha256 の中身 (小文字の 16 進)
-#   Zip          Release に置いた link-picker-windows-x64.zip.sha256 の中身
-#   Exe          zip の link-picker-windows-x64\link-picker.exe (と MSI で置く link-picker.exe) の SHA-256。入っている版を決めるのに使う
-#   ProductCode  その版の Release の MSI の ProductCode (MSI は build ごとに作る)。登録の ProductCode と比べ、同じ版の別の build を見分ける
-# 版を上げるときは行を足して -Version の既定値を変える。古い版の行は、入っている版を名前で出すために残す
+function Get-LinkPickerDefaultVersion {
+    Get-WinPinVersion -Name 'link-picker' -ScriptRoot $script:LinkPickerScriptRoot
+}
+
+# 版ごとの値 (win/pins.json の tools.link-picker.releases から読む)。
 function Get-LinkPickerReleases {
-    [ordered]@{
-        '0.1.0' = @{
-            Msi         = 'a6e9931030722cdc32e3ca083f71eb0c699d26a0cd6c889549fb41988df50c73'
-            Zip         = '13b7ac59320879bd581407676319b6ae96a60e3c95ed46dbc5cfce38d8d6805d'
-            Exe         = '110d139eff529229e37f895bb052c81ba0c32185b16cbcd199a5f47f433d01e6'
-            ProductCode = '{8EDF0C67-8F9F-4B17-895E-14AC633E5D3E}'
-        }
-        '0.1.2' = @{
-            Msi         = '508475b89972631b32e4a6afa153211146e328d72936b4b4bb35fc7749ccd491'
-            Zip         = '152770d86b631173f7e3a40bb6c713110ff2203e2a1980860b35a58628cdac52'
-            Exe         = 'ddaf4e86611012d0ca63d67fce720a45c6d5473b0e050f369f8b9e204c4ca2c6'
-            ProductCode = '{EA369A20-F47E-4D9A-9C0E-9F398390DB53}'
-        }
+    $raw = Get-WinPinReleases -Name 'link-picker' -ScriptRoot $script:LinkPickerScriptRoot
+    $out = [ordered]@{}
+    foreach ($ver in $raw.Keys) {
+        $src = $raw[$ver]
+        $entry = @{}
+        if ($src.Contains('msi') -and $src['msi']) { $entry['Msi'] = [string]$src['msi'] }
+        if ($src.Contains('zip') -and $src['zip']) { $entry['Zip'] = [string]$src['zip'] }
+        if ($src.Contains('exe') -and $src['exe']) { $entry['Exe'] = [string]$src['exe'] }
+        if ($src.Contains('product_code') -and $src['product_code']) { $entry['ProductCode'] = [string]$src['product_code'] }
+        $out[$ver] = $entry
     }
+    $out
 }
 
 # 版の Release の MSI か zip の URL
@@ -1087,6 +1097,7 @@ function Invoke-InstallLinkPicker {
         [switch]$DesktopShortcut,
         [switch]$UserPath
     )
+    if (-not $Version) { $Version = Get-LinkPickerDefaultVersion }
     $releases = Get-LinkPickerReleases
     if (-not $releases.Contains($Version)) {
         Write-Host "版 $Version の SHA-256 が Install-LinkPicker.ps1 の表 (Get-LinkPickerReleases) に無い。表にある版: $(@($releases.Keys) -join ', ')"

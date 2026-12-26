@@ -41,23 +41,36 @@ Windows PowerShell 5.1 と PowerShell 7 の両方で動く書き方にする。
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '596.0.1',
+    [string]$Version = '',
     [switch]$Check,
     [switch]$IfMissing,
     [string]$InstallDir = ''
 )
 
+$script:GcloudScriptRoot = $PSScriptRoot
+$winPinsHelper = @(
+    (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'pins') 'WinPins.ps1'),
+    (Join-Path $PSScriptRoot 'WinPins.ps1')
+) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $winPinsHelper) {
+    $missing = "固定版の読み込みヘルパー (WinPins.ps1) が $PSScriptRoot に無い。dotfiles apply で配り直す"
+    if ($MyInvocation.InvocationName -eq '.') { throw $missing }
+    Write-Host $missing -ForegroundColor Red
+    exit 2
+}
+. $winPinsHelper
+
 # ---------------------------------------------------------------------------
 # 副作用の無い関数 (Install-Gcloud.Tests.ps1 で確かめる)
 # ---------------------------------------------------------------------------
 
-# 版ごとの bundled-python zip の SHA-256 (実アーカイブから計測した固定値。小文字の 64 桁 16 進)。
-# 版を上げるときは行を足して -Version の既定値を変える。
+function Get-GcloudDefaultVersion {
+    Get-WinPinVersion -Name 'gcloud' -ScriptRoot $script:GcloudScriptRoot
+}
+
+# 版ごとの bundled-python zip の SHA-256 (win/pins.json の tools.gcloud.releases から読む)。
 function Get-GcloudReleases {
-    [ordered]@{
-        '596.0.0' = 'd3ec9c13944f990fc63069251175f5a431141152255ba3deac224dc1d9019bc7'
-        '596.0.1' = '8be90bd934a9b0f896f18ac287bddbbd57ff67ba8a0017ba851968d09aac027f'
-    }
+    Get-WinPinReleaseStringMap -Name 'gcloud' -Field 'zip' -ScriptRoot $script:GcloudScriptRoot
 }
 
 # 32 bit の PowerShell から呼ばれても OS の arch を見る (PROCESSOR_ARCHITEW6432 が先)
@@ -739,6 +752,7 @@ function Save-GcloudPackage {
 
 function Invoke-InstallGcloud {
     param([string]$Version, [switch]$Check, [switch]$IfMissing, [string]$InstallDir)
+    if (-not $Version) { $Version = Get-GcloudDefaultVersion }
     $releases = Get-GcloudReleases
     if (-not $releases.Contains($Version)) {
         Write-Host "版 $Version の SHA-256 が Install-Gcloud.ps1 の表 (Get-GcloudReleases) に無い。表にある版: $(@($releases.Keys) -join ', ')"

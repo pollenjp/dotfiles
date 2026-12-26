@@ -16,6 +16,18 @@ src = "powershell/dotfiles.ps1"
 dst = "%USERPROFILE%/.config/powershell/dotfiles.ps1"
 hint = "開いている PowerShell は . $PROFILE で読み直す ($PROFILE への読み込みの 1 行は、同じ dotfiles apply の手順 powershell-profile が足す)"
 
+# Windows 固定版・SHA-256 の正本 (win/pins.json) と PowerShell 読み込みヘルパー (win/pins/WinPins.ps1)。
+# 配った Install-*.ps1 は、リポジトリ外で単体実行されたとき隣 (%USERPROFILE%\.config\powershell\pins.json) を読む
+[[files]]
+src = "pins.json"
+dst = "%USERPROFILE%/.config/powershell/pins.json"
+hint = "手で打つ Install-* が読む固定版・SHA-256 の正本 (リポジトリ内から実行するときは win/pins.json を読む)"
+
+[[files]]
+src = "pins/WinPins.ps1"
+dst = "%USERPROFILE%/.config/powershell/WinPins.ps1"
+hint = "Install-* が win/pins.json を読む共通ヘルパー (打つものではない)。開いている PowerShell の読み直しは要らない"
+
 # winget の portable の道具の入口 (Install-*.ps1) の共通の枠。配った入口は隣のこの ps1 を dot-source する (clone の入口は win/winget/ のもの。
 # README.md の「winget の portable の道具」)。入口と同じ所へ配る
 [[files]]

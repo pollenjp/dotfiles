@@ -48,7 +48,7 @@ vs-buildtools・rustup は「bootstrap の固定した版の新しい版が出�
   ユーザーに伝える (定期実行なら PR の本文に書く)
 - herdr-app を上げるときは、増えた・変わった既定のキーも同じ PR で `win/herdr-app/keys.json`・`keys.defaults.json` に写す (「固定した版を
   上げる」の 3。上げても既定のキーは足されないため)
-- winget の portable の道具 (`ntn`・`ghq`・`fzf`・`starship`・`mise`) は、`Install-*.ps1` の `$packageId` の行を残し、上げる版の manifest
+- winget の portable の道具 (`ntn`・`ghq`・`fzf`・`starship`・`mise`) は、`win/pins.json` の `tools.<名前>.package_id`・`version` を直し、上げる版の manifest
   (`microsoft/winget-pkgs` の `<ID>.installer.yaml`) の `Dependencies` が変わっていないかも見る。依存を入れる道具 (`--skip-dependencies` を
   付けない道具) に依存が増えたら、道具の表の `InstallerType` を `$null` にする (`win/README.md` の「道具を足す」の 3)
 - テスト (名前ごとの ps1 のテストと build) は `deps.toml` の `[[checks]]` にあり、依存の更新の skill が PR の前に流す

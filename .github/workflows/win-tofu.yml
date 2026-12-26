@@ -8,7 +8,7 @@ on:
     paths:
       - "win/tofu/**"
       - "win/opentofu/**"
-      - "win/*/Install-*.ps1"
+      - "win/pins.json"
       - "win/claude-code/t3/**"
       - "win/runner/groups.json"
       - ".github/mise.toml"
@@ -18,7 +18,7 @@ on:
     paths:
       - "win/tofu/**"
       - "win/opentofu/**"
-      - "win/*/Install-*.ps1"
+      - "win/pins.json"
       - "win/claude-code/t3/**"
       - "win/runner/groups.json"
       - ".github/mise.toml"
@@ -49,14 +49,12 @@ jobs:
           install_args: --locked
           minimum_release_age: "7d"
 
-      - name: Install OpenTofu v1.13.12 (SHA-256 verified)
+      - name: Install OpenTofu (SHA-256 verified from win/pins.json)
         shell: bash
         run: |
           set -euo pipefail
-          # dotfiles-ref.LINT.IfChange(opentofu-version)
-          ver="1.13.12"
-          # dotfiles-ref.LINT.ThenChange(win/opentofu/Install-OpenTofu.ps1:opentofu-version)
-          want="8b3aaaedb04ee0744419d9af85b19f86f7c2e9573c1624bb6cadd3d7ed4634db"
+          ver=$(jq -er '.tools.opentofu.version' win/pins.json)
+          want=$(jq -er --arg v "${ver}" '.tools.opentofu.releases[$v].linux_amd64' win/pins.json)
           zip="${RUNNER_TEMP}/tofu_${ver}_linux_amd64.zip"
           curl -fsSL -o "${zip}" "https://github.com/opentofu/opentofu/releases/download/v${ver}/tofu_${ver}_linux_amd64.zip"
           got=$(sha256sum "${zip}" | awk '{print $1}')

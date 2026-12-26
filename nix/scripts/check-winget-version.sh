@@ -4,34 +4,34 @@
 # Windows で winget の版を固定しているもの (OpenSSH・Google 日本語入力・ntn・Tailscale・ghq・fzf・starship・mise と、bootstrap が
 # 入れる Git for Windows・GitHub CLI・PowerShell 7・Visual Studio Build Tools・rustup) が、winget の最新に追いついているかを確かめる。
 #
-#   check-winget-version.sh <名前> [<Install-*.ps1> [<skipped-versions.txt>]]
-#   check-winget-version.sh --json [--dates] <名前> [<Install-*.ps1> [<skipped-versions.txt>]]
-#   check-winget-version.sh --json --offline <名前> [<Install-*.ps1> [<skipped-versions.txt>]]
+#   check-winget-version.sh <名前> [<pins.json か Install-Bootstrap.ps1> [<skipped-versions.txt>]]
+#   check-winget-version.sh --json [--dates] <名前> [<pins.json か Install-Bootstrap.ps1> [<skipped-versions.txt>]]
+#   check-winget-version.sh --json --offline <名前> [<pins.json か Install-Bootstrap.ps1> [<skipped-versions.txt>]]
 #
-#   名前                    固定した版を書く ps1 (repo の win/ から)                  出た日 (猶予を数える起点)
-#   openssh                 openssh/Install-OpenSSH.ps1                              GitHub (PowerShell/Win32-OpenSSH) の release
-#   google-japanese-input   google-japanese-input/Install-GoogleJapaneseInput.ps1    winget-pkgs に載った日
-#   ntn                     ntn/Install-Ntn.ps1                                      winget-pkgs に載った日
-#   tailscale               tailscale/Install-Tailscale.ps1                          winget-pkgs に載った日
-#   ghq                     ghq/Install-Ghq.ps1                                      winget-pkgs に載った日
-#   fzf                     fzf/Install-Fzf.ps1                                      winget-pkgs に載った日
-#   starship                starship/Install-Starship.ps1                            winget-pkgs に載った日
-#   mise                    mise/Install-Mise.ps1                                    winget-pkgs に載った日
-#   agy                     agy/Install-Agy.ps1                                      winget-pkgs に載った日
-#   thorium                 thorium/Install-Thorium.ps1                              winget-pkgs に載った日
-#   orca                    orca/Install-Orca.ps1                                    winget-pkgs に載った日
-#   glab                    glab/Install-Glab.ps1                                    winget-pkgs に載った日
-#   aws-cli                 aws-cli/Install-AwsCli.ps1                               winget-pkgs に載った日
+#   名前                    固定した版を書く場所 (repo の win/ から)                 出た日 (猶予を数える起点)
+#   openssh                 pins.json (tools.openssh)                                GitHub (PowerShell/Win32-OpenSSH) の release
+#   google-japanese-input   pins.json (tools.google-japanese-input)                  winget-pkgs に載った日
+#   ntn                     pins.json (tools.ntn)                                    winget-pkgs に載った日
+#   tailscale               pins.json (tools.tailscale)                              winget-pkgs に載った日
+#   ghq                     pins.json (tools.ghq)                                    winget-pkgs に載った日
+#   fzf                     pins.json (tools.fzf)                                    winget-pkgs に載った日
+#   starship                pins.json (tools.starship)                               winget-pkgs に載った日
+#   mise                    pins.json (tools.mise)                                   winget-pkgs に載った日
+#   agy                     pins.json (tools.agy)                                    winget-pkgs に載った日
+#   thorium                 pins.json (tools.thorium)                                winget-pkgs に載った日
+#   orca                    pins.json (tools.orca)                                   winget-pkgs に載った日
+#   glab                    pins.json (tools.glab)                                   winget-pkgs に載った日
+#   aws-cli                 pins.json (tools.aws-cli)                                winget-pkgs に載った日
 #   git                     bootstrap/Install-Bootstrap.ps1 (-GitVersion)            GitHub (git-for-windows/git) の release
 #   gh                      bootstrap/Install-Bootstrap.ps1 (-GhVersion)             GitHub (cli/cli) の release
 #   pwsh                    bootstrap/Install-Bootstrap.ps1 (-PwshVersion)           winget-pkgs に載った日 (7.6 の線の版だけを読む)
 #   vs-buildtools           bootstrap/Install-Bootstrap.ps1 (-VsBuildToolsVersion)   winget-pkgs に載った日
 #   rustup                  bootstrap/Install-Bootstrap.ps1 (-RustupVersion)         winget-pkgs に載った日
 #
-# ps1 から、-Version の既定値 (固定した版) と $packageId (winget のパッケージ ID) を読む。どちらも
+# bootstrap 以外の 13 ツールは win/pins.json の tools.<名前> (version と package_id) から読む。どちらも
 # 書くのはそこ 1 か所だけ。それを winget-pkgs (winget の索引の元) の manifests/<頭文字>/<ID の . を / に>/<版>/
 # の並びと比べる。GitHub の GraphQL API で読むので (下の「GitHub の問い合わせ」)、Windows も winget も要らない。見送りの一覧は
-# ps1 の隣の skipped-versions.txt。
+# win/<名前>/skipped-versions.txt。
 # bootstrap の 5 つは 1 つの ps1 (win/bootstrap/Install-Bootstrap.ps1) で持つので、読む param と ID の変数の名前が名前ごとに
 # 違い (-GitVersion と $gitPackageId など。下の version_param・id_var)、見送りの一覧は win/bootstrap/skipped-versions/<名前>.txt。
 #
@@ -178,13 +178,13 @@ usage() {
 Windows で winget の版を固定しているものが、winget の最新に追いついているかを確かめる。
 
 使い方:
-  check-winget-version.sh <名前> [<Install-*.ps1> [<skipped-versions.txt>]]
-  check-winget-version.sh --json [--dates] <名前> [<Install-*.ps1> [<skipped-versions.txt>]]
-  check-winget-version.sh --json --offline <名前> [<Install-*.ps1> [<skipped-versions.txt>]]
+  check-winget-version.sh <名前> [<pins.json か Install-Bootstrap.ps1> [<skipped-versions.txt>]]
+  check-winget-version.sh --json [--dates] <名前> [<pins.json か Install-Bootstrap.ps1> [<skipped-versions.txt>]]
+  check-winget-version.sh --json --offline <名前> [<pins.json か Install-Bootstrap.ps1> [<skipped-versions.txt>]]
 
   名前: openssh・google-japanese-input・ntn・tailscale・ghq・fzf・starship・mise・agy・thorium・orca・glab・aws-cli・git・gh・pwsh・vs-buildtools・rustup
-  ps1 と見送りの一覧の既定は、repo の win/<名前>/ の Install-*.ps1 と skipped-versions.txt。git・gh・pwsh・vs-buildtools・rustup は
-  win/bootstrap/Install-Bootstrap.ps1 と win/bootstrap/skipped-versions/<名前>.txt。
+  固定した版の既定は repo の win/pins.json、見送りの一覧の既定は win/<名前>/skipped-versions.txt。
+  git・gh・pwsh・vs-buildtools・rustup は win/bootstrap/Install-Bootstrap.ps1 と win/bootstrap/skipped-versions/<名前>.txt。
 
   --json:     固定した版より新しい winget の版を JSON で出す (知らせるかは決めない。--dates で出た日も引く)
   --offline:  --json で、ネットワークを使わずに固定した版とパッケージ ID だけを出す (newer は null)
@@ -254,11 +254,12 @@ pinned_version_re=''
 # 候補の線 (空ならどの版も読む)。決めた名前は、winget-pkgs の版のうち、これに合う版だけを読む (series_desc は「winget の版」の行に添える文)
 series_re=''
 series_desc=''
-# ps1 の中の、固定した版の param の名前と、パッケージ ID の変数の名前 (bootstrap の 5 つは名前ごとに違う)。ps1 と見送りの一覧の
-# 既定の場所は、repo の win/ からのパス
+# 固定した版とパッケージ ID の読み先 (pins: win/pins.json / ps1: win/bootstrap/Install-Bootstrap.ps1)。
+# bootstrap の 5 つは ps1 の param と変数名 (version_param・id_var) を名前ごとに持つ
+pin_source=pins
 version_param=Version
 id_var=packageId
-ps1_rel=''
+pin_rel=pins.json
 skipped_rel=''
 case ${name} in
   openssh)
@@ -429,8 +430,9 @@ case ${name} in
     ;;
   git)
     title='Windows の Git for Windows'
+    pin_source=ps1
     ps1_name=Install-Bootstrap.ps1
-    ps1_rel=bootstrap/Install-Bootstrap.ps1
+    pin_rel=bootstrap/Install-Bootstrap.ps1
     skipped_rel=bootstrap/skipped-versions/git.txt
     version_param=GitVersion
     id_var=gitPackageId
@@ -453,8 +455,9 @@ case ${name} in
     ;;
   gh)
     title='Windows の GitHub CLI'
+    pin_source=ps1
     ps1_name=Install-Bootstrap.ps1
-    ps1_rel=bootstrap/Install-Bootstrap.ps1
+    pin_rel=bootstrap/Install-Bootstrap.ps1
     skipped_rel=bootstrap/skipped-versions/gh.txt
     version_param=GhVersion
     id_var=ghPackageId
@@ -474,8 +477,9 @@ case ${name} in
     ;;
   pwsh)
     title='Windows の PowerShell 7'
+    pin_source=ps1
     ps1_name=Install-Bootstrap.ps1
-    ps1_rel=bootstrap/Install-Bootstrap.ps1
+    pin_rel=bootstrap/Install-Bootstrap.ps1
     skipped_rel=bootstrap/skipped-versions/pwsh.txt
     version_param=PwshVersion
     id_var=pwshPackageId
@@ -497,8 +501,9 @@ case ${name} in
     ;;
   vs-buildtools)
     title='Windows の Visual Studio Build Tools 2022'
+    pin_source=ps1
     ps1_name=Install-Bootstrap.ps1
-    ps1_rel=bootstrap/Install-Bootstrap.ps1
+    pin_rel=bootstrap/Install-Bootstrap.ps1
     skipped_rel=bootstrap/skipped-versions/vs-buildtools.txt
     version_param=VsBuildToolsVersion
     id_var=vsBuildToolsPackageId
@@ -513,8 +518,9 @@ case ${name} in
     ;;
   rustup)
     title='Windows の rustup'
+    pin_source=ps1
     ps1_name=Install-Bootstrap.ps1
-    ps1_rel=bootstrap/Install-Bootstrap.ps1
+    pin_rel=bootstrap/Install-Bootstrap.ps1
     skipped_rel=bootstrap/skipped-versions/rustup.txt
     version_param=RustupVersion
     id_var=rustupPackageId
@@ -548,11 +554,20 @@ else
 fi
 install_cmd=${ps1_name%.ps1}
 
-ps1=${args[1]:-${repo_dir}/win/${ps1_rel:-${name}/${ps1_name}}}
+pin_file=${args[1]:-${repo_dir}/win/${pin_rel}}
 skipped_file=${args[2]:-${repo_dir}/win/${skipped_rel:-${name}/skipped-versions.txt}}
 # 出力では、repo の中のファイルを repo からのパスで見せる (CI ではランナーの長いパスになるため)
-ps1_label=${ps1#"${repo_dir}/"}
+pin_label=${pin_file#"${repo_dir}/"}
 skipped_label=${skipped_file#"${repo_dir}/"}
+if [[ ${pin_source} == pins ]]; then
+  pin_where="${pin_label} の tools.${name}.version"
+  pin_change="${pin_where} を変える"
+  id_where="${pin_label} の tools.${name}.package_id"
+else
+  pin_where="${pin_label} の -${version_param} の既定値"
+  pin_change="${pin_where}を変える"
+  id_where="${pin_label} の \$${id_var}"
+fi
 
 # GitHub Actions の中なら、実行の画面の先頭に出る ::<$1> の行 (error か notice) を出す (workflow command)。
 # 本文の % と改行は、GitHub の決まりどおりに書き換える
@@ -600,32 +615,49 @@ for c in "${needed[@]}"; do
   fi
 done
 
-# ps1 から、固定した版 (param の [string]$<version_param> = '<版>') とパッケージ ID ($<id_var> = '<ID>') を読む
-if [[ ! -r ${ps1} ]]; then
-  cannot_check "${ps1_name} が読めません: ${ps1_label}"
-fi
+# 固定した版とパッケージ ID を読む (pins.json または Install-Bootstrap.ps1)
 pinned=""
-pinned_line=0
 package_id=""
-pinned_re="^[[:space:]]*\\[string\\][\$]${version_param}[[:space:]]*=[[:space:]]*'([^']*)'"
-id_re="^[[:space:]]*[\$]${id_var}[[:space:]]*=[[:space:]]*'([A-Za-z0-9][A-Za-z0-9.-]*)'"
-while IFS= read -r line || [[ -n ${line} ]]; do
-  if ((! pinned_line)) && [[ ${line} =~ ${pinned_re} ]]; then
-    pinned=${BASH_REMATCH[1]}
-    pinned_line=1
-  elif [[ -z ${package_id} && ${line} =~ ${id_re} ]]; then
-    package_id=${BASH_REMATCH[1]}
-  fi
-done <"${ps1}"
-if ((! pinned_line)); then
-  cannot_check "固定した版が読めません: ${ps1_label} に [string]\$${version_param} = '<版>' の行がありません。"
-fi
 pinned_form=${pinned_version_re:-${version_re}}
-if [[ ! ${pinned} =~ ${pinned_form} ]]; then
-  cannot_check "固定した版が読めません: ${ps1_label} の -${version_param} の既定値 '${pinned}' が ${title} の版の形ではありません (例: ${version_example})。"
-fi
-if [[ -z ${package_id} ]]; then
-  cannot_check "パッケージ ID が読めません: ${ps1_label} に \$${id_var} = '<ID>' の行がありません。"
+if [[ ${pin_source} == pins ]]; then
+  if [[ ! -r ${pin_file} ]] || ! jq -e 'type == "object"' "${pin_file}" &>/dev/null; then
+    cannot_check "pins.json が読めません (無い・JSON でない): ${pin_label}"
+  fi
+  pinned=$(jq -r --arg n "${name}" '.tools[$n].version | if type == "string" then . else "" end' "${pin_file}")
+  if [[ -z ${pinned} ]]; then
+    cannot_check "固定した版が読めません: ${pin_label} の tools.${name}.version がありません。"
+  fi
+  if [[ ! ${pinned} =~ ${pinned_form} ]]; then
+    cannot_check "固定した版が読めません: ${pin_label} の tools.${name}.version の値 '${pinned}' が ${title} の版の形ではありません (例: ${version_example})。"
+  fi
+  package_id=$(jq -r --arg n "${name}" '.tools[$n].package_id | if type == "string" then . else "" end' "${pin_file}")
+  if [[ ! ${package_id} =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]; then
+    cannot_check "パッケージ ID が読めません: ${pin_label} の tools.${name}.package_id がありません。"
+  fi
+else
+  if [[ ! -r ${pin_file} ]]; then
+    cannot_check "${ps1_name} が読めません: ${pin_label}"
+  fi
+  pinned_line=0
+  pinned_re="^[[:space:]]*\\[string\\][\$]${version_param}[[:space:]]*=[[:space:]]*'([^']*)'"
+  id_re="^[[:space:]]*[\$]${id_var}[[:space:]]*=[[:space:]]*'([A-Za-z0-9][A-Za-z0-9.-]*)'"
+  while IFS= read -r line || [[ -n ${line} ]]; do
+    if ((! pinned_line)) && [[ ${line} =~ ${pinned_re} ]]; then
+      pinned=${BASH_REMATCH[1]}
+      pinned_line=1
+    elif [[ -z ${package_id} && ${line} =~ ${id_re} ]]; then
+      package_id=${BASH_REMATCH[1]}
+    fi
+  done <"${pin_file}"
+  if ((! pinned_line)); then
+    cannot_check "固定した版が読めません: ${pin_label} に [string]\$${version_param} = '<版>' の行がありません。"
+  fi
+  if [[ ! ${pinned} =~ ${pinned_form} ]]; then
+    cannot_check "固定した版が読めません: ${pin_label} の -${version_param} の既定値 '${pinned}' が ${title} の版の形ではありません (例: ${version_example})。"
+  fi
+  if [[ -z ${package_id} ]]; then
+    cannot_check "パッケージ ID が読めません: ${pin_label} に \$${id_var} = '<ID>' の行がありません。"
+  fi
 fi
 # winget-pkgs の置き場所: manifests/<ID の頭文字 (小文字)>/<ID の . を / にしたもの>
 initial=${package_id:0:1}
@@ -659,8 +691,8 @@ fi
 # --json --offline: repo の中のファイルから読めたものだけを JSON で出して終わる (ネットワークに出ない)
 if ((offline)); then
   jq -cn --arg name "${name}" --arg title "${title}" --arg id "${package_id}" --arg pinned "${pinned}" \
-    --arg ps1 "${ps1_label}" --arg skipped "${skipped_label}" --arg section "${readme_section}" --arg from "${dates_from}" '{
-      name: $name, title: $title, packageId: $id, pinned: $pinned, pinnedFile: $ps1, skippedFile: $skipped,
+    --arg pin "${pin_label}" --arg skipped "${skipped_label}" --arg section "${readme_section}" --arg from "${dates_from}" '{
+      name: $name, title: $title, packageId: $id, pinned: $pinned, pinnedFile: $pin, skippedFile: $skipped,
       pinnedListed: null, readmeSection: $section, datesFrom: $from, datesChecked: false, datesProblem: null, newer: null
     }'
   exit 0
@@ -1066,9 +1098,9 @@ if ((json)); then
     checked=true
   fi
   jq -cn --slurpfile newer "${tmp}/newer.jsonl" --arg name "${name}" --arg title "${title}" --arg id "${package_id}" \
-    --arg pinned "${pinned}" --arg ps1 "${ps1_label}" --arg skipped "${skipped_label}" --argjson listed "${listed}" \
+    --arg pinned "${pinned}" --arg pin "${pin_label}" --arg skipped "${skipped_label}" --argjson listed "${listed}" \
     --arg section "${readme_section}" --arg from "${dates_from}" --argjson checked "${checked}" --arg problem "${dates_problem}" '{
-      name: $name, title: $title, packageId: $id, pinned: $pinned, pinnedFile: $ps1, skippedFile: $skipped,
+      name: $name, title: $title, packageId: $id, pinned: $pinned, pinnedFile: $pin, skippedFile: $skipped,
       pinnedListed: $listed, readmeSection: $section, datesFrom: $from, datesChecked: $checked,
       datesProblem: (if $problem == "" then null else $problem end), newer: $newer
     }'
@@ -1077,11 +1109,11 @@ fi
 
 findings=()
 echo "${title} (winget の ${package_id})"
-echo "  固定した版    : ${pinned} (${ps1_label} の -${version_param} の既定値)"
+echo "  固定した版    : ${pinned} (${pin_where})"
 
 if ((gone)); then
   echo "⚠ ${package_id} が winget-pkgs に無い (${gone_why})。winget で入れられない"
-  echo "    winget search ${search_word} で今のパッケージ ID を探し、${ps1_label} の \$${id_var} を直す"
+  echo "    winget search ${search_word} で今のパッケージ ID を探し、${id_where} を直す"
   findings+=("${package_id} が winget-pkgs に無い")
   annotate error "${findings[-1]}"
   exit 1
@@ -1123,7 +1155,7 @@ fi
 
 if ((! pinned_listed)); then
   echo "⚠ 固定した版 ${pinned} が winget-pkgs に無い。新しいマシンで ${install_cmd} が入れられない"
-  echo "    winget の版から選び直し、-${version_param} の既定値を変える (win/README.md の「${readme_section}」)"
+  echo "    winget の版から選び直し、${pin_change} (win/README.md の「${readme_section}」)"
   findings+=("固定した版 ${pinned} が winget-pkgs に無い")
 fi
 
@@ -1183,7 +1215,7 @@ if ((${#unskipped[@]})); then
         echo "    ${v} の ${notes_word}: ${url:-$(fallback_url "${v}")}"
       done
       echo "⚠ 上げるか見送るかを決める (win/README.md の「${readme_section}」):"
-      echo "    上げる: ${upgrade_before}${ps1_label} の -${version_param} の既定値を変える${upgrade_after}"
+      echo "    上げる: ${upgrade_before}${pin_change}${upgrade_after}"
       echo "    見送る: ${skipped_label} に「版 理由」を 1 行足す"
       findings+=("固定した版 ${pinned} より新しい ${unskipped[*]} が winget にある (上げるか見送るかを決める)")
     fi

@@ -3635,18 +3635,23 @@ mod tests {
 
     /// runner が読む字を探す ps1 の字 (コメントを除く)。winget の portable の道具の入口 (共通の枠 win/winget/WingetPortable.ps1 を
     /// `. $frame` で読む) は、締めの行・見張りの行・状態の表の見出しを枠が組むので、枠の字の `$($Tool.Name)`・`$($Tool.Command)`・
-    /// `$($Tool.PackageId)` を入口の表の値 (と `$packageId` の行) に替えて足す
-    fn script_text(repo: &Path, script: &str) -> (String, bool) {
+    /// `$($Tool.PackageId)` を入口の表の値と `win/pins.json` の `package_id` に替えて足す
+    fn script_text(repo: &Path, id: &str, script: &str) -> (String, bool) {
         let text = ps1_code(&std::fs::read_to_string(repo.join(script)).unwrap());
         if !text.lines().any(|l| l.trim() == ". $frame") {
             return (text, false);
         }
+        let pins = crate::pins::load_root(&repo.join(crate::pins::PINS_REL)).unwrap();
+        let pkg_id = crate::pins::tool_entry(&pins, id)
+            .and_then(|t| t.get("package_id"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_else(|| panic!("win/pins.json に tools.{id}.package_id が無い"));
         let frame =
             ps1_code(&std::fs::read_to_string(repo.join("win/winget/WingetPortable.ps1")).unwrap());
         let filled = frame
             .replace("$($Tool.Name)", &table_value(&text, "Name"))
             .replace("$($Tool.Command)", &table_value(&text, "Command"))
-            .replace("$($Tool.PackageId)", &table_value(&text, "$packageId"));
+            .replace("$($Tool.PackageId)", pkg_id);
         (format!("{text}{filled}"), true)
     }
 
@@ -3666,12 +3671,12 @@ mod tests {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
         let framed: Vec<&str> = SPECS
             .iter()
-            .filter(|s| script_text(&repo, s.script).1)
+            .filter(|s| script_text(&repo, s.id, s.script).1)
             .map(|s| s.id)
             .collect();
         assert_eq!(framed, vec!["ntn", "ghq", "fzf", "starship", "mise"]);
         for s in SPECS {
-            let (text, framed) = script_text(&repo, s.script);
+            let (text, framed) = script_text(&repo, s.id, s.script);
             if framed {
                 let header = match s.header {
                     Header::Contains(h) | Header::LineStartsWith(h) => h,

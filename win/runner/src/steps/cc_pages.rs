@@ -3,7 +3,7 @@
 //! config.toml) と nix/scripts/bootstrap-cc-pages.sh (clone して go build し、daemon を起こす) に当たる (dotfiles-private の
 //! docs/superpowers/specs/2026-12-09-win-cc-pages-design.md)。
 //!
-//! 1. exe: 版と zip の SHA-256 を `win/cc-pages/release.json` に固定する (自作の OSS なので type-clipboard・op-reason と同じく公開からの猶予を
+//! 1. exe: 版と zip の SHA-256 を `win/pins.json` の `tools.cc-pages` に固定する (自作の OSS なので type-clipboard・op-reason と同じく公開からの猶予を
 //!    置かず、中身を SHA-256 で固定する。runner が動くときに clone から読む)。この PC の CPU (amd64・arm64) の zip
 //!    (`cc-pages-windows-<arch>.zip`) を Release (tag `v<版>`) から落とし、SHA-256 を固定した値と比べ、解いた `cc-pages.exe` の `--version` が
 //!    固定した版を名乗るのを確かめてから `%LOCALAPPDATA%\dotfiles\bin\cc-pages.exe` に置く (動いている exe は退けてから置く)。置いた版・zip と
@@ -51,7 +51,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 /// 版と zip の SHA-256 を固定したファイル (dotfiles の clone の中。runner が動くときに読む)
-pub const PIN_REL: &str = "win/cc-pages/release.json";
+pub const PIN_REL: &str = crate::pins::PINS_REL;
 /// Release の download URL の根 (REST API は呼ばない)
 pub const BASE_URL: &str = "https://github.com/pollenjp/cc-pages/releases/download";
 /// 道具の名前 (exe は `cc-pages.exe`)
@@ -303,7 +303,7 @@ pub fn exe_name() -> String {
     format!("{TOOL}{}", std::env::consts::EXE_SUFFIX)
 }
 
-/// 版と zip の SHA-256 の固定 (`win/cc-pages/release.json`)。
+/// 版と zip の SHA-256 の固定 (`win/pins.json` の `tools.cc-pages`)。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pin {
     /// 版 (`MAJOR.MINOR.PATCH`。頭に v を付けない)。None は固定していない (Release が出る前)
@@ -314,13 +314,6 @@ pub struct Pin {
 
 /// 固定できる CPU (zip の名前の `<arch>`)
 pub const ARCHES: [&str; 2] = ["amd64", "arm64"];
-
-/// 64 字の小文字の 16 進か (sha256)
-fn is_sha256(s: &str) -> bool {
-    s.len() == 64
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
 
 /// 版の字か (`MAJOR.MINOR.PATCH` に、`-` で始まる pre-release を足してよい。頭に v を付けない)
 pub fn version_ok(v: &str) -> bool {
@@ -340,20 +333,29 @@ pub fn version_ok(v: &str) -> bool {
         })
 }
 
-/// release.json を読む (`{"version": <版 | null>, "sha256": {"amd64": <64 字 | null>, "arm64": <64 字 | null>}}`。知らないキー・形の違う値は誤り)
+/// `win/pins.json` の `tools.cc-pages` を読む (`{"tools": {"cc-pages": {"kind": "release", "version": <版 | null>, "releases": {<版>: {"amd64": <64 字 | null>, "arm64": <64 字 | null>}}}}}`。知らないキー・形の違う値は誤り)
 pub fn parse_pin(text: &str) -> Result<Pin, String> {
-    let v: serde_json::Value =
-        serde_json::from_str(text).map_err(|e| format!("JSON として読めない ({e})"))?;
-    let serde_json::Value::Object(top) = v else {
-        return Err("object ({…}) でない".to_string());
-    };
+    let root = crate::pins::parse_root(text)?;
+    let tools = root
+        .get("tools")
+        .and_then(serde_json::Value::as_object)
+        .ok_or_else(|| "tools が object ({…}) でない".to_string())?;
+    let top = tools
+        .get(TOOL)
+        .and_then(serde_json::Value::as_object)
+        .ok_or_else(|| format!("tools.{TOOL} が object ({{…}}) でない"))?;
     if let Some(k) = top
         .keys()
-        .find(|k| !["version", "sha256"].contains(&k.as_str()))
+        .find(|k| !["kind", "version", "releases"].contains(&k.as_str()))
     {
         return Err(format!(
-            "知らないキーがある: {k} (書けるのは version・sha256)"
+            "tools.{TOOL} に知らないキーがある: {k} (書けるのは kind・version・releases)"
         ));
+    }
+    if let Some(kind) = top.get("kind")
+        && kind.as_str() != Some("release")
+    {
+        return Err(format!("tools.{TOOL}.kind は \"release\" で書く"));
     }
     let version = match top.get("version") {
         None | Some(serde_json::Value::Null) => None,
@@ -366,33 +368,49 @@ pub fn parse_pin(text: &str) -> Result<Pin, String> {
         }
     };
     let mut sha256 = BTreeMap::new();
-    match top.get("sha256") {
+    match top.get("releases") {
         None | Some(serde_json::Value::Null) => {}
-        Some(serde_json::Value::Object(m)) => {
-            for (k, v) in m {
-                if !ARCHES.contains(&k.as_str()) {
-                    return Err(format!(
-                        "sha256 に知らない CPU がある: {k} (書けるのは {})",
-                        ARCHES.join("・")
-                    ));
-                }
-                match v {
-                    serde_json::Value::Null => {}
-                    serde_json::Value::String(s) if is_sha256(s) => {
-                        sha256.insert(k.clone(), s.clone());
+        Some(serde_json::Value::Object(rels)) => {
+            if let Some(ver) = &version {
+                match rels.get(ver) {
+                    None | Some(serde_json::Value::Null) => {}
+                    Some(serde_json::Value::Object(m)) => {
+                        for (k, v) in m {
+                            if !ARCHES.contains(&k.as_str()) {
+                                return Err(format!(
+                                    "releases.{ver} に知らない CPU がある: {k} (書けるのは {})",
+                                    ARCHES.join("・")
+                                ));
+                            }
+                            match v {
+                                serde_json::Value::Null => {}
+                                serde_json::Value::String(s) if crate::pins::is_sha256(s) => {
+                                    sha256.insert(k.clone(), s.clone());
+                                }
+                                _ => {
+                                    return Err(format!(
+                                        "releases.{ver}.{k} は 64 字の小文字の 16 進 (Release の .sha256 の頭) か null で書く"
+                                    ));
+                                }
+                            }
+                        }
                     }
-                    _ => {
+                    Some(_) => {
                         return Err(format!(
-                            "sha256 の {k} は 64 字の小文字の 16 進 (Release の .sha256 の頭) か null で書く"
+                            "releases.{ver} は {{\"amd64\": …, \"arm64\": …}} の形で書く"
                         ));
                     }
                 }
+            } else if !rels.is_empty() {
+                return Err(
+                    "version が null なのに releases がある (版と SHA-256 は一緒に書く)"
+                        .to_string(),
+                );
             }
         }
-        Some(_) => return Err("sha256 は {\"amd64\": …, \"arm64\": …} の形で書く".to_string()),
-    }
-    if version.is_none() && !sha256.is_empty() {
-        return Err("version が null なのに sha256 がある (版と SHA-256 は一緒に書く)".to_string());
+        Some(_) => {
+            return Err("releases は {<版>: {\"amd64\": …, \"arm64\": …}} の形で書く".to_string());
+        }
     }
     Ok(Pin { version, sha256 })
 }

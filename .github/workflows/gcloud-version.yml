@@ -1,6 +1,6 @@
 name: gcloud-version
 
-# Windows の Google Cloud CLI (gcloud。win/gcloud/Install-Gcloud.ps1) の固定した版を確かめ、
+# Windows の Google Cloud CLI (gcloud。win/pins.json の tools.gcloud) の固定した版を確かめ、
 # GCS (cloud-sdk-release) に公開から 7 日以上たった新しい版 (見送りの一覧に無いもの) が出たら落ちて知らせる。
 # 上げ方は win/README.md の「Google Cloud CLI (gcloud) の新しい版が出たとき」。
 
@@ -9,7 +9,7 @@ on:
     - cron: "37 22 * * 0"
   pull_request:
     paths:
-      - "win/gcloud/Install-Gcloud.ps1"
+      - "win/pins.json"
       - "win/gcloud/skipped-versions.txt"
       - "nix/scripts/check-gcloud-version.sh"
       - ".github/workflows/gcloud-version.yml"

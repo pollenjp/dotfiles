@@ -91,9 +91,9 @@ pub const NAMES: &[&str] = &[
 const CODEX: &str = "codex";
 /// Claude Code の名前 (`NAMES` の 1 つ。版は winget でなく、GitHub の release と nix/pkgs/claude-code/releases.json から読む)
 const CLAUDE_CODE: &str = "claude-code";
-/// Cua Driver の名前 (`NAMES` の 1 つ。版は winget でなく、trycua/cua の GitHub の release (`cua-driver-rs-v<X.Y.Z>`) と Install-CuaDriver.ps1 から読む)
+/// Cua Driver の名前 (`NAMES` の 1 つ。版は winget でなく、trycua/cua の GitHub の release (`cua-driver-rs-v<X.Y.Z>`) と win/pins.json から読む)
 const CUA_DRIVER: &str = "cua-driver";
-/// Google Cloud CLI (gcloud) の名前 (`NAMES` の 1 つ。版は winget でなく、GCS JSON API と Install-Gcloud.ps1 から読む)
+/// Google Cloud CLI (gcloud) の名前 (`NAMES` の 1 つ。版は winget でなく、GCS JSON API と win/pins.json から読む)
 const GCLOUD: &str = "gcloud";
 
 /// 待つ上限 (WSL の名前ごとの `timeout 60`)。GitHub への 1 回の問い合わせと、herdr-app・herdr-core の tag の続きと HEAD (2 つで 1 回) に使う

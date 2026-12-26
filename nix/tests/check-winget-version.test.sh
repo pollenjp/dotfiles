@@ -357,22 +357,10 @@ manifest_dir_of() {
     pwsh) echo manifests/m/Microsoft/PowerShell ;;
   esac
 }
-ps1_of() {
+pin_file_of() {
   case $1 in
-    openssh) echo Install-OpenSSH.ps1 ;;
-    google-japanese-input) echo Install-GoogleJapaneseInput.ps1 ;;
-    ntn) echo Install-Ntn.ps1 ;;
-    tailscale) echo Install-Tailscale.ps1 ;;
-    ghq) echo Install-Ghq.ps1 ;;
-    fzf) echo Install-Fzf.ps1 ;;
-    starship) echo Install-Starship.ps1 ;;
-    mise) echo Install-Mise.ps1 ;;
-    agy) echo Install-Agy.ps1 ;;
-    thorium) echo Install-Thorium.ps1 ;;
-    orca) echo Install-Orca.ps1 ;;
-    glab) echo Install-Glab.ps1 ;;
-    aws-cli) echo Install-AwsCli.ps1 ;;
     git | gh | pwsh | vs-buildtools | rustup) echo Install-Bootstrap.ps1 ;;
+    *) echo pins.json ;;
   esac
 }
 
@@ -535,108 +523,15 @@ releases_101_recent=$(releases_json "$(rel 10.1.0.0 "$(ago 1)")" "${rel_100}" "$
 releases_101_nomsi=$(releases_json 'v10.1.0.0p1-Preview||2026-03-02T18:00:00Z' "${rel_100}" "${rel_983}")
 not_found='{"message":"Not Found","documentation_url":"https://docs.github.com/rest/repos/contents#get-repository-content","status":"404"}'
 
-# Install-OpenSSH.ps1 の形。$1: 書き先、$2: 固定した版 (空なら -Version の行を書かない)、
-# $3: パッケージ ID (- なら $packageId の行を書かない)
-write_openssh_ps1() {
-  {
-    printf '\xef\xbb\xbf<#\n.SYNOPSIS\nWin32-OpenSSH を、決めた版に揃える。\n#>\n'
-    printf '[CmdletBinding()]\nparam(\n'
-    if [[ -n $2 ]]; then
-      printf "    [string]\$Version = '%s',\n" "$2"
-    fi
-    # shellcheck disable=SC2016 # PowerShell の $Check などを文字のまま書く
-    printf '    [switch]$Check,\n    [switch]$Force,\n    [string]$LogPath\n)\n\n'
-    # shellcheck disable=SC2016
-    printf 'function Invoke-InstallOpenSsh {\n    param([string]$Version, [switch]$Check, [switch]$Force, [string]$LogPath)\n'
-    if [[ $3 != - ]]; then
-      printf "    \$packageId = '%s'\n" "$3"
-    fi
-    # shellcheck disable=SC2016
-    printf '    $installDir = Join-Path $env:ProgramFiles '"'"'OpenSSH'"'"'\n}\n'
-  } >"$1"
-}
-
-# Install-GoogleJapaneseInput.ps1 の形。引数は write_openssh_ps1 と同じ
-write_gime_ps1() {
-  {
-    printf '\xef\xbb\xbf<#\n.SYNOPSIS\nWindows の Google 日本語入力 (winget の Google.JapaneseIME) を、決めた版に揃える。\n#>\n'
-    printf '[CmdletBinding()]\nparam(\n'
-    if [[ -n $2 ]]; then
-      printf "    [string]\$Version = '%s',\n" "$2"
-    fi
-    # shellcheck disable=SC2016
-    printf '    [switch]$Check,\n    [switch]$IfMissing\n)\n\n'
-    # shellcheck disable=SC2016
-    printf 'function Invoke-InstallGoogleJapaneseInput {\n    param([string]$Version, [switch]$Check, [switch]$IfMissing)\n'
-    if [[ $3 != - ]]; then
-      printf "    \$packageId = '%s'\n" "$3"
-    fi
-    # shellcheck disable=SC2016
-    printf '    $target = ConvertTo-GoogleImeVersion -Text $Version\n}\n'
-  } >"$1"
-}
-
-# Install-Ntn.ps1 の形 ($packageId は関数の中)。引数は write_openssh_ps1 と同じ
-write_ntn_ps1() {
-  {
-    printf '\xef\xbb\xbf<#\n.SYNOPSIS\nWindows の ntn (Notion の CLI。winget の Notion.ntn) を、決めた版に揃える。\n#>\n'
-    printf '[CmdletBinding()]\nparam(\n'
-    if [[ -n $2 ]]; then
-      printf "    [string]\$Version = '%s',\n" "$2"
-    fi
-    # shellcheck disable=SC2016
-    printf '    [switch]$Check,\n    [switch]$IfMissing\n)\n\n'
-    # shellcheck disable=SC2016
-    printf 'function Get-WingetCommands {\n    param([string]$Plan, [string]$PackageId, [string]$Version)\n}\n\n'
-    # shellcheck disable=SC2016
-    printf 'function Invoke-InstallNtn {\n    param([string]$Version, [switch]$Check, [switch]$IfMissing)\n'
-    if [[ $3 != - ]]; then
-      printf "    \$packageId = '%s'\n" "$3"
-    fi
-    printf '}\n'
-  } >"$1"
-}
-
-# Install-Tailscale.ps1 の形 ($packageId は関数の中)。引数は write_openssh_ps1 と同じ
-write_tailscale_ps1() {
-  {
-    printf '\xef\xbb\xbf<#\n.SYNOPSIS\nWindows の Tailscale (winget の Tailscale.Tailscale) を、決めた版で入れる。\n#>\n'
-    printf '[CmdletBinding()]\nparam(\n'
-    if [[ -n $2 ]]; then
-      printf "    [string]\$Version = '%s',\n" "$2"
-    fi
-    # shellcheck disable=SC2016
-    printf '    [switch]$Check,\n    [switch]$IfMissing\n)\n\n'
-    # shellcheck disable=SC2016
-    printf 'function Invoke-InstallTailscale {\n    param([string]$Version, [switch]$Check, [switch]$IfMissing)\n'
-    if [[ $3 != - ]]; then
-      printf "    \$packageId = '%s'\n" "$3"
-    fi
-    printf '}\n'
-  } >"$1"
-}
-
-# Install-Ghq.ps1・Install-Fzf.ps1 の形 (Install-Ntn.ps1 と同じ作り。$packageId は関数の中)。$1・$2・$3 は write_openssh_ps1 と同じ。
-# $4: 道具の名前 (Ghq・Fzf。関数の名前の後ろ)
-write_portable_ps1() {
-  {
-    printf '\xef\xbb\xbf<#\n.SYNOPSIS\nWindows の %s を、決めた版に揃える。\n#>\n' "$4"
-    printf '[CmdletBinding()]\nparam(\n'
-    if [[ -n $2 ]]; then
-      printf "    [string]\$Version = '%s',\n" "$2"
-    fi
-    # shellcheck disable=SC2016
-    printf '    [switch]$Check,\n    [switch]$IfMissing\n)\n\n'
-    # shellcheck disable=SC2016
-    printf 'function Get-WingetCommands {\n    param([string]$Plan, [string]$PackageId, [string]$Version)\n}\n\n'
-    printf 'function Invoke-Install%s {\n' "$4"
-    # shellcheck disable=SC2016
-    printf '    param([string]$Version, [switch]$Check, [switch]$IfMissing)\n'
-    if [[ $3 != - ]]; then
-      printf "    \$packageId = '%s'\n" "$3"
-    fi
-    printf '}\n'
-  } >"$1"
+# win/pins.json の形。$1: 書き先、$2: ツール名、$3: 固定した版 (空なら version を書かない)、
+# $4: パッケージ ID (- なら package_id を書かない)
+write_pins_json() {
+  local dest=$1 tool=$2 ver=$3 id=$4
+  jq -n --arg tool "${tool}" --arg ver "${ver}" --arg id "${id}" '
+    { schema_version: 1, tools: { ($tool): ({ kind: "winget" }
+      + (if $ver != "" then { version: $ver } else {} end)
+      + (if $id != "-" then { package_id: $id } else {} end)) } }
+  ' >"${dest}"
 }
 
 # win/bootstrap/Install-Bootstrap.ps1 の形 (param に 5 つの版が並び、ID の変数は関数の中に 5 つ並ぶ)。$1: 書き先、
@@ -681,19 +576,19 @@ new_case() {
   mkdir -p "${d}"
   printf '%s\n' "${pkg}" >"${d}/pkg"
   case ${pkg} in
-    openssh) write_openssh_ps1 "${d}/Install-OpenSSH.ps1" "$2" "${id:-Microsoft.OpenSSH.Preview}" ;;
-    google-japanese-input) write_gime_ps1 "${d}/Install-GoogleJapaneseInput.ps1" "$2" "${id:-Google.JapaneseIME}" ;;
-    ntn) write_ntn_ps1 "${d}/Install-Ntn.ps1" "$2" "${id:-Notion.ntn}" ;;
-    tailscale) write_tailscale_ps1 "${d}/Install-Tailscale.ps1" "$2" "${id:-Tailscale.Tailscale}" ;;
-    ghq) write_portable_ps1 "${d}/Install-Ghq.ps1" "$2" "${id:-x-motemen.ghq}" Ghq ;;
-    fzf) write_portable_ps1 "${d}/Install-Fzf.ps1" "$2" "${id:-junegunn.fzf}" Fzf ;;
-    starship) write_portable_ps1 "${d}/Install-Starship.ps1" "$2" "${id:-Starship.Starship}" Starship ;;
-    mise) write_portable_ps1 "${d}/Install-Mise.ps1" "$2" "${id:-jdx.mise}" Mise ;;
-    agy) write_portable_ps1 "${d}/Install-Agy.ps1" "$2" "${id:-Google.AntigravityCLI}" Agy ;;
-    thorium) write_portable_ps1 "${d}/Install-Thorium.ps1" "$2" "${id:-EDRLab.Thorium}" Thorium ;;
-    orca) write_portable_ps1 "${d}/Install-Orca.ps1" "$2" "${id:-StablyAI.Orca}" Orca ;;
-    glab) write_portable_ps1 "${d}/Install-Glab.ps1" "$2" "${id:-GLab.GLab}" Glab ;;
-    aws-cli) write_portable_ps1 "${d}/Install-AwsCli.ps1" "$2" "${id:-Amazon.AWSCLI}" AwsCli ;;
+    openssh) write_pins_json "${d}/pins.json" "${pkg}" "$2" "${id:-Microsoft.OpenSSH.Preview}" ;;
+    google-japanese-input) write_pins_json "${d}/pins.json" "${pkg}" "$2" "${id:-Google.JapaneseIME}" ;;
+    ntn) write_pins_json "${d}/pins.json" "${pkg}" "$2" "${id:-Notion.ntn}" ;;
+    tailscale) write_pins_json "${d}/pins.json" "${pkg}" "$2" "${id:-Tailscale.Tailscale}" ;;
+    ghq) write_pins_json "${d}/pins.json" "${pkg}" "$2" "${id:-x-motemen.ghq}" ;;
+    fzf) write_pins_json "${d}/pins.json" "${pkg}" "$2" "${id:-junegunn.fzf}" ;;
+    starship) write_pins_json "${d}/pins.json" "${pkg}" "$2" "${id:-Starship.Starship}" ;;
+    mise) write_pins_json "${d}/pins.json" "${pkg}" "$2" "${id:-jdx.mise}" ;;
+    agy) write_pins_json "${d}/pins.json" "${pkg}" "$2" "${id:-Google.AntigravityCLI}" ;;
+    thorium) write_pins_json "${d}/pins.json" "${pkg}" "$2" "${id:-EDRLab.Thorium}" ;;
+    orca) write_pins_json "${d}/pins.json" "${pkg}" "$2" "${id:-StablyAI.Orca}" ;;
+    glab) write_pins_json "${d}/pins.json" "${pkg}" "$2" "${id:-GLab.GLab}" ;;
+    aws-cli) write_pins_json "${d}/pins.json" "${pkg}" "$2" "${id:-Amazon.AWSCLI}" ;;
     git) write_bootstrap_ps1 "${d}/Install-Bootstrap.ps1" "$2" "${id:-Git.Git}" ;;
     gh) write_bootstrap_ps1 "${d}/Install-Bootstrap.ps1" "$2" "${id:-GitHub.cli}" ;;
     vs-buildtools) write_bootstrap_ps1 "${d}/Install-Bootstrap.ps1" "$2" "${id:-Microsoft.VisualStudio.2022.BuildTools}" ;;
@@ -737,7 +632,7 @@ run() {
   shift 2
   if (($# == 0)); then
     p=$(<"${d}/pkg")
-    set -- "${p}" "${d}/$(ps1_of "${p}")" "${d}/skipped-versions.txt"
+    set -- "${p}" "${d}/$(pin_file_of "${p}")" "${d}/skipped-versions.txt"
   fi
   run_args "${d}" "${nogh}" "$@"
 }
@@ -856,13 +751,13 @@ else
   ng "見送った版を数えた" "rc=$(rc "${d}") $(outerr "${d}")"
 fi
 
-# 4. 新しい版を見送った: exit 0 で、見送った理由を出す。ps1 が CRLF でも読める
+# 4. 新しい版を見送った: exit 0 で、見送った理由を出す。pins.json が CRLF でも読める
 d=$(new_case t4 10.0.0.0 $'# 見送った版\n\n10.1.0.0  1Password の agent に繋がらない (TKT-999)')
-sed -i 's/$/\r/' "${d}/Install-OpenSSH.ps1"
+sed -i 's/$/\r/' "${d}/pins.json"
 FAKE_GH_CONTENTS="${winget_101}" FAKE_GH_RELEASES="${releases_101}" run "${d}" 0
 if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' \
   && seen "${d}" -F '1Password の agent に繋がらない (TKT-999)'; then
-  ok "新しい版が見送りの一覧にあれば exit 0 で、見送った理由を出す (ps1 が CRLF でも読む)"
+  ok "新しい版が見送りの一覧にあれば exit 0 で、見送った理由を出す (pins.json が CRLF でも読む)"
 else
   ng "見送った" "rc=$(rc "${d}") $(outerr "${d}")"
 fi
@@ -1057,13 +952,13 @@ else
   ng "パッケージ ID が読めない" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
 fi
 
-# 20. Install-OpenSSH.ps1 が無い: 行が無いとは言わず、ファイルが読めないと言って exit 2
+# 20. pins.json が無い: キーが無いとは言わず、ファイルが読めないと言って exit 2
 d=$(new_case t20 10.0.0.0 -)
-run "${d}" 0 openssh "${d}/no-such.ps1" "${d}/skipped-versions.txt"
-if [[ $(rc "${d}") == 2 ]] && seen "${d}" -F "${d}/no-such.ps1" && ! seen "${d}" '行がありません'; then
-  ok "Install-OpenSSH.ps1 が無ければ、行が無いとは言わずに exit 2"
+run "${d}" 0 openssh "${d}/no-such.json" "${d}/skipped-versions.txt"
+if [[ $(rc "${d}") == 2 ]] && seen "${d}" -F "${d}/no-such.json" && ! seen "${d}" 'tools.openssh.version がありません'; then
+  ok "pins.json が無ければ、キーが無いとは言わずに exit 2"
 else
-  ng "Install-OpenSSH.ps1 が無い" "rc=$(rc "${d}") $(outerr "${d}")"
+  ng "pins.json が無い" "rc=$(rc "${d}") $(outerr "${d}")"
 fi
 
 # 21. 見送りの一覧に理由の無い行がある: exit 2 (版と理由を 1 行に書く決まり)
@@ -1348,7 +1243,7 @@ fi
 
 # ts4. --json --offline: gh を呼ばずに、パッケージ ID・固定した版・出た日の取り方 (winget)・手順の節を出す
 d=$(new_case ts4 "${t_pin}" -)
-run_args "${d}" 1 --json --offline tailscale "${d}/Install-Tailscale.ps1" "${d}/skipped-versions.txt"
+run_args "${d}" 1 --json --offline tailscale "${d}/pins.json" "${d}/skipped-versions.txt"
 if [[ $(rc "${d}") == 0 ]] && ! gh_called "${d}" \
   && jq -e '.name == "tailscale" and .title == "Windows の Tailscale" and .packageId == "Tailscale.Tailscale"
     and .pinned == "1.104.5" and .datesFrom == "winget" and .readmeSection == "Tailscale の新しい版が出たとき"' "${d}/out" >/dev/null; then
@@ -1423,7 +1318,7 @@ for spec in \
 
   # pf4. --json --offline: gh を呼ばずに、パッケージ ID・固定した版・出た日の取り方 (winget)・手順の節を出す
   d=$(new_case "pf4-${pkg}" "${p_pin}" -)
-  run_args "${d}" 1 --json --offline "${pkg}" "${d}/$(ps1_of "${pkg}")" "${d}/skipped-versions.txt"
+  run_args "${d}" 1 --json --offline "${pkg}" "${d}/$(pin_file_of "${pkg}")" "${d}/skipped-versions.txt"
   if [[ $(rc "${d}") == 0 ]] && ! gh_called "${d}" \
     && jq -e --arg name "${pkg}" --arg id "${p_id}" --arg pin "${p_pin}" --arg section "${p_section}" --arg title "${p_title}" \
       '.name == $name and .title == $title and .packageId == $id and .pinned == $pin
@@ -1602,7 +1497,7 @@ echo "-- --json"
 # j1. --json (出た日なし): 新しい版を古い順に、見送った版は理由つきで出す。gh は winget-pkgs の一覧の 1 回だけ
 pkg=ntn
 d=$(new_case j1 "${n_pin}" '0.23.30 試したら ntn api が落ちた')
-FAKE_GH_CONTENTS=$(contents_json 0.23.27 "${n_pin}" 0.23.29 0.23.30) run_args "${d}" 0 --json ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+FAKE_GH_CONTENTS=$(contents_json 0.23.27 "${n_pin}" 0.23.29 0.23.30) run_args "${d}" 0 --json ntn "${d}/pins.json" "${d}/skipped-versions.txt"
 if [[ $(rc "${d}") == 0 && $(grep -c '' "${d}/out") == 1 ]] \
   && jq -e '.name == "ntn" and .pinned == "0.23.28" and .pinnedListed == true and .datesChecked == false
     and .datesFrom == "winget" and .readmeSection == "ntn の新しい版が出たとき"
@@ -1618,7 +1513,7 @@ fi
 # j2. --json --dates (winget-pkgs に載った日): 見送っていない版だけ commit の一覧を引き、出た日・日数・URL を入れる
 d=$(new_case j2 "${n_pin}" '0.23.30 試したら ntn api が落ちた')
 put_commits "${d}" 0.23.29 "$(ago 3)"
-FAKE_GH_CONTENTS=$(contents_json "${n_pin}" 0.23.29 0.23.30) run_args "${d}" 0 --json --dates ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+FAKE_GH_CONTENTS=$(contents_json "${n_pin}" 0.23.29 0.23.30) run_args "${d}" 0 --json --dates ntn "${d}/pins.json" "${d}/skipped-versions.txt"
 if [[ $(rc "${d}") == 0 ]] && jq -e --arg day "$(ago 3)" '.datesChecked == true and .datesProblem == null
     and .newer[0].version == "0.23.29" and .newer[0].published == $day[0:10] and .newer[0].age == 3
     and .newer[0].url == "https://github.com/microsoft/winget-pkgs/tree/master/manifests/n/Notion/ntn/0.23.29"
@@ -1658,12 +1553,12 @@ fi
 # j5. gh が無い・パッケージが winget-pkgs に無い: 何も出さずに exit 2。--dates だけは exit 2
 pkg=ntn
 d=$(new_case j5 "${n_pin}" -)
-run_args "${d}" 1 --json ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+run_args "${d}" 1 --json ntn "${d}/pins.json" "${d}/skipped-versions.txt"
 d2=$(new_case j5b "${n_pin}" -)
 FAKE_GH_CONTENTS_RC=1 FAKE_GH_CONTENTS_ERR="gh: Not Found (HTTP 404)" FAKE_GH_CONTENTS="${not_found}" \
-  run_args "${d2}" 0 --json ntn "${d2}/Install-Ntn.ps1" "${d2}/skipped-versions.txt"
+  run_args "${d2}" 0 --json ntn "${d2}/pins.json" "${d2}/skipped-versions.txt"
 d3=$(new_case j5c "${n_pin}" -)
-run_args "${d3}" 0 --dates ntn "${d3}/Install-Ntn.ps1"
+run_args "${d3}" 0 --dates ntn "${d3}/pins.json"
 if [[ $(rc "${d}") == 2 && ! -s ${d}/out && $(rc "${d2}") == 2 && ! -s ${d2}/out ]] && seen "${d2}" -F 'winget-pkgs に無い' \
   && [[ $(rc "${d3}") == 2 ]] && ! gh_called "${d3}" && seen "${d3}" -F -- '--dates は --json と一緒に'; then
   ok "--json: gh が無い・パッケージが無いときは何も出さずに exit 2。--dates だけは exit 2"
@@ -1671,24 +1566,24 @@ else
   ng "--json の確かめられないとき" "rc=$(rc "${d}")/$(rc "${d2}")/$(rc "${d3}") $(outerr "${d}") / $(outerr "${d2}") / $(outerr "${d3}")"
 fi
 
-# j6. --json --offline: gh が無くても、gh を呼ばずに固定した版とパッケージ ID だけを出す。ps1 が読めなければ何も出さずに
+# j6. --json --offline: gh が無くても、gh を呼ばずに固定した版とパッケージ ID だけを出す。pins.json が読めなければ何も出さずに
 #     exit 2。--json の無い --offline・--offline と --dates は exit 2
 d=$(new_case j6 "${n_pin}" '0.23.30 試したら ntn api が落ちた')
-run_args "${d}" 1 --json --offline ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+run_args "${d}" 1 --json --offline ntn "${d}/pins.json" "${d}/skipped-versions.txt"
 d2=$(new_case j6b "" -)
-run_args "${d2}" 1 --json --offline ntn "${d2}/Install-Ntn.ps1" "${d2}/skipped-versions.txt"
+run_args "${d2}" 1 --json --offline ntn "${d2}/pins.json" "${d2}/skipped-versions.txt"
 d3=$(new_case j6c "${n_pin}" -)
-run_args "${d3}" 0 --offline ntn "${d3}/Install-Ntn.ps1"
+run_args "${d3}" 0 --offline ntn "${d3}/pins.json"
 d4=$(new_case j6d "${n_pin}" -)
-run_args "${d4}" 0 --json --offline --dates ntn "${d4}/Install-Ntn.ps1"
+run_args "${d4}" 0 --json --offline --dates ntn "${d4}/pins.json"
 if [[ $(rc "${d}") == 0 && $(grep -c '' "${d}/out") == 1 ]] \
-  && jq -e --arg ps1 "${d}/Install-Ntn.ps1" --arg skip "${d}/skipped-versions.txt" '. == {name: "ntn", title: "Windows の ntn",
-    packageId: "Notion.ntn", pinned: "0.23.28", pinnedFile: $ps1, skippedFile: $skip, pinnedListed: null,
+  && jq -e --arg pin "${d}/pins.json" --arg skip "${d}/skipped-versions.txt" '. == {name: "ntn", title: "Windows の ntn",
+    packageId: "Notion.ntn", pinned: "0.23.28", pinnedFile: $pin, skippedFile: $skip, pinnedListed: null,
     readmeSection: "ntn の新しい版が出たとき", datesFrom: "winget", datesChecked: false, datesProblem: null, newer: null}' "${d}/out" >/dev/null \
   && [[ $(rc "${d2}") == 2 && ! -s ${d2}/out ]] && seen "${d2}" -F '固定した版が読めません' \
   && [[ $(rc "${d3}") == 2 && $(rc "${d4}") == 2 ]] && ! gh_called "${d3}" && ! gh_called "${d4}" \
   && seen "${d3}" -F -- '--offline は --json と一緒に' && seen "${d4}" -F -- '--offline と --dates は一緒に使えません'; then
-  ok "--json --offline: gh が無くても固定した版と ID だけを出し、ps1 が読めなければ exit 2。--offline だけ・--dates と一緒は exit 2"
+  ok "--json --offline: gh が無くても固定した版と ID だけを出し、pins.json が読めなければ exit 2。--offline だけ・--dates と一緒は exit 2"
 else
   ng "--json --offline" "rc=$(rc "${d}")/$(rc "${d2}")/$(rc "${d3}")/$(rc "${d4}") $(outerr "${d}") / $(outerr "${d2}") / $(outerr "${d3}") / $(outerr "${d4}")"
 fi
@@ -1705,7 +1600,7 @@ for i in "${!q_versions[@]}"; do
   put_commits "${d}" "${q_versions[i]}" "$(ago $((i + 1)))"
 done
 FAKE_GH_CONTENTS=$(contents_json "${n_pin}" "${q_versions[@]}") \
-  run_args "${d}" 0 --json --dates ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+  run_args "${d}" 0 --json --dates ntn "${d}/pins.json" "${d}/skipped-versions.txt"
 if [[ $(rc "${d}") == 0 ]] && jq -e '.datesChecked == true and ([.newer[].age] == [1, 2, 3, 4, 5, 6, 7, 8])' "${d}/out" >/dev/null \
   && [[ $(grep -c ' h[0-9]' "${d}/gh-calls") == 2 ]] \
   && called "${d}" -F '| past h0(since) h1(since) h2(since) h3(since) h4(since) h5(since)' \
@@ -1720,7 +1615,7 @@ d=$(new_case q2 "${n_pin}" -)
 put_commits "${d}" 0.23.29 "$(ago 120)"
 put_commits "${d}" 0.23.30 "$(ago 3)"
 FAKE_GH_CONTENTS=$(contents_json "${n_pin}" 0.23.29 0.23.30) \
-  run_args "${d}" 0 --json --dates ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+  run_args "${d}" 0 --json --dates ntn "${d}/pins.json" "${d}/skipped-versions.txt"
 if [[ $(rc "${d}") == 0 ]] && jq -e '.datesProblem == null and ([.newer[].age] == [120, 3])' "${d}/out" >/dev/null \
   && called "${d}" -F '| past h0(since) h1(since)' && called "${d}" -xF 'graphql p1=manifests/n/Notion/ntn/0.23.29 | h1' \
   && [[ $(grep -c ' h[0-9]' "${d}/gh-calls") == 2 ]]; then
@@ -1735,7 +1630,7 @@ d=$(new_case q3 "${n_pin}" -)
 put_commits "${d}" 0.23.29 "$(ago 3)"
 put_commits "${d}" 0.23.30 "$(ago 2)"
 FAKE_GH_CONTENTS=$(contents_json 0.23.29 0.23.30) \
-  run_args "${d}" 0 --json --dates ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+  run_args "${d}" 0 --json --dates ntn "${d}/pins.json" "${d}/skipped-versions.txt"
 if [[ $(rc "${d}") == 0 ]] && jq -e '.datesChecked == true and .datesProblem == null and .pinnedListed == false
     and ([.newer[].age] == [3, 2])' "${d}/out" >/dev/null \
   && [[ $(grep -c '' "${d}/gh-calls") == 2 ]]; then
@@ -1749,7 +1644,7 @@ d=$(new_case q4 "${n_pin}" -)
 put_commits "${d}" 0.23.29 "$(ago 4)"
 put_commits "${d}" 0.23.30 "$(ago 3)"
 FAKE_GH_CONTENTS=$(contents_json "${n_pin}" 0.23.29 0.23.30) FAKE_GH_PAST_ERR='Something went wrong while executing your query.' \
-  run_args "${d}" 0 --json --dates ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+  run_args "${d}" 0 --json --dates ntn "${d}/pins.json" "${d}/skipped-versions.txt"
 if [[ $(rc "${d}") == 0 ]] && jq -e '.datesProblem == null and ([.newer[].age] == [4, 3])' "${d}/out" >/dev/null \
   && called "${d}" -xF 'graphql p0=manifests/n/Notion/ntn/0.23.30 p1=manifests/n/Notion/ntn/0.23.29 | h0 h1'; then
   ok "境目の commit が読めなければ、どの版も history を全部たどり直す"
@@ -1763,7 +1658,7 @@ d=$(new_case q5 "${n_pin}" -)
 mkdir -p "${d}/commits"
 commits_json 0.23.29 "$(ago 5)" "$(ago 200)" | jq --arg b "${past_sha}" '.[1].sha = $b' >"${d}/commits/0.23.29"
 FAKE_GH_CONTENTS=$(contents_json "${n_pin}" 0.23.29) \
-  run_args "${d}" 0 --json --dates ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+  run_args "${d}" 0 --json --dates ntn "${d}/pins.json" "${d}/skipped-versions.txt"
 if [[ $(rc "${d}") == 0 ]] && jq -e '[.newer[].age] == [5]' "${d}/out" >/dev/null \
   && [[ $(grep -c ' h[0-9]' "${d}/gh-calls") == 1 ]]; then
   ok "境目の commit そのものは数えず、境目より後に足し直した版は足し直した日から数える"
@@ -1777,7 +1672,7 @@ d=$(new_case q6 "${n_pin}" -)
 put_commits "${d}" 0.23.29 "$(ago 4)"
 put_commits "${d}" 0.23.30 "$(ago 3)"
 FAKE_GH_CONTENTS=$(contents_json "${n_pin}" 0.23.29 0.23.30) FAKE_GH_BROKEN_VERSION=0.23.30 FAKE_GH_BROKEN_MSG='Something went wrong while executing your query.' \
-  run_args "${d}" 0 --json --dates ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+  run_args "${d}" 0 --json --dates ntn "${d}/pins.json" "${d}/skipped-versions.txt"
 d2=$(new_case q6b "${n_pin}" -)
 put_commits "${d2}" 0.23.29 "$(ago 4)"
 put_commits "${d2}" 0.23.30 "$(ago 3)"
@@ -1836,13 +1731,13 @@ for i in "${!q_versions[@]}"; do
 done
 # 境目の木にディレクトリが無い (どの版も 8 日以内) ので、組の 0 番の応答に境目の NOT_FOUND の誤りが入る。0.23.35 は unskipped の 2 つ目 (h1)
 FAKE_GH_CONTENTS=$(contents_json "${q_versions[@]}") FAKE_GH_BROKEN_VERSION=0.23.35 FAKE_GH_BROKEN_MSG='その版の history だけが落ちた' \
-  run_args "${d}" 0 --json --dates ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+  run_args "${d}" 0 --json --dates ntn "${d}/pins.json" "${d}/skipped-versions.txt"
 d2=$(new_case q10b "${n_pin}" -)
 for i in "${!q_versions[@]}"; do
   put_commits "${d2}" "${q_versions[i]}" "$(ago $((i + 1)))"
 done
 FAKE_GH_CONTENTS=$(contents_json "${n_pin}" "${q_versions[@]}") FAKE_GH_BROKEN_VERSION=0.23.30 FAKE_GH_BROKEN_MSG='2 つ目の組の版が落ちた' \
-  run_args "${d2}" 0 --json --dates ntn "${d2}/Install-Ntn.ps1" "${d2}/skipped-versions.txt"
+  run_args "${d2}" 0 --json --dates ntn "${d2}/pins.json" "${d2}/skipped-versions.txt"
 d3=$(new_case q10c "${n_pin}" -)
 put_commits "${d3}" 0.23.29 "$(ago 120)"
 put_commits "${d3}" 0.23.30 "$(ago 3)"
@@ -1863,7 +1758,7 @@ for i in 0 1 2 3 4; do
   put_commits "${d}" "${q_versions[i]}" "$(ago $((100 + i)))"
 done
 FAKE_GH_CONTENTS=$(contents_json "${n_pin}" "${q_versions[@]:0:5}") \
-  run_args "${d}" 0 --json --dates ntn "${d}/Install-Ntn.ps1" "${d}/skipped-versions.txt"
+  run_args "${d}" 0 --json --dates ntn "${d}/pins.json" "${d}/skipped-versions.txt"
 if [[ $(rc "${d}") == 0 ]] && jq -e '[.newer[].age] == [100, 101, 102, 103, 104]' "${d}/out" >/dev/null \
   && [[ $(grep -cE '\| h[0-9]+( h[0-9]+)?$' "${d}/gh-calls") == 3 ]]; then
   ok "全部をたどり直す組は 2 本ずつに分ける"
@@ -1885,17 +1780,17 @@ fi
 
 # n2. 知らない名前: gh を呼ばずに exit 2
 d=$(new_case n2 10.0.0.0 -)
-FAKE_GH_CONTENTS="${winget_now}" run_args "${d}" 0 vscode "${d}/Install-OpenSSH.ps1"
+FAKE_GH_CONTENTS="${winget_now}" run_args "${d}" 0 vscode "${d}/pins.json"
 if [[ $(rc "${d}") == 2 ]] && ! gh_called "${d}" && seen "${d}" -F 'vscode'; then
   ok "知らない名前なら、gh を呼ばずに exit 2"
 else
   ng "知らない名前" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
 fi
 
-# n3. 名前だけ渡すと、repo (script の 2 つ上) の win/<ディレクトリ>/ の ps1 と skipped-versions.txt を読む。
-#     固定した版より新しい版を見送りの一覧に書いておき、その一覧を読んだことも確かめる
+# n3. 名前だけ渡すと、repo (script の 2 つ上) の既定の固定版ファイル (win/pins.json または win/bootstrap/Install-Bootstrap.ps1) と
+#     skipped-versions.txt を読む。固定した版より新しい版を見送りの一覧に書いておき、その一覧を読んだことも確かめる
 repo="${work}/repo"
-mkdir -p "${repo}/nix/scripts"
+mkdir -p "${repo}/nix/scripts" "${repo}/win"
 cp "${script}" "${repo}/nix/scripts/check-winget-version.sh"
 for spec in \
   'openssh|win/openssh|10.0.0.0|10.1.0.0' \
@@ -1924,8 +1819,11 @@ for spec in \
     mkdir -p "${repo}/${dir}/skipped-versions"
     cp "${d}/Install-Bootstrap.ps1" "${repo}/${dir}/"
     cp "${d}/skipped-versions.txt" "${repo}/${dir}/skipped-versions/${pkg}.txt"
+    want_pin="win/bootstrap/Install-Bootstrap.ps1"
   else
-    cp "${d}/$(ps1_of "${pkg}")" "${d}/skipped-versions.txt" "${repo}/${dir}/"
+    cp "${d}/pins.json" "${repo}/win/pins.json"
+    cp "${d}/skipped-versions.txt" "${repo}/${dir}/"
+    want_pin="win/pins.json"
   fi
   case ${pkg} in
     openssh) releases=${releases_now} ;;
@@ -1936,8 +1834,8 @@ for spec in \
   contents=$(contents_json "${pinned}" "${newer}")
   SCRIPT_FOR_TEST="${repo}/nix/scripts/check-winget-version.sh" FAKE_GH_CONTENTS="${contents}" \
     FAKE_GH_RELEASES="${releases}" run_args "${d}" 0 "${pkg}"
-  if [[ $(rc "${d}") == 0 ]] && seen "${d}" -F "${dir}/$(ps1_of "${pkg}")" && seen "${d}" -F "${newer} は見送った"; then
-    ok "${pkg}: 名前だけ渡すと、repo の ${dir}/ の ps1 と見送りの一覧を読む"
+  if [[ $(rc "${d}") == 0 ]] && seen "${d}" -F "${want_pin}" && seen "${d}" -F "${newer} は見送った"; then
+    ok "${pkg}: 名前だけ渡すと、repo の ${want_pin} と見送りの一覧を読む"
   else
     ng "${pkg}: 既定の場所" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
   fi

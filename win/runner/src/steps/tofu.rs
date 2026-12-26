@@ -2125,30 +2125,18 @@ module "base" {
             }
         }
 
-        // 5. locals.tf が版や中身を直接読む repo 内ファイルの実在・正規表現抽出・package_id 整合を検証
-        //    (win-runner.yml は paths: ["win/**"] で走るため、Install-*.ps1 変更時の契約破壊も検知できる)
-        let extract_ps1_ver = |rel: &str| -> String {
-            let p = repo_root.join(rel);
-            let content = std::fs::read_to_string(&p)
-                .unwrap_or_else(|e| panic!("{} が読めない: {e}", p.display()));
-            for line in content.lines() {
-                let t = line.trim();
-                if let Some(rest) = t.strip_prefix("[string]$Version") {
-                    let after_eq = rest.trim_start().strip_prefix('=').unwrap().trim();
-                    let ver = after_eq
-                        .strip_prefix('\'')
-                        .and_then(|s| s.split('\'').next())
-                        .unwrap_or("");
-                    if !ver.is_empty() {
-                        return ver.to_string();
-                    }
-                }
-            }
-            panic!(
-                "{} から [string]$Version = '...' を抽出できない",
-                p.display()
-            );
-        };
+        // 5. locals.tf が win/pins.json を jsondecode で読み、各ツールの版・SHA-256・package_id が整合することを検証
+        assert!(
+            locals_tf.contains("win/pins.json") && locals_tf.contains("jsondecode("),
+            "locals.tf が win/pins.json を jsondecode で読んでいない"
+        );
+        assert!(
+            !locals_tf
+                .lines()
+                .any(|l| !l.trim_start().starts_with('#') && l.contains(".ps1")),
+            "locals.tf に Install-*.ps1 の直接参照が残っている"
+        );
+        let pins_root = crate::pins::load_root(&repo_root.join(crate::pins::PINS_REL)).unwrap();
 
         let pinned_winget = [
             ("ntn", "win/ntn/Install-Ntn.ps1", "Notion.ntn"),
@@ -2163,9 +2151,29 @@ module "base" {
             ("glab", "win/glab/Install-Glab.ps1", "GLab.GLab"),
             ("aws-cli", "win/aws-cli/Install-AwsCli.ps1", "Amazon.AWSCLI"),
         ];
+        assert!(
+            locals_tf.contains("local.win_pins[step_id].package_id")
+                && locals_tf.contains("local.win_pins[step_id].version"),
+            "locals.tf が local.win_pins[step_id] から package_id と version を読んでいない"
+        );
         for (id, rel, pkg_id) in pinned_winget {
-            let ver = extract_ps1_ver(rel);
-            assert!(!ver.is_empty());
+            let entry = crate::pins::tool_entry(&pins_root, id)
+                .unwrap_or_else(|| panic!("win/pins.json に {id} が無い"));
+            assert_eq!(
+                entry.get("kind").and_then(serde_json::Value::as_str),
+                Some("winget"),
+                "{id}"
+            );
+            assert_eq!(
+                entry.get("package_id").and_then(serde_json::Value::as_str),
+                Some(pkg_id),
+                "{id}"
+            );
+            let ver = entry
+                .get("version")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            assert!(!ver.is_empty(), "{id}: version が空");
             let spec = crate::steps::ps1::SPECS
                 .iter()
                 .find(|s| s.id == id)
@@ -2179,12 +2187,8 @@ module "base" {
                 spec.package
             );
             assert!(
-                locals_tf.contains(&format!("package_id = \"{pkg_id}\"")),
-                "locals.tf に {pkg_id} が無い"
-            );
-            assert!(
-                locals_tf.contains(rel),
-                "locals.tf が {rel} を参照していない"
+                locals_tf.contains(&format!("\"{id}\"")),
+                "locals.tf に \"{id}\" が無い"
             );
         }
 
@@ -2220,14 +2224,28 @@ module "base" {
             );
         }
 
-        // cua-driver の ps1 版・SHA-256 抽出確認と claude-t3 ファイル実在確認
-        let cua_ver = extract_ps1_ver("win/cua-driver/Install-CuaDriver.ps1");
-        let cua_ps1 =
-            std::fs::read_to_string(repo_root.join("win/cua-driver/Install-CuaDriver.ps1"))
-                .unwrap();
+        // cua-driver の win/pins.json 版・SHA-256 整合と claude-t3 ファイル実在確認
+        let cua = crate::pins::tool_entry(&pins_root, "cua-driver")
+            .expect("win/pins.json に cua-driver が無い");
+        let cua_ver = cua
+            .get("version")
+            .and_then(serde_json::Value::as_str)
+            .expect("cua-driver に version が無い");
+        let cua_sha = cua
+            .get("releases")
+            .and_then(serde_json::Value::as_object)
+            .and_then(|r| r.get(cua_ver))
+            .and_then(serde_json::Value::as_object)
+            .and_then(|e| e.get("zip"))
+            .and_then(serde_json::Value::as_str)
+            .expect("cua-driver の固定版に zip SHA-256 が無い");
         assert!(
-            cua_ps1.contains(&format!("'{cua_ver}'")),
-            "Install-CuaDriver.ps1 に '{cua_ver}' の SHA-256 エントリが無い"
+            crate::pins::is_sha256(cua_sha),
+            "cua-driver の zip SHA-256 が不正: {cua_sha}"
+        );
+        assert!(
+            locals_tf.contains("win_pins[\"cua-driver\"]"),
+            "locals.tf が win_pins[\"cua-driver\"] を参照していない"
         );
         for name in crate::steps::claude_t3::FILES {
             let bytes = crate::steps::claude_t3::read_source(

@@ -1,6 +1,6 @@
 variable "repo_root" {
   type        = string
-  description = "Path to the dotfiles repository clone root (contains win/runner/groups.json and win/*/Install-*.ps1)."
+  description = "Path to the dotfiles repository clone root (contains win/runner/groups.json and win/pins.json)."
 }
 
 variable "group" {
@@ -129,13 +129,13 @@ variable "mise_shims_dir" {
 variable "cua_driver_version" {
   type        = string
   default     = ""
-  description = "Optional override Cua Driver version when pilot_steps includes cua-driver (defaults to pinned version in win/cua-driver/Install-CuaDriver.ps1)."
+  description = "Optional override Cua Driver version when pilot_steps includes cua-driver (defaults to pinned version in win/pins.json)."
 }
 
 variable "cua_driver_sha256" {
   type        = string
   default     = ""
-  description = "Optional override Cua Driver zip SHA-256 (defaults to pinned SHA-256 in win/cua-driver/Install-CuaDriver.ps1)."
+  description = "Optional override Cua Driver zip SHA-256 (defaults to pinned SHA-256 in win/pins.json)."
 }
 
 variable "cua_driver_url" {
