@@ -6305,6 +6305,31 @@ pjp child rules sync --accept-local   # 手元を残す・手でマージした�
 - 配った記録（前の版の SHA-256 と本文）は `~/.local/state/pjp/child-rules-sync/`。`hub.toml` はマシンごとの設定なので配らない
 - わけは dotfiles-private の ADR 171（`docs/adr/171_*`）・ADR 190（`docs/adr/190_*`）
 
+### 切り離した会話の起動を待つ (pjp hub handoff-wait)
+
+ハブの話題を新しいハブの会話へ切り離す（handoff）とき、新しい worktree で初めて起きたエージェントは、フォルダを信頼するかの確認で止まる。
+`pjp hub handoff-wait` は、その端末が現れて動き出すのを待ち、この確認だけを 1 回だけ承認する。
+
+```sh
+pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|agy|codex [--timeout 30] [--json]
+```
+
+| `status` | 意味 | 呼んだ側がすること |
+| --- | --- | --- |
+| `ready` | エージェントが動き出した | 切り離してよい |
+| `other_prompt` | 信頼の確認と読み切れない確認の画面で止まっている。その画面には答えていない | `screen`（画面の末尾）をユーザーに見せ、その端末で答えてもらう |
+| `timeout` | 時間内に、端末が現れないか、動き出さなかった | `screen` と状態を見せ、その端末を見てもらう |
+| `exited` | 端末かエージェントが終わった | `screen` にわけがあれば直し、起こし直す |
+
+- どの `status` も終了コード 0。`hc` が無い・落ちたら 1、引数の誤りは 2
+- 設定ファイル（agy の `trustedWorkspaces` など）は書き換えない。`hc read` で画面を読み、`hc keys` で人と同じように答える。Claude Code は
+  「No, exit」を選んだ形で始まるので、カーソルが Yes に移ったのを画面で見てから Enter を押す
+- 承認した信頼は、各 CLI が自分の設定に残す。agy はフォルダごと、Claude Code と Codex は git の main の repo ごと（worktree で承認すると、元の repo と
+  ほかの worktree にも効く）。渡すのは、自分で切った handoff の worktree だけにする
+- 確認の文言は CLI の版で変わる。版を上げた後に、信頼の確認が `other_prompt` で返るようになったら、その画面を
+  `pkgs/pjp-tools/crates/pjp-hc-hub/src/handoff_wait/screens.rs` の見本に足し、`dialog.rs` に文言を足す
+- わけは dotfiles-private の ADR 194（`docs/adr/194_*`）
+
 ### PR の merge と release を 1 本ずつ進める (pjp mq)
 
 並列の会話が同じ repo の PR の merge と release を同時に頼まれると、release の途中（版上げ PR が開いてからタグが付くまで）に別の PR が
