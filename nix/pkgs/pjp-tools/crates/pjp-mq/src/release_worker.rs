@@ -14,13 +14,14 @@ use pjp_core::time::Timestamp;
 use pjp_core::{Error, Result};
 use pjp_hc_child::hc::{Hc, HerdrApp, Runner, app_id, local_id};
 use pjp_hc_child::mark::LABEL_ROLE;
+use pjp_hc_child::orca::{self, JsonError, Orca};
 use serde_json::json;
 
 use crate::decide::{EventDraft, ReleaseWorkerPlan, plus};
 use crate::execute::{emit, fingerprint};
 use crate::model::{
-    EventKind, Lease, LeasePurpose, Level, RepoKey, WORKER_LEASE_PREFIX, WorkerCli, WorkerEffort,
-    WorkerLeaseRecord,
+    EventKind, Lease, LeasePurpose, Level, RepoKey, WORKER_LEASE_PREFIX, WorkerBackend, WorkerCli,
+    WorkerEffort, WorkerLeaseRecord,
 };
 use crate::observe::clean;
 use crate::store::{RepoStore, Store};
@@ -275,7 +276,92 @@ pub fn worker_hc_run_args(
     args
 }
 
-/// 可視 space 付き release 専用ワーカーを起動する。
+/// 実際に使う release 専用ワーカーの起動バックエンド。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolvedBackend {
+    Hc,
+    Orca,
+}
+
+impl ResolvedBackend {
+    pub fn name(self) -> &'static str {
+        match self {
+            ResolvedBackend::Hc => "hc",
+            ResolvedBackend::Orca => "orca",
+        }
+    }
+}
+
+/// `[release.worker].backend` を解決する (`auto` のときは依頼元・代表会話の `via` と実行環境から選ぶ)。
+pub fn resolve_backend(r: &dyn Runner, plan: &ReleaseWorkerPlan) -> ResolvedBackend {
+    match plan.worker.backend {
+        WorkerBackend::Hc => ResolvedBackend::Hc,
+        WorkerBackend::Orca => ResolvedBackend::Orca,
+        WorkerBackend::Auto => {
+            // 代表会話 (最後に承認した会話) 側を優先して依頼元の via を見る
+            if let Some(via) = plan
+                .targets
+                .iter()
+                .rev()
+                .map(|c| c.via.as_str())
+                .find(|v| matches!(*v, "orca" | "hc"))
+            {
+                return if via == "orca" {
+                    ResolvedBackend::Orca
+                } else {
+                    ResolvedBackend::Hc
+                };
+            }
+            if orca::active(r) {
+                return ResolvedBackend::Orca;
+            }
+            if r.env("HC_TERMINAL_ID").is_some() || r.which("hc").is_some() {
+                return ResolvedBackend::Hc;
+            }
+            let has_orca = if r.windows() {
+                r.which("orca.exe").or_else(|| r.which("orca")).is_some()
+            } else {
+                r.which("orca").is_some()
+            };
+            if has_orca {
+                ResolvedBackend::Orca
+            } else {
+                ResolvedBackend::Hc
+            }
+        }
+    }
+}
+
+/// `orca worktree create` の引数 (`worktree` を含む、`--json` は [`Orca::try_json`] が足す)。
+pub fn worker_orca_create_args(
+    plan: &ReleaseWorkerPlan,
+    name: &str,
+    repo_selector: &str,
+    prompt: &str,
+) -> Vec<String> {
+    let mut args = vec![
+        "worktree".to_owned(),
+        "create".to_owned(),
+        "--name".to_owned(),
+        name.to_owned(),
+    ];
+    if let Some(env) = &plan.worker.machine {
+        args.extend(["--environment".to_owned(), env.clone()]);
+    }
+    args.extend([
+        "--repo".to_owned(),
+        repo_selector.to_owned(),
+        "--base-branch".to_owned(),
+        plan.default_branch.clone(),
+        "--agent".to_owned(),
+        "claude".to_owned(),
+        "--prompt".to_owned(),
+        prompt.to_owned(),
+    ]);
+    args
+}
+
+/// 可視 space (hc) または可視 worktree (Orca) 付き release 専用ワーカーを起動する。
 ///
 /// 起動直前 (write-ahead) に占有札と日次カウンタ (`worker_daily`) を書き込み、成功したら札の owner にワーカー端末住所を記録する。
 /// 起動コマンドエラー時は札を外して `escalated` を通知し、二重起動と無限ループを防ぐ。
@@ -326,6 +412,25 @@ pub fn spawn(
         }
     };
 
+    let backend = resolve_backend(r, plan);
+    if backend == ResolvedBackend::Orca
+        && let Some(cli) = plan.worker.cli
+        && cli != WorkerCli::Claude
+    {
+        let why = format!(
+            "Orca バックエンドの release 専用ワーカーは cli = claude のみ対応 (指定: {})",
+            cli.name()
+        );
+        store.audit(
+            now,
+            Some(&repo.key),
+            "spawn-release-worker",
+            json!({"ok": false, "backend": backend.name(), "cli": cli.name(), "error": why}),
+        )?;
+        emit_spawn_escalation(store, repo, plan, &why, now, lines)?;
+        return Ok(());
+    }
+
     let name = worker_terminal_name(&plan.repo, now);
     let expires_at = plus(now, LeasePurpose::Release.default_ttl());
     let pending_lease = Lease {
@@ -340,6 +445,8 @@ pub fn spawn(
             name: name.clone(),
             terminal: None,
             space: None,
+            worktree: None,
+            backend: Some(backend.name().to_owned()),
             spawned_at: now,
         }),
     };
@@ -355,6 +462,53 @@ pub fn spawn(
     // write-ahead: 起動直前に日次カウンタをインクリメント (クラッシュしても上限を超えない)
     let daily_count = repo.update_circuit(|c| c.record_worker_spawn(now))?;
 
+    match backend {
+        ResolvedBackend::Hc => spawn_hc(
+            r,
+            store,
+            repo,
+            plan,
+            &name,
+            &prompt,
+            now,
+            expires_at,
+            daily_count,
+            limit,
+            lines,
+        ),
+        ResolvedBackend::Orca => spawn_orca(
+            r,
+            store,
+            repo,
+            plan,
+            &name,
+            &prompt,
+            now,
+            expires_at,
+            daily_count,
+            limit,
+            lines,
+        ),
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "spawn から hc バックエンドへ起動文脈をそのまま渡す"
+)]
+fn spawn_hc(
+    r: &dyn Runner,
+    store: &Store,
+    repo: &RepoStore,
+    plan: &ReleaseWorkerPlan,
+    name: &str,
+    prompt: &str,
+    now: Timestamp,
+    expires_at: Timestamp,
+    daily_count: u32,
+    limit: u32,
+    lines: &mut Vec<String>,
+) -> Result<()> {
     let app = HerdrApp::new(r);
     let machine = plan.worker.machine.as_deref();
     let (space, tab) = if app.available() {
@@ -383,8 +537,8 @@ pub fn spawn(
     };
 
     let cli = resolve_cli(r, plan.worker.cli);
-    let cli_argv = worker_cli_argv(cli, plan.worker.effort, &prompt);
-    let run_args = worker_hc_run_args(plan, &name, space.as_deref(), tab.as_deref(), &cli_argv);
+    let cli_argv = worker_cli_argv(cli, plan.worker.effort, prompt);
+    let run_args = worker_hc_run_args(plan, name, space.as_deref(), tab.as_deref(), &cli_argv);
     let hc = Hc::new(r);
     let outcome = match hc.require() {
         Ok(()) => match hc.try_json(&run_args, RUN_TIMEOUT) {
@@ -392,7 +546,7 @@ pub fn spawn(
                 let addr = v["address"]
                     .as_str()
                     .filter(|s| !s.is_empty())
-                    .unwrap_or(&name)
+                    .unwrap_or(name)
                     .to_owned();
                 SpawnOutcome::Started(addr)
             }
@@ -414,9 +568,11 @@ pub fn spawn(
                 intent_ids: plan.intent_ids.clone(),
                 dispatch: None,
                 worker: Some(WorkerLeaseRecord {
-                    name: name.clone(),
+                    name: name.to_owned(),
                     terminal: Some(addr.clone()),
                     space: space.clone(),
+                    worktree: None,
+                    backend: Some(ResolvedBackend::Hc.name().to_owned()),
                     spawned_at: now,
                 }),
             };
@@ -428,6 +584,7 @@ pub fn spawn(
                 "spawn-release-worker",
                 json!({
                     "ok": true,
+                    "backend": ResolvedBackend::Hc.name(),
                     "name": name,
                     "terminal": addr,
                     "space": space,
@@ -457,6 +614,7 @@ pub fn spawn(
                 json!({
                     "ok": false,
                     "timed_out": true,
+                    "backend": ResolvedBackend::Hc.name(),
                     "name": name,
                     "space": space,
                     "cli": cli.name(),
@@ -486,6 +644,7 @@ pub fn spawn(
                 json!({
                     "ok": false,
                     "timed_out": false,
+                    "backend": ResolvedBackend::Hc.name(),
                     "name": name,
                     "cli": cli.name(),
                     "error": err_msg,
@@ -498,6 +657,198 @@ pub fn spawn(
         }
     }
     Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "spawn から Orca バックエンドへ起動文脈をそのまま渡す"
+)]
+fn spawn_orca(
+    r: &dyn Runner,
+    store: &Store,
+    repo: &RepoStore,
+    plan: &ReleaseWorkerPlan,
+    name: &str,
+    prompt: &str,
+    now: Timestamp,
+    expires_at: Timestamp,
+    daily_count: u32,
+    limit: u32,
+    lines: &mut Vec<String>,
+) -> Result<()> {
+    let env = plan.worker.machine.as_deref();
+    let orca = match Orca::with_timeout(r, RUN_TIMEOUT) {
+        Ok(o) => o,
+        Err(e) => {
+            return finish_orca_failure(
+                store,
+                repo,
+                plan,
+                name,
+                clean(e.message(), 200),
+                now,
+                daily_count,
+                limit,
+                lines,
+            );
+        }
+    };
+    let repo_sel = match orca::child::repo_selector(&orca, &plan.repo.to_string(), env) {
+        Ok(sel) => sel,
+        Err(e) => {
+            return finish_orca_failure(
+                store,
+                repo,
+                plan,
+                name,
+                clean(e.message(), 200),
+                now,
+                daily_count,
+                limit,
+                lines,
+            );
+        }
+    };
+    let create_args = worker_orca_create_args(plan, name, &repo_sel, prompt);
+    let arg_refs: Vec<&str> = create_args.iter().map(String::as_str).collect();
+    match orca.try_json(&arg_refs) {
+        Ok(made) => {
+            let worktree_id = made["worktree"]["id"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            let handle = made["launch"]["outcome"]["handle"]
+                .as_str()
+                .or_else(|| made["agentTerminalHandle"].as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            if let Some(wid) = &worktree_id {
+                let shown = worker_space_name(&plan.repo);
+                let sel = format!("id:{wid}");
+                let _ = orca.set(&sel, env, &["--display-name", &shown]);
+            }
+            let who = handle.as_deref().unwrap_or(name);
+            let final_lease = Lease {
+                owner: format!("{WORKER_LEASE_PREFIX}orca:{who}"),
+                purpose: LeasePurpose::Release,
+                acquired_at: now,
+                expires_at,
+                reason: format!("release 専用ワーカー (orca:{who}) が版上げ PR を作成中"),
+                intent_ids: plan.intent_ids.clone(),
+                dispatch: None,
+                worker: Some(WorkerLeaseRecord {
+                    name: name.to_owned(),
+                    terminal: handle.clone(),
+                    space: None,
+                    worktree: worktree_id.clone(),
+                    backend: Some(ResolvedBackend::Orca.name().to_owned()),
+                    spawned_at: now,
+                }),
+            };
+            repo.replace_lease(final_lease)?;
+            repo.update_circuit(|c| c.release_breaker.succeed())?;
+            store.audit(
+                now,
+                Some(&repo.key),
+                "spawn-release-worker",
+                json!({
+                    "ok": true,
+                    "backend": ResolvedBackend::Orca.name(),
+                    "name": name,
+                    "worktree": worktree_id,
+                    "terminal": handle,
+                    "cli": WorkerCli::Claude.name(),
+                    "environment": env,
+                    "prs": plan.prs,
+                    "max_level": plan.max_level.name(),
+                    "base_tag": plan.base_tag,
+                    "daily_count": daily_count,
+                    "daily_limit": limit,
+                }),
+            )?;
+            lines.push(format!(
+                "{}: release 専用ワーカー {who} を Orca で起動した (cli=claude・worktree={}・日次 {daily_count}/{limit})",
+                repo.key,
+                worktree_id.as_deref().unwrap_or("-"),
+            ));
+            Ok(())
+        }
+        Err(JsonError::TimedOut(_)) => {
+            // Orca 側で worktree 作成・起動が完了した可能性があるため、二重起動を防ぐため札は残す
+            store.audit(
+                now,
+                Some(&repo.key),
+                "spawn-release-worker",
+                json!({
+                    "ok": false,
+                    "timed_out": true,
+                    "backend": ResolvedBackend::Orca.name(),
+                    "name": name,
+                    "cli": WorkerCli::Claude.name(),
+                    "environment": env,
+                    "daily_count": daily_count,
+                    "daily_limit": limit,
+                }),
+            )?;
+            lines.push(format!(
+                "{}: Orca release 専用ワーカーの起動応答が時間切れ (二重起動を防ぐため札を残して待つ)",
+                repo.key
+            ));
+            Ok(())
+        }
+        Err(JsonError::Failed(err_msg)) => finish_orca_failure(
+            store,
+            repo,
+            plan,
+            name,
+            clean(&err_msg, 200),
+            now,
+            daily_count,
+            limit,
+            lines,
+        ),
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Orca 起動失敗時の共通後始末を 1 か所にまとめる"
+)]
+fn finish_orca_failure(
+    store: &Store,
+    repo: &RepoStore,
+    plan: &ReleaseWorkerPlan,
+    name: &str,
+    err_msg: String,
+    now: Timestamp,
+    daily_count: u32,
+    limit: u32,
+    lines: &mut Vec<String>,
+) -> Result<()> {
+    repo.drop_lease()?;
+    repo.update_circuit(|c| {
+        c.release_breaker
+            .fail(&fingerprint(&err_msg), &err_msg, now)
+    })?;
+    store.audit(
+        now,
+        Some(&repo.key),
+        "spawn-release-worker",
+        json!({
+            "ok": false,
+            "timed_out": false,
+            "backend": ResolvedBackend::Orca.name(),
+            "name": name,
+            "cli": WorkerCli::Claude.name(),
+            "error": err_msg,
+            "daily_count": daily_count,
+            "daily_limit": limit,
+        }),
+    )?;
+    let why = format!("Orca で release 専用ワーカーを起動できなかった ({err_msg})");
+    emit_spawn_escalation(store, repo, plan, &why, now, lines)
 }
 
 enum SpawnOutcome {
@@ -568,6 +919,7 @@ mod tests {
             cli: Some(WorkerCli::Agy),
             effort: WorkerEffort::High,
             machine: Some("box-a".to_owned()),
+            backend: WorkerBackend::Auto,
         };
 
         let mut pr = merged_pr(12, 'a', 'c', 10);
@@ -707,5 +1059,141 @@ mod tests {
             codex.contains(&"model_reasoning_effort=\"xhigh\"".to_owned()),
             "codex は max → xhigh"
         );
+    }
+
+    #[test]
+    fn resolve_backend_uses_explicit_caller_via_and_environment() {
+        use crate::model::CallerInfo;
+        use crate::testutil::Fake;
+
+        let make_plan = |backend: WorkerBackend, targets: Vec<CallerInfo>| ReleaseWorkerPlan {
+            repo: RepoKey::parse("owner/demo-repo").unwrap(),
+            default_branch: "main".to_owned(),
+            prs: vec![12],
+            max_level: Level::Minor,
+            base_tag: "v1.2.0".to_owned(),
+            bump_pr_patterns: vec!["VERSION".to_owned()],
+            worker: ReleaseWorkerConfig {
+                backend,
+                ..ReleaseWorkerConfig::default()
+            },
+            intent_ids: vec!["r1".to_owned()],
+            targets,
+        };
+        let orca_c = CallerInfo {
+            via: "orca".to_owned(),
+            terminal: Some("term_hub".to_owned()),
+            ..CallerInfo::default()
+        };
+        let hc_c = CallerInfo {
+            via: "hc".to_owned(),
+            terminal: Some("t1".to_owned()),
+            ..CallerInfo::default()
+        };
+        let mirror_c = CallerInfo {
+            via: "mirror".to_owned(),
+            ..CallerInfo::default()
+        };
+
+        let quiet = Fake::quiet();
+        // 明示固定が最優先
+        assert_eq!(
+            resolve_backend(&quiet, &make_plan(WorkerBackend::Hc, vec![orca_c.clone()])),
+            ResolvedBackend::Hc
+        );
+        assert_eq!(
+            resolve_backend(&quiet, &make_plan(WorkerBackend::Orca, vec![hc_c.clone()])),
+            ResolvedBackend::Orca
+        );
+        // auto: 依頼元の via に応じて選定
+        assert_eq!(
+            resolve_backend(
+                &quiet,
+                &make_plan(WorkerBackend::Auto, vec![orca_c.clone()])
+            ),
+            ResolvedBackend::Orca
+        );
+        assert_eq!(
+            resolve_backend(&quiet, &make_plan(WorkerBackend::Auto, vec![hc_c.clone()])),
+            ResolvedBackend::Hc
+        );
+        // 混在時は末尾の代表会話の via に合わせる
+        assert_eq!(
+            resolve_backend(
+                &quiet,
+                &make_plan(WorkerBackend::Auto, vec![hc_c.clone(), orca_c.clone()])
+            ),
+            ResolvedBackend::Orca
+        );
+        assert_eq!(
+            resolve_backend(&quiet, &make_plan(WorkerBackend::Auto, vec![orca_c, hc_c])),
+            ResolvedBackend::Hc
+        );
+        // mirror 等で via が orca/hc 以外のとき: 環境で選定
+        let orca_env = Fake::quiet().env("ORCA_WORKTREE_ID", "r0::/w/o");
+        assert_eq!(
+            resolve_backend(
+                &orca_env,
+                &make_plan(WorkerBackend::Auto, vec![mirror_c.clone()])
+            ),
+            ResolvedBackend::Orca
+        );
+        // hc が PATH にあれば従来通り hc
+        assert_eq!(
+            resolve_backend(
+                &quiet,
+                &make_plan(WorkerBackend::Auto, vec![mirror_c.clone()])
+            ),
+            ResolvedBackend::Hc
+        );
+        // hc が無く orca だけある環境なら orca
+        let only_orca = Fake::quiet().without("hc");
+        assert_eq!(
+            resolve_backend(&only_orca, &make_plan(WorkerBackend::Auto, vec![mirror_c])),
+            ResolvedBackend::Orca
+        );
+    }
+
+    #[test]
+    fn worker_orca_create_args_builds_independent_worktree_command() {
+        let mut plan = ReleaseWorkerPlan {
+            repo: RepoKey::parse("owner/demo-repo").unwrap(),
+            default_branch: "main".to_owned(),
+            prs: vec![12],
+            max_level: Level::Minor,
+            base_tag: "v1.2.0".to_owned(),
+            bump_pr_patterns: vec!["VERSION".to_owned()],
+            worker: ReleaseWorkerConfig {
+                machine: Some("dev-linux".to_owned()),
+                ..ReleaseWorkerConfig::default()
+            },
+            intent_ids: vec!["r1".to_owned()],
+            targets: Vec::new(),
+        };
+        let args = worker_orca_create_args(&plan, "pjp-mq-rel-demo-0001", "id:repo-1", "依頼文");
+        assert_eq!(
+            args,
+            vec![
+                "worktree",
+                "create",
+                "--name",
+                "pjp-mq-rel-demo-0001",
+                "--environment",
+                "dev-linux",
+                "--repo",
+                "id:repo-1",
+                "--base-branch",
+                "main",
+                "--agent",
+                "claude",
+                "--prompt",
+                "依頼文",
+            ]
+        );
+        assert!(!args.iter().any(|a| a == "--parent-worktree"));
+        plan.worker.machine = None;
+        let local_args =
+            worker_orca_create_args(&plan, "pjp-mq-rel-demo-0001", "id:repo-1", "依頼文");
+        assert!(!local_args.iter().any(|a| a == "--environment"));
     }
 }

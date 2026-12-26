@@ -7,8 +7,9 @@
 use pjp_core::Result;
 use serde_json::{Map, Value, json};
 
-use super::{Orca, text};
+use super::{Orca, terminal_handle, text};
 use crate::hc::Runner;
+use crate::push::mq::MqContext;
 use crate::push::tree::{Child, Material, PrRef, split_ticket};
 
 #[cfg(test)]
@@ -16,11 +17,20 @@ mod tests;
 
 /// 木の材料: 根にこの会話 (ハブ) の行、子の Orca の worktree の行 (動いている子が先) と、子とハブの worktree に結んだ PR。
 pub fn material(r: &dyn Runner, orca: &Orca<'_>) -> Result<Material> {
+    gather(r, orca).map(|(mat, _)| mat)
+}
+
+/// 木の材料と、`pjp mq` の自動注入 (`mq-auto`) に使うこの会話の端末 handle・チケット文脈をまとめて引く。
+pub fn gather(r: &dyn Runner, orca: &Orca<'_>) -> Result<(Material, MqContext)> {
     let cur = orca.current()?;
     let cur_id = text(&cur, "id").unwrap_or_default().to_owned();
     let local = worktrees(orca, None)?;
     let mut remote: Vec<(String, Vec<Value>)> = Vec::new();
     let ledger = super::child::ledger_of(r, &cur)?;
+    let mut mq = MqContext::default();
+    if let Some(handle) = terminal_handle(r) {
+        mq.add_terminal(&handle);
+    }
     let mut live = Vec::new();
     let mut done = Vec::new();
     let mut seen: Vec<String> = Vec::new();
@@ -53,10 +63,19 @@ pub fn material(r: &dyn Runner, orca: &Orca<'_>) -> Result<Material> {
             row.machine(),
             &row.name,
         );
-        if is_done {
-            done.push(c);
-        } else {
+        if !is_done {
+            if !row.terminal.is_empty() {
+                mq.add_terminal(&row.terminal);
+            }
+            if let Some(t) = &c.ticket {
+                mq.add_ticket(t);
+            }
             live.push(c);
+        } else {
+            if let Some(t) = &c.ticket {
+                mq.add_ticket(t);
+            }
+            done.push(c);
         }
     }
     // 控えに無い子 (Orca の画面で足した子の worktree)
@@ -68,6 +87,9 @@ pub fn material(r: &dyn Runner, orca: &Orca<'_>) -> Result<Material> {
     }) {
         let id = text(w, "id").unwrap_or_default();
         let (c, is_done) = child(orca, "", id, Some(w), None, "");
+        if let Some(t) = &c.ticket {
+            mq.add_ticket(t);
+        }
         if is_done {
             done.push(c);
         } else {
@@ -80,15 +102,19 @@ pub fn material(r: &dyn Runner, orca: &Orca<'_>) -> Result<Material> {
     let name = text(&cur, "displayName").unwrap_or("この会話");
     let (id, title) = split_ticket(name);
     if let Some(id) = id {
+        mq.add_ticket(id);
         hub.insert("id".to_owned(), json!(id));
     }
     hub.insert("title".to_owned(), json!(title));
     hub.insert("who".to_owned(), json!("ハブ"));
-    Ok(Material {
-        hub,
-        children,
-        hub_prs: pr_refs(orca, &cur_id, None),
-    })
+    Ok((
+        Material {
+            hub,
+            children,
+            hub_prs: pr_refs(orca, &cur_id, None),
+        },
+        mq,
+    ))
 }
 
 fn worktrees(orca: &Orca<'_>, env: Option<&str>) -> Result<Vec<Value>> {

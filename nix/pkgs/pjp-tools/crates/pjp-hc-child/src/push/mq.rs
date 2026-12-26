@@ -1,8 +1,9 @@
 //! `pjp hub panel push` (`pjp mark panel` / `hook stop`) 時に、`pjp mq` の読み取り専用サマリ (`<state>/pjp/mq/repos/*/*/*/view.json`)
-//! から、この会話に関係する active な repo を拾い、herdr-app 側の写し (`herdr-app/panel.json`) へ `type: "mq"` 節 (`id: "mq-auto"`) を
-//! 自動注入する。
+//! から、この会話に関係する active な repo を拾い、panel 出力へキュー状態節 (`id: "mq-auto"`) を自動注入する。
 //!
-//! - 正本 `panel.json` に既に `type: "mq"` 節がある場合は正本を優先し、二重注入しない
+//! - herdr-app 側の写し (`herdr-app/panel.json`) には `type: "mq"` 節 ([`inject`])、cc-pages 向け出力には cc-pages 互換の
+//!   `type: "markdown"` 節 ([`inject_markdown`]) を差し込む
+//! - 正本 `panel.json` に既に `type: "mq"` 節または `id: "mq-auto"` 節がある場合は正本を優先し、二重注入しない
 //! - 関係する active な repo が無ければ何も差し込まない
 //! - `actions` のボタンは `send-check` 経由の安全なテキスト送信 (`choice.answer`) のみを生成し、UI から直接シェルコマンドを実行させない
 
@@ -60,25 +61,25 @@ impl MqContext {
     }
 }
 
-/// `panel` の写しに、関係する active な repo があれば `type: "mq"` 節 (`id: "mq-auto"`) を差し込んで返す。
-/// 正本に既に `type: "mq"` 節がある場合、または該当 repo が無ければ `panel` をそのまま返す。
-pub fn inject(r: &dyn Runner, panel: &Value, ctx: &MqContext) -> Value {
-    let Some(sections) = panel.get("sections").and_then(Value::as_array) else {
-        return panel.clone();
-    };
-    if sections.iter().any(|s| s["type"].as_str() == Some("mq")) {
-        return panel.clone();
+/// 正本に既に `type: "mq"` 節または `id: "mq-auto"` 節があるか。
+fn has_existing_mq_section(sections: &[Value]) -> bool {
+    sections
+        .iter()
+        .any(|s| s["type"].as_str() == Some("mq") || s["id"].as_str() == Some(MQ_AUTO_ID))
+}
+
+/// 関係する active な repo の表示エントリを集める (正本に既に `mq` / `mq-auto` がある・該当 repo が無い場合は None)。
+fn collect_repo_entries(r: &dyn Runner, panel: &Value, ctx: &MqContext) -> Option<Vec<Value>> {
+    let sections = panel.get("sections").and_then(Value::as_array)?;
+    if has_existing_mq_section(sections) {
+        return None;
     }
-    let Ok(state_dir) = r.state_dir() else {
-        return panel.clone();
-    };
+    let state_dir = r.state_dir().ok()?;
     let boxes = Boxes::at(&state_dir);
     if !boxes.exists() {
-        return panel.clone();
+        return None;
     }
-    let Ok(now) = r.now() else {
-        return panel.clone();
-    };
+    let now = r.now().ok()?;
     let panel_repos = repos_in_panel(panel);
     let mut repos_out: Vec<Value> = Vec::new();
     for repo_box in boxes.repos() {
@@ -86,15 +87,10 @@ pub fn inject(r: &dyn Runner, panel: &Value, ctx: &MqContext) -> Value {
             repos_out.push(entry);
         }
     }
-    if repos_out.is_empty() {
-        return panel.clone();
-    }
-    let mq_section = json!({
-        "type": "mq",
-        "id": MQ_AUTO_ID,
-        "title": MQ_AUTO_TITLE,
-        "repos": repos_out,
-    });
+    (!repos_out.is_empty()).then_some(repos_out)
+}
+
+fn insert_mq_section(panel: &Value, mq_section: Value) -> Value {
     let mut out = panel.clone();
     if let Some(secs) = out.get_mut("sections").and_then(Value::as_array_mut) {
         let at = secs
@@ -105,6 +101,86 @@ pub fn inject(r: &dyn Runner, panel: &Value, ctx: &MqContext) -> Value {
         secs.insert(at, mq_section);
     }
     out
+}
+
+/// `panel` の写しに、関係する active な repo があれば `type: "mq"` 節 (`id: "mq-auto"`) を差し込んで返す。
+/// 正本に既に `type: "mq"` 節または `id: "mq-auto"` 節がある場合、または該当 repo が無ければ `panel` をそのまま返す。
+pub fn inject(r: &dyn Runner, panel: &Value, ctx: &MqContext) -> Value {
+    let Some(repos_out) = collect_repo_entries(r, panel, ctx) else {
+        return panel.clone();
+    };
+    let mq_section = json!({
+        "type": "mq",
+        "id": MQ_AUTO_ID,
+        "title": MQ_AUTO_TITLE,
+        "repos": repos_out,
+    });
+    insert_mq_section(panel, mq_section)
+}
+
+/// cc-pages 向けの `panel` に、関係する active な repo があれば cc-pages 互換の `type: "markdown"` 節 (`id: "mq-auto"`) を差し込んで返す。
+/// 正本に既に `type: "mq"` 節または `id: "mq-auto"` 節がある場合、または該当 repo が無ければ `panel` をそのまま返す。
+pub fn inject_markdown(r: &dyn Runner, panel: &Value, ctx: &MqContext) -> Value {
+    let Some(repos_out) = collect_repo_entries(r, panel, ctx) else {
+        return panel.clone();
+    };
+    let mq_section = json!({
+        "type": "markdown",
+        "id": MQ_AUTO_ID,
+        "title": MQ_AUTO_TITLE,
+        "text": render_markdown(&repos_out),
+    });
+    insert_mq_section(panel, mq_section)
+}
+
+fn render_markdown(repos: &[Value]) -> String {
+    let mut lines = Vec::new();
+    for entry in repos {
+        let repo = entry["repo"].as_str().unwrap_or("-");
+        let paused = entry["paused"].as_bool().unwrap_or(false);
+        if paused {
+            lines.push(format!("- **`{repo}`** [paused]"));
+        } else {
+            lines.push(format!("- **`{repo}`**"));
+        }
+        if let Some(waiting) = entry["waiting"].as_str().filter(|s| !s.is_empty()) {
+            lines.push(format!("  - 状態: {waiting}"));
+        }
+        if let Some(lease) = entry["lease"].as_str().filter(|s| !s.is_empty()) {
+            lines.push(format!("  - 占有札: `{lease}`"));
+        }
+        if let Some(merges) = entry["merges"].as_array().filter(|a| !a.is_empty()) {
+            lines.push("  - merge 待ち:".to_owned());
+            for item in merges {
+                lines.push(format!("    - {}", format_md_item(item)));
+            }
+        }
+        if let Some(releases) = entry["releases"].as_array().filter(|a| !a.is_empty()) {
+            lines.push("  - release 待ち:".to_owned());
+            for item in releases {
+                lines.push(format!("    - {}", format_md_item(item)));
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+fn format_md_item(item: &Value) -> String {
+    let label = item["label"].as_str().unwrap_or("-");
+    let state = item["state"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let note = item["note"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match (state, note) {
+        (Some(st), Some(n)) => format!("`{label}`: {st} ({n})"),
+        (Some(st), None) => format!("`{label}`: {st}"),
+        (None, Some(n)) => format!("`{label}` ({n})"),
+        (None, None) => format!("`{label}`"),
+    }
 }
 
 /// panel の `work` / `prs` 節に含まれる PR URL から repo slug (`github.com/<owner>/<repo>`、小文字) を集める。
@@ -162,9 +238,12 @@ fn caller_matches(label: &str, ctx: &MqContext) -> bool {
     false
 }
 
-/// 占有札の `owner` (`hc:<machine>/<term>` や `ticket:<id>`) が `ctx` に当たるか。
+/// 占有札の `owner` (`hc:<machine>/<term>`・`orca:<machine>/<handle>`・`ticket:<id>`) が `ctx` に当たるか。
 fn lease_owner_matches(owner: &str, ctx: &MqContext) -> bool {
-    if let Some(rest) = owner.strip_prefix("hc:") {
+    if let Some(rest) = owner
+        .strip_prefix("hc:")
+        .or_else(|| owner.strip_prefix("orca:"))
+    {
         let term = rest.split_once('/').map_or(rest, |(_, t)| t);
         if ctx.terminals.contains(term) {
             return true;
@@ -697,5 +776,128 @@ mod tests {
             actions,
             &json!([{"label": "resume", "answer": "pjp mq resume --repo example/demo して"}])
         );
+    }
+
+    #[test]
+    fn inject_markdown_renders_queue_and_respects_existing_mq_auto() {
+        let f = Fake::new(|a| fail(127, &a.join(" ")));
+        let now = f.now().unwrap();
+        let future = Timestamp {
+            secs: now.secs + 42,
+            nanos: 0,
+        };
+        let expires = Timestamp {
+            secs: now.secs + 600,
+            nanos: 0,
+        };
+        write_view(
+            &f,
+            "github.com/example/demo",
+            &json!({
+                "schema": 1,
+                "updated_at": crate::mqbox::iso(now),
+                "repo": "github.com/example/demo",
+                "paused": true,
+                "lease": {
+                    "schema": 1,
+                    "owner": "orca:host-a/term_hub",
+                    "purpose": "release",
+                    "acquired_at": crate::mqbox::iso(now),
+                    "expires_at": crate::mqbox::iso(expires),
+                    "reason": "bump",
+                    "intent_ids": ["r1"]
+                },
+                "pending_merges": [{
+                    "pr": 12,
+                    "url": "https://github.com/example/demo/pull/12",
+                    "head": "a".repeat(40),
+                    "state": "CI 待ち",
+                    "approved_at": crate::mqbox::iso(now),
+                    "expires_at": crate::mqbox::iso(expires),
+                    "intent_ids": ["m1"],
+                    "callers": ["ABC-1 (term_hub)"]
+                }],
+                "pending_releases": [{
+                    "intent_id": "r1",
+                    "mode": "train",
+                    "requires": [12],
+                    "state": "#12 の merge を待つ",
+                    "approved_at": crate::mqbox::iso(now),
+                    "expires_at": crate::mqbox::iso(expires),
+                    "caller": "ABC-1 (term_hub)"
+                }],
+                "waiting_reason": "まとめ待ち",
+                "next_eval_at": crate::mqbox::iso(future),
+            }),
+        );
+        // PR が panel に無くても orca:<machine>/<handle> の占有札から関連 repo を拾える
+        let panel_without_pr = json!({
+            "version": 1,
+            "title": "Orca ハブ",
+            "sections": [
+                {"type": "qa", "id": "qa", "title": "Q&A", "items": []}
+            ]
+        });
+        let ctx = MqContext::for_terminal("term_hub", None);
+        let out = inject_markdown(&f, &panel_without_pr, &ctx);
+        let problems = pjp_panel_schema::check(&out);
+        assert!(problems.is_empty(), "{problems:?}\n{out:#}");
+        let secs = out["sections"].as_array().unwrap();
+        assert_eq!(secs.len(), 2);
+        assert_eq!(secs[1]["type"], "markdown");
+        assert_eq!(secs[1]["id"], MQ_AUTO_ID);
+        assert_eq!(secs[1]["title"], MQ_AUTO_TITLE);
+        let text = secs[1]["text"].as_str().unwrap();
+        assert!(text.contains("`example/demo`** [paused]"), "{text}");
+        assert!(text.contains("まとめ待ち (残り 42s)"), "{text}");
+        assert!(text.contains("release: bump"), "{text}");
+        assert!(text.contains("`#12`: CI 待ち (ABC-1 (term_hub))"), "{text}");
+        assert!(
+            text.contains("`release (#12)`: #12 の merge を待つ (ABC-1 (term_hub))"),
+            "{text}"
+        );
+
+        // 正本に既に id: "mq-auto" (markdown) があるときは inject・inject_markdown どちらも二重注入しない
+        let mut with_custom_auto = panel_without_pr.clone();
+        with_custom_auto["sections"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "type": "markdown",
+                "id": MQ_AUTO_ID,
+                "title": "手書きキュー",
+                "text": "- 手書き"
+            }));
+        assert_eq!(inject(&f, &with_custom_auto, &ctx), with_custom_auto);
+        assert_eq!(
+            inject_markdown(&f, &with_custom_auto, &ctx),
+            with_custom_auto
+        );
+
+        // 正本に既に type: "mq" があるときも inject_markdown は二重注入しない
+        let mut with_custom_mq = panel_without_pr;
+        with_custom_mq["sections"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "type": "mq",
+                "id": "custom-mq",
+                "title": "独自",
+                "repos": []
+            }));
+        assert_eq!(inject_markdown(&f, &with_custom_mq, &ctx), with_custom_mq);
+    }
+
+    #[test]
+    fn lease_owner_matches_orca_and_hc_prefixes() {
+        let ctx = MqContext::for_terminal("term_hub", Some("ABC-1"));
+        assert!(lease_owner_matches("orca:host-a/term_hub", &ctx));
+        assert!(lease_owner_matches("orca:/term_hub", &ctx));
+        assert!(lease_owner_matches("orca:term_hub", &ctx));
+        assert!(!lease_owner_matches("orca:host-a/term_other", &ctx));
+        assert!(lease_owner_matches("ticket:ABC-1", &ctx));
+        let hc_ctx = MqContext::for_terminal("host-a/t8", None);
+        assert!(lease_owner_matches("hc:host-a/t8", &hc_ctx));
+        assert!(lease_owner_matches("hc:other/t8", &hc_ctx));
     }
 }

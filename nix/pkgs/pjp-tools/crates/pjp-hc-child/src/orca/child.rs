@@ -119,9 +119,9 @@ fn write_mail(r: &dyn Runner, name: &str, body: &str) -> Result<PathBuf> {
     Ok(p)
 }
 
-/// repo の指定を Orca の selector にする。`id:`・`name:`・`path:` はそのまま、ほかは登録の repo から `owner/repo`
-/// (`gitRemoteIdentity.canonicalKey` の `<host>/<owner>/<repo>` の末尾) か表示名で引く。
-fn repo_selector(orca: &Orca<'_>, repo: &str, environment: Option<&str>) -> Result<String> {
+/// repo の指定を Orca の selector にする。`id:`・`name:`・`path:` はそのまま、ほかは登録の repo から `owner/repo` または
+/// `host/owner/repo` (`gitRemoteIdentity.canonicalKey` の `<host>/<owner>/<repo>`) か表示名で引く。
+pub fn repo_selector(orca: &Orca<'_>, repo: &str, environment: Option<&str>) -> Result<String> {
     if ["id:", "name:", "path:"]
         .iter()
         .any(|p| repo.starts_with(p))
@@ -133,6 +133,7 @@ fn repo_selector(orca: &Orca<'_>, repo: &str, environment: Option<&str>) -> Resu
         args.extend(["--environment", e]);
     }
     let list = orca.json(&args)?;
+    let suffix = format!("/{}", repo.to_ascii_lowercase());
     let found: Vec<&Value> = list["repos"]
         .as_array()
         .into_iter()
@@ -140,7 +141,9 @@ fn repo_selector(orca: &Orca<'_>, repo: &str, environment: Option<&str>) -> Resu
         .filter(|x| {
             x["gitRemoteIdentity"]["canonicalKey"]
                 .as_str()
-                .is_some_and(|k| k.ends_with(&format!("/{repo}")))
+                .is_some_and(|k| {
+                    k.eq_ignore_ascii_case(repo) || k.to_ascii_lowercase().ends_with(&suffix)
+                })
                 || x["displayName"].as_str() == Some(repo)
         })
         .collect();

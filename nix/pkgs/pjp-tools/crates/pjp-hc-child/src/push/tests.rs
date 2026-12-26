@@ -1238,7 +1238,7 @@ fn push_injects_mq_auto_into_herdr_copy_without_touching_source() {
     let (code, out, err) = t.mark(&[]);
     assert_eq!(code, OK, "{out}\n{err}");
 
-    // herdr-app の写しには mq-auto が自動注入されている
+    // herdr-app の写しには type: "mq" の mq-auto が自動注入されている
     let copy = t.copy_json();
     let mq = copy["sections"]
         .as_array()
@@ -1250,6 +1250,18 @@ fn push_injects_mq_auto_into_herdr_copy_without_touching_source() {
     assert_eq!(mq["repos"][0]["repo"], "example/demo");
     assert!(pjp_panel_schema::check(&copy).is_empty());
 
+    // cc-pages には cc-pages 互換の type: "markdown" (id: "mq-auto") が競合なく自動注入されている
+    let cc = &t.sent()[0];
+    let cc_mq = cc["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "mq-auto")
+        .expect("cc-pages にも mq-auto が差し込まれている");
+    assert_eq!(cc_mq["type"], "markdown");
+    assert!(cc_mq["text"].as_str().unwrap().contains("example/demo"));
+    assert!(pjp_panel_schema::check(cc).is_empty());
+
     // 正本 panel.json は書き換わっていない
     let source_after: Value =
         serde_json::from_str(&std::fs::read_to_string(&t.source).unwrap()).unwrap();
@@ -1258,6 +1270,6 @@ fn push_injects_mq_auto_into_herdr_copy_without_touching_source() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|s| s["type"] == "mq")
+            .any(|s| s["type"] == "mq" || s["id"] == "mq-auto")
     );
 }

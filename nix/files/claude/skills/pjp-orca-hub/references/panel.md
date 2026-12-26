@@ -19,6 +19,9 @@ Orca の内部ブラウザのタブ (/s/<session id>/) <── panel が変わ�
   PR のうち木に無い行を足し、`updated` を今にして `cc-pages panel` に渡す。正本のパスは控え (`pjp` の state の `orca-panel\`) に残り、
   Orca のハブの雛形の Stop の hook (`pjp mark hook stop`) がターンの終わりに木を引き直し、変わっていれば出し直す (子の状態と PR を追いつかせる)
 - push は、出す中身の木に行を足すだけで、正本は書き換えない (正本に項目を書くのは、ハブが打つ `pjp hub panel qa`・`memo`)
+- この会話に関係する active な `pjp mq` キュー (占有札・merge 待ち・release 待ち・paused 等) があれば、push / Stop の hook が
+  cc-pages 互換の `markdown` 節 (`id: "mq-auto"`) を自動注入する (正本に既に `type: "mq"` または `id: "mq-auto"` があれば正本を優先。
+  Orca の `worktree.comment` は `pjp mark asking` 用なので `pjp mq` では書き換えない)
 - cc-pages が PATH に無い・cc-pages に `panel` のサブコマンドが無い (古い cc-pages)・session id が無い (Claude Code 以外の CLI) ときは、
   道具が `note:` を出して何も出さない (`pjp hub panel open` は「panel は使わない」)。そのときは panel を使わず、返答の文だけで進める
 

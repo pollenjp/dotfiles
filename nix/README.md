@@ -6321,7 +6321,10 @@ pjp child rules sync --accept-local   # 手元を残す・手でマージした�
 <!-- dotfiles-ref.LINT.IfChange(mq-release-worker) -->
 - **release 専用ワーカー（`[release.worker]`）**: `strategy = "bump-pr"` で版上げ PR がまだ無いとき、`enabled = true`（既定 `false`・明示オプトイン）かつ
   `release_breaker` が閉じていて日次上限（`daily_limit`・既定 `3`・日本時間の日付境界・`0` は起動不可）未満、かつ `major` 以外の通常範囲なら、
-  可視 space 付きで release 専用ワーカー（`pjp.role=mq-worker`・`pjp.mq.repo=<slug>`。`cli` は `claude`/`agy`/`codex`、`effort` は `medium`/`high`/`max`（既定 `high`）、`machine` は任意）を自動起動する。
+  可視 space（`hc`）または可視 worktree（`orca`）付きで release 専用ワーカーを自動起動する。`backend`（`auto` 既定・`hc`・`orca`）が `auto` のときは
+  依頼元・代表会話の `via`（`orca` / `hc`）と実行環境から自動選定し、`hc` では `pjp.role=mq-worker`・`pjp.mq.repo=<slug>`（`cli` は `claude`/`agy`/`codex`、
+  `effort` は `medium`/`high`/`max`（既定 `high`）、`machine` は任意）、`orca` では登録済み repo に可視 worktree を作成して `claude` で起動する（`machine` は
+  Orca の `--environment` に渡す）。
   プロンプトには検証済みデータ（repo・既定 branch・PR 番号整数・`max_level`・基準 SemVer タグ・`bump_pr_patterns`）のみを渡し、PR タイトルや本文・`evidence` 生文字列は注入しない。
   ワーカーは版上げ PR 作成と push までを行い、以降の自動 merge・タグ作成は `bump-pr` 後半機械化が引き取る。起動上限超過や起動失敗時は `escalated` で元会話へ返し、自己修正 PR は自動起動しない
 <!-- dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml:mq-release-worker) -->
