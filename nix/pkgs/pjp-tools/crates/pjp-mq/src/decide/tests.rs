@@ -3,7 +3,7 @@
 //! ## 確かめること
 //!
 //! - 0. pause・札・遮断器は新しい仕事を止め、期限の切れた札と仕事の済んだ番の札は外す。知らせる前に落ちた番は知らせ直す
-//! - 1. 開いている版上げ PR (branch の名前か VERSION) は新しい merge と release を止め、その PR 自身の承認だけを進める
+//! - 1. 開いている版上げ PR (branch の名前か VERSION だけの変更) は新しい merge と release を止め、その PR 自身の承認だけを進める
 //! - 2. 済んだ・閉じた・期限切れ・head の替わり・競合・check の失敗・draft・レビュー・保護を、それぞれの種類で知らせる。直すものは後ろを止めない
 //! - 3. 単独の release は待たずに始め、後から承認された PR は、その release が済むまで入れない (見込みの無い単独の release は止めない)
 //! - 4. check を待つ PR を追い越し、承認の順に 1 本。積んだ PR は下の PR の後。merge.mode ごとに、機械・控え・番に分かれる
@@ -303,6 +303,23 @@ fn an_open_bump_pr_stops_merges_and_releases() {
     )];
     let (acts, _) = run(10, &c, &s, &obs);
     assert_eq!(acts[1], "take release hc:host-a/t3 i3");
+
+    // 通常機能ブランチが bump_pr_patterns のファイルと機能コードを両方含んでいても版上げ PR と誤認せず merge・release を止めない
+    let mut c_with_changelog = mechanical();
+    c_with_changelog.release.bump_pr_patterns =
+        vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()];
+    let mut obs = observation(prs());
+    obs.open_prs = vec![
+        other_pr(12, "feat/12", &["src/a.rs"]),
+        other_pr(
+            30,
+            "feat/feature-with-changelog",
+            &["CHANGELOG.md", "src/main.rs"],
+        ),
+    ];
+    let (acts, view) = run(10, &c_with_changelog, &s, &obs);
+    assert_eq!(acts[1], "take release hc:host-a/t3 i3");
+    assert!(view.waiting_reason.is_none());
 }
 
 #[test]
@@ -1402,6 +1419,19 @@ fn strategy_bump_pr_open_and_same_tree_vs_diff_tree() {
             "想定外ファイル変更は escalated",
             |_, o| o.open_prs[0].files.push("src/lib.rs".to_owned()),
             "escalated r1 → ABC-1",
+        ),
+        (
+            "files_truncated な版上げブランチは escalated",
+            |_, o| o.open_prs[0].files_truncated = true,
+            "escalated r1 → ABC-1",
+        ),
+        (
+            "通常ブランチに CHANGELOG.md と機能コードが混在しても版上げ PR と誤認せず release-turn へ進む",
+            |_, o| {
+                o.open_prs[0].head_ref = "feat/feature-with-changelog".to_owned();
+                o.open_prs[0].files = vec!["CHANGELOG.md".to_owned(), "src/main.rs".to_owned()];
+            },
+            "take release hc:host-a/t1 r1;release-turn r1 → ABC-1",
         ),
         (
             "major 上げは escalated",

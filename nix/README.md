@@ -6311,7 +6311,7 @@ pjp child rules sync --accept-local   # 手元を残す・手でマージした�
   あれば最初の merge（前に merge した PR なら依頼）から 15 分まで待つ（`pjp mq flush` で待たずに出す）。「単独で今すぐ出す」（`--mode now`）は
   すぐ出し、済むまで後から承認された PR を merge しない。出たかは、版のタグ（既定の接頭辞 `v`、`v1.2.3` の形）が依頼の PR を全部含むかで見る
   （`release_workflow` の指定があればその完了も確かめる）
-- **release の途中と機械化**: 版上げ PR（branch が `release/…`・`chore/release-…` か、`bump_pr_patterns`（既定 `VERSION`）を変える PR）が
+- **release の途中と機械化**: 版上げ PR（branch が `release/…`・`chore/release-…` か、変更ファイルすべてが `bump_pr_patterns`（既定 `VERSION`）に一致する PR）が
   開いている間は、ほかの merge を止める。`strategy` に応じて、`tag`（注釈つきタグ作成）・`release-pr-bot`（`bot_pr_authors` / `bot_pr_labels` に
   合う bot PR の自動 merge）・`workflow-dispatch`（`workflow` / `workflow_ref` の 1 回起動）・`bump-pr` の後半（`bump_pr_auto_merge = true` で
   変更ファイルが `bump_pr_patterns` のみなら自動 merge し、merge commit と版上げ PR head の tree が一致し第 1 親の CI も通っていれば

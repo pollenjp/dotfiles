@@ -1031,7 +1031,8 @@ pub struct ReleaseConfig {
     pub max_hold_seconds: i64,
     /// 版上げ PR の merge を release の承認に含めるか。
     pub bump_pr_auto_merge: bool,
-    /// 版上げ PR とみなすファイルのパス (`*` は `/` を含まない並び、`**` は含む並び)。
+    /// 版上げ PR とみなす変更ファイルのパターン (`*` は `/` を含まない並び、`**` は含む並び)。
+    /// `release/…`・`chore/release-…` 以外の branch では変更ファイルすべてがこれに一致する PR だけを版上げ PR とみなす。
     pub bump_pr_patterns: Vec<String>,
     /// タグの頭に付ける字 (既定 `"v"`。空文字列でプレフィックス無し)。
     pub tag_prefix: String,
@@ -3102,12 +3103,29 @@ allowed_actors = ["charlie"]
             ]
         );
 
-        // bump_pr_patterns 判定: 版上げ 3 ファイルは全部マッチし、通常ファイルはマッチしない
+        // bump_pr_patterns 判定: 版上げ 3 ファイルのみならマッチし、通常ファイルや混在・切り詰めはマッチしない
         let bump_files: Vec<String> = ["VERSION", "nix/lib/version.nix", "CHANGELOG.md"]
             .into_iter()
             .map(ToOwned::to_owned)
             .collect();
-        assert!(Observation::is_bump_pr_fields("feat/x", &bump_files, &cfg));
+        assert!(Observation::is_bump_pr_fields(
+            "feat/x",
+            &bump_files,
+            false,
+            &cfg
+        ));
+        assert!(!Observation::is_bump_pr_fields(
+            "feat/x",
+            &bump_files,
+            true,
+            &cfg
+        ));
+        assert!(!Observation::is_bump_pr_fields(
+            "feat/x",
+            &["CHANGELOG.md".to_owned(), "src/main.rs".to_owned()],
+            false,
+            &cfg
+        ));
         assert!(bump_files.iter().all(|f| {
             cfg.release
                 .bump_pr_patterns
@@ -3118,6 +3136,7 @@ allowed_actors = ["charlie"]
             assert!(!Observation::is_bump_pr_fields(
                 "feat/x",
                 &[non_bump.to_owned()],
+                false,
                 &cfg
             ));
             assert!(

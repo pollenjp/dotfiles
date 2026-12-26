@@ -236,7 +236,7 @@ pub fn look(
     }
     if config.release.strategy == ReleaseStrategy::BumpPr && !commits.is_empty() {
         for mp in &obs.recent_merged {
-            if Observation::is_bump_pr_fields(&mp.head_ref, &mp.files, &config)
+            if Observation::is_bump_pr_fields(&mp.head_ref, &mp.files, mp.files_truncated, &config)
                 && let Some(mc) = &mp.merge_commit
             {
                 commits.insert(mc.oid.clone());
