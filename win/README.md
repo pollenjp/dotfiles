@@ -89,6 +89,7 @@ PowerShell の `Install-*`。
 | `glab/Install-Glab.ps1` | `%USERPROFILE%\.config\powershell\Install-Glab.ps1` | GitLab CLI (`glab`) を winget の `GLab.GLab` (user スコープの Inno Setup) で固定した版に揃える (UAC は出ない。machine スコープが入っていれば手を出さず外し方を出す)。PowerShell の `Install-Glab` から呼ぶ。入れて揃えるのは runner の `glab` で、ホストの値の `[tools] windowsGlab` が on (既定は almost・all で on、minimum で off) のマシンだけ ([後述](#gitlab-cli-glab)) |
 | `aws-cli/Install-AwsCli.ps1` | `%USERPROFILE%\.config\powershell\Install-AwsCli.ps1` | AWS CLI (`aws`) を winget の `Amazon.AWSCLI` (user スコープの WiX MSI) で固定した版に揃える (UAC は出ない。machine スコープが入っていれば手を出さず外し方を出す)。PowerShell の `Install-AwsCli` から呼ぶ。入れて揃えるのは runner の `aws-cli` で、ホストの値の `[tools] windowsAwsCli` が on (既定は almost・all で on、minimum で off) のマシンだけ ([後述](#aws-cli)) |
 | `gcloud/Install-Gcloud.ps1` | `%USERPROFILE%\.config\powershell\Install-Gcloud.ps1` | Google Cloud CLI (`gcloud`) を GCS の bundled-python 同梱版 zip から固定した版 (SHA-256 固定) で `%LOCALAPPDATA%\Programs\google-cloud-sdk` に展開して揃え、その `bin` をユーザーの PATH に足す (UAC は出ない)。PowerShell の `Install-Gcloud` から呼ぶ。入れて揃えるのは runner の `gcloud` で、ホストの値の `[tools] windowsGcloud` が on (既定は almost・all で on、minimum で off) のマシンだけ ([後述](#google-cloud-cli-gcloud)) |
+| `mupdf/Install-MuPDF.ps1` | `%USERPROFILE%\.config\powershell\Install-MuPDF.ps1` | MuPDF (`mutool`) を公式 Windows 配布 zip から固定した版 (SHA-256 固定) で `%LOCALAPPDATA%\Programs\mupdf` に展開して揃え、そのディレクトリをユーザーの PATH に足す (UAC・常駐プロセスなし)。PowerShell の `Install-MuPDF` から呼ぶ。入れて揃えるのは runner の `mupdf` で、ホストの値の `[tools] windowsMupdf` が on (既定は almost・all で on、minimum で off) のマシンだけ ([後述](#mupdf-mutool)) |
 | `chrome/Install-Chrome.ps1` | `%USERPROFILE%\.config\powershell\Install-Chrome.ps1` | Google Chrome を winget の `Google.Chrome` (machine スコープの MSI) で、入っていなければ入れる (版は固定しない。Chrome が自分で上げる。入れるときだけ UAC の確認が出る)。PowerShell の `Install-Chrome` から呼ぶ。入れるのは runner の `chrome` (ホストの値の `[tools]` の `windowsChrome`。all で on、minimum では off。[後述](#google-chrome)) |
 | `1password/Install-1Password.ps1` | `%USERPROFILE%\.config\powershell\Install-1Password.ps1` | 1Password のデスクトップアプリを winget の `AgileBits.1Password` の MSIX で、入っていなければ入れる (版は固定しない。1Password が自分で上げる。UAC は出ない)。PowerShell の `Install-1Password` から呼ぶ。入れるのは runner の `1password` (ホストの値の `[tools]` の `windowsOnePassword`。all で on。[後述](#1password)) |
 | `claude-desktop/Install-ClaudeDesktop.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeDesktop.ps1` | Claude Desktop (Claude のデスクトップ版) を winget の `Anthropic.Claude` の MSIX (`--installer-type msix`) で、固定した版で入れる (入っていないときだけ。管理者の権限で入れるので UAC の確認が 1 回出る。入れた後は Claude Desktop の自動更新に任せる)。PowerShell の `Install-ClaudeDesktop` から呼ぶ。入れるのは runner の `claude-desktop` で、ホストの値の `[tools] windowsClaudeDesktop` が on (既定はグループ all だけ) のマシンだけ ([後述](#claude-desktop)) |
@@ -899,7 +900,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 ```
 
 - 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[linkPicker]` (`installMethod`・`desktopShortcut`・`userPath`)・`[pjpd]` (`installMethod`・`jsonDispatcher`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`・`tailnetTcpPorts`)・`[t3Code] clearClaudeEntrypoint`・`[tailscale] unattended`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`)・`[agents]` (`prAssignee`・`gitViaGh`)・`[github.tokens]` (`account`・`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
-  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsGlab`・`windowsAwsCli`・`windowsGcloud`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsAskReason`・`windowsLinkPicker`・`windowsPjpd`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsGoogleDrive`・`windowsGeminiDesktop`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsTreeSize`・`windowsLine`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy`・画面自動操作の `windowsCuaDriver` と、
+  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsGlab`・`windowsAwsCli`・`windowsGcloud`・`windowsMupdf`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsAskReason`・`windowsLinkPicker`・`windowsPjpd`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsGoogleDrive`・`windowsGeminiDesktop`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsTreeSize`・`windowsLine`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy`・画面自動操作の `windowsCuaDriver` と、
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`[linkPicker]` の知らない値 (zip で `desktopShortcut`・`userPath` を true にしたものも)・`[pjpd]` の知らない値・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値・`[sshd.tailnetTcpPorts]` の書けないポートと送り元は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は全部 false、
@@ -978,6 +979,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 - `windowsGlab` は、GitLab CLI (`glab`) を入れるホストが `[tools]` に `windowsGlab = true` を書く (almost・all では既定で on、minimum では書かなければ `glab` の行は off。user スコープの Inno Setup で UAC の確認は出ず、版のずれも揃える。[後述](#gitlab-cli-glab))
 - `windowsAwsCli` は、AWS CLI (`aws`) を入れるホストが `[tools]` に `windowsAwsCli = true` を書く (almost・all では既定で on、minimum では書かなければ `aws-cli` の行は off。user スコープの WiX MSI で UAC の確認は出ず、版のずれも揃える。[後述](#aws-cli))
 - `windowsGcloud` は、Google Cloud CLI (`gcloud`) を入れるホストが `[tools]` に `windowsGcloud = true` を書く (almost・all では既定で on、minimum では書かなければ `gcloud` の行は off。GCS の bundled-python zip を固定 SHA-256 で展開し、UAC の確認は出ず、版のずれも揃える。[後述](#google-cloud-cli-gcloud))
+- `windowsMupdf` は、MuPDF (`mutool`) を入れるホストが `[tools]` に `windowsMupdf = true` を書く (almost・all では既定で on、minimum では書かなければ `mupdf` の行は off。公式 Windows 配布 zip を固定 SHA-256 で展開し、UAC の確認は出ず、版のずれも揃える。[後述](#mupdf-mutool))
 - `windowsChrome` は、Google Chrome を入れるホストが `[tools]` に `windowsChrome = true` を書く (all では on。書かなければ `chrome` の行は off。
   入れるときだけ UAC の確認が出るので、minimum には入れず、UAC の確認を通せない PC (会社の PC など) では書かない。`windowsAgy` を使うホストは要る。
   [後述](#google-chrome))
@@ -1135,6 +1137,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 97 | `glab` | `Install-Glab.ps1`: 入れる・揃える (user スコープの Inno Setup。UAC は出ない。machine スコープが入っていれば入れずに外し方を知らせる。[GitLab CLI (glab)](#gitlab-cli-glab)) | `windowsGlab` | 有る |
 | 97 | `aws-cli` | `Install-AwsCli.ps1`: 入れる・揃える (user スコープの WiX MSI。UAC は出ない。machine スコープが入っていれば入れずに外し方を知らせる。[AWS CLI](#aws-cli)) | `windowsAwsCli` | 有る |
 | 97 | `gcloud` | `Install-Gcloud.ps1`: 入れる・揃える (GCS の bundled-python zip を固定 SHA-256 で展開し、`bin` をユーザー PATH に追加。UAC は出ない。[Google Cloud CLI (gcloud)](#google-cloud-cli-gcloud)) | `windowsGcloud` | 有る |
+| 97 | `mupdf` | `Install-MuPDF.ps1`: 入れる・揃える (公式 Windows 配布 zip を固定 SHA-256 で展開し、`%LOCALAPPDATA%\Programs\mupdf` をユーザー PATH に追加。UAC・常駐プロセスなし。[MuPDF (mutool)](#mupdf-mutool)) | `windowsMupdf` | 有る |
 | 97 | `treesize` | `Install-WingetApp.ps1 -Id JAMSoftware.TreeSize.Free`: TreeSize Free が入っていなければ入れる (user スコープ。UAC は出ない)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsTreeSize` | 有る |
 | 97 | `type-clipboard` | `Install-TypeClipboard.ps1`: 入っていなければ入れる。ずれは知らせるだけ | `windowsTypeClipboard` | 有る |
 | 97 | `voicemeeter` | `Install-WingetApp.ps1 -Id VB-Audio.Voicemeeter.Banana`: Voicemeeter Banana が入っていなければ入れる (machine スコープ。UAC の確認が出る)。仮想の音声の機器を入れるので、入れた後に「再起動で効く」の ⚠ を出す (runner は再起動しない)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsVoicemeeter` | 有る |
@@ -7690,6 +7693,52 @@ nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -NonI
   `bq.cmd version` が動くことを見る (置かなかったシンボリックリンクが要るものに変わっていないかも、ここで分かる)
 - runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し (`Google Cloud CLI (gcloud、`)、締めの行 (`→ Install-Gcloud で入れる`・
   `→ Install-Gcloud で揃える`・`→ ※ の手順で直す`)、印 (`PATH で dotfiles の gcloud より先に別の gcloud が引かれる`) で分かれる。変えるときは向こうも直す
+
+## MuPDF (mutool)
+
+`mupdf/Install-MuPDF.ps1` は、MuPDF の公式 Windows 配布アーカイブ
+(`https://mupdf.com/downloads/archive/mupdf-<版>-windows.zip`) を `curl.exe` で取得し、dotfiles 側の固定 SHA-256 と厳格に照合したうえで
+Path Traversal とシンボリックリンクを検査してから、zip 内の `mupdf-<版>-windows/` 配下を `%LOCALAPPDATA%\Programs\mupdf` に展開し、
+そのディレクトリをユーザーの PATH の末尾に追加する。版と SHA-256 は `win/pins.json` の `tools.mupdf` (`version` と `releases.<版>.zip`、今は
+`1.28.5`。2026-09-25 に公開された版) で固定する。ユーザー領域への配置のため管理者の権限は要らず、UAC の確認も常駐プロセスも出ない (`Policy::Sync`)。
+
+- 入れるのは Windows の runner (手順 `mupdf`)。道具の switch `windowsMupdf` は `almost`・`all` で既定 on、`minimum` で既定 off。minimum のホストで入れるなら、
+  dotfiles-private のホストの値 (`win/hosts/<ユーザー>@<PC>.toml`) の `[tools]` に書く:
+
+  ```toml
+  [tools]
+  windowsMupdf = true
+  ```
+
+- 置き場所配下のプロセス (`mutool.exe`・`mupdf.exe`・`mupdf-gl.exe`) が動いているときは入れ替えずに止まって知らせる。また PATH 上で dotfiles 以外の
+  `mutool` が先に引かれるときは ⚠ と ※ で案内する
+
+### MuPDF (mutool) を入れる
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles apply --steps mupdf` | 固定した版の zip を SHA-256 検証して展開し、ユーザーの PATH に `%LOCALAPPDATA%\Programs\mupdf` を足す (UAC は出ない)。版のずれや欠損も揃える |
+| `Install-MuPDF -Check` (PowerShell) | 固定した版・展開ファイル・ユーザー PATH との差を出すだけ (ネットワーク不使用) |
+| `Install-MuPDF` (PowerShell) | 固定した版に揃える (入れ替えるときは動いている `mutool` / `mupdf` を終わらせてから) |
+| `Install-MuPDF -InstallDir <一時dir>` | 一時ディレクトリに展開して動作を確かめる (ユーザーの PATH には触らない) |
+
+### MuPDF (mutool) の新しい版が出たとき
+
+公式のリリース一覧 (`https://mupdf.com/releases/`) で Windows 配布 zip (`mupdf-<版>-windows.zip`) の公開日を確認し、公開から 7 日以上たった安定版を選ぶ
+(GitHub タグだけで Windows zip が未配布の版は選ばない)。対象 zip をダウンロードして SHA-256 を実測し、`win/pins.json` の `tools.mupdf`
+(`version` と `releases.<版>.zip`)・上の「今は」を更新して `Install-MuPDF.Tests.ps1` を流す:
+
+```sh
+curl -fsSL -o /tmp/mupdf.zip "https://mupdf.com/downloads/archive/mupdf-<版>-windows.zip"
+sha256sum /tmp/mupdf.zip
+nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -NonInteractive -File win/mupdf/Install-MuPDF.Tests.ps1
+```
+
+- `Install-MuPDF.ps1` は副作用の無い関数と一時ディレクトリでの擬似 zip 検証・展開を `Install-MuPDF.Tests.ps1` で確かめる
+- 版を上げる PR では、Windows で `win/mupdf/Install-MuPDF.ps1 -InstallDir <一時dir>` を流し、「揃った」で終わることと、置いた `mutool.exe -v` が
+  期待する版を出すことを確かめる
+- runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し (`MuPDF (mutool、`)、締めの行 (`→ Install-MuPDF で入れる`・
+  `→ Install-MuPDF で揃える`・`→ ※ の手順で直す`)、印 (`PATH で dotfiles の mutool より先に別の mutool が引かれる`) で分かれる。変えるときは向こうも直す
 
 ## Google Chrome
 

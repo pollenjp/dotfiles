@@ -12,4 +12,4 @@
 # リソースモニタ (コマンド名は btm。Linux と同じく minimum 含む全グループで入れる)
 bottom = "0.15.0"
 # ちょっとした script を go run で流す (cgo を使わなければ MSVC も Windows SDK も要らない)
-go = "1.27.4"
+go = "1.27.5"

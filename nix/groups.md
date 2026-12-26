@@ -75,6 +75,7 @@ Nix の option を持たず、Windows の runner のホストの値 (dotfiles-pr
 | Windows の GitLab CLI (glab) | `windowsGlab` | off | on | on |  |
 | Windows の AWS CLI (aws) | `windowsAwsCli` | off | on | on |  |
 | Windows の Google Cloud CLI (gcloud) | `windowsGcloud` | off | on | on |  |
+| Windows の MuPDF (mutool) | `windowsMupdf` | off | on | on |  |
 | Windows の Codex CLI | `windowsCodex` | off | on | on |  |
 | Windows の Antigravity (agy) | `windowsAgy` | off | on | on | `windowsChrome`・`windowsNodejs` |
 | Windows の OpenSSH (固定した版) | `windowsOpenssh` | off | on | on |  |

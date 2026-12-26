@@ -154,6 +154,7 @@ let
     windowsGlab = "Win の glab";
     windowsAwsCli = "Win の AWS CLI";
     windowsGcloud = "Win の gcloud";
+    windowsMupdf = "Win の MuPDF";
     codex = "Codex CLI";
     windowsCodex = "Win の Codex CLI";
     agy = "Antigravity (agy)";
@@ -209,6 +210,7 @@ let
     "windowsGlab"
     "windowsAwsCli"
     "windowsGcloud"
+    "windowsMupdf"
     "windowsCodex"
     "windowsAgy"
     "windowsOpenssh"
@@ -281,6 +283,8 @@ let
     (winTool "windowsAwsCli" "Windows の AWS CLI (aws)" { })
     # Windows の Google Cloud CLI (gcloud。GCS の bundled-python zip を固定 SHA-256 で展開)。Windows の runner の手順 gcloud が入れて揃える
     (winTool "windowsGcloud" "Windows の Google Cloud CLI (gcloud)" { })
+    # Windows の MuPDF (mutool。公式 Windows 配布 zip を固定 SHA-256 で展開)。Windows の runner の手順 mupdf が入れて揃える
+    (winTool "windowsMupdf" "Windows の MuPDF (mutool)" { })
     (winTool "windowsCodex" "Windows の Codex CLI" { })
     (winTool "windowsAgy" "Windows の Antigravity (agy)" { })
     # Windows の OpenSSH を dotfiles が固定した版 (winget の Microsoft.OpenSSH.Preview) に入れ替える。Windows には OpenSSH (System32) が
