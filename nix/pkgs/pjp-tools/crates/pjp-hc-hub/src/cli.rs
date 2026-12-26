@@ -6,6 +6,7 @@ use std::process::ExitCode;
 
 use pjp_core::exit;
 
+use crate::child_watch;
 use crate::compact_guard::{self, dispatch};
 use crate::flavor::Flavor;
 use crate::guard::{self, Decision};
@@ -77,6 +78,11 @@ pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-h
                                        ハブ向けの自動 /compact トリガ (Stop)。stdin の JSON を読み、常に終了コード 0 で返す
   pjp hub compact-guard auto-compact --backend orca|hc --target ID
                                        compact-guard stop が切り離し起動する裏プロセス (端末の idle 確認後に /compact を送信)
+  pjp hub child-watch stop             Antigravity CLI (agy) の Stop hook。常に {\"decision\":\"allow\"} (終了コード 0) を返し、
+                                       ~/h ハブに未片付けの live な子がいるときだけ切り離し裏監視 (child-watch watch) を起動する
+  pjp hub child-watch watch --hub ID --children-file PATH [--state-dir DIR] [--interval-ms N] [--timeout-ms N]
+                                       child-watch stop が切り離し起動する裏プロセス (ハブホスト側から子の状態遷移を定期監視し、
+                                       ハブが idle になってからローカル hc send で起こす)
 
 hello は、T3 Code の会話 (env に HC_TERMINAL_ID が無く T3CODE_THREAD_ID がある) では、この端末の代わりに T3 のスレッド・
 T3 のリンク (子のスレッドを立てる先。T3CODE_CLI_PATH の t3 environment list)・T3 の設定 (~/.claude/t3/ のファイルと
@@ -129,6 +135,7 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
         Some("bake") => bake_command(&rest),
         Some("panel") => panel_command(&rest),
         Some("compact-guard") => compact_guard_command(&rest),
+        Some("child-watch") => child_watch_command(&rest),
         _ => usage_error(
             "pjp hub",
             &format!("知らない command: {}", sub.to_string_lossy()),
@@ -844,6 +851,142 @@ fn parse_auto_compact(args: &[OsString]) -> Result<Option<dispatch::Options>, St
     Ok(Some(dispatch::Options { backend, target }))
 }
 
+/// `pjp hub child-watch stop|watch …`。
+/// `stop` は agy の Stop hook から呼ばれるため常に fail-open (終了コード 0 + `{"decision":"allow"}`)。
+fn child_watch_command(args: &[OsString]) -> ExitCode {
+    let Some((sub, rest)) = args.split_first() else {
+        return usage_error("pjp hub child-watch", "stop・watch のどれかを渡す");
+    };
+    match sub.to_str() {
+        Some("-h" | "--help") => {
+            print!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        Some("stop") => {
+            if rest.iter().any(|a| a == "-h" || a == "--help") {
+                print!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            let line = read_hook_stdin().map_or_else(
+                || child_watch::ALLOW_JSON.to_owned(),
+                |bytes| {
+                    child_watch::stop(
+                        &bytes,
+                        &child_watch::Context::from_env(),
+                        &child_watch::watch::SystemWatchEnv::new(),
+                        &compact_guard::DetachedSpawner,
+                    )
+                },
+            );
+            let mut out = std::io::stdout();
+            let _ = writeln!(out, "{line}");
+            let _ = out.flush();
+            ExitCode::SUCCESS
+        }
+        Some("watch") => match parse_child_watch(rest) {
+            Ok(Some(opts)) => {
+                let _ = child_watch::watch::run(&opts, &child_watch::watch::SystemWatchEnv::new());
+                ExitCode::SUCCESS
+            }
+            Ok(None) => {
+                print!("{USAGE}");
+                ExitCode::SUCCESS
+            }
+            Err(message) => usage_error("pjp hub child-watch watch", &message),
+        },
+        _ => usage_error(
+            "pjp hub child-watch",
+            &format!("知らない command: {} (stop・watch)", sub.to_string_lossy()),
+        ),
+    }
+}
+
+fn parse_child_watch(args: &[OsString]) -> Result<Option<child_watch::watch::Options>, String> {
+    let mut hub: Option<String> = None;
+    let mut children_file: Option<std::path::PathBuf> = None;
+    let mut state_dir: Option<std::path::PathBuf> = None;
+    let mut interval_ms: Option<u64> = None;
+    let mut timeout_ms: Option<u64> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        let (flag, inline) = match a.to_str() {
+            Some(s) if s.starts_with("--") && s.contains('=') => {
+                let (f, v) = s.split_once('=').unwrap_or((s, ""));
+                (f.to_owned(), Some(v.to_owned()))
+            }
+            Some(s) => (s.to_owned(), None),
+            None => return Err(format!("知らない引数: {}", a.to_string_lossy())),
+        };
+        let mut value = || -> Result<String, String> {
+            if let Some(v) = &inline {
+                return Ok(v.clone());
+            }
+            i += 1;
+            args.get(i)
+                .and_then(|v| v.to_str())
+                .map(str::to_owned)
+                .ok_or_else(|| format!("{flag} に値を渡す"))
+        };
+        match flag.as_str() {
+            "--hub" => {
+                let v = value()?;
+                if v.trim().is_empty() {
+                    return Err("--hub にハブ端末 ID を渡す".to_owned());
+                }
+                hub = Some(v);
+            }
+            "--children-file" => {
+                let v = value()?;
+                if v.trim().is_empty() {
+                    return Err("--children-file に控え TSV のパスを渡す".to_owned());
+                }
+                children_file = Some(v.into());
+            }
+            "--state-dir" => {
+                let v = value()?;
+                if v.trim().is_empty() {
+                    return Err("--state-dir に状態ディレクトリを渡す".to_owned());
+                }
+                state_dir = Some(v.into());
+            }
+            "--interval-ms" => {
+                let v = value()?;
+                let n = v
+                    .parse::<u64>()
+                    .map_err(|_| format!("--interval-ms は非負整数にする ({v})"))?;
+                interval_ms = Some(n);
+            }
+            "--timeout-ms" => {
+                let v = value()?;
+                let n = v
+                    .parse::<u64>()
+                    .map_err(|_| format!("--timeout-ms は非負整数にする ({v})"))?;
+                timeout_ms = Some(n);
+            }
+            "-h" | "--help" => return Ok(None),
+            _ => return Err(format!("知らない引数: {}", a.to_string_lossy())),
+        }
+        i += 1;
+    }
+    let hub = hub.ok_or("--hub にハブ端末 ID を渡す")?;
+    let children_file = children_file.ok_or("--children-file に控え TSV のパスを渡す")?;
+    let state_dir = state_dir
+        .or_else(child_watch::default_watch_state_dir)
+        .ok_or("--state-dir を省略したときの状態ディレクトリが解決できません")?;
+    let (interval, timeout) =
+        child_watch::watch::Options::resolve_durations(interval_ms, timeout_ms);
+    Ok(Some(child_watch::watch::Options {
+        hub,
+        children_file,
+        state_dir,
+        interval,
+        timeout,
+        initial_delay: None,
+        verify_delay: None,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1328,6 +1471,58 @@ mod tests {
             &["--unknown"],
         ] {
             assert!(parse_handoff_argv(&argv(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn parse_child_watch_args() {
+        let parsed = parse_child_watch(&argv(&[
+            "--hub",
+            "t8",
+            "--children-file",
+            "/tmp/children/ABC-1.tsv",
+            "--state-dir",
+            "/tmp/watch",
+            "--interval-ms=250",
+            "--timeout-ms",
+            "5000",
+        ]))
+        .unwrap()
+        .unwrap();
+        assert_eq!(parsed.hub, "t8");
+        assert_eq!(
+            parsed.children_file,
+            std::path::PathBuf::from("/tmp/children/ABC-1.tsv")
+        );
+        assert_eq!(parsed.state_dir, std::path::PathBuf::from("/tmp/watch"));
+        assert_eq!(parsed.interval, std::time::Duration::from_millis(250));
+        assert_eq!(parsed.timeout, std::time::Duration::from_millis(5000));
+
+        assert_eq!(parse_child_watch(&argv(&["--help"])).unwrap(), None);
+        for bad in [
+            &[][..],
+            &["--hub", "t8"],
+            &["--children-file", "/tmp/a.tsv"],
+            &["--hub", "", "--children-file", "/tmp/a.tsv"],
+            &[
+                "--hub",
+                "t8",
+                "--children-file",
+                "/tmp/a.tsv",
+                "--interval-ms",
+                "abc",
+            ],
+            &[
+                "--hub",
+                "t8",
+                "--children-file",
+                "/tmp/a.tsv",
+                "--timeout-ms",
+                "-1",
+            ],
+            &["--hub", "t8", "--children-file", "/tmp/a.tsv", "--unknown"],
+        ] {
+            assert!(parse_child_watch(&argv(bad)).is_err(), "{bad:?}");
         }
     }
 }

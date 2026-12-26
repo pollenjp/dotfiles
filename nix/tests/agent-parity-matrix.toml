@@ -3,7 +3,7 @@
 #
 # ## 確かめること
 #
-#   - 18 件のグローバル hook (`[[hooks]]`) と 11 件の主要機能・回避策 (`[[workarounds]]`) の全 6 セル
+#   - 19 件のグローバル hook (`[[hooks]]`) と 11 件の主要機能・回避策 (`[[workarounds]]`) の全 6 セル
 #     (`linux.claude`・`linux.agy`・`linux.codex`・`win.claude`・`win.agy`・`win.codex`) が欠落なく宣言され、
 #     `status` が `supported`・`workaround`・`intentional_gap`・`not_applicable` のいずれかであること
 #   - `workaround`・`intentional_gap`・`not_applicable` には空でない `reason` が付いていること
@@ -524,6 +524,37 @@ reason = "agy には Claude Code 相当の自動コンパクション制御が�
 [hooks.win.codex]
 status = "not_applicable"
 reason = "agy の自動コンパクション不足を補う agy 専用の安全装置"
+
+[[hooks]]
+id = "child-watch"
+category = "lifecycle"
+summary = "agy ハブ (~/h) の Stop 時にハブ側切り離し裏監視を起こし、リモート子の完了通知取りこぼしを防ぐ"
+
+[hooks.linux.claude]
+status = "not_applicable"
+reason = "agy ハブ向けの完了通知取りこぼし防止の安全装置"
+
+[hooks.linux.agy]
+status = "workaround"
+events = ["Stop"]
+reason = "リモート子からの逆向き hc 送信切断による通知取りこぼしを防ぐため dotfiles-child-watch (pjp hub child-watch stop) でハブ側裏監視を起動する"
+
+[hooks.linux.codex]
+status = "not_applicable"
+reason = "agy ハブ向けの完了通知取りこぼし防止の安全装置"
+
+[hooks.win.claude]
+status = "not_applicable"
+reason = "agy ハブ向けの完了通知取りこぼし防止の安全装置"
+
+[hooks.win.agy]
+status = "workaround"
+events = ["Stop"]
+reason = "リモート子からの逆向き hc 送信切断による通知取りこぼしを防ぐため dotfiles-child-watch (pjp-hub.exe child-watch stop) でハブ側裏監視を起動する"
+
+[hooks.win.codex]
+status = "not_applicable"
+reason = "agy ハブ向けの完了通知取りこぼし防止の安全装置"
 
 [[hooks]]
 id = "op-reason-ssh-hook"

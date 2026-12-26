@@ -106,6 +106,13 @@ pub const COMPACT_GUARD_KEY: &str = "dotfiles-compact-guard";
 pub const COMPACT_GUARD_TIMEOUT_SECS: u64 = 10;
 // dotfiles-ref.LINT.ThenChange(nix/scripts/bootstrap-agy-hooks.sh:compact-guard-key)
 
+// dotfiles-ref.LINT.IfChange(child-watch-key)
+/// agy ハブ向けの子完了通知取りこぼし防止 (Stop 時のハブ側切り離し裏監視起動) の hook キー
+pub const CHILD_WATCH_KEY: &str = "dotfiles-child-watch";
+/// child-watch の hook timeout (秒。同期実行の安全上限)
+pub const CHILD_WATCH_TIMEOUT_SECS: u64 = 10;
+// dotfiles-ref.LINT.ThenChange(nix/scripts/bootstrap-agy-hooks.sh:child-watch-key)
+
 /// 手順 `pjp-tools` が置く `pjp-hub.exe` (`%LOCALAPPDATA%\dotfiles\bin\pjp-hub.exe`)
 pub fn pjp_hub_exe(ctx: &Ctx) -> PathBuf {
     join_segments(&ctx.roots.local_app_data, BIN_DIR_REL).join("pjp-hub.exe")
@@ -120,6 +127,17 @@ pub fn compact_guard_command(exe: &Path, sub: &str) -> Result<String, String> {
         ));
     }
     Ok(format!("{} compact-guard {sub}", exe.display()))
+}
+
+/// child-watch の hook の command (`<pjp-hub.exe> child-watch <subcommand>`。引用符を付けない)。
+pub fn child_watch_command(exe: &Path, sub: &str) -> Result<String, String> {
+    if !is_safe_unquoted_cmd_path(exe) {
+        return Err(format!(
+            "hooks.json の command に空白や cmd 特殊文字を含むパスはそのまま書けない: {}",
+            exe.display()
+        ));
+    }
+    Ok(format!("{} child-watch {sub}", exe.display()))
 }
 
 /// op-reason の SSH の理由の hook のキー (dotfiles-* の名前空間。キーの名前の順で dotfiles-hooks の後ろに流れる)
@@ -307,6 +325,25 @@ pub fn with_hooks(
             ),
             ("Stop".to_string(), OValue::Array(vec![compact_stop])),
         ]),
+    ));
+    // child-watch: Stop (ハブ側切り離し裏監視起動によるリモート子完了通知取りこぼし防止)
+    let child_watch_stop = OValue::Object(vec![
+        ("type".to_string(), OValue::String("command".to_string())),
+        (
+            "command".to_string(),
+            OValue::String(child_watch_command(pjp_hub, "stop")?),
+        ),
+        (
+            "timeout".to_string(),
+            OValue::Number(CHILD_WATCH_TIMEOUT_SECS.into()),
+        ),
+    ]);
+    out.push((
+        CHILD_WATCH_KEY.to_string(),
+        OValue::Object(vec![(
+            "Stop".to_string(),
+            OValue::Array(vec![child_watch_stop]),
+        )]),
     ));
     if let Some(op_exe) = op {
         let hook = OValue::Object(vec![
@@ -653,7 +690,16 @@ mod tests {
         assert!(pretty.find("\"a-user\"").unwrap() < pretty.find("\"dotfiles-hooks\"").unwrap());
         let v = after.to_value();
         let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
-        assert_eq!(keys, ["a-user", COMPACT_GUARD_KEY, HOOKS_KEY, "z-user"]);
+        assert_eq!(
+            keys,
+            [
+                "a-user",
+                CHILD_WATCH_KEY,
+                COMPACT_GUARD_KEY,
+                HOOKS_KEY,
+                "z-user"
+            ]
+        );
         let hook = |names: &str| {
             serde_json::json!({"type": "command", "command":
                 format!(r"C:\Users\alice\.gemini\config\hooks\dotfiles-agy.exe agy-hook {names}")})
@@ -691,6 +737,12 @@ mod tests {
             serde_json::json!({
                 "PreInvocation": [{"type": "command", "command": r"C:\Users\alice\AppData\Local\dotfiles\bin\pjp-hub.exe compact-guard pre-invocation", "timeout": 10}],
                 "Stop": [{"type": "command", "command": r"C:\Users\alice\AppData\Local\dotfiles\bin\pjp-hub.exe compact-guard stop", "timeout": 10}]
+            })
+        );
+        assert_eq!(
+            v[CHILD_WATCH_KEY],
+            serde_json::json!({
+                "Stop": [{"type": "command", "command": r"C:\Users\alice\AppData\Local\dotfiles\bin\pjp-hub.exe child-watch stop", "timeout": 10}]
             })
         );
 
@@ -1017,6 +1069,10 @@ mod tests {
             v[COMPACT_GUARD_KEY]["Stop"][0]["command"],
             "pjp-hub.exe compact-guard stop"
         );
+        assert_eq!(
+            v[CHILD_WATCH_KEY]["Stop"][0]["command"],
+            "pjp-hub.exe child-watch stop"
+        );
     }
 
     /// Windows 上で Go の `exec.Command("cmd", "/c", command)` 相当 (引数エスケープあり) を実 `cmd` で検証する:
@@ -1128,7 +1184,13 @@ mod tests {
         names.sort_unstable();
         assert_eq!(
             names,
-            [ASK_REASON_KEY, COMPACT_GUARD_KEY, HOOKS_KEY, OP_REASON_KEY]
+            [
+                ASK_REASON_KEY,
+                CHILD_WATCH_KEY,
+                COMPACT_GUARD_KEY,
+                HOOKS_KEY,
+                OP_REASON_KEY
+            ]
         );
         assert_eq!(
             with_hooks(&after, exe, pjp_hub, Some(op), Some(ask))

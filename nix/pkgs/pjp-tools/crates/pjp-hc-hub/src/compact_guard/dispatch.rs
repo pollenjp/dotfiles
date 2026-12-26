@@ -416,6 +416,39 @@ pub fn prompt_holds_compact(screen: &str) -> bool {
     tail.contains("/compact")
 }
 
+/// 画面の最後のプロンプト入力欄に、送った文 `text` の末尾 (空白と罫線を除いた末尾 16 字) または
+/// 長文の貼り付け置き字 (`[Pasted`) が残っているか判定する。
+pub fn prompt_holds_text(screen: &str, text: &str) -> bool {
+    const TAIL_CHARS: usize = 16;
+    const LONG_CHARS: usize = 200;
+
+    let lines: Vec<&str> = screen.lines().collect();
+    let Some((_, composer)) = locate_composer(&lines) else {
+        return false;
+    };
+    let field: String = composer
+        .iter()
+        .flat_map(|l| l.chars())
+        .filter(|c| !c.is_whitespace() && !is_box_frame(*c))
+        .collect();
+
+    let text_lines: Vec<&str> = text.lines().collect();
+    let from = text_lines
+        .iter()
+        .rposition(|l| is_prompt_line(l))
+        .unwrap_or(0);
+    let body: Vec<char> = text_lines[from..]
+        .iter()
+        .flat_map(|l| l.chars())
+        .filter(|c| !c.is_whitespace() && !is_box_frame(*c))
+        .collect();
+    let tail: String = body[body.len().saturating_sub(TAIL_CHARS)..]
+        .iter()
+        .collect();
+    let long = text.chars().count() >= LONG_CHARS || text.trim().lines().count() >= 2;
+    (!tail.is_empty() && field.contains(&tail)) || (long && field.contains("[Pasted"))
+}
+
 /// 最後のプロンプト行の行番号と、入力欄に属する行スライスを返す。
 ///
 /// プロンプト行の次行以降は、区切り線またはフッター行 (タイマー・ステータスバー) が
