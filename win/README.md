@@ -81,7 +81,7 @@ PowerShell の `Install-*`。
 | `mise/dotfiles-tools.toml` | `%USERPROFILE%\.config\mise\conf.d\dotfiles-tools.toml` | mise で全体に入れる道具 (go) と固定した版の `[tools]` (mise は `config.toml` より弱いグローバルの設定として読む)。入れるのは runner の `mise-tools` (いつも) ([後述](#mise-で入れる道具-go)) |
 | `openssh/Install-Sshd.ps1` | `%USERPROFILE%\.config\powershell\Install-Sshd.ps1` | dotfiles が winget で固定した OpenSSH の MSI に sshd (Server の機能) を足し、Tailscale (tailnet) と localhost からだけ、鍵でだけ SSH で入れる形 (sshd_config・Windows Firewall の拒否の規則・`administrators_authorized_keys`・自動の起動) に揃える。PowerShell の `Install-Sshd` から呼ぶ。入れるのは runner の `sshd` で、ホストの値の `[tools] windowsSshd` が on (minimum では既定で off) のマシンだけ ([後述](#sshd)) |
 | `tailscale/Install-Tailscale.ps1` | `%USERPROFILE%\.config\powershell\Install-Tailscale.ps1` | Tailscale を winget の `Tailscale.Tailscale` (machine スコープの MSI) で、固定した版で入れる (入っていないときだけ。入れた後は Tailscale の自動更新に任せる)。PowerShell の `Install-Tailscale` から呼ぶ。入れるのは runner の `tailscale` で、ホストの値の `[tools] windowsTailscale` が on (minimum では既定で off) のマシンだけ ([後述](#tailscale)) |
-| `tailscale/Set-TailscaleUnattended.ps1` | `%USERPROFILE%\.config\powershell\Set-TailscaleUnattended.ps1` | Tailscale を無人運転 (Run unattended) にするシステムポリシー (`HKLM\SOFTWARE\Policies\Tailscale` の `UnattendedMode` = `always`) を書く・dotfiles が書いた値を外す (UAC の確認が 1 回出る)。PowerShell の `Set-TailscaleUnattended` から呼ぶ。書くのは runner の `tailscale-unattended` で、ホストの値の `[tailscale] unattended = true` のマシンだけ (既定は false で、グループ all でも書かない。[後述](#tailscale-の無人運転)) |
+| `tailscale/Set-TailscaleUnattended.ps1` | `%USERPROFILE%\.config\powershell\Set-TailscaleUnattended.ps1` | Tailscale を無人運転 (Run unattended) にするシステムポリシー (`HKLM\SOFTWARE\Policies\Tailscale` の `UnattendedMode` = `always`) を書く・dotfiles が書いた値を外す (UAC の確認が 1 回出る)。PowerShell の `Set-TailscaleUnattended` から呼ぶ。書くのは runner の `tailscale-unattended` で、`[tools] windowsTailscale` が on のマシンは既定で書く (`[tailscale] unattended` の既定は true。外したいホストだけ `unattended = false` と明示する。[後述](#tailscale-の無人運転)) |
 | `t3-code/Install-T3Code.ps1` | `%USERPROFILE%\.config\powershell\Install-T3Code.ps1` | T3 Code を winget の `T3Tools.T3Code` (user スコープ) で、固定した版で入れる (入っていないときだけ。入れた後は T3 Code の自動更新に任せる)。PowerShell の `Install-T3Code` から呼ぶ。入れるのは runner の `t3-code` で、ホストの値の `[tools] windowsT3Code = true` (minimum では既定で false) のマシンだけ ([後述](#t3-code)) |
 | `thorium/Install-Thorium.ps1` | `%USERPROFILE%\.config\powershell\Install-Thorium.ps1` | Thorium Reader を winget の `EDRLab.Thorium` (user スコープ) で、固定した版で入れる (入っていないときだけ。UAC は出ない。入っている版の方が新しくても下げない)。PowerShell の `Install-Thorium` から呼ぶ。入れるのは runner の `thorium` で、ホストの値の `[tools] windowsThorium = true` (minimum では既定で false) のマシンだけ ([後述](#thorium-reader)) |
 | `glab/Install-Glab.ps1` | `%USERPROFILE%\.config\powershell\Install-Glab.ps1` | GitLab CLI (`glab`) を winget の `GLab.GLab` (user スコープの Inno Setup) で固定した版に揃える (UAC は出ない。machine スコープが入っていれば手を出さず外し方を出す)。PowerShell の `Install-Glab` から呼ぶ。入れて揃えるのは runner の `glab` で、ホストの値の `[tools] windowsGlab` が on (既定は almost・all で on、minimum で off) のマシンだけ ([後述](#gitlab-cli-glab)) |
@@ -837,7 +837,7 @@ allowFrom = ["100.64.0.0/10", "fd7a:115c:a1e0::/48", "127.0.0.1", "::1"]   # 入
 clearClaudeEntrypoint = true  # CLAUDE_CODE_ENTRYPOINT="" を渡す (既定 false。クレジットを使う間だけ)
 
 [tailscale]                   # Tailscale の無人運転 (効くのは [tools] windowsTailscale = true のとき)
-unattended = true             # 無人運転のポリシー (HKLM の UnattendedMode) を always にする (既定 false。グループ all でも false。false は dotfiles が書いた値を外す)
+unattended = true             # 無人運転のポリシー (HKLM の UnattendedMode) を always にするか (既定 true。false を明示すると dotfiles が書いた値を外す)
 
 [power]                       # 電源とスクリーンセーバー (効くのは [tools] windowsPower = true のとき。電源につないだときの値で、分。0 はしない)
 monitorOffMinutes = 120       # 画面を消すまで (書かなければ 120)
@@ -933,9 +933,8 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 - `windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsTypeClipboard` を書かなければ、`openssh`・`tailscale`・`sshd`・`type-clipboard` の行は off
   ([OpenSSH](#openssh)・[Tailscale](#tailscale)・[sshd](#sshd)・[type-clipboard](#type-clipboard))。`openssh` が off なら Windows に初めからある OpenSSH の
   まま使う (固定した版に入れ替えない)
-- `[tailscale] unattended` は、Tailscale を無人運転 (Run unattended) にするホストが `true` で書く (書かなければ false。道具の switch でなく値なので、
-  グループ all でも false)。効くのは `windowsTailscale` が on のときで、手順 `tailscale-unattended` が `HKLM\SOFTWARE\Policies\Tailscale` の
-  `UnattendedMode` を `always` にする (UAC の確認が出る)。false に戻すと、dotfiles が書いた値だけを外す。`true`・`false` でない値と知らないキーは
+- `[tailscale] unattended` は、Tailscale を無人運転 (Run unattended) にするかの設定 (書かなければ true の opt-out 方式)。効くのは `windowsTailscale` が on のときで、手順 `tailscale-unattended` が `HKLM\SOFTWARE\Policies\Tailscale` の
+  `UnattendedMode` を `always` にする (UAC の確認が出る)。無人運転にしたくないホストだけ `unattended = false` を明示すると、dotfiles が書いた値だけを外す。`true`・`false` でない値と知らないキーは
   runner が止める ([Tailscale の無人運転](#tailscale-の無人運転))
 - `[sshd] authorizedKeys` は sshd に入れる公開鍵 ([鍵の置き方](#鍵の置き方))。runner の手順 `sshd` が Windows の `%LOCALAPPDATA%\dotfiles\sshd\authorized_keys` に写しを置く。書かなければ null で、写しを
   置かない (前の写しは消す)。`[]` は鍵 0 本 (誰も入れない)。1 つの文字列が authorized_keys の 1 行 (前に `from="…"` を付けてよい) で、改行を含む値・
@@ -1133,7 +1132,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 98 | `orca-update-delay` | Orca の Settings → Updates の「Update delay」を dotfiles の版の猶予 (7 日。`pin-updates` の `GRACE_DAYS`) にする。Orca の profile の SQLite (`%APPDATA%\orca\profiles\<profile>\profile-state.db`) の settings の `updateDelayDays` を、Orca が閉じているときだけ、Orca の CLI と同じ排他 (`%APPDATA%\orca\.profile-state-access` の `maintenance`) を取ってから書く (書く前に db を `%LOCALAPPDATA%\dotfiles\state\orca-update-delay\backup\` に写す。値の字だけを替える)。Orca が動いていれば (participants の印と `orca status` で見る) 書かず、Orca を終えて流し直すよう `[段 2: 画面]` の ※ で出す。確かめた形と違えば書かず、画面で選ぶよう ※ で出す。前に落ちた runner の印は apply が片付ける。check と dry-run は読むだけ ([Orca の Update delay](#orca-の-update-delay)) | `windowsOrca` | 有る |
 | 98 | `t3-code-settings` | T3 Code のテレメトリを切るユーザー環境変数 `T3CODE_TELEMETRY_ENABLED=false` と、`%USERPROFILE%\.t3\userdata\settings.json` の決めたキー (Claude の home・Launch arguments・新しいスレッドの既定・`CLAUDE_CODE_ENTRYPOINT`) を合わせる (ほかのキーと順は残す。Launch arguments は `claude-t3` の置き先に 2 つのファイルがそろっているときだけ書く。前の中身は `%LOCALAPPDATA%\dotfiles\state\t3-code-settings\backup\` へ。[後述](#t3-code)) | `windowsT3Code` | 有る |
 | 98 | `t3-hub` | T3 Code のハブ `%USERPROFILE%\t3-hub` を、手順 `pjp-tools` が置いた公開の `pjp-hub.exe init --dir %USERPROFILE%\t3-hub --flavor t3` で作る (作り済みなら雛形との差だけ直す。決め方は `hc-hub` と同じで、`pjp-hub.exe check` で差を見て、ほかの種類のハブなど init が止まる所では init を打たない)。ハブが無かったときは、T3 Code の画面でハブをプロジェクトとして足すよう `[段 2: 画面]` の ※ で出す (runner は足さない。[T3 Code のハブ](#t3-code-のハブ-t3-hub)) | `windowsT3Code`・`herdrHub` | 有る |
-| 98 | `tailscale-unattended` | `Set-TailscaleUnattended.ps1`: Tailscale の無人運転のポリシー (`HKLM\SOFTWARE\Policies\Tailscale` の `UnattendedMode`) を、ホストの値の `[tailscale] unattended` に揃える。true なら値が無いときだけ `always` を書き (System32 の Windows PowerShell を UAC で昇格させて書く。確認が 1 回出る。管理者の権限で動いていれば直に書き、管理者でない SSH の会話では揃えずに知らせる)、書かない・false なら dotfiles が書いた `always` だけを外す。dotfiles が書いていない値 (組織の管理・手で書いた値) は書き換えも外しもせずに知らせる。書いた・外した後は `tailscale syspolicy reload` で Tailscale に読み直させる (サービスは再起動しない)。書いた記録は `%LOCALAPPDATA%\dotfiles\state\tailscale-unattended.previous.json` ([Tailscale の無人運転](#tailscale-の無人運転)) | `windowsTailscale` | 有る |
+| 98 | `tailscale-unattended` | `Set-TailscaleUnattended.ps1`: Tailscale の無人運転のポリシー (`HKLM\SOFTWARE\Policies\Tailscale` の `UnattendedMode`) を、ホストの値の `[tailscale] unattended` に揃える。書かない・true なら値が無いときだけ `always` を書き (System32 の Windows PowerShell を UAC で昇格させて書く。確認が 1 回出る。管理者の権限で動いていれば直に書き、管理者でない SSH の会話では揃えずに知らせる)、false なら dotfiles が書いた `always` だけを外す。dotfiles が書いていない値 (組織の管理・手で書いた値) は書き換えも外しもせずに知らせる。書いた・外した後は `tailscale syspolicy reload` で Tailscale に読み直させる (サービスは再起動しない)。書いた記録は `%LOCALAPPDATA%\dotfiles\state\tailscale-unattended.previous.json` ([Tailscale の無人運転](#tailscale-の無人運転)) | `windowsTailscale` | 有る |
 | 99 | `agent-selector` | agent-selector (略語 `c`・`cs`・`a`・`x`、別名 `*-selector`。claude・agy・codex のコマンドと option を矢印キーで選んで起こす単一バイナリ) の exe を、clone の `nix/pkgs/agent-selector` に合う Release から落として (無く、cargo があれば作って) `%LOCALAPPDATA%\dotfiles\bin\agent-selector.exe` に置き、ユーザーの PATH に足す。旧 `claude-selector.exe` と旧控えも掃除する (check と dry-run は落とさず・cargo を打たない。[後述](#agent-selector-c--cs--a--x)) | `windowsClaudeCode` か `windowsAgy` か `windowsCodex` | 有る |
 | 99 | `agy-skill-list` | 配り終えた `%USERPROFILE%\.gemini\config\skills\` の、agy の skill の一覧の大きさを数え、上限の 8 割を超えたら ⚠ で知らせる (何も書かない。apply では毎回流す。[agy の一覧](../nix/README.md#agy-antigravity-の一覧)) | `windowsAgy` | 有る |
 | 99 | `alt-tab` | `Set-AltTab.ps1`: Alt+Tab に Microsoft Edge のタブを表示しない設定 (`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced` の `MultiTaskingAltTabFilter` = `3`) に揃える (管理者の権限は要らない)。組織の管理 (グループ ポリシー `BrowserAltTabBlowout` / MDM) が別の値に決めているときは書かずに知らせる。書く前の値を残し、書き換えたときはエクスプローラーの再起動かサインアウトし直しを案内する ([Alt+Tab のタブ表示](#alttab-のタブ表示)) | いつも | 有る |
@@ -7023,25 +7022,25 @@ Tailscale の自動更新に任せる ([Tailscale を入れる](#tailscale-を�
 無人運転 (Run unattended) が off の Windows では、Tailscale は、ログオンしたユーザーのタスクトレイの Tailscale がつなぐまで tailnet につながらない。
 Windows を再起動するとログオンするまで tailnet から届かず、tailnet と localhost だけで受ける [sshd](#sshd) にも hc にも入れない。
 `tailscale/Set-TailscaleUnattended.ps1` は、Tailscale のシステムポリシー `HKLM\SOFTWARE\Policies\Tailscale` の `UnattendedMode` (文字列) を
-`always` にして、無人運転に決める (dotfiles-private の ADR 166 (`docs/adr/166_win_tailscale_unattended_*`))。`tailscale up --unattended` は、
+`always` にして、無人運転に決める (dotfiles-private の ADR 166 (`docs/adr/166_win_tailscale_unattended_*`)・ADR 186 (`docs/adr/186_win_tailscale_unattended_default_true_*`))。`tailscale up --unattended` は、
 ほかの flag も全部打ち直すことになるので使わない。
 
-- 書くのは runner の手順 `tailscale-unattended` (order 98。手順 `tailscale` で入れた後) で、ホストの値の `[tailscale] unattended = true` のマシンだけ。
-  道具の switch でなく値なので、書かなければ false (グループ all でも false)。効くのは `[tools] windowsTailscale` が on のとき:
+- 書くのは runner の手順 `tailscale-unattended` (order 98。手順 `tailscale` で入れた後) で、`[tools] windowsTailscale` が on のマシンは既定で書く (`[tailscale] unattended` の既定は true の opt-out 方式)。無人運転にしたくないホストだけ `unattended = false` を明示する:
 
   ```toml
   [tools]
   windowsTailscale = true
 
+  # 無人運転にしたくないホストだけ明示する (書かなければ true)
   [tailscale]
-  unattended = true
+  unattended = false
   ```
 
 - 無人運転 (tailscaled の prefs の `ForceDaemon`) が on なら:
   - Windows を起こすとログオンの前につながり、ログオフした後もつながったまま。tailnet の上では、無人運転が on になったときに Tailscale を使って
     いたユーザーの端末のまま (そのユーザーの tailnet のアカウントでつなぐ)
   - ポリシーで `always` にすると、タスクトレイの Tailscale のメニューから「Run unattended」が消え、トレイの設定からは切り替えられない。切るときは
-    ホストの値を false に戻す (下の「外す」)
+    ホストの値に `[tailscale] unattended = false` を書く (下の「外す」)
   - 同じ PC のほかの Windows のユーザーは、その間 Tailscale を使えない (Tailscale が「running in server mode」で断る)
 - tailscaled 自身がポリシーを `ForceDaemon` に当て、`ForceDaemon` が on になると、そのときのプロファイルを覚えて、次に Windows を起こしたときから
   ログオンの前につなぐ。Windows の Tailscale は、手で書いたレジストリの値をグループ ポリシーの更新を知らされるまで読まないので、書いた・外した後に
@@ -7049,8 +7048,8 @@ Windows を再起動するとログオンするまで tailnet から届かず、
   ので、Tailscale 越しの接続 (sshd・hc) は切れない**
 - 書くのは値が無いときだけ。ほかの値 (`never`・`user-decides` など。組織の管理 (グループ ポリシー・MDM) か手で書いたもの) があれば、書き換えずに
   ⚠ と ※ で知らせる
-- 書いたら、書いた記録 (`%LOCALAPPDATA%\dotfiles\state\tailscale-unattended.previous.json`。書く前の値で、いつも null) を残す。外すのは、ホストの値を
-  false に戻した (か書かない) ときで、記録があって値が `always` のままのときだけ (記録も消す)。dotfiles が書いていない値 (記録の無い値。同じ PC の
+- 書いたら、書いた記録 (`%LOCALAPPDATA%\dotfiles\state\tailscale-unattended.previous.json`。書く前の値で、いつも null) を残す。外すのは、ホストの値に
+  `[tailscale] unattended = false` を明示したときで、記録があって値が `always` のままのときだけ (記録も消す)。dotfiles が書いていない値 (記録の無い値。同じ PC の
   ほかのユーザーが書いた値も) は外さない
 - ポリシーを外しても、無人運転そのもの (`ForceDaemon`) は on のまま残る (値が無いときは、Tailscale は今の値を変えない)。切るなら、外した後に
   タスクトレイの Tailscale のメニューで「Run unattended」を外す (ps1 が ※ で知らせる)
@@ -7067,7 +7066,7 @@ Windows を再起動するとログオンするまで tailnet から届かず、
 | `Set-TailscaleUnattended -Check` (PowerShell) | 差を出すだけ。揃っていれば終了コード 0、差があれば 1 (dotfiles が書いていない値があって書き換えないときも 1)、レジストリを読めなければ 2 |
 | `Set-TailscaleUnattended` (PowerShell) | `always` を書く (値が無いときだけ。UAC の確認が出る)。書いた後に `tailscale syspolicy reload` |
 | `Set-TailscaleUnattended -Unattended unset` (PowerShell) | dotfiles が書いた `always` を外す (UAC の確認が出る) |
-| `dotfiles apply` (runner の手順 `tailscale-unattended`。order 98。`windowsTailscale` のマシンだけ) | ホストの値の `[tailscale] unattended` (true は `-Unattended always`、書かない・false は `-Unattended unset`) に揃える |
+| `dotfiles apply` (runner の手順 `tailscale-unattended`。order 98。`windowsTailscale` のマシンだけ) | ホストの値の `[tailscale] unattended` (書かない・true は `-Unattended always`、false は `-Unattended unset`) に揃える |
 
 確かめ方 (`dotfiles apply` で書いた後):
 

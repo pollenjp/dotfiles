@@ -416,10 +416,14 @@ let
         let
           vOf = d: k: (builtins.head (builtins.filter (x: hasInfix k x.k) d.extras)).v;
           v = vOf dave;
-          # [tailscale] unattended は道具の switch でなく値なので、グループ all でも書かなければ「書かない」
+          # [tailscale] unattended は既定 true (opt-out)。書かなければ「書く」、false を明示したときだけ「書かない」
           unattended = hostSummary.winData windowsGroups "x@y" {
             group = "all";
             tailscale.unattended = true;
+          };
+          optOut = hostSummary.winData windowsGroups "x@y" {
+            group = "all";
+            tailscale.unattended = false;
           };
           allOnly = hostSummary.winData windowsGroups "x@y" { group = "all"; };
         in
@@ -431,9 +435,10 @@ let
         && v "tailnetTcpPorts" == "8443 (送り元 2 個)・50000 (送り元 1 個)"
         && !(hasInfix "100.64.0.10" (v "tailnetTcpPorts"))
         && vOf erin "tailnetTcpPorts" == "書いていない (開けない)"
-        && v "[tailscale] unattended" == "書かない (dotfiles が書いた値は外す)"
-        && vOf allOnly "[tailscale] unattended" == "書かない (dotfiles が書いた値は外す)"
+        && v "[tailscale] unattended" == "書く (always。効くのは windowsTailscale が効くとき)"
+        && vOf allOnly "[tailscale] unattended" == "書く (always。効くのは windowsTailscale が効くとき)"
         && vOf unattended "[tailscale] unattended" == "書く (always。効くのは windowsTailscale が効くとき)"
+        && vOf optOut "[tailscale] unattended" == "書かない (dotfiles が書いた値は外す)"
         &&
           erin.group == {
             value = "minimum";
