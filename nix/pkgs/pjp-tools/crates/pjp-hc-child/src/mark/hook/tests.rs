@@ -1536,3 +1536,182 @@ fn panel_nudge_still_speaks_when_the_label_cannot_be_written() {
     assert!(context_of(&out).contains(OPEN_COMMAND), "{out}");
     assert!(err.contains("pjp.panel.nudged は残せない"), "{err}");
 }
+
+// ---- Orca ハブの prompt hook (pjp mq 未読差し込み) ---------------------------------------------------------------
+
+fn put_orca_mq_event(f: &Fake, id: &str, handle: &str, ticket: Option<&str>, summary: &str) {
+    let dir = f
+        .state_dir()
+        .unwrap()
+        .join("mq/repos/github.com/owner/demo-repo");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut target = json!({
+        "via": "orca",
+        "terminal": handle,
+        "machine": "host-a",
+    });
+    if let Some(t) = ticket {
+        target["ticket"] = json!(t);
+    }
+    let ev = json!({
+        "schema": 1,
+        "id": id,
+        "at": "2026-11-16T10:05:00+09:00",
+        "kind": "merged",
+        "repo": "github.com/owner/demo-repo",
+        "pr": 12,
+        "intent_ids": ["i1"],
+        "targets": [target],
+        "summary": summary,
+    });
+    let path = dir.join("outbox.jsonl");
+    let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+    text.push_str(&format!("{ev}\n"));
+    std::fs::write(path, text).unwrap();
+}
+
+fn orca_hook_fake(display_name: &str, stdin: &[u8]) -> Fake {
+    let name = display_name.to_owned();
+    Fake::new(move |argv| {
+        if argv.get(1..3).map(|s| s.join(" ")).as_deref() == Some("worktree current") {
+            ok(&json!({
+                "ok": true,
+                "result": {
+                    "worktree": {
+                        "id": "r0::/w/o",
+                        "displayName": name,
+                        "path": "/w/o",
+                        "comment": "答え待ち: 既存の確認",
+                    }
+                }
+            })
+            .to_string())
+        } else {
+            fail(127, &format!("想定外のコマンド: {}", argv.join(" ")))
+        }
+    })
+    .env("ORCA_WORKTREE_ID", "r0::/w/o")
+    .env("ORCA_TERMINAL_HANDLE", "term_hub")
+    .stdin(stdin)
+}
+
+#[test]
+fn orca_prompt_injects_unread_mq_notices_once_across_all_cli_formats() {
+    // 1. Claude Code
+    let f = orca_hook_fake("ABC-1 ハブ", &prompt_input("こんにちは"));
+    put_orca_mq_event(
+        &f,
+        "e1",
+        "term_hub",
+        Some("ABC-1"),
+        "owner/demo-repo #12 を merge した",
+    );
+    let (code, out, err) = hook(&f, &["prompt"]);
+    assert_eq!((code, err.as_str()), (OK, ""));
+    assert_eq!(
+        context_of(&out),
+        "pjp mq: owner/demo-repo #12 を merge した"
+    );
+    // 既存の worktree.comment (asking) には触らない
+    assert!(
+        f.calls().iter().all(|c| !c.iter().any(|a| a == "set")),
+        "orca worktree set は打たない: {:?}",
+        f.calls()
+    );
+    // 2 回目は既読のため空出力
+    let (code, out, err) = hook(&f, &["prompt"]);
+    assert_eq!((code, out.as_str(), err.as_str()), (OK, "", ""));
+
+    // 2. Antigravity (PreInvocation)
+    let f = orca_hook_fake("ABC-1 ハブ", &agy_pre_invocation("こんにちは"));
+    put_orca_mq_event(
+        &f,
+        "e1",
+        "term_hub",
+        Some("ABC-1"),
+        "owner/demo-repo #12 を merge した",
+    );
+    let (code, out, err) = hook(&f, &["prompt"]);
+    assert_eq!((code, err.as_str()), (OK, ""));
+    let v = output_json(&out);
+    assert_eq!(
+        v["injectSteps"][0]["systemMessage"]["systemMessage"],
+        "pjp mq: owner/demo-repo #12 を merge した"
+    );
+    // 2 回目は既読のため {} を返す
+    let (code, out, _) = hook(&f, &["prompt"]);
+    assert_eq!((code, out.trim()), (OK, "{}"));
+
+    // 3. Codex CLI (UserPromptSubmit)
+    let f = orca_hook_fake("ABC-1 ハブ", &codex_prompt_input("こんにちは"));
+    put_orca_mq_event(
+        &f,
+        "e1",
+        "term_hub",
+        Some("ABC-1"),
+        "owner/demo-repo #12 を merge した",
+    );
+    let (code, out, err) = hook(&f, &["prompt"]);
+    assert_eq!((code, err.as_str()), (OK, ""));
+    assert_eq!(
+        context_of(&out),
+        "pjp mq: owner/demo-repo #12 を merge した"
+    );
+    // 2 回目は既読のため {} を返す
+    let (code, out, _) = hook(&f, &["prompt"]);
+    assert_eq!((code, out.trim()), (OK, "{}"));
+}
+
+#[test]
+fn orca_prompt_matches_by_ticket_and_survives_orca_cli_failure() {
+    // 端末 handle が替わっても displayName から抽出したチケットで拾う
+    let f =
+        orca_hook_fake("ABC-1 ハブ", &prompt_input("続き")).env("ORCA_TERMINAL_HANDLE", "term_new");
+    put_orca_mq_event(
+        &f,
+        "e1",
+        "term_old",
+        Some("ABC-1"),
+        "owner/demo-repo #12 を merge した",
+    );
+    let (code, out, err) = hook(&f, &["prompt"]);
+    assert_eq!((code, err.as_str()), (OK, ""));
+    assert_eq!(
+        context_of(&out),
+        "pjp mq: owner/demo-repo #12 を merge した"
+    );
+
+    // orca worktree current が失敗しても ORCA_TERMINAL_HANDLE 宛ての未読を拾える
+    let f = Fake::new(|_| fail(1, "orca offline"))
+        .env("ORCA_WORKTREE_ID", "r0::/w/o")
+        .env("ORCA_TERMINAL_HANDLE", "term_hub")
+        .stdin(&prompt_input("こんにちは"));
+    put_orca_mq_event(
+        &f,
+        "e1",
+        "term_hub",
+        Some("ABC-1"),
+        "owner/demo-repo #12 を merge した",
+    );
+    let (code, out, err) = hook(&f, &["prompt"]);
+    assert_eq!(code, OK);
+    assert!(err.contains("端末 handle だけで探す"), "{err}");
+    assert_eq!(
+        context_of(&out),
+        "pjp mq: owner/demo-repo #12 を merge した"
+    );
+}
+
+#[test]
+fn orca_prompt_without_mq_box_does_not_call_orca() {
+    for (input, want) in [
+        (prompt_input("こんにちは"), ""),
+        (agy_pre_invocation("こんにちは"), "{}\n"),
+        (codex_prompt_input("こんにちは"), "{}\n"),
+    ] {
+        let f = orca_hook_fake("ABC-1 ハブ", &input);
+        let (code, out, err) = hook(&f, &["prompt"]);
+        assert_eq!((code, out.as_str(), err.as_str()), (OK, want, ""));
+        assert!(f.calls().is_empty(), "{:?}", f.calls());
+    }
+}

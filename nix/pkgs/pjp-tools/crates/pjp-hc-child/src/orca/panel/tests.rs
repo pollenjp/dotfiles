@@ -530,21 +530,15 @@ fn hook_prefers_the_record_of_its_own_conversation() {
 }
 
 #[test]
-fn hooks_answer_in_the_form_of_each_agent_without_a_panel() {
-    for (input, stop, prompt) in [
-        (
-            br#"{"session_id": "sess-1", "prompt": "hi"}"#.to_vec(),
-            "",
-            "",
-        ),
-        (agy_stop(CONV, CONV, "NO_TOOL_CALL"), ALLOW, "{}\n"),
-        (codex_stop(CONV), "{}\n", "{}\n"),
+fn stop_answers_in_the_form_of_each_agent_without_a_panel() {
+    for (input, want) in [
+        (br#"{"session_id": "sess-1"}"#.to_vec(), ""),
+        (agy_stop(CONV, CONV, "NO_TOOL_CALL"), ALLOW),
+        (codex_stop(CONV), "{}\n"),
     ] {
-        for (event, want) in [("stop", stop), ("prompt", prompt)] {
-            let f = fake(published()).stdin(&input);
-            assert_eq!(hook(&f, event), (OK, want.to_owned(), String::new()));
-            assert!(f.calls().is_empty(), "{event}: {:?}", f.lines());
-        }
+        let f = fake(published()).stdin(&input);
+        assert_eq!(hook(&f, "stop"), (OK, want.to_owned(), String::new()));
+        assert!(f.calls().is_empty(), "{:?}", f.lines());
     }
 }
 
@@ -585,4 +579,118 @@ fn a_child_without_letter_or_ticket_is_seen_by_its_who() {
     );
     let (_, out, _) = mark(&f, &["panel", file.to_str().unwrap()]);
     assert!(!out.contains("済んだ子"), "{out}");
+}
+
+#[test]
+fn orca_panel_injects_mq_auto_markdown_and_republishes_on_change_without_touching_comment() {
+    use crate::hc::Runner;
+
+    let f = fake(published())
+        .env("ORCA_TERMINAL_HANDLE", "term_hub")
+        .stdin(br#"{"session_id": "sess-1", "hook_event_name": "Stop"}"#);
+    let now = f.now().unwrap();
+    let future = pjp_core::time::Timestamp {
+        secs: now.secs + 600,
+        nanos: 0,
+    };
+    let view_path = f
+        .state_dir()
+        .unwrap()
+        .join("mq/repos/github.com/example/other/view.json");
+    std::fs::create_dir_all(view_path.parent().unwrap()).unwrap();
+    let write_view = |waiting: &str, paused: bool| {
+        std::fs::write(
+            &view_path,
+            json!({
+                "schema": 1,
+                "updated_at": crate::mqbox::iso(now),
+                "repo": "github.com/example/other",
+                "paused": paused,
+                "lease": {
+                    "schema": 1,
+                    "owner": "orca:host-a/term_hub",
+                    "purpose": "release",
+                    "acquired_at": crate::mqbox::iso(now),
+                    "expires_at": crate::mqbox::iso(future),
+                    "reason": "release",
+                    "intent_ids": ["r1"]
+                },
+                "pending_merges": [{
+                    "pr": 42,
+                    "url": "https://github.com/example/other/pull/42",
+                    "head": "a".repeat(40),
+                    "state": "CI 待ち",
+                    "approved_at": crate::mqbox::iso(now),
+                    "expires_at": crate::mqbox::iso(future),
+                    "intent_ids": ["m1"],
+                    "callers": ["TKT-9 (term_hub)"]
+                }],
+                "pending_releases": [],
+                "waiting_reason": waiting,
+                "next_eval_at": null
+            })
+            .to_string(),
+        )
+        .unwrap();
+    };
+    write_view("CI 待ち", false);
+
+    let file = write_panel(&f, PANEL_NO_TREE);
+    let (code, _, err) = mark(&f, &["panel", file.to_str().unwrap()]);
+    assert_eq!(code, OK, "{err}");
+
+    let first = &sent(&f)[0];
+    assert!(pjp_panel_schema::check(first).is_empty(), "{first:#}");
+    let secs = first["sections"].as_array().unwrap();
+    let ids: Vec<&str> = secs
+        .iter()
+        .map(|s| s["id"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(ids, ["now", "qa", "work", "mq-auto"]);
+    assert_eq!(secs[3]["type"], "markdown");
+    let text = secs[3]["text"].as_str().unwrap();
+    assert!(text.contains("example/other"), "{text}");
+    assert!(text.contains("`#42`: CI 待ち"), "{text}");
+    assert!(text.contains("release: release"), "{text}");
+    // Orca の worktree.comment は一切書き換えない (worktree set を打たない)
+    assert!(
+        f.calls().iter().all(|c| !(c[0].ends_with("orca")
+            && c.get(1..3) == Some(&["worktree".to_owned(), "set".to_owned()]))),
+        "worktree.comment を触らない: {:?}",
+        f.lines()
+    );
+    // 正本 panel.json は書き換えない
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), PANEL_NO_TREE);
+
+    // 変化が無ければ hook stop は再送しない
+    assert_eq!(hook_stop(&f).0, OK);
+    assert_eq!(sent(&f).len(), 1);
+
+    // view.json が変化すれば hook stop が指紋差分を検知して再送する
+    write_view("止めてある", true);
+    assert_eq!(hook_stop(&f).0, OK);
+    let sent_after = sent(&f);
+    assert_eq!(sent_after.len(), 2);
+    let second_text = sent_after[1]["sections"][3]["text"].as_str().unwrap();
+    assert!(second_text.contains("[paused]"), "{second_text}");
+    assert!(second_text.contains("止めてある"), "{second_text}");
+
+    // 正本に既に id: "mq-auto" がある場合は正本を優先し、二重注入しない
+    let custom = r#"{
+  "title": "ハブ: 例",
+  "sections": [
+    {"type": "markdown", "id": "mq-auto", "title": "独自キュー", "text": "- 自前"}
+  ]
+}"#;
+    write_panel(&f, custom);
+    assert_eq!(mark(&f, &["panel", file.to_str().unwrap()]).0, OK);
+    let last = sent(&f).pop().unwrap();
+    let mq_secs: Vec<&Value> = last["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["id"] == "mq-auto")
+        .collect();
+    assert_eq!(mq_secs.len(), 1, "{last:#}");
+    assert_eq!(mq_secs[0]["text"], "- 自前");
 }

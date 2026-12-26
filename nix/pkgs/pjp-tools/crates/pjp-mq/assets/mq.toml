@@ -60,16 +60,18 @@ skip_main_ci_on_same_tree = true
 
 # dotfiles-ref.LINT.IfChange(mq-release-worker)
 [release.worker]
-# strategy = "bump-pr" で版上げ PR が未作成のとき、可視 space 付き release 専用ワーカーを自動起動するか (既定 false。手元は false のみ)
+# strategy = "bump-pr" で版上げ PR が未作成のとき、可視 space (hc) または可視 worktree (Orca) 付き release 専用ワーカーを自動起動するか (既定 false。手元は false のみ)
 enabled = false
 # 1 日あたりの自動起動上限 (日本時間の日付境界。0 なら起動不可。手元は小さい値のみ)
 daily_limit = 3
-# ワーカーで起動する CLI (claude・agy・codex。省略時は既定に合わせる)
+# ワーカーで起動する CLI (claude・agy・codex。省略時は既定に合わせる。Orca バックエンドは claude のみ)
 # cli = "claude"
 # ワーカーの effort (medium・high・max。既定 high。手元は低い値のみ)
 effort = "high"
-# ワーカーを起動する hc の machine 名 (省略時は自動/local)
+# ワーカーを起動する hc の machine 名または Orca の environment 名 (省略時は自動/local)
 # machine = "local"
+# ワーカーを起動するバックエンド (auto・hc・orca。既定 auto: 依頼元・代表会話の via と実行環境から自動選定)
+backend = "auto"
 # dotfiles-ref.LINT.ThenChange(nix/README.md:mq-release-worker)
 
 # dotfiles-ref.LINT.IfChange(mq-mirror)

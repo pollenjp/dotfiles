@@ -24,14 +24,20 @@ mod tests;
 
 /// Orca の CLI を待つ長さ (worktree を作る・agent を起こすので長め)。
 const ORCA_TIMEOUT: Duration = Duration::from_secs(120);
+/// Orca の端末の、その端末の handle の env (`term_…`。無い端末もある)。
+pub const HANDLE_ENV: &str = "ORCA_TERMINAL_HANDLE";
 
 /// Orca の端末の中か。`HC_TERMINAL_ID` があれば hc の会話 (herdr-app) なので false。
 pub fn active(r: &dyn Runner) -> bool {
     r.env("HC_TERMINAL_ID").is_none() && r.env("ORCA_WORKTREE_ID").is_some()
 }
 
-/// Orca の端末の handle の env (`term_<UUID>` など。無い端末もある)。
-pub(crate) const HANDLE_ENV: &str = "ORCA_TERMINAL_HANDLE";
+/// この端末の Orca handle (`ORCA_TERMINAL_HANDLE`。空・空白だけなら None)。
+pub fn terminal_handle(r: &dyn Runner) -> Option<String> {
+    r.env(HANDLE_ENV)
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
 
 /// 会話の id を渡さない agent の会話で、session id の代わりに使う鍵 (使う順)。Orca の会話でなければ空。
 ///
@@ -43,7 +49,7 @@ pub(crate) fn fallback_sessions(r: &dyn Runner) -> Vec<String> {
     if !active(r) {
         return Vec::new();
     }
-    let handle = r.env(HANDLE_ENV).map(|h| {
+    let handle = terminal_handle(r).map(|h| {
         let id: String = h
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
@@ -60,14 +66,46 @@ pub(crate) fn fallback_sessions(r: &dyn Runner) -> Vec<String> {
         .collect()
 }
 
+/// Orca の worktree (`orca worktree current --json` の `worktree`) の表示名からチケット ID を引く。
+pub fn ticket_of_worktree(w: &Value) -> Option<String> {
+    text(w, "displayName")
+        .and_then(crate::mark::ticket_of)
+        .map(str::to_owned)
+}
+
+/// Orca の worktree が親 worktree を持つ (= 子 worktree) か。
+pub fn is_child_worktree(w: &Value) -> bool {
+    text(w, "parentWorktreeId").is_some()
+}
+
+/// `orca <args> --json` の失敗種別 (時間切れか、コマンド失敗・拒否か)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JsonError {
+    TimedOut(String),
+    Failed(String),
+}
+
+impl JsonError {
+    pub fn message(&self) -> &str {
+        match self {
+            Self::TimedOut(m) | Self::Failed(m) => m,
+        }
+    }
+}
+
 /// Orca の CLI。
 pub struct Orca<'a> {
     r: &'a dyn Runner,
     bin: PathBuf,
+    timeout: Duration,
 }
 
 impl<'a> Orca<'a> {
     pub fn new(r: &'a dyn Runner) -> Result<Self> {
+        Self::with_timeout(r, ORCA_TIMEOUT)
+    }
+
+    pub fn with_timeout(r: &'a dyn Runner, timeout: Duration) -> Result<Self> {
         // Windows は orca.exe を先に探す (PATH の探しは orca.cmd に当たりうる)
         let found = if r.windows() {
             r.which("orca.exe").or_else(|| r.which("orca"))
@@ -79,11 +117,11 @@ impl<'a> Orca<'a> {
                 "orca が PATH にありません (Orca の端末の中で打つ。Orca が PATH の頭に置く)",
             )
         })?;
-        Ok(Self { r, bin })
+        Ok(Self { r, bin, timeout })
     }
 
-    /// `orca <args> --json` を打ち、答えの `result` を返す。断られた・落ちたら Err。
-    pub fn json(&self, args: &[&str]) -> Result<Value> {
+    /// `orca <args> --json` を打ち、答えの `result` を返す。時間切れとそれ以外の失敗を区別して返す。
+    pub fn try_json(&self, args: &[&str]) -> std::result::Result<Value, JsonError> {
         let shown = format!("orca {}", args.join(" "));
         let out = self
             .r
@@ -91,30 +129,36 @@ impl<'a> Orca<'a> {
                 &Cmd::new(&self.bin)
                     .args(args)
                     .arg("--json")
-                    .timeout(ORCA_TIMEOUT),
+                    .timeout(self.timeout),
             )
-            .map_err(|e| Error::failure(format!("{shown} を打てません: {e}")))?;
+            .map_err(|e| JsonError::Failed(format!("{shown} を打てません: {e}")))?;
         if out.timed_out {
-            return Err(Error::failure(format!(
+            return Err(JsonError::TimedOut(format!(
                 "{shown} が {} 秒で返りません",
-                ORCA_TIMEOUT.as_secs()
+                self.timeout.as_secs()
             )));
         }
         match json_in(&out.stdout) {
             Some(v) if v["ok"] == Value::Bool(true) && out.success() => Ok(v["result"].clone()),
-            Some(v) if v["ok"] == Value::Bool(false) => Err(Error::failure(format!(
+            Some(v) if v["ok"] == Value::Bool(false) => Err(JsonError::Failed(format!(
                 "{shown} が断った ({}: {})",
                 v["error"]["code"].as_str().unwrap_or("?"),
                 first_line(v["error"]["message"].as_str().unwrap_or_default())
             ))),
-            _ if !out.success() => Err(Error::failure(format!(
+            _ if !out.success() => Err(JsonError::Failed(format!(
                 "{shown} が落ちました: {}",
                 first_line(&out.stderr)
             ))),
-            _ => Err(Error::failure(format!(
+            _ => Err(JsonError::Failed(format!(
                 "{shown} の出力を JSON として読めません"
             ))),
         }
+    }
+
+    /// `orca <args> --json` を打ち、答えの `result` を返す。断られた・落ちたら Err。
+    pub fn json(&self, args: &[&str]) -> Result<Value> {
+        self.try_json(args)
+            .map_err(|e| Error::failure(e.message().to_owned()))
     }
 
     /// この会話の worktree (`orca worktree current`)。

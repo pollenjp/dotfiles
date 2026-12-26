@@ -1,6 +1,6 @@
 ---
 id: 20261226-orca-hub-stop-hooks
-title: Orca のハブ ~/o に Antigravity・Codex CLI の Stop の hook を入れる (pjp hub init --flavor orca)
+title: Orca のハブ ~/o に Antigravity・Codex CLI の Stop の hook などを入れる (pjp hub init --flavor orca)
 os: [linux, wsl, macos]
 phase: post-apply
 mode: auto
@@ -25,4 +25,5 @@ pjp hub init --flavor orca
 
 `pjp hub check --flavor orca` が終了コード 0 で終わる。
 
-足した hook は、Antigravity ではこれから切る Orca のハブの worktree から効く。Codex CLI は `20261226-orca-hub-codex-trust` の手順も要る。
+足した hook (発言時の `pjp mark hook prompt`・ターンの終わりの `pjp mark hook stop`) は、Claude Code と Antigravity ではこれから切る Orca の
+ハブの worktree から効く。Codex CLI は `20261226-orca-hub-codex-trust` の手順も要る。

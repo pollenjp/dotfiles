@@ -11,6 +11,16 @@
         ]
       }
     ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pjp mark hook prompt"
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [

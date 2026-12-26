@@ -269,7 +269,6 @@ pub fn publish(
             let _ = writeln!(out, "図: {p}");
         }
     }
-    let fp = fingerprint(&panel, &figs);
     let mut code = exit::OK;
 
     match &plan.app {
@@ -315,18 +314,20 @@ pub fn publish(
             }
             Some(bin) => {
                 let stamp = ccpages::binary_stamp(&bin);
+                let cc_panel = mq::inject_markdown(r, &panel, &plan.mq);
+                let cc_fp = fingerprint(&cc_panel, &figs);
                 let same = rec
                     .fingerprint(CC_PAGES)
-                    .is_some_and(|(f, s)| f == fp && s == Some(session.as_str()));
+                    .is_some_and(|(f, s)| f == cc_fp && s == Some(session.as_str()));
                 if !force && rec.cc_pages_missing() == Some(stamp.as_str()) {
                     // 前に panel のサブコマンドが無いと分かった cc-pages のまま (入れ替わるまで打たない)
                 } else if !force && same {
                     let _ = writeln!(out, "cc-pages: 変わっていない (session {session})");
                 } else {
-                    let cc = figures::to_cc(&panel, &figs);
+                    let cc = figures::to_cc(&cc_panel, &figs);
                     match ccpages::publish(r, session, &cc, dir) {
                         Ok(Published::Url(u)) => {
-                            rec.set_sent(CC_PAGES, &fp, &at, Some(session));
+                            rec.set_sent(CC_PAGES, &cc_fp, &at, Some(session));
                             rec.set_cc_pages_missing(None);
                             let _ = writeln!(out, "cc-pages: 出した (session {session})");
                             url = u;
@@ -664,17 +665,17 @@ fn orca_forget(r: &dyn Runner, session: &str) -> Result<()> {
     }
 }
 
-/// Orca の会話の Plan (herdr-app の panel は無い。木の材料は Orca の worktree)。
+/// Orca の会話の Plan (herdr-app の panel は無い。木の材料と `pjp mq` の文脈は Orca の worktree から引く)。
 fn plan_orca(r: &dyn Runner, session: std::result::Result<String, String>) -> Result<Plan> {
     let orca = crate::orca::Orca::new(r)?;
-    let tree = crate::orca::panel::material(r, &orca)?;
+    let (tree, mq) = crate::orca::panel::gather(r, &orca)?;
     Ok(Plan {
         app: App::Off,
         home: r.herdr_app_home(),
         session,
         tree: Some(tree),
         ticket: None,
-        mq: mq::MqContext::default(),
+        mq,
     })
 }
 
@@ -726,13 +727,17 @@ pub fn mark_orca(
                 err,
                 "warning: 進み具合の木を引けない ({e})。panel.json の中身だけで出す"
             );
+            let mut mq = mq::MqContext::default();
+            if let Some(handle) = crate::orca::terminal_handle(r) {
+                mq.add_terminal(&handle);
+            }
             Plan {
                 app: App::Off,
                 home: r.herdr_app_home(),
                 session: Ok(session),
                 tree: None,
                 ticket: None,
-                mq: mq::MqContext::default(),
+                mq,
             }
         }
     };

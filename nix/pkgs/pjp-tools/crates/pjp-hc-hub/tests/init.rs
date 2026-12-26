@@ -688,30 +688,34 @@ fn orca_flavor_makes_home_o_with_its_templates() {
         "pjp-orca-hub の pjp hub init でハブの決まりのファイルを書く",
     );
     assert!(!t.hub.exists(), "~/h は作らない");
-    // Orca のハブの hook は、どのエージェントも guard と、ターンの終わりに cc-pages の panel を出し直す Stop (答え待ちの印の hook は無い)
+    // Orca のハブの hook は、どのエージェントも guard・発言時の mq 未読差し込みと、ターンの終わりに cc-pages の panel を出し直す Stop
     let settings = settings_of(&o);
     let agy = json_at(&o, ".agents/hooks.json");
     let codex = json_at(&o, ".codex/hooks.json");
-    for (hooks, stop, want) in [
+    for (hooks, prompt, command, tail) in [
         (
             &settings["hooks"],
-            "/Stop/0/hooks/0/command",
-            "pjp mark hook stop; exit 0",
+            "UserPromptSubmit",
+            "/0/hooks/0/command",
+            "; exit 0",
         ),
-        (
-            &agy["pjp-orca-hub"],
-            "/Stop/0/command",
-            "pjp mark hook stop",
-        ),
+        (&agy["pjp-orca-hub"], "PreInvocation", "/0/command", ""),
         (
             &codex["hooks"],
-            "/Stop/0/hooks/0/command",
-            "pjp mark hook stop",
+            "UserPromptSubmit",
+            "/0/hooks/0/command",
+            "",
         ),
     ] {
         let events: Vec<&String> = hooks.as_object().unwrap().keys().collect();
-        assert_eq!(events, ["PreToolUse", "Stop"], "{hooks}");
-        assert_eq!(hooks.pointer(stop).unwrap(), want, "{hooks}");
+        assert_eq!(events, ["PreToolUse", prompt, "Stop"], "{hooks}");
+        for (event, name) in [(prompt, "prompt"), ("Stop", "stop")] {
+            assert_eq!(
+                hooks[event].pointer(command).unwrap(),
+                &format!("pjp mark hook {name}{tail}"),
+                "{hooks}"
+            );
+        }
     }
     // AGENTS.md の Windows のハブの場所は、Windows ではハブの場所、ほかの OS では印のまま
     let agents = std::fs::read_to_string(o.join("AGENTS.md")).unwrap();
@@ -728,10 +732,10 @@ fn orca_flavor_makes_home_o_with_its_templates() {
     assert_eq!(check.status.code(), Some(0), "{}", stdout(&check));
 }
 
-/// Antigravity と Codex CLI の hook が guard だけだった前の版のハブは、check が差を出し、init が Stop を足して commit する
+/// Antigravity と Codex CLI の hook に Stop が無かった前の版のハブは、check が差を出し、init が Stop を足して commit する
 #[test]
-fn orca_hubs_with_the_guard_only_hooks_get_the_stop_hooks() {
-    let t = T::new("orca-guard-only");
+fn orca_hubs_without_the_stop_hooks_get_them() {
+    let t = T::new("orca-no-stop");
     let o = t.sb.home.join("o");
     t.made(&["--flavor", "orca"]);
     let rels = [".agents/hooks.json", ".codex/hooks.json"];
@@ -740,7 +744,7 @@ fn orca_hubs_with_the_guard_only_hooks_get_the_stop_hooks() {
         v[root].as_object_mut().unwrap().remove("Stop");
         std::fs::write(rel_path(&o, rel), format!("{v:#}\n")).unwrap();
     }
-    t.git(&o, &["commit", "-q", "-a", "-m", "guard only"]);
+    t.git(&o, &["commit", "-q", "-a", "-m", "no stop"]);
     let check = t.run(&["check", "--flavor", "orca"], None);
     assert_eq!(check.status.code(), Some(1), "{}", stdout(&check));
     let out = t.made(&["--flavor", "orca"]);

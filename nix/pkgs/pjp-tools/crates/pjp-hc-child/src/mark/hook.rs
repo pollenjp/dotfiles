@@ -25,9 +25,9 @@
 //!   cc-pages) にだけ出し直す (続けさせた回も。誤りのある正本は出さない。ターンは止めない。cc-pages の session id は入力の会話の id
 //!   ([`session_of`]))
 //!
-//! - Orca の会話 (`ORCA_WORKTREE_ID` があり `HC_TERMINAL_ID` が無い。Orca のハブの雛形が stop だけを登録する): stop は
-//!   `pjp mark panel` が控えた正本から cc-pages の panel を出し直す (push.rs の `hook_orca`。木は orca/panel.rs)。prompt は何もしない。
-//!   どちらもターンを続けさせない ([`orca_event`])
+//! - Orca の会話 (`ORCA_WORKTREE_ID` があり `HC_TERMINAL_ID` が無い。Orca のハブの雛形が prompt と stop を登録する):
+//!   prompt は `pjp mq` の知らせの読み残しを 1〜3 行差し込んで既読化する (答え待ちのコメント `pjp mark asking` 等は触らない)。
+//!   stop は `pjp mark panel` が控えた正本から cc-pages の panel を出し直す (push.rs の `hook_orca`。木は orca/panel.rs。ターンは続けさせない)
 //!
 //! どんな失敗でも終了コード 0 で終え、失敗は stderr に 1 行出す。stdout は 1 行の ASCII だけの JSON (Claude で何もしないときは空、
 //! Codex は常に valid JSON `{}`、Antigravity は PreInvocation は `{}`、Stop は `{"decision":"allow"}`)。
@@ -81,7 +81,13 @@ pub(super) fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mu
         return exit::OK;
     };
     if crate::orca::active(r) {
-        orca_event(r, event, &input, out, err);
+        // Orca の会話: hc の label が無い。prompt は pjp mq の未読通知を差し込む (答え待ちのコメントは触らない)。
+        // stop は cc-pages の panel を出し直すだけ (控えの無い会話では何もしない)
+        if event == "prompt" {
+            prompt_orca(r, &input, out, &mut note);
+        } else {
+            stop_orca(r, &input, out, err);
+        }
         return exit::OK;
     }
     if event == "prompt" {
@@ -237,20 +243,14 @@ fn stopped_short(fmt: Format, input: &Value) -> bool {
         )
 }
 
-/// Orca の会話の hook (hc の label が無い)。stop は cc-pages の panel を出し直すだけ (控えの無い会話と、Antigravity の subagent・止めた
-/// ターンでは何もしない)。prompt はすることが無い。どちらもターンを続けさせない。
-fn orca_event(
-    r: &dyn Runner,
-    event: &str,
-    input: &Value,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) {
+/// ターンの終わり (Orca の会話): cc-pages の panel を出し直すだけで、ターンは続けさせない。控えの無い会話と、Antigravity の subagent・
+/// 止めたターンでは何もしない。
+fn stop_orca(r: &dyn Runner, input: &Value, out: &mut dyn Write, err: &mut dyn Write) {
     let fmt = detect_format(input);
-    if event == "stop" && !subagent(input) && !stopped_short(fmt, input) {
+    if !subagent(input) && !stopped_short(fmt, input) {
         crate::push::hook_orca(r, session_of(fmt, input), err);
     }
-    pass(out, fmt, event);
+    pass(out, fmt, "stop");
 }
 
 /// 前の呼び出しの `lastUserInput` の hash を控えるファイル (`<artifactDirectoryPath>/scratch/` の下。agy が会話ごとに作る dir)
@@ -282,6 +282,69 @@ fn arrived(input: &Value, text: &str) -> bool {
             .and_then(|()| std::fs::write(scratch.join(LAST_INPUT), &now));
     }
     first || before.is_some_and(|b| b != now)
+}
+
+/// 発言が届いたとき (Orca の会話): `pjp mq` の未読通知があれば 1〜3 行差し込んで既読化する。
+/// 既存の Orca 向け `pjp mark asking` (worktree.comment) 等には触れない。
+fn prompt_orca(r: &dyn Runner, input: &Value, out: &mut dyn Write, note: &mut dyn FnMut(&str)) {
+    let fmt = detect_format(input);
+    let noop = |out: &mut dyn Write| pass(out, fmt, "prompt");
+    let text = match fmt {
+        Format::Claude | Format::Codex => input["prompt"].as_str(),
+        Format::Antigravity => input["lastUserInput"]
+            .as_str()
+            .or_else(|| input["prompt"].as_str()),
+    };
+    let Some(text) = text else {
+        note(match fmt {
+            Format::Claude | Format::Codex => "入力に prompt が無いので何もしない",
+            Format::Antigravity => "入力に lastUserInput が無いので何もしない",
+        });
+        noop(out);
+        return;
+    };
+    if !arrived(input, text) {
+        noop(out);
+        return;
+    }
+    let Some(boxes) = r
+        .state_dir()
+        .ok()
+        .map(|d| Boxes::at(&d))
+        .filter(Boxes::exists)
+    else {
+        noop(out);
+        return;
+    };
+    let terminal = crate::orca::terminal_handle(r);
+    let (ticket, worktree) =
+        match crate::orca::Orca::with_timeout(r, HOOK_HC_TIMEOUT).and_then(|o| o.current()) {
+            Ok(w) => (
+                crate::orca::ticket_of_worktree(&w),
+                crate::orca::text(&w, "path").map(str::to_owned),
+            ),
+            Err(e) => {
+                note(&format!(
+                    "{e}。Orca の worktree を読めないので端末 handle だけで探す"
+                ));
+                (None, None)
+            }
+        };
+    if terminal.is_none() && ticket.is_none() && worktree.is_none() {
+        noop(out);
+        return;
+    }
+    let me = CallerInfo {
+        via: "orca".to_owned(),
+        terminal,
+        ticket,
+        worktree,
+        ..CallerInfo::default()
+    };
+    match mqbox::prompt_note(r, &boxes, &me, note) {
+        Some(ctx) => emit_prompt(out, fmt, &ctx),
+        None => noop(out),
+    }
 }
 
 /// 発言が届いたとき: pjp.asking を外し、文脈を返す。

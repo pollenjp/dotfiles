@@ -115,7 +115,8 @@ path が同じ worktree に効く (repo の本体の checkout には済んだ印
 panel '<panel.json の絶対パス>' [--session <id>] は label を付けず、上の「panel を出す」の cc-pages だけに出し、正本のパスを session ごとに
 控える。会話の id を引けない agent では、端末 (ORCA_TERMINAL_HANDLE) か worktree (ORCA_WORKTREE_ID) から作った鍵を session id にする。
 panel --clear は控えを消して cc-pages panel --clear を打つ。hook stop は、控えのある会話の正本を、木を引き直して出し直す (前に出した中身と
-同じなら出さない。失敗しても黙って 0。Orca のハブの雛形が Claude Code・Antigravity・Codex CLI に登録する)。hook prompt は何もしない。
+同じなら出さない。失敗しても黙って 0)。hook prompt は pjp mq の知らせの読み残しがあれば 1〜3 行差し込んで既読化する (答え待ちのコメントは
+触らない)。どちらも Orca のハブの雛形が Claude Code・Antigravity・Codex CLI に登録する。
 ";
 
 /// 名前の頭に置かない印 (pjp-spaces の印。旧 herdr の印を継いだもの。名前と見分けがつかなくなる)。

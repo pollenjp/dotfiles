@@ -7482,9 +7482,9 @@ Orca の会話の集約ハブ `%USERPROFILE%\o` (`~/o`) は、herdr-app と hc �
 
 - 作るのは runner の手順 `orca-hub` (order 98)。`hc-hub` と同じく、手順 `pjp-tools` が置いた公開の `pjp-hub.exe` で
   `check --dir %USERPROFILE%\o --flavor orca` を見て、差があれば `init --dir %USERPROFILE%\o --flavor orca` を打つ。雛形は
-  `nix/pkgs/pjp-tools/crates/pjp-hc-hub/assets/hub/orca/` (AGENTS.md・hook・.gitignore。hook は、Claude Code・Antigravity・Codex CLI のどれにも、guard と、
-  ターンの終わりに cc-pages の panel を出し直す Stop の `pjp mark hook stop`。Codex CLI は hook の中身が変わったら `/hooks` で信頼し直す)、
-  `git config pjp.hub.skill` は `pjp-orca-hub`
+  `nix/pkgs/pjp-tools/crates/pjp-hc-hub/assets/hub/orca/` (AGENTS.md・hook・.gitignore。hook は、Claude Code・Antigravity・Codex CLI のどれにも、guard・
+  発言時の `pjp mq` 未読差し込み `pjp mark hook prompt`・ターンの終わりに cc-pages の panel を出し直す `pjp mark hook stop`。Codex CLI は hook の中身が
+  変わったら `/hooks` で信頼し直す)、`git config pjp.hub.skill` は `pjp-orca-hub`
 - on になるのは `windowsOrca` と `herdrHub` の両方が on のホスト (`pjp-orca-hub` は土台の skill `pjp-hc-hub` を読み替えて使い、`pjp-hc-hub` は
   `herdrHub` のホストにだけ置く。skill `pjp-orca-hub` を置くのも同じ 2 つが on のホスト)
 - **Orca への登録** (一度だけ): 手順 `orca-hub` の 2 行目が、`orca status --json` で Orca の runtime に届けば `orca repo list --json` に `~/o` が

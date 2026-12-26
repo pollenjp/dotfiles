@@ -1584,6 +1584,7 @@ fn strategy_bump_pr_release_worker_table() {
             cli: Some(WorkerCli::Agy),
             effort: WorkerEffort::High,
             machine: Some("box-a".to_owned()),
+            backend: crate::model::WorkerBackend::Auto,
         };
         c
     };
@@ -1686,6 +1687,8 @@ fn strategy_bump_pr_release_worker_table() {
                         name: "pjp-mq-rel-demo-0001".to_owned(),
                         terminal: Some("t99".to_owned()),
                         space: Some("sp99".to_owned()),
+                        worktree: None,
+                        backend: Some("hc".to_owned()),
                         spawned_at: at(10),
                     }),
                 });
@@ -1707,6 +1710,8 @@ fn strategy_bump_pr_release_worker_table() {
                         name: "pjp-mq-rel-demo-0001".to_owned(),
                         terminal: Some("t99".to_owned()),
                         space: None,
+                        worktree: None,
+                        backend: Some("hc".to_owned()),
                         spawned_at: at(10),
                     }),
                 });
@@ -1738,6 +1743,8 @@ fn strategy_bump_pr_release_worker_table() {
                         name: "pjp-mq-rel-demo-0001".to_owned(),
                         terminal: Some("t99".to_owned()),
                         space: Some("sp99".to_owned()),
+                        worktree: None,
+                        backend: Some("hc".to_owned()),
                         spawned_at: at(10),
                     }),
                 });
