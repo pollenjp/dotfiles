@@ -8,10 +8,12 @@
 #   3. 手元の repo 別キャップ: [repos."owner/repo"] で、その repo だけさらに厳しくする方向に絞る。
 #
 # 組み込み既定値 (.pjp/mq.toml も一致する [[defaults]] も無いときの値):
-#   merge:   mode = "delegate"・method = GitHub 既定・advisory_checks = []・allow_no_checks = false・approval_ttl_seconds = 21600
+#   merge:   mode = "delegate"・method = GitHub 既定・advisory_checks = []・allow_no_checks = false・approval_ttl_seconds = 21600・
+#            allowed_pr_authors = 未指定 (無制限)
 #   release: strategy = "ai"・debounce_seconds = 60・max_hold_seconds = 900・bump_pr_auto_merge = true・
 #            bump_pr_patterns = ["VERSION"]・tag_prefix = "v"・skip_main_ci_on_same_tree = true・
-#            worker.enabled = false・worker.backend = "auto"
+#            worker.enabled = false・worker.backend = "auto"・
+#            allowed_pr_authors = 未指定 (無制限。版上げ PR・bot release PR は常に同一 repo の PR のみを対象とする)
 #   mirror:  enabled = false
 #   (注意: トップレベルの [merge] 等に既定値を書くと .pjp/mq.toml 配置済み repo もその値へ厳格化されるため、普段はコメントのままにする)
 schema = 1
@@ -60,10 +62,17 @@ idle_seconds = 600
 # strategy = "tag"
 # tag_prefix = "v"
 
-# --- 厳格化キャップ (repo の .pjp/mq.toml の有無に関わらず、厳しくする方向にだけ上書きする緊急ブレーキ) ---
+# --- 厳格化キャップ (repo の .pjp/mq.toml の有無に関わらず、厳しくする方向にだけ上書きする緊急ブレーキ・ゼロトラスト制限) ---
+#
+# トップレベルの allowed_pr_authors を指定すると、全 repo (設定済み含む) に一括で PR 作成者の許可リストを強制できる
+# (土台にも一覧がある場合は積集合を取り、空配列 [] は全員拒否)。
 #
 # [merge]
 # mode = "shadow"
+# allowed_pr_authors = ["example-user"]
+#
+# [release]
+# allowed_pr_authors = ["example-user", "release-please[bot]"]
 #
 # [repos."example-org/managed-app".release]
 # strategy = "ai"

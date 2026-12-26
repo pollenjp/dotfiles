@@ -1678,3 +1678,88 @@ fn global_defaults_respect_repo_config_and_fail_closed_on_fork_or_invalid_blob()
     assert!(rep.trouble.as_deref().unwrap().contains("Blob"), "{rep:?}");
     assert!(w2.with(|s| s.merges.is_empty()));
 }
+
+#[test]
+fn zerotrust_fork_pr_ignored_and_top_level_allowed_authors_cap_enforced() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+
+    // 手元設定 (~/.config/pjp/mq.toml) のトップレベルで全 repo 向けの許可 author を強制
+    let cfg_path = f.config().join("mq.toml");
+    std::fs::create_dir_all(cfg_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &cfg_path,
+        r#"
+schema = 1
+[merge]
+allowed_pr_authors = ["example-user"]
+[release]
+allowed_pr_authors = ["example-user"]
+"#,
+    )
+    .unwrap();
+
+    // repo の .pjp/mq.toml は mechanical + bump-pr で allowed_pr_authors 未指定 (無制限)
+    w.with(|s| {
+        s.config = Some(
+            r#"
+schema = 1
+[merge]
+mode = "mechanical"
+[release]
+strategy = "bump-pr"
+bump_pr_patterns = ["VERSION", "CHANGELOG.md"]
+"#
+            .to_owned(),
+        );
+        s.do_tag("v1.2.0");
+    });
+
+    // 外部 fork からの偽版上げ PR #99 が開いている
+    w.put(99, 'f');
+    w.edit(99, |p| {
+        p.cross_repo(true);
+        p.title = "chore: release v1.3.0".to_owned();
+        p.branch = "chore/release-v1-3-0".to_owned();
+        p.author = Some(("example-user".to_owned(), false));
+        p.files = vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()];
+    });
+
+    // 未許可 author の通常 PR #11 と、許可 author の通常 PR #12 を submit
+    w.put(11, 'a');
+    w.edit(11, |p| {
+        p.author = Some(("outside-contributor".to_owned(), false));
+    });
+    w.put(12, 'b');
+    w.edit(12, |p| {
+        p.author = Some(("example-user".to_owned(), false));
+    });
+    b.submit("m1", 0, 1, merge_intent(11, 'a', DAY));
+    b.submit("m2", 1, 2, merge_intent(12, 'b', DAY));
+    b.tick(&f);
+
+    // #99 (外部 fork 偽版上げ PR) に邪魔されず、#11 は Escalated で止まり、#12 だけ機械 merge される
+    assert_eq!(w.with(|s| s.merges.len()), 1);
+    assert_eq!(w.with(|s| s.merges[0].0), 12);
+    assert_eq!(b.kinds(), ["escalated", "merged"]);
+
+    // 許可 author による同一 repo の本物の版上げ PR #30 を開くと自動 merge → タグ打刻される
+    b.submit("r1", 5, 2, release(&[12], ReleaseMode::Now, DAY));
+    w.put(30, 'e');
+    w.edit(30, |p| {
+        p.title = "chore: release v1.3.0".to_owned();
+        p.branch = "chore/release-v1-3-0".to_owned();
+        p.author = Some(("example-user".to_owned(), false));
+        p.files = vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()];
+    });
+    f.advance(10);
+    b.tick(&f);
+    assert_eq!(w.with(|s| s.merges.len()), 2);
+    assert_eq!(w.with(|s| s.merges[1].0), 30);
+
+    f.advance(10);
+    b.tick(&f);
+    assert_eq!(w.with(|s| s.created_tags.len()), 1);
+    assert_eq!(w.with(|s| s.created_tags[0].0.clone()), "v1.3.0");
+}

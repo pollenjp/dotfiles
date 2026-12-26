@@ -1011,6 +1011,15 @@ pub struct MergeConfig {
     pub allow_no_checks: bool,
     /// 承認の期限 (秒)。
     pub approval_ttl_seconds: i64,
+    /// 機械 merge を許す PR 作成者の login 一覧 (None = 無制限、Some([]) = 全員拒否、ASCII 小文字正規化済み)。
+    pub allowed_pr_authors: Option<Vec<String>>,
+}
+
+impl MergeConfig {
+    /// PR 作成者 `author` が `allowed_pr_authors` 上許可されているか (None = 無制限、制限あり時に author 不明なら false)。
+    pub fn is_pr_author_allowed(&self, author: Option<&str>) -> bool {
+        is_author_allowed(&self.allowed_pr_authors, author)
+    }
 }
 
 /// release 専用ワーカーで使うエージェント CLI (`[release.worker].cli`)。
@@ -1155,6 +1164,24 @@ pub struct ReleaseConfig {
     pub release_workflow: Option<String>,
     /// `strategy = "bump-pr"` で自動起動する release 専用ワーカーの設定 (`[release.worker]`)。
     pub worker: ReleaseWorkerConfig,
+    /// 版上げ PR・bot release PR として認める PR 作成者の login 一覧 (None = 無制限、Some([]) = 全員拒否、ASCII 小文字正規化済み)。
+    pub allowed_pr_authors: Option<Vec<String>>,
+    /// 手元設定で `bot_pr_labels` を積集合縮小した結果が空になり、bot release PR を一切認めない状態か。
+    pub bot_pr_labels_denied: bool,
+}
+
+impl ReleaseConfig {
+    /// PR 作成者 `author` が `allowed_pr_authors` 上許可されているか (None = 無制限、制限あり時に author 不明なら false)。
+    pub fn is_pr_author_allowed(&self, author: Option<&str>) -> bool {
+        is_author_allowed(&self.allowed_pr_authors, author)
+    }
+}
+
+fn is_author_allowed(allowed: &Option<Vec<String>>, author: Option<&str>) -> bool {
+    match allowed {
+        None => true,
+        Some(list) => author.is_some_and(|a| list.iter().any(|u| a.eq_ignore_ascii_case(u))),
+    }
 }
 
 /// 既定の bot release PR の作者。
@@ -1239,6 +1266,7 @@ impl Default for MqConfig {
                 advisory_checks: Vec::new(),
                 allow_no_checks: false,
                 approval_ttl_seconds: 21_600,
+                allowed_pr_authors: None,
             },
             release: ReleaseConfig {
                 strategy: ReleaseStrategy::Ai,
@@ -1260,6 +1288,8 @@ impl Default for MqConfig {
                 skip_main_ci_on_same_tree: true,
                 release_workflow: None,
                 worker: ReleaseWorkerConfig::default(),
+                allowed_pr_authors: None,
+                bot_pr_labels_denied: false,
             },
             mirror: MirrorConfig::default(),
         }
@@ -1267,15 +1297,16 @@ impl Default for MqConfig {
 }
 
 /// `[merge]` に書けるキー。
-const MERGE_KEYS: [&str; 5] = [
+const MERGE_KEYS: [&str; 6] = [
     "mode",
     "method",
     "advisory_checks",
     "allow_no_checks",
     "approval_ttl_seconds",
+    "allowed_pr_authors",
 ];
 /// `[release]` に書けるキー (`worker` はサブテーブル `[release.worker]`)。
-const RELEASE_KEYS: [&str; 13] = [
+const RELEASE_KEYS: [&str; 14] = [
     "strategy",
     "debounce_seconds",
     "max_hold_seconds",
@@ -1289,6 +1320,7 @@ const RELEASE_KEYS: [&str; 13] = [
     "skip_main_ci_on_same_tree",
     "release_workflow",
     "worker",
+    "allowed_pr_authors",
 ];
 /// `[release.worker]` に書けるキー。
 const RELEASE_WORKER_KEYS: [&str; 6] = [
@@ -1313,6 +1345,7 @@ struct Layer {
     advisory_checks: Option<Vec<String>>,
     allow_no_checks: Option<bool>,
     approval_ttl_seconds: Option<i64>,
+    merge_allowed_pr_authors: Option<Vec<String>>,
     strategy: Option<ReleaseStrategy>,
     debounce_seconds: Option<i64>,
     max_hold_seconds: Option<i64>,
@@ -1325,6 +1358,7 @@ struct Layer {
     bot_pr_labels: Option<Vec<String>>,
     skip_main_ci_on_same_tree: Option<bool>,
     release_workflow: Option<String>,
+    release_allowed_pr_authors: Option<Vec<String>>,
     worker_enabled: Option<bool>,
     worker_daily_limit: Option<u32>,
     worker_cli: Option<WorkerCli>,
@@ -1547,6 +1581,49 @@ fn actor_list(t: &toml::Table, at: &str, key: &str) -> Result<Option<Vec<String>
         .transpose()
 }
 
+fn is_valid_pr_author_login(s: &str) -> bool {
+    if s.is_empty() || s.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    let lower = s.to_ascii_lowercase();
+    let base = lower.strip_suffix("[bot]").unwrap_or(&lower);
+    !base.is_empty()
+        && base.len() <= 64
+        && !base.starts_with('-')
+        && !base.ends_with('-')
+        && base
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn pr_author_list(t: &toml::Table, at: &str, key: &str) -> Result<Option<Vec<String>>> {
+    t.get(key)
+        .map(|v| {
+            let arr = v
+                .as_array()
+                .ok_or_else(|| bad_value(at, key, "PR 作成者 login の配列にする"))?;
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                let s = item
+                    .as_str()
+                    .filter(|s| is_valid_pr_author_login(s))
+                    .ok_or_else(|| {
+                        bad_value(
+                            at,
+                            key,
+                            "有効な GitHub login (英数字・ハイフン・アンダースコア、末尾 [bot] 可。空白・制御文字不可) の配列にする",
+                        )
+                    })?;
+                let lower = s.to_ascii_lowercase();
+                if !out.contains(&lower) {
+                    out.push(lower);
+                }
+            }
+            Ok(out)
+        })
+        .transpose()
+}
+
 impl Layer {
     fn read(t: &toml::Table, at: &str) -> Result<Self> {
         let mut out = Self::default();
@@ -1570,6 +1647,7 @@ impl Layer {
             out.advisory_checks = texts(m, at, "advisory_checks")?;
             out.allow_no_checks = flag(m, at, "allow_no_checks")?;
             out.approval_ttl_seconds = seconds(m, at, "approval_ttl_seconds")?;
+            out.merge_allowed_pr_authors = pr_author_list(m, at, "allowed_pr_authors")?;
         }
         if let Some(r) = sub(t, at, "release")? {
             let at = &format!("{at} の [release]");
@@ -1592,6 +1670,7 @@ impl Layer {
             out.bot_pr_labels = texts(r, at, "bot_pr_labels")?;
             out.skip_main_ci_on_same_tree = flag(r, at, "skip_main_ci_on_same_tree")?;
             out.release_workflow = non_empty_text(r, at, "release_workflow")?;
+            out.release_allowed_pr_authors = pr_author_list(r, at, "allowed_pr_authors")?;
             if let Some(w) = sub(r, at, "worker")? {
                 let wat = &format!("{at} の [worker]");
                 only_keys(w, wat, &RELEASE_WORKER_KEYS)?;
@@ -1654,13 +1733,14 @@ pub const REPO_CONFIG: &str = ".pjp/mq.toml";
 /// 組み込み既定の由来名。
 pub const BUILTIN_ORIGIN: &str = "組み込み既定";
 
-/// 設定の全 26 キー (表示の順)。
-const ALL_CONFIG_KEYS: [&str; 26] = [
+/// 設定の全 28 キー (表示の順)。
+const ALL_CONFIG_KEYS: [&str; 28] = [
     "merge.mode",
     "merge.method",
     "merge.advisory_checks",
     "merge.allow_no_checks",
     "merge.approval_ttl_seconds",
+    "merge.allowed_pr_authors",
     "release.strategy",
     "release.debounce_seconds",
     "release.max_hold_seconds",
@@ -1673,6 +1753,7 @@ const ALL_CONFIG_KEYS: [&str; 26] = [
     "release.bot_pr_labels",
     "release.skip_main_ci_on_same_tree",
     "release.release_workflow",
+    "release.allowed_pr_authors",
     "release.worker.enabled",
     "release.worker.daily_limit",
     "release.worker.cli",
@@ -1725,6 +1806,10 @@ fn overlay_layer(
         c.merge.approval_ttl_seconds = v;
         mark("merge.approval_ttl_seconds");
     }
+    if let Some(v) = &l.merge_allowed_pr_authors {
+        c.merge.allowed_pr_authors = Some(v.clone());
+        mark("merge.allowed_pr_authors");
+    }
     if let Some(v) = l.strategy {
         c.release.strategy = v;
         mark("release.strategy");
@@ -1772,6 +1857,10 @@ fn overlay_layer(
     if let Some(v) = &l.release_workflow {
         c.release.release_workflow = Some(v.clone());
         mark("release.release_workflow");
+    }
+    if let Some(v) = &l.release_allowed_pr_authors {
+        c.release.allowed_pr_authors = Some(v.clone());
+        mark("release.allowed_pr_authors");
     }
     if let Some(v) = l.worker_enabled {
         c.release.worker.enabled = v;
@@ -2175,7 +2264,7 @@ pub struct ResolvedConfig {
     pub applied_defaults: Vec<String>,
     /// `match` に一致したがフィルタまたは `.pjp/mq.toml` 存在により適用されなかったルール。
     pub skipped_defaults: Vec<SkippedDefaultRule>,
-    /// 全 26 設定キーの最終的な由来 (`key` -> 由来ラベル)。
+    /// 全 28 設定キーの最終的な由来 (`key` -> 由来ラベル)。
     pub origins: BTreeMap<&'static str, String>,
     /// 手元の全体設定・repo 別設定で実際に厳格化された変更の明細。
     pub tightened: Vec<String>,
@@ -2479,6 +2568,15 @@ fn tighten(
             record_tight("merge.approval_ttl_seconds", format!("{prev} → {n}"));
         }
     }
+    if let Some(list) = &l.merge_allowed_pr_authors {
+        tighten_allowed_pr_authors(
+            &mut c.merge.allowed_pr_authors,
+            list,
+            "merge.allowed_pr_authors",
+            &mut loose,
+            &mut record_tight,
+        );
+    }
     match l.strategy {
         Some(s) if s == c.release.strategy => {}
         Some(ReleaseStrategy::None) => {
@@ -2585,7 +2683,10 @@ fn tighten(
         }
         let before = c.release.bot_pr_labels.len();
         c.release.bot_pr_labels.retain(|n| list.contains(n));
-        if c.release.bot_pr_labels.len() != before {
+        if before > 0 && c.release.bot_pr_labels.is_empty() {
+            c.release.bot_pr_labels_denied = true;
+            record_tight("release.bot_pr_labels", "積集合が空 (全拒否)".to_owned());
+        } else if c.release.bot_pr_labels.len() != before {
             record_tight(
                 "release.bot_pr_labels",
                 format!("{before} 件 → {} 件", c.release.bot_pr_labels.len()),
@@ -2615,6 +2716,15 @@ fn tighten(
             loose("release.release_workflow", "repo が workflow を決めている");
         }
         _ => {}
+    }
+    if let Some(list) = &l.release_allowed_pr_authors {
+        tighten_allowed_pr_authors(
+            &mut c.release.allowed_pr_authors,
+            list,
+            "release.allowed_pr_authors",
+            &mut loose,
+            &mut record_tight,
+        );
     }
     match l.worker_enabled {
         Some(true) if !c.release.worker.enabled => loose(
@@ -2742,6 +2852,49 @@ fn tighten(
                     "mirror.allowed_actors",
                     format!("{before} 件 → {} 件", c.mirror.allowed_actors.len()),
                 );
+            }
+        }
+    }
+}
+
+/// `allowed_pr_authors` の厳格化:
+/// - 土台が無制限 (`None`) で手元が制限 (`Some(list)`) なら手元を採用する
+/// - 土台も手元も制限 (`Some`) なら積集合を取り、土台に無い追加は無視して `loose` へ記録する (積集合が空なら `Some([])` = 全員拒否)
+fn tighten_allowed_pr_authors(
+    base: &mut Option<Vec<String>>,
+    local: &[String],
+    key: &'static str,
+    loose: &mut impl FnMut(&str, &str),
+    record_tight: &mut impl FnMut(&'static str, String),
+) {
+    match base {
+        None => {
+            *base = Some(local.to_vec());
+            let detail = if local.is_empty() {
+                "無制限 → 全員拒否 ([])".to_owned()
+            } else {
+                format!("無制限 → {} 件 ({})", local.len(), local.join("・"))
+            };
+            record_tight(key, detail);
+        }
+        Some(existing) => {
+            if local
+                .iter()
+                .any(|u| !existing.iter().any(|a| a.eq_ignore_ascii_case(u)))
+            {
+                loose(
+                    key,
+                    "土台の一覧に無い PR 作成者は足せない。両方にあるものだけを使う",
+                );
+            }
+            let before = existing.len();
+            existing.retain(|a| local.iter().any(|u| a.eq_ignore_ascii_case(u)));
+            if existing.len() != before {
+                if existing.is_empty() {
+                    record_tight(key, "積集合が空 (全員拒否)".to_owned());
+                } else {
+                    record_tight(key, format!("{before} 件 → {} 件", existing.len()));
+                }
             }
         }
     }
@@ -4490,5 +4643,227 @@ approval_ttl_seconds = 18000
         assert_eq!(u.submit_default_ttl(&normal), 30_000);
         assert_eq!(u.submit_default_ttl(&managed), 18_000);
         assert_eq!(u.submit_default_ttl(&excluded), 21_600);
+    }
+
+    #[test]
+    fn allowed_pr_authors_validation_defaults_and_tightening() {
+        let repo = RepoKey::parse("example-user/demo-app").unwrap();
+        let meta = RepoMeta {
+            visibility: Some(RepoVisibility::Public),
+            is_fork: Some(false),
+        };
+
+        // 既定は None (無制限)
+        let def = repo_config(None).unwrap();
+        assert_eq!(def.merge.allowed_pr_authors, None);
+        assert_eq!(def.release.allowed_pr_authors, None);
+        assert!(def.merge.is_pr_author_allowed(None));
+        assert!(def.merge.is_pr_author_allowed(Some("anyone")));
+
+        // 正規化 (ASCII 小文字化・重複排除・[bot] 付き・_ 許可)
+        let parsed = repo_config(Some(
+            r#"
+schema = 1
+[merge]
+allowed_pr_authors = ["Example-User", "example-user", "example_emu", "Release-Please[BOT]"]
+[release]
+allowed_pr_authors = []
+"#,
+        ))
+        .unwrap();
+        assert_eq!(
+            parsed.merge.allowed_pr_authors,
+            Some(vec![
+                "example-user".to_owned(),
+                "example_emu".to_owned(),
+                "release-please[bot]".to_owned(),
+            ])
+        );
+        assert!(parsed.merge.is_pr_author_allowed(Some("EXAMPLE-USER")));
+        assert!(
+            parsed
+                .merge
+                .is_pr_author_allowed(Some("release-please[bot]"))
+        );
+        assert!(!parsed.merge.is_pr_author_allowed(Some("other-user")));
+        assert!(!parsed.merge.is_pr_author_allowed(None));
+        // 空配列 [] は Some([]) = 全員拒否 (fail-closed)
+        assert_eq!(parsed.release.allowed_pr_authors, Some(Vec::new()));
+        assert!(!parsed.release.is_pr_author_allowed(Some("example-user")));
+        assert!(!parsed.release.is_pr_author_allowed(None));
+
+        // 不正値はパースエラー (fail-closed)
+        for bad in [
+            "schema = 1\n[merge]\nallowed_pr_authors = [\"\"]\n",
+            "schema = 1\n[merge]\nallowed_pr_authors = [\" \"]\n",
+            "schema = 1\n[merge]\nallowed_pr_authors = [\"alice bob\"]\n",
+            "schema = 1\n[merge]\nallowed_pr_authors = [\"alice\\n\"]\n",
+            "schema = 1\n[merge]\nallowed_pr_authors = [\"[bot]\"]\n",
+            "schema = 1\n[merge]\nallowed_pr_authors = [\"-alice\"]\n",
+            "schema = 1\n[merge]\nallowed_pr_authors = [\"alice-\"]\n",
+            "schema = 1\n[merge]\nallowed_pr_authors = [\"alice/bob\"]\n",
+            "schema = 1\n[merge]\nallowed_pr_authors = [\"alice*\"]\n",
+            "schema = 1\n[merge]\nallowed_pr_authors = \"alice\"\n",
+            "schema = 1\n[release]\nallowed_pr_authors = [\"bad user\"]\n",
+        ] {
+            assert!(repo_config(Some(bad)).is_err(), "{bad:?}");
+        }
+
+        // [[defaults]] の広域・完全一致の両方で指定可能
+        let u_defaults = UserConfig::parse(
+            r#"
+schema = 1
+[[defaults]]
+name = "wide"
+match = ["example-user/*"]
+[defaults.merge]
+allowed_pr_authors = ["example-user", "example-bot[bot]"]
+[defaults.release]
+allowed_pr_authors = ["example-user", "release-please[bot]"]
+
+[[defaults]]
+name = "exact"
+match = ["example-user/demo-app"]
+[defaults.release]
+allowed_pr_authors = ["example-user"]
+"#,
+            "mq.toml",
+        )
+        .unwrap();
+        let res = u_defaults
+            .resolve(&repo, &RepoConfigSource::Absent, &meta)
+            .unwrap();
+        assert_eq!(
+            res.config.merge.allowed_pr_authors,
+            Some(vec![
+                "example-user".to_owned(),
+                "example-bot[bot]".to_owned()
+            ])
+        );
+        assert_eq!(
+            res.config.release.allowed_pr_authors,
+            Some(vec!["example-user".to_owned()])
+        );
+        assert!(res.origins["merge.allowed_pr_authors"].contains("wide"));
+        assert!(res.origins["release.allowed_pr_authors"].contains("exact"));
+
+        // Stage 2: 土台 None (無制限) に手元トップレベルで制限を強制できる
+        let u_cap = UserConfig::parse(
+            r#"
+schema = 1
+[merge]
+allowed_pr_authors = ["example-user"]
+[release]
+allowed_pr_authors = ["example-user", "release-please[bot]"]
+"#,
+            "mq.toml",
+        )
+        .unwrap();
+        let cap_res = u_cap
+            .resolve(
+                &repo,
+                &RepoConfigSource::Present(
+                    "schema = 1\n[merge]\nmode = \"mechanical\"\n".to_owned(),
+                ),
+                &meta,
+            )
+            .unwrap();
+        assert_eq!(
+            cap_res.config.merge.allowed_pr_authors,
+            Some(vec!["example-user".to_owned()])
+        );
+        assert_eq!(
+            cap_res.config.release.allowed_pr_authors,
+            Some(vec![
+                "example-user".to_owned(),
+                "release-please[bot]".to_owned(),
+            ])
+        );
+        assert_eq!(cap_res.tightened.len(), 2, "{:?}", cap_res.tightened);
+        assert!(
+            cap_res.unused_notes.is_empty(),
+            "{:?}",
+            cap_res.unused_notes
+        );
+
+        // Stage 2 / Stage 3 の積集合・追加無視・空積集合 (全員拒否)
+        let u_inter = UserConfig::parse(
+            r#"
+schema = 1
+[merge]
+allowed_pr_authors = ["bob", "charlie"]
+[release]
+allowed_pr_authors = ["outsider"]
+[repos."example-user/demo-app".merge]
+allowed_pr_authors = ["bob"]
+"#,
+            "mq.toml",
+        )
+        .unwrap();
+        let repo_with_lists = r#"
+schema = 1
+[merge]
+allowed_pr_authors = ["alice", "bob"]
+[release]
+allowed_pr_authors = ["alice"]
+"#;
+        let inter_res = u_inter
+            .resolve(
+                &repo,
+                &RepoConfigSource::Present(repo_with_lists.to_owned()),
+                &meta,
+            )
+            .unwrap();
+        assert_eq!(
+            inter_res.config.merge.allowed_pr_authors,
+            Some(vec!["bob".to_owned()])
+        );
+        assert_eq!(
+            inter_res.config.release.allowed_pr_authors,
+            Some(Vec::new()),
+            "積集合が空のとき None (無制限) に戻らず Some([]) (全員拒否) を維持する"
+        );
+        assert!(!inter_res.config.release.is_pr_author_allowed(Some("alice")));
+        assert!(
+            !inter_res
+                .config
+                .release
+                .is_pr_author_allowed(Some("outsider"))
+        );
+        assert_eq!(
+            inter_res.unused_notes.len(),
+            2,
+            "{:?}",
+            inter_res.unused_notes
+        );
+
+        // 土台が Some([]) のとき手元から追加して緩められない
+        let deny_res = u_cap
+            .resolve(
+                &repo,
+                &RepoConfigSource::Present(
+                    "schema = 1\n[merge]\nallowed_pr_authors = []\n".to_owned(),
+                ),
+                &meta,
+            )
+            .unwrap();
+        assert_eq!(deny_res.config.merge.allowed_pr_authors, Some(Vec::new()));
+        assert_eq!(
+            deny_res.unused_notes.len(),
+            1,
+            "{:?}",
+            deny_res.unused_notes
+        );
+
+        // bot_pr_labels の積集合が空になったら bot_pr_labels_denied = true (緩和しない)
+        let u_bot_deny = UserConfig::parse(
+            "schema = 1\n[release]\nbot_pr_labels = [\"other-label\"]\n",
+            "mq.toml",
+        )
+        .unwrap();
+        let (got_bot, bot_notes) = u_bot_deny.apply(&repo, MqConfig::default());
+        assert!(got_bot.release.bot_pr_labels.is_empty());
+        assert!(got_bot.release.bot_pr_labels_denied);
+        assert_eq!(bot_notes.len(), 1, "{bot_notes:?}");
     }
 }
