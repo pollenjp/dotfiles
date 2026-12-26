@@ -1012,7 +1012,11 @@ fn steps_command(
                 jobs,
                 progress,
             );
-            Ok(runner::finish(&mut ctx, "apply", &rows))
+            let code = runner::finish(&mut ctx, "apply", &rows);
+            if a.steps.is_none() {
+                crate::applied_state::record_after_apply(&mut ctx, &rows);
+            }
+            Ok(code)
         }
     }
 }

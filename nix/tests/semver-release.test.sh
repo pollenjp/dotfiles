@@ -13,6 +13,7 @@
 #     - VERSION と nix/lib/version.nix が不一致なら exit 1
 #     - CHANGELOG.md に Unreleased しかなく該当版の節が無いなら exit 1
 #     - タグ名が VERSION と不一致 (例: v9.9.9) なら exit 1
+#     - migrations/ に不正なファイルがあれば exit 1、前タグ以降に追加された migration が CHANGELOG.md 現行版から参照されていなければ exit 1
 #   - release-publish.sh:
 #     - --collect: 公開済みの key12 Pre-release はダウンロードして再利用 (need_build=false)、未公開は need_build=true。runner の key は
 #       win/runner/release-key-paths.txt のパスの git の object から .github/scripts/tree-key.sh で作る
@@ -133,6 +134,102 @@ if ! bash "${notes_script}" --check --repo "${fix_unreleased}" 2>"${work}/unrel.
   ok "CHANGELOG.md に Unreleased のみで該当版の節が無いときは exit 1"
 else
   ng "Unreleased のみ" "$(cat "${work}/unrel.err")"
+fi
+
+if command -v go &>/dev/null; then
+  fix_bad_mig="${work}/fix-bad-mig"
+  make_fixture_repo "${fix_bad_mig}"
+  mkdir -p "${fix_bad_mig}/migrations"
+  cat >"${fix_bad_mig}/migrations/20261226-bad.md" <<'EOF'
+---
+id: 20261226-wrong-id
+title: 不正 ID
+os: [linux]
+phase: post-apply
+mode: auto
+---
+
+本文。
+EOF
+  if ! bash "${notes_script}" --check --repo "${fix_bad_mig}" 2>"${work}/badmig.err" \
+    && grep -qF "migrations/ の検証に失敗しました" "${work}/badmig.err"; then
+    ok "migrations/ に不正なファイルがあるときは exit 1"
+  else
+    ng "migrations/ 不正" "$(cat "${work}/badmig.err")"
+  fi
+
+  fix_rel_mig="${work}/fix-rel-mig"
+  make_fixture_repo "${fix_rel_mig}"
+  git -C "${fix_rel_mig}" init --quiet --initial-branch=main
+  git -C "${fix_rel_mig}" -c user.name=t -c user.email=t@example.invalid add --all
+  git -C "${fix_rel_mig}" -c user.name=t -c user.email=t@example.invalid commit --quiet -m "v1.0.0"
+  git -C "${fix_rel_mig}" tag v1.0.0
+  printf '1.1.0\n' >"${fix_rel_mig}/VERSION"
+  printf '"1.1.0"\n' >"${fix_rel_mig}/nix/lib/version.nix"
+  mkdir -p "${fix_rel_mig}/migrations"
+  cat >"${fix_rel_mig}/migrations/20261226-sample-mig.md" <<'EOF'
+---
+id: 20261226-sample-mig
+title: サンプル移行
+os: [linux]
+phase: post-apply
+mode: auto
+---
+
+実行手順。
+EOF
+  cat >"${fix_rel_mig}/CHANGELOG.md" <<'EOF'
+# Changelog
+
+## Unreleased
+
+## 1.1.0 — 2026-12-26
+
+**反映のときにすること**
+
+- 通常反映のみ
+
+**変わったこと**
+
+- 変更あり
+
+## 1.0.0 — 2026-12-01
+
+- **初回リリースです。**
+EOF
+  git -C "${fix_rel_mig}" -c user.name=t -c user.email=t@example.invalid add --all
+  git -C "${fix_rel_mig}" -c user.name=t -c user.email=t@example.invalid commit --quiet -m "v1.1.0"
+  if ! bash "${notes_script}" --check --repo "${fix_rel_mig}" "v1.1.0" 2>"${work}/relmig-ng.err" \
+    && grep -qF "20261226-sample-mig" "${work}/relmig-ng.err"; then
+    ok "前タグ以降に追加された migration が CHANGELOG.md 現行版に無ければ exit 1"
+  else
+    ng "migration CHANGELOG 漏れ検知" "$(cat "${work}/relmig-ng.err")"
+  fi
+
+  cat >"${fix_rel_mig}/CHANGELOG.md" <<'EOF'
+# Changelog
+
+## Unreleased
+
+## 1.1.0 — 2026-12-26
+
+**反映のときにすること**
+
+- 移行手順 `20261226-sample-mig` を実施
+
+**変わったこと**
+
+- 変更あり
+
+## 1.0.0 — 2026-12-01
+
+- **初回リリースです。**
+EOF
+  if bash "${notes_script}" --check --repo "${fix_rel_mig}" "v1.1.0" 2>"${work}/relmig-ok.err"; then
+    ok "CHANGELOG.md 現行版に migration ID が記載されていれば成功"
+  else
+    ng "migration CHANGELOG 参照あり" "$(cat "${work}/relmig-ok.err")"
+  fi
 fi
 
 # ---------------------------------------------------------------------------

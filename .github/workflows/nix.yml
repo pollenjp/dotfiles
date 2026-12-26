@@ -6,6 +6,8 @@ on:
     paths:
       - "VERSION"
       - "CHANGELOG.md"
+      - "migrations/**"
+      - "tools/dotfiles-migrations/**"
       - "nix/**"
       - "win/**"
       # docs/ は置かない (lint の「docs/ を置かない」が落とす)。docs/ だけを足す PR でもその step が走るように入れる
@@ -20,6 +22,8 @@ on:
     paths:
       - "VERSION"
       - "CHANGELOG.md"
+      - "migrations/**"
+      - "tools/dotfiles-migrations/**"
       - "nix/**"
       - "win/**"
       - "docs/**"
@@ -294,7 +298,7 @@ jobs:
             echo "::error::VERSION ('${file_ver}') と nix eval path:./nix#lib.version ('${nix_ver}') が一致しません"
             exit 1
           fi
-          nix shell --inputs-from ./nix nixpkgs#jq --command ./.github/scripts/release-notes.sh --check
+          nix shell --inputs-from ./nix nixpkgs#jq nixpkgs#go --command ./.github/scripts/release-notes.sh --check
 
       # win/ の PowerShell の副作用の無い関数のテスト (win/*/*.Tests.ps1。Install-OpenSSH・Install-HerdrApp など)。
       # Linux の pwsh で流すので Windows には触らない。flake からは win/ が見えないので、上と同じく checkout の上で
@@ -319,7 +323,7 @@ jobs:
       - name: Release 公開スクリプトのテスト
         run: |
           nix shell --inputs-from ./nix nixpkgs#jq --command bash ./nix/tests/release-publish.test.sh
-          nix shell --inputs-from ./nix nixpkgs#jq --command bash ./nix/tests/semver-release.test.sh
+          nix shell --inputs-from ./nix nixpkgs#jq nixpkgs#go --command bash ./nix/tests/semver-release.test.sh
 
   # 閉包を SBOM 化して OSV / GHSA / NVD と照合する (ADR 006)。
   #

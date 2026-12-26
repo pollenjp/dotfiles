@@ -10,7 +10,8 @@
 #
 # コマンドと、1 行目に出すもの (detached-apply.sh はこの語で読む。変えるなら両方を直す):
 #
-#   start          setup が動いていなければ起こす。
+#   start [--no-self-update]
+#                  setup が動いていなければ起こす。--no-self-update を渡すと --update のみ流す (既定は --self-update --update)。
 #                    STARTED <時刻> <起こし方> <ログ>   起こした。起こし方は systemd-run・setsid・nohup
 #                    ADOPT <時刻> <ログ>               前に切り離して起こした setup がまだ動いている。新しく起こさない
 #                    BUSY                              ほかの setup (手で打ったもの・home-manager switch) が動いている。
@@ -39,7 +40,10 @@ main() {
   dir=${HOME}/.cache/dotfiles-apply
   setup=${HOME}/dotfiles/setup
   case ${1-} in
-    start) cmd_start ;;
+    start)
+      shift
+      cmd_start "$@"
+      ;;
     status)
       if [[ $# -ge 2 ]]; then
         check_ts "$2" || return 2
@@ -114,7 +118,23 @@ own_running() {
 }
 
 cmd_start() {
-  local list ts log rc job how
+  local list ts log rc job how setup_args="--self-update --update"
+  if [[ $# -gt 0 ]]; then
+    case $1 in
+      --no-self-update)
+        setup_args="--update"
+        shift
+        ;;
+      *)
+        echo "start の知らない引数です: $1" >&2
+        return 2
+        ;;
+    esac
+  fi
+  if [[ $# -gt 0 ]]; then
+    echo "start の余分な引数です: $*" >&2
+    return 2
+  fi
   if [[ ! -x ${setup} ]]; then
     echo NO_DOTFILES_SETUP
     return 0
@@ -134,11 +154,11 @@ cmd_start() {
   log=${dir}/${ts}.log
   rc=${dir}/${ts}.rc
   # 終了コードは .rc.tmp に書いてから名前を変える (status が書きかけを読まない)
-  job="NO_COLOR=1 $(printf '%q' "${setup}") --self-update --update >$(printf '%q' "${log}") 2>&1 </dev/null; echo \$? >$(printf '%q' "${rc}.tmp"); mv $(printf '%q' "${rc}.tmp") $(printf '%q' "${rc}")"
+  job="NO_COLOR=1 $(printf '%q' "${setup}") ${setup_args} >$(printf '%q' "${log}") 2>&1 </dev/null; echo \$? >$(printf '%q' "${rc}.tmp"); mv $(printf '%q' "${rc}.tmp") $(printf '%q' "${rc}")"
   if [[ $(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null) == yes ]] \
     && command -v systemd-run >/dev/null 2>&1 \
     && systemd-run --user --collect --quiet --unit "dotfiles-apply-${ts}" \
-      --description "dotfiles setup --self-update --update (${ts})" bash -lc "${job}" </dev/null >/dev/null 2>&1; then
+      --description "dotfiles setup ${setup_args} (${ts})" bash -lc "${job}" </dev/null >/dev/null 2>&1; then
     how=systemd-run
   elif command -v setsid >/dev/null 2>&1; then
     setsid nohup bash -lc "${job}" </dev/null >/dev/null 2>&1 &

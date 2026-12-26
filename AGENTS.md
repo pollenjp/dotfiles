@@ -30,8 +30,10 @@ PR のタイトル・本文と commit の message は public に残る。
 - 書かない: 依頼の原文・問いと答え・検討した案と捨てた理由・自分で決めたこと・レビューの指摘と直さずに残したこと。
   これらは dotfiles-private の PR の本文と ADR に書く (ユーザーへの報告では、自分で決めたことをいつもどおり並べる)
 - PR のレビューへの返事は短く、事実だけにする (経緯は dotfiles-private の文書へ)
-- `CHANGELOG.md` は版上げの PR だけで書く。機能・修正の PR では書き換えず、反映の要る変更なら PR の本文に「反映のときにすること」を
-  書く (並行する PR の競合を防ぐ。決まりは `CHANGELOG.md` の頭)
+- `CHANGELOG.md` は版上げの PR だけで書く (`VERSION`・`nix/lib/version.nix`・`CHANGELOG.md` の 3 ファイルのみ)。機能・修正の PR では
+  書き換えず、反映の要る変更なら PR の本文に「反映のときにすること」を書く (並行する PR の競合を防ぐ)。アップグレード時に通常の apply
+  以外の追加・手動手順が要る変更では、あわせて `migrations/<YYYYMMDD>-<slug>.md` を追加する (版上げ PR では `migrations/*.md` を
+  触らない。版番号の基準・版を切る手順・migration の形式は `migrations/README.md`)
 
 ## 変える前に参照元を洗う
 
