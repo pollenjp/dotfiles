@@ -11,8 +11,6 @@ mod common;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use serde_json::{Value, json};
-
 fn run_hub_stdin(home: &std::path::Path, args: &[&str], stdin_body: &str) -> (i32, String) {
     let mut child = Command::new(common::HUB)
         .args(args)
@@ -55,6 +53,8 @@ fn child_watch_stop_is_fail_open() {
 #[test]
 fn child_watch_watch_runs_end_to_end_with_fake_hc() {
     use std::os::unix::fs::PermissionsExt;
+
+    use serde_json::{Value, json};
 
     let sb = common::Sandbox::new("child-watch-e2e");
     let home = &sb.home;
