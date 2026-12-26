@@ -12,11 +12,11 @@ use serde_json::{Value, json};
 
 use crate::decide::{EventDraft, numbers, plus, returned_event};
 use crate::execute::{
-    Tick, emit, look, look_pr, message, preview_with_observe, tick, tick_with_observe,
+    Tick, emit, look_pr, look_resolved, message, preview_with_observe, tick, tick_with_observe,
 };
 use crate::model::{
-    CallerInfo, EventKind, Intent, IntentRecord, Lease, LeasePurpose, Level, MergeMethod, MqConfig,
-    OutboxEvent, ReleaseMode, RepoKey, exit_code, iso, short,
+    BaseKind, CallerInfo, EventKind, Intent, IntentRecord, Lease, LeasePurpose, Level, MergeMethod,
+    OutboxEvent, ReleaseMode, RepoConfigSource, RepoKey, RepoVisibility, exit_code, iso, short,
 };
 use crate::observe::Contains;
 use crate::store::{RepoStore, Store, new_id};
@@ -252,15 +252,9 @@ fn hm(t: Timestamp) -> String {
     iso(t).get(11..16).unwrap_or_default().to_owned()
 }
 
-/// 依頼の期限の既定 (手元の設定があればその期限。repo の設定の方が短ければ、決めるときにそちらが効く)。
-fn default_ttl(store: &Store) -> Result<i64> {
-    let any = RepoKey::parse("owner/repo")?;
-    Ok(store
-        .user_config()?
-        .apply(&any, MqConfig::default())
-        .0
-        .merge
-        .approval_ttl_seconds)
+/// 対象 repo に対する依頼の期限の既定 (手元の `[[defaults]]` と厳格化キャップを反映。repo の `.pjp/mq.toml` の方が短ければ、決めるときにそちらが効く)。
+fn default_ttl(store: &Store, repo: &RepoKey) -> Result<i64> {
+    Ok(store.user_config()?.submit_default_ttl(repo))
 }
 
 /// 依頼を書いた後に、進める者を用意する。常駐を起こせなければ、ここで 1 手だけ進める。返りは見せる行。依頼はもう控えてあるので、進められなくても
@@ -343,9 +337,11 @@ fn submit_merge(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<
     check_on(r)?;
     let me = approver(r, &p)?;
     let store = Store::open(r)?;
-    let ttl = match seconds(&p, "--ttl")? {
-        Some(n) => n,
-        None => default_ttl(&store)?,
+    let explicit_ttl = seconds(&p, "--ttl")?;
+    let user_cfg = if explicit_ttl.is_none() {
+        Some(store.user_config()?)
+    } else {
+        None
     };
     let as_json = p.flag("--json");
     // 全部を確かめてから控える (1 つでも断るなら、どれも受けない)
@@ -388,6 +384,12 @@ fn submit_merge(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<
     let (mut ids, mut notes) = (Vec::new(), Vec::new());
     let mut repos: Vec<RepoStore> = Vec::new();
     for (key, pr, now_head) in open {
+        let ttl = match explicit_ttl {
+            Some(n) => n,
+            None => user_cfg
+                .as_ref()
+                .map_or(21_600, |u| u.submit_default_ttl(&key)),
+        };
         let now = r.now()?;
         let rec = IntentRecord {
             id: new_id(now),
@@ -466,7 +468,7 @@ fn submit_release(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Resul
     };
     let ttl = match seconds(&p, "--ttl")? {
         Some(n) => n,
-        None => default_ttl(&store)?,
+        None => default_ttl(&store, &key)?,
     };
     let mut requires: Vec<u64> = prs.iter().map(|(_, n)| *n).collect();
     requires.sort_unstable();
@@ -1439,9 +1441,56 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
     if let Some(key) = &p.repo {
         let repo = store.repo(key);
         let state = repo.load(&store, now)?;
-        match look(r, &store, &repo.key, &state, &mut Contains::new()) {
+        match look_resolved(r, &store, &repo.key, &state, &mut Contains::new()) {
             Err(e) => line(false, "repo の設定", e.message()),
-            Ok((c, obs)) => {
+            Ok((resolved, obs)) => {
+                let c = &resolved.config;
+                let vis = obs.meta.visibility.map_or("不明", RepoVisibility::name);
+                let fork = match obs.meta.is_fork {
+                    Some(true) => "fork",
+                    Some(false) => "非 fork",
+                    None => "fork 不明",
+                };
+                let repo_file_desc = match &obs.config {
+                    RepoConfigSource::Present(_) => format!("あり (visibility={vis}・{fork})"),
+                    RepoConfigSource::Absent => format!("なし (visibility={vis}・{fork})"),
+                    RepoConfigSource::InvalidObject => {
+                        format!("不正なオブジェクト (visibility={vis}・{fork})")
+                    }
+                };
+                line(true, "repo の .pjp/mq.toml", &repo_file_desc);
+
+                let base_desc = match resolved.base_kind {
+                    BaseKind::RepoFile => {
+                        if resolved.skipped_defaults.is_empty() {
+                            "repo の .pjp/mq.toml ([[defaults]] は使わない)".to_owned()
+                        } else {
+                            let skipped: Vec<String> = resolved
+                                .skipped_defaults
+                                .iter()
+                                .map(|s| format!("{} [{}]", s.label, s.reason))
+                                .collect();
+                            format!("repo の .pjp/mq.toml (不適用: {})", skipped.join("・"))
+                        }
+                    }
+                    BaseKind::GlobalDefaults => {
+                        format!("組み込み既定 + {}", resolved.applied_defaults.join(" → "))
+                    }
+                    BaseKind::BuiltinDefault => {
+                        "組み込み既定 (一致する [[defaults]] なし)".to_owned()
+                    }
+                };
+                line(true, "設定の土台", &base_desc);
+                if resolved.base_kind != BaseKind::RepoFile {
+                    for s in &resolved.skipped_defaults {
+                        line(
+                            true,
+                            "除外した既定ルール",
+                            &format!("{}: {}", s.label, s.reason),
+                        );
+                    }
+                }
+
                 let mirror_desc = if c.mirror.enabled {
                     format!("on (prefix={})", c.mirror.label_prefix)
                 } else {
@@ -1461,9 +1510,12 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
                     }
                 );
                 line(true, "効いている設定", &what);
-                let base = crate::model::repo_config(obs.config.as_deref())?;
-                for why in store.user_config()?.apply(&repo.key, base).1 {
-                    line(true, "使わない手元の値", &why);
+                line(true, "項目の由来", &resolved.origin_summary());
+                for t in &resolved.tightened {
+                    line(true, "手元での厳格化", t);
+                }
+                for why in &resolved.unused_notes {
+                    line(true, "使わない手元の値", why);
                 }
             }
         }

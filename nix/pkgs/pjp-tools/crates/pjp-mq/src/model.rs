@@ -79,6 +79,59 @@ pub fn exit_code_of(kinds: impl IntoIterator<Item = EventKind>) -> u8 {
         .unwrap_or(wait_code::DONE)
 }
 
+/// repo の公開範囲。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RepoVisibility {
+    Public,
+    Private,
+    Internal,
+}
+
+impl RepoVisibility {
+    pub const ALL: [RepoVisibility; 3] = [
+        RepoVisibility::Public,
+        RepoVisibility::Private,
+        RepoVisibility::Internal,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            RepoVisibility::Public => "public",
+            RepoVisibility::Private => "private",
+            RepoVisibility::Internal => "internal",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.name() == name)
+    }
+
+    pub fn from_graphql(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|v| v.name().eq_ignore_ascii_case(name))
+    }
+}
+
+/// GitHub から観測した repo の属性 (`[[defaults]]` のフィルタに使う。欠落時は None)。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RepoMeta {
+    pub visibility: Option<RepoVisibility>,
+    pub is_fork: Option<bool>,
+}
+
+/// 既定 branch の `.pjp/mq.toml` の観測結果。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum RepoConfigSource {
+    /// ファイルが存在しない (`config` が null)。
+    #[default]
+    Absent,
+    /// 通常ファイル (Blob) として存在し、本文が読めた (空文字列も含む)。
+    Present(String),
+    /// `config` が null でないが Blob テキストとして読めない (Tree・Submodule・バイナリ等)。
+    InvalidObject,
+}
+
 /// repo の名前 (`host/owner/repo`)。GitHub は大文字小文字を区別しないので、小文字にそろえて持つ。
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RepoKey {
@@ -88,6 +141,25 @@ pub struct RepoKey {
 }
 
 impl RepoKey {
+    fn clean_part(s: &str) -> Option<String> {
+        let ok = !s.is_empty()
+            && s.len() <= 100
+            && s != "."
+            && s != ".."
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        ok.then(|| s.to_ascii_lowercase())
+    }
+
+    fn clean_host(host: &str) -> Option<String> {
+        let host_ok = host.contains('.')
+            && !host.starts_with('.')
+            && !host.ends_with('.')
+            && !host.contains("..")
+            && !host.contains('_');
+        Self::clean_part(host).filter(|_| host_ok)
+    }
+
     /// `owner/repo` (host は github.com) か `host/owner/repo`。
     pub fn parse(text: &str) -> Result<Self> {
         let bad = || {
@@ -101,21 +173,11 @@ impl RepoKey {
             [host, owner, name] => (*host, *owner, *name),
             _ => return Err(bad()),
         };
-        let part = |s: &str| {
-            let ok = !s.is_empty()
-                && s.len() <= 100
-                && s != "."
-                && s != ".."
-                && s.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
-            ok.then(|| s.to_ascii_lowercase())
-        };
-        let host_ok = host.contains('.')
-            && !host.starts_with('.')
-            && !host.ends_with('.')
-            && !host.contains("..")
-            && !host.contains('_');
-        match (part(host).filter(|_| host_ok), part(owner), part(name)) {
+        match (
+            Self::clean_host(host),
+            Self::clean_part(owner),
+            Self::clean_part(name),
+        ) {
             (Some(host), Some(owner), Some(name)) => Ok(Self { host, owner, name }),
             _ => Err(bad()),
         }
@@ -1589,6 +1651,171 @@ fn read_toml(text: &str, at: &str) -> Result<toml::Table> {
 
 /// repo の設定の場所 (既定の branch)。
 pub const REPO_CONFIG: &str = ".pjp/mq.toml";
+/// 組み込み既定の由来名。
+pub const BUILTIN_ORIGIN: &str = "組み込み既定";
+
+/// 設定の全 26 キー (表示の順)。
+const ALL_CONFIG_KEYS: [&str; 26] = [
+    "merge.mode",
+    "merge.method",
+    "merge.advisory_checks",
+    "merge.allow_no_checks",
+    "merge.approval_ttl_seconds",
+    "release.strategy",
+    "release.debounce_seconds",
+    "release.max_hold_seconds",
+    "release.bump_pr_auto_merge",
+    "release.bump_pr_patterns",
+    "release.tag_prefix",
+    "release.workflow",
+    "release.workflow_ref",
+    "release.bot_pr_authors",
+    "release.bot_pr_labels",
+    "release.skip_main_ci_on_same_tree",
+    "release.release_workflow",
+    "release.worker.enabled",
+    "release.worker.daily_limit",
+    "release.worker.cli",
+    "release.worker.effort",
+    "release.worker.machine",
+    "release.worker.backend",
+    "mirror.enabled",
+    "mirror.label_prefix",
+    "mirror.allowed_actors",
+];
+
+/// `doctor` で常に出す基本 5 キー。
+const CORE_ORIGIN_KEYS: [&str; 5] = [
+    "merge.mode",
+    "merge.approval_ttl_seconds",
+    "release.strategy",
+    "release.debounce_seconds",
+    "release.max_hold_seconds",
+];
+
+/// `Layer` の指定済みキーだけを `MqConfig` に上書きし、指定があったキーの由来を `origins` に記録する。
+fn overlay_layer(
+    c: &mut MqConfig,
+    l: &Layer,
+    origin: &str,
+    mut origins: Option<&mut BTreeMap<&'static str, String>>,
+) {
+    let mut mark = |key: &'static str| {
+        if let Some(m) = origins.as_deref_mut() {
+            m.insert(key, origin.to_owned());
+        }
+    };
+    if let Some(v) = l.mode {
+        c.merge.mode = v;
+        mark("merge.mode");
+    }
+    if let Some(v) = l.method {
+        c.merge.method = Some(v);
+        mark("merge.method");
+    }
+    if let Some(v) = &l.advisory_checks {
+        c.merge.advisory_checks.clone_from(v);
+        mark("merge.advisory_checks");
+    }
+    if let Some(v) = l.allow_no_checks {
+        c.merge.allow_no_checks = v;
+        mark("merge.allow_no_checks");
+    }
+    if let Some(v) = l.approval_ttl_seconds {
+        c.merge.approval_ttl_seconds = v;
+        mark("merge.approval_ttl_seconds");
+    }
+    if let Some(v) = l.strategy {
+        c.release.strategy = v;
+        mark("release.strategy");
+    }
+    if let Some(v) = l.debounce_seconds {
+        c.release.debounce_seconds = v;
+        mark("release.debounce_seconds");
+    }
+    if let Some(v) = l.max_hold_seconds {
+        c.release.max_hold_seconds = v;
+        mark("release.max_hold_seconds");
+    }
+    if let Some(v) = l.bump_pr_auto_merge {
+        c.release.bump_pr_auto_merge = v;
+        mark("release.bump_pr_auto_merge");
+    }
+    if let Some(v) = &l.bump_pr_patterns {
+        c.release.bump_pr_patterns.clone_from(v);
+        mark("release.bump_pr_patterns");
+    }
+    if let Some(v) = &l.tag_prefix {
+        c.release.tag_prefix.clone_from(v);
+        mark("release.tag_prefix");
+    }
+    if let Some(v) = &l.workflow {
+        c.release.workflow = Some(v.clone());
+        mark("release.workflow");
+    }
+    if let Some(v) = &l.workflow_ref {
+        c.release.workflow_ref = Some(v.clone());
+        mark("release.workflow_ref");
+    }
+    if let Some(v) = &l.bot_pr_authors {
+        c.release.bot_pr_authors.clone_from(v);
+        mark("release.bot_pr_authors");
+    }
+    if let Some(v) = &l.bot_pr_labels {
+        c.release.bot_pr_labels.clone_from(v);
+        mark("release.bot_pr_labels");
+    }
+    if let Some(v) = l.skip_main_ci_on_same_tree {
+        c.release.skip_main_ci_on_same_tree = v;
+        mark("release.skip_main_ci_on_same_tree");
+    }
+    if let Some(v) = &l.release_workflow {
+        c.release.release_workflow = Some(v.clone());
+        mark("release.release_workflow");
+    }
+    if let Some(v) = l.worker_enabled {
+        c.release.worker.enabled = v;
+        mark("release.worker.enabled");
+    }
+    if let Some(v) = l.worker_daily_limit {
+        c.release.worker.daily_limit = v;
+        mark("release.worker.daily_limit");
+    }
+    if let Some(v) = l.worker_cli {
+        c.release.worker.cli = Some(v);
+        mark("release.worker.cli");
+    }
+    if let Some(v) = l.worker_effort {
+        c.release.worker.effort = v;
+        mark("release.worker.effort");
+    }
+    if let Some(v) = &l.worker_machine {
+        c.release.worker.machine = Some(v.clone());
+        mark("release.worker.machine");
+    }
+    if let Some(v) = l.worker_backend {
+        c.release.worker.backend = v;
+        mark("release.worker.backend");
+    }
+    if let Some(v) = l.mirror_enabled {
+        c.mirror.enabled = v;
+        mark("mirror.enabled");
+    }
+    if let Some(v) = &l.mirror_label_prefix {
+        c.mirror.label_prefix.clone_from(v);
+        mark("mirror.label_prefix");
+    }
+    if let Some(v) = &l.mirror_allowed_actors {
+        c.mirror.allowed_actors.clone_from(v);
+        mark("mirror.allowed_actors");
+    }
+}
+
+fn parse_repo_layer(content: &str) -> Result<Layer> {
+    let t = read_toml(content, REPO_CONFIG)?;
+    only_keys(&t, REPO_CONFIG, &["schema", "merge", "release", "mirror"])?;
+    Layer::read(&t, REPO_CONFIG)
+}
 
 /// repo の `.pjp/mq.toml` の中身 (無ければ None) を、既定の値に重ねる。
 pub fn repo_config(content: Option<&str>) -> Result<MqConfig> {
@@ -1596,47 +1823,387 @@ pub fn repo_config(content: Option<&str>) -> Result<MqConfig> {
     let Some(content) = content else {
         return Ok(c);
     };
-    let t = read_toml(content, REPO_CONFIG)?;
-    only_keys(&t, REPO_CONFIG, &["schema", "merge", "release", "mirror"])?;
-    let l = Layer::read(&t, REPO_CONFIG)?;
-    macro_rules! take {
-        ($($from:ident => $to:expr),* $(,)?) => { $( if let Some(v) = l.$from { $to = v; } )* };
-    }
-    c.merge.method = l.method;
-    c.release.workflow = l.workflow;
-    c.release.workflow_ref = l.workflow_ref;
-    c.release.release_workflow = l.release_workflow;
-    c.release.worker.cli = l.worker_cli;
-    c.release.worker.machine = l.worker_machine;
-    take!(
-        mode => c.merge.mode,
-        advisory_checks => c.merge.advisory_checks,
-        allow_no_checks => c.merge.allow_no_checks,
-        approval_ttl_seconds => c.merge.approval_ttl_seconds,
-        strategy => c.release.strategy,
-        debounce_seconds => c.release.debounce_seconds,
-        max_hold_seconds => c.release.max_hold_seconds,
-        bump_pr_auto_merge => c.release.bump_pr_auto_merge,
-        bump_pr_patterns => c.release.bump_pr_patterns,
-        tag_prefix => c.release.tag_prefix,
-        bot_pr_authors => c.release.bot_pr_authors,
-        bot_pr_labels => c.release.bot_pr_labels,
-        skip_main_ci_on_same_tree => c.release.skip_main_ci_on_same_tree,
-        worker_enabled => c.release.worker.enabled,
-        worker_daily_limit => c.release.worker.daily_limit,
-        worker_effort => c.release.worker.effort,
-        worker_backend => c.release.worker.backend,
-        mirror_enabled => c.mirror.enabled,
-        mirror_label_prefix => c.mirror.label_prefix,
-        mirror_allowed_actors => c.mirror.allowed_actors,
-    );
+    let l = parse_repo_layer(content)?;
+    overlay_layer(&mut c, &l, REPO_CONFIG, None);
     Ok(c)
 }
 
-/// 手元の設定 (`~/.config/pjp/mq.toml`)。全体の既定と `[repos."<host/owner/repo>"]` を、repo の設定より**厳しくする方にだけ**重ねる。
-/// 緩める値は使わず、わけを返す ([`UserConfig::apply`])。repo の決まりを緩めるのは、その repo の `.pjp/mq.toml` を変える PR で行う。
+/// `[[defaults]]` ルールの具体度 (低い順: 広域 `owner/*` < 完全一致 `owner/repo`)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RuleScope {
+    /// `owner/*` または `host/owner/*`。
+    OwnerWildcard,
+    /// `owner/repo` または `host/owner/repo`。
+    ExactRepo,
+}
+
+/// `[[defaults]]` の `match`・`exclude` に書ける repo パターン (ASCII 小文字正規化済み)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepoPattern {
+    OwnerWildcard { host: String, owner: String },
+    Exact(RepoKey),
+}
+
+impl RepoPattern {
+    pub fn parse(text: &str) -> Result<Self> {
+        let bad = || {
+            Error::config(format!(
+                "repo パターンとして読めません: {text:?} (owner/*・host/owner/*・owner/repo・host/owner/repo の形。*/* や部分ワイルドカードは不可)"
+            ))
+        };
+        let trimmed = text.trim();
+        let parts: Vec<&str> = trimmed.split('/').collect();
+        match parts.as_slice() {
+            [owner, "*"] => match (RepoKey::clean_host(GITHUB), RepoKey::clean_part(owner)) {
+                (Some(host), Some(owner)) => Ok(Self::OwnerWildcard { host, owner }),
+                _ => Err(bad()),
+            },
+            [host, owner, "*"] => match (RepoKey::clean_host(host), RepoKey::clean_part(owner)) {
+                (Some(host), Some(owner)) => Ok(Self::OwnerWildcard { host, owner }),
+                _ => Err(bad()),
+            },
+            [_, _] | [_, _, _] => {
+                if trimmed.contains('*') {
+                    return Err(bad());
+                }
+                RepoKey::parse(trimmed).map(Self::Exact).map_err(|_| bad())
+            }
+            _ => Err(bad()),
+        }
+    }
+
+    pub fn scope(&self) -> RuleScope {
+        match self {
+            Self::OwnerWildcard { .. } => RuleScope::OwnerWildcard,
+            Self::Exact(_) => RuleScope::ExactRepo,
+        }
+    }
+
+    pub fn matches(&self, repo: &RepoKey) -> bool {
+        match self {
+            Self::OwnerWildcard { host, owner } => repo.host() == host && repo.owner() == owner,
+            Self::Exact(k) => k == repo,
+        }
+    }
+}
+
+impl fmt::Display for RepoPattern {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OwnerWildcard { host, owner } => {
+                if host != GITHUB {
+                    write!(f, "{host}/")?;
+                }
+                write!(f, "{owner}/*")
+            }
+            Self::Exact(k) => fmt::Display::fmt(k, f),
+        }
+    }
+}
+
+/// `.pjp/mq.toml` 未配置 repo 向けの既定ルール (`[[defaults]]` の 1 要素)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefaultRule {
+    /// 記述順 (1 始まり)。
+    pub index: usize,
+    pub name: Option<String>,
+    pub scope: RuleScope,
+    pub matches: Vec<RepoPattern>,
+    pub exclude: Vec<RepoPattern>,
+    pub visibility: Option<Vec<RepoVisibility>>,
+    pub include_forks: bool,
+    layer: Layer,
+}
+
+/// `[[defaults]]` に書けるトップレベルキー。
+const DEFAULT_RULE_KEYS: [&str; 8] = [
+    "name",
+    "match",
+    "exclude",
+    "visibility",
+    "include_forks",
+    "merge",
+    "release",
+    "mirror",
+];
+
+fn rule_name_text(t: &toml::Table, at: &str, key: &str) -> Result<Option<String>> {
+    text(t, at, key)?
+        .map(|s| {
+            let s = s.trim();
+            if s.is_empty() || s.chars().any(char::is_control) {
+                Err(bad_value(at, key, "空でなく制御文字を含まない文字列にする"))
+            } else {
+                Ok(s.to_owned())
+            }
+        })
+        .transpose()
+}
+
+fn pattern_list(
+    t: &toml::Table,
+    at: &str,
+    key: &str,
+    allow_empty: bool,
+) -> Result<Option<Vec<RepoPattern>>> {
+    let Some(raw) = texts(t, at, key)? else {
+        return Ok(None);
+    };
+    if raw.is_empty() && !allow_empty {
+        return Err(bad_value(
+            at,
+            key,
+            "1 つ以上のパターン (owner/* か owner/repo) の配列にする",
+        ));
+    }
+    let mut out = Vec::with_capacity(raw.len());
+    for item in &raw {
+        let p =
+            RepoPattern::parse(item).map_err(|e| Error::config(format!("{at} の {key}: {e}")))?;
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    Ok(Some(out))
+}
+
+fn visibility_list(t: &toml::Table, at: &str, key: &str) -> Result<Option<Vec<RepoVisibility>>> {
+    let Some(raw) = texts(t, at, key)? else {
+        return Ok(None);
+    };
+    if raw.is_empty() {
+        return Err(bad_value(
+            at,
+            key,
+            "1 つ以上の公開範囲 (public・private・internal) の配列にする",
+        ));
+    }
+    let mut out = Vec::with_capacity(raw.len());
+    for item in &raw {
+        let v = RepoVisibility::from_name(item)
+            .ok_or_else(|| bad_value(at, key, " public・private・internal の配列にする"))?;
+        if !out.contains(&v) {
+            out.push(v);
+        }
+    }
+    Ok(Some(out))
+}
+
+fn validate_default_layer(
+    l: &Layer,
+    scope: RuleScope,
+    has_mirror_table: bool,
+    at: &str,
+) -> Result<()> {
+    if has_mirror_table
+        || l.mirror_enabled.is_some()
+        || l.mirror_label_prefix.is_some()
+        || l.mirror_allowed_actors.is_some()
+    {
+        return Err(Error::config(format!(
+            "{at} では mirror を設定できません (repo の {REPO_CONFIG} で明示する)"
+        )));
+    }
+    if l.worker_enabled == Some(true) {
+        return Err(Error::config(format!(
+            "{at} では release.worker.enabled = true を設定できません (repo の {REPO_CONFIG} で明示する)"
+        )));
+    }
+    if scope == RuleScope::OwnerWildcard {
+        if l.allow_no_checks.is_some() {
+            return Err(Error::config(format!(
+                "{at} (広域 owner/*) では merge.allow_no_checks を設定できません"
+            )));
+        }
+        if l.advisory_checks.is_some() {
+            return Err(Error::config(format!(
+                "{at} (広域 owner/*) では merge.advisory_checks を設定できません"
+            )));
+        }
+        if let Some(s) = l.strategy
+            && !matches!(s, ReleaseStrategy::None | ReleaseStrategy::Ai)
+        {
+            return Err(Error::config(format!(
+                "{at} (広域 owner/*) の release.strategy は none か ai だけ指定できます ({})",
+                s.name()
+            )));
+        }
+        for (present, key) in [
+            (l.bump_pr_patterns.is_some(), "release.bump_pr_patterns"),
+            (l.tag_prefix.is_some(), "release.tag_prefix"),
+            (l.workflow.is_some(), "release.workflow"),
+            (l.workflow_ref.is_some(), "release.workflow_ref"),
+            (l.bot_pr_authors.is_some(), "release.bot_pr_authors"),
+            (l.bot_pr_labels.is_some(), "release.bot_pr_labels"),
+            (l.release_workflow.is_some(), "release.release_workflow"),
+        ] {
+            if present {
+                return Err(Error::config(format!(
+                    "{at} (広域 owner/*) では {key} を設定できません (完全一致 owner/repo か repo の {REPO_CONFIG} で指定する)"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+impl DefaultRule {
+    fn read(index: usize, t: &toml::Table, root_at: &str) -> Result<Self> {
+        let at = format!("{root_at} の [[defaults]] #{index}");
+        only_keys(t, &at, &DEFAULT_RULE_KEYS)?;
+        let name = rule_name_text(t, &at, "name")?;
+        let matches = pattern_list(t, &at, "match", false)?
+            .ok_or_else(|| Error::config(format!("{at} に match がありません")))?;
+        let scope = matches[0].scope();
+        if matches.iter().any(|p| p.scope() != scope) {
+            return Err(Error::config(format!(
+                "{at} の match で広域 (owner/*) と完全一致 (owner/repo) は混在できません"
+            )));
+        }
+        let exclude = pattern_list(t, &at, "exclude", true)?.unwrap_or_default();
+        let visibility = visibility_list(t, &at, "visibility")?;
+        let default_include_forks = match scope {
+            RuleScope::OwnerWildcard => false,
+            RuleScope::ExactRepo => true,
+        };
+        let include_forks = flag(t, &at, "include_forks")?.unwrap_or(default_include_forks);
+        let layer = Layer::read(t, &at)?;
+        validate_default_layer(&layer, scope, t.contains_key("mirror"), &at)?;
+        Ok(Self {
+            index,
+            name,
+            scope,
+            matches,
+            exclude,
+            visibility,
+            include_forks,
+            layer,
+        })
+    }
+
+    /// 人に見せるルール名 (`[[defaults]] #1 "name" (owner/*)` 等)。
+    pub fn label(&self) -> String {
+        let pats = self
+            .matches
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        match &self.name {
+            Some(n) => format!("[[defaults]] #{} \"{n}\" ({pats})", self.index),
+            None => format!("[[defaults]] #{} ({pats})", self.index),
+        }
+    }
+
+    /// `match` のいずれかに当たるか。
+    fn matches_target(&self, repo: &RepoKey) -> bool {
+        self.matches.iter().any(|p| p.matches(repo))
+    }
+
+    /// `match` に当たり、かつ `exclude` に当たらないか (静的なパターン判定)。
+    fn matches_static(&self, repo: &RepoKey) -> bool {
+        self.matches_target(repo) && !self.exclude.iter().any(|p| p.matches(repo))
+    }
+
+    /// `match` に当たったルールが、フィルタ (`exclude`・`visibility`・`include_forks`) を通るか。弾かれたら理由を返す。
+    fn filter_skip_reason(&self, repo: &RepoKey, meta: &RepoMeta) -> Option<String> {
+        if let Some(ex) = self.exclude.iter().find(|p| p.matches(repo)) {
+            return Some(format!("exclude ({ex}) に一致"));
+        }
+        if let Some(allowed) = &self.visibility {
+            let allowed_names = || {
+                allowed
+                    .iter()
+                    .map(|v| v.name())
+                    .collect::<Vec<_>>()
+                    .join("・")
+            };
+            match meta.visibility {
+                None => {
+                    return Some(format!(
+                        "visibility が観測できないため除外 (許可: {})",
+                        allowed_names()
+                    ));
+                }
+                Some(v) if !allowed.contains(&v) => {
+                    return Some(format!(
+                        "visibility={} が許可 ({}) 外",
+                        v.name(),
+                        allowed_names()
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
+        if !self.include_forks {
+            match meta.is_fork {
+                Some(false) => {}
+                Some(true) => return Some("fork のため除外 (include_forks = false)".to_owned()),
+                None => {
+                    return Some("fork か観測できないため除外 (include_forks = false)".to_owned());
+                }
+            }
+        }
+        None
+    }
+}
+
+/// 設定の土台がどこから決まったか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BaseKind {
+    /// repo の既定 branch に `.pjp/mq.toml` がある。
+    RepoFile,
+    /// `.pjp/mq.toml` が無く、一致した `[[defaults]]` を組み込み既定へ重ねた。
+    GlobalDefaults,
+    /// `.pjp/mq.toml` が無く、一致する `[[defaults]]` も無いため組み込み既定のまま。
+    BuiltinDefault,
+}
+
+/// `match` には当たったが適用されなかった `[[defaults]]` ルールと、その理由。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedDefaultRule {
+    pub label: String,
+    pub reason: String,
+}
+
+/// 3 段階解決の結果 (`UserConfig::resolve`)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedConfig {
+    pub config: MqConfig,
+    pub base_kind: BaseKind,
+    /// 適用された `[[defaults]]` ルールの表示名 (適用順: 広域 → 完全一致)。
+    pub applied_defaults: Vec<String>,
+    /// `match` に一致したがフィルタまたは `.pjp/mq.toml` 存在により適用されなかったルール。
+    pub skipped_defaults: Vec<SkippedDefaultRule>,
+    /// 全 26 設定キーの最終的な由来 (`key` -> 由来ラベル)。
+    pub origins: BTreeMap<&'static str, String>,
+    /// 手元の全体設定・repo 別設定で実際に厳格化された変更の明細。
+    pub tightened: Vec<String>,
+    /// 緩める方向のため使わなかった手元の値のわけ (従来の `apply().1` と同じ)。
+    pub unused_notes: Vec<String>,
+}
+
+impl ResolvedConfig {
+    /// `doctor` 向けの項目由来要約 (基本 5 キー + 組み込み既定以外の全キー)。
+    pub fn origin_summary(&self) -> String {
+        let mut items = Vec::new();
+        for key in ALL_CONFIG_KEYS {
+            let origin = self.origins.get(key).map_or(BUILTIN_ORIGIN, String::as_str);
+            if CORE_ORIGIN_KEYS.contains(&key) || origin != BUILTIN_ORIGIN {
+                items.push(format!("{key} ← {origin}"));
+            }
+        }
+        items.join("・")
+    }
+}
+
+/// 手元の設定 (`~/.config/pjp/mq.toml`)。
+/// - `[[defaults]]` は `.pjp/mq.toml` が無い repo にだけ既定値として重ねる (広域 → 完全一致の順)。
+/// - トップレベルの `[merge]`・`[release]`・`[mirror]` と `[repos."<host/owner/repo>"]` は、土台より**厳しくする方にだけ**重ねる。
+///   緩める値は使わず、わけを返す ([`UserConfig::apply`]・[`UserConfig::resolve`])。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UserConfig {
+    pub defaults: Vec<DefaultRule>,
     all: Layer,
     repos: BTreeMap<RepoKey, Layer>,
     /// 常駐が、することが無くなってから終わるまでの秒 (`[worker]` の `idle_seconds`)。
@@ -1652,9 +2219,27 @@ impl UserConfig {
         only_keys(
             &t,
             at,
-            &["schema", "merge", "release", "mirror", "repos", "worker"],
+            &[
+                "schema", "defaults", "merge", "release", "mirror", "repos", "worker",
+            ],
         )?;
+        let mut defaults = Vec::new();
+        if let Some(raw_defaults) = t.get("defaults") {
+            let arr = raw_defaults.as_array().ok_or_else(|| {
+                Error::config(format!("{at} の defaults は [[defaults]] の表の配列にする"))
+            })?;
+            for (idx, item) in arr.iter().enumerate() {
+                let rule_idx = idx + 1;
+                let toml::Value::Table(rt) = item else {
+                    return Err(Error::config(format!(
+                        "{at} の [[defaults]] #{rule_idx} は表にする"
+                    )));
+                };
+                defaults.push(DefaultRule::read(rule_idx, rt, at)?);
+            }
+        }
         let mut out = Self {
+            defaults,
             all: Layer::read(&t, at)?,
             ..Self::default()
         };
@@ -1680,30 +2265,180 @@ impl UserConfig {
     /// `base` (repo の設定) を、この repo の分だけ厳しくする。返りは使う設定と、緩める方なので使わなかった値のわけ。
     pub fn apply(&self, repo: &RepoKey, base: MqConfig) -> (MqConfig, Vec<String>) {
         let (mut c, mut notes) = (base, Vec::new());
-        tighten(&mut c, &self.all, "手元の全体の設定", &mut notes);
+        tighten(
+            &mut c,
+            &self.all,
+            "手元の全体の設定",
+            None,
+            None,
+            &mut notes,
+        );
         if let Some(l) = self.repos.get(repo) {
-            tighten(&mut c, l, "手元のこの repo の設定", &mut notes);
+            tighten(&mut c, l, "手元のこの repo の設定", None, None, &mut notes);
         }
         (c, notes)
+    }
+
+    /// 3 段階解決パイプライン:
+    /// 1. Stage 1: `.pjp/mq.toml` があればそれのみ (`[[defaults]]` 不適用)。無ければ一致した `[[defaults]]` を
+    ///    広域 (`owner/*`) → 完全一致 (`owner/repo`) の順 (同階層は記述順) に組み込み既定へ重ねる。
+    /// 2. Stage 2: トップレベル `[merge]`・`[release]`・`[mirror]` で `tighten()`。
+    /// 3. Stage 3: `[repos."owner/repo"]` で `tighten()`。
+    pub fn resolve(
+        &self,
+        repo: &RepoKey,
+        source: &RepoConfigSource,
+        meta: &RepoMeta,
+    ) -> Result<ResolvedConfig> {
+        let mut config = MqConfig::default();
+        let mut origins: BTreeMap<&'static str, String> = ALL_CONFIG_KEYS
+            .into_iter()
+            .map(|k| (k, BUILTIN_ORIGIN.to_owned()))
+            .collect();
+        let mut applied_defaults = Vec::new();
+        let mut skipped_defaults = Vec::new();
+
+        let base_kind = match source {
+            RepoConfigSource::InvalidObject => {
+                return Err(Error::config(format!(
+                    "{REPO_CONFIG} が通常のファイル (Blob) ではありません"
+                )));
+            }
+            RepoConfigSource::Present(raw) => {
+                let layer = parse_repo_layer(raw)?;
+                overlay_layer(&mut config, &layer, REPO_CONFIG, Some(&mut origins));
+                for rule in &self.defaults {
+                    if rule.matches_target(repo) {
+                        skipped_defaults.push(SkippedDefaultRule {
+                            label: rule.label(),
+                            reason: format!("repo に {REPO_CONFIG} があるため使わない"),
+                        });
+                    }
+                }
+                BaseKind::RepoFile
+            }
+            RepoConfigSource::Absent => {
+                let mut matched_rules: Vec<&DefaultRule> = Vec::new();
+                for rule in &self.defaults {
+                    if !rule.matches_target(repo) {
+                        continue;
+                    }
+                    if let Some(reason) = rule.filter_skip_reason(repo, meta) {
+                        skipped_defaults.push(SkippedDefaultRule {
+                            label: rule.label(),
+                            reason,
+                        });
+                    } else {
+                        matched_rules.push(rule);
+                    }
+                }
+                // 広域 (OwnerWildcard) → 完全一致 (ExactRepo) の具体度順 (同階層は記述順を維持)
+                matched_rules.sort_by_key(|r| r.scope);
+                for rule in &matched_rules {
+                    let label = rule.label();
+                    overlay_layer(&mut config, &rule.layer, &label, Some(&mut origins));
+                    applied_defaults.push(label);
+                }
+                if matched_rules.is_empty() {
+                    BaseKind::BuiltinDefault
+                } else {
+                    BaseKind::GlobalDefaults
+                }
+            }
+        };
+
+        let mut tightened = Vec::new();
+        let mut unused_notes = Vec::new();
+        tighten(
+            &mut config,
+            &self.all,
+            "手元の全体の設定",
+            Some(&mut origins),
+            Some(&mut tightened),
+            &mut unused_notes,
+        );
+        if let Some(l) = self.repos.get(repo) {
+            tighten(
+                &mut config,
+                l,
+                "手元のこの repo の設定",
+                Some(&mut origins),
+                Some(&mut tightened),
+                &mut unused_notes,
+            );
+        }
+
+        Ok(ResolvedConfig {
+            config,
+            base_kind,
+            applied_defaults,
+            skipped_defaults,
+            origins,
+            tightened,
+            unused_notes,
+        })
+    }
+
+    /// `pjp mq submit` で `--ttl` 省略時に使う承認期限の既定 (秒)。
+    /// 組み込み既定と、`repo` に静的に一致しうる `[[defaults]]` の `approval_ttl_seconds` の最大値を取り、
+    /// そこからトップレベル `[merge]` と `[repos."owner/repo".merge]` の厳格化上限 (`min`) を掛ける。
+    pub fn submit_default_ttl(&self, repo: &RepoKey) -> i64 {
+        let mut ttl = MqConfig::default().merge.approval_ttl_seconds;
+        for rule in &self.defaults {
+            if rule.matches_static(repo)
+                && let Some(n) = rule.layer.approval_ttl_seconds
+            {
+                ttl = ttl.max(n);
+            }
+        }
+        if let Some(n) = self.all.approval_ttl_seconds {
+            ttl = ttl.min(n);
+        }
+        if let Some(n) = self.repos.get(repo).and_then(|l| l.approval_ttl_seconds) {
+            ttl = ttl.min(n);
+        }
+        ttl
     }
 }
 
 /// `l` の値のうち、`c` より厳しいものだけを使う。
-fn tighten(c: &mut MqConfig, l: &Layer, from: &str, notes: &mut Vec<String>) {
+fn tighten(
+    c: &mut MqConfig,
+    l: &Layer,
+    from: &str,
+    mut origins: Option<&mut BTreeMap<&'static str, String>>,
+    mut tightened: Option<&mut Vec<String>>,
+    notes: &mut Vec<String>,
+) {
     let mut loose = |key: &str, why: &str| {
         notes.push(format!("{from}の {key} は使わない ({why})"));
     };
+    let mut record_tight = |key: &'static str, detail: String| {
+        if let Some(m) = origins.as_deref_mut() {
+            m.insert(key, format!("{from} (厳格化)"));
+        }
+        if let Some(t) = tightened.as_deref_mut() {
+            t.push(format!("{from}: {key} ({detail})"));
+        }
+    };
     match l.mode {
-        // 機械にするのは repo が決める
+        // 機械にするのは土台 (repo または [[defaults]]) が決める
         Some(MergeMode::Mechanical) if c.merge.mode != MergeMode::Mechanical => loose(
             "merge.mode = mechanical",
             "repo の .pjp/mq.toml が mechanical でない",
         ),
-        Some(m) => c.merge.mode = m,
-        None => {}
+        Some(m) if m != c.merge.mode => {
+            let prev = c.merge.mode.name();
+            c.merge.mode = m;
+            record_tight("merge.mode", format!("{prev} → {}", m.name()));
+        }
+        _ => {}
     }
     match (l.method, c.merge.method) {
-        (Some(m), None) => c.merge.method = Some(m),
+        (Some(m), None) => {
+            c.merge.method = Some(m);
+            record_tight("merge.method", format!("未指定 → {}", m.name()));
+        }
         (Some(m), Some(r)) if m != r => loose("merge.method", "repo が方法を決めている"),
         _ => {}
     }
@@ -1715,28 +2450,46 @@ fn tighten(c: &mut MqConfig, l: &Layer, from: &str, notes: &mut Vec<String>) {
                 "repo の一覧に無い check は足せない。両方にあるものだけを使う",
             );
         }
+        let before = c.merge.advisory_checks.len();
         c.merge.advisory_checks.retain(|n| list.contains(n));
+        if c.merge.advisory_checks.len() != before {
+            record_tight(
+                "merge.advisory_checks",
+                format!("{before} 件 → {} 件", c.merge.advisory_checks.len()),
+            );
+        }
     }
     match l.allow_no_checks {
         Some(true) if !c.merge.allow_no_checks => loose(
             "merge.allow_no_checks = true",
             "repo は check の無い PR を許していない",
         ),
-        Some(false) => c.merge.allow_no_checks = false,
+        Some(false) if c.merge.allow_no_checks => {
+            c.merge.allow_no_checks = false;
+            record_tight("merge.allow_no_checks", "true → false".to_owned());
+        }
         _ => {}
     }
     if let Some(n) = l.approval_ttl_seconds {
         if n > c.merge.approval_ttl_seconds {
             loose("merge.approval_ttl_seconds", "repo の期限より長い");
-        } else {
+        } else if n < c.merge.approval_ttl_seconds {
+            let prev = c.merge.approval_ttl_seconds;
             c.merge.approval_ttl_seconds = n;
+            record_tight("merge.approval_ttl_seconds", format!("{prev} → {n}"));
         }
     }
     match l.strategy {
         Some(s) if s == c.release.strategy => {}
-        Some(ReleaseStrategy::None) => c.release.strategy = ReleaseStrategy::None,
+        Some(ReleaseStrategy::None) => {
+            let prev = c.release.strategy.name();
+            c.release.strategy = ReleaseStrategy::None;
+            record_tight("release.strategy", format!("{prev} → none"));
+        }
         Some(ReleaseStrategy::Ai) if c.release.strategy != ReleaseStrategy::None => {
+            let prev = c.release.strategy.name();
             c.release.strategy = ReleaseStrategy::Ai;
+            record_tight("release.strategy", format!("{prev} → ai"));
         }
         Some(_) => loose(
             "release.strategy",
@@ -1759,8 +2512,10 @@ fn tighten(c: &mut MqConfig, l: &Layer, from: &str, notes: &mut Vec<String>) {
         if let Some(n) = v {
             if n < *now {
                 loose(key, "repo の値より短い");
-            } else {
+            } else if n > *now {
+                let prev = *now;
                 *now = n;
+                record_tight(key, format!("{prev} → {n}"));
             }
         }
     }
@@ -1769,15 +2524,25 @@ fn tighten(c: &mut MqConfig, l: &Layer, from: &str, notes: &mut Vec<String>) {
             "release.bump_pr_auto_merge = true",
             "repo は版上げ PR の merge を別に聞く",
         ),
-        Some(false) => c.release.bump_pr_auto_merge = false,
+        Some(false) if c.release.bump_pr_auto_merge => {
+            c.release.bump_pr_auto_merge = false;
+            record_tight("release.bump_pr_auto_merge", "true → false".to_owned());
+        }
         _ => {}
     }
     if let Some(list) = &l.bump_pr_patterns {
         // 版上げ PR とみる幅は広げる方だけ (広いほど止まる)
+        let before = c.release.bump_pr_patterns.len();
         for p in list {
             if !c.release.bump_pr_patterns.contains(p) {
                 c.release.bump_pr_patterns.push(p.clone());
             }
+        }
+        if c.release.bump_pr_patterns.len() != before {
+            record_tight(
+                "release.bump_pr_patterns",
+                format!("{before} 件 → {} 件", c.release.bump_pr_patterns.len()),
+            );
         }
     }
     if let Some(v) = &l.tag_prefix
@@ -1802,7 +2567,14 @@ fn tighten(c: &mut MqConfig, l: &Layer, from: &str, notes: &mut Vec<String>) {
                 "repo の一覧に無い作者は足せない。両方にあるものだけを使う",
             );
         }
+        let before = c.release.bot_pr_authors.len();
         c.release.bot_pr_authors.retain(|n| list.contains(n));
+        if c.release.bot_pr_authors.len() != before {
+            record_tight(
+                "release.bot_pr_authors",
+                format!("{before} 件 → {} 件", c.release.bot_pr_authors.len()),
+            );
+        }
     }
     if let Some(list) = &l.bot_pr_labels {
         if list.iter().any(|n| !c.release.bot_pr_labels.contains(n)) {
@@ -1811,18 +2583,34 @@ fn tighten(c: &mut MqConfig, l: &Layer, from: &str, notes: &mut Vec<String>) {
                 "repo の一覧に無い label は足せない。両方にあるものだけを使う",
             );
         }
+        let before = c.release.bot_pr_labels.len();
         c.release.bot_pr_labels.retain(|n| list.contains(n));
+        if c.release.bot_pr_labels.len() != before {
+            record_tight(
+                "release.bot_pr_labels",
+                format!("{before} 件 → {} 件", c.release.bot_pr_labels.len()),
+            );
+        }
     }
     match l.skip_main_ci_on_same_tree {
         Some(true) if !c.release.skip_main_ci_on_same_tree => loose(
             "release.skip_main_ci_on_same_tree = true",
             "repo は同 tree による main CI 省略を使わない",
         ),
-        Some(false) => c.release.skip_main_ci_on_same_tree = false,
+        Some(false) if c.release.skip_main_ci_on_same_tree => {
+            c.release.skip_main_ci_on_same_tree = false;
+            record_tight(
+                "release.skip_main_ci_on_same_tree",
+                "true → false".to_owned(),
+            );
+        }
         _ => {}
     }
     match (&l.release_workflow, &c.release.release_workflow) {
-        (Some(w), None) => c.release.release_workflow = Some(w.clone()),
+        (Some(w), None) => {
+            c.release.release_workflow = Some(w.clone());
+            record_tight("release.release_workflow", format!("未指定 → {w}"));
+        }
         (Some(w), Some(r)) if w != r => {
             loose("release.release_workflow", "repo が workflow を決めている");
         }
@@ -1833,18 +2621,26 @@ fn tighten(c: &mut MqConfig, l: &Layer, from: &str, notes: &mut Vec<String>) {
             "release.worker.enabled = true",
             "repo の .pjp/mq.toml が release.worker.enabled = true でない",
         ),
-        Some(false) => c.release.worker.enabled = false,
+        Some(false) if c.release.worker.enabled => {
+            c.release.worker.enabled = false;
+            record_tight("release.worker.enabled", "true → false".to_owned());
+        }
         _ => {}
     }
     if let Some(n) = l.worker_daily_limit {
         if n > c.release.worker.daily_limit {
             loose("release.worker.daily_limit", "repo の上限より大きい");
-        } else {
+        } else if n < c.release.worker.daily_limit {
+            let prev = c.release.worker.daily_limit;
             c.release.worker.daily_limit = n;
+            record_tight("release.worker.daily_limit", format!("{prev} → {n}"));
         }
     }
     match (l.worker_cli, c.release.worker.cli) {
-        (Some(cli), None) => c.release.worker.cli = Some(cli),
+        (Some(cli), None) => {
+            c.release.worker.cli = Some(cli);
+            record_tight("release.worker.cli", format!("未指定 → {}", cli.name()));
+        }
         (Some(cli), Some(repo_cli)) if cli != repo_cli => {
             loose("release.worker.cli", "repo が CLI を決めている");
         }
@@ -1853,19 +2649,29 @@ fn tighten(c: &mut MqConfig, l: &Layer, from: &str, notes: &mut Vec<String>) {
     if let Some(e) = l.worker_effort {
         if e > c.release.worker.effort {
             loose("release.worker.effort", "repo の effort より高い");
-        } else {
+        } else if e < c.release.worker.effort {
+            let prev = c.release.worker.effort.name();
             c.release.worker.effort = e;
+            record_tight("release.worker.effort", format!("{prev} → {}", e.name()));
         }
     }
     match (&l.worker_machine, &c.release.worker.machine) {
-        (Some(m), None) => c.release.worker.machine = Some(m.clone()),
+        (Some(m), None) => {
+            c.release.worker.machine = Some(m.clone());
+            record_tight("release.worker.machine", format!("未指定 → {m}"));
+        }
         (Some(m), Some(r)) if m != r => {
             loose("release.worker.machine", "repo が machine を決めている");
         }
         _ => {}
     }
     match (l.worker_backend, c.release.worker.backend) {
-        (Some(b), WorkerBackend::Auto) => c.release.worker.backend = b,
+        (Some(b), WorkerBackend::Auto) => {
+            if b != WorkerBackend::Auto {
+                c.release.worker.backend = b;
+                record_tight("release.worker.backend", format!("auto → {}", b.name()));
+            }
+        }
         (Some(b), repo_b) if b != repo_b => {
             loose("release.worker.backend", "repo が backend を決めている");
         }
@@ -1876,7 +2682,10 @@ fn tighten(c: &mut MqConfig, l: &Layer, from: &str, notes: &mut Vec<String>) {
             "mirror.enabled = true",
             "repo の .pjp/mq.toml が mirror.enabled = true でない",
         ),
-        Some(false) => c.mirror.enabled = false,
+        Some(false) if c.mirror.enabled => {
+            c.mirror.enabled = false;
+            record_tight("mirror.enabled", "true → false".to_owned());
+        }
         _ => {}
     }
     if let Some(v) = &l.mirror_label_prefix
@@ -1902,7 +2711,13 @@ fn tighten(c: &mut MqConfig, l: &Layer, from: &str, notes: &mut Vec<String>) {
             }
         } else if list.is_empty() {
             // repo が一覧を指定していて手元が [] なら、viewer.login 本人かつ repo 一覧に含まれるときのみに厳格化
-            c.mirror.require_viewer = true;
+            if !c.mirror.require_viewer {
+                c.mirror.require_viewer = true;
+                record_tight(
+                    "mirror.allowed_actors",
+                    "viewer.login 本人必須へ縮小".to_owned(),
+                );
+            }
         } else {
             if list.iter().any(|u| {
                 !c.mirror
@@ -1915,11 +2730,18 @@ fn tighten(c: &mut MqConfig, l: &Layer, from: &str, notes: &mut Vec<String>) {
                     "repo の一覧に無い actor は足せない。両方にあるものだけを使う",
                 );
             }
+            let before = c.mirror.allowed_actors.len();
             c.mirror
                 .allowed_actors
                 .retain(|a| list.iter().any(|u| a.eq_ignore_ascii_case(u)));
             if c.mirror.allowed_actors.is_empty() {
                 c.mirror.denied_all = true;
+                record_tight("mirror.allowed_actors", "積集合が空 (全員拒否)".to_owned());
+            } else if c.mirror.allowed_actors.len() != before {
+                record_tight(
+                    "mirror.allowed_actors",
+                    format!("{before} 件 → {} 件", c.mirror.allowed_actors.len()),
+                );
             }
         }
     }
@@ -3248,5 +4070,425 @@ allowed_actors = ["charlie"]
                 "{non_bump}"
             );
         }
+    }
+
+    #[test]
+    fn user_mq_template_parses_and_does_not_clobber_configured_repos() {
+        let tpl = include_str!("../assets/user-mq.toml");
+        let u = UserConfig::parse(tpl, "user-mq.toml").unwrap();
+        assert!(u.defaults.is_empty());
+        assert_eq!(u.idle_seconds, Some(crate::worker::IDLE_SECS));
+
+        let repo = RepoKey::parse("example-org/managed-app").unwrap();
+        let meta = RepoMeta {
+            visibility: Some(RepoVisibility::Private),
+            is_fork: Some(false),
+        };
+        // 未配置 repo では組み込み既定のまま
+        let unconfigured = u.resolve(&repo, &RepoConfigSource::Absent, &meta).unwrap();
+        assert_eq!(unconfigured.base_kind, BaseKind::BuiltinDefault);
+        assert_eq!(unconfigured.config, MqConfig::default());
+        assert!(unconfigured.tightened.is_empty());
+        assert!(unconfigured.unused_notes.is_empty());
+
+        // 配置済み repo の mechanical / bump-pr / worker / mirror を一切ダウングレードしない
+        let raw_repo_cfg = r#"
+schema = 1
+[merge]
+mode = "mechanical"
+method = "squash"
+allow_no_checks = true
+advisory_checks = ["audit / scan"]
+approval_ttl_seconds = 43200
+[release]
+strategy = "bump-pr"
+[release.worker]
+enabled = true
+[mirror]
+enabled = true
+"#;
+        let configured = u
+            .resolve(
+                &repo,
+                &RepoConfigSource::Present(raw_repo_cfg.to_owned()),
+                &meta,
+            )
+            .unwrap();
+        assert_eq!(configured.base_kind, BaseKind::RepoFile);
+        assert_eq!(configured.config, repo_config(Some(raw_repo_cfg)).unwrap());
+        assert!(configured.tightened.is_empty());
+        assert!(configured.unused_notes.is_empty());
+    }
+
+    #[test]
+    fn repo_pattern_and_default_rule_validation() {
+        // 正規化とマッチ
+        let wild = RepoPattern::parse("Example-User/*").unwrap();
+        assert_eq!(wild.scope(), RuleScope::OwnerWildcard);
+        assert_eq!(wild.to_string(), "example-user/*");
+        assert!(wild.matches(&RepoKey::parse("example-user/app-a").unwrap()));
+        assert!(!wild.matches(&RepoKey::parse("other-user/app-a").unwrap()));
+        assert!(!wild.matches(&RepoKey::parse("git.example.com/example-user/app-a").unwrap()));
+
+        let host_wild = RepoPattern::parse("Git.Example.Com/Example-Org/*").unwrap();
+        assert_eq!(host_wild.to_string(), "git.example.com/example-org/*");
+        assert!(host_wild.matches(&RepoKey::parse("git.example.com/example-org/svc").unwrap()));
+
+        let exact = RepoPattern::parse("Example-Org/Managed-App").unwrap();
+        assert_eq!(exact.scope(), RuleScope::ExactRepo);
+        assert_eq!(exact.to_string(), "example-org/managed-app");
+        assert!(exact.matches(&RepoKey::parse("github.com/example-org/managed-app").unwrap()));
+
+        // 不正パターンはすべて拒否
+        for bad_pat in [
+            "",
+            "*",
+            "*/*",
+            "*/*/*",
+            "github.com/*/*",
+            "*/managed-app",
+            "example-user/app-*",
+            "example-user/*-app",
+            "host/example-user/*",
+            "example-user/",
+        ] {
+            assert!(RepoPattern::parse(bad_pat).is_err(), "{bad_pat:?}");
+        }
+
+        // 広域ルールで許可される全項目
+        let ok_wide = r#"
+schema = 1
+[[defaults]]
+name = "own-repos"
+match = ["example-user/*"]
+exclude = ["example-user/legacy"]
+visibility = ["private", "internal"]
+include_forks = false
+[defaults.merge]
+mode = "mechanical"
+method = "squash"
+approval_ttl_seconds = 43200
+[defaults.release]
+strategy = "ai"
+debounce_seconds = 120
+max_hold_seconds = 1800
+bump_pr_auto_merge = false
+skip_main_ci_on_same_tree = false
+[defaults.release.worker]
+enabled = false
+daily_limit = 2
+cli = "agy"
+effort = "medium"
+machine = "local"
+"#;
+        let parsed = UserConfig::parse(ok_wide, "mq.toml").unwrap();
+        assert_eq!(parsed.defaults.len(), 1);
+        assert_eq!(parsed.defaults[0].scope, RuleScope::OwnerWildcard);
+        assert!(!parsed.defaults[0].include_forks);
+
+        // 完全一致ルールで追加許可される項目 (機械 release・advisory_checks・allow_no_checks)
+        let ok_exact = r#"
+schema = 1
+[[defaults]]
+match = ["example-org/managed-app"]
+[defaults.merge]
+mode = "mechanical"
+advisory_checks = ["audit / scan"]
+allow_no_checks = true
+[defaults.release]
+strategy = "bump-pr"
+bump_pr_patterns = ["VERSION", "CHANGELOG.md"]
+tag_prefix = "v"
+workflow = "release.yml"
+workflow_ref = "main"
+bot_pr_authors = ["release-please[bot]"]
+bot_pr_labels = ["autorelease: pending"]
+release_workflow = "release.yml"
+"#;
+        let parsed_exact = UserConfig::parse(ok_exact, "mq.toml").unwrap();
+        assert_eq!(parsed_exact.defaults[0].scope, RuleScope::ExactRepo);
+        assert!(
+            parsed_exact.defaults[0].include_forks,
+            "完全一致の include_forks 既定は true"
+        );
+
+        // パースエラー (fail-closed) になる不正ルール群
+        for (bad, want) in [
+            ("schema = 1\ndefaults = 1\n", "[[defaults]] の表の配列"),
+            ("schema = 1\n[[defaults]]\n", "match がありません"),
+            (
+                "schema = 1\n[[defaults]]\nmatch = []\n",
+                "1 つ以上のパターン",
+            ),
+            (
+                "schema = 1\n[[defaults]]\nmatch = [\"*/*\"]\n",
+                "repo パターン",
+            ),
+            (
+                "schema = 1\n[[defaults]]\nmatch = [\"*\"]\n",
+                "repo パターン",
+            ),
+            (
+                "schema = 1\n[[defaults]]\nmatch = [\"example-user/app-*\"]\n",
+                "repo パターン",
+            ),
+            (
+                "schema = 1\n[[defaults]]\nmatch = [\"example-user/*\", \"example-user/app\"]\n",
+                "混在できません",
+            ),
+            (
+                "schema = 1\n[[defaults]]\nmatch = [\"example-user/*\"]\nvisibility = []\n",
+                "1 つ以上の公開範囲",
+            ),
+            (
+                "schema = 1\n[[defaults]]\nmatch = [\"example-user/*\"]\nvisibility = [\"secret\"]\n",
+                "public・private・internal",
+            ),
+            (
+                "schema = 1\n[[defaults]]\nname = \"   \"\nmatch = [\"example-user/*\"]\n",
+                "name",
+            ),
+            (
+                "schema = 1\n[[defaults]]\nmatch = [\"example-user/*\"]\nunknown = 1\n",
+                "知らないキー unknown",
+            ),
+            // 広域での安全上限違反
+            (
+                "schema = 1\n[[defaults]]\nmatch = [\"example-user/*\"]\n[defaults.merge]\nallow_no_checks = true\n",
+                "merge.allow_no_checks",
+            ),
+            (
+                "schema = 1\n[[defaults]]\nmatch = [\"example-user/*\"]\n[defaults.merge]\nadvisory_checks = [\"lint\"]\n",
+                "merge.advisory_checks",
+            ),
+            (
+                "schema = 1\n[[defaults]]\nmatch = [\"example-user/*\"]\n[defaults.release]\nstrategy = \"tag\"\n",
+                "none か ai だけ",
+            ),
+            (
+                "schema = 1\n[[defaults]]\nmatch = [\"example-user/*\"]\n[defaults.release]\nstrategy = \"bump-pr\"\n",
+                "none か ai だけ",
+            ),
+            (
+                "schema = 1\n[[defaults]]\nmatch = [\"example-user/*\"]\n[defaults.release]\nbump_pr_patterns = [\"VERSION\"]\n",
+                "release.bump_pr_patterns",
+            ),
+            (
+                "schema = 1\n[[defaults]]\nmatch = [\"example-user/*\"]\n[defaults.release]\ntag_prefix = \"v\"\n",
+                "release.tag_prefix",
+            ),
+            (
+                "schema = 1\n[[defaults]]\nmatch = [\"example-user/*\"]\n[defaults.release]\nworkflow = \"rel.yml\"\n",
+                "release.workflow",
+            ),
+            (
+                "schema = 1\n[[defaults]]\nmatch = [\"example-user/*\"]\n[defaults.release]\nrelease_workflow = \"rel.yml\"\n",
+                "release.release_workflow",
+            ),
+            (
+                "schema = 1\n[[defaults]]\nmatch = [\"example-user/*\"]\n[defaults.release.worker]\nenabled = true\n",
+                "release.worker.enabled = true",
+            ),
+            (
+                "schema = 1\n[[defaults]]\nmatch = [\"example-user/*\"]\n[defaults.mirror]\nenabled = false\n",
+                "mirror を設定できません",
+            ),
+            // 完全一致でも worker.enabled = true と mirror.* は禁止
+            (
+                "schema = 1\n[[defaults]]\nmatch = [\"example-org/managed-app\"]\n[defaults.release.worker]\nenabled = true\n",
+                "release.worker.enabled = true",
+            ),
+            (
+                "schema = 1\n[[defaults]]\nmatch = [\"example-org/managed-app\"]\n[defaults.mirror]\nenabled = true\n",
+                "mirror を設定できません",
+            ),
+            (
+                "schema = 1\n[[defaults]]\nmatch = [\"example-org/managed-app\"]\n[defaults.mirror]\n",
+                "mirror を設定できません",
+            ),
+        ] {
+            let err = UserConfig::parse(bad, "mq.toml").unwrap_err();
+            assert!(err.message().contains(want), "{bad:?} => {err}");
+        }
+    }
+
+    #[test]
+    fn three_stage_resolution_precedence_filters_and_submit_ttl() {
+        // 記述順をわざと「完全一致 → 広域 1 → 広域 2」にして、広域 1 → 広域 2 → 完全一致の順に解決されることを確かめる
+        let cfg_toml = r#"
+schema = 1
+
+[[defaults]]
+name = "exact-managed"
+match = ["example-user/managed-app"]
+[defaults.merge]
+advisory_checks = ["audit / scan"]
+approval_ttl_seconds = 50000
+[defaults.release]
+strategy = "tag"
+
+[[defaults]]
+name = "wide-base"
+match = ["example-user/*"]
+exclude = ["example-user/excluded-app"]
+visibility = ["private"]
+[defaults.merge]
+mode = "shadow"
+method = "squash"
+approval_ttl_seconds = 30000
+[defaults.release.worker]
+backend = "orca"
+
+[[defaults]]
+name = "wide-override"
+match = ["example-user/*"]
+exclude = ["example-user/excluded-app"]
+visibility = ["private", "public"]
+[defaults.merge]
+mode = "mechanical"
+
+[release]
+debounce_seconds = 120
+
+[repos."example-user/managed-app".merge]
+approval_ttl_seconds = 18000
+"#;
+        let u = UserConfig::parse(cfg_toml, "mq.toml").unwrap();
+        let managed = RepoKey::parse("example-user/managed-app").unwrap();
+        let normal = RepoKey::parse("example-user/other-app").unwrap();
+        let excluded = RepoKey::parse("example-user/excluded-app").unwrap();
+
+        let priv_non_fork = RepoMeta {
+            visibility: Some(RepoVisibility::Private),
+            is_fork: Some(false),
+        };
+
+        // 1. managed-app (Absent, private, non-fork):
+        //    wide-base (method=squash) -> wide-override (mode=mechanical) -> exact-managed (strategy=tag, advisory_checks, ttl=50000)
+        //    -> Stage 2 (debounce=120) -> Stage 3 (ttl=18000)
+        let r = u
+            .resolve(&managed, &RepoConfigSource::Absent, &priv_non_fork)
+            .unwrap();
+        assert_eq!(r.base_kind, BaseKind::GlobalDefaults);
+        assert_eq!(r.applied_defaults.len(), 3);
+        assert!(r.applied_defaults[0].contains("wide-base"));
+        assert!(r.applied_defaults[1].contains("wide-override"));
+        assert!(r.applied_defaults[2].contains("exact-managed"));
+        assert_eq!(r.config.merge.mode, MergeMode::Mechanical);
+        assert_eq!(
+            r.config.merge.method,
+            Some(MergeMethod::Squash),
+            "完全一致ルールで省略した method は広域ルールの値を引き継ぐ"
+        );
+        assert_eq!(r.config.merge.advisory_checks, ["audit / scan"]);
+        assert_eq!(r.config.release.strategy, ReleaseStrategy::Tag);
+        assert_eq!(r.config.release.worker.backend, WorkerBackend::Orca);
+        assert!(r.origins["release.worker.backend"].contains("wide-base"));
+        assert_eq!(r.config.release.debounce_seconds, 120);
+        assert_eq!(r.config.merge.approval_ttl_seconds, 18_000);
+        assert_eq!(r.tightened.len(), 2, "{:?}", r.tightened);
+        assert!(
+            r.origins["merge.approval_ttl_seconds"].contains("手元のこの repo の設定 (厳格化)")
+        );
+
+        // 2. .pjp/mq.toml が存在する場合は、省略キーを含め [[defaults]] は一切適用しない
+        let present = u
+            .resolve(
+                &managed,
+                &RepoConfigSource::Present("schema = 1\n".to_owned()),
+                &priv_non_fork,
+            )
+            .unwrap();
+        assert_eq!(present.base_kind, BaseKind::RepoFile);
+        assert!(present.applied_defaults.is_empty());
+        assert_eq!(present.skipped_defaults.len(), 3);
+        assert_eq!(present.config.merge.mode, MergeMode::Delegate);
+        assert_eq!(present.config.merge.method, None);
+        assert_eq!(present.config.release.strategy, ReleaseStrategy::Ai);
+        assert_eq!(present.config.merge.approval_ttl_seconds, 18_000);
+
+        // 3. 空の .pjp/mq.toml と InvalidObject は fail-closed エラー ([[defaults]] にフォールバックしない)
+        assert!(
+            u.resolve(
+                &managed,
+                &RepoConfigSource::Present(String::new()),
+                &priv_non_fork
+            )
+            .unwrap_err()
+            .message()
+            .contains("schema = 1")
+        );
+        assert!(
+            u.resolve(&managed, &RepoConfigSource::InvalidObject, &priv_non_fork)
+                .unwrap_err()
+                .message()
+                .contains("Blob")
+        );
+
+        // 4. exclude 対象は両方の広域ルールから除外される
+        let ex = u
+            .resolve(&excluded, &RepoConfigSource::Absent, &priv_non_fork)
+            .unwrap();
+        assert_eq!(ex.base_kind, BaseKind::BuiltinDefault);
+        assert_eq!(ex.config.merge.mode, MergeMode::Delegate);
+        assert_eq!(ex.skipped_defaults.len(), 2);
+
+        // 5. visibility フィルタ: public なら wide-base (private のみ) は外れ、wide-override (private+public) のみ当たる。
+        //    visibility が None (観測不能) なら visibility 指定ありルールは両方 fail-closed で不一致になる
+        let pub_non_fork = RepoMeta {
+            visibility: Some(RepoVisibility::Public),
+            is_fork: Some(false),
+        };
+        let pub_res = u
+            .resolve(&normal, &RepoConfigSource::Absent, &pub_non_fork)
+            .unwrap();
+        assert_eq!(pub_res.applied_defaults.len(), 1);
+        assert!(pub_res.applied_defaults[0].contains("wide-override"));
+        assert_eq!(pub_res.config.merge.mode, MergeMode::Mechanical);
+        assert_eq!(pub_res.config.merge.method, None);
+
+        let unknown_vis = RepoMeta {
+            visibility: None,
+            is_fork: Some(false),
+        };
+        let unk_res = u
+            .resolve(&normal, &RepoConfigSource::Absent, &unknown_vis)
+            .unwrap();
+        assert_eq!(unk_res.base_kind, BaseKind::BuiltinDefault);
+        assert_eq!(unk_res.skipped_defaults.len(), 2);
+
+        // 6. include_forks: 広域の既定 false では fork (Some(true)) と観測不能 (None) を除外し、
+        //    完全一致の既定 true では fork でも適用される
+        for fork_meta in [
+            RepoMeta {
+                visibility: Some(RepoVisibility::Private),
+                is_fork: Some(true),
+            },
+            RepoMeta {
+                visibility: Some(RepoVisibility::Private),
+                is_fork: None,
+            },
+        ] {
+            let fork_normal = u
+                .resolve(&normal, &RepoConfigSource::Absent, &fork_meta)
+                .unwrap();
+            assert_eq!(fork_normal.base_kind, BaseKind::BuiltinDefault);
+            assert_eq!(fork_normal.config.merge.mode, MergeMode::Delegate);
+
+            let fork_managed = u
+                .resolve(&managed, &RepoConfigSource::Absent, &fork_meta)
+                .unwrap();
+            assert_eq!(fork_managed.applied_defaults.len(), 1);
+            assert!(fork_managed.applied_defaults[0].contains("exact-managed"));
+            assert_eq!(fork_managed.config.release.strategy, ReleaseStrategy::Tag);
+        }
+
+        // 7. submit_default_ttl: 組み込み既定と静的一致する [[defaults]] の最大値から厳格化層の min を取る
+        //    - normal: max(21600, 30000) = 30000
+        //    - managed: min(max(21600, 30000, 50000), 18000) = 18000
+        //    - excluded: exclude 済みなので組み込み既定 21600
+        assert_eq!(u.submit_default_ttl(&normal), 30_000);
+        assert_eq!(u.submit_default_ttl(&managed), 18_000);
+        assert_eq!(u.submit_default_ttl(&excluded), 21_600);
     }
 }

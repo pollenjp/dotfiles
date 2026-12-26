@@ -29,7 +29,7 @@ use crate::decide::{
 use crate::mirror::{self, MirrorKind, is_mirror_intent_id, is_prefixed_label};
 use crate::model::{
     CallerInfo, DispatchRecord, EventKind, GITHUB, Lease, LeasePurpose, MergeMethod, MirrorConfig,
-    MqConfig, OutboxEvent, ReleaseStrategy, RepoKey, is_full_sha, repo_config,
+    MqConfig, OutboxEvent, ReleaseStrategy, RepoKey, ResolvedConfig, is_full_sha,
 };
 use crate::observe::{Contains, Observation, clean, confirm, observe, observe_workflow_runs};
 use crate::store::{LocalState, RepoStore, Store, new_id};
@@ -204,10 +204,21 @@ pub fn look(
     state: &LocalState,
     known: &mut Contains,
 ) -> Result<(MqConfig, Observation)> {
+    let (resolved, obs) = look_resolved(r, store, repo, state, known)?;
+    Ok((resolved.config, obs))
+}
+
+/// GitHub の今と、3 段階解決の結果 ([`ResolvedConfig`])。
+pub fn look_resolved(
+    r: &dyn Runner,
+    store: &Store,
+    repo: &RepoKey,
+    state: &LocalState,
+    known: &mut Contains,
+) -> Result<(ResolvedConfig, Observation)> {
     let mut obs = observe(r, repo, &state.watched_prs())?;
-    let (config, _) = store
-        .user_config()?
-        .apply(repo, repo_config(obs.config.as_deref())?);
+    let resolved = store.user_config()?.resolve(repo, &obs.config, &obs.meta)?;
+    let config = &resolved.config;
     // 版が出たか・defaultBranch に含まれるかを比べるのは、要る PR が全部 merge された依頼の分だけ
     let pending_releases = state.pending_releases();
     let mut commits: BTreeSet<String> = pending_releases
@@ -239,7 +250,7 @@ pub fn look(
     }
     if config.release.strategy == ReleaseStrategy::BumpPr && !commits.is_empty() {
         for mp in &obs.recent_merged {
-            if Observation::is_bump_pr_fields(&mp.head_ref, &mp.files, mp.files_truncated, &config)
+            if Observation::is_bump_pr_fields(&mp.head_ref, &mp.files, mp.files_truncated, config)
                 && let Some(mc) = &mp.merge_commit
             {
                 commits.insert(mc.oid.clone());
@@ -280,7 +291,7 @@ pub fn look(
         obs.workflow_runs
             .extend(observe_workflow_runs(r, repo, &wf)?);
     }
-    Ok((config, obs))
+    Ok((resolved, obs))
 }
 
 /// 決めたことを順に行い、写しを書く。

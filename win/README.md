@@ -764,6 +764,21 @@ pjp child rules sync --accept-local           # PC の側を残す・手でマ�
   ほかの手順の衝突を解くときは `--steps` で絞る
 - `pjp-child.exe` が無い・前の版なら、ほかの手順は止めずに ⚠ で知らせる
 
+### pjp mq の手元設定 (mq.toml)
+
+`pjp mq` の手元設定 `%USERPROFILE%\.config\pjp\mq.toml` (`XDG_CONFIG_HOME` があればその下) を、runner の手順 `mq-config` (order 60。全ホスト) が配る。
+`[[defaults]]` の書き方と安全弁は Linux と同じ ([`nix/README.md`「PR の merge と release を 1 本ずつ進める (pjp mq)」](../nix/README.md#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq))。
+
+```powershell
+dotfiles check --steps mq-config            # 配った版から変わったかを見る (何も書かない)
+dotfiles apply --steps mq-config            # 配る
+dotfiles apply --steps mq-config --force    # 正本または既定テンプレートを取り込む (PC の側は退避する)
+```
+
+- `dotfiles-private` の clone に `pjp/mq.toml` があるホストでは、それを正本として配る。前に配った未編集の既定テンプレートがあれば自動で切り替え、PC の側に手書きの変更があれば衝突 (`⚠`) として diff と解決方法を出す (`--force` は `mq.toml.dotfiles-bak-<日時>` に退避して上書き)
+- `dotfiles-private` にアクセスできないホストでは、clone の既定テンプレート (`nix/pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml`) を初期配置する。置いた後にそのホスト向けに手で書き換えたファイルは衝突にせずそのまま残し (`--force` は退避して既定テンプレートに戻す)、未編集のままテンプレートだけ更新されたときは追従する
+- 配った記録 (`mq.toml` の SHA-256 と `source` = `private` / `template`) は `%LOCALAPPDATA%\dotfiles\state\mq-config.deployed.json` に置く
+
 ### Semantic Versioning・2 層 Release・新規バイナリ配布の追加
 
 dotfiles はリポジトリ直下の `VERSION` と `nix/lib/version.nix` で Semantic Versioning (`v1.0.0`〜) を管理している (`CHANGELOG.md` に変更履歴と移行手順を記録)。
@@ -1067,6 +1082,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 60 | `child-rules` | 子の運用ルールの既定 (`nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md`) を、手順 `pjp-tools` が置いた `pjp-child.exe rules sync` で `%USERPROFILE%\.config\pjp\child-rules.md` に配る。手で直していなければ既定で書き換え、PC の側だけが変わっていれば残し、両方が変わっていれば書かずに差分と取り込み方を出す (衝突)。`--force` は元を `child-rules.md.dotfiles-bak-<日時>` に退避して既定に戻す ([後述](#子の運用ルールの既定-child-rulesmd)) | `herdrHub` | 有る |
 | 60 | `claude-skill-overrides` | `settings.json` の `skillOverrides` (pjp-cc-pages-tracker・pjp-dev-tracker の on/off・pjp-t3-hub の off・pack の skill を名前だけ・同期された skill を隠す) を書く | `windowsClaudeCode` | 有る |
 | 60 | `hc-hub` | ハブ `%USERPROFILE%\h` を、手順 `pjp-tools` が置いた公開の `%LOCALAPPDATA%\dotfiles\bin\pjp-hub.exe init` で作る (作り済みなら雛形との差だけ直す。claude-skills の shim は使わない。[後述](#claude-skills-と-windows-のハブ-w0-2)) | `herdrHub` | 有る |
+| 60 | `mq-config` | `pjp mq` の手元設定を `%USERPROFILE%\.config\pjp\mq.toml` に配る。dotfiles-private に `pjp/mq.toml` があれば正本として配り (未編集の既定テンプレートからは自動で切り替え、手書き変更があれば衝突)、アクセスできないホストでは既定テンプレート (`nix/pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml`) を初期配置して PC 側の手書き変更を残す。`--force` は元を `mq.toml.dotfiles-bak-<日時>` に退避して上書き。記録は `%LOCALAPPDATA%\dotfiles\state\mq-config.deployed.json` ([後述](#pjp-mq-の手元設定-mqtoml)) | いつも | 有る |
 | 87 | `opentofu` | `Install-OpenTofu.ps1`: ホスト別 `main.tf` があるマシン (または `--steps opentofu`) で OpenTofu (`tofu.exe` v1.13.12) を SHA-256 検証付きで `%LOCALAPPDATA%\Programs\opentofu` に揃えてユーザー PATH に足す。未移行ホストでは待機 (`·`) ([OpenTofu](#opentofu)) | いつも (main.tf 未配置時は待機) | 有る |
 | 88 | `tofu-provider` | 自前 Go Provider (`win/tofu/provider`、`terraform-provider-windotfiles`) をソースハッシュ比較のうえ `%LOCALAPPDATA%\dotfiles\tofu\mirror\` へ純 Go (`CGO_ENABLED=0`) ビルド・配置する (`DOTFILES_TOFU_PROVIDER_BIN` で事前ビルド済み exe も可)。未移行ホストでは待機 (`·`) ([OpenTofu](#opentofu)) | いつも (main.tf 未配置時は待機) | 有る |
 | 89 | `tofu` | ホスト別 `main.tf` をローカル配線 (`%LOCALAPPDATA%\dotfiles\tofu\` の `tofurc`・`TF_DATA_DIR`・`terraform.tfstate`) で `tofu init` / `plan` / `show -json` / `apply` する。純粋な削除予定 (`actions == ["delete"]`) があるときは撤去前提ガード (`DestroyGuard`。例: `link-picker` 削除時の既定ブラウザ検査) を実行し、前提未解除なら `--force` を含めて `⚠` (`[段 2: 画面]`) で安全停止する。3-way 衝突 (`[DOTFILES_CONFLICT_3WAY]`) 時は `⚠` で diff と解決 3 択を案内する。`pilot_steps` で移管済みの旧手順は自動スキップ (`·`) し二重管理を防ぐ ([OpenTofu](#opentofu)) | いつも (main.tf 未配置時は待機) | 有る |
@@ -2686,7 +2702,7 @@ dotfiles apply --steps files --force
 書式が違えばバイト列は揃わない ([PowerToys](#powertoys) など)。diff を見て、違いがそれだけなら
 `--force` で上書きしてよい。
 
-書き換えて使うファイル (子の運用ルール) は決め方が違う ([子の運用ルールの既定](#子の運用ルールの既定-child-rulesmd))。
+書き換えて使うファイル (子の運用ルール、dotfiles-private の無いホストの `mq.toml`) は決め方が違う ([子の運用ルールの既定](#子の運用ルールの既定-child-rulesmd)・[pjp mq の手元設定](#pjp-mq-の手元設定-mqtoml))。
 
 ## winget
 

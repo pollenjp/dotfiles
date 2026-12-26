@@ -15,8 +15,8 @@ use pjp_hc_child::hc::{Runner, first_line};
 use serde_json::{Value, json};
 
 use crate::model::{
-    GITHUB, MergeMethod, MqConfig, REPO_CONFIG, ReleaseStrategy, RepoKey, SemVer, is_version_tag,
-    path_matches,
+    GITHUB, MergeMethod, MqConfig, REPO_CONFIG, ReleaseStrategy, RepoConfigSource, RepoKey,
+    RepoMeta, RepoVisibility, SemVer, is_version_tag, path_matches,
 };
 
 /// GraphQL の答えを待つ長さ。
@@ -298,6 +298,8 @@ pub struct Observation {
     /// GraphQL `viewer.login` (PR ラベル付与者検証の既定本人)。
     pub viewer_login: Option<String>,
     pub url: String,
+    /// repo の公開範囲と fork 属性 (欠落時は None で後方互換)。
+    pub meta: RepoMeta,
     pub default_branch: String,
     pub head_oid: String,
     pub head_tree_oid: Option<String>,
@@ -314,8 +316,8 @@ pub struct Observation {
     pub recent_merged: Vec<MergedPr>,
     /// 見ている PR (見つからない番号は入らない)。
     pub prs: BTreeMap<u64, PrObs>,
-    /// 既定の branch の `.pjp/mq.toml` の中身。
-    pub config: Option<String>,
+    /// 既定の branch の `.pjp/mq.toml` の観測結果。
+    pub config: RepoConfigSource,
     /// タグの指す commit が merge の commit を含むと比べて確かめた組 (タグの commit, merge の commit)。
     pub contains: BTreeSet<(String, String)>,
     /// 既定の branch が含むと確かめた merge の commit。
@@ -454,14 +456,14 @@ const PR_FRAGMENT: &str = "fragment Pr on PullRequest{number url title state isD
 /// 観測の問い (GraphQL の要求の本体)。
 pub fn request(repo: &RepoKey, prs: &BTreeSet<u64>) -> Value {
     let mut q = format!(
-        "query($owner:String!,$name:String!){{viewer{{login}} repository(owner:$owner,name:$name){{url defaultBranchRef{{name target{{__typename oid ... on Commit{{tree{{oid}} statusCheckRollup{{...Checks}}}}}}}} \
+        "query($owner:String!,$name:String!){{viewer{{login}} repository(owner:$owner,name:$name){{url visibility isFork defaultBranchRef{{name target{{__typename oid ... on Commit{{tree{{oid}} statusCheckRollup{{...Checks}}}}}}}} \
 viewerDefaultMergeMethod mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed \
 tags:refs(refPrefix:\"refs/tags/\",first:10,orderBy:{{field:TAG_COMMIT_DATE,direction:DESC}}){{nodes{{...Tag}}}} \
 versions:refs(refPrefix:\"refs/tags/\",query:\".\",first:10,orderBy:{{field:TAG_COMMIT_DATE,direction:DESC}}){{nodes{{...Tag}}}} \
 releases(first:10,orderBy:{{field:CREATED_AT,direction:DESC}}){{nodes{{tagName isDraft isPrerelease}}}} \
 open:pullRequests(states:OPEN,first:20,orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{number url title isDraft baseRefName headRefName headRefOid mergeable mergeStateStatus reviewDecision author{{__typename login}} labels(first:20){{nodes{{name}}}} ...MirrorTimeline files(first:100){{pageInfo{{hasNextPage}} nodes{{path}}}} commits(last:1){{nodes{{commit{{tree{{oid}} committedDate pushedDate statusCheckRollup{{...Checks}}}}}}}}}}}} \
 recentMerged:pullRequests(states:MERGED,first:10,orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{number url title baseRefName headRefName headRefOid mergedAt author{{__typename login}} labels(first:20){{nodes{{name}}}} ...MirrorTimeline files(first:100){{pageInfo{{hasNextPage}} nodes{{path}}}} commits(last:1){{nodes{{commit{{tree{{oid}} committedDate pushedDate statusCheckRollup{{...Checks}}}}}}}} mergeCommit{{oid tree{{oid}} parents(first:2){{nodes{{oid tree{{oid}} statusCheckRollup{{...Checks}}}}}}}}}}}} \
-config:object(expression:\"HEAD:{REPO_CONFIG}\"){{... on Blob{{text isTruncated}}}}"
+config:object(expression:\"HEAD:{REPO_CONFIG}\"){{__typename ... on Blob{{text isTruncated}}}}"
     );
     for n in prs {
         let _ = write!(q, " pr_{n}:pullRequest(number:{n}){{...Pr}}");
@@ -679,9 +681,25 @@ pub fn parse(root: &Value) -> Result<Observation> {
     let head = &v["defaultBranchRef"];
     let head_target = &head["target"];
     let (head_checks, head_checks_truncated) = parse_rollup(&head_target["statusCheckRollup"]);
+    let config = if v["config"].is_null() {
+        RepoConfigSource::Absent
+    } else if v["config"]["isTruncated"].as_bool() == Some(true) {
+        return Err(Error::failure(format!("{REPO_CONFIG} が大きすぎます")));
+    } else if let Some(raw) = v["config"]["text"].as_str() {
+        RepoConfigSource::Present(raw.to_owned())
+    } else {
+        RepoConfigSource::InvalidObject
+    };
+    let meta = RepoMeta {
+        visibility: v["visibility"]
+            .as_str()
+            .and_then(RepoVisibility::from_graphql),
+        is_fork: v["isFork"].as_bool(),
+    };
     let mut obs = Observation {
         viewer_login,
         url: text(&v["url"]).unwrap_or_default(),
+        meta,
         default_branch: text(&head["name"]).ok_or_else(|| need("既定の branch"))?,
         head_oid: text(&head_target["oid"]).ok_or_else(|| need("既定の branch の commit"))?,
         head_tree_oid: text(&head_target["tree"]["oid"]),
@@ -693,12 +711,9 @@ pub fn parse(root: &Value) -> Result<Observation> {
             Some("REBASE") => Some(MergeMethod::Rebase),
             _ => None,
         },
-        config: text(&v["config"]["text"]),
+        config,
         ..Observation::default()
     };
-    if v["config"]["isTruncated"].as_bool() == Some(true) {
-        return Err(Error::failure(format!("{REPO_CONFIG} が大きすぎます")));
-    }
     for (key, m) in [
         ("mergeCommitAllowed", MergeMethod::Merge),
         ("squashMergeAllowed", MergeMethod::Squash),
@@ -1214,7 +1229,11 @@ mod tests {
             .collect();
         assert_eq!(tags, [("v1.2.0", "7"), ("v1.1.0", "6")]);
         assert_eq!(obs.open_prs.len(), 2);
-        assert_eq!(obs.config.as_deref(), Some("schema = 1\n"));
+        assert_eq!(
+            obs.config,
+            RepoConfigSource::Present("schema = 1\n".to_owned())
+        );
+        assert_eq!(obs.meta, RepoMeta::default());
         let pr = &obs.prs[&12];
         assert_eq!(
             (pr.state, pr.mergeable, pr.merge_state),
@@ -1621,6 +1640,83 @@ mod tests {
         assert_eq!(
             pr31.timeline.latest_commit_committed_at,
             parse_time("2026-11-16T01:02:00Z").ok()
+        );
+    }
+
+    #[test]
+    fn meta_and_config_source_fail_closed_cases() {
+        let v = request(&repo(), &prs(&[]));
+        let q = v["query"].as_str().unwrap();
+        assert!(q.contains("visibility isFork"), "{q}");
+        assert!(
+            q.contains("config:object(expression:\"HEAD:.pjp/mq.toml\"){__typename ... on Blob{text isTruncated}}"),
+            "{q}"
+        );
+
+        // visibility と isFork のパース (欠落時は None)
+        for (vis_raw, fork_raw, want_vis, want_fork) in [
+            (
+                json!("PUBLIC"),
+                json!(false),
+                Some(RepoVisibility::Public),
+                Some(false),
+            ),
+            (
+                json!("PRIVATE"),
+                json!(true),
+                Some(RepoVisibility::Private),
+                Some(true),
+            ),
+            (
+                json!("INTERNAL"),
+                json!(false),
+                Some(RepoVisibility::Internal),
+                Some(false),
+            ),
+            (json!("UNKNOWN"), Value::Null, None, None),
+            (Value::Null, Value::Null, None, None),
+        ] {
+            let mut a = answer();
+            a["visibility"] = vis_raw;
+            a["isFork"] = fork_raw;
+            let obs = parse(&a).unwrap();
+            assert_eq!(obs.meta.visibility, want_vis);
+            assert_eq!(obs.meta.is_fork, want_fork);
+        }
+
+        // config: null のみ Absent。空 Blob は Present("")、非 Blob ({} / Tree) は InvalidObject
+        let mut absent = answer();
+        absent["config"] = Value::Null;
+        assert_eq!(parse(&absent).unwrap().config, RepoConfigSource::Absent);
+
+        let mut empty_blob = answer();
+        empty_blob["config"] = json!({"__typename": "Blob", "text": "", "isTruncated": false});
+        assert_eq!(
+            parse(&empty_blob).unwrap().config,
+            RepoConfigSource::Present(String::new())
+        );
+
+        for non_blob in [
+            json!({}),
+            json!({"__typename": "Tree"}),
+            json!({"__typename": "Blob", "text": null}),
+        ] {
+            let mut a = answer();
+            a["config"] = non_blob.clone();
+            assert_eq!(
+                parse(&a).unwrap().config,
+                RepoConfigSource::InvalidObject,
+                "{non_blob}"
+            );
+        }
+
+        let mut truncated = answer();
+        truncated["config"] = json!({"text": "schema = 1\n", "isTruncated": true});
+        assert!(
+            parse(&truncated)
+                .unwrap_err()
+                .message()
+                .contains("大きすぎます")
         );
     }
 }

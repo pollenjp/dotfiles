@@ -713,6 +713,21 @@
               touch $out
             '';
           bootstrap-ssh-config-test = scriptTest "bootstrap-ssh-config" ./scripts/bootstrap-ssh-config.sh;
+          # script が読む既定テンプレート (pjp-tools の crate の assets/user-mq.toml) と setup.sh の並びを見るため scripts/ も渡す
+          bootstrap-mq-config-test =
+            let
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./scripts
+                  ./pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml
+                ];
+              };
+            in
+            pkgs.runCommand "bootstrap-mq-config-test" { } ''
+              bash ${./tests/bootstrap-mq-config.test.sh} ${src}
+              touch $out
+            '';
           # repo の dotfiles.txt も渡し、警告なしに欄へ入ることを確かめる
           bootstrap-local-env-test = pkgs.runCommand "bootstrap-local-env-test" { } ''
             bash ${./tests/bootstrap-local-env.test.sh} ${./scripts/bootstrap-local-env.sh} ${./pjp-env/dotfiles.txt}
