@@ -4,6 +4,25 @@
 
 ## Unreleased
 
+## 1.28.0 — 2026-12-26
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+- 反映が完走すると、各マシンの `~/.local/state/dotfiles/applied.json` (Windows は `%USERPROFILE%\.local\state\dotfiles\applied.json`) が自動作成・更新され、以後の `/pjp-dotfiles-apply-all`・`/pjp-dotfiles-apply-single` で差分・migration 管理が有効になります (#645)。
+- Linux・WSL・macOS では、`setup.sh` (`--self-update-only` 追加)・`pjp-mq` (`pjp-tools`)・`pjp-dotfiles-apply-all` / `pjp-dotfiles-apply-single` の skill が更新されます (#645・#655)。稼働中の `pjp mq work` 常駐はバイナリ更新を検知して自発終了し、次回依頼時に新しい版で起動します (#655)。
+- Windows では、`dotfiles-win.exe` (`applied.json` 記録対応) と `pjp-tools` (`pjp-mq.exe` 等) が更新されます (#645・#655)。
+
+**変わったこと**
+
+- **dotfiles アップグレード時の migration 自動化基盤と各マシンの適用済み状態記録を追加しました (#645)。** アップグレード時に追加作業・手動手順が要る変更を `migrations/<YYYYMMDD>-<slug>.md` に構造化記録し、各マシンの適用済み状態 (`~/.local/state/dotfiles/applied.json`、Windows は `%USERPROFILE%\.local\state\dotfiles\applied.json`) と `CHANGELOG.md` の差分を照合しながら `/pjp-dotfiles-apply-all`・`/pjp-dotfiles-apply-single` が 4 段階フロー (`--self-update-only` → `pre-apply` → 通常 apply (`--no-self-update`) → `post-apply`) で適用と migration を行う基盤を導入しました (設計は dotfiles-private の `docs/superpowers/specs/2026-12-26-dotfiles-upgrade-migrations-design.md`・`docs/adr/187_dotfiles_upgrade_migrations_20261226T105500JST/README.md`)。
+  - `migrations/README.md` に命名規則・YAML frontmatter スキーマ (`id`・`title`・`os`・`phase`・`mode`・`blocking`・`introduced_in`・`condition`)・自律度 (`auto` / `confirm` / `manual`)・版番号の基準と版を切る手順を集約し、`AGENTS.md`・`CHANGELOG.md` 冒頭を更新しました。
+  - Linux・WSL・macOS (`nix/scripts/setup.sh`) に `--self-update-only` と全完走時の `applied.json` 原子的更新 (`nix/tests/setup-applied-state.test.sh` 追加) を、Windows (`win/runner/src/applied_state.rs` 等) に全手順完走時の `applied.json` 原子的更新を追加しました。
+  - 標準ライブラリのみの純 Go CLI `tools/dotfiles-migrations` (`lint`・`plan`・`mark`。未作成マシン向けの初回ベースライン保護と基準不明時の `auto` → 実効 `confirm` 格上げ対応) を実装し、`.github/scripts/release-notes.sh`・`.github/workflows/nix.yml`・`.github/workflows/go.yml`・`nix/tests/semver-release.test.sh` に検証を連動しました。
+  - `pjp-dotfiles-apply-all` (`detached-apply.sh`・`target.sh` の `--no-self-update` と `references/migrations.md` 追加)・`pjp-dotfiles-apply-single`・`nix/README.md`・`win/README.md` を更新しました。
+
+- **`pjp mq` のファイル名ベースの版上げ PR 判定を全ファイル一致へ修正しました (#655)。** `nix/pkgs/pjp-tools/crates/pjp-mq/src/observe.rs` の `Observation::is_bump_pr_fields` に `files_truncated: bool` を追加し、`release/*`・`chore/release-*` 以外のブランチでは `files.iter().any(...)` ではなく `!files_truncated && !files.is_empty() && files.iter().all(...)` で判定するようにしました。`CHANGELOG.md` と通常コードを両方含む機能 PR を版上げ PR と誤認して機械 merge が止まる、あるいは `release` が想定外ファイル変更として `escalated` になる不具合を防ぎつつ、`release/*`・`chore/release-*` ブランチは従来どおり後段の安全検査で想定外ファイル混在・`files_truncated` を検知して `escalated` に落とせるよう維持しています。あわせて `observe.rs`・`execute.rs`・`decide.rs`・`model.rs`・`assets/mq.toml`・`nix/README.md` の記述とユニットテストを更新しました。
+
 ## 1.27.0 — 2026-12-26
 
 **反映のときにすること**
