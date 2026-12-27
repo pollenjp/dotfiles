@@ -4,6 +4,30 @@
 
 ## Unreleased
 
+## 1.31.0 — 2026-12-27
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+- Linux・WSL・macOS では、`pjp-tools` (`pjp-hub`・`pjp-child`)・公開 skill (`pjp-hc-hub`)・3 エージェント (`agy`・Claude Code・Codex CLI) のグローバル `Stop` hook (`child-watch`) が更新・登録されます (#646・#649)。
+- Windows では、`dotfiles-win.exe` (手順 `mupdf` 追加・`pjp-tools` gate 拡張・3 エージェントのグローバル `Stop` hook 登録)・`pjp-tools` (`pjp-hub.exe`・`pjp-child.exe` 等)・手順 `mise-tools` (Go `1.27.5`) が更新されます (#646・#649・#665)。
+- **Codex CLI を使っているホスト (Linux・WSL・macOS・Windows 共通)** では、反映後に Codex CLI で `/hooks` を開き、追加された `Stop` hook (`pjp hub child-watch stop --agent codex`) を信頼 (trust) してください (#649)。
+- Windows で `windowsMupdf` が on のホスト (グループ `almost`・`all` の既定) には、手順 `mupdf` により MuPDF (`mutool.exe` `1.28.5`) が `%LOCALAPPDATA%\Programs\mupdf` へ入ります (UAC 不要・`--steps files,mupdf,mise-tools` で絞れます)。グループ `minimum` のホストで MuPDF を入れる場合はホストの値の `[tools]` に `windowsMupdf = true` を足してから反映してください (#665)。
+- `pjp child rm-worktree` の既存の Quick Commands 設定の変更は不要です (#646)。
+
+**変わったこと**
+
+- **`~/h` ハブ向けの 3 エージェント (`agy`・Claude Code・Codex CLI) 対応の子完了通知監視 `pjp hub child-watch` を追加しました (#649)。**
+  - `nix/pkgs/pjp-tools/crates/pjp-hc-hub` に `pjp hub child-watch stop|watch` を追加しました。`stop` サブコマンド (`[--agent agy|claude|codex]`) は各エージェントの `Stop` hook から同期実行され、常に終了コード 0 (fail-open。`agy` は `{"decision":"allow"}`、`claude` / `codex` は空 stdout) を返します。`HC_TERMINAL_ID` 未設定の非 herdr 会話ではファイル I/O・サブプロセス起動なしで即終了し、`~/h` 系ハブで未片付けの `live` な子がいるときだけハブ端末ごとのロックで重複排除した切り離し裏監視 (`pjp-hub child-watch watch`) を起動します。
+  - `watch` サブコマンドはハブホスト側から控え TSV と各子の `hc get` 状態を定期ポーリング (既定 20 秒間隔・上限 4 時間、環境変数・CLI オプションで上書き可) し、子の完了・停止遷移を検知するとハブ端末が idle かつ空プロンプトになるのを待ってローカル `hc send` で通知します。通知済み状態を原子的保存して二重通知を防ぎ (子が再び `working` に戻ると解除)、`live` 子 0 件・全子通知済みかつ稼働子なし・ハブ消滅・タイムアウト上限で自動終了します。あわせて `compact_guard::dispatch` に送信後の入力欄残存確認ヘルパ `prompt_holds_text` と Codex CLI の空プロンプトプレースホルダ・フッター判定を追加しました。
+  - 3 エージェントのグローバル設定 (`agy`: `~/.gemini/config/hooks.json` の `dotfiles-child-watch`、Claude Code: `~/.claude/settings.json` の `hooks.Stop`、Codex CLI: `~/.codex/hooks.json` の `hooks.Stop`) へ `child-watch` (`Stop`・timeout 10) を統一登録し (Linux `bootstrap-*-hooks.sh` / Windows `win/runner/src/steps/*_hooks.rs`)、Windows `win/runner/src/steps/pjp_tools.rs` の gate に `windowsClaudeCode`・`windowsCodex` を追加して 3 エージェントのいずれかが有効なホストへ `pjp-hub.exe` が配置されるようにしました。あわせて `agent-parity-matrix.toml`・`nix/README.md`・`win/README.md`・`pjp-hc-hub/references/hub-setup.md` と単体・結合テストを更新しました (設計は dotfiles-private の `docs/superpowers/specs/2026-12-26-agy-hub-child-watch-design.md`・`docs/adr/189_agy_hub_child_watch_20261226T132002JST/README.md`)。
+
+- **Windows 向け MuPDF (`mutool.exe` `1.28.5`) の配布手順を追加し、Windows の mise グローバル Go 固定版を `1.27.5` に更新しました (#665)。**
+  - `win/pins.json` に `mupdf` (`1.28.5`、`mupdf-1.28.5-windows.zip` の SHA-256 固定) を登録し、`win/mupdf/Install-MuPDF.ps1`・`Install-MuPDF.Tests.ps1` (`curl.exe` で取得・SHA-256 検証・Path Traversal / シンボリックリンク検査・`%LOCALAPPDATA%\Programs\mupdf` 展開・ユーザー PATH 追加、UAC 不要、Windows PowerShell 5.1 / PowerShell 7 両対応)、`win/manifest.toml` 配布定義、`win/powershell/dotfiles.ps1` の `Install-MuPDF` 関数、設定スイッチ `windowsMupdf` (`almost`・`all` 既定 on、`minimum` 既定 off) と Windows runner 手順 `mupdf` (order 97・`Policy::Sync`・`uac: false`) を追加しました。あわせて `nix/lib/groups.nix`・`win/runner/groups.json`・`nix/groups.md`・`win/README.md`・`.claude/skills/pjp-dotfiles-deps/` とテストを更新しました。
+  - `win/mise/dotfiles-tools.toml` の `go` 固定版を `1.27.4` から `1.27.5` へ更新しました。
+
+- **Windows の `pjp child rm-worktree` で PowerShell 7 (`pwsh.exe`) の `exit` が失敗し main 側端末が閉じずに残る不具合を修正しました (#646)。** `nix/pkgs/pjp-tools/crates/pjp-hc-child/src/orca/rm.rs` の `create_args` で Windows (`pwsh.exe`) 向けコマンド文字列を `&& exit` から `; if ($?) { exit }` へ分岐修正し (PowerShell 7 では `&&` の右辺に言語キーワード `exit` を直接置くとエラーになるため。non-Windows は従来の `&& exit` を維持)、`src/orca/tests.rs` の単体テストと `win/README.md` の手順表記を更新しました。
+
 ## 1.30.0 — 2026-12-27
 
 **反映のときにすること**
