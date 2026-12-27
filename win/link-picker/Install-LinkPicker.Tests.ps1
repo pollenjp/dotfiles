@@ -67,6 +67,10 @@ Test-Case '0.1.2 の Msi は Release の link-picker-windows-x64.msi.sha256 と�
 Test-Case '0.1.2 の Zip は Release の link-picker-windows-x64.zip.sha256 と同じ値' '152770d86b631173f7e3a40bb6c713110ff2203e2a1980860b35a58628cdac52' { (Get-LinkPickerReleases)['0.1.2'].Zip }
 Test-Case '0.1.2 の Exe は zip と MSI の中の link-picker.exe の値' 'ddaf4e86611012d0ca63d67fce720a45c6d5473b0e050f369f8b9e204c4ca2c6' { (Get-LinkPickerReleases)['0.1.2'].Exe }
 Test-Case '0.1.2 の ProductCode は Release の MSI の値' '{EA369A20-F47E-4D9A-9C0E-9F398390DB53}' { (Get-LinkPickerReleases)['0.1.2'].ProductCode }
+Test-Case '0.1.3 の Msi は Release の link-picker-windows-x64.msi.sha256 と同じ値' '54ac8d87c6e101be1c412e7f39b479f0027fc002d0440d9000d48debe4ebcd86' { (Get-LinkPickerReleases)['0.1.3'].Msi }
+Test-Case '0.1.3 の Zip は Release の link-picker-windows-x64.zip.sha256 と同じ値' '5632315d1f2a785a0fe9efa339c0281e706ae665068664640a0d2e32ef1aac21' { (Get-LinkPickerReleases)['0.1.3'].Zip }
+Test-Case '0.1.3 の Exe は zip と MSI の中の link-picker.exe の値' '8325e4a468fed577924f903c0aae23b5fa46143821c67a3b77348518f3a13c62' { (Get-LinkPickerReleases)['0.1.3'].Exe }
+Test-Case '0.1.3 の ProductCode は Release の MSI の値' '{1BA47C68-6C18-4BCA-8F00-0255DAA8E5B1}' { (Get-LinkPickerReleases)['0.1.3'].ProductCode }
 Test-Case '表のどの版にも Msi・Zip・Exe・ProductCode がある' 0 { @((Get-LinkPickerReleases).Values | Where-Object { -not ($_.Msi -and $_.Zip -and $_.Exe -and $_.ProductCode) }).Count }
 Test-Case '表の SHA-256 はどれも 64 桁の小文字の 16 進' 0 { @((Get-LinkPickerReleases).Values | ForEach-Object { $_.Msi; $_.Zip; $_.Exe } | Where-Object { "$_" -cnotmatch '^[0-9a-f]{64}$' }).Count }
 Test-Case '表の ProductCode はどれも {大文字の GUID}' 0 { @((Get-LinkPickerReleases).Values | Where-Object { "$($_.ProductCode)" -cnotmatch '^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$' }).Count }
@@ -76,7 +80,7 @@ Test-Case '表の版はどれも X.Y.Z' 0 { @((Get-LinkPickerReleases).Keys | Wh
 function Get-DefaultVersion {
     Get-LinkPickerDefaultVersion
 }
-Test-Case '-Version の既定値は表にある (今は 0.1.2)' 'True 0.1.2' { (Get-LinkPickerReleases).Contains((Get-DefaultVersion)); Get-DefaultVersion }
+Test-Case '-Version の既定値は表にある (今は 0.1.3)' 'True 0.1.3' { (Get-LinkPickerReleases).Contains((Get-DefaultVersion)); Get-DefaultVersion }
 
 Test-Case '版の Release の MSI と zip の URL' 'https://github.com/pollenjp/link-picker/releases/download/v0.1.0/link-picker-windows-x64.msi https://github.com/pollenjp/link-picker/releases/download/v0.1.0/link-picker-windows-x64.zip' {
     Get-LinkPickerDownloadUrl -Version '0.1.0' -Method 'msi'
