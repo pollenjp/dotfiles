@@ -32,6 +32,7 @@
 #   - --candidates と --candidates --json は、新しい版を引く口を名前ごとに並べて起こす (どの口も、ほかの口が起きるのを待ち合わせ
 #     られる)。同じ名前を 2 度渡しても口は 1 回で、出力は渡した名前ごとに出す。herdr-app と herdr-core の 1 つの口が何も出さずに
 #     落ちたら、どちらの名前も口の終了コードをわけにする
+#   - --candidates は、固定した版が一覧に無い名前に、確かめるコマンド (その名前の口の --pinned-only) を添える
 #
 # ## 本物の口と gh を見せない
 #
@@ -505,6 +506,23 @@ if [[ $(rc "${d}") == 2 ]] && jq -e '[.items[] | {name, error}] == [{name: "herd
   ok "herdr-app と herdr-core の口が何も出さずに落ちたら、どちらの名前も口の終了コードをわけにする"
 else
   ng "herdr の口が黙って落ちた" "rc=$(rc "${d}") calls=$(cat "${d}/calls" 2>/dev/null) $(outerr "${d}")"
+fi
+
+# 13. --candidates: 固定した版が一覧に無い名前には、確かめるコマンドを名前に合わせて出す (一覧にある名前には出さない)
+d=$(new_case c13)
+for spec in 'ntn|Windows の ntn|0.23.28' 'gcloud|Windows の Google Cloud CLI (gcloud)|596.0.0' 'herdr-app|Windows の herdr-app|0.1.0'; do
+  IFS='|' read -r n t v <<<"${spec}"
+  pin_json "${n}" "${t}" "${v}" '999.0.0||2026-11-01|9' | jq -c '.pinnedListed = false' >"${d}/json/${n}.json"
+done
+pin_json fzf 'Windows の fzf' 0.75.0 '0.76.0||2026-11-01|9' >"${d}/json/fzf.json"
+run "${d}" 0 --candidates ntn gcloud herdr-app fzf
+if [[ $(rc "${d}") == 0 ]] && [[ $(grep -c '※ 固定した版が一覧に無い' "${d}/out") == 3 ]] \
+  && seen "${d}" -xF '  ※ 固定した版が一覧に無い (新しいマシンに入れられないかもしれない)。確かめる: nix/scripts/check-winget-version.sh --pinned-only ntn' \
+  && seen "${d}" -xF '  ※ 固定した版が一覧に無い (新しいマシンに入れられないかもしれない)。確かめる: nix/scripts/check-gcloud-version.sh --pinned-only' \
+  && seen "${d}" -xF '  ※ 固定した版が一覧に無い (新しいマシンに入れられないかもしれない)。確かめる: nix/scripts/check-herdr-app-version.sh --pinned-only'; then
+  ok "--candidates: 固定した版が一覧に無い名前には、確かめるコマンドを名前に合わせて出す"
+else
+  ng "固定した版が一覧に無い" "rc=$(rc "${d}") $(outerr "${d}")"
 fi
 
 echo "== ${pass} passed, ${fail} failed"
