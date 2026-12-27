@@ -9,7 +9,7 @@ use pjp_hc_child::hc::Runner;
 use serde_json::{Value, json};
 
 use crate::decide::numbers;
-use crate::model::{CallerInfo, Lease, iso, short};
+use crate::model::{CallerInfo, Lease, WorkerDailyView, iso, short};
 use crate::store::Store;
 
 use super::Line;
@@ -126,12 +126,16 @@ pub(super) fn run(
             Value::Null
         };
         let c = &state.circuit;
+        let worker_daily = WorkerDailyView::resolve(c, None, Some(&view), now)
+            .map(|w| w.to_json())
+            .unwrap_or(Value::Null);
         all.push(json!({
             "repo": slug,
             "paused": c.paused,
             "pause_reason": c.pause_reason,
             "merge_breaker": c.merge_breaker.open.then(|| c.merge_breaker.error.clone()),
             "release_breaker": c.release_breaker.open.then(|| c.release_breaker.error.clone()),
+            "worker_daily": worker_daily,
             "lease": lease.map(Lease::to_json),
             "lease_activity": lease_activity,
             "release_activity": release_activity,
@@ -234,6 +238,31 @@ fn show_compact_repo(out: &mut dyn Write, v: &Value) {
                 "  {name} の遮断器が開いている: {} (直したら pjp mq resume)",
                 text(&v[k])
             );
+        }
+    }
+    if let Some(wd) = WorkerDailyView::from_json(&v["worker_daily"]) {
+        match wd.limit {
+            Some(0) => {
+                let _ = writeln!(
+                    out,
+                    "  release 専用ワーカー: 本日 {}/0 (daily_limit = 0 のため自動起動不可)",
+                    wd.count
+                );
+            }
+            Some(limit) if wd.count >= limit => {
+                let _ = writeln!(
+                    out,
+                    "  release 専用ワーカー: 本日 {}/{limit} (上限到達・解除は pjp mq resume)",
+                    wd.count
+                );
+            }
+            Some(limit) => {
+                let _ = writeln!(out, "  release 専用ワーカー: 本日 {}/{limit}", wd.count);
+            }
+            None if wd.count > 0 => {
+                let _ = writeln!(out, "  release 専用ワーカー: 本日 {} 回起動", wd.count);
+            }
+            None => {}
         }
     }
     if !v["lease"].is_null() {
@@ -342,11 +371,17 @@ impl Style {
     }
 }
 
+fn worker_daily_reached(v: &Value) -> bool {
+    WorkerDailyView::from_json(&v["worker_daily"])
+        .is_some_and(|wd| wd.limit.is_some_and(|l| l > 0 && wd.count >= l))
+}
+
 fn is_active_repo(v: &Value) -> bool {
     v["error"].is_string()
         || v["paused"].as_bool() == Some(true)
         || !v["merge_breaker"].is_null()
         || !v["release_breaker"].is_null()
+        || worker_daily_reached(v)
         || v["lease"].is_object()
         || v["release_activity"].is_object()
         || v["pending_merges"]
@@ -468,6 +503,10 @@ fn render_repo_frame(out: &mut dyn Write, v: &Value, now: Timestamp, st: Style) 
         .map(Vec::as_slice)
         .unwrap_or(&[]);
     let bad_lines = v["bad_lines"].as_u64().unwrap_or(0);
+    let worker_daily = WorkerDailyView::from_json(&v["worker_daily"]);
+    let daily_reached = worker_daily
+        .as_ref()
+        .is_some_and(|wd| wd.limit.is_some_and(|l| l > 0 && wd.count >= l));
 
     let badge = if has_error {
         st.bold_red("[読めない]")
@@ -482,6 +521,8 @@ fn render_repo_frame(out: &mut dyn Write, v: &Value, now: Timestamp, st: Style) 
         st.bold_cyan("[進行中: release]")
     } else if !merges.is_empty() || !releases.is_empty() {
         st.yellow("[待機中]")
+    } else if daily_reached {
+        st.yellow("[ワーカー上限]")
     } else if bad_lines > 0 {
         st.yellow("[警告あり]")
     } else {
@@ -520,6 +561,47 @@ fn render_repo_frame(out: &mut dyn Write, v: &Value, now: Timestamp, st: Style) 
                 st.bold_red(&format!("⚠ {name} の遮断器が開いている: {err}"))
             );
             let _ = writeln!(out, "{bar}   解除: pjp mq resume {repo_label}");
+        }
+    }
+    if let Some(wd) = &worker_daily {
+        match wd.limit {
+            Some(l) if l > 0 && wd.count >= l => {
+                has_banner = true;
+                let _ = writeln!(
+                    out,
+                    "{bar} {}",
+                    st.yellow(&format!(
+                        "⚠ release 専用ワーカー日次上限に到達 ({}/{l}・本日)",
+                        wd.count
+                    ))
+                );
+                let _ = writeln!(out, "{bar}   解除: pjp mq resume {repo_label}");
+            }
+            Some(0) => {
+                let _ = writeln!(
+                    out,
+                    "{bar} {}",
+                    st.dim(&format!(
+                        "release 専用ワーカー: 本日 {}/0 (daily_limit = 0 のため自動起動不可)",
+                        wd.count
+                    ))
+                );
+            }
+            Some(l) => {
+                let _ = writeln!(
+                    out,
+                    "{bar} {}",
+                    st.dim(&format!("release 専用ワーカー: 本日 {}/{l}", wd.count))
+                );
+            }
+            None if wd.count > 0 => {
+                let _ = writeln!(
+                    out,
+                    "{bar} {}",
+                    st.dim(&format!("release 専用ワーカー: 本日 {} 回起動", wd.count))
+                );
+            }
+            None => {}
         }
     }
     if bad_lines > 0 {

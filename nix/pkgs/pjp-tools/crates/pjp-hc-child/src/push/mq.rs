@@ -326,7 +326,8 @@ fn build_repo_entry(
     now: Timestamp,
 ) -> Option<Value> {
     // panel 側の要約は基本フィールド (repo・paused・lease・pending_merges・pending_releases・waiting_reason・next_eval_at)
-    // のみを使い、リッチ表示向けの追加フィールド (lease_activity・release_activity・title・checks・require_prs) は後方互換で無視する
+    // と任意拡張の worker_daily (本日の日次上限到達時のみ resume ボタンを出す) を使い、
+    // リッチ表示向けの追加フィールド (lease_activity・release_activity・title・checks・require_prs) は後方互換で無視する
     let view = read_json(&repo_box.dir.join(VIEW_FILE)).ok()??;
     let slug = view["repo"]
         .as_str()
@@ -352,12 +353,26 @@ fn build_repo_entry(
         .map(Vec::as_slice)
         .unwrap_or(&[]);
     let actions_unread = unread_actions(repo_box, live_lease, ctx, now);
+    let today = {
+        let d = now.to_jst();
+        format!("{:04}-{:02}-{:02}", d.year, d.month, d.day)
+    };
+    let worker_daily_reached = view
+        .get("worker_daily")
+        .and_then(Value::as_object)
+        .and_then(|wd| {
+            let same_day = wd.get("date").and_then(Value::as_str) == Some(today.as_str());
+            let count = wd.get("count").and_then(Value::as_u64)?;
+            let limit = wd.get("limit").and_then(Value::as_u64)?;
+            (same_day && limit > 0 && count >= limit).then_some((count, limit))
+        });
 
-    // active 判定: 未完了 merge/release・生きた占有札・pause・未読の要対応のいずれか
+    // active 判定: 未完了 merge/release・生きた占有札・pause・日次ワーカー上限到達・未読の要対応のいずれか
     let active = !pending_merges.is_empty()
         || !pending_releases.is_empty()
         || live_lease.is_some()
         || paused
+        || worker_daily_reached.is_some()
         || !actions_unread.is_empty();
     if !active {
         return None;
@@ -407,7 +422,12 @@ fn build_repo_entry(
         (None, Some(rem)) => Some(format!("残り {}", format_remaining(rem))),
         (None, None) => actions_unread
             .first()
-            .map(|ev| format!("要対応: {}", ev.summary)),
+            .map(|ev| format!("要対応: {}", ev.summary))
+            .or_else(|| {
+                worker_daily_reached.map(|(count, limit)| {
+                    format!("release 専用ワーカー日次上限に到達 ({count}/{limit})")
+                })
+            }),
     };
     if let Some(w) = waiting {
         entry.insert("waiting".to_owned(), json!(w));
@@ -505,6 +525,12 @@ fn build_repo_entry(
             "label": "pause",
             "answer": format!("pjp mq pause --repo {short_repo} して"),
         }));
+        if worker_daily_reached.is_some() {
+            actions.push(json!({
+                "label": "resume",
+                "answer": format!("pjp mq resume --repo {short_repo} して"),
+            }));
+        }
     }
     let has_train = pending_releases
         .iter()
@@ -983,5 +1009,61 @@ mod tests {
         assert_eq!(repos[0]["lease"], "release (mq-worker)");
         assert_eq!(repos[0]["merges"][0]["label"], "#12");
         assert_eq!(repos[0]["releases"][0]["label"], "release (#12)");
+    }
+
+    #[test]
+    fn worker_daily_reached_offers_resume_action() {
+        let f = Fake::new(|a| fail(127, &a.join(" ")));
+        let now = f.now().unwrap();
+        let d = now.to_jst();
+        let today = format!("{:04}-{:02}-{:02}", d.year, d.month, d.day);
+        write_view(
+            &f,
+            "github.com/example/demo",
+            &json!({
+                "schema": 1,
+                "updated_at": crate::mqbox::iso(now),
+                "repo": "github.com/example/demo",
+                "paused": false,
+                "lease": null,
+                "pending_merges": [],
+                "pending_releases": [],
+                "waiting_reason": null,
+                "next_eval_at": null,
+                "worker_daily": {"date": today, "count": 3, "limit": 3},
+            }),
+        );
+        let ctx = MqContext::for_terminal("t8", Some("ABC-1"));
+        let out = inject(&f, &base_panel(), &ctx);
+        let problems = pjp_panel_schema::check(&out);
+        assert!(problems.is_empty(), "{problems:?}\n{out:#}");
+        let repo = &out["sections"][1]["repos"][0];
+        assert_eq!(repo["waiting"], "release 専用ワーカー日次上限に到達 (3/3)");
+        assert_eq!(
+            repo["actions"],
+            json!([
+                {"label": "pause", "answer": "pjp mq pause --repo example/demo して"},
+                {"label": "resume", "answer": "pjp mq resume --repo example/demo して"}
+            ])
+        );
+
+        // 上限未満・前日のカウントは active にせず resume も出さない
+        write_view(
+            &f,
+            "github.com/example/demo",
+            &json!({
+                "schema": 1,
+                "updated_at": crate::mqbox::iso(now),
+                "repo": "github.com/example/demo",
+                "paused": false,
+                "lease": null,
+                "pending_merges": [],
+                "pending_releases": [],
+                "waiting_reason": null,
+                "next_eval_at": null,
+                "worker_daily": {"date": "2020-01-01", "count": 3, "limit": 3},
+            }),
+        );
+        assert_eq!(inject(&f, &base_panel(), &ctx), base_panel());
     }
 }

@@ -846,6 +846,92 @@ impl CircuitState {
             }
         }
     }
+
+    /// release 専用ワーカーの日次起動カウンタをクリアする。
+    /// リセット前に `now` 当日 (日本時間) で 1 回以上の記録があれば、その値を返す
+    /// (前日以前の古い記録も消去するが、当日のリセット対象ではないため `None` を返す)。
+    pub fn reset_worker_daily(&mut self, now: Timestamp) -> Option<WorkerDaily> {
+        let prev = self.worker_daily.take()?;
+        let today = jst_date(now);
+        (prev.date == today && prev.count > 0).then_some(prev)
+    }
+}
+
+/// release 専用ワーカーの本日の起動状況 (`view.json`・`status --json` 表示用。`schema = 1` 後方互換)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerDailyView {
+    /// 日本時間の日付 (`YYYY-MM-DD`)。
+    pub date: String,
+    /// `date` 当日の起動回数。
+    pub count: u32,
+    /// 効いている 1 日の起動上限 (`daily_limit`。設定未観測時は `None`)。
+    pub limit: Option<u32>,
+}
+
+impl WorkerDailyView {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "date": self.date,
+            "count": self.count,
+            "limit": self.limit,
+        })
+    }
+
+    pub fn from_json(v: &Value) -> Option<Self> {
+        let date = v["date"].as_str()?;
+        if !(date.len() == 10 && date.bytes().all(|b| b.is_ascii_digit() || b == b'-')) {
+            return None;
+        }
+        let count = v["count"]
+            .as_u64()
+            .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX));
+        let limit = v["limit"]
+            .as_u64()
+            .map(|n| u32::try_from(n).unwrap_or(u32::MAX));
+        Some(Self {
+            date: date.to_owned(),
+            count,
+            limit,
+        })
+    }
+
+    /// `circuit` の当日カウントと、設定 (または前回 `view.json` に控えた上限) から表示用サマリを組み立てる。
+    /// `[release.worker].enabled` が true・前回 `view.json` に上限あり・当日カウントが 1 以上のいずれかで `Some`。
+    pub fn resolve(
+        circuit: &CircuitState,
+        config: Option<&MqConfig>,
+        prev_view: Option<&Value>,
+        now: Timestamp,
+    ) -> Option<Self> {
+        let today = jst_date(now);
+        let count = circuit.worker_daily_count(now);
+        if let Some(cfg) = config {
+            if cfg.release.worker.enabled || count > 0 {
+                return Some(Self {
+                    date: today,
+                    count,
+                    limit: Some(cfg.release.worker.daily_limit),
+                });
+            }
+            return None;
+        }
+        if let Some(prev) = prev_view
+            .and_then(|v| v.get("worker_daily"))
+            .and_then(Self::from_json)
+            && (prev.limit.is_some() || count > 0)
+        {
+            return Some(Self {
+                date: today,
+                count,
+                limit: prev.limit,
+            });
+        }
+        (count > 0).then_some(Self {
+            date: today,
+            count,
+            limit: None,
+        })
+    }
 }
 
 /// CI チェックのサマリ (`view.json` 表示用。`advisory_checks` は含めない)。
@@ -985,6 +1071,8 @@ pub struct View {
     pub waiting_reason: Option<String>,
     /// 時刻だけで判断が変わる、次の時点 (続く依頼を待つ終わり・承認や札の期限)。GitHub の今は、これによらず見直す。
     pub next_eval_at: Option<Timestamp>,
+    /// release 専用ワーカーの本日の起動状況 (`enabled = true` または当日使用ありのとき保存。後方互換: 省略可)。
+    pub worker_daily: Option<WorkerDailyView>,
 }
 
 // dotfiles-ref.LINT.IfChange(mq-view)
@@ -1024,6 +1112,9 @@ impl View {
         });
         if let Some(ra) = &self.release_activity {
             v["release_activity"] = ra.to_json();
+        }
+        if let Some(wd) = &self.worker_daily {
+            v["worker_daily"] = wd.to_json();
         }
         v
     }
@@ -4303,6 +4394,73 @@ dir = "~/mq-repo"
         assert_eq!(c.record_worker_spawn(at(86_400)), 1);
         assert_eq!(c.worker_daily.as_ref().unwrap().date, "2026-11-17");
 
+        // 同日リセットはリセット前の記録を返し、以降の当日カウントを 0 に戻す
+        let prev = c.reset_worker_daily(at(86_400)).unwrap();
+        assert_eq!(prev.date, "2026-11-17");
+        assert_eq!(prev.count, 1);
+        assert_eq!(c.worker_daily, None);
+        assert_eq!(c.worker_daily_count(at(86_400)), 0);
+        assert!(c.to_json().get("worker_daily").is_none());
+        // 既に 0 のとき・前日以前の古い記録だけのときは None を返す (古い記録自体は消去する)
+        assert_eq!(c.reset_worker_daily(at(86_400)), None);
+        c.worker_daily = Some(WorkerDaily {
+            date: "2026-11-16".to_owned(),
+            count: 3,
+        });
+        assert_eq!(c.reset_worker_daily(at(86_400)), None);
+        assert_eq!(c.worker_daily, None);
+
+        // WorkerDailyView の往復と解決 (config 有無・前回 view.json の limit 保持・日付跨ぎ)
+        let wv = WorkerDailyView {
+            date: "2026-11-16".to_owned(),
+            count: 2,
+            limit: Some(10),
+        };
+        assert_eq!(WorkerDailyView::from_json(&wv.to_json()), Some(wv.clone()));
+        assert_eq!(
+            WorkerDailyView::from_json(&json!({"date": "bad", "count": 1, "limit": 3})),
+            None
+        );
+
+        let mut enabled_cfg = MqConfig::default();
+        enabled_cfg.release.worker.enabled = true;
+        enabled_cfg.release.worker.daily_limit = 10;
+        let disabled_cfg = MqConfig::default();
+
+        let empty_circuit = CircuitState::default();
+        assert_eq!(
+            WorkerDailyView::resolve(&empty_circuit, Some(&enabled_cfg), None, at(0)),
+            Some(WorkerDailyView {
+                date: "2026-11-16".to_owned(),
+                count: 0,
+                limit: Some(10),
+            })
+        );
+        assert_eq!(
+            WorkerDailyView::resolve(&empty_circuit, Some(&disabled_cfg), None, at(0)),
+            None
+        );
+        // config 無し (pause/resume やローカル tick) でも前回 view.json の limit を保持し、日付と回数は最新化する
+        let prev_view = json!({
+            "worker_daily": {"date": "2026-11-16", "count": 3, "limit": 10}
+        });
+        assert_eq!(
+            WorkerDailyView::resolve(&empty_circuit, None, Some(&prev_view), at(86_400)),
+            Some(WorkerDailyView {
+                date: "2026-11-17".to_owned(),
+                count: 0,
+                limit: Some(10),
+            })
+        );
+        // 前回 limit が null かつ当日 0 件ならリークせず None に戻す
+        let prev_null_limit = json!({
+            "worker_daily": {"date": "2026-11-16", "count": 2, "limit": null}
+        });
+        assert_eq!(
+            WorkerDailyView::resolve(&empty_circuit, None, Some(&prev_null_limit), at(86_400)),
+            None
+        );
+
         // worker lease は is_worker() = true かつ is_turn() = false
         let l = Lease {
             owner: format!("{WORKER_LEASE_PREFIX}t99"),
@@ -4515,7 +4673,7 @@ allowed_actors = ["charlie"]
         assert_eq!(cfg.release.release_workflow.as_deref(), Some("release.yml"));
 
         assert!(cfg.release.worker.enabled);
-        assert_eq!(cfg.release.worker.daily_limit, 3);
+        assert_eq!(cfg.release.worker.daily_limit, 10);
         assert_eq!(cfg.release.worker.cli, None);
         assert_eq!(cfg.release.worker.effort, WorkerEffort::High);
         assert_eq!(cfg.release.worker.machine, None);

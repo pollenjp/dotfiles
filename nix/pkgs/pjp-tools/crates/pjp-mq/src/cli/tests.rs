@@ -1078,6 +1078,10 @@ fn help_names_every_command_and_code() {
     }
     // 既定の長さも
     assert!(text.contains(&format!("時間は {WAIT_SECS} 秒")));
+    assert!(
+        text.contains("release 専用ワーカーの日次起動カウンタもリセットする"),
+        "{text}"
+    );
     let ttl = |p: LeasePurpose| format!("{} {} 秒", p.name(), p.default_ttl());
     assert!(text.contains(&ttl(LeasePurpose::Merge)) && text.contains(&ttl(LeasePurpose::Release)));
     let (_, out, _) = pjp(&f, "--version");
@@ -1516,5 +1520,228 @@ fn status_rich_handles_legacy_view_json_and_special_states() {
             && idle_out.contains("待っている依頼は無い (2 repos: example/one · example/two)")
             && idle_out.contains("--all"),
         "{idle_out}"
+    );
+}
+
+#[test]
+fn resume_resets_worker_daily_visualizes_in_status_and_doctor_and_proceeds_release() {
+    use crate::model::{WorkerDaily, jst_date};
+
+    let w = world();
+    w.with(|s| {
+        s.config = Some(
+            r#"
+schema = 1
+[release]
+strategy = "bump-pr"
+bump_pr_patterns = ["VERSION", "CHANGELOG.md"]
+[release.worker]
+enabled = true
+daily_limit = 3
+cli = "agy"
+model = "gemini-4-neon-high"
+effort = "high"
+"#
+            .to_owned(),
+        );
+        s.do_tag("v1.2.0");
+    });
+    w.put(12, 'a');
+    w.edit(12, |p| {
+        p.title = "feat: add widget".to_owned();
+    });
+    w.merge_by_hand(12, 0);
+
+    let f = shell(&w, 1).env("PJP_MQ_WORKER", "off");
+    let store = Store::open(&f).unwrap();
+    let repo_key = RepoKey::parse("owner/demo-repo").unwrap();
+    let repo = store.repo(&repo_key);
+    let today = jst_date(f.now().unwrap());
+
+    // 1. 当日の起動上限 (3/3) に達している状態で release を依頼 → escalated に resume 案内が出る
+    repo.update_circuit(|c| {
+        c.worker_daily = Some(WorkerDaily {
+            date: today.clone(),
+            count: 3,
+        });
+    })
+    .unwrap();
+    let (code, _, err) = pjp(&f, &format!("submit release {R} --requires 12 --mode now"));
+    assert_eq!((code, err.as_str()), (0, ""));
+    let ev = state(&f).events.last().cloned().unwrap();
+    assert_eq!(ev.kind, EventKind::Escalated);
+    assert!(
+        ev.summary.contains("起動上限 (3/3)")
+            && ev
+                .summary
+                .contains("解除して再開するなら pjp mq resume owner/demo-repo"),
+        "{}",
+        ev.summary
+    );
+
+    // 2. status (通常・--compact・--json) と doctor が 3/3 と解除コマンドを可視化する
+    let (code, rich, _) = pjp(&f, "status");
+    assert_eq!(code, 0);
+    for want in [
+        "┌─ owner/demo-repo  [ワーカー上限]",
+        "⚠ release 専用ワーカー日次上限に到達 (3/3・本日)",
+        "解除: pjp mq resume owner/demo-repo",
+    ] {
+        assert!(rich.contains(want), "missing {want:?} in:\n{rich}");
+    }
+    let (code, compact, _) = pjp(&f, "status --compact");
+    assert_eq!(code, 0);
+    assert!(
+        compact.contains("release 専用ワーカー: 本日 3/3 (上限到達・解除は pjp mq resume)"),
+        "{compact}"
+    );
+    let (code, json_out, _) = pjp(&f, "status --json");
+    assert_eq!(code, 0);
+    let parsed: Value = serde_json::from_str(json_out.trim()).unwrap();
+    assert_eq!(
+        parsed["repos"][0]["worker_daily"],
+        json!({"date": today, "count": 3, "limit": 3})
+    );
+    let (code, doc, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{doc}");
+    assert!(
+        doc.contains("本日ワーカー起動 3 回")
+            && doc.contains(
+                "daily_limit=3 (本日 3/3・上限到達、解除: pjp mq resume owner/demo-repo)"
+            ),
+        "{doc}"
+    );
+
+    // 3. pjp mq resume で日次カウンタを 0 にリセットし、標準出力と監査ログに記録する
+    let (code, out, err) = pjp(&f, &format!("resume {R}"));
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(
+        out.contains(&format!(
+            "release ワーカー日次カウンタもリセットした ({today} の 3 回 → 0)"
+        )),
+        "{out}"
+    );
+    assert_eq!(
+        repo.circuit().unwrap().worker_daily_count(f.now().unwrap()),
+        0
+    );
+    let log_text = std::fs::read_to_string(store.log_file(None).unwrap()).unwrap();
+    let resume_entry = log_text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .rev()
+        .find(|v| v["what"] == "resume")
+        .unwrap();
+    assert_eq!(
+        resume_entry["detail"]["worker_daily_reset"],
+        json!({"date": today, "previous_count": 3})
+    );
+    // リセット直後の status --json / status --all / doctor は 0/3 を表示し、上限バナーは消える
+    let (_, json_after, _) = pjp(&f, "status --json");
+    let parsed_after: Value = serde_json::from_str(json_after.trim()).unwrap();
+    assert_eq!(
+        parsed_after["repos"][0]["worker_daily"],
+        json!({"date": today, "count": 0, "limit": 3})
+    );
+    let (_, rich_after, _) = pjp(&f, "status");
+    assert!(
+        rich_after.contains("待っている依頼は無い (1 repos: owner/demo-repo)"),
+        "{rich_after}"
+    );
+    let (_, all_after, _) = pjp(&f, "status --all");
+    assert!(
+        all_after.contains("release 専用ワーカー: 本日 0/3"),
+        "{all_after}"
+    );
+    let (_, doc_after, _) = pjp(&f, &format!("doctor {R}"));
+    assert!(
+        doc_after.contains("daily_limit=3 (本日 0/3)"),
+        "{doc_after}"
+    );
+
+    // 4. pause 中かつ日次上限到達中に未完了の release 依頼がある状態で pjp mq resume --all を打つと、
+    //    日次カウンタがリセットされてそのまま専用ワーカーが自動起動 (1/3) される
+    pjp(&f, &format!("pause {R} --reason 確認"));
+    repo.update_circuit(|c| {
+        c.worker_daily = Some(WorkerDaily {
+            date: today.clone(),
+            count: 3,
+        });
+    })
+    .unwrap();
+    let (code, _, err) = pjp(&f, &format!("submit release {R} --requires 12 --mode now"));
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert_eq!(w.with(|s| s.runs.len()), 0, "pause 中は起動しない");
+    let (code, out, err) = pjp(&f, "resume --all");
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(
+        out.contains(&format!(
+            "release ワーカー日次カウンタもリセットした ({today} の 3 回 → 0)"
+        )),
+        "{out}"
+    );
+    assert_eq!(
+        w.with(|s| s.runs.len()),
+        1,
+        "resume 後の tick で自動起動する"
+    );
+    assert_eq!(
+        repo.circuit().unwrap().worker_daily_count(f.now().unwrap()),
+        1
+    );
+    let (_, status_after_spawn, _) = pjp(&f, &format!("status {R}"));
+    assert!(
+        status_after_spawn.contains("release 専用ワーカー: 本日 1/3"),
+        "{status_after_spawn}"
+    );
+
+    // 5. 前日以前の古い worker_daily だけが残っているときの resume は、リセット表示を出さずに消去する
+    w.with(|s| s.do_tag("v1.3.0"));
+    let (code, _, _) = pjp(&f, &format!("tick {R}"));
+    assert_eq!(code, 0);
+    assert_eq!(repo.lease().unwrap(), None);
+    repo.update_circuit(|c| {
+        c.worker_daily = Some(WorkerDaily {
+            date: "2020-01-01".to_owned(),
+            count: 3,
+        });
+    })
+    .unwrap();
+    let (code, stale_out, _) = pjp(&f, &format!("resume {R}"));
+    assert_eq!(code, 0);
+    assert!(
+        !stale_out.contains("日次カウンタもリセットした"),
+        "古い日付の記録は当日リセットとして出さない: {stale_out}"
+    );
+    assert_eq!(repo.circuit().unwrap().worker_daily, None);
+
+    // 6. 旧 view.json (worker_daily 無し) でも circuit.json の当日カウントがあれば status に出る
+    repo.update_circuit(|c| {
+        c.worker_daily = Some(WorkerDaily {
+            date: today.clone(),
+            count: 2,
+        });
+    })
+    .unwrap();
+    std::fs::write(
+        repo.files.dir.join("view.json"),
+        json!({
+            "schema": 1,
+            "updated_at": iso(f.now().unwrap()),
+            "repo": "github.com/owner/demo-repo",
+            "paused": false,
+            "lease": null,
+            "pending_merges": [],
+            "pending_releases": [],
+            "waiting_reason": null,
+            "next_eval_at": null
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let (_, legacy_out, _) = pjp(&f, &format!("status {R}"));
+    assert!(
+        legacy_out.contains("release 専用ワーカー: 本日 2 回起動"),
+        "{legacy_out}"
     );
 }

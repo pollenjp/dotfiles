@@ -1775,6 +1775,59 @@ fn strategy_bump_pr_release_worker_table() {
         let (acts, _) = run(secs, &cfg, &st, &obs);
         assert_eq!(acts.join(";"), want, "{name}");
     }
+
+    // 上限到達時の escalated メッセージに pjp mq resume 案内が入り、daily_limit = 0 では設定変更案内が出る
+    let mut cfg = make_cfg(true);
+    let mut st = make_state(Some(Level::Minor));
+    st.circuit.worker_daily = Some(WorkerDaily {
+        date: jst_date(at(20)),
+        count: 3,
+    });
+    let obs = make_obs();
+    let d_reached = decide(at(20), &cfg, &st, &obs);
+    assert_eq!(
+        d_reached.view.worker_daily,
+        Some(crate::model::WorkerDailyView {
+            date: jst_date(at(20)),
+            count: 3,
+            limit: Some(3),
+        })
+    );
+    let reached_summary = d_reached
+        .actions
+        .iter()
+        .find_map(|a| match a {
+            Action::EmitEvent(e) => Some(e.summary.as_str()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        reached_summary.contains("起動上限 (3/3)")
+            && reached_summary.contains("解除して再開するなら pjp mq resume owner/demo-repo"),
+        "{reached_summary}"
+    );
+
+    cfg.release.worker.daily_limit = 0;
+    let st_zero = make_state(Some(Level::Minor));
+    let d_zero = decide(at(20), &cfg, &st_zero, &obs);
+    let zero_summary = d_zero
+        .actions
+        .iter()
+        .find_map(|a| match a {
+            Action::EmitEvent(e) => Some(e.summary.as_str()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        zero_summary.contains("起動上限 (0/0)")
+            && zero_summary.contains("daily_limit = 0")
+            && !zero_summary.contains("pjp mq resume"),
+        "{zero_summary}"
+    );
+
+    // worker.enabled = false かつ当日起動 0 件のときは view.worker_daily を出力しない
+    let d_disabled = decide(at(20), &make_cfg(false), &st_zero, &obs);
+    assert_eq!(d_disabled.view.worker_daily, None);
 }
 
 // ---- Step 3b: PR label 承認ミラーリング ----

@@ -29,8 +29,8 @@ use crate::model::{
     CallerInfo, CheckSummaryView, DispatchRecord, EventKind, ExtractedVersion, Intent,
     IntentRecord, Lease, LeaseActivityView, LeasePurpose, Level, MergeMethod, MergeMode, MergeView,
     MqConfig, PrLinkView, ReleaseMode, ReleaseStrategy, ReleaseView, ReleaseWorkerConfig, RepoKey,
-    SemVer, View, extract_version_from_pr, infer_pr_level, is_bot_release_file, iso, path_matches,
-    short,
+    SemVer, View, WorkerDailyView, extract_version_from_pr, infer_pr_level, is_bot_release_file,
+    iso, path_matches, short,
 };
 use crate::observe::{
     CheckObs, CheckResult, CheckSummary, MergeState, Mergeable, MergedPr, Observation, OpenPr,
@@ -248,6 +248,7 @@ pub fn decide(
         return d;
     }
     let mut d = Deciding::new(now, state);
+    d.view.worker_daily = WorkerDailyView::resolve(&state.circuit, Some(config), None, now);
     let round = Round::new(now, config, state, obs);
     for rej in &round.mirror_rejected {
         d.actions.push(Action::WarnMirrorLabel(rej.clone()));
@@ -790,6 +791,7 @@ impl<'a> Deciding<'a> {
                 pending_releases: Vec::new(),
                 waiting_reason: None,
                 next_eval_at: None,
+                worker_daily: WorkerDailyView::resolve(&state.circuit, None, None, now),
             },
             next: None,
             lease_reason: None,
@@ -1627,11 +1629,21 @@ impl<'a> Deciding<'a> {
     fn start_release_bump_pr_worker(&mut self, r: &Round<'_>, batch: &[&ReleaseRequest]) -> bool {
         let used = self.state.circuit.worker_daily_count(self.now);
         let limit = r.config.release.worker.daily_limit;
-        if limit == 0 || used >= limit {
+        if limit == 0 {
             self.escalate_batch(
                 batch,
                 &format!(
-                    "release 専用ワーカーの 1 日の起動上限 ({used}/{limit}) に達したため自動起動できない"
+                    "release 専用ワーカーの 1 日の起動上限 ({used}/{limit}) に達したため自動起動できない (daily_limit = 0 の設定。自動起動するなら [release.worker].daily_limit を 1 以上にする)"
+                ),
+            );
+            return false;
+        }
+        if used >= limit {
+            self.escalate_batch(
+                batch,
+                &format!(
+                    "release 専用ワーカーの 1 日の起動上限 ({used}/{limit}) に達したため自動起動できない。解除して再開するなら pjp mq resume {}",
+                    self.repo()
                 ),
             );
             return false;

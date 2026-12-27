@@ -32,7 +32,7 @@ release_workflow = "release.yml"
 [release.worker]
 # 版上げ PR が未作成のとき release 専用ワーカーを自動起動する (backend・cli・machine は既定のまま)
 enabled = true
-daily_limit = 3
+daily_limit = 10
 effort = "high"
 
 [mirror]
