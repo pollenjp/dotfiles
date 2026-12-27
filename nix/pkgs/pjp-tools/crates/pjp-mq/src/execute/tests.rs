@@ -261,10 +261,10 @@ fn a_push_between_reading_and_merging_is_caught_by_github() {
     assert!(w.with(|s| s.merges.is_empty()));
 }
 
-/// GitHub を読んでいる間に、人が repo を止める (`pause`) か、依頼 `id` を取り消す。
-fn stop_during_the_read(w: &World, b: &Bench, pause: bool, id: &str) {
+/// 人が repo を止める (`pause`) か、依頼 `id` を取り消す。偽の GitHub や hc が答える間に起こす。
+fn stop(b: &Bench, pause: bool, id: &str) -> Option<Box<dyn FnOnce()>> {
     let (repo, id) = (b.repo.clone(), id.to_owned());
-    let stop = move || {
+    Some(Box::new(move || {
         if pause {
             repo.update_circuit(|c| c.paused = true).unwrap();
         } else {
@@ -279,8 +279,7 @@ fn stop_during_the_read(w: &World, b: &Bench, pause: bool, id: &str) {
             })
             .unwrap();
         }
-    };
-    w.with(|s| s.during_read = Some(Box::new(stop)));
+    }))
 }
 
 #[test]
@@ -295,7 +294,7 @@ fn a_cancel_or_pause_during_the_read_stops_the_merge() {
         }
         w.put(12, 'a');
         b.submit("a1", 0, 1, merge_intent(12, 'a', DAY));
-        stop_during_the_read(&w, &b, pause, "a1");
+        w.with(|s| s.during_read = stop(&b, pause, "a1"));
         let rep = b.tick(&f);
         let want = if by_turn {
             "渡さない"
@@ -1350,6 +1349,15 @@ fn release_without_cli_on(edit: impl FnOnce(Fake) -> Fake) -> (World, Fake, Benc
     let w = World::default();
     let f = edit(w.fake());
     let b = bench(&f, &w);
+    allow_worker(&w);
+    w.put(12, 'a');
+    w.merge_by_hand(12, 10);
+    b.submit("r1", 10, 1, release(&[12], ReleaseMode::Now, DAY));
+    (w, f, b)
+}
+
+/// 版上げ PR をワーカーに任せる設定と、前の版のタグ。
+fn allow_worker(w: &World) {
     w.with(|s| {
         s.config = Some(
             "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\n"
@@ -1357,10 +1365,6 @@ fn release_without_cli_on(edit: impl FnOnce(Fake) -> Fake) -> (World, Fake, Benc
         );
         s.do_tag("v1.2.0");
     });
-    w.put(12, 'a');
-    w.merge_by_hand(12, 10);
-    b.submit("r1", 10, 1, release(&[12], ReleaseMode::Now, DAY));
-    (w, f, b)
 }
 
 /// `hc run` の argv のうち、起こすプログラムから後ろ。
@@ -1597,12 +1601,181 @@ fn a_flash_of_auth_or_a_pause_keeps_the_worker() {
     // 決めてから替えるまでの間に、止められた・取り消された
     for pause in [true, false] {
         let (w, f, b) = started_with_a_stale_login();
-        stop_during_the_read(&w, &b, pause, "r1");
+        w.with(|s| s.during_read = stop(&b, pause, "r1"));
         let rep = b.tick(&f);
         assert!(rep.lines[0].contains("替えない"), "{rep:?}");
         assert_eq!(worker_steps(&f), ["run claude"], "pause={pause}");
         assert_eq!(worker_record(&b).signed_out, []);
     }
+}
+
+#[test]
+fn a_stop_while_looking_for_a_cli_starts_nothing() {
+    for pause in [true, false] {
+        // 初めに起こすとき: 札も日次の回数も使わず、何も知らせない (使える CLI が無くても)
+        for usable in [Some(true), None] {
+            let (w, f, b) = release_without_cli();
+            w.clis(usable, None, None);
+            w.with(|s| s.during_probe = stop(&b, pause, "r1"));
+            b.tick(&f);
+            assert_eq!(worker_steps(&f), Vec::<String>::new(), "pause={pause}");
+            assert_eq!(b.repo.lease().unwrap(), None);
+            assert_eq!(b.repo.circuit().unwrap().worker_daily_count(at(10)), 0);
+            assert_eq!(b.kinds(), Vec::<&str>::new());
+        }
+
+        // 替えるとき: 前の端末は片付いていて、次は起こさない
+        for agy in [Some(true), None] {
+            let (w, f, b) = started_with_a_stale_login();
+            w.clis(Some(true), agy, None);
+            w.with(|s| s.during_probe = stop(&b, pause, "r1"));
+            b.tick(&f);
+            let cleaned = ["run claude", "kill t99", "rm t99", "close"];
+            assert_eq!(worker_steps(&f), cleaned, "pause={pause}");
+            assert_eq!(b.kinds(), Vec::<&str>::new());
+            f.advance(15);
+            if pause {
+                // 動かしたら、続きから
+                b.repo.update_circuit(|c| c.paused = false).unwrap();
+                b.tick(&f);
+                let next: &[&str] = if agy.is_some() { &[] } else { &["escalated"] };
+                assert_eq!(b.kinds(), next);
+                assert_eq!(b.repo.lease().unwrap().is_some(), agy.is_some());
+            } else {
+                b.tick(&f);
+                assert_eq!(b.kinds(), ["canceled"]);
+                assert_eq!(b.repo.lease().unwrap(), None);
+                assert_eq!(worker_steps(&f), cleaned);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_worker_that_ended_goes_back_instead_of_blocking_the_repo() {
+    // 選んだ CLI がすぐ終わった (壊れた shim など) → 期限まで待たずに返す。ほかの CLI へは移らない (人が閉じたのかもしれない)
+    let (w, f, b) = release_without_cli();
+    w.clis(None, Some(true), Some(true));
+    w.with(|s| s.exits.insert("agy", 1));
+    b.tick(&f);
+    f.advance(15);
+    b.tick(&f);
+    let told = |b: &Bench| b.repo.files.events(None).unwrap().0[0].summary.clone();
+    assert_eq!(b.repo.lease().unwrap(), None);
+    assert_eq!(b.kinds(), ["escalated"]);
+    let view = b.repo.view().unwrap().unwrap();
+    assert_eq!(view["waiting_reason"], Value::Null);
+    assert!(
+        told(&b).contains("(mq-worker:t99) が、版上げ PR を作る前に終わった (終了コード 1)"),
+        "{}",
+        told(&b)
+    );
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(worker_steps(&f), ["run agy"], "端末は残し、もう起こさない");
+
+    // 人が端末を閉じた
+    let (w, f, b) = release_without_cli();
+    w.clis(None, Some(true), None);
+    b.tick(&f);
+    w.with(|s| {
+        let t = s.terminals.get_mut("t99").unwrap();
+        t["state"] = json!("finished");
+        t["reason"] = json!("killed");
+    });
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(b.kinds(), ["escalated"]);
+    assert!(told(&b).contains("端末が閉じられた"), "{}", told(&b));
+}
+
+#[test]
+fn hand_over_on_a_remote_machine_and_a_failed_start() {
+    // ワーカーを起こすマシンの端末と space を片付ける
+    let (w, f, b) = release_without_cli();
+    w.with(|s| {
+        let config = s.config.as_mut().unwrap();
+        config.push_str("machine = \"box-a\"\n");
+        s.signed_out.insert("claude", u32::MAX);
+    });
+    w.clis(Some(true), Some(true), None);
+    b.tick(&f);
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(
+        worker_steps(&f),
+        [
+            "run claude",
+            "kill box-a/t99",
+            "rm box-a/t99",
+            "close",
+            "run agy"
+        ]
+    );
+    assert_eq!(w.with(|s| s.spaces_closed[0]["id"].clone()), "box-a/sp99");
+    assert_eq!(
+        b.repo.lease().unwrap().unwrap().owner,
+        "mq-worker:box-a/t100"
+    );
+
+    // 次の CLI を起こせない → 札を外して返す。日次の回数は 1 のまま
+    let (w, f, b) = started_with_a_stale_login();
+    w.with(|s| s.hc_run_error = Some("no pty".to_owned()));
+    b.tick(&f);
+    assert_eq!(b.repo.lease().unwrap(), None);
+    assert_eq!(b.kinds(), ["escalated"]);
+    let circuit = b.repo.circuit().unwrap();
+    assert_eq!(circuit.worker_daily_count(at(10)), 1);
+    assert_eq!(circuit.release_breaker.count, 1);
+}
+
+#[test]
+fn hand_back_keeps_the_release_single_and_the_approval_narrow() {
+    let detail = |b: &Bench| {
+        let told = b.repo.files.events(None).unwrap().0;
+        let last = told.last().unwrap();
+        (last.targets.len(), last.detail.clone().unwrap())
+    };
+    // 2 つの会話の依頼をまとめた回: 両方に届くので、もう出ていないかを確かめてから出すよう書く
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    allow_worker(&w);
+    for (n, head) in [(12, 'a'), (13, 'b')] {
+        w.put(n, head);
+        w.merge_by_hand(n, 10);
+    }
+    b.submit("r1", 10, 1, release(&[12], ReleaseMode::Train, DAY));
+    b.submit("r2", 10, 2, release(&[13], ReleaseMode::Train, DAY));
+    b.run_until(&f, 120);
+    assert_eq!(b.kinds(), ["escalated"]);
+    let (to, text) = detail(&b);
+    assert_eq!(to, 2);
+    assert!(
+        text.contains("#12・#13 を含む版のタグがもうあれば"),
+        "{text}"
+    );
+    assert!(
+        text.contains("上げてよい版は minor まで")
+            && text.contains("版上げ PR の merge も、この承認に含む"),
+        "{text}"
+    );
+
+    // 版上げ PR の merge を別に聞く設定の repo では、承認の範囲を広げない
+    let (w, f, b) = release_without_cli();
+    w.with(|s| {
+        let config = s.config.as_mut().unwrap();
+        *config = config.replace(
+            "strategy = \"bump-pr\"\n",
+            "strategy = \"bump-pr\"\nbump_pr_auto_merge = false\n",
+        );
+    });
+    b.tick(&f);
+    let (_, text) = detail(&b);
+    assert!(
+        text.contains("版上げ PR の merge は、別にユーザーに聞く"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -1663,6 +1836,16 @@ fn replacement_does_not_touch_other_terminals() {
     f.advance(15);
     b.tick(&f);
     assert_eq!(worker_steps(&f)[2..], ["close", "run agy"]);
+
+    // 主の替わった端末が、ワーカーの space にいるように見えるとき (古いペインが残っている) も、space を閉じて巻き込まない
+    let (w, f, b) = started_with_a_stale_login();
+    w.with(|s| s.hc_kill_error = Some("still busy".to_owned()));
+    b.tick(&f);
+    w.with(|s| s.hc_kill_error = None);
+    someone(&w, "t99", "sp99");
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(worker_steps(&f)[2..], ["run agy"]);
 
     // ワーカーの space にユーザーが端末を開いていれば、space は閉じない (中の端末も終わるため)
     let (w, f, b) = started_with_a_stale_login();

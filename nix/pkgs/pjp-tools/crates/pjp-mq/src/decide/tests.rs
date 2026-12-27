@@ -33,7 +33,7 @@ fn state(intents: Vec<IntentRecord>) -> LocalState {
         unreachable: BTreeSet::new(),
         bad_lines: 0,
         mirror_has_work: false,
-        worker_signed_out: false,
+        worker_stuck: None,
     }
 }
 
@@ -1603,7 +1603,7 @@ fn worker_asks_login(st: &mut LocalState, expires: i64) {
             spawned_at: at(10),
         }),
     });
-    st.worker_signed_out = true;
+    st.worker_stuck = Some(crate::store::WorkerStuck::SignedOut);
 }
 
 #[test]
@@ -1776,6 +1776,33 @@ fn strategy_bump_pr_release_worker_table() {
                 cfg.release.worker.enabled = false;
             },
             "retire-worker",
+        ),
+        (
+            "ログイン切れの間に daily_limit を 0 (起動しない) にした → 片付けるだけ",
+            |cfg, st, _, _| {
+                worker_asks_login(st, 3610);
+                cfg.release.worker.daily_limit = 0;
+            },
+            "retire-worker",
+        ),
+        (
+            "版上げ PR を作る前にワーカーが終わっていた → 札を外して返し、起こし直さない",
+            |_, st, _, _| {
+                worker_asks_login(st, 3610);
+                st.worker_stuck = Some(crate::store::WorkerStuck::Ended("終了コード 1".to_owned()));
+            },
+            "drop-lease release 専用ワーカーが終わっていた;escalated r1 → ABC-1",
+        ),
+        (
+            "終わっていても、版上げ PR が開いていれば今までどおり引き継ぐ",
+            |_, st, obs, _| {
+                worker_asks_login(st, 3610);
+                st.worker_stuck = Some(crate::store::WorkerStuck::Ended("終了コード 0".to_owned()));
+                let mut bp = other_pr(30, "chore/release-v1-3-0", &["VERSION", "CHANGELOG.md"]);
+                bp.title = "chore: release v1.3.0".to_owned();
+                obs.open_prs = vec![bp];
+            },
+            "drop-lease release 専用ワーカーが版上げ PR を作成した;release-merge bump-pr #30 e squash",
         ),
         (
             "ログイン切れの間に条件を満たさなくなった → 片付けるだけ",

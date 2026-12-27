@@ -37,7 +37,7 @@ use crate::observe::{
     PrObs, PrState, Review, TagObs, WorkflowRunObs, clean, summarize_checks,
 };
 use crate::release_worker::{is_safe_branch, is_safe_pattern, is_safe_tag};
-use crate::store::{LocalState, MergeRequest, ReleaseRequest};
+use crate::store::{LocalState, MergeRequest, ReleaseRequest, WorkerStuck};
 
 /// check も保護の状態も落ち着くのを待つ長さ (秒)。push の直後は check がまだ並んでいないので、無い・止められているとすぐには決めない。
 const SETTLE_SECS: i64 = 180;
@@ -127,9 +127,20 @@ pub struct ReleaseWorkerPlan {
     /// 検証済みの基準 SemVer タグ (例: `"v1.2.0"`)。
     pub base_tag: String,
     pub bump_pr_patterns: Vec<String>,
+    /// 版上げ PR の merge も、release の承認に含むか。
+    pub bump_pr_auto_merge: bool,
     pub worker: ReleaseWorkerConfig,
     pub intent_ids: Vec<String>,
     pub targets: Vec<CallerInfo>,
+}
+
+/// 会話が自分で release するときの文に入れる、版上げ PR の merge が承認の範囲か (`bump_pr_auto_merge`)。
+pub fn bump_merge_note(included: bool) -> &'static str {
+    if included {
+        "版上げ PR の merge も、この承認に含む"
+    } else {
+        "版上げ PR の merge は、別にユーザーに聞く"
+    }
 }
 
 /// これから書く知らせ (id と時刻は書くときに付ける)。
@@ -263,7 +274,7 @@ pub fn decide(
     let left = d.tell(&round, lease.as_ref());
     if let Some(why) = d.blocked_by_lease() {
         // ワーカーを替えるのはこの回のうちに済むので、待つわけに残さない (次の回が来なくても、写しに古いわけが残らないように)
-        if state.worker_signed_out {
+        if state.worker_stuck.is_some() {
             d.view.waiting_reason = None;
         }
         d.sync_mirror_labels(&round, &left);
@@ -1048,17 +1059,34 @@ impl<'a> Deciding<'a> {
             return None;
         }
         self.look_again(l.expires_at);
-        if self.state.worker_signed_out {
-            let release = &r.config.release;
-            let plan = (release.strategy == ReleaseStrategy::BumpPr && release.worker.enabled)
-                .then(|| self.release_worker_plan(r, &batch).ok())
-                .flatten();
-            self.actions.push(Action::ReplaceReleaseWorker(plan));
-            self.lease_reason = Some(format!(
-                "release 専用ワーカー ({}) のログインが切れている。端末を片付けて、ほかの CLI を探す",
-                l.owner
-            ));
-            return Some(l.clone());
+        match &self.state.worker_stuck {
+            Some(WorkerStuck::SignedOut) => {
+                let release = &r.config.release;
+                let startable = release.strategy == ReleaseStrategy::BumpPr
+                    && release.worker.enabled
+                    && release.worker.daily_limit > 0;
+                let plan = startable
+                    .then(|| self.release_worker_plan(r, &batch).ok())
+                    .flatten();
+                self.actions.push(Action::ReplaceReleaseWorker(plan));
+                self.lease_reason = Some(format!(
+                    "release 専用ワーカー ({}) のログインが切れている。端末を片付けて、ほかの CLI を探す",
+                    l.owner
+                ));
+                return Some(l.clone());
+            }
+            // 期限まで待っても版上げ PR はできず、その間この repo が止まるので、返す。起こし直さない (人が端末を閉じたのかもしれない)
+            Some(WorkerStuck::Ended(how)) => {
+                let why = format!(
+                    "release 専用ワーカー ({}) が、版上げ PR を作る前に終わった ({how})",
+                    l.owner
+                );
+                drop(self, "release 専用ワーカーが終わっていた");
+                self.escalate_batch(&batch, &why);
+                self.lease_reason = Some(why);
+                return None;
+            }
+            None => {}
         }
         self.lease_reason = Some(format!(
             "release 専用ワーカー ({}) が版上げ PR を作成中 ({} まで)",
@@ -1757,6 +1785,7 @@ impl<'a> Deciding<'a> {
             max_level: requested_max.unwrap_or(Level::Minor),
             base_tag,
             bump_pr_patterns: release.bump_pr_patterns.clone(),
+            bump_pr_auto_merge: release.bump_pr_auto_merge,
             worker: release.worker.clone(),
             intent_ids: batch.iter().map(|q| q.id.clone()).collect(),
             targets: callers(batch),
@@ -2315,11 +2344,7 @@ impl<'a> Deciding<'a> {
         let repo = self.repo();
         let until = clock(plus(self.now, lease.ttl_seconds));
         let prs = merged_union(batch);
-        let bump = if r.config.release.bump_pr_auto_merge {
-            "版上げ PR の merge も、この承認に含む"
-        } else {
-            "版上げ PR の merge は、別にユーザーに聞く"
-        };
+        let bump = bump_merge_note(r.config.release.bump_pr_auto_merge);
         // まとめた承認のうち、いちばん低い上限に合わせる
         let level = batch
             .iter()

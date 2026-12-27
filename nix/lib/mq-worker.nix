@@ -1,5 +1,4 @@
 # dotfiles.mq.worker (pjp mq の release 専用ワーカーの、このホストだけの値。home/options.nix) から、~/.config/pjp/mq.host.toml の中身を作る。
-# home/modules/pjp-tools.nix が使う。
 #
 #   hostToml <{ cli; model; effort; }>   mq.host.toml の中身
 #

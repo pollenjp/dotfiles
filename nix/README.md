@@ -6397,7 +6397,8 @@ pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|a
   `claude` だけを見る。ログインは印の有る無しだけを見て、中身は読まない）。`model` が無ければ agent-selector の既定にする。
   起こした後にログインが切れていると分かったら（端末がログインを求めて止まる。`codex` は hc に様子を報せないので見分けられない）、端末を片付けて次の
   候補で起こし直す（日次の回数は増やさない）。使える CLI が無いときと、指定した `cli` のログインが切れていたとき（ほかの CLI へは移らない）は、わけと、
-  元の会話が自分で merge・release を進める手順を添えて `escalated` で返す。
+  元の会話が自分で merge・release を進める手順を添えて `escalated` で返す。版上げ PR を作る前にワーカーの端末が終わっていたとき（CLI がすぐ落ちた・人が閉じた）も、
+  期限まで待たずに返す。
   `effort`（`low`/`medium`/`high`/`xhigh`/`max`）は、`mq.host.toml` の `cli` で起こすならその値（repo が書いていれば低い方）、ほかは `mq.toml` の明示値 →
   `hub.toml` の `[child.<cli>].default_effort` → `[child].default_effort` → 既定 `high`。どれにも `hub.toml` の `max_effort` 上限キャップと `agy`/`codex` の
   `max → xhigh` 丸めを適用する（`machine` は任意）。指定した `cli` の `model` がどこにも無いとき、および `hub.toml` が構文エラーのときは、

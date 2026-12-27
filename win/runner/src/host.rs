@@ -1077,8 +1077,7 @@ pub struct HostValues {
     /// 既定の 7777。config.toml は置かない)。使うのは手順 cc-pages (config.toml)・claude-statusline と agy-settings (status line の 📄top)・
     /// claude-footer-links (footer の cc-page の規則)。後ろの 3 つは道具の switch `windowsCcPages` によらず読む (Linux と同じ)
     pub cc_pages_port: Option<u16>,
-    /// `pjp mq` の release 専用ワーカーの、この PC だけの CLI・model・effort (`[mq.worker]`)。None は書いていない (共通の設定に従う)。使うのは手順
-    /// mq-config だけ
+    /// `pjp mq` の release 専用ワーカーの、この PC だけの CLI・model・effort (`[mq.worker]`)。None は書いていない (共通の設定に従う)
     pub mq_worker: Option<MqWorker>,
     /// Notion へ書く skill の宛先 (`[claude.notion]`)
     pub notion: NotionValues,

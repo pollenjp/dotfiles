@@ -584,6 +584,8 @@ pub struct State {
     pub probe: String,
     /// `hc run` が落ちる文 (None なら通る)。
     pub hc_run_error: Option<String>,
+    /// 起こすとすぐ終わる CLI と、その終了コード。
+    pub exits: BTreeMap<&'static str, i32>,
     /// 起こすとログインを求める CLI と、`hc get` がその様子を見せる残りの回数。
     pub signed_out: BTreeMap<&'static str, u32>,
     /// `hc kill` が落ちる文 (None なら通る)。
@@ -608,6 +610,8 @@ pub struct State {
     pub later: Vec<(i64, Later)>,
     /// GraphQL に答える直前に起きること (道具が GitHub を読んでいる間の、ほかの process の動き)。
     pub during_read: Option<Box<dyn FnOnce()>>,
+    /// 使える CLI を探る `hc exec` に答える直前に起きること。
+    pub during_probe: Option<Box<dyn FnOnce()>>,
     /// REST で作成した注釈つきタグ object (tag_sha -> commit_sha)。
     tag_objects: HashMap<String, String>,
     commits: u32,
@@ -622,6 +626,11 @@ pub fn worker_program(argv: &[String]) -> &str {
         .filter_map(|a| a.rsplit('/').next())
         .find(|a| matches!(*a, "claude" | "agy" | "codex"))
         .unwrap_or_default()
+}
+
+/// 使える CLI を探る `hc exec` か。
+fn is_probe(argv: &[String]) -> bool {
+    argv.iter().any(|a| a.starts_with("printf 'home="))
 }
 
 fn no_such_terminal() -> Output {
@@ -1133,6 +1142,12 @@ impl State {
                 f();
             }
         }
+        if is_probe(argv) {
+            let during = cell.borrow_mut().during_probe.take();
+            if let Some(f) = during {
+                f();
+            }
+        }
         let mut s = cell.borrow_mut();
         match a.as_slice() {
             ["gh", "api", "graphql", "--input", "-", body] => s.graphql(body),
@@ -1379,6 +1394,7 @@ impl State {
                     return no_such_terminal();
                 };
                 t["state"] = json!("finished");
+                t["reason"] = json!("killed");
                 t["status"] = Value::Null;
                 ok("{}")
             }
@@ -1457,7 +1473,7 @@ impl State {
                             .to_string(),
                     );
                 }
-                let stdout = if a.iter().any(|x| x.starts_with("printf 'home=")) {
+                let stdout = if is_probe(argv) {
                     format!("home=/home/u\n{}", s.probe)
                 } else {
                     s.hc_exec_stdout
@@ -1505,14 +1521,19 @@ impl State {
                     .filter_map(|p| p[1].split_once('='))
                     .map(|(k, v)| (k.to_owned(), json!(v)))
                     .collect();
-                let address = format!("t{}", 99 + s.started);
+                let on = after("--on").map_or_else(String::new, |m| format!("{m}/"));
+                let address = format!("{on}t{}", 99 + s.started);
                 s.started += 1;
+                let program = worker_program(argv);
+                let exit = s.exits.get(program).copied();
                 let term = json!({
                     "address": address,
                     "name": name,
-                    "state": "live",
-                    "program": worker_program(argv),
-                    "status": {"state": "working"},
+                    "state": if exit.is_some() { "finished" } else { "live" },
+                    "reason": exit.map(|_| "exited"),
+                    "exit_code": exit,
+                    "program": program,
+                    "status": exit.is_none().then(|| json!({"state": "working"})),
                     "labels": labels,
                 });
                 s.terminals.insert(address.clone(), term);

@@ -175,8 +175,9 @@ fn load_and_look(
     now: Timestamp,
 ) -> Result<LocalState> {
     let mut s = repo.load(store, now)?;
-    s.worker_signed_out =
-        !s.circuit.paused && crate::release_worker::signed_out(r, s.lease.as_ref(), now);
+    if !s.circuit.paused {
+        s.worker_stuck = crate::release_worker::stuck(r, s.lease.as_ref(), now);
+    }
     Ok(s)
 }
 

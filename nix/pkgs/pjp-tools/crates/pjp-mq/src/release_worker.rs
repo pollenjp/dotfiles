@@ -21,12 +21,12 @@ use pjp_hc_child::appdoc;
 use pjp_hc_child::child::login::{self, Login};
 use pjp_hc_child::child::rules::{ChildRules, cap_effort, load_hub_child};
 use pjp_hc_child::child::{Cli as ChildCli, end_terminal};
-use pjp_hc_child::hc::{Hc, HerdrApp, Runner, app_id, local_id, split_addr};
+use pjp_hc_child::hc::{Hc, HerdrApp, Runner, app_id, finished, local_id, split_addr};
 use pjp_hc_child::mark::LABEL_ROLE;
 use pjp_hc_child::orca::{self, JsonError, Orca};
 use serde_json::{Value, json};
 
-use crate::decide::{EventDraft, ReleaseWorkerPlan, plus};
+use crate::decide::{EventDraft, ReleaseWorkerPlan, bump_merge_note, numbers, plus};
 use crate::execute::{emit, fingerprint};
 use crate::model::{
     CallerInfo, EventKind, Lease, LeasePurpose, Level, ReleaseWorkerConfig, RepoKey,
@@ -34,7 +34,7 @@ use crate::model::{
     WorkerLeaseRecord,
 };
 use crate::observe::clean;
-use crate::store::{RepoStore, Store};
+use crate::store::{LocalState, RepoStore, Store, WorkerStuck};
 
 /// release 専用ワーカー端末に付ける `pjp.role` label の値。
 pub const ROLE_MQ_WORKER: &str = "mq-worker";
@@ -875,16 +875,13 @@ pub fn spawn(
     now: Timestamp,
     lines: &mut Vec<String>,
 ) -> Result<()> {
+    let not_started = format!(
+        "{}: release 専用ワーカー起動の直前に止められたか取り消されたので、起動しない",
+        repo.key
+    );
     let fresh = repo.load(store, now)?;
-    let pending: BTreeSet<String> = fresh.pending_releases().into_iter().map(|q| q.id).collect();
-    if fresh.circuit.paused
-        || fresh.circuit.release_breaker.open
-        || !plan.intent_ids.iter().any(|id| pending.contains(id))
-    {
-        lines.push(format!(
-            "{}: release 専用ワーカー起動の直前に止められたか取り消されたので、起動しない",
-            repo.key
-        ));
+    if called_off(&fresh, &plan.intent_ids) {
+        lines.push(not_started);
         return Ok(());
     }
     let used = fresh.circuit.worker_daily_count(now);
@@ -932,10 +929,17 @@ pub fn spawn(
             }
             None
         }
-        ResolvedBackend::Hc => match choose_hc_worker(r, &plan.worker, &[]) {
-            Ok(resolved) => Some(resolved),
-            Err(err) => return tell_unresolved(store, repo, plan, &err, now, lines),
-        },
+        ResolvedBackend::Hc => {
+            let chosen = choose_hc_worker(r, &plan.worker, &[]);
+            if called_off(&repo.load(store, now)?, &plan.intent_ids) {
+                lines.push(not_started);
+                return Ok(());
+            }
+            match chosen {
+                Ok(resolved) => Some(resolved),
+                Err(err) => return tell_unresolved(store, repo, plan, &err, now, lines),
+            }
+        }
     };
 
     let record = WorkerLeaseRecord {
@@ -1479,24 +1483,41 @@ enum SpawnOutcome {
 /// ログインを求める表示を見てから、もう一度見るまでの間。起動の途中に一瞬だけ出る表示では替えない。
 const LOGIN_RECHECK: Duration = Duration::from_secs(3);
 
-/// 札のワーカーが、ログインを求める画面で止まっているか (もう分かっていて、片付けの途中のものも)。端末を見られない・どの CLI か控えていない札は
-/// false で、今までどおり期限まで待つ。
-pub fn signed_out(r: &dyn Runner, lease: Option<&Lease>, now: Timestamp) -> bool {
-    lease
-        .filter(|l| l.alive(now))
-        .and_then(|l| l.worker.as_ref())
-        .is_some_and(|w| w.retiring() || asks_login(r, w))
+/// 札のワーカーの端末を見て、待っても版上げ PR ができないわけがあれば返す。端末を見られない・どの CLI か控えていない札は None で、今までどおり期限まで
+/// 待つ。
+pub fn stuck(r: &dyn Runner, lease: Option<&Lease>, now: Timestamp) -> Option<WorkerStuck> {
+    let w = lease.filter(|l| l.alive(now))?.worker.as_ref()?;
+    if w.retiring() {
+        return Some(WorkerStuck::SignedOut);
+    }
+    let term = terminal_of(r, w)?;
+    if finished(&term) {
+        return Some(WorkerStuck::Ended(how_ended(&term)));
+    }
+    asks_login(&term).then_some(WorkerStuck::SignedOut)
 }
 
-/// ワーカーの端末が、いまログインを求めているか (hc は、エージェントがログインを求める画面で止まると `status.kind` を `auth` にする)。
-fn asks_login(r: &dyn Runner, w: &WorkerLeaseRecord) -> bool {
+/// 控えのワーカーの端末の今 (`hc get`)。見られない・もう無い・主が替わった・どの CLI か控えていない札なら None。
+fn terminal_of(r: &dyn Runner, w: &WorkerLeaseRecord) -> Option<Value> {
     let (Some(_), Some(addr)) = (w.cli, &w.terminal) else {
-        return false;
+        return None;
     };
-    matches!(
-        Hc::new(r).get(addr),
-        Ok(Some(t)) if is_terminal_of(&t, w) && t["status"]["kind"] == "auth"
-    )
+    let term = Hc::new(r).get(addr).ok()??;
+    is_terminal_of(&term, w).then_some(term)
+}
+
+/// 端末がログインを求めているか (hc は、エージェントがログインを求める画面で止まると `status.kind` を `auth` にする)。
+fn asks_login(term: &Value) -> bool {
+    term["status"]["kind"] == "auth"
+}
+
+/// 終わった端末の終わり方。
+fn how_ended(term: &Value) -> String {
+    match (term["reason"].as_str(), term["exit_code"].as_i64()) {
+        (Some("killed"), _) => "端末が閉じられた".to_owned(),
+        (_, Some(code)) => format!("終了コード {code}"),
+        _ => "終わり方は分からない".to_owned(),
+    }
 }
 
 /// `hc get` の答えが、控えのワーカーの端末か (core を立て直すと、同じ住所に別の端末がいることがある)。
@@ -1523,24 +1544,17 @@ pub fn replace(
     };
     if !seen.retiring() {
         r.sleep(LOGIN_RECHECK);
-        if !asks_login(r, &seen) {
+        if !terminal_of(r, &seen).is_some_and(|t| asks_login(&t)) {
             return Ok(());
         }
     }
-    // 待っている間に、止められた・取り消された・札が替わったなら、次の回に決め直す
+    let called_off = format!(
+        "{}: release 専用ワーカーを替える直前に止められたか取り消されたので、替えない",
+        repo.key
+    );
     let now = r.now()?;
-    let fresh = repo.load(store, now)?;
-    let pending: BTreeSet<String> = fresh.pending_releases().into_iter().map(|q| q.id).collect();
-    let Some(mut lease) = fresh.lease.filter(|l| {
-        !fresh.circuit.paused
-            && l.alive(now)
-            && l.worker.as_ref() == Some(&seen)
-            && l.intent_ids.iter().any(|id| pending.contains(id))
-    }) else {
-        lines.push(format!(
-            "{}: release 専用ワーカーを替える直前に止められたか取り消されたので、替えない",
-            repo.key
-        ));
+    let Some(mut lease) = held(store, repo, &seen, now)? else {
+        lines.push(called_off);
         return Ok(());
     };
     let mut old = seen;
@@ -1589,6 +1603,12 @@ pub fn replace(
         })?;
         Ok((resolved, prompt))
     });
+    // 片付けて探っている間に止められた・取り消されたなら、札を残して次の回に決め直す (前の端末はもう無いので、起こす所から続く)
+    let now = r.now()?;
+    if held(store, repo, &old, now)?.is_none() {
+        lines.push(called_off);
+        return Ok(());
+    }
     let (resolved, prompt) = match next {
         Ok(next) => next,
         Err(err) => {
@@ -1596,7 +1616,6 @@ pub fn replace(
             return repo.drop_lease();
         }
     };
-    let now = r.now()?;
     let record = WorkerLeaseRecord {
         name: worker_terminal_name(&plan.repo, now),
         terminal: None,
@@ -1626,16 +1645,42 @@ pub fn replace(
     )
 }
 
+/// 止められたか、当たる依頼が全部取り消された・終わったか。GitHub を読んで決めてから、CLI を探り端末を片付けて起こすまでには間がある。
+fn called_off(s: &LocalState, intent_ids: &[String]) -> bool {
+    let pending: BTreeSet<String> = s.pending_releases().into_iter().map(|q| q.id).collect();
+    s.circuit.paused
+        || s.circuit.release_breaker.open
+        || !intent_ids.iter().any(|id| pending.contains(id))
+}
+
+/// `w` のワーカーを替えてよい間だけ、今の札を返す (止められた・取り消された・期限が切れた・札が替わったなら None)。
+fn held(
+    store: &Store,
+    repo: &RepoStore,
+    w: &WorkerLeaseRecord,
+    now: Timestamp,
+) -> Result<Option<Lease>> {
+    let s = repo.load(store, now)?;
+    let held = s
+        .lease
+        .as_ref()
+        .filter(|l| l.alive(now) && l.worker.as_ref() == Some(w) && !called_off(&s, &l.intent_ids));
+    Ok(held.cloned())
+}
+
 /// 前のワーカーの端末 `addr` を終えて消し、作った space を閉じる。Err は、端末を終えたのを確かめられなかった。
 fn end_worker(r: &dyn Runner, old: &WorkerLeaseRecord, addr: &str) -> Result<()> {
     let hc = Hc::new(r);
-    if hc.get(addr)?.is_some_and(|t| is_terminal_of(&t, old)) {
+    let term = hc.get(addr)?;
+    let reassigned = term.as_ref().is_some_and(|t| !is_terminal_of(t, old));
+    if term.is_some() && !reassigned {
         end_terminal(r, &hc, addr)?;
     }
-    // space.close は中の端末も終わらせるので、ほかの端末 (ユーザーが開いた shell など) がいないと確かめられたときだけ閉じる
-    let (machine, ended) = split_addr(addr);
+    // space.close は中の端末も終わらせるので、ほかの端末 (ユーザーが開いた shell や、住所の主が替わった端末) がいないと確かめられたときだけ閉じる
+    let (machine, local) = split_addr(addr);
+    let ended = (!reassigned).then_some(local);
     if let Some(space) = &old.space
-        && appdoc::others(&hc, machine, space, Some(ended)).is_ok_and(|o| o.is_empty())
+        && appdoc::others(&hc, machine, space, ended).is_ok_and(|o| o.is_empty())
     {
         close_space(&HerdrApp::new(r), space, machine);
     }
@@ -1671,9 +1716,12 @@ fn emit_by_hand(
     lines: &mut Vec<String>,
 ) -> Result<()> {
     let key = &repo.key;
+    // 依頼をまとめた回では、この文が全部の会話に届く
     let detail = format!(
-        "この会話で自分で merge・release を進める: pjp mq lease acquire {key} --purpose release で札を取り (その間、ほかの merge は止まる)、この repo の release の手順で版上げ PR の merge とタグまで出したら (上げてよい版は {} まで)、pjp mq lease release {key} --purpose release で返す。次からワーカーに任せるなら、使う CLI にログインしておく (CLI ごとの様子は pjp mq doctor {key})",
-        plan.max_level.name()
+        "この会話で自分で merge・release を進める: pjp mq lease acquire {key} --purpose release で札を取る (その間、ほかの merge は止まる)。{prs} を含む版のタグがもうあれば、ほかの会話が出したので、何もせずに札を返す。無ければ、この repo の release の手順で 1 回だけ出す (上げてよい版は {level} まで。{bump})。済んだら pjp mq lease release {key} --purpose release で返す。次からワーカーに任せるなら、使う CLI にログインしておく (CLI ごとの様子は pjp mq doctor {key})",
+        prs = numbers(&plan.prs),
+        level = plan.max_level.name(),
+        bump = bump_merge_note(plan.bump_pr_auto_merge),
     );
     emit_escalated(store, repo, plan, why, detail, now, lines)
 }
@@ -1712,7 +1760,8 @@ mod tests {
     //! - 端末名と CLI 引数 (claude / agy / codex の model・effort・"default"・max→xhigh 丸め) が規約どおりに組まれる
     //! - cli がどこにも無ければ、使える CLI を claude → agy → codex の順に探す (起動後にログイン切れと分かった CLI は飛ばす)。cli を指定
     //!   したら探らず、別の CLI へも移らない
-    //! - `hc` ワーカー解決が `mq.toml` → `hub.toml` `[child]` / `[child.<cli>]` の順で解決し、CLI/model 未指定・`hub.toml` 構文エラーは fail-closed で拒否する
+    //! - `hc` ワーカー解決が `mq.toml` → `hub.toml` `[child]` / `[child.<cli>]` の順で解決し、指定した CLI の model 未指定・`hub.toml` 構文エラーは
+    //!   fail-closed で拒否する
 
     use std::collections::BTreeSet;
 
@@ -1722,7 +1771,6 @@ mod tests {
         CircuitState, Intent, IntentRecord, MqConfig, ReleaseMode, ReleaseStrategy,
         ReleaseWorkerConfig,
     };
-    use crate::store::LocalState;
     use crate::testutil::{at, caller, merged_pr, observation, tag};
 
     #[test]
@@ -1774,7 +1822,7 @@ mod tests {
             unreachable: BTreeSet::new(),
             bad_lines: 0,
             mirror_has_work: false,
-            worker_signed_out: false,
+            worker_stuck: None,
         };
 
         let decision = decide(at(20), &cfg, &state, &obs);
@@ -1838,6 +1886,7 @@ mod tests {
             max_level: Level::Minor,
             base_tag: "v1.2.0".to_owned(),
             bump_pr_patterns: vec!["VERSION".to_owned()],
+            bump_pr_auto_merge: true,
             worker: ReleaseWorkerConfig::default(),
             intent_ids: vec!["r1".to_owned()],
             targets: Vec::new(),
@@ -2198,6 +2247,7 @@ default_effort = "medium"
             max_level: Level::Minor,
             base_tag: "v1.2.0".to_owned(),
             bump_pr_patterns: vec!["VERSION".to_owned()],
+            bump_pr_auto_merge: true,
             worker: ReleaseWorkerConfig {
                 backend,
                 ..ReleaseWorkerConfig::default()
@@ -2288,6 +2338,7 @@ default_effort = "medium"
             max_level: Level::Minor,
             base_tag: "v1.2.0".to_owned(),
             bump_pr_patterns: vec!["VERSION".to_owned()],
+            bump_pr_auto_merge: true,
             worker: ReleaseWorkerConfig {
                 machine: Some("dev-linux".to_owned()),
                 ..ReleaseWorkerConfig::default()
@@ -2362,6 +2413,7 @@ default_effort = "medium"
             max_level: Level::Minor,
             base_tag: "v1.2.0".to_owned(),
             bump_pr_patterns: vec!["VERSION".to_owned()],
+            bump_pr_auto_merge: true,
             worker: ReleaseWorkerConfig {
                 machine: Some("box-a".to_owned()),
                 ..ReleaseWorkerConfig::default()
