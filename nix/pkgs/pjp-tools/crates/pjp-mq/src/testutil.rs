@@ -1288,8 +1288,10 @@ impl State {
                     .as_deref()
                     .unwrap_or("/remote/home/.local/state/pjp/mq/worker\n");
                 let b64_out = b64_encode(stdout.as_bytes());
-                ok(&json!({"code": 0, "stdout": b64_out, "stderr": "", "timed_out": false})
-                    .to_string())
+                ok(
+                    &json!({"code": 0, "stdout": b64_out, "stderr": "", "timed_out": false})
+                        .to_string(),
+                )
             }
             ["hc", "run", ..] => {
                 s.runs.push(argv.to_vec());

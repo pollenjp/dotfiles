@@ -1879,11 +1879,7 @@ default_effort = "medium"
             Some("box-a/tb1"),
             &["agy".to_owned(), "-i".to_owned(), "prompt".to_owned()],
         );
-        assert!(
-            args.windows(2)
-                .any(|p| p == ["--on", "box-a"]),
-            "{args:?}"
-        );
+        assert!(args.windows(2).any(|p| p == ["--on", "box-a"]), "{args:?}");
         assert!(
             args.windows(2)
                 .any(|p| p == ["--cwd", "/remote/state/pjp/mq/worker"]),

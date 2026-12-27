@@ -1840,7 +1840,8 @@ mod tests {
             assert!(
                 o[1].notes
                     .iter()
-                    .all(|n| n.contains("ConvTree のタブを足さない") || n.contains("MQ のタブを足さない")),
+                    .all(|n| n.contains("ConvTree のタブを足さない")
+                        || n.contains("MQ のタブを足さない")),
                 "表示は pjp-main (ConvTree・MQ の mod は置いていない): {o:?}"
             );
         }
@@ -2281,7 +2282,8 @@ mod tests {
         assert!(
             o[1].notes
                 .iter()
-                .all(|n| n.contains("ConvTree のタブを足さない") || n.contains("MQ のタブを足さない")),
+                .all(|n| n.contains("ConvTree のタブを足さない")
+                    || n.contains("MQ のタブを足さない")),
             "{o:?}"
         );
         // pjp-main を表示している間は、home の layout.error も見る
@@ -2527,7 +2529,8 @@ mod tests {
         assert!(
             o[1].notes
                 .iter()
-                .all(|n| n.contains("ConvTree のタブを足さない") || n.contains("MQ のタブを足さない")),
+                .all(|n| n.contains("ConvTree のタブを足さない")
+                    || n.contains("MQ のタブを足さない")),
             "{o:?}"
         );
         let (o, _, _) = e.run(Mode::Check);
@@ -2811,7 +2814,13 @@ mod tests {
         let (o, out, _) = e.run(APPLY);
         assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
         assert_eq!(e.layout(), expected(COLUMN_JSON));
-        assert!(!o[1].notes.iter().any(|n| n.contains("ConvTree") || n.contains("MQ")), "{o:?}");
+        assert!(
+            !o[1]
+                .notes
+                .iter()
+                .any(|n| n.contains("ConvTree") || n.contains("MQ")),
+            "{o:?}"
+        );
     }
 
     /// 手で直した pjp-main は書かないので、ConvTree の mod が無くなっても子は無い mod を指したまま。※ はそう言い、--force で外す
@@ -2848,10 +2857,7 @@ mod tests {
         e.place_mq(TABS_MOD_JSON);
         let (o, out, calls) = e.run(Mode::Check);
         assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Fix], "{o:?}\n{out}");
-        assert!(
-            o[1].text.contains("増えた node: mq"),
-            "{o:?}"
-        );
+        assert!(o[1].text.contains("増えた node: mq"), "{o:?}");
         assert!(calls.is_empty());
         let (o, out, calls) = e.run(APPLY);
         assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
@@ -2866,7 +2872,8 @@ mod tests {
         assert!(
             o[1].notes
                 .iter()
-                .any(|n| n.contains("MQ のタブを足さない") && n.contains("place が none でない (left)")),
+                .any(|n| n.contains("MQ のタブを足さない")
+                    && n.contains("place が none でない (left)")),
             "{o:?}"
         );
         // 手で直した pjp-main で MQ を失うと stuck 警告が出て、--force で外す
@@ -2905,8 +2912,16 @@ mod tests {
         );
         // convo・mq の子がもうある column は替えない (二重にしない)
         for (json, t, m) in [
-            (r#"{"id":"sidebar-lists","type":"column","children":[{"id":"convo"},{"id":"spaces"},{"id":"agents"}]}"#, true, false),
-            (r#"{"id":"sidebar-lists","type":"column","children":[{"id":"mq"},{"id":"spaces"},{"id":"agents"}]}"#, false, true),
+            (
+                r#"{"id":"sidebar-lists","type":"column","children":[{"id":"convo"},{"id":"spaces"},{"id":"agents"}]}"#,
+                true,
+                false,
+            ),
+            (
+                r#"{"id":"sidebar-lists","type":"column","children":[{"id":"mq"},{"id":"spaces"},{"id":"agents"}]}"#,
+                false,
+                true,
+            ),
         ] {
             let mut v = OValue::parse(json).unwrap();
             assert!(!stack_lists(&mut v, t, m));
@@ -3048,7 +3063,11 @@ mod tests {
         if !parity::available() {
             return;
         }
-        for (base, tree, mq) in [(BASE_JSON, false, false), (SIDE_JSON, true, false), (SIDE_JSON, true, true)] {
+        for (base, tree, mq) in [
+            (BASE_JSON, false, false),
+            (SIDE_JSON, true, false),
+            (SIDE_JSON, true, true),
+        ] {
             let e = Env::new();
             if tree {
                 e.place_tree(TABS_MOD_JSON);

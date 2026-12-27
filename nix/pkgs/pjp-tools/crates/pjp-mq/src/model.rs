@@ -3584,7 +3584,10 @@ mod tests {
             .into_iter()
             .filter(|k| *k != "dir")
             .collect();
-        assert!(!keys.contains("dir"), "repo 見本に dir を書かない: {keys:?}");
+        assert!(
+            !keys.contains("dir"),
+            "repo 見本に dir を書かない: {keys:?}"
+        );
         for k in MERGE_KEYS
             .iter()
             .chain(&scalar_release_keys)
@@ -4646,7 +4649,10 @@ allowed_actors = ["charlie"]
     #[test]
     fn user_mq_template_parses_and_does_not_clobber_configured_repos() {
         let tpl = include_str!("../assets/user-mq.toml");
-        assert!(tpl.contains("# dir = "), "手元見本に [release.worker].dir の例がある");
+        assert!(
+            tpl.contains("# dir = "),
+            "手元見本に [release.worker].dir の例がある"
+        );
         let u = UserConfig::parse(tpl, "user-mq.toml").unwrap();
         assert!(u.defaults.is_empty());
         assert_eq!(u.idle_seconds, Some(crate::worker::IDLE_SECS));
