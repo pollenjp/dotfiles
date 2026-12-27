@@ -5172,13 +5172,14 @@ enabled = true
         assert_eq!(HostWorker::parse(&crlf, "mq.host.toml").unwrap(), want);
         // 頭のコメントの無いものは、手で書いたもの
         let by_hand = "schema = 1\r\n[release.worker]\r\ncli = \"claude\"\r\nmodel = \"claude-opus-5-6\"\r\neffort = \"high\"\r\n";
-        assert_eq!(
-            HostWorker::parse(by_hand, "mq.host.toml").unwrap(),
-            HostWorker {
-                deployed: false,
-                ..want
-            }
-        );
+        let hand = HostWorker {
+            deployed: false,
+            ..want
+        };
+        // Windows のエディターが付ける BOM があっても読む
+        for text in [by_hand.to_owned(), format!("\u{feff}{by_hand}")] {
+            assert_eq!(HostWorker::parse(&text, "mq.host.toml").unwrap(), hand);
+        }
 
         let full = "cli = \"agy\"\nmodel = \"gemini-4-neon-high\"\neffort = \"low\"\n";
         for (bad, wants) in [
