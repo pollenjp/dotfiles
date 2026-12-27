@@ -70,11 +70,11 @@ skip_main_ci_on_same_tree = true
 enabled = false
 # 1 日あたりの自動起動上限 (日本時間の日付境界。0 なら起動不可。手元は小さい値のみ。当日中の手動リセットは `pjp mq resume <R>`)
 daily_limit = 3
-# ワーカーで起動する CLI (claude・agy・codex。省略時は ~/.config/pjp/mq.toml → ~/.config/pjp/hub.toml の [child].default_cli を参照し、どちらも未指定なら自動起動せず escalated で元会話へ返す。Orca バックエンドは claude のみ)
+# ワーカーで起動する CLI (claude・agy・codex。省略時は、手元の ~/.config/pjp/mq.host.toml (このホストだけの値) → ~/.config/pjp/mq.toml → ~/.config/pjp/hub.toml の [child].default_cli。どこにも無ければ、claude → agy → codex の順に、ログイン済みのものを探す。使えるものが無ければ、元の会話が自分で進めるよう返す。Orca バックエンドは claude のみ)
 # cli = "claude"
-# ワーカーで使うモデル名 (省略時は ~/.config/pjp/mq.toml → ~/.config/pjp/hub.toml の [child.<cli>].model を参照し、どちらも未指定なら自動起動せず escalated で元会話へ返す。CLI 側の既定モデルを使うときは "default" を明示する)
+# ワーカーで使うモデル名 (cli と組で書く。使うのは、決まった cli と同じ cli を書いた所の値だけで、cli を書かずにここへ書けるのは "default" だけ。省略時は手元の同じ cli の値 → ~/.config/pjp/hub.toml の [child.<cli>].model。それも無ければ、探して選んだ CLI では agent-selector の既定、指定した CLI では自動起動せず escalated で元会話へ返す。"default" は CLI 側の既定モデル)
 # model = "default"
-# ワーカーの effort (low・medium・high・xhigh・max。省略時は ~/.config/pjp/hub.toml の [child.<cli>].default_effort → [child].default_effort → 既定 high。さらに hub.toml の max_effort で上限キャップ。手元は低い値のみ)
+# ワーカーの effort (low・medium・high・xhigh・max。省略時は、~/.config/pjp/mq.host.toml の cli で起こすならその effort、ほかは ~/.config/pjp/hub.toml の [child.<cli>].default_effort → [child].default_effort → 既定 high。さらに hub.toml の max_effort で上限キャップ。手元は低い値のみ)
 # effort = "high"
 # ワーカーを起動する hc の machine 名または Orca の environment 名 (省略時は自動/local)
 # machine = "local"
