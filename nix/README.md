@@ -4137,6 +4137,14 @@ claude-skills の `docs/superpowers/specs/2026-11-13-lang-prefs-pack-design.md` 
 [溢れたリンクを会話のトップページに残す](#溢れたリンクを会話のトップページに残す)。登録は上と同じ
 `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.Stop` に 1 件（matcher なし・`async: true`）足す。
 
+#### `~/h` ハブ向けの子完了通知監視フック (`child-watch`)
+
+`./nix/scripts/bootstrap-claude-hook.sh` が `hooks.Stop` に exec form の `pjp hub child-watch stop --agent claude`（matcher なし・timeout 10）を
+1 件登録する（dotfiles-private の ADR 189）。`HC_TERMINAL_ID` 未設定の非 herdr 会話ではファイル I/O・サブプロセス起動なしで即 0 終了（空 stdout）し、
+`~/h` ハブで未片付けの `live` な子がいるときだけハブ端末ごとに 1 本の切り離し裏監視 (`pjp hub child-watch watch`) を起こしてリモート子の完了・停止遷移を
+順向き `hc get` で検知し、ハブの idle 後にローカル `hc send` で起こす。同じ仕組みを Antigravity (`bootstrap-agy-hooks.sh` の `dotfiles-child-watch`)・
+Codex CLI (`bootstrap-codex-hooks.sh` の `hooks.Stop`) にもグローバル登録している。
+
 ### statusLine
 
 Claude Code の下端に出る 1 行（`nix/files/claude/statusline-command.sh`）。
@@ -5972,7 +5980,7 @@ Google の Antigravity CLI（`agy`）は、リリースの頻度が `flake.lock`
   - `agy-git`: `GIT_CONFIG_*` を渡して `agy` を起動するラッパー。fish の abbr / bash の alias の `a`・`agy-selector` は `agent-selector agy` を呼ぶ（既定で `agy-git --model gemini-4-neon-high --dangerously-skip-permissions`）
 - 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
   - `bootstrap-agy-skills.sh` (order 55): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `agy` 向けに実体展開（無効 skill・非対象除外、旧 symlink の安全な移行・掃除）と `rules/*.md` の条件展開＋Antigravity 形式変換 (`trigger: glob` + クォート付き `globs:` / `trigger: always_on`)・削除分掃除
-  - `bootstrap-agy-hooks.sh` (order 50): `~/.gemini/config/hooks.json` の `dotfiles-*` キーのみ部分管理（他キーと順序を維持、変更時のみ退避）。guard と念押しはキー `dotfiles-hooks` 1 つに、`PreToolUse`・`PostToolUse`・`PreInvocation` の入口（`bash-hooks.sh <event> agy`）を 1 件ずつ登録する。agy は合う hook を 1 本ずつ順に起こすので、1 本ずつ登録すると hook の数だけ待つ（dotfiles-private の ADR 176）。agy はキーの名前の順に流すので、`dotfiles-ask-reason` の後ろ、`dotfiles-op-reason` の前に流れる。`dotfiles-compact-guard` は `pjp hub compact-guard pre-invocation` / `stop`（timeout 10）を登録し、全会話の早期警告（残量 `<= 25%` または未取得時 `>= 300k` tokens、`metadata.user_markdown` 付き）・反復崩壊ブレーキ（同一行 3 連続で強制停止）と、ハブ（`~/o`・`~/h` かつ `ORCA_TERMINAL_HANDLE` / `HC_TERMINAL_ID`）での `Stop` 後自動 `/compact` 送信を行う。`statusline-command.sh` が残量 % を `${XDG_STATE_HOME:-~/.local/state}/pjp/agy-context/<session_id>.json` へ控えて連携する
+  - `bootstrap-agy-hooks.sh` (order 50): `~/.gemini/config/hooks.json` の `dotfiles-*` キーのみ部分管理（他キーと順序を維持、変更時のみ退避）。guard と念押しはキー `dotfiles-hooks` 1 つに、`PreToolUse`・`PostToolUse`・`PreInvocation` の入口（`bash-hooks.sh <event> agy`）を 1 件ずつ登録する。agy は合う hook を 1 本ずつ順に起こすので、1 本ずつ登録すると hook の数だけ待つ（dotfiles-private の ADR 176）。agy はキーの名前の順に流すので、`dotfiles-ask-reason` の後ろ、`dotfiles-op-reason` の前に流れる。`dotfiles-compact-guard` は `pjp hub compact-guard pre-invocation` / `stop`（timeout 10）を登録し、全会話の早期警告（残量 `<= 25%` または未取得時 `>= 300k` tokens、`metadata.user_markdown` 付き）・反復崩壊ブレーキ（同一行 3 連続で強制停止）と、ハブ（`~/o`・`~/h` かつ `ORCA_TERMINAL_HANDLE` / `HC_TERMINAL_ID`）での `Stop` 後自動 `/compact` 送信を行う。`statusline-command.sh` が残量 % を `${XDG_STATE_HOME:-~/.local/state}/pjp/agy-context/<session_id>.json` へ控えて連携する。`dotfiles-child-watch` は `pjp hub child-watch stop`（timeout 10）を登録し、`~/h` ハブで未片付けの `live` な子がいるときだけハブ端末ごとに 1 本の切り離し裏監視 (`pjp hub child-watch watch`) を起こして子の完了・停止遷移を順向き `hc get` で検知し、ハブの idle 後にローカル `hc send` で起こす（dotfiles-private の ADR 189）
 - guard は、Claude Code の guard の判定をそのまま使い、入口が入力の形（`run_command` の `CommandLine`・書き込みの道具のパス）を直して流し、最初に止めた guard のわけを返す（[フックの登録](#フックの登録冪等更新時も毎回走る)の入口と同じく、1 本が落ちても・遅くても、ほかの guard の「止める」は返る）。`run_command` の `Cwd`（コマンドが走る dir）が在る dir なら、それを guard の cwd にする（`git push` の押す先を読む guard が、その dir の repo を見る）。[public 語彙の関門](#public-な-repo-へ出す前に業務や-private-の語を確かめるフック)（`public-vocab-guard.sh`）も `run_command` で流す
 - 念押しの hook（nudge）は、Claude Code の念押し（[解説動画](#解説動画を作る場面を知らせるフック)・[assignee](#pr-に-gh-の認証ユーザーを-assignee-で付けさせるフック)・[言語の skill](#作り始め依存を足すコマンドで読む-skill-を知らせるフック)・[走り切り](#方針を承認したら-pr-まで走り切らせるフック)・[Notion の認証](#素の-ntn-と-ntn-の認証の失敗で-notion-の認証の決まりを知らせるフック)）の判定をそのまま使い、入口が入力の形を直して流す（判定は二重に持たない）。
   agy の PostToolUse には、Claude Code の `additionalContext` に当たる、文脈に文を差し込む口が無い（出力は道具の結果を差し替える `overwriteResult` だけ）。
@@ -6013,7 +6021,7 @@ OpenAI の Codex CLI（`codex`）は `home/modules/packages.nix` が `nix/pkgs/c
 - 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
   - `bootstrap-codex-skills.sh` (order 55): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体展開
   - `bootstrap-codex-config.sh` (order 50): `~/.codex/config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "tab"`, `submit = "enter"`) を部分管理（他設定とコメントを保持、変更時のみ退避）。hc send (herdr の space 間のやり取り・`pjp child send`) は貼り付けて Enter で送るので、Enter は作業中でもすぐ送る submit にしておく (Enter を queue にすると、作業中の Codex には積まれるだけでターンが終わるまで届かない)。Ctrl+Enter は submit に入れない (Windows の herdr-app の上では、改行を含む文を貼ると行の区切りが Ctrl+Enter として届き、1 行ごとに送ってしまうため。Linux も Windows と同じ値にする)。前の値 (`queue = "enter"`, `submit = "ctrl-enter"`・`submit = ["enter", "ctrl-enter"]`) は `--update` で書き換わる
-  - `bootstrap-codex-hooks.sh` (order 50): `~/.codex/hooks.json` の `PreToolUse`・`PostToolUse` の dotfiles のコマンド登録のみを部分管理（他設定を保持、変更時のみ退避）。guard と念押しは、event ごとに入口（`bash-hooks.sh <event> codex`）を 1 件だけ登録する（[フックの登録](#フックの登録冪等更新時も毎回走る)の入口と同じ。道具を 1 回使うたびに起きるプログラムが、hook の数だけ増えない）
+  - `bootstrap-codex-hooks.sh` (order 50): `~/.codex/hooks.json` の `PreToolUse`・`PostToolUse`・`Stop` の dotfiles のコマンド登録のみを部分管理（他設定を保持、変更時のみ退避）。guard と念押しは、event ごとに入口（`bash-hooks.sh <event> codex`）を 1 件だけ登録する（[フックの登録](#フックの登録冪等更新時も毎回走る)の入口と同じ。道具を 1 回使うたびに起きるプログラムが、hook の数だけ増えない）。`Stop` には `~/h` ハブ向け子完了通知監視の `pjp hub child-watch stop --agent codex`（timeout 10・dotfiles-private の ADR 189）を登録する
 - guard は、Claude Code の guard の判定をそのまま使い、入口がツール名と引数を直して流す。シェル（`Bash`。古い版の `shell`・`exec_command`・`shell_command` も）は `tool_input.command` を、`tool_input.workdir` が在る dir ならそれを cwd にする。
   ファイルの編集の `apply_patch` は、patch の文（`tool_input.command`。版によって `input`・`patch`・`raw_input`）の `*** Add File:`・`*** Move to:` を Write、`*** Update File:`・`*** Delete File:` を Edit に直し、ファイルごとに guard を流す（どれかが止めれば止める）。
   Codex の matcher は `apply_patch` を `Write`・`Edit` の名でも当てるので、その名で patch が来ても同じに読む。書き先を見る guard（`docs-guard.sh`・`nix-managed-guard.sh`）も `apply_patch` で流し、
