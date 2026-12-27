@@ -40,7 +40,11 @@
 #     読めなければ、何も出さずに exit 2 (わけは stderr)
 #   - --json --offline は curl も gh も呼ばずに、固定した版だけを同じ形の 1 行で出す (newer は null、datesChecked は false)。
 #     releases.json や見送りの一覧が読めなければ何も出さずに exit 2。--json の無い --offline は exit 2
-#   - 1 回の確かめで gpgv が無ければ、gh を呼ばずに exit 2
+#   - 1 回の確かめで gpgv が無ければ、gh を呼ばずに exit 2 (nixpkgs の gnupg を借りて流す形を出す)
+#   - --pinned-only は固定した版だけを確かめる: 猶予がたった新しい版があっても、release の一覧が読めなくても exit 0 で、新しい版は
+#     問い合わせず何も出さない。照合 (digest・SHASUMS256.txt の行・署名・release の有る無し) が合わなければ exit 1、確かめられなければ (鍵が
+#     使えないときも) exit 2、両方なら 1。見送りの一覧の書き損じは exit 2 で、固定した版以下の行は消してよいと出す。--json と一緒なら
+#     gh を呼ばずに exit 2
 #   - 知らない引数・引数が多すぎるときは exit 2、-h は使い方を出して exit 0。gh と curl に stdin を渡さない
 #
 # ## 本物の curl と gh を見せない
@@ -270,7 +274,8 @@ EOF
   # gh-calls に足し、stdin を読み切って gh-stdin に足す。
   #   releases   <case>/gh/releases.json (新しく作った順の release の一覧) の先頭から変数 first 件。無ければ別名が null と NOT_FOUND の誤り
   #   pinned     <case>/gh/pinned.json の release。変数 a<番号>・sums・sig の名前の asset を、その別名の nodes に入れる (無い asset は空)。
-  #              pinned.json が無ければ release が null (errors なし)。FAKE_GH_FAIL_PINNED があれば別名が null と誤り
+  #              pinned.json が無ければ release が null (errors なし)。FAKE_GH_FAIL_PINNED があれば別名が null と誤り。
+  #              FAKE_GH_FAIL_RELEASE があれば release だけが null と誤り (GitHub の一部だけの失敗)
   #   FAKE_GH_FAIL があれば、data の無い失敗 (stderr に gh: HTTP 502、終了コード 1)
   {
     printf '#!%s\n' "${BASH}"
@@ -315,6 +320,9 @@ errors='[]'
 if [[ ${parts} == *pinned* ]]; then
   if [[ -n ${FAKE_GH_FAIL_PINNED-} ]]; then
     data=$(jq -c '.pinned = null' <<<"${data}")
+    errors=$(jq -c '. + [{path: ["pinned", "release"], message: "Something went wrong while executing your query."}]' <<<"${errors}")
+  elif [[ -n ${FAKE_GH_FAIL_RELEASE-} ]]; then
+    data=$(jq -c '.pinned = {release: null}' <<<"${data}")
     errors=$(jq -c '. + [{path: ["pinned", "release"], message: "Something went wrong while executing your query."}]' <<<"${errors}")
   elif [[ -f ${FAKE_DIR}/gh/pinned.json ]]; then
     rel=$(jq -c '{tagName, isDraft, isPrerelease, url}' "${FAKE_DIR}/gh/pinned.json")
@@ -656,7 +664,8 @@ CHECK_CLAUDE_CODE_GRACE_DAYS=07 run "${d}"
 d2=$(new_case c15b)
 RUN_SYS_BIN=${no_gpg_bin} run "${d2}"
 if [[ $(rc "${d}") == 2 ]] && ! gh_called "${d}" && seen "${d}" -F '猶予の日数が読めません (CHECK_CLAUDE_CODE_GRACE_DAYS=07)' \
-  && [[ $(rc "${d2}") == 2 ]] && ! gh_called "${d2}" && seen "${d2}" -F 'gpg が見つかりません'; then
+  && [[ $(rc "${d2}") == 2 ]] && ! gh_called "${d2}" && seen "${d2}" -F 'gpg が見つかりません' \
+  && seen "${d2}" -F 'nix shell --inputs-from ./nix nixpkgs#gnupg --command nix/scripts/check-claude-code-version.sh'; then
   ok "猶予の日数が読めない・1 回の確かめで gpg が無いときは exit 2"
 else
   ng "猶予の日数と gpg" "rc=$(rc "${d}")/$(rc "${d2}") $(outerr "${d}") / $(outerr "${d2}")"
@@ -729,6 +738,98 @@ if [[ $(rc "${d}") == 2 ]] && seen "${d}" -F '不明な引数です: --bogus' &&
   ok "知らない引数・多すぎる引数は exit 2、-h は使い方を出して exit 0"
 else
   ng "引数" "rc=$(rc "${d}")/$(rc "${d2}")/$(rc "${d3}") $(outerr "${d}")"
+fi
+
+# 20. --pinned-only: 猶予がたった新しい版・猶予の中の版があっても exit 0 で、新しい版のことは何も出さない。GitHub には固定した版の
+#     release だけを問い合わせる (欄は pinned だけで、一覧の件数の変数 first も無い) ので、release の一覧が読めなくても確かめられる。
+#     ファイルの引数の後ろに置いても効く
+d=$(new_case c20)
+add_release "${d}" v2.1.356 20
+add_release "${d}" v2.1.360 2
+GITHUB_ACTIONS=true run "${d}" --pinned-only
+d2=$(new_case c20b)
+rm "${d2}/gh/releases.json"
+run "${d2}" "${d2}/releases.json" --pinned-only
+if [[ $(rc "${d}") == 0 ]] && [[ $(grep -c '^同じ: 2.1.354 の claude-' "${d}/out") == 5 ]] \
+  && seen "${d}" -xF "署名: 2.1.354 の SHASUMS256.txt は Anthropic の鍵 (${fpr_a}) の署名で確かめた" \
+  && seen "${d}" -xF '固定した版の asset と SHASUMS256.txt (署名) は変わっていない (--pinned-only: 新しい版は見ていない)。' \
+  && ! seen "${d}" -F '2.1.356' && ! seen "${d}" -F '2.1.360' && ! seen "${d}" '^::' \
+  && [[ $(grep -c '' "${d}/gh-calls") == 1 ]] && grep -q ' | pinned$' "${d}/gh-calls" && ! grep -qF 'first=' "${d}/gh-calls" \
+  && [[ $(rc "${d2}") == 0 ]] && [[ $(grep -c '^同じ: ' "${d2}/out") == 5 ]]; then
+  ok "--pinned-only は、猶予がたった新しい版があっても release の一覧が読めなくても exit 0 (固定した版の release だけを問い合わせる)"
+else
+  ng "--pinned-only" "rc=$(rc "${d}")/$(rc "${d2}") gh=$(cat "${d}/gh-calls" 2>/dev/null) $(outerr "${d}") / $(outerr "${d2}")"
+fi
+
+# 21. --pinned-only でも照合は減らない: digest の違い・SHASUMS256.txt の行が無い・署名が合わない・release が無いは exit 1 (::error の行も)
+d=$(new_case c21)
+put_pinned "${d}" '.assets["claude-win32-x64.zip"].digest = "sha256:0123"'
+GITHUB_ACTIONS=true run "${d}" --pinned-only
+d2=$(new_case c21b)
+put_sums "${d2}" "${pinned}" '/claude-win32-x64.zip/d'
+run "${d2}" --pinned-only
+d3=$(new_case c21c)
+sign_sums "${d3}" "${pinned}" "${fpr_b}"
+run "${d3}" --pinned-only
+d4=$(new_case c21d)
+rm "${d4}/gh/pinned.json"
+run "${d4}" --pinned-only
+if [[ $(rc "${d}") == 1 ]] && seen "${d}" -F '::error title=Claude Code の固定した版::2.1.354 の claude-win32-x64.zip の digest (sha256:0123) が、固定した値' \
+  && [[ $(rc "${d2}") == 1 ]] && seen "${d2}" -F 'SHASUMS256.txt の claude-win32-x64.zip の行 (無い) が、固定した値' \
+  && [[ $(rc "${d3}") == 1 ]] && seen "${d3}" -F "の署名で確かめられない: Anthropic の鍵の署名でない (NO_PUBKEY ${fpr_b:24:16})" \
+  && [[ $(rc "${d4}") == 1 ]] && seen "${d4}" -F '固定した版の release v2.1.354 が GitHub に無い'; then
+  ok "--pinned-only でも、digest の違い・SHASUMS256.txt の行が無い・署名が合わない・release が無いは exit 1"
+else
+  ng "--pinned-only の照合" "rc=$(rc "${d}")/$(rc "${d2}")/$(rc "${d3}")/$(rc "${d4}") $(outerr "${d}") / $(outerr "${d2}") / $(outerr "${d3}") / $(outerr "${d4}")"
+fi
+
+# 22. --pinned-only で確かめられない: data の無い失敗・固定した版の release の失敗 (release だけが null で誤りの付いた応答も)・SHASUMS256.txt を
+#     落とせない・鍵が違うときは exit 2。合わないのと両方なら exit 1 で、どちらも出す
+d=$(new_case c22)
+FAKE_GH_FAIL=1 run "${d}" --pinned-only
+d2=$(new_case c22b)
+FAKE_GH_FAIL_PINNED=1 run "${d2}" --pinned-only
+d3=$(new_case c22c)
+rm "$(sums_path "${d3}" "${pinned}")"
+run "${d3}" --pinned-only
+d4=$(new_case c22d)
+cp "${work}/key-b.asc" "${d4}/release-key.asc"
+run "${d4}" --pinned-only
+d5=$(new_case c22e)
+put_pinned "${d5}" '.assets["claude-win32-x64.zip"].digest = "sha256:0123"'
+rm "$(sums_path "${d5}" "${pinned}")"
+run "${d5}" --pinned-only
+d6=$(new_case c22f)
+FAKE_GH_FAIL_RELEASE=1 run "${d6}" --pinned-only
+if [[ $(rc "${d}") == 2 ]] && seen "${d}" -xF '!! GitHub を読めませんでした (gh api graphql):' \
+  && [[ $(rc "${d2}") == 2 ]] && seen "${d2}" -F 'release v2.1.354 を読めない' \
+  && [[ $(rc "${d3}") == 2 ]] && seen "${d3}" -F '2.1.354 の SHASUMS256.txt を落とせない' \
+  && ! seen "${d3}" -F '固定した版の asset と SHASUMS256.txt (署名) は変わっていない' \
+  && [[ $(rc "${d4}") == 2 ]] && seen "${d4}" -F "の主鍵の指紋が ${fpr_a} だけでない (${fpr_b})" && [[ $(grep -c '^同じ: ' "${d4}/out") == 5 ]] \
+  && [[ $(rc "${d5}") == 1 ]] && seen "${d5}" -F 'の digest (sha256:0123) が' && seen "${d5}" -F 'SHASUMS256.txt を落とせない' \
+  && [[ $(rc "${d6}") == 2 ]] && seen "${d6}" -F 'release v2.1.354 を読めない (gh api graphql: Something went wrong while executing your query.)' \
+  && ! seen "${d6}" -F 'GitHub に無い'; then
+  ok "--pinned-only で確かめられなければ (鍵が違うときも) exit 2 (release だけが null で誤りの付いた応答も。合わないのと両方なら 1 で、どちらも出す)"
+else
+  ng "--pinned-only で確かめられない" "rc=$(rc "${d}")/$(rc "${d2}")/$(rc "${d3}")/$(rc "${d4}")/$(rc "${d5}")/$(rc "${d6}") $(outerr "${d}") / $(outerr "${d2}") / $(outerr "${d3}") / $(outerr "${d4}") / $(outerr "${d5}") / $(outerr "${d6}")"
+fi
+
+# 23. --pinned-only と見送りの一覧・--json: 書き損じは gh を呼ばずに exit 2。固定した版以下の行は消してよいと出すだけ。--json と一緒なら
+#     gh を呼ばずに exit 2
+d=$(new_case c23)
+printf '2.1.356\n' >"${d}/skipped-versions.txt"
+run "${d}" --pinned-only
+d2=$(new_case c23b)
+printf '2.1.340 前に見送った\n2.1.356 試したら PowerShell tool が起動しなかった\n' >"${d2}/skipped-versions.txt"
+run "${d2}" --pinned-only
+d3=$(new_case c23c)
+run "${d3}" --pinned-only --json
+if [[ $(rc "${d}") == 2 ]] && ! gh_called "${d}" && seen "${d}" -F '!! 見送りの一覧の 1 行目が読めません (' \
+  && [[ $(rc "${d2}") == 0 ]] && seen "${d2}" -F 'の 2.1.340 は固定した版 (2.1.354) 以下なので、消してよい' && ! seen "${d2}" -F '2.1.356' \
+  && [[ $(rc "${d3}") == 2 ]] && ! gh_called "${d3}" && [[ ! -s ${d3}/out ]] && seen "${d3}" -F -- '--pinned-only は --json と一緒に使えません'; then
+  ok "--pinned-only: 見送りの一覧の書き損じは exit 2、固定した版以下の行は消してよいと出す。--json と一緒なら exit 2"
+else
+  ng "--pinned-only と見送りの一覧・--json" "rc=$(rc "${d}")/$(rc "${d2}")/$(rc "${d3}") $(outerr "${d}") / $(outerr "${d2}") / $(outerr "${d3}")"
 fi
 
 echo "== ${pass} passed, ${fail} failed"

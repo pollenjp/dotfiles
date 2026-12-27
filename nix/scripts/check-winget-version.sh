@@ -5,6 +5,7 @@
 # 入れる Git for Windows・GitHub CLI・PowerShell 7・Visual Studio Build Tools・rustup) が、winget の最新に追いついているかを確かめる。
 #
 #   check-winget-version.sh <名前> [<pins.json か Install-Bootstrap.ps1> [<skipped-versions.txt>]]
+#   check-winget-version.sh --pinned-only <名前> [<pins.json か Install-Bootstrap.ps1> [<skipped-versions.txt>]]
 #   check-winget-version.sh --json [--dates] <名前> [<pins.json か Install-Bootstrap.ps1> [<skipped-versions.txt>]]
 #   check-winget-version.sh --json --offline <名前> [<pins.json か Install-Bootstrap.ps1> [<skipped-versions.txt>]]
 #
@@ -40,9 +41,8 @@
 # 管理者でない PC は MSI。7.7 からは MSI が無く、MSIX は別の package (Microsoft.PowerShell) なので、どちらの上げ先にもならない
 # (dotfiles-private の docs/adr/111_win_runner_without_gh_*)。次の線に移すときは、series_re と固定した版を一緒に上げる。
 #
-# GitHub Actions の winget-versions (.github/workflows/winget-versions.yml) が週 1 回と PR で、名前ごとの
-# job で流し、落ちることで知らせる (TKT-110・TKT-156)。win/ は flake からは見えない (ADR 010) ので、
-# flake check ではなく checkout の上で走らせる。手元でも打てる (gh のログインが要る)。
+# 手元で打つ (gh のログインが要る)。CI (.github/workflows/winget-versions.yml) は --pinned-only を流す。書いた版が winget に無ければ落ち、
+# 新しい版があっても落ちない。win/ は flake からは見えない (ADR 010) ので、flake check ではなく checkout の上で走らせる。
 #
 # ## 出た日
 #
@@ -97,6 +97,9 @@
 #   v<X.Y.Z> の形でない)・取った release に winget に載る側のものが無い。出し方や付け方が変わると、版も
 #   出た日も引けない
 #
+# --pinned-only は、このうち初めの 2 つ (固定した版かパッケージが winget-pkgs に無い) だけを確かめる。残りはどれも新しい版を読み落とさない
+# ための見張りなので見ず、新しい版のことは何も出さない (見送りの一覧は、書き損じと、消してよい行を見るために読む)。
+#
 # ## JSON の口 (--json)
 #
 # 固定した版より新しい winget の版を、JSON 1 つで stdout に出す (知らせるか・猶予がたったかは決めない)。
@@ -130,7 +133,7 @@
 # GitHub は gh api graphql で読む (REST を版ごとに打つと、版の多い名前で 10 秒を超えた)。
 #
 # 1. winget-pkgs の manifest のディレクトリの今の木 (版の一覧)。出た日を引くとき (--json の無いときと --dates) は、release で数える
-#    名前なら同じ問い合わせに GitHub の release の一覧も入れる
+#    名前なら同じ問い合わせに GitHub の release の一覧も入れる。--pinned-only は版の一覧だけで終わる
 # 2. winget-pkgs に載った日で数える名前に見送っていない新しい版があれば、版ごとの history (版のディレクトリを触った commit。新しい順に
 #    100 件) を、境目 (今から history_days 日前) より後の commit だけたどって引く。同じ問い合わせで、境目の master の commit とその木の
 #    版のディレクトリも読む。境目の commit そのものは数えない (since は境目の時刻を含む)
@@ -179,6 +182,7 @@ Windows で winget の版を固定しているものが、winget の最新に追
 
 使い方:
   check-winget-version.sh <名前> [<pins.json か Install-Bootstrap.ps1> [<skipped-versions.txt>]]
+  check-winget-version.sh --pinned-only <名前> [<pins.json か Install-Bootstrap.ps1> [<skipped-versions.txt>]]
   check-winget-version.sh --json [--dates] <名前> [<pins.json か Install-Bootstrap.ps1> [<skipped-versions.txt>]]
   check-winget-version.sh --json --offline <名前> [<pins.json か Install-Bootstrap.ps1> [<skipped-versions.txt>]]
 
@@ -186,10 +190,12 @@ Windows で winget の版を固定しているものが、winget の最新に追
   固定した版の既定は repo の win/pins.json、見送りの一覧の既定は win/<名前>/skipped-versions.txt。
   git・gh・pwsh・vs-buildtools・rustup は win/bootstrap/Install-Bootstrap.ps1 と win/bootstrap/skipped-versions/<名前>.txt。
 
+  --pinned-only: 固定した版が winget にあるかだけを確かめる (新しい版は見ない)
   --json:     固定した版より新しい winget の版を JSON で出す (知らせるかは決めない。--dates で出た日も引く)
   --offline:  --json で、ネットワークを使わずに固定した版とパッケージ ID だけを出す (newer は null)
 
-終了コード: 0 = 知らせることは無い (--json は出せた)、1 = 知らせることがある、2 = 確かめられなかった
+終了コード: 0 = 知らせることは無い (--json は出せた)、1 = 知らせることがある (--pinned-only なら、固定した版が winget に無い)、
+2 = 確かめられなかった
 EOS
 }
 
@@ -197,6 +203,7 @@ args=()
 json=0
 with_dates=0
 offline=0
+pinned_only=0
 for arg in "$@"; do
   case ${arg} in
     -h | --help)
@@ -206,6 +213,7 @@ for arg in "$@"; do
     --json) json=1 ;;
     --dates) with_dates=1 ;;
     --offline) offline=1 ;;
+    --pinned-only) pinned_only=1 ;;
     -*)
       echo "不明な引数です: ${arg}" >&2
       usage >&2
@@ -230,6 +238,11 @@ if ((offline && ! json)); then
 fi
 if ((offline && with_dates)); then
   echo "--offline と --dates は一緒に使えません (出た日はネットワークで引く)。" >&2
+  usage >&2
+  exit 2
+fi
+if ((pinned_only && json)); then
+  echo "--pinned-only は --json と一緒に使えません (--json は新しい版を出す口)。" >&2
   usage >&2
   exit 2
 fi
@@ -757,6 +770,28 @@ wait_note() {
   annotate notice "$1"
 }
 
+# 固定した版以下になった見送りの行は、消してよいと出す (落とさない)
+note_stale_skips() {
+  local i
+  for i in "${!skipped_versions[@]}"; do
+    if ! newer_than "${skipped_versions[i]}" "${pinned}"; then
+      echo "  ※ 見送りの一覧の ${skipped_versions[i]} は固定した版 (${pinned}) 以下なので、消してよい"
+    fi
+  done
+}
+
+# 知らせること (findings) があれば、GitHub Actions の中では ::error の行にも出して、exit 1 で終わる
+exit_if_findings() {
+  local f
+  if ((${#findings[@]} == 0)); then
+    return 0
+  fi
+  for f in "${findings[@]}"; do
+    annotate error "${f}"
+  done
+  exit 1
+}
+
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/check-winget-version.XXXXXX")
 trap 'rm -rf "${tmp}"' EXIT
 
@@ -805,9 +840,9 @@ only_not_found() {
       | ($t | all(. == "NOT_FOUND")) and ($need == 0 or ($t | length) > 0))' "$1" &>/dev/null
 }
 
-# 出た日を引くか (--json の無いときと --dates)。引くなら、1 回目の問い合わせに release の一覧を入れる (release で数える名前)
+# 出た日を引くか (引数の無いときと --dates)。引くなら、1 回目の問い合わせに release の一覧を入れる (release で数える名前)
 need_dates=0
-if ((! json || with_dates)); then
+if ((with_dates || (! json && ! pinned_only))); then
   need_dates=1
 fi
 
@@ -1144,10 +1179,13 @@ fi
 if [[ -n ${series_desc} ]]; then
   list+=" (${series_desc})"
 fi
-echo "  winget の版   : ${list}"
+# --pinned-only では、固定した版が無くて選び直すときだけ出す
+if ((! pinned_only || ! pinned_listed)); then
+  echo "  winget の版   : ${list}"
+fi
 winget_latest=$(head -n 1 <<<"${versions}")
 
-if [[ -n ${odd} ]]; then
+if [[ -n ${odd} ]] && ((! pinned_only)); then
   echo "⚠ 版の形でないディレクトリが winget-pkgs の ${manifest_dir} にある: $(tr '\n' ' ' <<<"${odd}")"
   echo "    版の付け方が変わったなら、新しい版を読み落とす。この script の版の読み方を直す"
   findings+=("版の形でないディレクトリが winget-pkgs にある: $(tr '\n' ' ' <<<"${odd}")")
@@ -1157,6 +1195,14 @@ if ((! pinned_listed)); then
   echo "⚠ 固定した版 ${pinned} が winget-pkgs に無い。新しいマシンで ${install_cmd} が入れられない"
   echo "    winget の版から選び直し、${pin_change} (win/README.md の「${readme_section}」)"
   findings+=("固定した版 ${pinned} が winget-pkgs に無い")
+fi
+
+# --pinned-only: ここまでで決まる
+if ((pinned_only)); then
+  note_stale_skips
+  exit_if_findings
+  echo "固定した版 ${pinned} は winget にある (--pinned-only: 新しい版は見ていない)。"
+  exit 0
 fi
 
 unskipped=()
@@ -1274,18 +1320,8 @@ if [[ ${dates_from} == github ]]; then
   fi
 fi
 
-for i in "${!skipped_versions[@]}"; do
-  if ! newer_than "${skipped_versions[i]}" "${pinned}"; then
-    echo "  ※ 見送りの一覧の ${skipped_versions[i]} は固定した版 (${pinned}) 以下なので、消してよい"
-  fi
-done
-
-if ((${#findings[@]})); then
-  for f in "${findings[@]}"; do
-    annotate error "${f}"
-  done
-  exit 1
-fi
+note_stale_skips
+exit_if_findings
 if [[ -n ${dates_problem} ]]; then
   if ((${#unskipped[@]})); then
     cannot_check "${dates_problem}" "固定した版より新しい ${unskipped[*]} が ${born_ta}日が分からず、猶予の中かを決められなかった。"

@@ -75,6 +75,14 @@
 #   - --json --offline は gh が無くても動き、gh を呼ばずに固定した版とパッケージ ID だけを同じ形で出す (pinnedListed・newer は
 #     null、datesChecked は false)。ps1 が読めなければ何も出さずに exit 2。--json の無い --offline・--offline と --dates は exit 2
 #
+#   固定した版だけを確かめる口 (--pinned-only):
+#   - 見るのは、固定した版とパッケージが winget-pkgs にあるかだけ。猶予がたった新しい版・版の形でないディレクトリ・MSI の無い GitHub の
+#     最新 release があっても exit 0 で、新しい版のことは何も出さない。gh は版の一覧の 1 回だけ (release の一覧も版の history も引かない)。
+#     出た日を release から取る名前 (openssh・git) でも winget-pkgs から取る名前 (ntn) でも、固定した版を ps1 から読む名前 (git) でも同じ
+#   - 固定した版かパッケージが無ければ exit 1 (選び直せるよう winget の版を出し、GitHub Actions の中なら ::error の行も)。API の失敗・
+#     読めない応答は exit 2。見送りの一覧の書き損じは gh を呼ばずに exit 2 で、固定した版以下の行は消してよいと出す
+#   - --json・--dates と一緒なら gh を呼ばずに exit 2
+#
 #   GitHub の問い合わせ (gh api graphql):
 #   - 版の一覧は winget-pkgs の master の木 (tree=master:<manifest のディレクトリ>) を読み、release で数える名前は同じ問い合わせで
 #     release の一覧 (owner・name・first) も読む。新しい版の無い名前は、問い合わせは 1 回だけ
@@ -1764,6 +1772,83 @@ if [[ $(rc "${d}") == 0 ]] && jq -e '[.newer[].age] == [100, 101, 102, 103, 104]
   ok "全部をたどり直す組は 2 本ずつに分ける"
 else
   ng "たどり直しの組" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
+fi
+
+echo "-- --pinned-only"
+
+# p1. openssh (出た日は release): 猶予がたった新しい版・版の形でないディレクトリ・MSI の無い最新 release があっても exit 0。gh は版の一覧の
+#     1 回だけで、新しい版のことは何も出さない。固定した版以下の見送りは消してよいと出す
+pkg=openssh
+d=$(new_case p1 10.0.0.0 $'9.8.3.0 前に見送った\n10.2.0.0 試したら agent に繋がらなかった')
+GITHUB_ACTIONS_FOR_TEST=true FAKE_GH_CONTENTS=$(contents_json 10.0.0.0 10.1.0.0 10.2.0.0p1 9.8.3.0) FAKE_GH_RELEASES="${releases_101_nomsi}" \
+  run_args "${d}" 0 openssh "${d}/pins.json" "${d}/skipped-versions.txt" --pinned-only
+if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && ! seen "${d}" '^::' && ! seen "${d}" -F '10.1.0.0' && ! seen "${d}" -F '10.2.0.0' \
+  && seen_out "${d}" -xF '固定した版 10.0.0.0 は winget にある (--pinned-only: 新しい版は見ていない)。' \
+  && seen_out "${d}" -F '見送りの一覧の 9.8.3.0 は固定した版 (10.0.0.0) 以下なので、消してよい' \
+  && [[ $(grep -c '' "${d}/gh-calls") == 1 ]] && called "${d}" '^graphql tree=master:manifests/m/Microsoft/OpenSSH/Preview | now$'; then
+  ok "--pinned-only: 新しい版・版の形でないディレクトリ・MSI の無い release があっても exit 0 (gh は版の一覧の 1 回だけ)"
+else
+  ng "--pinned-only (openssh)" "rc=$(rc "${d}") calls=$(calls "${d}") $(outerr "${d}")"
+fi
+
+# p2. ntn (出た日は winget-pkgs) と git (固定した版は Install-Bootstrap.ps1): 40 日前の新しい版があっても exit 0 で、版の history も
+#     release の一覧も引かない
+pkg=ntn
+d=$(new_case p2 "${n_pin}" -)
+put_commits "${d}" 0.23.29 "$(ago 40)"
+FAKE_GH_CONTENTS="${ntn_winget_next}" run_args "${d}" 0 --pinned-only ntn "${d}/pins.json" "${d}/skipped-versions.txt"
+pkg=git
+d2=$(new_case p2b 2.56.0.4 -)
+FAKE_GH_CONTENTS="${git_winget_next}" FAKE_GH_RELEASES=$(plain_releases_json git-for-windows/git "v2.56.1.windows.1|$(ago 40)") \
+  run_args "${d2}" 0 --pinned-only git "${d2}/Install-Bootstrap.ps1" "${d2}/skipped-versions.txt"
+if [[ $(rc "${d}") == 0 ]] && ! seen "${d}" '⚠' && ! seen "${d}" -F '0.23.29' && called "${d}" '| now$' && [[ $(grep -c '' "${d}/gh-calls") == 1 ]] \
+  && [[ $(rc "${d2}") == 0 ]] && ! seen "${d2}" '⚠' && ! seen "${d2}" -F '2.56.1' && called "${d2}" '| now$' && [[ $(grep -c '' "${d2}/gh-calls") == 1 ]] \
+  && seen "${d2}" -F 'Install-Bootstrap.ps1 の -GitVersion の既定値'; then
+  ok "--pinned-only: 載った日で数える名前も ps1 から読む名前も、猶予がたった新しい版で落ちない (history も release も引かない)"
+else
+  ng "--pinned-only (ntn・git)" "rc=$(rc "${d}")/$(rc "${d2}") calls=$(calls "${d}") / $(calls "${d2}") $(outerr "${d}") / $(outerr "${d2}")"
+fi
+
+# p3. 固定した版が winget-pkgs に無い (選び直せるよう winget の版を出す)・パッケージが無い: exit 1 で ::error の行も
+pkg=openssh
+d=$(new_case p3 10.0.0.0 -)
+GITHUB_ACTIONS_FOR_TEST=true FAKE_GH_CONTENTS=$(contents_json 9.5.0.0 10.1.0.0) \
+  run_args "${d}" 0 --pinned-only openssh "${d}/pins.json" "${d}/skipped-versions.txt"
+d2=$(new_case p3b 10.0.0.0 -)
+GITHUB_ACTIONS_FOR_TEST=true FAKE_GH_CONTENTS="${not_found}" FAKE_GH_CONTENTS_ERR='gh: Not Found (HTTP 404)' FAKE_GH_CONTENTS_RC=1 \
+  run_args "${d2}" 0 --pinned-only openssh "${d2}/pins.json" "${d2}/skipped-versions.txt"
+if [[ $(rc "${d}") == 1 ]] && seen "${d}" -F '⚠ 固定した版 10.0.0.0 が winget-pkgs に無い' && seen_out "${d}" -F '  winget の版   : 10.1.0.0 9.5.0.0' \
+  && seen_out "${d}" '^::error title=Windows の OpenSSH::固定した版 10\.0\.0\.0 が winget-pkgs に無い$' && ! seen "${d}" -F 'は winget にある' \
+  && [[ $(rc "${d2}") == 1 ]] && seen "${d2}" '⚠.*Microsoft\.OpenSSH\.Preview が winget-pkgs に無い' && seen_out "${d2}" '^::error '; then
+  ok "--pinned-only: 固定した版かパッケージが winget-pkgs に無ければ exit 1 (選べる版と ::error の行も出す)"
+else
+  ng "--pinned-only で無い" "rc=$(rc "${d}")/$(rc "${d2}") $(outerr "${d}") / $(outerr "${d2}")"
+fi
+
+# p4. 確かめられない: API の失敗・JSON でない応答・今の木の null に付いた誤り・見送りの一覧の書き損じ (gh を呼ばない) は exit 2。--json・
+#     --dates と一緒なら gh を呼ばずに exit 2
+d=$(new_case p4 10.0.0.0 -)
+FAKE_GH_CONTENTS_ERR='error connecting to api.github.com' FAKE_GH_CONTENTS_RC=1 \
+  run_args "${d}" 0 --pinned-only openssh "${d}/pins.json" "${d}/skipped-versions.txt"
+d2=$(new_case p4b 10.0.0.0 -)
+FAKE_GH_CONTENTS='<html>rate limited</html>' run_args "${d2}" 0 --pinned-only openssh "${d2}/pins.json" "${d2}/skipped-versions.txt"
+d3=$(new_case p4c 10.0.0.0 -)
+FAKE_GH_CONTENTS="${winget_now}" FAKE_GH_NOW_ERR='Something went wrong while executing your query.' \
+  run_args "${d3}" 0 --pinned-only openssh "${d3}/pins.json" "${d3}/skipped-versions.txt"
+d4=$(new_case p4d 10.0.0.0 '10.1.0.0')
+FAKE_GH_CONTENTS="${winget_now}" run_args "${d4}" 0 --pinned-only openssh "${d4}/pins.json" "${d4}/skipped-versions.txt"
+d5=$(new_case p4e 10.0.0.0 -)
+run_args "${d5}" 0 --pinned-only --json openssh "${d5}/pins.json"
+d6=$(new_case p4f 10.0.0.0 -)
+run_args "${d6}" 0 --pinned-only --dates openssh "${d6}/pins.json"
+if [[ $(rc "${d}") == 2 && $(rc "${d2}") == 2 && $(rc "${d3}") == 2 ]] && seen "${d}" -F 'error connecting to api.github.com' \
+  && seen "${d3}" -F 'Something went wrong while executing your query.' && ! seen "${d3}" -F 'winget-pkgs に無い' \
+  && [[ $(rc "${d4}") == 2 ]] && ! gh_called "${d4}" && seen "${d4}" -F '見送りの一覧の 1 行目が読めません' \
+  && [[ $(rc "${d5}") == 2 && ! -s ${d5}/out ]] && ! gh_called "${d5}" && seen "${d5}" -F -- '--pinned-only は --json と一緒に使えません' \
+  && [[ $(rc "${d6}") == 2 ]] && ! gh_called "${d6}"; then
+  ok "--pinned-only: 確かめられない・見送りの一覧の書き損じ・--json や --dates と一緒は exit 2"
+else
+  ng "--pinned-only で確かめられない" "rc=$(rc "${d}")/$(rc "${d2}")/$(rc "${d3}")/$(rc "${d4}")/$(rc "${d5}")/$(rc "${d6}") $(outerr "${d}") / $(outerr "${d3}") / $(outerr "${d4}") / $(outerr "${d5}")"
 fi
 
 echo "-- 名前"

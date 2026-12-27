@@ -12,6 +12,9 @@
 #   - --json --dates と --json --offline が期待する JSON 形式を返す (--offline は curl を呼ばない)
 #   - nextPageToken によるページングで複数ページの GCS 応答を辿れる
 #   - 不正な引数・壊れた見送りファイル・curl 失敗は exit 2
+#   - --pinned-only は固定した版だけを確かめる: 固定した版の zip の名前だけを GCS に 1 回問い合わせ、猶予のたった新しい版があっても exit 0
+#     で、新しい版のことは何も出さない。固定した版が GCS に無ければ exit 1、curl の失敗・JSON でない応答・見送りの書き損じは exit 2、
+#     --json と一緒なら curl を呼ばずに exit 2
 
 set -eu -o pipefail
 
@@ -69,6 +72,9 @@ fi
 url=${*: -1}
 if [[ ${url} == *'pageToken=page2'* ]]; then
   cat "${FAKE_DIR}/page2.json"
+elif [[ -f ${FAKE_DIR}/pinned.json && ${url} == *'prefix=google-cloud-sdk-'*'-windows-x86_64-bundled-python.zip&'* ]]; then
+  # zip の名前を丸ごと渡した問い合わせ (本物の GCS と同じく、その名前で始まるものだけを返す)
+  cat "${FAKE_DIR}/pinned.json"
 else
   cat "${FAKE_DIR}/page1.json"
 fi
@@ -186,6 +192,55 @@ if [[ -f ${repo_dir}/win/pins.json ]]; then
   else
     ng "本物の repo" "rc=$(<"${d_real}/rc") out=$(cat "${d_real}/out") err=$(cat "${d_real}/err")"
   fi
+fi
+
+# 7. --pinned-only: 猶予のたった新しい版があっても exit 0。固定した版の zip の名前だけを 1 回問い合わせ、新しい版のことは何も出さない
+d=$(new_case t7 595.0.0 $'594.0.0 古い見送り\n596.0.0 一時見送り')
+cat >"${d}/page1.json" <<'EOF'
+{"nextPageToken":"page2","items":[
+  {"name":"google-cloud-sdk-595.0.0-windows-x86_64-bundled-python.zip","timeCreated":"2026-12-08T14:33:12Z"},
+  {"name":"google-cloud-sdk-596.0.1-windows-x86_64-bundled-python.zip","timeCreated":"2026-12-10T10:00:00Z"}
+]}
+EOF
+cat >"${d}/pinned.json" <<'EOF'
+{"items":[{"name":"google-cloud-sdk-595.0.0-windows-x86_64-bundled-python.zip","timeCreated":"2026-12-08T14:33:12Z"}]}
+EOF
+GITHUB_ACTIONS=true run_script "${d}" "${d}/pins.json" "${d}/skipped-versions.txt" --pinned-only
+if [[ $(<"${d}/rc") == 0 ]] && [[ $(grep -c '' "${d}/calls") == 1 ]] \
+  && grep -F 'prefix=google-cloud-sdk-595.0.0-windows-x86_64-bundled-python.zip&' "${d}/calls" >/dev/null \
+  && grep -F '固定した版は GCS にある (--pinned-only: 新しい版は見ていない)' "${d}/out" >/dev/null \
+  && grep -F '594.0.0 は固定した版以下なので消してよい' "${d}/out" >/dev/null \
+  && ! grep -F '596.0' "${d}/out" >/dev/null && ! grep '^::' "${d}/out" >/dev/null; then
+  ok "--pinned-only は、猶予のたった新しい版があっても exit 0 (固定した版の zip だけを問い合わせる)"
+else
+  ng "--pinned-only" "rc=$(<"${d}/rc") calls=$(cat "${d}/calls") out=$(cat "${d}/out") err=$(cat "${d}/err")"
+fi
+
+# 8. --pinned-only で固定した版が GCS に無ければ exit 1 (::error の行も)。curl の失敗・JSON でない応答・見送りの書き損じは exit 2。
+#    --json と一緒なら curl を呼ばずに exit 2
+d=$(new_case t8 595.0.0 -)
+echo '{}' >"${d}/pinned.json"
+GITHUB_ACTIONS=true run_script "${d}" --pinned-only "${d}/pins.json" "${d}/skipped-versions.txt"
+d2=$(new_case t8b 595.0.0 -)
+echo 22 >"${d2}/curl.rc"
+echo 'HTTP 503' >"${d2}/curl.err"
+run_script "${d2}" --pinned-only "${d2}/pins.json" "${d2}/skipped-versions.txt"
+d3=$(new_case t8c 595.0.0 -)
+echo 'not json' >"${d3}/pinned.json"
+run_script "${d3}" --pinned-only "${d3}/pins.json" "${d3}/skipped-versions.txt"
+d4=$(new_case t8d 595.0.0 'bad-version 理由')
+run_script "${d4}" --pinned-only "${d4}/pins.json" "${d4}/skipped-versions.txt"
+d5=$(new_case t8e 595.0.0 -)
+run_script "${d5}" --pinned-only --json "${d5}/pins.json" "${d5}/skipped-versions.txt"
+if [[ $(<"${d}/rc") == 1 ]] && grep -F '!! 固定した版 595.0.0 が GCS (cloud-sdk-release) に見つかりません' "${d}/out" >/dev/null \
+  && grep -F '::error title=Google Cloud CLI の固定した版::固定した版 595.0.0 が GCS に見つかりません' "${d}/out" >/dev/null \
+  && ! grep -F '固定した版は GCS にある' "${d}/out" >/dev/null \
+  && [[ $(<"${d2}/rc") == 2 && $(<"${d3}/rc") == 2 ]] && grep -F 'HTTP 503' "${d2}/err" >/dev/null && grep -F 'JSON でありません' "${d3}/err" >/dev/null \
+  && [[ $(<"${d4}/rc") == 2 && ! -e ${d4}/calls ]] \
+  && [[ $(<"${d5}/rc") == 2 && ! -e ${d5}/calls && ! -s ${d5}/out ]] && grep -F -- '--pinned-only は --json と一緒に使えません' "${d5}/err" >/dev/null; then
+  ok "--pinned-only で固定した版が GCS に無ければ exit 1、curl の失敗・JSON でない応答・見送りの書き損じ・--json と一緒は exit 2"
+else
+  ng "--pinned-only の異常系" "rc=$(<"${d}/rc")/$(<"${d2}/rc")/$(<"${d3}/rc")/$(<"${d4}/rc")/$(<"${d5}/rc") out=$(cat "${d}/out") err=$(cat "${d2}/err" "${d3}/err" "${d5}/err")"
 fi
 
 echo "== ${pass} passed, ${fail} failed"

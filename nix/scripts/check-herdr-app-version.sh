@@ -4,6 +4,7 @@
 # herdr-app と herdr-core の、dotfiles が固定した版を確かめ、上げられる新しい版を知らせる。
 #
 #   check-herdr-app-version.sh [<releases.json> [<skipped-versions.txt>]]
+#   check-herdr-app-version.sh --pinned-only [<releases.json> [<skipped-versions.txt>]]
 #   check-herdr-app-version.sh --json [--dates] [<releases.json> [<skipped-versions.txt>]]
 #   check-herdr-app-version.sh --json --offline [<releases.json> [<skipped-versions.txt>]]
 #
@@ -13,8 +14,8 @@
 # 載せた手元のフィードに向ける (win/README.md の「herdr-app」)。Linux の home-manager は、同じ版の core と app を入れる
 # (nix/pkgs/herdr-core・nix/pkgs/herdr-app。nix/README.md の「herdr-core (hc) を Nix で入れる」「herdr-app (Linux) を Nix で入れる」)。
 #
-# GitHub Actions の herdr-app-installers (.github/workflows/herdr-app-installers.yml) が週 1 回と PR で流し、落ちることで
-# 知らせる。手元でも打てる (gh のログインが要る)。
+# 手元で打つ (gh のログインが要る)。CI (.github/workflows/herdr-app-installers.yml) は --pinned-only を流す。書いた版が合わなければ落ち、
+# 新しい版があっても落ちない。
 #
 # ## 確かめること
 #
@@ -31,6 +32,10 @@
 #    替えられない (公式から上がる)。文字があるかしか見ないので、上げる前に差分を読む。猶予の中の版だけなら、※ の行で
 #    知らせて exit 0 (GitHub Actions の中なら ::notice の行にも)。成果物が無い (404) 版は数えず、HEAD のほかの失敗 (5xx・
 #    403・つながらない・Last-Modified が無い) は確かめられない (exit 2)
+#
+# --pinned-only は 1. と 2. だけを確かめる。tag も新しい版の成果物も見ず、3. の版は何も出さない (GitHub を読まないので gh は要らない。
+# 見送りの一覧は、書き損じと、消してよい行を見るために読む)。固定した版の成果物か manifest に取得元が 404 と答えたら、書いた版が
+# 無いと読む (exit 1)。引数なしでは、落とせないほかの失敗と同じに扱う (exit 2)。
 #
 # ## 見送りの一覧
 #
@@ -54,8 +59,8 @@
 # 署名 (Authenticode) はここでは見ない。Linux の信頼の束に Microsoft のコード署名の root が無いので、Windows の
 # Install-HerdrApp.ps1 が入れる前と -Check で見る。
 #
-# 終了コード: 0 = 知らせることは無い、1 = 知らせることがある、2 = 確かめられなかった (releases.json が読めない・落とせない・
-# API の失敗)。1 と 2 が両方あれば 1。GitHub Actions の中では、落ちる理由を ::error の行にも出す。
+# 終了コード: 0 = 知らせることは無い、1 = 知らせることがある (--pinned-only なら、固定した版が合わない)、2 = 確かめられなかった
+# (releases.json が読めない・落とせない・API の失敗)。1 と 2 が両方あれば 1。GitHub Actions の中では、落ちる理由を ::error の行にも出す。
 #
 # ## GitHub の問い合わせ (GraphQL)
 #
@@ -92,21 +97,24 @@ herdr-app と herdr-core の、dotfiles が固定した版を確かめ、上げ�
 
 使い方:
   check-herdr-app-version.sh [<releases.json> [<skipped-versions.txt>]]
+  check-herdr-app-version.sh --pinned-only [<releases.json> [<skipped-versions.txt>]]
   check-herdr-app-version.sh --json [--dates] [<releases.json> [<skipped-versions.txt>]]
   check-herdr-app-version.sh --json --offline [<releases.json> [<skipped-versions.txt>]]
 
   releases.json の既定は repo の nix/pkgs/herdr-core/releases.json (固定した版と sha256 の 1 か所)。
   見送りの一覧の既定は releases.json の隣の skipped-versions.txt (1 行に「app か core・版・理由」)。
+  --pinned-only: 固定した版の成果物と manifest が合うかだけを確かめる (新しい版は見ない。gh は要らない)
   --json:     固定した版より新しい版を、app と core の 2 行の JSON で出す (成果物の照らし直しはしない)
   --offline:  --json で、ネットワークを使わずに固定した版だけを出す (newer は null)
 
-終了コード: 0 = 知らせることは無い、1 = 知らせることがある、2 = 確かめられなかった
+終了コード: 0 = 知らせることは無い、1 = 知らせることがある (--pinned-only なら、固定した版が合わない)、2 = 確かめられなかった
 EOS
 }
 
 args=()
 json=0
 offline=0
+pinned_only=0
 for arg in "$@"; do
   case ${arg} in
     -h | --help)
@@ -115,6 +123,7 @@ for arg in "$@"; do
       ;;
     --json) json=1 ;;
     --offline) offline=1 ;;
+    --pinned-only) pinned_only=1 ;;
     # 成果物があるかを HEAD で見るので、出た日はいつも入れる (check-winget-version.sh と同じ引数で呼べるよう受けるだけ)
     --dates) ;;
     -*)
@@ -131,6 +140,11 @@ if ((${#args[@]} > 2)); then
 fi
 if ((offline && ! json)); then
   echo "--offline は --json と一緒に使います。" >&2
+  usage >&2
+  exit 2
+fi
+if ((pinned_only && json)); then
+  echo "--pinned-only は --json と一緒に使えません (--json は新しい版を出す口)。" >&2
   usage >&2
   exit 2
 fi
@@ -283,9 +297,21 @@ artifact_url() {
   esac
 }
 
-# URL を $2 に落とす。落とせなければ 1 (stdin は渡さない)
+# URL を $2 に落とす。落とせなければ 0 でない値を返す。どちらでも、HTTP の状態 (つながらなければ 000) を fetch_status に入れる (stdin は
+# 渡さない)
+fetch_status=''
 fetch() {
-  curl -fsSL --max-time 300 -o "$2" "$1" </dev/null
+  fetch_status=$(curl -fsSL --max-time 300 -w '%{http_code}' -o "$2" "$1" </dev/null)
+}
+
+# 固定した版のもの ($1: 呼び名、$2: URL) を fetch で落とせなかったことを知らせる。--pinned-only で取得元が 404 と答えたのなら、書いた版が
+# 無い (exit 1)。ほかは確かめられない (exit 2)
+pinned_unfetched() {
+  if ((pinned_only)) && [[ ${fetch_status} == 404 ]]; then
+    report "$1 が取得元に無い (HTTP 404: $2)。releases.json の版を確かめる"
+  else
+    trouble "$1 を落とせない: $2"
+  fi
 }
 
 # 成果物が公開された時刻 (Last-Modified。UNIX 秒) を出す。戻り値: 0 = 出した、3 = 成果物が無い (404。この版に Windows の
@@ -435,7 +461,7 @@ check_one() {
         report "${kind} ${pinned} の成果物 (${target}) の sha256 が、固定した値 ${sha} と違う (今は ${got})。公開の後で取得元の成果物が差し替えられたかもしれない。win/README.md の「固定した版の成果物が変わったとき」"
       fi
     else
-      trouble "${kind} ${pinned} の成果物 (${target}) を落とせない: $(artifact_url "${kind}" "${pinned}" "${target}")"
+      pinned_unfetched "${kind} ${pinned} の成果物 (${target})" "$(artifact_url "${kind}" "${pinned}" "${target}")"
     fi
   done
 
@@ -462,7 +488,11 @@ check_one() {
       fi
     fi
   else
-    trouble "${kind} ${pinned} の manifest を落とせない: ${releases}/${kind}/${pinned}/manifest.json"
+    pinned_unfetched "${kind} ${pinned} の manifest" "${releases}/${kind}/${pinned}/manifest.json"
+  fi
+
+  if ((pinned_only)); then
+    return 0
   fi
 
   # 3. 固定した版より新しい版のうち、猶予がたったもの。公開日は Windows の成果物で見る (app も core も出す target)
@@ -630,5 +660,9 @@ if ((changed)); then
 fi
 if ((broken)); then
   exit 2
+fi
+if ((pinned_only)); then
+  echo "固定した版の成果物は変わっていない (--pinned-only: 新しい版は見ていない)。"
+  exit 0
 fi
 echo "固定した版の成果物は変わっておらず、猶予のたった新しい版も無い。"

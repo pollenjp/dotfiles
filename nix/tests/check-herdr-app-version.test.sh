@@ -35,6 +35,10 @@
 #     null にして datesProblem にわけを入れる。tag が読めなければ何も出さずに exit 2
 #   - --json --offline は curl も gh も呼ばずに、app と core の固定した版だけを同じ形の 2 行で出す (pinnedListed・newer は null、
 #     datesChecked は false)。releases.json が読めなければ何も出さずに exit 2。--json の無い --offline は exit 2
+#   - --pinned-only は固定した版だけを確かめる: app と core に猶予がたった新しい版があっても exit 0 で、新しい版のことは何も出さず、
+#     成果物の HEAD も打たない。gh は使わない (PATH に無くてもよい)。照合 (成果物・manifest の sha256・generation・core_min) が合わないか、
+#     取得元に無ければ (404。引数なしでは落とせないのと同じに扱う) exit 1、落とせなければ exit 2、両方なら 1。見送りの一覧の書き損じは exit 2 で、固定した版以下の行は消してよいと出す。--json と
+#     一緒なら何も落とさずに exit 2
 #
 # ## 本物の curl と gh を見せない
 #
@@ -100,17 +104,22 @@ new_case() {
   write_releases "${d}"
   # 偽の curl。引数を記録し、stdin を読み切って curl-stdin に足す (script が </dev/null を付けていれば空)。
   # -sSIL (HEAD) なら <URL のホストとパス>.headers を出し、無ければ 404 の見出しを出す (-f が無いので終了コードは 0)。
-  # -o なら <URL のホストとパス> を写し、無ければ 22 (curl -f の HTTP エラー)
+  # -o なら <URL のホストとパス> を写し、無ければ 404 で 22 (curl -f の HTTP エラー)。<URL のホストとパス>.status があれば、その状態で
+  # 落ちる (000 はつながらない。終了コード 7)。-w があれば、本物と同じく状態を stdout に出す
   {
     printf '#!%s\n' "${BASH}"
     cat <<'EOF'
 printf '%s\n' "$*" >>"${FAKE_DIR}/curl-calls"
 cat >>"${FAKE_DIR}/curl-stdin"
-dest='' url='' head=0
+dest='' url='' head=0 write=0
 while (($#)); do
   case $1 in
     -o)
       dest=$2
+      shift 2
+      ;;
+    -w)
+      write=1
       shift 2
       ;;
     --max-time)
@@ -133,7 +142,21 @@ if ((head)); then
   fi
   exit 0
 fi
-[[ -f ${src} ]] || exit 22
+code=200 rc=0
+if [[ -f ${src}.status ]]; then
+  code=$(<"${src}.status")
+  rc=22
+  [[ ${code} != 000 ]] || rc=7
+elif [[ ! -f ${src} ]]; then
+  code=404
+  rc=22
+fi
+if ((write)); then
+  printf '%s' "${code}"
+fi
+if ((rc != 0)); then
+  exit "${rc}"
+fi
 cp "${src}" "${dest}"
 EOF
   } >"${d}/bin/curl"
@@ -656,6 +679,84 @@ if [[ $(rc "${d}") == 1 ]] && seen "${d}" -F 'ソース (src/update.rs) が HERD
   ok "猶予がたった版の tag にソースのファイルが無ければ、読むかを確かめられなかったと出す"
 else
   ng "ソースが無い" "rc=$(rc "${d}") calls=$(cat "${d}/gh-calls" 2>/dev/null) $(outerr "${d}")"
+fi
+
+# 19. --pinned-only: app と core の両方に猶予がたった新しい版があり、gh が PATH に無くても exit 0。新しい版のことは何も出さず、成果物の
+#     HEAD も打たない。ファイルの引数の後ろに置いても効く
+d=$(new_case c19)
+put_release "${d}" app 0.1.13 "${old_date}" '"core_min": "0.1.11"'
+put_release "${d}" app 0.1.14 "${new_date}" '"core_min": "0.1.11"'
+put_release "${d}" core 0.1.18 "${old_date}" '"generation": 2'
+printf 'v0.1.13\nv0.1.14\n' >>"${d}/gh/herdrdev/herdr-app/tags"
+printf 'v0.1.18\n' >>"${d}/gh/herdrdev/herdr-core/tags"
+rm "${d}/bin/gh"
+GITHUB_ACTIONS=true run "${d}" "${d}/releases.json" --pinned-only
+if [[ $(rc "${d}") == 0 ]] && [[ $(grep -c '^同じ: ' "${d}/out") == 6 ]] \
+  && seen "${d}" -xF '固定した版の成果物は変わっていない (--pinned-only: 新しい版は見ていない)。' \
+  && ! seen "${d}" -F '0.1.13' && ! seen "${d}" -F '0.1.14' && ! seen "${d}" -F '0.1.18' && ! seen "${d}" '^::' \
+  && ! grep -q -- '-sSIL' "${d}/curl-calls"; then
+  ok "--pinned-only は、猶予がたった新しい版があっても gh が無くても exit 0 (固定した版の成果物と manifest だけを落とす)"
+else
+  ng "--pinned-only" "rc=$(rc "${d}") curl=$(cat "${d}/curl-calls" 2>/dev/null) $(outerr "${d}")"
+fi
+
+# 20. --pinned-only でも照合は減らない: 成果物の差し替え (core の Linux の target)・manifest の generation と core_min と sha256 の違いは
+#     exit 1。書いた版が取得元に無い (404) のも、合わないうち (exit 1)。引数なしでは、前と同じく落とせない (exit 2)
+d=$(new_case c20)
+printf '%s' 'tampered' >"${d}/web/${rel}/core/0.1.17/herdr-core-linux-x86_64.tar.gz"
+GITHUB_ACTIONS=true run "${d}" --pinned-only "${d}/releases.json"
+d2=$(new_case c20b)
+put_release "${d2}" core 0.1.17 "${old_date}" '"generation": 2'
+put_release "${d2}" app 0.1.12 "${old_date}" '"core_min": "0.1.18"'
+run "${d2}" --pinned-only "${d2}/releases.json"
+d3=$(new_case c20c)
+drop_target "${d3}" core 0.1.17 linux-aarch64
+run "${d3}" --pinned-only "${d3}/releases.json"
+d4=$(new_case c20d)
+sed -i 's/"version": "0\.1\.12"/"version": "0.1.99"/' "${d4}/releases.json"
+run "${d4}" "${d4}/releases.json"
+rc4=$(rc "${d4}")
+run "${d4}" --pinned-only "${d4}/releases.json"
+if [[ $(rc "${d}") == 1 ]] \
+  && seen "${d}" -F "::error title=herdr-app の固定した版::core 0.1.17 の成果物 (linux-x86_64) の sha256 が、固定した値 $(sha_of 'core 0.1.17 linux-x86_64') と違う" \
+  && [[ $(rc "${d2}") == 1 ]] && seen "${d2}" -F 'core 0.1.17 の manifest の generation (2) が、固定した値 1 と違う' \
+  && seen "${d2}" -F 'app 0.1.12 の core_min (0.1.18) が、固定した core 0.1.17 より新しい' \
+  && [[ $(rc "${d3}") == 1 ]] && seen "${d3}" -F 'core 0.1.17 の manifest の linux-aarch64 の sha256 (無い) が、固定した値' \
+  && [[ ${rc4} == 2 && $(rc "${d4}") == 1 ]] \
+  && seen "${d4}" -F "!! app 0.1.99 の成果物 (windows-x86_64) が取得元に無い (HTTP 404: https://${rel}/app/0.1.99/herdr-app-windows-x86_64.tar.gz)。releases.json の版を確かめる" \
+  && seen "${d4}" -F '!! app 0.1.99 の manifest が取得元に無い (HTTP 404: ' && ! seen "${d4}" -F '落とせない'; then
+  ok "--pinned-only でも、成果物の差し替え・manifest の sha256・generation・core_min の違いは exit 1。取得元に無い版 (404) も exit 1 (引数なしでは 2)"
+else
+  ng "--pinned-only の照合" "rc=$(rc "${d}")/$(rc "${d2}")/$(rc "${d3}")/${rc4},$(rc "${d4}") $(outerr "${d}") / $(outerr "${d2}") / $(outerr "${d3}") / $(outerr "${d4}")"
+fi
+
+# 21. --pinned-only で確かめられない: 成果物か manifest を落とせなければ (503・つながらない) exit 2。合わないのと両方なら exit 1 で、どちらも出す。
+#     見送りの一覧の書き損じも exit 2 (固定した版以下の行は消してよいと出すだけ)。--json と一緒なら何も落とさずに exit 2
+d=$(new_case c21)
+echo 503 >"${d}/web/${rel}/core/0.1.17/herdr-core-windows-x86_64.zip.status"
+echo 000 >"${d}/web/${rel}/app/0.1.12/manifest.json.status"
+run "${d}" --pinned-only "${d}/releases.json"
+d2=$(new_case c21b)
+echo 503 >"${d2}/web/${rel}/core/0.1.17/herdr-core-windows-x86_64.zip.status"
+printf '%s' 'tampered' >"${d2}/web/${rel}/app/0.1.12/herdr-app-windows-x86_64.tar.gz"
+run "${d2}" --pinned-only "${d2}/releases.json"
+d3=$(new_case c21c)
+printf 'app 0.1.13\n' >"${d3}/skipped-versions.txt"
+run "${d3}" --pinned-only "${d3}/releases.json"
+d4=$(new_case c21d)
+printf 'core 0.1.16 前の版の行\napp 0.1.13 窓が開かなかった\n' >"${d4}/skipped-versions.txt"
+run "${d4}" --pinned-only "${d4}/releases.json"
+d5=$(new_case c21e)
+run "${d5}" --pinned-only --json "${d5}/releases.json"
+if [[ $(rc "${d}") == 2 ]] && seen "${d}" -F 'core 0.1.17 の成果物 (windows-x86_64) を落とせない' && seen "${d}" -F 'app 0.1.12 の manifest を落とせない' \
+  && ! seen "${d}" -F '固定した版の成果物は変わっていない' \
+  && [[ $(rc "${d2}") == 1 ]] && seen "${d2}" -F '落とせない' && seen "${d2}" -F 'の sha256 が、固定した値' \
+  && [[ $(rc "${d3}") == 2 && ! -e ${d3}/curl-calls ]] && seen "${d3}" -F '見送りの一覧の 1 行目が読めません' \
+  && [[ $(rc "${d4}") == 0 ]] && seen "${d4}" -F 'core 0.1.16 は固定した版 (0.1.17) 以下なので、消してよい' && ! seen "${d4}" -F '0.1.13' \
+  && [[ $(rc "${d5}") == 2 && ! -s ${d5}/out && ! -e ${d5}/curl-calls ]] && seen "${d5}" -F -- '--pinned-only は --json と一緒に使えません'; then
+  ok "--pinned-only で落とせなければ exit 2 (合わないのと両方なら 1)。見送りの書き損じ・--json と一緒も exit 2"
+else
+  ng "--pinned-only で確かめられない" "rc=$(rc "${d}")/$(rc "${d2}")/$(rc "${d3}")/$(rc "${d4}")/$(rc "${d5}") $(outerr "${d}") / $(outerr "${d2}") / $(outerr "${d3}") / $(outerr "${d4}") / $(outerr "${d5}")"
 fi
 
 echo "== ${pass} passed, ${fail} failed"
