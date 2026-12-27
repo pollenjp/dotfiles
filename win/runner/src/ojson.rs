@@ -58,6 +58,14 @@ impl OValue {
         }
     }
 
+    /// object のキーの値への可変参照 (object でなければ None)。
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut OValue> {
+        match self {
+            OValue::Object(entries) => entries.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
     /// object のキーに値を入れる。在ればその場所で替え、無ければ末尾に足す (object でなければ何もしない)。
     pub fn set(&mut self, key: &str, value: OValue) {
         if let OValue::Object(entries) = self {
@@ -231,6 +239,11 @@ mod tests {
         assert_eq!(v.remove("zz"), None);
         assert_eq!(v.get("b"), None);
         assert_eq!(OValue::Null.get("a"), None);
+        if let Some(slot) = v.get_mut("a") {
+            *slot = OValue::String("y".into());
+        }
+        assert_eq!(v.get("a"), Some(&OValue::String("y".into())));
+        assert_eq!(OValue::Null.get_mut("a"), None);
     }
 
     #[test]

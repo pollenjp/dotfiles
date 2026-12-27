@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# Codex CLI の ~/.codex/config.toml に project_doc_fallback_filenames = ["CLAUDE.md"] と
-# [tui.keymap.composer] の queue = "tab" / submit = "enter" を部分管理する。
+# Codex CLI の ~/.codex/config.toml に project_doc_fallback_filenames = ["CLAUDE.md"]、
+# [tui.keymap.composer] の queue = "tab" / submit = "enter"、および pjp mq 専用ワーカーディレクトリの
+# [projects."<path>"] (trust_level = "trusted") を部分管理する。
 #
 # tool: codex (dotfiles.codex.enable)
 # order: 50
@@ -13,8 +14,9 @@
 #
 # ~/.codex/config.toml にはモデル選択・プロファイル・承認ポリシー・MCP サーバーなどユーザー自身や
 # Codex CLI が書き換える設定が入る。dotfiles が管理するのは repo 直下の CLAUDE.md を拾うための
-# `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "tab"`,
-# `submit = "enter"`) だけとし、既存のキー・テーブル・コメントは一切変えない。
+# `project_doc_fallback_filenames = ["CLAUDE.md"]`、`[tui.keymap.composer]` (`queue = "tab"`,
+# `submit = "enter"`)、および `pjp mq` 専用ワーカーディレクトリ 1 件の `[projects."<path>"]`
+# (`trust_level = "trusted"`) だけとし、既存のキー・テーブル・コメントは一切変えない。
 #
 # composer のキーは、Enter を「すぐ送る」(submit) にしておく。hc send は文を貼り付けて Enter で送るため、
 # Enter を queue にすると、作業中 (task running) の Codex には列に積まれるだけでターンが終わるまで届かない。queue は Codex の
@@ -29,7 +31,30 @@
 
 set -eu -o pipefail
 
+# dotfiles-ref.LINT.IfChange(mq-worker-dir)
+# release 専用ワーカーの既定起動ディレクトリを解決する。
+# XDG_STATE_HOME が絶対パスなら <XDG_STATE_HOME>/pjp/mq/worker、未設定・空・相対パスなら ~/.local/state/pjp/mq/worker へフォールバックする。
+resolve_mq_worker_dir() {
+  local state_dir
+  case ${XDG_STATE_HOME-} in
+    /*)
+      state_dir=${XDG_STATE_HOME%/}
+      [[ -n ${state_dir} ]] || state_dir="/"
+      ;;
+    *)
+      state_dir="${HOME%/}/.local/state"
+      ;;
+  esac
+  if [[ ${state_dir} == "/" ]]; then
+    printf '/pjp/mq/worker'
+  else
+    printf '%s/pjp/mq/worker' "${state_dir}"
+  fi
+}
+# dotfiles-ref.LINT.ThenChange(win/runner/src/steps/mq_config.rs:mq-worker-dir, nix/scripts/bootstrap-mq-config.sh:mq-worker-dir, nix/scripts/bootstrap-agy-settings.sh:mq-worker-dir, nix/scripts/bootstrap-claude-mq-trust.sh:mq-worker-dir)
+
 config_toml="${HOME}/.codex/config.toml"
+mq_worker_dir=$(resolve_mq_worker_dir)
 
 if ! command -v python3 &>/dev/null; then
   echo "python3 が見つかりません。先に home-manager switch を実行してください。" >&2
@@ -47,7 +72,7 @@ tmp=$(mktemp "${config_toml}.XXXXXX")
 trap 'rm -f "${tmp}"' EXIT
 
 rc=0
-python3 - "${config_toml}" "${tmp}" <<'PY' || rc=$?
+python3 - "${config_toml}" "${tmp}" "${mq_worker_dir}" <<'PY' || rc=$?
 import json
 import os
 import re
@@ -56,6 +81,7 @@ import tomllib
 
 src_path = sys.argv[1]
 dst_path = sys.argv[2]
+trust_project = sys.argv[3]
 WANT_FALLBACK = ["CLAUDE.md"]
 WANT_FALLBACK_LINE = 'project_doc_fallback_filenames = ["CLAUDE.md"]'
 WANT_COMPOSER_HEADER = "[tui.keymap.composer]"
@@ -64,11 +90,13 @@ WANT_COMPOSER_ITEMS = [
     ("queue", "tab"),
     ("submit", "enter"),
 ]
+WANT_TRUST_KEY = "trust_level"
+WANT_TRUST_VALUE = "trusted"
 
 
 def toml_value(v) -> str:
-    # 値は ASCII の文字列か、その並び。JSON の文字列と配列の字は、そのまま TOML の基本文字列と配列になる。
-    return json.dumps(v, ensure_ascii=True)
+    # JSON の文字列と配列の字は、そのまま TOML 1.0 の基本文字列と配列になる (UTF-8 も維持する)。
+    return json.dumps(v, ensure_ascii=False)
 
 
 def strip_toml_comment(line: str) -> str:
@@ -139,7 +167,13 @@ def split_table_segments(inner: str) -> list[str] | None:
     unquoted: list[str] = []
     for seg in segments:
         if len(seg) >= 2 and seg[0] == '"' and seg[-1] == '"':
-            unquoted.append(seg[1:-1])
+            try:
+                parsed_seg = tomllib.loads(f"k = {seg}")["k"]
+            except Exception:
+                return None
+            if not isinstance(parsed_seg, str):
+                return None
+            unquoted.append(parsed_seg)
         elif len(seg) >= 2 and seg[0] == "'" and seg[-1] == "'":
             unquoted.append(seg[1:-1])
         else:
@@ -147,8 +181,8 @@ def split_table_segments(inner: str) -> list[str] | None:
     return unquoted
 
 
-def parse_table_header(line: str) -> str:
-    """'target' ([tui.keymap.composer]), 'other' (他のテーブル / テーブル配列), 'none' を返す。"""
+def parse_table_header(line: str, project_path: str) -> str:
+    """'target_composer', 'target_project', 'other', 'none' を返す。"""
     s = strip_toml_comment(line)
     if not s.startswith("["):
         return "none"
@@ -160,7 +194,9 @@ def parse_table_header(line: str) -> str:
         if segs is None:
             return "none"
         if segs == ["tui", "keymap", "composer"]:
-            return "target"
+            return "target_composer"
+        if segs == ["projects", project_path]:
+            return "target_project"
         return "other"
     return "none"
 
@@ -187,6 +223,16 @@ def is_composer_ok(parsed: dict) -> bool:
     if composer is None:
         return False
     return all(composer.get(k) == v for k, v in WANT_COMPOSER_ITEMS)
+
+
+def is_project_trust_ok(parsed: dict, project_path: str) -> bool:
+    projects = parsed.get("projects")
+    if not isinstance(projects, dict):
+        return False
+    entry = projects.get(project_path)
+    if not isinstance(entry, dict):
+        return False
+    return entry.get(WANT_TRUST_KEY) == WANT_TRUST_VALUE
 
 
 def find_key_range(lines: list[str], start: int, end: int, key: str) -> tuple[int, int] | None:
@@ -226,12 +272,27 @@ if not os.path.exists(src_path):
         + WANT_COMPOSER_HEADER
         + "\n"
         + "".join(f"{k} = {toml_value(v)}\n" for k, v in WANT_COMPOSER_ITEMS)
+        + "\n"
+        + f"[projects.{toml_value(trust_project)}]\n"
+        + f"{WANT_TRUST_KEY} = {toml_value(WANT_TRUST_VALUE)}\n"
     )
+    try:
+        check = tomllib.loads(body)
+    except Exception as e:
+        print(f"生成した TOML の検証に失敗しました: {e}", file=sys.stderr)
+        sys.exit(2)
+    if not (
+        is_fallback_ok(check)
+        and is_composer_ok(check)
+        and is_project_trust_ok(check, trust_project)
+    ):
+        print("生成した TOML の検証に失敗しました", file=sys.stderr)
+        sys.exit(2)
     with open(dst_path, "w", encoding="utf-8", newline="\n") as f:
         f.write(body)
     sys.exit(0)
 
-with open(src_path, "r", encoding="utf-8") as f:
+with open(src_path, "r", encoding="utf-8", newline="") as f:
     raw = f.read()
 
 try:
@@ -242,8 +303,9 @@ except Exception as e:
 
 fallback_ok = is_fallback_ok(parsed)
 composer_ok = is_composer_ok(parsed)
+project_ok = is_project_trust_ok(parsed, trust_project)
 
-if fallback_ok and composer_ok:
+if fallback_ok and composer_ok and project_ok:
     # 変更不要
     sys.exit(10)
 
@@ -254,7 +316,7 @@ lines = raw.splitlines(keepends=True)
 if not fallback_ok:
     first_table_idx = len(lines)
     for idx, line in enumerate(lines):
-        if parse_table_header(line) != "none":
+        if parse_table_header(line, trust_project) != "none":
             first_table_idx = idx
             break
 
@@ -290,14 +352,14 @@ if not composer_ok:
 
     sec_start = None
     for idx, line in enumerate(lines):
-        if parse_table_header(line) == "target":
+        if parse_table_header(line, trust_project) == "target_composer":
             sec_start = idx
             break
 
     if sec_start is not None:
         sec_end = len(lines)
         for idx in range(sec_start + 1, len(lines)):
-            if parse_table_header(lines[idx]) != "none":
+            if parse_table_header(lines[idx], trust_project) != "none":
                 sec_end = idx
                 break
 
@@ -333,15 +395,72 @@ if not composer_ok:
         for k, v in WANT_COMPOSER_ITEMS:
             lines.append(f"{k} = {toml_value(v)}{newline}")
 
+# 3. [projects."<trust_project>"] の trust_level = "trusted"
+if not project_ok:
+    projects = parsed.get("projects")
+    if projects is not None and not isinstance(projects, dict):
+        print(f"{src_path} の projects がテーブルではないため更新できません", file=sys.stderr)
+        sys.exit(2)
+    proj_entry = projects.get(trust_project) if isinstance(projects, dict) else None
+    if proj_entry is not None and not isinstance(proj_entry, dict):
+        print(
+            f"{src_path} の projects.{toml_value(trust_project)} がテーブルではないため更新できません",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+
+    sec_start = None
+    for idx, line in enumerate(lines):
+        if parse_table_header(line, trust_project) == "target_project":
+            sec_start = idx
+            break
+
+    want_kv_line = f"{WANT_TRUST_KEY} = {toml_value(WANT_TRUST_VALUE)}{newline}"
+    if sec_start is not None:
+        sec_end = len(lines)
+        for idx in range(sec_start + 1, len(lines)):
+            if parse_table_header(lines[idx], trust_project) != "none":
+                sec_end = idx
+                break
+
+        found = find_key_range(lines, sec_start + 1, sec_end, WANT_TRUST_KEY)
+        if found is not None:
+            k_start, k_end = found
+            lines = lines[:k_start] + [want_kv_line] + lines[k_end:]
+        else:
+            ins_idx = sec_end
+            while ins_idx > sec_start + 1 and lines[ins_idx - 1].strip() == "":
+                ins_idx -= 1
+            if ins_idx > 0 and not lines[ins_idx - 1].endswith(("\n", "\r")):
+                lines[ins_idx - 1] = lines[ins_idx - 1] + newline
+            lines = lines[:ins_idx] + [want_kv_line] + lines[ins_idx:]
+    else:
+        if proj_entry is not None:
+            print(
+                f"{src_path} の projects.{toml_value(trust_project)} が [projects.{toml_value(trust_project)}] 以外の形式 (インラインテーブルまたはドットキー) で既に定義されているため自動更新できません。手で直してください。",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+        if lines and not lines[-1].endswith(("\n", "\r")):
+            lines[-1] = lines[-1] + newline
+        if lines and lines[-1].strip() != "":
+            lines.append(newline)
+        lines.append(f"[projects.{toml_value(trust_project)}]{newline}")
+        lines.append(want_kv_line)
+
 new_raw = "".join(lines)
 try:
     check = tomllib.loads(new_raw)
 except Exception as e:
     print(f"生成した TOML の検証に失敗しました: {e}", file=sys.stderr)
     sys.exit(2)
-if not (is_fallback_ok(check) and is_composer_ok(check)):
+if not (
+    is_fallback_ok(check)
+    and is_composer_ok(check)
+    and is_project_trust_ok(check, trust_project)
+):
     print(
-        "生成した TOML の project_doc_fallback_filenames または [tui.keymap.composer] が期待値と一致しません",
+        "生成した TOML の project_doc_fallback_filenames・[tui.keymap.composer]・[projects.<worker>] が期待値と一致しません",
         file=sys.stderr,
     )
     sys.exit(2)
@@ -352,7 +471,7 @@ sys.exit(0)
 PY
 
 if [[ ${rc} == 10 ]]; then
-  echo "設定済みです: ${config_toml} の project_doc_fallback_filenames・[tui.keymap.composer]"
+  echo "設定済みです: ${config_toml} の project_doc_fallback_filenames・[tui.keymap.composer]・[projects]"
   exit 0
 elif [[ ${rc} != 0 ]]; then
   exit 1
@@ -365,4 +484,4 @@ if [[ ${had_file} == 1 ]]; then
 fi
 
 mv -f "${tmp}" "${config_toml}"
-echo "更新しました: ${config_toml} の project_doc_fallback_filenames・[tui.keymap.composer]"
+echo "更新しました: ${config_toml} の project_doc_fallback_filenames・[tui.keymap.composer]・[projects]"

@@ -914,8 +914,9 @@ DOTFILES_BACKUP_EXT=bak ~/dotfiles/setup --update
 | `bootstrap-agent-skills.sh` | 56 | public な agent-skills を取って 3 エージェントへ配る。private の `bootstrap-claude-skills.sh`（50）・`bootstrap-agy-skills.sh` と `bootstrap-codex-skills.sh`（55）の後（skill が private から agent-skills へ移ったとき、private の側が片付けた後に置く）で、`~/.claude/skills` を読む 60 の 2 つの前。`bootstrap-local-env.sh`（50）より後なので、agent-skills の skill の `pjp-env.txt` が欄に載るのは次の実行から（[後述](#公開の-skill-置き場-agent-skills)） |
 | `bootstrap-child-rules.sh` | 60 | `pjp child rules sync` を打つ。前の shim の `~/.cargo/bin/pjp` が残っていると home-manager の `pjp` を覆うので、それを外す `bootstrap-pjp.sh`（55）の後（[後述](#子の運用ルールの既定-child-rulesmd)） |
 | `bootstrap-claude-accounts.sh` | 60 | `bootstrap-claude-skills.sh`（50）・`bootstrap-agent-skills.sh`（56）が `~/.claude/skills` へ置いた skill を写す |
+| `bootstrap-claude-mq-trust.sh` | 60 | Claude Code の既存 `.claude.json`（`~/.claude.json` と全アカウントの `~/.claude-<名前>/.claude.json` の既存通常ファイルのみ）へ `pjp mq` 専用ワーカーディレクトリの事前 trust を追記する（`dotfiles.claude.enable` のホストだけ） |
 | `bootstrap-claude-skill-overrides.sh` | 60 | `bootstrap-claude-skills.sh`（50）・`bootstrap-agent-skills.sh`（56）が置いた skill の `SKILL.md`（pack の割り当て）と入口の skill（`pjp-pack-<pack>`）を読む（[後述](#skill-の一覧を枠に収める-pack-と同期された-skill)） |
-| `bootstrap-mq-config.sh` | 60 | dotfiles-private（50）に `pjp/mq.toml` があれば `~/.config/pjp/mq.toml` へ張り、無ければ既定テンプレートを手元の変更を残して置く（[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
+| `bootstrap-mq-config.sh` | 60 | dotfiles-private（50）に `pjp/mq.toml` があれば `~/.config/pjp/mq.toml` へ張り、無ければ既定テンプレートを手元の変更を残して置き、あわせて専用ワーカーディレクトリ（`~/.local/state/pjp/mq/worker`）を事前作成する（[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
 | `bootstrap-ssh-config.sh` | 60 | dotfiles-private（50）の `ssh/*.ssh_config` を `~/.ssh/config.d/` へ張る（[後述](#ssh-について)） |
 | `bootstrap-t3-code.sh` | 70 | `bootstrap-claude-accounts.sh`（60）が claude のアカウント `t3`（`~/.claude-t3`）を用意した後に、T3 Code の settings.json の決めたキーを合わせ、状態（service・nix-ld・linger・claude-t3 のログイン・T3 Connect）を出す（`dotfiles.t3Code.enable = true` のマシンだけ（`# tool: t3Code`。minimum では既定で false）。[後述](#t3-code)） |
 
@@ -1024,7 +1025,8 @@ clone がまだ無かったので stub を指している。setup はこれを�
 | 6.5.2 | `./nix/scripts/bootstrap-pjp.sh` | `bootstrap-pjp` | claude-skills の Rust の道具の shim を `pjp-skills` として入れ、道具を作る (`pjp-skills --build`)。6.5 の後に走る（[後述](#claude-skills-の-rust-の道具-shim-の-pjp)） |
 | 6.5.3 | `./nix/scripts/bootstrap-agent-skills.sh` | `bootstrap-agent-skills` | public な skill 置き場 agent-skills の取得と、Claude Code・Antigravity・Codex CLI への配置（`claude.enable`・`agy.enable`・`codex.enable` のいずれかのマシンだけ。`privateSkills.enable` によらない。[後述](#公開の-skill-置き場-agent-skills)） |
 | 6.5.4 | `./nix/scripts/bootstrap-child-rules.sh` | `bootstrap-child-rules` | 子の運用ルールの既定を、手元の変更を残して `~/.config/pjp/child-rules.md` に配る（`dotfiles.herdrCore.enable` のマシンだけ。[後述](#子の運用ルールの既定-child-rulesmd)） |
-| 6.5.5 | `./nix/scripts/bootstrap-mq-config.sh` | `bootstrap-mq-config` | `pjp mq` の手元設定を `~/.config/pjp/mq.toml` に配る（dotfiles-private に `pjp/mq.toml` があれば張り、アクセスできないホストでは既定テンプレートを手元の変更を残して置く。[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
+| 6.5.5 | `./nix/scripts/bootstrap-mq-config.sh` | `bootstrap-mq-config` | `pjp mq` の手元設定を `~/.config/pjp/mq.toml` に配り（dotfiles-private に `pjp/mq.toml` があれば張り、アクセスできないホストでは既定テンプレートを手元の変更を残して置く）、専用ワーカーディレクトリ `~/.local/state/pjp/mq/worker` を事前作成する（[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
+| 6.5.6 | `./nix/scripts/bootstrap-claude-mq-trust.sh` | `bootstrap-claude-mq-trust` | Claude Code の既存 `.claude.json`（`~/.claude.json` と各アカウント `~/.claude-<名前>/.claude.json` の既存通常ファイルのみ）へ `pjp mq` 専用ワーカーディレクトリの事前 trust を追記する（`dotfiles.claude.enable` のホストだけ。[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
 | 6.6 | `./nix/scripts/bootstrap-local-env.sh` | `bootstrap-local-env` | `~/.config/pjp/env` を置き、頭の「dotfiles が書く欄」を書き直す（[後述](#マシンローカルの環境変数-configpjpenv)） |
 | 6.6.1 | `./nix/scripts/bootstrap-notion-tokens.sh` | `bootstrap-notion-tokens` | Notion の API キーを宣言したプロファイル（`dotfiles.notion.tokens`）ごとに、`~/.config/pjp/env` に変数の行があるかと権限を、値を出さずに確かめて知らせる（書き換えない。`claude.enable`・`agy.enable`・`codex.enable`・`privateSkills.enable` のいずれかのマシンだけ。[後述](#notion-の-api-キーの種類を宣言する)） |
 | 6.7 | `./nix/scripts/bootstrap-claude-accounts.sh` | `bootstrap-claude-accounts` | `claude-personal` / `claude-work` が使う `~/.claude-<名前>/` を用意（[後述](#claude-code-のアカウントを分ける-claude-personal--claude-work)） |
@@ -6010,7 +6012,7 @@ Google の Antigravity CLI（`agy`）は、リリースの頻度が `flake.lock`
 
   skill の有る無しは `~/.gemini/config/skills` で見る（skill が無いマシンでは黙る）。文の中の Claude Code 固有の言い方（`Skill tool` など）は、入口が渡す `PJP_HOOK_AGENT=agy` で外す
   - `bootstrap-agy-keybindings.sh` (order 50): `~/.gemini/antigravity-cli/keybindings.json` の `prompt.submit_alternate = ["ctrl+enter", "alt+m"]` のみ部分管理（他キーと順序を維持、変更時のみ退避）
-  - `bootstrap-agy-settings.sh` (order 50): `~/.gemini/antigravity-cli/settings.json` の `statusLine` のみ部分管理（他キーと順序を維持、変更時のみ退避、`0600`）
+  - `bootstrap-agy-settings.sh` (order 50): `~/.gemini/antigravity-cli/settings.json` の `statusLine` と `trustedWorkspaces`（`pjp mq` 専用ワーカーディレクトリ 1 件の追記）を部分管理（他キー・既存エントリと順序を維持、変更時のみ退避、`0600`、`trustedWorkspaces` が配列以外ならエラー終了）
 
 ### Codex CLI の設定と導入
 
@@ -6032,7 +6034,7 @@ OpenAI の Codex CLI（`codex`）は `home/modules/packages.nix` が `nix/pkgs/c
 - `codex-git`: `GIT_CONFIG_*` を渡して `codex` を起動するラッパー。fish の abbr / bash の alias の `x`・`codex-selector` は `agent-selector codex` を呼ぶ（既定で `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.2-astra --dangerously-bypass-approvals-and-sandbox --no-daemon`）
 - 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
   - `bootstrap-codex-skills.sh` (order 55): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体展開
-  - `bootstrap-codex-config.sh` (order 50): `~/.codex/config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "tab"`, `submit = "enter"`) を部分管理（他設定とコメントを保持、変更時のみ退避）。hc send (herdr の space 間のやり取り・`pjp child send`) は貼り付けて Enter で送るので、Enter は作業中でもすぐ送る submit にしておく (Enter を queue にすると、作業中の Codex には積まれるだけでターンが終わるまで届かない)。Ctrl+Enter は submit に入れない (Windows の herdr-app の上では、改行を含む文を貼ると行の区切りが Ctrl+Enter として届き、1 行ごとに送ってしまうため。Linux も Windows と同じ値にする)。前の値 (`queue = "enter"`, `submit = "ctrl-enter"`・`submit = ["enter", "ctrl-enter"]`) は `--update` で書き換わる
+  - `bootstrap-codex-config.sh` (order 50): `~/.codex/config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]`、`[tui.keymap.composer]` (`queue = "tab"`, `submit = "enter"`)、および `pjp mq` 専用ワーカーディレクトリ 1 件の `[projects."<path>"]` (`trust_level = "trusted"`) を部分管理（他設定・コメント・CRLF/LF を保持、生成後 `tomllib` 再パース検証、変更時のみ退避）。hc send (herdr の space 間のやり取り・`pjp child send`) は貼り付けて Enter で送るので、Enter は作業中でもすぐ送る submit にしておく (Enter を queue にすると、作業中の Codex には積まれるだけでターンが終わるまで届かない)。Ctrl+Enter は submit に入れない (Windows の herdr-app の上では、改行を含む文を貼ると行の区切りが Ctrl+Enter として届き、1 行ごとに送ってしまうため。Linux も Windows と同じ値にする)。前の値 (`queue = "enter"`, `submit = "ctrl-enter"`・`submit = ["enter", "ctrl-enter"]`) は `--update` で書き換わる
   - `bootstrap-codex-hooks.sh` (order 50): `~/.codex/hooks.json` の `PreToolUse`・`PostToolUse`・`Stop` の dotfiles のコマンド登録のみを部分管理（他設定を保持、変更時のみ退避）。guard と念押しは、event ごとに入口（`bash-hooks.sh <event> codex`）を 1 件だけ登録する（[フックの登録](#フックの登録冪等更新時も毎回走る)の入口と同じ。道具を 1 回使うたびに起きるプログラムが、hook の数だけ増えない）。`Stop` には `~/h` ハブ向け子完了通知監視の `pjp hub child-watch stop --agent codex`（timeout 10・dotfiles-private の ADR 189）を登録する
 - guard は、Claude Code の guard の判定をそのまま使い、入口がツール名と引数を直して流す。シェル（`Bash`。古い版の `shell`・`exec_command`・`shell_command` も）は `tool_input.command` を、`tool_input.workdir` が在る dir ならそれを cwd にする。
   ファイルの編集の `apply_patch` は、patch の文（`tool_input.command`。版によって `input`・`patch`・`raw_input`）の `*** Add File:`・`*** Move to:` を Write、`*** Update File:`・`*** Delete File:` を Edit に直し、ファイルごとに guard を流す（どれかが止めれば止める）。
@@ -6416,9 +6418,10 @@ pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|a
   2. **安全上限**: 広域（`owner/*`）は `merge.mode`・`method`・`approval_ttl_seconds`・`allowed_pr_authors`、`release.strategy`（`"none"` / `"ai"` のみ）・`debounce_seconds`・`max_hold_seconds`・`bump_pr_auto_merge`・`skip_main_ci_on_same_tree`・`allowed_pr_authors`、`release.worker` の環境既定（`enabled = false` のままの `cli` / `model` / `effort` / `machine` / `daily_limit` / `backend`）だけを許可し、`allow_no_checks`・`advisory_checks`・機械 release は拒否する。完全一致（`owner/repo`）はそれに加えて `allow_no_checks`・`advisory_checks`・機械 `release.strategy` と付随キーまで許可する。`release.worker.enabled = true` と `mirror.*` は完全一致でも拒否し、repo 側の `.pjp/mq.toml` 明示必須を保つ
   3. **fork・公開範囲・除外フィルタ**: `include_forks` の既定は広域ルールが `false`・完全一致ルールが `true`（`is_fork` が観測できないときは安全側＝fork 扱い）。`visibility`（`"public"` / `"private"` / `"internal"`）を指定したルールは公開範囲が観測できないとき不一致に倒し、`exclude` で特定 repo を外せる
   4. **由来の可視化**: `pjp mq doctor <repo>` が `.pjp/mq.toml` の有無（`visibility`・`fork`）・適用/除外された `[[defaults]]`・各項目の由来・手元での厳格化を出す（`submit` の `--ttl` 省略時の既定値も対象 repo の `[[defaults]]` と厳格化上限を反映する）
-- **手元設定 `~/.config/pjp/mq.toml` の配布**: Linux の `bootstrap-mq-config.sh`（order 60）と Windows runner の手順 `mq-config`（order 60）が全ホストへ配る。
+- **手元設定 `~/.config/pjp/mq.toml` の配布と専用ワーカーディレクトリの事前作成・事前 trust**: Linux の `bootstrap-mq-config.sh`（order 60）と Windows runner の手順 `mq-config`（order 60）が全ホストへ `mq.toml` を配り、あわせて専用ワーカーディレクトリ `~/.local/state/pjp/mq/worker`（`XDG_STATE_HOME` が絶対パスなら `<XDG_STATE_HOME>/pjp/mq/worker`、相対パス・空なら既定へフォールバック）を事前作成する。
   `dotfiles-private` の clone に `pjp/mq.toml` があるホストではそれを正本として配り（Linux は symlink、Windows は記録つきコピー。未編集の既定テンプレートがあれば自動で切り替え、手書き変更があれば上書きせず警告し `--force` で `.dotfiles-bak-<日時>` に退避）、
-  `dotfiles-private` にアクセスできないホストでは同梱の既定テンプレート（[`crates/pjp-mq/assets/user-mq.toml`](pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml)）を初期配置して、その後の手元編集を残す
+  `dotfiles-private` にアクセスできないホストでは同梱の既定テンプレート（[`crates/pjp-mq/assets/user-mq.toml`](pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml)）を初期配置して、その後の手元編集を残す。
+  初回起動時のディレクトリ信頼確認を省くため、この専用ワーカーディレクトリ 1 件のみを対象に 3 CLI へ事前 trust を追記する（Antigravity は `bootstrap-agy-settings.sh` / `agy-settings` で `trustedWorkspaces`、Codex CLI は `bootstrap-codex-config.sh` / `codex-config` で `[projects."<path>"]` `trust_level = "trusted"`、Claude Code は `bootstrap-claude-mq-trust.sh` / `claude-mq-trust` で既存通常ファイルの `.claude.json` のみへ `projects["<path>"].hasTrustDialogAccepted = true`）
 - **知らせ**: `pjp mq wait` で待っている会話が読む。待っていなければ、hc の端末の会話には 1 件 1 回だけ文を送る（頭は
   `<hc from="pjp-mq">`。ターンの途中なら、終わるのをしばらく待ってから）。送れなかったものは、次に発言が届いたときに hook
   （`pjp mark hook prompt`）が差し込む

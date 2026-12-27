@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# pjp mq の手元設定 (~/.config/pjp/mq.toml) を配る (dotfiles-private に pjp/mq.toml があれば張り、無ければ既定テンプレートを置く)。
+# pjp mq の手元設定 (~/.config/pjp/mq.toml) を配り、release 専用ワーカーの既定起動ディレクトリ (~/.local/state/pjp/mq/worker) を事前作成する。
 #
 # order: 60
 #
@@ -17,18 +17,21 @@
 #    (nix/pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml) を通常のファイルとして ~/.config/pjp/mq.toml に置く。
 #    置いた後にそのホスト向けに手で書き換えた内容は上書きせずそのまま残し、未編集のままテンプレート側だけ更新されたときは追従する。
 #    dotfiles-private を指す既存の symlink があるときは、一時的な取り損ねで消さないよう警告して残す。
+# 3. release 専用ワーカーの既定起動ディレクトリ (~/.local/state/pjp/mq/worker。XDG_STATE_HOME が絶対パスなら
+#    <XDG_STATE_HOME>/pjp/mq/worker、空または相対パスなら既定へフォールバック) を冪等に mkdir -p する。
+#    置き先や親パスに通常ファイル等の非ディレクトリがあるときは壊さず警告する。
 #
-# Windows 側 (%USERPROFILE%\.config\pjp\mq.toml) へは Windows の runner の手順 mq-config が配る。
+# Windows 側 (%USERPROFILE%\.config\pjp\mq.toml と専用ワーカーディレクトリ) は Windows の runner の手順 mq-config が扱う。
 
 set -eu -o pipefail
 
 usage() {
   cat <<'EOS'
-pjp mq の手元設定 (~/.config/pjp/mq.toml) を配る (冪等)。
+pjp mq の手元設定 (~/.config/pjp/mq.toml) を配り、専用ワーカーディレクトリ (~/.local/state/pjp/mq/worker) を事前作成する (冪等)。
 dotfiles-private に pjp/mq.toml があれば symlink で張り、無ければ既定テンプレートを通常のファイルとして置く。
 
 使い方:
-  bootstrap-mq-config.sh              配る (手書きの変更があれば残す)
+  bootstrap-mq-config.sh              配る (手書きの変更があれば残す) + 専用ディレクトリを作る
   bootstrap-mq-config.sh --dry-run    書かずに、することを出すだけ
   bootstrap-mq-config.sh --force      手元のファイルを .dotfiles-bak-<日時> に退避して正本または既定テンプレートに置き換える
   bootstrap-mq-config.sh -h, --help   これ
@@ -142,16 +145,76 @@ write_atomic_from() {
   mv -f -- "${tmp}" "${dst}"
 }
 
-if [[ -n ${XDG_CONFIG_HOME:-} && ${XDG_CONFIG_HOME} != /* ]]; then
-  warn "XDG_CONFIG_HOME (${XDG_CONFIG_HOME}) が相対パスなので、pjp/mq.toml を配りません。" \
-    "絶対パスにするか外してから流し直してください: $0"
-  exit 0
-fi
+# dotfiles-ref.LINT.IfChange(mq-worker-dir)
+# release 専用ワーカーの既定起動ディレクトリを解決する。
+# XDG_STATE_HOME が絶対パスなら <XDG_STATE_HOME>/pjp/mq/worker、未設定・空・相対パスなら ~/.local/state/pjp/mq/worker へフォールバックする
+# (XDG Base Directory 仕様および pjp-core::paths::resolve_xdg と同じ契約)。
+resolve_mq_worker_dir() {
+  local state_dir
+  case ${XDG_STATE_HOME-} in
+    /*)
+      state_dir=${XDG_STATE_HOME%/}
+      [[ -n ${state_dir} ]] || state_dir="/"
+      ;;
+    *)
+      state_dir="${HOME%/}/.local/state"
+      ;;
+  esac
+  if [[ ${state_dir} == "/" ]]; then
+    printf '/pjp/mq/worker'
+  else
+    printf '%s/pjp/mq/worker' "${state_dir}"
+  fi
+}
+# dotfiles-ref.LINT.ThenChange(win/runner/src/steps/mq_config.rs:mq-worker-dir, nix/scripts/bootstrap-agy-settings.sh:mq-worker-dir, nix/scripts/bootstrap-codex-config.sh:mq-worker-dir, nix/scripts/bootstrap-claude-mq-trust.sh:mq-worker-dir)
+
+ensure_worker_dir() {
+  local worker_dir anc
+  worker_dir=$(resolve_mq_worker_dir)
+  if [[ -d ${worker_dir} ]]; then
+    echo "${prefix}あります: ${worker_dir} (pjp mq 専用ワーカーディレクトリ)"
+    return 0
+  fi
+  if [[ -e ${worker_dir} || -L ${worker_dir} ]]; then
+    warn "通常のファイル等があるため、pjp mq 専用ワーカーディレクトリを作れません: ${worker_dir}" \
+      "退避・削除してから流し直してください: $0"
+    return 0
+  fi
+  anc=$(dirname -- "${worker_dir}")
+  while [[ -n ${anc} && ${anc} != "/" && ${anc} != "." ]]; do
+    if [[ -e ${anc} || -L ${anc} ]]; then
+      if [[ ! -d ${anc} ]]; then
+        warn "親パスにディレクトリでないものがあるため、pjp mq 専用ワーカーディレクトリを作れません: ${anc}" \
+          "退避・削除してから流し直してください: $0"
+        return 0
+      fi
+      break
+    fi
+    anc=$(dirname -- "${anc}")
+  done
+  if ((dry_run)); then
+    echo "${prefix}作ります: ${worker_dir} (pjp mq 専用ワーカーディレクトリ)"
+    return 0
+  fi
+  if mkdir -p -- "${worker_dir}"; then
+    echo "作りました: ${worker_dir} (pjp mq 専用ワーカーディレクトリ)"
+  else
+    warn "pjp mq 専用ワーカーディレクトリを作れませんでした: ${worker_dir}"
+  fi
+}
 
 script_dir=$(resolve_dir "$0")
 repo_dir=$(dirname "$(dirname "${script_dir}")")
 config_home="${XDG_CONFIG_HOME:-${HOME}/.config}"
-state_home="${XDG_STATE_HOME:-${HOME}/.local/state}"
+case ${XDG_STATE_HOME-} in
+  /*)
+    state_home=${XDG_STATE_HOME%/}
+    [[ -n ${state_home} ]] || state_home="/"
+    ;;
+  *)
+    state_home="${HOME%/}/.local/state"
+    ;;
+esac
 # dotfiles-ref.LINT.IfChange(mq-config-sync)
 dst_file="${config_home}/pjp/mq.toml"
 state_file="${state_home}/dotfiles/mq-config.template-sha256"
@@ -176,145 +239,158 @@ if ((dry_run)); then
   prefix="[dry-run] "
 fi
 
-# 1. dotfiles-private に pjp/mq.toml があるホスト: symlink で張る
-if [[ -f ${private_file} && ! -L ${private_file} ]]; then
+sync_mq_toml() {
+  if [[ -n ${XDG_CONFIG_HOME:-} && ${XDG_CONFIG_HOME} != /* ]]; then
+    warn "XDG_CONFIG_HOME (${XDG_CONFIG_HOME}) が相対パスなので、pjp/mq.toml を配りません。" \
+      "絶対パスにするか外してから流し直してください: $0"
+    return 0
+  fi
+
+  local cur_link bak dst_sha priv_sha tpl_sha
+
+  # 1. dotfiles-private に pjp/mq.toml があるホスト: symlink で張る
+  if [[ -f ${private_file} && ! -L ${private_file} ]]; then
+    if [[ -L ${dst_file} ]]; then
+      cur_link=$(readlink -- "${dst_file}")
+      if [[ ${cur_link} == "${private_file}" ]]; then
+        echo "${prefix}同じです: ${dst_file} -> ${private_file}"
+        return 0
+      fi
+      if ours_private_link "${cur_link}"; then
+        echo "${prefix}張り直します: ${dst_file} -> ${private_file} (前: ${cur_link})"
+        if ((! dry_run)); then
+          unlink "${dst_file}"
+          ln -s "${private_file}" "${dst_file}"
+        fi
+        return 0
+      fi
+      if ((force)); then
+        bak=$(backup_path_for "${dst_file}")
+        echo "${prefix}退避して張り替えます: ${dst_file} -> ${private_file} (退避: ${bak})"
+        if ((! dry_run)); then
+          mv -- "${dst_file}" "${bak}"
+          ln -s "${private_file}" "${dst_file}"
+        fi
+        return 0
+      fi
+      warn "ほかを指す symlink があるので張りません: ${dst_file} -> ${cur_link}" \
+        "中身を見て、dotfiles-private の pjp/mq.toml へ取り込むか、退避して張り替えてください: $0 --force"
+      return 0
+    fi
+
+    if [[ -e ${dst_file} ]]; then
+      if [[ ! -f ${dst_file} ]]; then
+        warn "通常のファイルではないものがあるので張りません: ${dst_file}"
+        return 0
+      fi
+      dst_sha=$(sha256_of "${dst_file}") || exit 1
+      priv_sha=$(sha256_of "${private_file}") || exit 1
+      tpl_sha=""
+      if [[ -f ${template_file} ]]; then
+        tpl_sha=$(sha256_of "${template_file}") || tpl_sha=""
+      fi
+      if [[ ${dst_sha} == "${priv_sha}" ]] \
+        || [[ -n ${tpl_sha} && ${dst_sha} == "${tpl_sha}" ]] \
+        || [[ -n ${recorded_sha} && ${dst_sha} == "${recorded_sha}" ]]; then
+        echo "${prefix}既定テンプレートまたは同内容のファイルを symlink に切り替えます: ${dst_file} -> ${private_file}"
+        if ((! dry_run)); then
+          rm -f -- "${dst_file}"
+          ln -s "${private_file}" "${dst_file}"
+        fi
+        return 0
+      fi
+      if ((force)); then
+        bak=$(backup_path_for "${dst_file}")
+        echo "${prefix}手元のファイルを退避して symlink に張り替えます: ${dst_file} -> ${private_file} (退避: ${bak})"
+        if ((! dry_run)); then
+          mv -- "${dst_file}" "${bak}"
+          ln -s "${private_file}" "${dst_file}"
+        fi
+        return 0
+      fi
+      warn "手元で変更されたファイルがあるので張りません: ${dst_file}" \
+        "中身を ${private_file} へ取り込んでから消すか、退避して張り替えてください: $0 --force"
+      return 0
+    fi
+
+    echo "${prefix}張ります: ${dst_file} -> ${private_file}"
+    if ((! dry_run)); then
+      mkdir -p "$(dirname -- "${dst_file}")"
+      ln -s "${private_file}" "${dst_file}"
+    fi
+    return 0
+  fi
+
+  # 2. dotfiles-private に pjp/mq.toml が無いホスト: 既定テンプレートを通常のファイルとして置く
+  if [[ ! -r ${template_file} ]]; then
+    warn "既定テンプレートが読めないので、mq.toml を置いていません: ${template_file}" \
+      "dotfiles の checkout を直してから流し直してください: $0"
+    return 0
+  fi
+  tpl_sha=$(sha256_of "${template_file}") || exit 1
+
   if [[ -L ${dst_file} ]]; then
     cur_link=$(readlink -- "${dst_file}")
-    if [[ ${cur_link} == "${private_file}" ]]; then
-      echo "${prefix}同じです: ${dst_file} -> ${private_file}"
-      exit 0
-    fi
-    if ours_private_link "${cur_link}"; then
-      echo "${prefix}張り直します: ${dst_file} -> ${private_file} (前: ${cur_link})"
-      if ((! dry_run)); then
-        unlink "${dst_file}"
-        ln -s "${private_file}" "${dst_file}"
-      fi
-      exit 0
-    fi
     if ((force)); then
       bak=$(backup_path_for "${dst_file}")
-      echo "${prefix}退避して張り替えます: ${dst_file} -> ${private_file} (退避: ${bak})"
+      echo "${prefix}既存の symlink を退避して既定テンプレートを置きます: ${dst_file} (退避: ${bak})"
       if ((! dry_run)); then
         mv -- "${dst_file}" "${bak}"
-        ln -s "${private_file}" "${dst_file}"
+        write_atomic_from "${template_file}" "${dst_file}"
+        record_template_sha "${tpl_sha}"
       fi
-      exit 0
+      return 0
     fi
-    warn "ほかを指す symlink があるので張りません: ${dst_file} -> ${cur_link}" \
-      "中身を見て、dotfiles-private の pjp/mq.toml へ取り込むか、退避して張り替えてください: $0 --force"
-    exit 0
+    if ours_private_link "${cur_link}"; then
+      warn "dotfiles-private の pjp/mq.toml が見つかりません: ${private_file}" \
+        "今ある symlink (${dst_file}) はそのまま残します。取るには: ${script_dir}/bootstrap-dotfiles-private.sh"
+    else
+      echo "${prefix}既存の symlink を維持します: ${dst_file} -> ${cur_link}"
+    fi
+    return 0
   fi
 
   if [[ -e ${dst_file} ]]; then
     if [[ ! -f ${dst_file} ]]; then
-      warn "通常のファイルではないものがあるので張りません: ${dst_file}"
-      exit 0
+      warn "通常のファイルではないものがあるので置きません: ${dst_file}"
+      return 0
     fi
     dst_sha=$(sha256_of "${dst_file}") || exit 1
-    priv_sha=$(sha256_of "${private_file}") || exit 1
-    tpl_sha=""
-    if [[ -f ${template_file} ]]; then
-      tpl_sha=$(sha256_of "${template_file}") || tpl_sha=""
-    fi
-    if [[ ${dst_sha} == "${priv_sha}" ]] \
-      || [[ -n ${tpl_sha} && ${dst_sha} == "${tpl_sha}" ]] \
-      || [[ -n ${recorded_sha} && ${dst_sha} == "${recorded_sha}" ]]; then
-      echo "${prefix}既定テンプレートまたは同内容のファイルを symlink に切り替えます: ${dst_file} -> ${private_file}"
-      if ((! dry_run)); then
-        rm -f -- "${dst_file}"
-        ln -s "${private_file}" "${dst_file}"
+    if [[ ${dst_sha} == "${tpl_sha}" ]]; then
+      echo "${prefix}既定テンプレートと同じです: ${dst_file}"
+      if ((! dry_run)) && [[ ${recorded_sha} != "${tpl_sha}" ]]; then
+        record_template_sha "${tpl_sha}"
       fi
-      exit 0
+      return 0
+    fi
+    if [[ -n ${recorded_sha} && ${dst_sha} == "${recorded_sha}" ]]; then
+      echo "${prefix}既定テンプレートが更新されたので書き換えます: ${dst_file}"
+      if ((! dry_run)); then
+        write_atomic_from "${template_file}" "${dst_file}"
+        record_template_sha "${tpl_sha}"
+      fi
+      return 0
     fi
     if ((force)); then
       bak=$(backup_path_for "${dst_file}")
-      echo "${prefix}手元のファイルを退避して symlink に張り替えます: ${dst_file} -> ${private_file} (退避: ${bak})"
+      echo "${prefix}手元のファイルを退避して既定テンプレートで上書きします: ${dst_file} (退避: ${bak})"
       if ((! dry_run)); then
         mv -- "${dst_file}" "${bak}"
-        ln -s "${private_file}" "${dst_file}"
+        write_atomic_from "${template_file}" "${dst_file}"
+        record_template_sha "${tpl_sha}"
       fi
-      exit 0
+      return 0
     fi
-    warn "手元で変更されたファイルがあるので張りません: ${dst_file}" \
-      "中身を ${private_file} へ取り込んでから消すか、退避して張り替えてください: $0 --force"
-    exit 0
+    echo "${prefix}手元の設定を維持します (dotfiles-private/pjp/mq.toml が無いため上書きしません): ${dst_file}"
+    return 0
   fi
 
-  echo "${prefix}張ります: ${dst_file} -> ${private_file}"
+  echo "${prefix}既定テンプレートを置きます: ${dst_file}"
   if ((! dry_run)); then
-    mkdir -p "$(dirname -- "${dst_file}")"
-    ln -s "${private_file}" "${dst_file}"
+    write_atomic_from "${template_file}" "${dst_file}"
+    record_template_sha "${tpl_sha}"
   fi
-  exit 0
-fi
+}
 
-# 2. dotfiles-private に pjp/mq.toml が無いホスト: 既定テンプレートを通常のファイルとして置く
-if [[ ! -r ${template_file} ]]; then
-  warn "既定テンプレートが読めないので、mq.toml を置いていません: ${template_file}" \
-    "dotfiles の checkout を直してから流し直してください: $0"
-  exit 0
-fi
-tpl_sha=$(sha256_of "${template_file}") || exit 1
-
-if [[ -L ${dst_file} ]]; then
-  cur_link=$(readlink -- "${dst_file}")
-  if ((force)); then
-    bak=$(backup_path_for "${dst_file}")
-    echo "${prefix}既存の symlink を退避して既定テンプレートを置きます: ${dst_file} (退避: ${bak})"
-    if ((! dry_run)); then
-      mv -- "${dst_file}" "${bak}"
-      write_atomic_from "${template_file}" "${dst_file}"
-      record_template_sha "${tpl_sha}"
-    fi
-    exit 0
-  fi
-  if ours_private_link "${cur_link}"; then
-    warn "dotfiles-private の pjp/mq.toml が見つかりません: ${private_file}" \
-      "今ある symlink (${dst_file}) はそのまま残します。取るには: ${script_dir}/bootstrap-dotfiles-private.sh"
-  else
-    echo "${prefix}既存の symlink を維持します: ${dst_file} -> ${cur_link}"
-  fi
-  exit 0
-fi
-
-if [[ -e ${dst_file} ]]; then
-  if [[ ! -f ${dst_file} ]]; then
-    warn "通常のファイルではないものがあるので置きません: ${dst_file}"
-    exit 0
-  fi
-  dst_sha=$(sha256_of "${dst_file}") || exit 1
-  if [[ ${dst_sha} == "${tpl_sha}" ]]; then
-    echo "${prefix}既定テンプレートと同じです: ${dst_file}"
-    if ((! dry_run)) && [[ ${recorded_sha} != "${tpl_sha}" ]]; then
-      record_template_sha "${tpl_sha}"
-    fi
-    exit 0
-  fi
-  if [[ -n ${recorded_sha} && ${dst_sha} == "${recorded_sha}" ]]; then
-    echo "${prefix}既定テンプレートが更新されたので書き換えます: ${dst_file}"
-    if ((! dry_run)); then
-      write_atomic_from "${template_file}" "${dst_file}"
-      record_template_sha "${tpl_sha}"
-    fi
-    exit 0
-  fi
-  if ((force)); then
-    bak=$(backup_path_for "${dst_file}")
-    echo "${prefix}手元のファイルを退避して既定テンプレートで上書きします: ${dst_file} (退避: ${bak})"
-    if ((! dry_run)); then
-      mv -- "${dst_file}" "${bak}"
-      write_atomic_from "${template_file}" "${dst_file}"
-      record_template_sha "${tpl_sha}"
-    fi
-    exit 0
-  fi
-  echo "${prefix}手元の設定を維持します (dotfiles-private/pjp/mq.toml が無いため上書きしません): ${dst_file}"
-  exit 0
-fi
-
-echo "${prefix}既定テンプレートを置きます: ${dst_file}"
-if ((! dry_run)); then
-  write_atomic_from "${template_file}" "${dst_file}"
-  record_template_sha "${tpl_sha}"
-fi
+sync_mq_toml
+ensure_worker_dir

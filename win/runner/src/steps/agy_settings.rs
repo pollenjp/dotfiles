@@ -1,14 +1,16 @@
 //! agy-settings (order 50): Windows の Antigravity (`agy`) の `%USERPROFILE%\.gemini\antigravity-cli\settings.json` の
-//! `statusLine` のみを部分管理し、runner が写した `dotfiles-agy.exe agy-statusline` へ向ける。
+//! `statusLine` (`dotfiles-agy.exe agy-statusline`) と `trustedWorkspaces` (`pjp mq` 専用ワーカーディレクトリ 1 件のみ追記) を部分管理する。
 //! Linux の `nix/scripts/bootstrap-agy-settings.sh` に当たる。
 //!
-//! `settings.json` は agy 自身がモデル選択などを書き込むため、`statusLine` 以外のキーと順序を `ojson` で保持し、
-//! 不要な既定キーは書き足さない。変更があるときだけ `%LOCALAPPDATA%\dotfiles\state\agy-settings\backup\` へ退避する。
+//! `settings.json` は agy 自身がモデル選択やユーザーの信頼済みワークスペースを書き込むため、既存の他キー・既存 `trustedWorkspaces` エントリ・
+//! 順序を `ojson` で保持し、不要な既定キーは書き足さない。変更があるときだけ `%LOCALAPPDATA%\dotfiles\state\agy-settings\backup\` へ退避する。
+//! `trustedWorkspaces` が配列以外や JSON 破損時は上書きせず `Failed` で保護する。
 //!
 //! ホストの値の `[ccPages] port` を書いたホストだけ、command の後ろに `--cc-pages-port <port>` を足す (status line の 📄top が指す cc-pages の
 //! port。claude-statusline と同じ。数字だけなので cmd /c でもそのまま読める)。
 
 use super::agy_files::{hook_exe, is_safe_unquoted_cmd_path, resolve_cmd_exe};
+use super::mq_config::mq_worker_dir_native_string;
 use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::Ctx;
 use crate::fsutil;
@@ -64,6 +66,30 @@ fn load(p: &Path) -> Result<(OValue, bool), String> {
     }
 }
 
+fn append_trusted_workspace(obj: &mut OValue, worker_dir: &str, shown: &str) -> Result<(), String> {
+    match obj.get_mut("trustedWorkspaces") {
+        None => {
+            obj.set(
+                "trustedWorkspaces",
+                OValue::Array(vec![OValue::String(worker_dir.to_string())]),
+            );
+            Ok(())
+        }
+        Some(OValue::Array(items)) => {
+            if !items
+                .iter()
+                .any(|v| matches!(v, OValue::String(s) if s == worker_dir))
+            {
+                items.push(OValue::String(worker_dir.to_string()));
+            }
+            Ok(())
+        }
+        Some(_) => Err(format!(
+            "{shown} の trustedWorkspaces が配列でない → 手で直す"
+        )),
+    }
+}
+
 pub struct AgySettings;
 
 impl Step for AgySettings {
@@ -71,7 +97,7 @@ impl Step for AgySettings {
         StepInfo {
             id: "agy-settings",
             order: 50,
-            title: "Antigravity (agy) の settings.json の statusLine を dotfiles-agy.exe agy-statusline へ向ける",
+            title: "Antigravity (agy) の settings.json の statusLine と pjp mq 専用ワーカーの trustedWorkspaces を部分管理する",
             gate: Gate::Tool("windowsAgy"),
             ported: true,
         }
@@ -102,6 +128,7 @@ impl Step for AgySettings {
                 return vec![Outcome::new(Kind::Failed, format!("{shown}: {e}"))];
             }
         };
+        let worker_dir = mq_worker_dir_native_string(ctx);
         let mut after = before.clone();
         after.set(
             "statusLine",
@@ -110,23 +137,39 @@ impl Step for AgySettings {
                 ("command".to_string(), OValue::String(want_cmd)),
             ]),
         );
+        if let Err(e) = append_trusted_workspace(&mut after, &worker_dir, &shown) {
+            ctx.say(format!("!! {e}"));
+            return vec![Outcome::new(Kind::Failed, e)];
+        }
 
         let mut o = if existed && before.to_value() == after.to_value() {
-            ctx.say(format!("登録済みです: {shown} の statusLine"));
-            Outcome::new(Kind::Ok, "agy settings.json の statusLine は登録済み")
+            ctx.say(format!(
+                "登録済みです: {shown} の statusLine・trustedWorkspaces"
+            ));
+            Outcome::new(
+                Kind::Ok,
+                "agy settings.json の statusLine・trustedWorkspaces は登録済み",
+            )
         } else {
             let kind = if existed { Kind::Fix } else { Kind::Missing };
             match mode {
                 Mode::Check => {
-                    ctx.say(format!("statusLine を書く (apply で): {shown}"));
+                    ctx.say(format!(
+                        "statusLine・trustedWorkspaces を書く (apply で): {shown}"
+                    ));
                     Outcome::new(
                         kind,
-                        "agy settings.json の statusLine が無い・違う → apply で書く",
+                        "agy settings.json の statusLine・trustedWorkspaces が無い・違う → apply で書く",
                     )
                 }
                 Mode::DryRun { .. } => {
-                    ctx.say(format!("[dry-run] statusLine を書く: {shown}"));
-                    Outcome::new(kind, "[dry-run] agy settings.json の statusLine を書く")
+                    ctx.say(format!(
+                        "[dry-run] statusLine・trustedWorkspaces を書く: {shown}"
+                    ));
+                    Outcome::new(
+                        kind,
+                        "[dry-run] agy settings.json の statusLine・trustedWorkspaces を書く",
+                    )
                 }
                 Mode::Apply { .. } => {
                     if existed {
@@ -145,8 +188,13 @@ impl Step for AgySettings {
                     }
                     match fsutil::write_atomic(&p, after.to_pretty().as_bytes()) {
                         Ok(()) => {
-                            ctx.say(format!("登録しました: {shown} の statusLine"));
-                            Outcome::new(Kind::Ok, "agy settings.json の statusLine を書いた")
+                            ctx.say(format!(
+                                "登録しました: {shown} の statusLine・trustedWorkspaces"
+                            ));
+                            Outcome::new(
+                                Kind::Ok,
+                                "agy settings.json の statusLine・trustedWorkspaces を書いた",
+                            )
                         }
                         Err(e) => Outcome::new(Kind::Failed, format!("{shown} を書けない ({e})")),
                     }
@@ -180,10 +228,11 @@ impl Step for AgySettings {
 mod tests {
     //! ## 確かめること
     //!
-    //! - 新規作成で statusLine のみが二重引用符なし形式で書かれ、不要な既定キーは足されない
-    //! - 既存の他キー (model 等) と順序を保持して statusLine だけを更新し (旧引用符付き形式や enabled: false も置き換える)、変更時にバックアップを作成する
+    //! - 新規作成で statusLine (二重引用符なし形式) と trustedWorkspaces (pjp mq 専用ワーカーディレクトリ) が書かれ、不要な既定キーは足されない
+    //! - 既存の他キー (model 等)・既存 trustedWorkspaces エントリ・順序を保持して更新し (旧引用符付き形式や enabled: false も置き換える)、変更時にバックアップを作成する。既に登録済みなら冪等 (バックアップ無し)
+    //! - 既存の trustedWorkspaces が配列でない場合や壊れた JSON は上書きせず Failed になる
+    //! - XDG_STATE_HOME が絶対パスならそちら、相対パスなら既定 (~/.local/state/pjp/mq/worker) が trustedWorkspaces に入る
     //! - 空白入りホームは 8.3 短縮パスで解決し、8.3 取得不可時は壊れたコマンドを書かずに Failed になる
-    //! - 壊れた JSON は上書きせず Failed になる
     //! - Windows 上で Go の exec.Command("cmd", "/c", cmd) 相当 (引数エスケープ付き) で statusLine コマンドが正常に実行でき、旧二重引用符形式が失敗することを再現できる
 
     use super::*;
@@ -246,6 +295,13 @@ mod tests {
         let cmd = parsed["statusLine"]["command"].as_str().unwrap();
         assert!(cmd.ends_with("dotfiles-agy.exe agy-statusline"), "{text}");
         assert!(!cmd.contains('"'), "{text}");
+        let want_worker = super::super::mq_config::format_native_path(
+            &t.path().join("home/.local/state/pjp/mq/worker"),
+        );
+        assert_eq!(
+            parsed["trustedWorkspaces"],
+            serde_json::json!([want_worker])
+        );
         assert_eq!(
             std::fs::read_dir(t.path().join("state/agy-settings/backup"))
                 .unwrap()
@@ -253,6 +309,49 @@ mod tests {
             1
         );
         assert_eq!(run(Mode::Check).kind, Kind::Ok);
+        // 2 回目の Apply は冪等でバックアップが増えない
+        assert_eq!(run(Mode::Apply { force: false }).kind, Kind::Ok);
+        assert_eq!(
+            std::fs::read_dir(t.path().join("state/agy-settings/backup"))
+                .unwrap()
+                .count(),
+            1
+        );
+
+        // 既存の trustedWorkspaces を保持しつつ末尾へ追記し、重複しないこと
+        std::fs::write(
+            &p,
+            format!(
+                "{{\n  \"trustedWorkspaces\": [\n    \"C:\\\\Users\\\\alice\\\\repo\"\n  ],\n  \"statusLine\": {{\n    \"type\": \"command\",\n    \"command\": {}\n  }}\n}}\n",
+                serde_json::to_string(cmd).unwrap()
+            ),
+        )
+        .unwrap();
+        assert_eq!(run(Mode::Check).kind, Kind::Fix);
+        assert_eq!(run(Mode::Apply { force: false }).kind, Kind::Ok);
+        let merged: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert_eq!(
+            merged["trustedWorkspaces"],
+            serde_json::json!([r"C:\Users\alice\repo", want_worker])
+        );
+        assert_eq!(run(Mode::Check).kind, Kind::Ok);
+
+        // trustedWorkspaces が配列以外 (文字列・object・null) は上書きせず Failed
+        for bad_tw in [
+            "{\"trustedWorkspaces\":\"not-array\"}",
+            "{\"trustedWorkspaces\":{}}",
+            "{\"trustedWorkspaces\":null}",
+        ] {
+            std::fs::write(&p, bad_tw).unwrap();
+            assert_eq!(run(Mode::Check).kind, Kind::Failed, "{bad_tw}");
+            assert_eq!(
+                run(Mode::Apply { force: false }).kind,
+                Kind::Failed,
+                "{bad_tw}"
+            );
+            assert_eq!(std::fs::read_to_string(&p).unwrap(), bad_tw);
+        }
 
         // 旧形式 (二重引用符付き) かつ 30 回失敗後に agy が書いた enabled: false も Check で Fix になり、Apply で外れる
         std::fs::write(
@@ -276,6 +375,49 @@ mod tests {
         std::fs::write(&p, "not json").unwrap();
         assert_eq!(run(Mode::Apply { force: false }).kind, Kind::Failed);
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "not json");
+    }
+
+    #[test]
+    fn trusted_workspaces_uses_xdg_state_home_or_default() {
+        let t = TempDir::new("agy-settings-xdg");
+        let xdg = t.path().join("state-custom");
+        let xdg_s = xdg.to_string_lossy().into_owned();
+        let run_with = |envs: &[(&str, &str)]| {
+            let mut sys = FakeSys::new(|_| unreachable!());
+            for &(k, v) in envs {
+                sys = sys.with_env(k, v);
+            }
+            let mut out = Vec::new();
+            let mut ctx = Ctx {
+                repo: t.path().join("dotfiles"),
+                roots: Roots::from_home(&t.path().join("home")),
+                state_dir: t.path().join("state"),
+                host: HostValues::missing(Path::new("h.toml"), Groups::embedded().unwrap()),
+                sys: &sys,
+                out: &mut out,
+            };
+            AgySettings
+                .run(&mut ctx, Mode::Apply { force: false })
+                .remove(0)
+        };
+        assert_eq!(run_with(&[("XDG_STATE_HOME", &xdg_s)]).kind, Kind::Ok);
+        let p = t.path().join("home/.gemini/antigravity-cli/settings.json");
+        let parsed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        let want_xdg = super::super::mq_config::format_native_path(&xdg.join("pjp/mq/worker"));
+        assert_eq!(parsed["trustedWorkspaces"], serde_json::json!([want_xdg]));
+
+        // 相対パスは既定へフォールバック (既存エントリは残しつつ既定パスを末尾に追記)
+        assert_eq!(run_with(&[("XDG_STATE_HOME", "rel/state")]).kind, Kind::Ok);
+        let parsed2: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        let want_def = super::super::mq_config::format_native_path(
+            &t.path().join("home/.local/state/pjp/mq/worker"),
+        );
+        assert_eq!(
+            parsed2["trustedWorkspaces"],
+            serde_json::json!([want_xdg, want_def])
+        );
     }
 
     #[test]

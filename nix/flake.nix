@@ -672,6 +672,8 @@
           bootstrap-claude-skills-test = scriptTest "bootstrap-claude-skills" ./scripts;
           # setup.sh の手順の並び (bootstrap-claude-skills の後) も見るので、scripts/ を丸ごと渡す
           bootstrap-claude-skill-overrides-test = scriptTest "bootstrap-claude-skill-overrides" ./scripts;
+          # setup.sh の手順の並び (order 60) も見るので、scripts/ を丸ごと渡す
+          bootstrap-claude-mq-trust-test = scriptTest "bootstrap-claude-mq-trust" ./scripts;
           bootstrap-claude-plugins-test = scriptTest "bootstrap-claude-plugins" ./scripts/bootstrap-claude-plugins.sh;
           # script は自分のいる checkout の cursor-agent の宣言の雛形を読むので、雛形も渡す (テストがケースの checkout に置く)
           bootstrap-mise-test =
