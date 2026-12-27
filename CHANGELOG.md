@@ -4,6 +4,57 @@
 
 ## Unreleased
 
+## 2.0.0 — 2026-12-27
+
+**反映のときにすること**
+
+- **破壊的変更 (MAJOR)**: Windows のホスト定義 (`dotfiles-private` の `win/hosts/*.toml` または手元の `%USERPROFILE%\.config\dotfiles\host.toml`) に `windowsNodejs = true` / `false` を書いている場合は削除してください (`windowsNodejs` スイッチ廃止に伴い、未知キーで runner が停止します) (#672)。
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+  - Linux・WSL・macOS では、`pjp-tools` (`pjp-hub`・`pjp-mq`・`pjp-hc-child`)・`setup.sh` (`--self-update` の `origin/dist/ready` 追従)・`nix/scripts/bootstrap-herdr-app.sh`・公開 skill (`pjp-hc-hub`) が更新されます (#647・#663・#664・#668・#675・#676)。
+  - Windows では、`dotfiles-win.exe` (手順 `nodejs` 廃止・`mise-tools` の `node@26.15.1` 導入と PATH 優先通知・第 2 段フォールバック key 不一致修正・4 タブ `layout:pjp-main` 構成)・`pjp-tools` (`pjp-hub.exe`・`pjp-mq.exe`・`pjp-hc-child.exe`)・`herdr-app` の mod (`pjp-mq-sidebar` 追加・`pjp-sidebar-tabs` 4 タブ化・`ConvTree` 改名)・`link-picker` (`0.1.3`) が更新されます (#647・#664・#668・#672・#674・#675・#676)。
+- **winget で `OpenJS.NodeJS.LTS` が導入済み (`C:\Program Files\nodejs\node.exe` が存在する) Windows ホスト**では、通常 apply 完了後にデスクトップ端末 (UAC 確認を押せる PowerShell) で旧 winget 版を外し、端末・ランチャーを開き直して `where.exe node` (`%LOCALAPPDATA%\mise\shims\node.exe`) と `node -v` (`v26.15.1`) を確認してください (`migrations/20261227-win-nodejs-to-mise.md`、`manual`、`phase: post-apply`) (#672)。
+  ```powershell
+  winget uninstall --id OpenJS.NodeJS.LTS --exact
+  ```
+- **Windows の `link-picker` 更新**: 既定の `dotfiles --self-update apply` に含まれます (`--steps link-picker` で絞ることもできます)。`link-picker.exe` が起動中で入れ替えられない場合は、開いている窓を閉じてから `Install-LinkPicker` を再実行してください (#674)。
+- **`hc` バックエンドで `pjp mq` の `[release.worker] enabled = true` を使うホスト**: `~/.config/pjp/mq.toml` の `[release.worker]` (`cli`・`model`) または `~/.config/pjp/hub.toml` の `[child]` (`default_cli`) / `[child.<cli>]` (`model`) を設定してください (CLI 側の既定モデルを使う場合は `model = "default"` を明示します。未指定のままだと自動起動せず `escalated` で返ります) (#668)。稼働中の `pjp mq work` 常駐はバイナリ更新を検知して自発終了し、次回依頼時に新版で起動します。
+- 反映後、Windows では `herdr-app status | Out-String` で layout・mod エラーが無いことと、`pjp mq doctor <owner/repo>` で `release 専用ワーカー` の解決済み `dir` が表示されることを確認してください (#676)。
+- **`dist/ready` 自動前進の初回有効化 (repo 管理者向け)**: merge 後、`gh workflow run dist-ready.yml -R pollenjp/dotfiles -f dry_run=true` で候補を確認してから `-f dry_run=false` で初回の `dist/ready` ブランチを作成し、各 PC で `--self-update --dry-run` を確認したうえで `gh variable set DIST_READY_PUBLISH --body true -R pollenjp/dotfiles` を設定します (#647)。
+- `.pjp/mq.toml` の `[release.worker]`・`[mirror]` 有効化と `.github/workflows/nix.yml` の CI 分離は `main` 反映時点で自動適用されます (#663・#667)。
+
+**壊れた互換性 (BREAKING CHANGES)**
+
+- **Windows ホスト定義スキーマから道具スイッチ `windowsNodejs` を廃止しました (#672)。** `nix/lib/groups.nix`・`win/runner/groups.json`・`win/runner/src/host.rs` から `windowsNodejs` と winget 手順 `nodejs` (`OpenJS.NodeJS.LTS`)、および `windowsAgy` の `windowsNodejs` 依存を削除しました (旧名エイリアスなし)。既存の `host.toml` に `windowsNodejs` を残したまま `dotfiles check` / `dotfiles apply` を実行すると未知キーエラーで停止します。
+
+**変わったこと**
+
+- **Windows の Node.js を winget から `mise` (`win/mise/dotfiles-tools.toml`) へ移行しました (#672)。**
+  - `win/mise/dotfiles-tools.toml` に `node = "26.15.1"` を追加し、`minimum` を含む全グループで runner 手順 `mise-tools` により UAC なし・版固定・9 日猶予 (`minimum_release_age = "9d"`) 付きで常時導入されるようにしました (`windowsAgy` の `runnerRequires` は `windowsChrome` のみになります)。
+  - `win/runner/src/steps/mise_tools.rs` に、PATH 上で mise の `shims` / `installs` 以外の実行ファイルが優先されているときの移行通知 (`※`、終了コードには影響しない) を追加し、`node`・`go`・`bottom` (`btm`) 等の旧版乗っ取りを検知して案内します。
+  - 手動アンインストール手順として `migrations/20261227-win-nodejs-to-mise.md` (`phase: post-apply`、`mode: manual`、`os: [windows]`) を追加しました。あわせて `nix/groups.md`・`nix/lib/host-summary/default.nix`・`win/README.md`・`win/manifest.toml`・`win/templates/host.minimum.toml`・`.claude/skills/pjp-dotfiles-deps/SKILL.md` と関連テストを更新しました。
+- **バイナリ公開済みポインタ `dist/ready` の運用と、第 2 段フォールバック時の key 不一致修正を追加しました (#647)。**
+  - `.github/scripts/tree-key.sh` に `--rev <rev>` を追加し、`.github/scripts/dist-ready.sh` と `.github/workflows/dist-ready.yml` (`DIST_READY_PUBLISH == 'true'` で自動前進ゲート、`concurrency` 直列化) を新設しました。全必須バイナリと自前 Go Provider (`win-tofu-provider-<key12>`) の公開完了を確認した最新 commit へ `dist/ready` を fast-forward 更新します。
+  - `win/powershell/Invoke-DotfilesSelfUpdate.ps1` と `nix/scripts/setup.sh` で、`dotfiles` 本体が `main` のときの `--self-update` 既定追従先を `origin/dist/ready` に統一しました (`--main` オプションで `origin/main` 先端も追従可能、`dist/ready` 不在時は自動フォールバック、ローカル先行時は正常通過)。
+  - `win/powershell/Invoke-DotfilesRunner.ps1` と `win/runner/src/steps/release_bin.rs` で、第 1 段不在により第 2 段 (`v<VERSION>`) へフォールバックした際の `key` 不一致を改ざん停止ではなく「第 1 段未公開・CI ビルド中」として扱うよう修正しました (不整合キャッシュは削除し、自動モードで `cargo` があればフォールバック。第 1 段不一致や `.sha256` 不一致は従来どおり厳格停止を維持)。
+  - `nix/tests/dist-ready.test.sh`・`nix/tests/setup-self-update-dist-ready.test.sh` と関連テスト・文書 (`win/README.md`・`nix/README.md`) を追加・更新しました (設計は dotfiles-private の `docs/adr/188_dist_ready_pointer_and_fallback_key_mismatch_20261226T115410JST/README.md`)。
+- **Antigravity CLI (`agy`) 向け `dotfiles-compact-guard` に行内反復検知・ターン間ループ 2 段階介入・hc 子異常停止時の親ハブ通知を追加しました (#664)。**
+  - `nix/pkgs/pjp-tools/crates/pjp-hc-hub/src/compact_guard/` で、1 行内の反復崩壊検知 (`RepetitionKind::Inline`、6-gram ハッシュ固定配列・256 KiB 上限・行末途中切れ対応) と、直近最大 16 件の `PLANNER_RESPONSE` を用いたターン間ループ検知 (同一ツール 5 連続・2 ステップ周期 4 周期・応答本文 3-gram Jaccard `>= 0.75` 4 連続) および 2 段階介入 (Stage 1: `injectSteps` 強制注入、Stage 2: さらに 3 ステップ継続で `terminate` 停止) を実装しました。
+  - 非ハブかつ `HC_TERMINAL_ID` 非空の端末で強化 A 反復崩壊または強化 B Stage 2 停止を検知した際、重複抑止を経て切り離し裏プロセス `pjp hub compact-guard notify-parent --terminal <ID> --reason <要約>` を起動し、親ハブが `live` かつエージェント稼働中であることを確認したうえで `hc send` を 1 回送信します (`Stop` 自動 `/compact` はハブ限定のまま維持)。
+  - `cli.rs` の USAGE・引数パース・テストおよび `nix/README.md`・`win/README.md` を更新しました。
+- **`pjp mq` の `[release.worker]`・`[mirror]` 有効化、`hub.toml` 連携、`status` リッチ化、ワーカー起動ディレクトリ分離を行いました (#667・#668・#675・#676)。**
+  - `.pjp/mq.toml` で `[release.worker]` (`enabled = true`、`daily_limit = 3`、`effort = "high"`) と `[mirror]` (`enabled = true`、`label_prefix = "pjp-mq:"`、`allowed_actors = []`) を有効化しました (#667)。
+  - `pjp-hc-child` の `hub.toml` `[child]` ルール型・関数を公開し、`pjp-mq` の `[release.worker]` に `model` (`"default"` 特殊値許可) と 5 段階 `effort` (`Low < Medium < High < Xhigh < Max`、`hub.toml` の上限キャップ・丸め適用) を追加しました。CLI 未指定・model 未指定・`hub.toml` 構文エラー時は占有札と日次上限を消費せず `escalated` で返します (`pjp mq doctor <repo>` の表示・テンプレート・`nix/README.md` を更新) (#668)。
+  - `view.json` (`schema = 1` 後方互換) を拡張し (`CheckSummaryView`・`LeaseActivityView`・`MergeView.title`/`checks`・`ReleaseView.require_prs`)、`pjp mq status` をリッチ表示化 (`--compact`・`--all`・`--json` 拡張、TTY かつ `NO_COLOR` 未設定時のみ着色) しました (#675)。
+  - `hc` バックエンドの release 専用ワーカー (`pjp.role=mq-worker`) の既定起動ディレクトリを `<XDG_STATE_HOME>/pjp/mq/worker` (既定 `~/.local/state/pjp/mq/worker`) に分離し、手元 `~/.config/pjp/mq.toml` の `[release.worker].dir` で上書き可能にしました (repo 側 `.pjp/mq.toml` での指定や不正パスはエラーで拒否)。`pjp mq doctor <repo>` に解決済みディレクトリと由来を表示します (#676)。
+- **herdr-app に MQ 専用サイドバータブ (`pjp-mq-sidebar`) を追加して 4 タブ化し、「会話の木」を `ConvTree` へ改名しました (#676)。**
+  - `win/herdr-app/mods/pjp-mq-sidebar/` を追加し、`pjp-sidebar-tabs` を 4 タブ (`convo` → `mq` → `spaces` → `agents`、rail 幅調整・赤バッジ表示) に更新しました。`pjp-convo-tree` では `pjp.role=mq-worker` 専用 space を「その他」一覧とチケット ID 寄せから除外しています。
+  - `win/runner/src/steps/herdr_app_pjp_spaces.rs` と `nix/scripts/bootstrap-herdr-app.sh` の `layout:pjp-main` を 4 タブ同期構成とし (既定 `active` は `convo` 維持)、表示名・文書を `ConvTree` に統一しました (mod 識別子・child id・`localStorage` キーは互換維持)。関連テスト・`.github/workflows/pjp-spaces.yml` を更新・追加しました。
+- **`.github/workflows/nix.yml` の軽量 PR ゲートと `main` 事後チェックを分離・並列化し、`pjp-hc-hub` に監視ルールを追加しました (#663)。**
+  - 実行計画ジョブ `plan` (`.github/scripts/nix-ci-plan.sh`) と `nix/tests/nix-ci-plan.test.sh` を追加し、通常 PR では軽量ゲート (`lint`・`win-ps-tests`・`lock-age`・`head-diff`) のみを並列実行するようにしました。重い 3 ジョブ (`eval-all-systems`・`check`・`closure-scan`) は `push` (`main`)・`workflow_dispatch`・`ci:full` ラベル・`nix/flake.lock` 変更時に実行し、版上げ 3 ファイルのみの `push` で `before` の重い 3 ジョブが成功している場合は省略します (`check` から `--no-eval-cache` 撤去、`win-ps-tests` と `eval-all-systems` を独立並列化)。
+  - `nix/files/claude/skills/pjp-hc-hub/` (`SKILL.md`・`references/panel-steps.md`) に、事後チェック分離 repo での merge 後 `main` CI 監視・包含 run 確認・失敗時対応・子片付けタイミングのルールを追記し、関連文書を更新しました。
+- **Windows の `link-picker` 固定版を `0.1.2` から `0.1.3` へ更新しました (#674)。**
+  - `win/pins.json`・`win/link-picker/Install-LinkPicker.Tests.ps1` (UTF-8 BOM 維持)・`win/README.md` を更新しました (`0.1.0`・`0.1.2` のエントリは既存版識別のために維持)。
+
 ## 1.33.0 — 2026-12-27
 
 **反映のときにすること**
