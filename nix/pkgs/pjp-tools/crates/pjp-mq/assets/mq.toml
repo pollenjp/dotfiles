@@ -68,7 +68,7 @@ skip_main_ci_on_same_tree = true
 [release.worker]
 # strategy = "bump-pr" で版上げ PR が未作成のとき、可視 space (hc) または可視 worktree (Orca) 付き release 専用ワーカーを自動起動するか (既定 false。手元は false のみ)
 enabled = false
-# 1 日あたりの自動起動上限 (日本時間の日付境界。0 なら起動不可。手元は小さい値のみ)
+# 1 日あたりの自動起動上限 (日本時間の日付境界。0 なら起動不可。手元は小さい値のみ。当日中の手動リセットは `pjp mq resume <R>`)
 daily_limit = 3
 # ワーカーで起動する CLI (claude・agy・codex。省略時は ~/.config/pjp/mq.toml → ~/.config/pjp/hub.toml の [child].default_cli を参照し、どちらも未指定なら自動起動せず escalated で元会話へ返す。Orca バックエンドは claude のみ)
 # cli = "claude"

@@ -17,7 +17,7 @@ use crate::execute::{
 use crate::model::{
     BaseKind, CallerInfo, EventKind, Intent, IntentRecord, Lease, LeasePurpose, Level, MergeMethod,
     OutboxEvent, ReleaseMode, RepoConfigSource, RepoKey, RepoVisibility, ResolvedConfig,
-    WORKER_MODEL_DEFAULT, WorkerBackend, WorkerCli, exit_code, iso, short,
+    WORKER_MODEL_DEFAULT, WorkerBackend, WorkerCli, WorkerDailyView, exit_code, iso, short,
 };
 use crate::observe::Contains;
 use crate::release_worker::{
@@ -60,7 +60,7 @@ pjp mq — 同じ repo の PR の merge と release を、複数の会話から 
          20 PR を直す / 21 承認の後に head が替わった / 22 GitHub の決まりで進めない / 23 人の判断が要る / 24 依頼が終わった
          (期限切れ・取り消し・閉じた) / 30 この会話が release する番 / 31 この会話が merge する番 / 124 時間切れ (続けて待つなら打ち直す)
   pjp mq status [<R>] [--compact] [--all] [--json]
-         待っている依頼・占有札・進行中の作業を縦番号キューで表示 (--compact は従来の簡潔表示、--all は idle な repo も展開)
+         待っている依頼・占有札・進行中の作業・ワーカー日次起動回数を縦番号キューで表示 (--compact は従来の簡潔表示、--all は idle な repo も展開)
   pjp mq events [<R>] [--mine] [--ack] [--all] [--json]
          知らせの一覧。--mine はこの会話宛てで読んでいないもの (--all で読んだものも)、--ack は読んだことにする
   pjp mq flush [<R>]                       まとめの release を、続く依頼を待たずに出す
@@ -76,8 +76,8 @@ pjp mq — 同じ repo の PR の merge と release を、複数の会話から 
   pjp mq tick [<R>] [--nonblocking] [--dry-run] [--json]
          今すぐ 1 手だけ進める。--dry-run は次の 1 手を出すだけ、--nonblocking はほかが進めていれば待たない
   pjp mq pause [<R> | --all] [--reason 文]                   止める (新しい merge・release を始めない)
-  pjp mq resume [<R> | --all]              動かす (続けて失敗して開いた遮断器も閉じる)
-  pjp mq doctor [<R>]                      gh・hc・常駐・設定・置き場の点検 (<R> を渡すと、効いている設定も)
+  pjp mq resume [<R> | --all]              動かす (遮断器を閉じ、release 専用ワーカーの日次起動カウンタもリセットする)
+  pjp mq doctor [<R>]                      gh・hc・常駐・設定・置き場の点検 (<R> を渡すと、効いている設定とワーカー日次起動回数も)
   pjp mq log [<R>] [--date YYYY-MM-DD] [--tail 件数] [--json]    したことの控え
   pjp mq work                              常駐 (submit と wait が hc の裏の端末で起こす。人は打たない)
   pjp mq --version
@@ -1148,21 +1148,32 @@ fn switch(r: &dyn Runner, rest: &[String], out: &mut dyn Write, pause: bool) -> 
     let now = r.now()?;
     for repo in repos {
         let reason = p.value("--reason").ok().flatten().map(ToOwned::to_owned);
-        let was_open = repo.update_circuit(|c| {
+        let (was_open, reset_daily) = repo.update_circuit(|c| {
             let open = c.merge_breaker.open || c.release_breaker.open;
             c.paused = pause;
             c.pause_reason = if pause { reason.clone() } else { None };
-            if !pause {
+            let reset_daily = if !pause {
                 c.merge_breaker.resume(now);
                 c.release_breaker.resume(now);
-            }
-            open
+                c.reset_worker_daily(now)
+            } else {
+                None
+            };
+            (open, reset_daily)
         })?;
         let what = if pause { "pause" } else { "resume" };
-        store.audit(now, Some(&repo.key), what, json!({"reason": reason}))?;
-        // view.json の paused もすぐ反映する (pjp hub panel push が次の tick を待たずに見られるように)
+        let mut detail = json!({"reason": reason});
+        if let Some(prev) = &reset_daily {
+            detail["worker_daily_reset"] = json!({
+                "date": prev.date,
+                "previous_count": prev.count,
+            });
+        }
+        store.audit(now, Some(&repo.key), what, detail)?;
+        // view.json の paused・worker_daily もすぐ反映する (pjp hub panel push が次の tick を待たずに見られるように)
         if let Ok(state) = repo.load(&store, now) {
-            let view = crate::decide::decide_local(now, &state)
+            let prev_view = repo.view().ok().flatten();
+            let mut view = crate::decide::decide_local(now, &state)
                 .map(|d| d.view)
                 .unwrap_or(crate::model::View {
                     updated_at: now,
@@ -1179,19 +1190,32 @@ fn switch(r: &dyn Runner, rest: &[String], out: &mut dyn Write, pause: bool) -> 
                         None
                     },
                     next_eval_at: None,
+                    worker_daily: None,
                 });
+            view.worker_daily =
+                WorkerDailyView::resolve(&state.circuit, None, prev_view.as_ref(), now);
             let _ = repo.write_view(&view);
         }
-        let _ = writeln!(
-            out,
-            "{}: {}",
-            repo.key,
-            match (pause, was_open) {
-                (true, _) => "止めた (新しい merge・release を始めない)。動かすなら pjp mq resume",
-                (false, true) => "動かした (開いていた遮断器も閉じた)",
-                (false, false) => "動かした",
+        let msg = if pause {
+            "止めた (新しい merge・release を始めない)。動かすなら pjp mq resume".to_owned()
+        } else {
+            let mut notes = Vec::new();
+            if was_open {
+                notes.push("開いていた遮断器も閉じた".to_owned());
             }
-        );
+            if let Some(prev) = &reset_daily {
+                notes.push(format!(
+                    "release ワーカー日次カウンタもリセットした ({} の {} 回 → 0)",
+                    prev.date, prev.count
+                ));
+            }
+            if notes.is_empty() {
+                "動かした".to_owned()
+            } else {
+                format!("動かした ({})", notes.join("・"))
+            }
+        };
+        let _ = writeln!(out, "{}: {msg}", repo.key);
         if !pause && !who::off(r) {
             for l in go_on(r, &store, &repo) {
                 let _ = writeln!(out, "  {l}");
@@ -1289,16 +1313,24 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
     };
     for repo in store.repos() {
         match repo.load(&store, now) {
-            Ok(s) => line(
-                s.bad_lines == 0,
-                &format!("置き場 {}", repo.key),
-                &format!(
-                    "依頼 {} 件・知らせ {} 件・読めない行 {}",
-                    s.intents.len(),
-                    s.events.len(),
-                    s.bad_lines
-                ),
-            ),
+            Ok(s) => {
+                let daily_used = s.circuit.worker_daily_count(now);
+                let daily_part = if daily_used > 0 {
+                    format!("・本日ワーカー起動 {daily_used} 回")
+                } else {
+                    String::new()
+                };
+                line(
+                    s.bad_lines == 0,
+                    &format!("置き場 {}", repo.key),
+                    &format!(
+                        "依頼 {} 件・知らせ {} 件・読めない行 {}{daily_part}",
+                        s.intents.len(),
+                        s.events.len(),
+                        s.bad_lines
+                    ),
+                );
+            }
             Err(e) => line(false, &format!("置き場 {}", repo.key), e.message()),
         }
     }
@@ -1390,8 +1422,14 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
                         ),
                     );
                 }
-                let (worker_ok, worker_desc) =
-                    format_doctor_worker(r, &store, &resolved, &hub_rules);
+                let (worker_ok, worker_desc) = format_doctor_worker(
+                    r,
+                    &store,
+                    &repo.key,
+                    state.circuit.worker_daily_count(now),
+                    &resolved,
+                    &hub_rules,
+                );
                 line(worker_ok, "release 専用ワーカー", &worker_desc);
                 line(true, "項目の由来", &resolved.origin_summary());
                 for t in &resolved.tightened {
@@ -1406,9 +1444,21 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
     Ok(if bad { exit::FAILURE } else { exit::OK })
 }
 
+fn format_doctor_daily_limit(used: u32, limit: u32, repo: &RepoKey) -> String {
+    if limit == 0 {
+        format!("daily_limit=0 (本日 {used}/0・自動起動不可)")
+    } else if used >= limit {
+        format!("daily_limit={limit} (本日 {used}/{limit}・上限到達、解除: pjp mq resume {repo})")
+    } else {
+        format!("daily_limit={limit} (本日 {used}/{limit})")
+    }
+}
+
 fn format_doctor_worker(
     r: &dyn Runner,
     store: &Store,
+    repo_key: &RepoKey,
+    daily_used: u32,
     resolved: &ResolvedConfig,
     hub_rules: &std::result::Result<pjp_hc_child::child::rules::ChildRules, String>,
 ) -> (bool, String) {
@@ -1420,6 +1470,7 @@ fn format_doctor_worker(
     } else {
         w.backend.name().to_owned()
     };
+    let daily_part = format_doctor_daily_limit(daily_used, w.daily_limit, repo_key);
     let machine_part = w
         .machine
         .as_deref()
@@ -1432,17 +1483,15 @@ fn format_doctor_worker(
             return (
                 !w.enabled,
                 format!(
-                    "{enabled_str}・backend={backend_str}・cli={} (警告: Orca は claude のみ対応のため起動時は escalated)・daily_limit={}{machine_part}",
-                    cli.name(),
-                    w.daily_limit
+                    "{enabled_str}・backend={backend_str}・cli={} (警告: Orca は claude のみ対応のため起動時は escalated)・{daily_part}{machine_part}",
+                    cli.name()
                 ),
             );
         }
         return (
             true,
             format!(
-                "{enabled_str}・backend={backend_str}・cli=claude (Orca 固定)・daily_limit={}{machine_part}",
-                w.daily_limit
+                "{enabled_str}・backend={backend_str}・cli=claude (Orca 固定)・{daily_part}{machine_part}"
             ),
         );
     }
@@ -1471,8 +1520,7 @@ fn format_doctor_worker(
         Err(err_msg) => (
             !w.enabled,
             format!(
-                "{enabled_str}・backend={backend_str}・hub.toml エラーのため解決不可 ({err_msg})・daily_limit={}{machine_part}・dir={dir_desc}",
-                w.daily_limit
+                "{enabled_str}・backend={backend_str}・hub.toml エラーのため解決不可 ({err_msg})・{daily_part}{machine_part}・dir={dir_desc}"
             ),
         ),
         Ok(rules) => {
@@ -1508,8 +1556,7 @@ fn format_doctor_worker(
             (
                 !w.enabled || ready,
                 format!(
-                    "{enabled_str}・backend={backend_str}・cli={cli_desc}・model={model_desc}・effort={effort_desc}・daily_limit={}{machine_part}・dir={dir_desc}",
-                    w.daily_limit
+                    "{enabled_str}・backend={backend_str}・cli={cli_desc}・model={model_desc}・effort={effort_desc}・{daily_part}{machine_part}・dir={dir_desc}"
                 ),
             )
         }

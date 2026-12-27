@@ -29,7 +29,7 @@ use crate::decide::{
 use crate::mirror::{self, MirrorKind, is_mirror_intent_id, is_prefixed_label};
 use crate::model::{
     CallerInfo, DispatchRecord, EventKind, GITHUB, Lease, LeasePurpose, MergeMethod, MirrorConfig,
-    MqConfig, OutboxEvent, ReleaseStrategy, RepoKey, ResolvedConfig, is_full_sha,
+    MqConfig, OutboxEvent, ReleaseStrategy, RepoKey, ResolvedConfig, WorkerDailyView, is_full_sha,
 };
 use crate::observe::{Contains, Observation, clean, confirm, observe, observe_workflow_runs};
 use crate::store::{LocalState, RepoStore, Store, new_id};
@@ -511,12 +511,15 @@ fn apply(
         }
     }
     repo.update_mirror_state(|ms| ms.has_work = decision.mirror_has_work)?;
+    let prev_view = repo.view().ok().flatten();
+    let fresh_circuit = repo.circuit().unwrap_or_else(|_| state.circuit.clone());
     let mut view = decision.view;
     view.lease = repo.lease()?.filter(|l| l.alive(now));
     if view.lease.is_none() {
         view.lease_activity = None;
     }
-    view.paused = state.circuit.paused;
+    view.paused = fresh_circuit.paused;
+    view.worker_daily = WorkerDailyView::resolve(&fresh_circuit, config, prev_view.as_ref(), now);
     repo.write_view(&view)
 }
 

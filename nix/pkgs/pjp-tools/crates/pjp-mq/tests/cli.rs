@@ -140,3 +140,70 @@ fn a_second_worker_leaves_at_once() {
     // 1 つ目は、することが無いまま 5 秒たって自分で終わる
     assert_eq!(first.wait().unwrap().code(), Some(0));
 }
+
+#[test]
+fn resume_resets_worker_daily_and_status_reflects_it() {
+    let h = Home::new("worker-daily-resume");
+    let now = "2026-11-23T01:00:00Z"; // JST 2026-11-23 10:00
+    let today = "2026-11-23";
+    let repo_dir = "state/pjp/mq/repos/github.com/example/demo";
+    write(
+        &h.path(&format!("{repo_dir}/circuit.json")),
+        &format!(
+            r#"{{"schema":1,"paused":false,"pause_reason":null,"merge_breaker":{{}},"release_breaker":{{}},"worker_daily":{{"date":"{today}","count":3}}}}"#
+        ),
+    );
+    write(
+        &h.path(&format!("{repo_dir}/view.json")),
+        &format!(
+            r#"{{"schema":1,"updated_at":"{now}","repo":"github.com/example/demo","paused":false,"lease":null,"pending_merges":[],"pending_releases":[],"waiting_reason":null,"next_eval_at":null,"worker_daily":{{"date":"{today}","count":3,"limit":3}}}}"#
+        ),
+    );
+
+    let run_at = |args: &[&str]| {
+        h.command(args)
+            .env("PJP_NOW", now)
+            .env("PJP_MQ_WORKER", "off")
+            .output()
+            .unwrap()
+    };
+
+    // 上限到達時は status に警告と解除コマンドが出る
+    let st = run_at(&["status"]);
+    assert_eq!(st.status.code(), Some(0), "{}", text(&st.stderr));
+    let st_out = text(&st.stdout);
+    assert!(
+        st_out.contains("[ワーカー上限]")
+            && st_out.contains("3/3")
+            && st_out.contains("pjp mq resume example/demo"),
+        "{st_out}"
+    );
+
+    // resume で日次カウンタが 0 にリセットされ、監査ログと status --json へ反映される
+    let res = run_at(&["resume", "example/demo"]);
+    assert_eq!(res.status.code(), Some(0), "{}", text(&res.stderr));
+    let res_out = text(&res.stdout);
+    assert!(
+        res_out.contains(&format!(
+            "release ワーカー日次カウンタもリセットした ({today} の 3 回 → 0)"
+        )),
+        "{res_out}"
+    );
+    let log = std::fs::read_to_string(h.path(&format!("state/pjp/mq/log/{today}.jsonl"))).unwrap();
+    assert!(
+        log.contains("\"what\":\"resume\"")
+            && log.contains("\"worker_daily_reset\"")
+            && log.contains("\"previous_count\":3"),
+        "{log}"
+    );
+
+    let st_json = run_at(&["status", "--json"]);
+    assert_eq!(st_json.status.code(), Some(0), "{}", text(&st_json.stderr));
+    let json_out = text(&st_json.stdout);
+    assert!(
+        json_out.contains(&format!(r#""date":"{today}""#))
+            && json_out.contains(r#""count":0"#)
+            && json_out.contains(r#""limit":3"#),
+        "{json_out}"
+    );
+}

@@ -420,3 +420,78 @@ fn a_turn_wakes_the_waiting_conversation() {
         .unwrap();
     assert_eq!(lease.purpose, LeasePurpose::Merge);
 }
+
+#[test]
+fn work_progresses_pending_release_after_resume_resets_worker_daily() {
+    use crate::model::{WorkerDaily, jst_date};
+
+    let w = World::default();
+    w.terminal("t1", "ABC-1", "hub");
+    w.with(|s| {
+        s.config = Some(
+            r#"
+schema = 1
+[release]
+strategy = "bump-pr"
+bump_pr_patterns = ["VERSION", "CHANGELOG.md"]
+[release.worker]
+enabled = true
+daily_limit = 3
+cli = "agy"
+model = "gemini-4-neon-high"
+effort = "high"
+"#
+            .to_owned(),
+        );
+        s.do_tag("v1.2.0");
+    });
+    w.put(12, 'a');
+    w.edit(12, |p| {
+        p.title = "feat: add alpha".to_owned();
+    });
+    w.merge_by_hand(12, 0);
+    let f = w.fake();
+    let store = Store::open(&f).unwrap();
+    let repo = store.repo(&key());
+    let today = jst_date(f.now().unwrap());
+    repo.update_circuit(|c| {
+        c.release_breaker.trip("前の失敗", at(0));
+        c.worker_daily = Some(WorkerDaily {
+            date: today,
+            count: 3,
+        });
+    })
+    .unwrap();
+    submit(&f, "r1", 1, release(&[12], ReleaseMode::Now, DAY));
+
+    // 常駐稼働中 (worker.lock 保持中) に pjp mq resume を実行 → 遮断器解除＋日次カウンタ 0 リセットされ、次 tick で常駐がワーカーを起動する
+    let f_resume = w.fake_after(&f).env("HC_TERMINAL_ID", "t1");
+    w.with(move |s| {
+        s.during_read = Some(Box::new(move || {
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            let args = vec!["resume".to_owned(), "owner/demo-repo".to_owned()];
+            let code = crate::cli::main(&f_resume, &args, &mut out, &mut err);
+            assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
+            let text = String::from_utf8(out).unwrap();
+            assert!(
+                text.contains("開いていた遮断器も閉じた")
+                    && text.contains("release ワーカー日次カウンタもリセットした")
+                    && text.contains("常駐が進める"),
+                "{text}"
+            );
+        }));
+    });
+    // ワーカー起動後にタグが付いたことにして常駐を完了させる
+    w.later(60, |s| s.do_tag("v1.3.0"));
+
+    let (code, text) = run_work(&f);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(
+        w.with(|s| s.runs.len()),
+        1,
+        "常駐の次 tick でワーカーを起動する: {text}"
+    );
+    assert_eq!(kinds(&f), ["released"]);
+    assert_eq!(repo.circuit().unwrap().worker_daily_count(at(60)), 1);
+}

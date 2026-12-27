@@ -6379,7 +6379,7 @@ pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|a
 <!-- dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml:mq-release-rules, nix/pkgs/pjp-tools/crates/pjp-mq/src/observe.rs:mq-release-rules) -->
 <!-- dotfiles-ref.LINT.IfChange(mq-release-worker) -->
 - **release 専用ワーカー（`[release.worker]`）**: `strategy = "bump-pr"` で版上げ PR がまだ無いとき、`enabled = true`（既定 `false`・明示オプトイン）かつ
-  `release_breaker` が閉じていて日次上限（`daily_limit`・既定 `3`・日本時間の日付境界・`0` は起動不可）未満、かつ `major` 以外の通常範囲なら、
+  `release_breaker` が閉じていて日次上限（`daily_limit`・既定 `3`・日本時間の日付境界・`0` は起動不可。当日中の手動リセットは `pjp mq resume <repo>`、確認は `pjp mq status` / `pjp mq doctor <repo>`）未満、かつ `major` 以外の通常範囲なら、
   可視 space（`hc`）または可視 worktree（`orca`）付きで release 専用ワーカーを自動起動する。`backend`（`auto` 既定・`hc`・`orca`）が `auto` のときは
   依頼元・代表会話の `via`（`orca` / `hc`）と実行環境から自動選定し、`hc` では `pjp.role=mq-worker`・`pjp.mq.repo=<slug>` を付けて起動する。
   `hc` バックエンドの起動ディレクトリは既定で **`~/.local/state/pjp/mq/worker`**（`<XDG_STATE_HOME>/pjp/mq/worker` の固定 1 ディレクトリ）に分離し、
@@ -6435,8 +6435,8 @@ pjp mq submit release owner/repo --requires 12            # ほかとまとめ�
 pjp mq wait owner/repo --mine                # 知らせを待つ。終了コードの意味は pjp mq --help
 pjp mq lease release owner/repo --purpose release         # 番の札を返す（済んだときも、できずに止めるときも）
 pjp mq status [owner/repo] [--compact] [--all] [--json]  # キューの実行順・占有札の作業状況 (URL・CI)・待ち理由 (--compact で簡潔表示、--all で idle も展開)
-pjp mq pause owner/repo                      # 止める（動かすのは resume）
-pjp mq doctor owner/repo                     # gh・hc・設定を確かめ、効いている設定を出す
+pjp mq pause owner/repo                      # 止める（動かすのは resume。遮断器・ワーカー日次カウンタも解除）
+pjp mq doctor owner/repo                     # gh・hc・設定を確かめ、効いている設定とワーカー日次起動回数を出す
 ```
 
 - 進み具合の正は GitHub。手元（`~/.local/state/pjp/mq/`。Windows も同じ相対パス）には、承認の追記・占有札・知らせ・したことの控え
@@ -6445,7 +6445,7 @@ pjp mq doctor owner/repo                     # gh・hc・設定を確かめ、�
   検証済みの PR ラベル経由で別マシンからの承認も直列 merge・まとめ release に合流できる
 - 会話の側の手順は、agent-skills の skill `pjp-merge-pr`・`pjp-release` が持つ（打つ形は `crates/pjp-mq` の試験が見る）。使わないときは、
   端末に `PJP_MQ=off` を立てると依頼を断る（前からの手順で進める）
-- 同じ失敗が 2 回続くと止まって知らせる。直したら `pjp mq resume`
+- 同じ失敗が 2 回続くと止まって知らせる。直したら `pjp mq resume`（`pause`・遮断器とあわせて release 専用ワーカーの日次起動カウンタも 0 にリセットする）
 - 設計は dotfiles-private の ADR 183（`docs/adr/183_*`）・ADR 191（`docs/adr/191_*`）
 
 ## claude-skills の Rust の道具 (shim の pjp)
