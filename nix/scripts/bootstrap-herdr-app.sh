@@ -11,8 +11,8 @@
 #
 # ## 何のために
 #
-# herdr-app のキー (prefix の Ctrl+K・space とタブの移動など) と自作の mod (prefix の小窓・worktree を消す小窓・会話の木・サイドパネルの
-# タブ・ハブの panel・ハブの印) を、Windows と同じ形で Linux の herdr-app でも使う。配るのは、ホストのファイルで明示したホストだけ (herdr-app
+# herdr-app のキー (prefix の Ctrl+K・space とタブの移動など) と自作の mod (prefix の小窓・worktree を消す小窓・ConvTree・MQ サイドバー・
+# サイドパネルのタブ・ハブの panel・ハブの印) を、Windows と同じ形で Linux の herdr-app でも使う。配るのは、ホストのファイルで明示したホストだけ (herdr-app
 # を手で使う desktop。ヘッドレスのサーバーには配らない)。中身は Windows と同じ dotfiles の win/herdr-app/ を読む (Linux の置き場は作らない)。
 #
 # ## 何を読むか
@@ -38,7 +38,7 @@
 #                        フォルダがリンクなら、その mod に触らない。repo から消えたファイルは、中身が記録どおりなら消す
 #   ハブ (hub が true)   runner の herdr-app-pjp-spaces。pjp-spaces を同じ形で置き、同梱の layouts/main.json の spaces を指す block を
 #                        pjp-spaces に替え、pjp-sidebar-tabs が置けていれば sidebar-lists をタブの stack に (pjp-convo-tree も置けていれば
-#                        一番左に会話の木のタブ) した layouts/pjp-main.json を持つ。無ければ、表示が main のときだけ herdr-app do layout.clone
+#                        一番左に ConvTree のタブ、pjp-mq-sidebar も置けていればその右に MQ のタブ) した layouts/pjp-main.json を持つ。無ければ、表示が main のときだけ herdr-app do layout.clone
 #                        で main を写し (開いている窓の表示が pjp-main に替わる)、差し替えて書く。前に作って今は無い (逃げ道のキーで退けた・
 #                        手で外した) なら作り直さない。main が変わったら書き直し、手で直したものは衝突で残す (--force で上書き)
 #   キー (mods が true)  runner の herdr-app-keys。home の keys.json に dotfiles のキーを書き足す (ほかのキー・section と順は残す)。同じ
@@ -514,15 +514,18 @@ def node_path($id):
   elif (.children | type) == "array" then
     (first(.children | to_entries[] | .key as $i | (.value | node_path($id)) | select(. != null) | ["children", $i] + .) // null)
   else null end;
-# sidebar-lists (spaces と agents を子に持つ column) をタブの stack にした node (替えられなければ null)。$tree なら一番左に会話の木の子
-def stacked($tree):
+# sidebar-lists (spaces と agents を子に持つ column) をタブの stack にした node (替えられなければ null)。$tree なら一番左に ConvTree の子、
+# $mq ならその右 ($tree が false なら先頭) に MQ の子
+def stacked($tree; $mq):
   if .type != "column" or (.children | type) != "array" then null
   else
     [.children[] | objects | .id | strings] as $ids
     | if (["spaces", "agents"] - $ids | length) > 0 then null
-      elif $tree and ($ids | index("convo")) != null then null
+      elif ($tree and ($ids | index("convo")) != null) or ($mq and ($ids | index("mq")) != null) then null
       else
-        (if $tree then (first(.children[] | objects | select(.id == "spaces")) | .id = "convo" | .content = {mod: "pjp-convo-tree"}) else null end) as $tb
+        (first(.children[] | objects | select(.id == "spaces"))) as $sp
+        | [(if $tree then ($sp | .id = "convo" | .content = {mod: "pjp-convo-tree"}) else empty end),
+           (if $mq then ($sp | .id = "mq" | .content = {mod: "pjp-mq-sidebar"}) else empty end)] as $extra
         | (to_entries | map(select(.key != "active" and .key != "header"))) as $es
         | ($es | map(.key) | index("type")) as $at
         | ($es[0:$at + 1]
@@ -531,16 +534,16 @@ def stacked($tree):
            + $es[$at + 1:])
         | from_entries
         | .type = "stack"
-        | if $tree then .children = [$tb] + .children else . end
+        | if ($extra | length) > 0 then .children = $extra + .children else . end
       end
   end;
-def stack_lists($tree):
+def stack_lists($tree; $mq):
   node_path("sidebar-lists") as $p
   | if $p == null then {ok: false, v: .}
-    else (getpath($p) | stacked($tree)) as $n
+    else (getpath($p) | stacked($tree; $mq)) as $n
       | if $n == null then {ok: false, v: .} else {ok: true, v: setpath($p; $n)} end
     end;
-def shaped($tabs; $tree): point_spaces | if $tabs then stack_lists($tree).v else . end;
+def shaped($tabs; $tree; $mq): point_spaces | if $tabs then stack_lists($tree; $mq).v else . end;
 # layout の node (id を持つ object) を、id → children・floating を除いた中身で集める
 def nodes:
   if type == "object" then
@@ -557,13 +560,15 @@ def changed_nodes($old; $new):
      (if ($added | length) > 0 then "増えた node: \($added | join("・"))" else empty end),
      (if ($removed | length) > 0 then "消えた node: \($removed | join("・"))" else empty end)]
   | if length == 0 then "node の中身は同じ (書き方だけ)" else join(" / ") end;
-# sidebar-lists の header が pjp-sidebar-tabs を指すか・子が pjp-convo-tree を指すか
+# sidebar-lists の header が pjp-sidebar-tabs を指すか・子が指定 mod を指すか
 def points_to_tabs: (try (nodes | .["sidebar-lists"].header.content.mod) catch null) == "pjp-sidebar-tabs";
-def points_to_tree:
+def points_to_child_mod($m):
   node_path("sidebar-lists") as $p
   | if $p == null then false
     else [getpath($p) | (.children | if type == "array" then .[] else empty end) | objects
-          | (try .content.mod catch null) | select(. == "pjp-convo-tree")] | length > 0 end;
+          | (try .content.mod catch null) | select(. == $m)] | length > 0 end;
+def points_to_tree: points_to_child_mod("pjp-convo-tree");
+def points_to_mq: points_to_child_mod("pjp-mq-sidebar");
 '
 
 # 置いた mod $1 を layout から指してよいか (home に置けていて main.js があり、mod.json の place が none)。指せなければ、わけを出す
@@ -595,8 +600,12 @@ shown_layout() {
 
 # 差し替えの中身 (行に出す)
 shape_label() {
-  if [[ $1 == true && $2 == true ]]; then
-    echo "spaces → pjp-spaces・sidebar-lists → pjp-sidebar-tabs のタブ (一番左に pjp-convo-tree の会話の木)"
+  if [[ $1 == true && $2 == true && $3 == true ]]; then
+    echo "spaces → pjp-spaces・sidebar-lists → pjp-sidebar-tabs のタブ (左から pjp-convo-tree の ConvTree・pjp-mq-sidebar の MQ)"
+  elif [[ $1 == true && $2 == true ]]; then
+    echo "spaces → pjp-spaces・sidebar-lists → pjp-sidebar-tabs のタブ (一番左に pjp-convo-tree の ConvTree)"
+  elif [[ $1 == true && $3 == true ]]; then
+    echo "spaces → pjp-spaces・sidebar-lists → pjp-sidebar-tabs のタブ (一番左に pjp-mq-sidebar の MQ)"
   elif [[ $1 == true ]]; then
     echo "spaces → pjp-spaces・sidebar-lists → pjp-sidebar-tabs のタブ"
   else
@@ -640,7 +649,9 @@ create_layout() {
     return 0
   fi
   case ${shape} in
-    *pjp-convo-tree*) effect="画面の sidebar の spaces が pjp-spaces になり、会話の木・Spaces・Agents が上端のタブで切り替わる (会話の木から始まる)" ;;
+    *pjp-convo-tree*pjp-mq-sidebar*) effect="画面の sidebar の spaces が pjp-spaces になり、ConvTree・MQ・Spaces・Agents が上端のタブで切り替わる (ConvTree から始まる)" ;;
+    *pjp-convo-tree*) effect="画面の sidebar の spaces が pjp-spaces になり、ConvTree・Spaces・Agents が上端のタブで切り替わる (ConvTree から始まる)" ;;
+    *pjp-mq-sidebar*) effect="画面の sidebar の spaces が pjp-spaces になり、MQ・Spaces・Agents が上端のタブで切り替わる (Spaces から始まる)" ;;
     *pjp-sidebar-tabs*) effect="画面の sidebar の spaces が pjp-spaces になり、Spaces と Agents が上端のタブで切り替わる" ;;
     *) effect="画面の sidebar の spaces が pjp-spaces になる" ;;
   esac
@@ -673,12 +684,13 @@ create_layout() {
 }
 
 # layout があるとき: 今の main に同じ差し替えをした形 (cloned_from は今のファイルのまま) にそろえる。書いたら 0、書かなかったら 1 を
-# wrote に、今のファイルが無い mod (タブ・会話の木) を指したままかを stuck_tabs・stuck_tree に入れる
+# wrote に、今のファイルが無い mod (タブ・ConvTree・MQ) を指したままかを stuck_tabs・stuck_tree・stuck_mq に入れる
 update_layout() {
-  local dest=$1 wanted_file=$2 tabs=$3 tree=$4 shape=$5 have want recorded decision desired_file reason why
+  local dest=$1 wanted_file=$2 tabs=$3 tree=$4 mq=$5 shape=$6 have want recorded decision desired_file reason why
   wrote=1
   stuck_tabs=false
   stuck_tree=false
+  stuck_mq=false
   if ! have=$(sha_file "${dest}"); then
     fail "layouts/pjp-main.json が読めない"
     return 0
@@ -686,16 +698,17 @@ update_layout() {
   recorded=$(rec_get "${cur_rec}" "${dest}")
   desired_file="${work}/pjp-main.json"
   # 今のファイルが JSON として読めれば、cloned_from を写した形と、引き取れるかの見分けを 1 度に出す
-  if decision=$(jq -c --argjson tabs "${tabs}" --argjson tree "${tree}" --slurpfile w "${wanted_file}" "${jq_layout}"'
+  if decision=$(jq -c --argjson tabs "${tabs}" --argjson tree "${tree}" --argjson mq "${mq}" --slurpfile w "${wanted_file}" "${jq_layout}"'
       . as $cur
       | ($w[0] | if ($cur | type) == "object" and ($cur | has("cloned_from")) then .cloned_from = $cur.cloned_from else . end) as $desired
       | {desired: $desired,
-         adopt: (($cur | shaped($tabs; $tree)) == $desired),
+         adopt: (($cur | shaped($tabs; $tree; $mq)) == $desired),
          same: ($cur == $desired),
-         prior: (($cur | shaped(false; false)) == $cur),
+         prior: (($cur | shaped(false; false; false)) == $cur),
          changed: changed_nodes($cur; $desired),
          tabs_pointed: ($cur | points_to_tabs),
-         tree_pointed: ($cur | points_to_tree)}' "${dest}" 2>/dev/null); then
+         tree_pointed: ($cur | points_to_tree),
+         mq_pointed: ($cur | points_to_mq)}' "${dest}" 2>/dev/null); then
     jq '.desired' <<<"${decision}" >"${desired_file}"
   else
     decision=""
@@ -734,6 +747,7 @@ update_layout() {
     if [[ -n ${decision} ]]; then
       stuck_tabs=$(jq -r '.tabs_pointed' <<<"${decision}")
       stuck_tree=$(jq -r '.tree_pointed' <<<"${decision}")
+      stuck_mq=$(jq -r '.mq_pointed' <<<"${decision}")
     fi
     return 0
   fi
@@ -752,21 +766,26 @@ update_layout() {
 
 # layout pjp-main を揃える ($1 は mod を置けたか。置けなければ作らない)
 sync_layout() {
-  local mod_ok=$1 base="${app_home}/layouts/main.json" dest="${app_home}/layouts/pjp-main.json" tabs_why tree_why tabs tree
+  local mod_ok=$1 base="${app_home}/layouts/main.json" dest="${app_home}/layouts/pjp-main.json" tabs_why tree_why mq_why tabs tree mq
   local wanted_file="${work}/wanted.json" shaped_out count lists_ok shape shown first_line file
   tabs_why=$(mod_unfit pjp-sidebar-tabs)
   tree_why=$(mod_unfit pjp-convo-tree)
+  mq_why=$(mod_unfit pjp-mq-sidebar)
   tabs=false
   tree=false
+  mq=false
   if [[ -z ${tabs_why} ]]; then
     tabs=true
     if [[ -z ${tree_why} ]]; then
       tree=true
     fi
+    if [[ -z ${mq_why} ]]; then
+      mq=true
+    fi
   fi
-  if ! shaped_out=$(jq -c --argjson tabs "${tabs}" --argjson tree "${tree}" "${jq_layout}"'
+  if ! shaped_out=$(jq -c --argjson tabs "${tabs}" --argjson tree "${tree}" --argjson mq "${mq}" "${jq_layout}"'
       spaces_count as $n | point_spaces
-      | if $tabs then stack_lists($tree) as $r | {count: $n, lists_ok: $r.ok, v: $r.v} else {count: $n, lists_ok: true, v: .} end' "${base}" 2>/dev/null); then
+      | if $tabs then stack_lists($tree; $mq) as $r | {count: $n, lists_ok: $r.ok, v: $r.v} else {count: $n, lists_ok: true, v: .} end' "${base}" 2>/dev/null); then
     warn "同梱の layout main が JSON として読めない (${base})"
     return 0
   fi
@@ -781,12 +800,13 @@ sync_layout() {
     return 0
   fi
   jq '.v' <<<"${shaped_out}" >"${wanted_file}"
-  shape=$(shape_label "${tabs}" "${tree}")
+  shape=$(shape_label "${tabs}" "${tree}" "${mq}")
   wrote=1
   stuck_tabs=false
   stuck_tree=false
+  stuck_mq=false
   if [[ -e ${dest} ]]; then
-    update_layout "${dest}" "${wanted_file}" "${tabs}" "${tree}" "${shape}"
+    update_layout "${dest}" "${wanted_file}" "${tabs}" "${tree}" "${mq}" "${shape}"
   else
     create_layout "${dest}" "${wanted_file}" "${shape}" "${mod_ok}"
     wrote=0
@@ -797,11 +817,20 @@ sync_layout() {
     else
       warn "sidebar-lists をタブにしない (${tabs_why}。layout から無い mod を header に指すと sidebar が壊れるので column にする) → dotfiles.herdrApp.mods.enable のキーと mod の段が pjp-sidebar-tabs を置けば、次の実行でタブにする"
     fi
-  elif [[ -n ${tree_why} ]]; then
-    if [[ ${stuck_tree} == true ]]; then
-      warn "layouts/pjp-main.json は sidebar-lists の子 convo に今も pjp-convo-tree を指したまま (${tree_why}。上の行のとおり書かなかった) → pjp-convo-tree を置き直すか、${self} --force で会話の木を外す"
-    else
-      warn "sidebar-lists に会話の木のタブを足さない (${tree_why}。layout から無い mod を指すと sidebar が壊れる) → mod の段が pjp-convo-tree を置けば、次の実行で一番左に足す"
+  else
+    if [[ -n ${tree_why} ]]; then
+      if [[ ${stuck_tree} == true ]]; then
+        warn "layouts/pjp-main.json は sidebar-lists の子 convo に今も pjp-convo-tree を指したまま (${tree_why}。上の行のとおり書かなかった) → pjp-convo-tree を置き直すか、${self} --force で ConvTree を外す"
+      else
+        warn "sidebar-lists に ConvTree のタブを足さない (${tree_why}。layout から無い mod を指すと sidebar が壊れる) → mod の段が pjp-convo-tree を置けば、次の実行で一番左に足す"
+      fi
+    fi
+    if [[ -n ${mq_why} ]]; then
+      if [[ ${stuck_mq} == true ]]; then
+        warn "layouts/pjp-main.json は sidebar-lists の子 mq に今も pjp-mq-sidebar を指したまま (${mq_why}。上の行のとおり書かなかった) → pjp-mq-sidebar を置き直すか、${self} --force で MQ を外す"
+      else
+        warn "sidebar-lists に MQ のタブを足さない (${mq_why}。layout から無い mod を指すと sidebar が壊れる) → mod の段が pjp-mq-sidebar を置けば、次の実行で足す"
+      fi
     fi
   fi
   [[ -e ${dest} ]] || return 0

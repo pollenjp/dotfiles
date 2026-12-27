@@ -898,13 +898,32 @@ effort = "high"
 
     // 1 回目の tick: 可視 space を作って release 専用ワーカーを起動
     b.tick(&f);
+    let expected_worker_dir = pjp_core::paths::real_path(&b.store.worker_dir())
+        .unwrap()
+        .display()
+        .to_string();
+    assert!(
+        b.store.worker_dir().is_dir(),
+        "既定ワーカーディレクトリが自動作成される"
+    );
     assert_eq!(w.with(|s| s.spaces_created.len()), 1);
+    assert_eq!(
+        w.with(|s| s.spaces_created[0]["folder"].clone()),
+        json!(expected_worker_dir),
+        "space.new の folder に専用ディレクトリが渡る"
+    );
     assert_eq!(
         w.with(|s| s.spaces_created[0]["focus"].clone()),
         json!(false)
     );
     assert_eq!(w.with(|s| s.runs.len()), 1);
     let run_argv = w.with(|s| s.runs[0].clone());
+    assert!(
+        run_argv
+            .windows(2)
+            .any(|p| p == ["--cwd", expected_worker_dir.as_str()]),
+        "hc run に --cwd で専用ディレクトリが渡る: {run_argv:?}"
+    );
     assert!(run_argv.iter().any(|a| a == "--no-parent"), "{run_argv:?}");
     assert!(
         run_argv.iter().any(|a| a.starts_with("pjp-mq-rel-")),
@@ -1159,6 +1178,108 @@ fn bump_pr_release_worker_hub_toml_integration_and_missing_escalation() {
     assert_eq!(b3.kinds(), ["escalated"]);
     let ev3 = b3.repo.files.events(None).unwrap().0;
     assert!(ev3[0].summary.contains("hub.toml"), "{:?}", ev3[0]);
+
+    // 3b. ローカル手元 [release.worker].dir 上書き + リモート --on <machine> 作成成功/失敗 (fail-closed)
+    let w_dir = World::default();
+    let f_dir = w_dir.fake();
+    let custom_dir = f_dir.state().parent().unwrap().join("custom-mq-dir");
+    write_cfg(
+        &f_dir,
+        "mq.toml",
+        &format!(
+            "schema = 1\n[release.worker]\ncli = \"agy\"\nmodel = \"default\"\ndir = {:?}\n",
+            custom_dir.display().to_string()
+        ),
+    );
+    let b_dir = bench(&f_dir, &w_dir);
+    w_dir.with(|s| {
+        s.config = Some(minimal_repo.to_owned());
+        s.do_tag("v1.2.0");
+    });
+    w_dir.put(12, 'a');
+    w_dir.merge_by_hand(12, 10);
+    b_dir.submit("r1", 10, 1, release(&[12], ReleaseMode::Now, DAY));
+    b_dir.tick(&f_dir);
+    let expected_custom = pjp_core::paths::real_path(&custom_dir)
+        .unwrap()
+        .display()
+        .to_string();
+    assert!(custom_dir.is_dir());
+    assert_eq!(
+        w_dir.with(|s| s.spaces_created[0]["folder"].clone()),
+        json!(expected_custom)
+    );
+    assert!(
+        w_dir.with(|s| s.runs[0]
+            .windows(2)
+            .any(|p| p == ["--cwd", expected_custom.as_str()])),
+        "{:?}",
+        w_dir.with(|s| s.runs[0].clone())
+    );
+
+    // リモート (--on box-a): hc exec --on box-a で作成・絶対パス取得し space.new と hc run --cwd の両方へ渡す
+    let w_rem = World::default();
+    let f_rem = w_rem.fake();
+    write_cfg(
+        &f_rem,
+        "mq.toml",
+        "schema = 1\n[release.worker]\ncli = \"agy\"\nmodel = \"default\"\nmachine = \"box-a\"\ndir = \"~/mq-box\"\n",
+    );
+    let b_rem = bench(&f_rem, &w_rem);
+    w_rem.with(|s| {
+        s.config = Some(minimal_repo.to_owned());
+        s.do_tag("v1.2.0");
+        s.hc_exec_stdout = Some("/home/remote/mq-box\n".to_owned());
+    });
+    w_rem.put(12, 'a');
+    w_rem.merge_by_hand(12, 10);
+    b_rem.submit("r1", 10, 1, release(&[12], ReleaseMode::Now, DAY));
+    b_rem.tick(&f_rem);
+    let exec_calls = w_rem.with(|s| s.hc_exec_calls.clone());
+    assert_eq!(exec_calls.len(), 1, "{exec_calls:?}");
+    assert!(
+        exec_calls[0].windows(2).any(|p| p == ["--on", "box-a"]),
+        "{exec_calls:?}"
+    );
+    assert_eq!(exec_calls[0].last().map(String::as_str), Some("~/mq-box"));
+    assert_eq!(
+        w_rem.with(|s| s.spaces_created[0]["folder"].clone()),
+        json!("/home/remote/mq-box")
+    );
+    assert_eq!(
+        w_rem.with(|s| s.spaces_created[0]["machine"].clone()),
+        json!("box-a")
+    );
+    assert!(
+        w_rem.with(|s| s.runs[0]
+            .windows(2)
+            .any(|p| p == ["--cwd", "/home/remote/mq-box"])),
+        "{:?}",
+        w_rem.with(|s| s.runs[0].clone())
+    );
+
+    // リモートディレクトリ作成失敗時: space.new / hc run を呼ばず、札を返し escalated (fail-closed)
+    let w_rem_fail = World::default();
+    let f_rem_fail = w_rem_fail.fake();
+    write_cfg(
+        &f_rem_fail,
+        "mq.toml",
+        "schema = 1\n[release.worker]\ncli = \"agy\"\nmodel = \"default\"\nmachine = \"box-a\"\n",
+    );
+    let b_rem_fail = bench(&f_rem_fail, &w_rem_fail);
+    w_rem_fail.with(|s| {
+        s.config = Some(minimal_repo.to_owned());
+        s.do_tag("v1.2.0");
+        s.hc_exec_error = Some("permission denied".to_owned());
+    });
+    w_rem_fail.put(12, 'a');
+    w_rem_fail.merge_by_hand(12, 10);
+    b_rem_fail.submit("r1", 10, 1, release(&[12], ReleaseMode::Now, DAY));
+    b_rem_fail.tick(&f_rem_fail);
+    assert!(w_rem_fail.with(|s| s.spaces_created.is_empty()));
+    assert!(w_rem_fail.with(|s| s.runs.is_empty()));
+    assert_eq!(b_rem_fail.repo.lease().unwrap(), None);
+    assert_eq!(b_rem_fail.kinds(), ["escalated"]);
 
     // 4. hub.toml から default_cli・model・default_effort・max_effort キャップを解決して起動
     let (w4, f4, b4) = setup(minimal_repo);

@@ -80,6 +80,8 @@ daily_limit = 3
 # machine = "local"
 # ワーカーを起動するバックエンド (auto・hc・orca。既定 auto: 依頼元・代表会話の via と実行環境から自動選定)
 backend = "auto"
+# 注: hc バックエンドのワーカー起動ディレクトリ (既定 ~/.local/state/pjp/mq/worker) は、手元の ~/.config/pjp/mq.toml の
+# [release.worker].dir でのみ上書きできる (repo 側の .pjp/mq.toml に dir を書くと設定エラーで拒否する)
 # dotfiles-ref.LINT.ThenChange(nix/README.md:mq-release-worker)
 
 # dotfiles-ref.LINT.IfChange(mq-mirror)

@@ -6380,6 +6380,10 @@ pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|a
   `release_breaker` が閉じていて日次上限（`daily_limit`・既定 `3`・日本時間の日付境界・`0` は起動不可）未満、かつ `major` 以外の通常範囲なら、
   可視 space（`hc`）または可視 worktree（`orca`）付きで release 専用ワーカーを自動起動する。`backend`（`auto` 既定・`hc`・`orca`）が `auto` のときは
   依頼元・代表会話の `via`（`orca` / `hc`）と実行環境から自動選定し、`hc` では `pjp.role=mq-worker`・`pjp.mq.repo=<slug>` を付けて起動する。
+  `hc` バックエンドの起動ディレクトリは既定で **`~/.local/state/pjp/mq/worker`**（`<XDG_STATE_HOME>/pjp/mq/worker` の固定 1 ディレクトリ）に分離し、
+  手元 `~/.config/pjp/mq.toml` の `[release.worker].dir`（絶対パスまたは `~/…` のみ許可、repo 側 `.pjp/mq.toml` での指定は設定エラーで拒否）で上書きできる。
+  起動時にローカルは `create_dir_all`、リモート（`--on <machine>`）は `hc exec --on <machine>` で自動作成した絶対パスを `app.space_new` の `folder` と
+  `hc run --cwd <dir>` の両方へ渡す（`pjp mq doctor <repo>` で解決済み `dir` と由来を確認できる）。
   `hc` バックエンドの起動設定は `pjp child` と同じく `~/.config/pjp/hub.toml` の `[child]` / `[child.<cli>]` と連携して解決する:
   `cli`（`claude`/`agy`/`codex`）は `mq.toml` → `hub.toml` の `[child].default_cli`（`"inherit"` 以外）、`model` は `mq.toml` → `hub.toml` の
   `[child.<cli>].model`（`"default"` で `--model` なしの CLI 既定モデルを明示）、`effort`（`low`/`medium`/`high`/`xhigh`/`max`）は `mq.toml` 明示値 →
@@ -6692,15 +6696,15 @@ herdr-app (herdr の desktop app) の公式の Linux 版を、Windows の herdr-
 
 ### herdr-app (Linux) のキーと mod
 
-Windows の herdr-app と同じ dotfiles のキー (prefix の `Ctrl+K`・space とタブの移動など) と自作の mod (prefix の小窓・worktree を消す小窓・会話の木・
-サイドパネルのタブ・ハブの panel)、ハブの印 (pjp-spaces) を、Linux の herdr-app の home (`HERDR_APP_HOME` → `$XDG_CONFIG_HOME/herdr-app` →
+Windows の herdr-app と同じ dotfiles のキー (prefix の `Ctrl+K`・space とタブの移動など) と自作の mod (prefix の小窓・worktree を消す小窓・ConvTree・
+MQ サイドバー・サイドパネルのタブ・ハブの panel)、ハブの印 (pjp-spaces) を、Linux の herdr-app の home (`HERDR_APP_HOME` → `$XDG_CONFIG_HOME/herdr-app` →
 `~/.config/herdr-app`) に配る。配るのは、ホストのファイルで明示したホストだけ (どちらの switch もグループでは on にならない)。herdr-app を手で
 使う desktop のマシンで書き、ヘッドレスのサーバーには書かない。
 
 | switch (`modules`) | 配るもの | Windows の対 |
 | --- | --- | --- |
-| `dotfiles.herdrApp.mods.enable` | `win/herdr-app/mods/` の自作の mod (pjp-prefix・pjp-worktree-remove・pjp-convo-tree・pjp-sidebar-tabs・pjp-hub-panel) と、`win/herdr-app/keys.json` のキーの `keys.json` への書き足し。GNOME のワークスペースの左右の移動を `Ctrl+Super+←→` に替える (下の GNOME の件) | `windowsHerdr` の手順 `herdr-app-mods`・`herdr-app-keys` |
-| `dotfiles.herdrApp.hub.enable` | ハブの mod pjp-spaces と、同梱の layout main を写した layout pjp-main (sidebar の Spaces を pjp-spaces にし、会話の木・Spaces・Agents をタブで切り替える)。`mods.enable` も付いてくる | `herdrHub` の手順 `herdr-app-pjp-spaces` |
+| `dotfiles.herdrApp.mods.enable` | `win/herdr-app/mods/` の自作の mod (pjp-prefix・pjp-worktree-remove・pjp-convo-tree・pjp-mq-sidebar・pjp-sidebar-tabs・pjp-hub-panel) と、`win/herdr-app/keys.json` のキーの `keys.json` への書き足し。GNOME のワークスペースの左右の移動を `Ctrl+Super+←→` に替える (下の GNOME の件) | `windowsHerdr` の手順 `herdr-app-mods`・`herdr-app-keys` |
+| `dotfiles.herdrApp.hub.enable` | ハブの mod pjp-spaces と、同梱の layout main を写した layout pjp-main (sidebar の Spaces を pjp-spaces にし、ConvTree・MQ・Spaces・Agents をタブで切り替える)。`mods.enable` も付いてくる | `herdrHub` の手順 `herdr-app-pjp-spaces` |
 
 ```nix
 # ホストのファイル (dotfiles-private の nix/hosts/<ホスト>.nix) の modules

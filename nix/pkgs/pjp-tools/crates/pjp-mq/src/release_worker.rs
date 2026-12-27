@@ -8,6 +8,8 @@
 //! - 予期せぬエラーは常に `escalated` で元会話へ返し、自己修正 PR は決して自動起動しない
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use pjp_core::time::Timestamp;
@@ -35,6 +37,132 @@ pub const ROLE_MQ_WORKER: &str = "mq-worker";
 pub const LABEL_MQ_REPO: &str = "pjp.mq.repo";
 /// `hc run` を待つ長さ。
 const RUN_TIMEOUT: Duration = Duration::from_secs(90);
+/// リモートマシン上でワーカー起動ディレクトリを作成して絶対パスを得る POSIX `sh` スクリプト。
+/// 第 1 引数 (`$1`) に設定済み `dir` (未指定時は空文字) を受け取り、未指定時は `$XDG_STATE_HOME/pjp/mq/worker`
+/// (`XDG_STATE_HOME` が絶対パスのとき) または `$HOME/.local/state/pjp/mq/worker` を使う。
+const REMOTE_WORKER_DIR_SCRIPT: &str = r#"set -eu
+raw="${1-}"
+if [ -z "$raw" ]; then
+  case "${XDG_STATE_HOME-}" in
+    /*) base="${XDG_STATE_HOME}/pjp/mq/worker" ;;
+    *) base="${HOME}/.local/state/pjp/mq/worker" ;;
+  esac
+else
+  prefix='~/'
+  case "$raw" in
+    '~') base="$HOME" ;;
+    '~/'*) base="$HOME/${raw#"$prefix"}" ;;
+    *) base="$raw" ;;
+  esac
+fi
+mkdir -p -- "$base"
+cd -- "$base"
+pwd -P"#;
+/// リモート側既定起動ディレクトリの表示文字列 (`doctor` 表示用)。
+pub const REMOTE_DEFAULT_WORKER_DIR_DISPLAY: &str = "~/.local/state/pjp/mq/worker";
+
+fn local_home(r: &dyn Runner) -> Result<PathBuf> {
+    let from_env = if r.windows() {
+        r.env("USERPROFILE").or_else(|| r.env("HOME"))
+    } else {
+        r.env("HOME")
+    };
+    if let Some(h) = from_env {
+        return Ok(PathBuf::from(h));
+    }
+    pjp_core::paths::home_dir()
+}
+
+/// ローカル環境での release 専用ワーカー起動ディレクトリを解決する (作成はまだ行わない)。
+pub fn resolve_local_worker_dir(
+    r: &dyn Runner,
+    store: &Store,
+    configured: Option<&str>,
+) -> Result<PathBuf> {
+    match configured {
+        None => Ok(store.worker_dir()),
+        Some(raw) => {
+            if raw == "~" || raw.starts_with("~/") || raw.starts_with("~\\") {
+                let home = local_home(r)?;
+                Ok(pjp_core::paths::expand_tilde(
+                    OsStr::new(raw),
+                    &home,
+                    r.windows(),
+                ))
+            } else {
+                Ok(PathBuf::from(raw))
+            }
+        }
+    }
+}
+
+fn looks_absolute(path: &str) -> bool {
+    if path.starts_with('/') || path.starts_with("\\\\") {
+        return true;
+    }
+    let b = path.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'/' | b'\\')
+}
+
+/// release 専用ワーカーの起動ディレクトリを自動作成し、絶対パスを返す。
+///
+/// - `machine` が `None` (ローカル): `std::fs::create_dir_all` で作成し、絶対パス (`real_path` で正規化) を返す。
+/// - `machine` が `Some(m)` (リモート): `hc exec --on <m>` でディレクトリを自動作成し、`pwd -P` の絶対パスを返す。
+pub fn prepare_worker_dir(
+    r: &dyn Runner,
+    store: &Store,
+    machine: Option<&str>,
+    configured: Option<&str>,
+) -> Result<String> {
+    match machine {
+        None => {
+            let path = resolve_local_worker_dir(r, store, configured)?;
+            std::fs::create_dir_all(&path).map_err(|e| {
+                Error::io(
+                    format!(
+                        "release 専用ワーカーの起動ディレクトリ {} を作れません",
+                        path.display()
+                    ),
+                    &e,
+                )
+            })?;
+            let abs = pjp_core::paths::real_path(&path).unwrap_or(path);
+            Ok(abs.display().to_string())
+        }
+        Some(m) => {
+            let hc = Hc::new(r);
+            hc.require()?;
+            let arg = configured.unwrap_or("");
+            let out = hc.exec(
+                Some(m),
+                None,
+                30,
+                &["sh", "-c", REMOTE_WORKER_DIR_SCRIPT, "sh", arg],
+            )?;
+            if !out.ok() {
+                return Err(Error::failure(format!(
+                    "リモート ({m}) で release 専用ワーカーの起動ディレクトリを作れません: {}",
+                    out.why()
+                )));
+            }
+            let resolved = out
+                .stdout
+                .lines()
+                .map(str::trim)
+                .rfind(|l| !l.is_empty())
+                .unwrap_or_default();
+            if resolved.is_empty()
+                || resolved.chars().any(char::is_control)
+                || !looks_absolute(resolved)
+            {
+                return Err(Error::failure(format!(
+                    "リモート ({m}) で解決したワーカー起動ディレクトリが絶対パスではありません: {resolved:?}"
+                )));
+            }
+            Ok(resolved.to_owned())
+        }
+    }
+}
 
 /// 検証済み基準タグ名の文字セット確認 (シェル・プロンプトメタ文字・空白・制御文字・`..` を一切許さない)。
 pub fn is_safe_tag(tag: &str) -> bool {
@@ -463,6 +591,7 @@ pub fn worker_cli_argv(
 pub fn worker_hc_run_args(
     plan: &ReleaseWorkerPlan,
     name: &str,
+    cwd: &str,
     space: Option<&str>,
     tab: Option<&str>,
     cli_argv: &[String],
@@ -475,6 +604,7 @@ pub fn worker_hc_run_args(
         args.extend(["--on".to_owned(), m.clone()]);
     }
     args.extend(["--name".to_owned(), name.to_owned()]);
+    args.extend(["--cwd".to_owned(), cwd.to_owned()]);
     if let Some(sp) = space {
         args.extend([
             "--label".to_owned(),
@@ -763,17 +893,29 @@ fn spawn_hc(
 ) -> Result<()> {
     let app = HerdrApp::new(r);
     let machine = plan.worker.machine.as_deref();
+    let worker_dir = match prepare_worker_dir(r, store, machine, plan.worker.dir.as_deref()) {
+        Ok(dir) => dir,
+        Err(e) => {
+            return finish_hc_failure(
+                &app,
+                store,
+                repo,
+                plan,
+                resolved,
+                name,
+                None,
+                None,
+                clean(e.message(), 200),
+                now,
+                daily_count,
+                limit,
+                lines,
+            );
+        }
+    };
     let (space, tab) = if app.available() {
-        let folder = if machine.is_none() {
-            r.cwd()
-                .ok()
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|| ".".to_owned())
-        } else {
-            ".".to_owned()
-        };
         let focus = app.space_focus();
-        match app.space_new(&worker_space_name(&plan.repo), &folder, machine, &focus) {
+        match app.space_new(&worker_space_name(&plan.repo), &worker_dir, machine, &focus) {
             Ok(ids) => ids,
             Err(e) => {
                 lines.push(format!(
@@ -794,7 +936,14 @@ fn spawn_hc(
         resolved.effort,
         prompt,
     );
-    let run_args = worker_hc_run_args(plan, name, space.as_deref(), tab.as_deref(), &cli_argv);
+    let run_args = worker_hc_run_args(
+        plan,
+        name,
+        &worker_dir,
+        space.as_deref(),
+        tab.as_deref(),
+        &cli_argv,
+    );
     let hc = Hc::new(r);
     let outcome = match hc.require() {
         Ok(()) => match hc.try_json(&run_args, RUN_TIMEOUT) {
@@ -844,6 +993,7 @@ fn spawn_hc(
                     "name": name,
                     "terminal": addr,
                     "space": space,
+                    "cwd": worker_dir,
                     "cli": resolved.cli.name(),
                     "model": resolved.model,
                     "effort": resolved.effective_effort,
@@ -875,6 +1025,7 @@ fn spawn_hc(
                     "backend": ResolvedBackend::Hc.name(),
                     "name": name,
                     "space": space,
+                    "cwd": worker_dir,
                     "cli": resolved.cli.name(),
                     "model": resolved.model,
                     "effort": resolved.effective_effort,
@@ -888,37 +1039,74 @@ fn spawn_hc(
             ));
         }
         SpawnOutcome::Failed(err_msg) => {
-            if let Some(sp) = &space {
-                let id = app_id(sp, machine);
-                let _ = app.run("space.close", &json!({ "id": id, "confirmed": true }));
-            }
-            repo.drop_lease()?;
-            repo.update_circuit(|c| {
-                c.release_breaker
-                    .fail(&fingerprint(&err_msg), &err_msg, now)
-            })?;
-            store.audit(
+            return finish_hc_failure(
+                &app,
+                store,
+                repo,
+                plan,
+                resolved,
+                name,
+                space.as_deref(),
+                Some(&worker_dir),
+                err_msg,
                 now,
-                Some(&repo.key),
-                "spawn-release-worker",
-                json!({
-                    "ok": false,
-                    "timed_out": false,
-                    "backend": ResolvedBackend::Hc.name(),
-                    "name": name,
-                    "cli": resolved.cli.name(),
-                    "model": resolved.model,
-                    "effort": resolved.effective_effort,
-                    "error": err_msg,
-                    "daily_count": daily_count,
-                    "daily_limit": limit,
-                }),
-            )?;
-            let why = format!("release 専用ワーカーを起動できなかった ({err_msg})");
-            emit_spawn_escalation(store, repo, plan, &why, now, lines)?;
+                daily_count,
+                limit,
+                lines,
+            );
         }
     }
     Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "hc 起動失敗時の共通後始末を 1 か所にまとめる"
+)]
+fn finish_hc_failure(
+    app: &HerdrApp<'_>,
+    store: &Store,
+    repo: &RepoStore,
+    plan: &ReleaseWorkerPlan,
+    resolved: &ResolvedHcWorker,
+    name: &str,
+    space: Option<&str>,
+    cwd: Option<&str>,
+    err_msg: String,
+    now: Timestamp,
+    daily_count: u32,
+    limit: u32,
+    lines: &mut Vec<String>,
+) -> Result<()> {
+    if let Some(sp) = space {
+        let id = app_id(sp, plan.worker.machine.as_deref());
+        let _ = app.run("space.close", &json!({ "id": id, "confirmed": true }));
+    }
+    repo.drop_lease()?;
+    repo.update_circuit(|c| {
+        c.release_breaker
+            .fail(&fingerprint(&err_msg), &err_msg, now)
+    })?;
+    store.audit(
+        now,
+        Some(&repo.key),
+        "spawn-release-worker",
+        json!({
+            "ok": false,
+            "timed_out": false,
+            "backend": ResolvedBackend::Hc.name(),
+            "name": name,
+            "cwd": cwd,
+            "cli": resolved.cli.name(),
+            "model": resolved.model,
+            "effort": resolved.effective_effort,
+            "error": err_msg,
+            "daily_count": daily_count,
+            "daily_limit": limit,
+        }),
+    )?;
+    let why = format!("release 専用ワーカーを起動できなかった ({err_msg})");
+    emit_spawn_escalation(store, repo, plan, &why, now, lines)
 }
 
 #[expect(
@@ -1185,6 +1373,7 @@ mod tests {
             effort_explicit: true,
             machine: Some("box-a".to_owned()),
             backend: WorkerBackend::Auto,
+            dir: None,
         };
 
         let mut pr = merged_pr(12, 'a', 'c', 10);
@@ -1633,5 +1822,72 @@ default_effort = "medium"
         let local_args =
             worker_orca_create_args(&plan, "pjp-mq-rel-demo-0001", "id:repo-1", "依頼文");
         assert!(!local_args.iter().any(|a| a == "--environment"));
+    }
+
+    #[test]
+    fn prepare_worker_dir_local_default_and_tilde_override() {
+        use crate::testutil::Fake;
+
+        let f = Fake::quiet();
+        let fake_home = f.state().parent().unwrap().join("fake-home");
+        std::fs::create_dir_all(&fake_home).unwrap();
+        let f = f.env("HOME", &fake_home.display().to_string());
+        let store = Store::open(&f).unwrap();
+
+        // 1. 既定: <state>/mq/worker を自動作成して絶対パスを返す
+        let expected_default = store.worker_dir();
+        assert!(!expected_default.exists());
+        let got_default = prepare_worker_dir(&f, &store, None, None).unwrap();
+        assert!(expected_default.is_dir(), "既定ディレクトリが作られる");
+        assert_eq!(
+            PathBuf::from(&got_default),
+            pjp_core::paths::real_path(&expected_default).unwrap()
+        );
+
+        // 2. 手元上書き (~ 展開): ~/custom-mq/worker を自動作成して絶対パスを返す
+        let expected_custom = fake_home.join("custom-mq").join("worker");
+        assert!(!expected_custom.exists());
+        let got_custom = prepare_worker_dir(&f, &store, None, Some("~/custom-mq/worker")).unwrap();
+        assert!(expected_custom.is_dir(), "上書きディレクトリが作られる");
+        assert_eq!(
+            PathBuf::from(&got_custom),
+            pjp_core::paths::real_path(&expected_custom).unwrap()
+        );
+    }
+
+    #[test]
+    fn worker_hc_run_args_includes_cwd() {
+        let plan = ReleaseWorkerPlan {
+            repo: RepoKey::parse("owner/demo-repo").unwrap(),
+            default_branch: "main".to_owned(),
+            prs: vec![12],
+            max_level: Level::Minor,
+            base_tag: "v1.2.0".to_owned(),
+            bump_pr_patterns: vec!["VERSION".to_owned()],
+            worker: ReleaseWorkerConfig {
+                machine: Some("box-a".to_owned()),
+                ..ReleaseWorkerConfig::default()
+            },
+            intent_ids: vec!["r1".to_owned()],
+            targets: Vec::new(),
+        };
+        let args = worker_hc_run_args(
+            &plan,
+            "pjp-mq-rel-demo-0001",
+            "/remote/state/pjp/mq/worker",
+            Some("box-a/sp1"),
+            Some("box-a/tb1"),
+            &["agy".to_owned(), "-i".to_owned(), "prompt".to_owned()],
+        );
+        assert!(
+            args.windows(2)
+                .any(|p| p == ["--on", "box-a"]),
+            "{args:?}"
+        );
+        assert!(
+            args.windows(2)
+                .any(|p| p == ["--cwd", "/remote/state/pjp/mq/worker"]),
+            "{args:?}"
+        );
     }
 }

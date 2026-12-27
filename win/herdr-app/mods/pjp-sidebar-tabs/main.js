@@ -1,34 +1,36 @@
-// pjp-sidebar-tabs: 左のサイドパネルの上端に、会話の木・Spaces・Agents を切り替えるアイコンのタブを描く、layout の stack の header の mod。
+// pjp-sidebar-tabs: 左のサイドパネルの上端に、ConvTree・MQ・Spaces・Agents を切り替えるアイコンのタブを描く、layout の stack の header の mod。
 // 選んでいるタブはアイコン + 名前 (薄い地の角丸)、ほかはアイコンだけ (hover で名前)。Agents のタブには、確認の画面で止まっている (status が
-// blocked の) agent の数を赤い丸の数の印で出す (0 なら出さない)。
+// blocked の) agent の数を、MQ のタブには要対応件数 (blocked/error な mq-worker + pjp.mq state=action または pjp-mq-sidebar が共有する異常 repo 数)
+// を赤い丸の数の印で出す (0 なら出さない)。
 //
 // layout (dotfiles の runner の herdr-app-pjp-spaces が、同梱の main の column sidebar-lists をこの形にして layout pjp-main に書く):
 //
 //   { "id": "sidebar-lists", "type": "stack", "active": "convo",
 //     "header": { "content": { "mod": "pjp-sidebar-tabs", "props": { "stack": "sidebar-lists" } }, "height": 36 },
 //     "children": [ { "id": "convo", …, "content": { "mod": "pjp-convo-tree" } },
+//                   { "id": "mq", …, "content": { "mod": "pjp-mq-sidebar" } },
 //                   { "id": "spaces", …, "content": { "mod": "pjp-spaces" } },
 //                   { "id": "agents", …, "content": { "mod": "sheet-side", "props": { "part": "agents" } } } ] }
 //
 //   agents は同梱の main のまま (herdr-app 0.1.19 からは mod sheet-side の agents の部分。0.1.18 までは { "mod": "agents" })
 //
-//   convo (会話の木。mod pjp-convo-tree) は、herdr-app の home に pjp-convo-tree が置けているときだけ runner が一番左に足し、active にする
-//   (無ければ spaces と agents の 2 つで、active は spaces)
+//   convo (ConvTree。mod pjp-convo-tree) は、herdr-app の home に pjp-convo-tree が置けているときだけ runner が一番左に足し、active にする
+//   (無ければ spaces が active)。mq (MQ。mod pjp-mq-sidebar) は pjp-mq-sidebar が置けているときだけ convo の右 (convo が無ければ先頭) に足す
 //
 // herdr-app 0.1.16 の決まり (AGENTS.md と、本体 (herdrdev/herdr-app の v0.1.16) の src/window.rs・layout_sync.rs・mods.rs で確かめた):
 // - stack の header の mod が受けるのは layout に書いた props だけで、どの stack の header かは渡らない。props の stack で受け、無ければ
 //   sidebar-lists とみる
 // - 出ている子は layout() の stack の node の active。active が無い・隠れた子を指すときは、隠れていない最初の子 (本体の active_child と同じ)
 // - layout() を読んだ copy は layout が変わると描き直る。押した後も、ほかの手 (コマンドの layout.select・clicks の復元・layout のファイルの
-//   書き直し) で替わっても、描き直しで追いつく。agents() も同じ (agent の状態が変わると描き直る)。なので timer は回さない
+//   書き直し) で替わっても、描き直しで追いつく。agents()・terminals() も同じ (状態が変わると描き直る)。なので timer は回さない
 // - 押すと layout.select {stack, child}。選んだ子は herdr-app が clicks (layouts\.state\) に残し、再起動をまたぐ。layout のファイルの active
-//   (runner が書く spaces) が前と変わらない限り、ファイルを書き直しても clicks の選んだ子が残る
+//   (runner が書く convo または spaces) が前と変わらない限り、ファイルを書き直しても clicks の選んだ子が残る
 // - キーでも替わる: dotfiles の keys.json の section layout:pjp-main が、Ctrl+Alt+← / → に pjp-sidebar-tabs.prev / pjp-sidebar-tabs.next を
 //   当てる (runner の herdr-app-keys が書き足す)。herdr-app は `<mod>.<command>` を、出ているこの mod の nextCommand() に "prev" / "next" で
-//   渡す。この mod は並べている子 (隠れていない子) のうち、出ている子の 1 つ左 / 右を layout.select で出す (端で回らない)。子が 3 つに
+//   渡す。この mod は並べている子 (隠れていない子) のうち、出ている子の 1 つ左 / 右を layout.select で出す (端で回らない)。子が 3 つ以上に
 //   なって、キーごとに決まった子を選ぶ layout.select では左右に送れなくなったので、命令にした
 // - 同じ仕組みで layout:pjp-main の Ctrl+Alt+↑ / ↓ ("root-prev" / "root-next") と Alt+↑ / ↓ ("item-prev" / "item-next") もこの mod が受ける。
-//   出ている子が会話の木 ("convo") のときだけ pjp-convo-tree.<command> へ委譲し、ほかのタブを出している間 (または stack が無いとき) は
+//   出ている子が ConvTree ("convo") のときだけ pjp-convo-tree.<command> へ委譲し、ほかのタブを出している間 (または stack が無いとき) は
 //   既存の space.prev / space.next・agent.prev / agent.next を実行する。サイドバー自体を Ctrl+Shift+B で完全に隠している間は、この mod も
 //   非表示になり 4 キーは発火しない (rail 最小化時は動く)
 // - herdr-app は出ていない slot の copy を描かない (一度も出していなければ起こしもしない)。同梱の Agents の一覧 (0.1.19 からは mod sheet-side の
@@ -48,34 +50,83 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { agents, layout, nextCommand, props, run, setAgentOrder, shared, theme } from "herdr";
+import { agents, layout, nextCommand, props, run, setAgentOrder, shared, terminals, theme } from "herdr";
 
 // props の stack が無いときの stack の id (runner の herdr_app_pjp_spaces.rs の LISTS と同じ)
 const STACK = "sidebar-lists";
 // 子の id ごとの名前とアイコン (この mod のフォルダの svg。字の色で塗る)
 const TABS = {
-  convo: { label: "会話の木", icon: "mods/pjp-sidebar-tabs/tree.svg" },
+  convo: { label: "ConvTree", icon: "mods/pjp-sidebar-tabs/tree.svg" },
+  mq: { label: "MQ", icon: "mods/pjp-sidebar-tabs/mq.svg" },
   spaces: { label: "Spaces", icon: "mods/pjp-sidebar-tabs/spaces.svg" },
   agents: { label: "Agents", icon: "mods/pjp-sidebar-tabs/agents.svg" },
 };
-// 数の印を出すタブ (blocked の agent の数)
+// 数の印を出すタブ (blocked の agent の数) と、MQ 要対応の印を出すタブ
 const COUNTED = "agents";
+const MQ_TAB = "mq";
+// pjp-mq-sidebar と分け合う shared キー (repo 側異常件数: error・paused・breaker)
+// dotfiles-ref.LINT.IfChange(mq-attention-key)
+const MQ_ATTENTION_KEY = "pjp.mq.attention";
+// dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-mq-sidebar/main.js:mq-attention-key)
 // layout に stack が見つからないとき (herdr-app check・props の stack の書き違い) に並べる子
-const FALLBACK = [{ id: "convo" }, { id: "spaces" }, { id: "agents" }];
+const FALLBACK = [{ id: "convo" }, { id: "mq" }, { id: "spaces" }, { id: "agents" }];
 // 数の印に出す上限 (超えたら 99+)
 const MAX_COUNT = 99;
 // rail (sidebar の幅が 160px 未満) のときのタブの一辺とアイコンの大きさと間 (px)。折りたたんだ sidebar (44px) に、タブが 2 つまでなら
-// 一辺 20 (2 つと間 2)、3 つからは一辺 13 (3 つと間 1 で 41) が収まる
-const RAIL = { few: { cell: 20, icon: 14, gap: 2 }, many: { cell: 13, icon: 10, gap: 1 } };
+// 一辺 20 (2 つと間 2 で 42)、3 つなら一辺 13 (3 つと間 1 で 41)、4 つからは一辺 10 (4 つと間 1 で 43) が収まる
+export const RAIL = {
+  few: { cell: 20, icon: 14, gap: 2 },
+  three: { cell: 13, icon: 10, gap: 1 },
+  many: { cell: 10, icon: 8, gap: 1 },
+};
+export function railSpec(count) {
+  if (count >= 4) return RAIL.many;
+  if (count === 3) return RAIL.three;
+  return RAIL.few;
+}
 // 同梱の Agents の一覧の急ぎ順 (大きいほど先)
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
-// 上下移動の命令と振り分け先 (会話の木を表示中 → convo、それ以外 → fallback)
+// 上下移動の命令と振り分け先 (ConvTree を表示中 → convo、それ以外 → fallback)
 const NAV = {
   "root-prev": { convo: "pjp-convo-tree.root-prev", fallback: "space.prev" },
   "root-next": { convo: "pjp-convo-tree.root-next", fallback: "space.next" },
   "item-prev": { convo: "pjp-convo-tree.item-prev", fallback: "agent.prev" },
   "item-next": { convo: "pjp-convo-tree.item-next", fallback: "agent.next" },
 };
+
+/**
+ * MQ タブの赤バッジ件数: 生きている mq-worker の blocked/error 件数 + max(他端末の pjp.mq state=action 件数, pjp-mq-sidebar 共有異常 repo 数)。
+ * MQ タブを一度も開く前でも terminals() だけで要対応を拾え、開いた後は shared の異常件数と二重計上しない。
+ * @param {any[]} ts terminals()
+ * @param {unknown} sharedProblems shared("pjp.mq.attention")
+ * @returns {number}
+ */
+export function mqBadgeCount(ts, sharedProblems) {
+  let blockedWorkers = 0;
+  let actionTerminals = 0;
+  for (const x of Array.isArray(ts) ? ts : []) {
+    if (!x || (x.state ?? "live") !== "live") continue;
+    const labels = x.labels ?? {};
+    const role = labels["pjp.role"];
+    if (role === "mq-worker") {
+      const st = typeof x.status === "string" ? x.status : (x.status?.state ?? x.report?.state ?? null);
+      if (st === "blocked" || st === "error") blockedWorkers += 1;
+      continue;
+    }
+    const raw = labels["pjp.mq"];
+    if (typeof raw === "string" && raw) {
+      try {
+        const v = JSON.parse(raw);
+        if (v && typeof v === "object" && !Array.isArray(v) && v.state === "action") actionTerminals += 1;
+      } catch {
+        // 不正 JSON は無視
+      }
+    }
+  }
+  const n = Number(sharedProblems);
+  const sharedCount = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  return blockedWorkers + Math.max(actionTerminals, sharedCount);
+}
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -140,7 +191,7 @@ export function stepTo(node, command) {
 
 /**
  * 上下移動の命令 ("root-prev" / "root-next" / "item-prev" / "item-next") の振り分け先コマンド。
- * 会話の木 ("convo") を表示中なら pjp-convo-tree へ委譲し、それ以外 (別タブ表示中・stack 不在) は既存の space / agent 移動を返す。
+ * ConvTree ("convo") を表示中なら pjp-convo-tree へ委譲し、それ以外 (別タブ表示中・stack 不在) は既存の space / agent 移動を返す。
  * 対象外の命令は null。
  * @param {any} node layout の stack の node
  * @param {string} command
@@ -180,9 +231,11 @@ export default class SidebarTabs extends View {
     const { kids, active } = tabsOf(node);
     const list = agents();
     const blocked = list.filter((a) => a.status === "blocked").length;
+    const mqCount = mqBadgeCount(terminals(), shared(MQ_ATTENTION_KEY));
     // agents の子を隠している間は、同梱の agents の代わりに一覧の順を渡す (頭のコメント)
     if (node && active !== COUNTED && (node.children ?? []).some((c) => c.id === COUNTED)) setAgentOrder(agentOrder(list, shared("agents.sort")));
-    const rail = narrow(root) ? (kids.length > 2 ? RAIL.many : RAIL.few) : null;
+    const rail = narrow(root) ? railSpec(kids.length) : null;
+    const badgeOf = (id) => (id === COUNTED ? blocked : id === MQ_TAB ? mqCount : 0);
     return h_flex()
       .id("pjp-sidebar-tabs")
       .size_full()
@@ -192,13 +245,14 @@ export default class SidebarTabs extends View {
       .px(rail ? 0 : 6)
       .bg(t.chrome)
       .when(Boolean(rail), (el) => el.justify_center())
-      .children(kids.map((c) => this.tab(t, stack, c, c.id === active, c.id === COUNTED ? blocked : 0, rail)));
+      .children(kids.map((c) => this.tab(t, stack, c, c.id === active, badgeOf(c.id), rail)));
   }
 
-  // タブ 1 つ。on: 出ている子。blocked: 数の印に出す数 (0 なら出さない)。rail: 小さなアイコンだけにする (RAIL の大きさ。rail でなければ null)
-  tab(t, stack, c, on, blocked, rail) {
+  // タブ 1 つ。on: 出ている子。badge: 数の印に出す数 (0 なら出さない)。rail: 小さなアイコンだけにする (RAIL の大きさ。rail でなければ null)
+  tab(t, stack, c, on, badge, rail) {
     const def = TABS[c.id] ?? { label: c.title || c.id, icon: null };
-    const tip = blocked > 0 ? `${def.label} · 確認待ち ${blocked}` : def.label;
+    const badgeWord = c.id === MQ_TAB ? "要対応" : "確認待ち";
+    const tip = badge > 0 ? `${def.label} · ${badgeWord} ${badge}` : def.label;
     const id = `tab-${c.id}`;
     // タブの地・字の色・押したとき (選んでいるタブは押しても何もしない)
     const look = (el) =>
@@ -215,25 +269,27 @@ export default class SidebarTabs extends View {
         );
     // アイコン (字の色で塗る)。overlay: アイコンの右上に重ねる数の印 ("count") か点 ("dot")。同梱の spaces の machine の印と同じく、
     // relative の中の absolute
+    const dotSize = rail && rail.cell <= 10 ? 5 : 7;
+    const dotRight = rail && rail.cell <= 10 ? -2 : -3;
     const icon = (size, overlay) =>
       div()
         .relative()
         .flex_none()
         .size(size)
         .child(svg(def.icon).size(size).flex_none())
-        .when(overlay === "dot", (el) => el.child(div().absolute().right(-3).top(-2).size(7).rounded(4).border_1().border_color(t.chrome).bg(t.blocked)))
-        .when(overlay === "count", (el) => el.child(this.count(t, blocked, true)));
+        .when(overlay === "dot", (el) => el.child(div().absolute().right(dotRight).top(-2).size(dotSize).rounded(4).border_1().border_color(t.chrome).bg(t.blocked)))
+        .when(overlay === "count", (el) => el.child(this.count(t, badge, true)));
     if (rail) {
       return look(div().id(id).flex().justify_center().size(rail.cell).rounded(rail.cell > 16 ? 5 : 3))
         .tooltip(tip)
-        .when(Boolean(def.icon), (el) => el.child(icon(rail.icon, blocked > 0 ? "dot" : null)))
+        .when(Boolean(def.icon), (el) => el.child(icon(rail.icon, badge > 0 ? "dot" : null)))
         .when(!def.icon, (el) => el.text_size(rail.icon - 3).child(Array.from(def.label)[0] ?? "?"));
     }
     if (on) {
       return look(h_flex().id(id).h(28).px(10).gap(7).rounded(7).text_size(12.5).font_medium())
         .when(Boolean(def.icon), (el) => el.child(icon(15, null)))
         .child(div().whitespace_nowrap().child(def.label))
-        .when(blocked > 0, (el) => el.child(this.count(t, blocked, false)));
+        .when(badge > 0, (el) => el.child(this.count(t, badge, false)));
     }
     if (!def.icon) {
       return look(h_flex().id(id).h(28).px(10).rounded(7).text_size(12.5))
@@ -242,7 +298,7 @@ export default class SidebarTabs extends View {
     }
     return look(div().id(id).flex().justify_center().size(28).rounded(7))
       .tooltip(tip)
-      .child(icon(15, blocked > 0 ? "count" : null));
+      .child(icon(15, badge > 0 ? "count" : null));
   }
 
   // 数の印: blocked の地の丸に数 (2 桁からは横に伸びる)。overlay: アイコンの右上に重ね、帯の色の縁で下のアイコンと分ける。ほかは名前の

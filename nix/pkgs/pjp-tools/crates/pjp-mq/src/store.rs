@@ -13,6 +13,7 @@
 //!     state.lock      手元のファイルを読み書きする短い間の錠
 //!   waits/<hash>.<pid>-<n>.lock  待っている `pjp mq wait` が持つ錠 (端末へ送らずに任せる印)
 //!   worker.lock       常駐 (`pjp mq work`) が持つ錠
+//!   worker/           release 専用ワーカーの既定起動ディレクトリ
 //!   log/YYYY-MM-DD.jsonl  したことの控え
 //! ```
 //!
@@ -153,6 +154,11 @@ impl Store {
     /// 常駐の錠。
     pub fn worker_lock(&self) -> PathBuf {
         self.boxes.root.join("worker.lock")
+    }
+
+    /// release 専用ワーカーの既定起動ディレクトリ (`<pjp の state>/mq/worker`)。
+    pub fn worker_dir(&self) -> PathBuf {
+        self.boxes.root.join("worker")
     }
 
     /// 常駐が動いているか (錠を持っている process がいるか)。

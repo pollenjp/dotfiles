@@ -681,7 +681,7 @@ mod tests {
     //!   prefix の mod が worktree と一緒に Claude Code を起こす argv (main.js の CLAUDE) が c の 3 か所 (fish・bash・PowerShell) と同じ引数。
     //!   section `layout:pjp-main` の Ctrl+Alt+← / → が、サイドパネルのタブの mod pjp-sidebar-tabs に prev / next を渡す (mod が出ている子の
     //!   1 つ左 / 右を layout.select で選ぶ)。前に当てた Ctrl+Shift+← / → は割り当てない。同じ section の Ctrl+Alt+↑ / ↓・Alt+↑ / ↓ も
-    //!   pjp-sidebar-tabs に root-prev / root-next / item-prev / item-next を渡し、会話の木表示中のみ pjp-convo-tree へ委譲して、
+    //!   pjp-sidebar-tabs に root-prev / root-next / item-prev / item-next を渡し、ConvTree 表示中のみ pjp-convo-tree へ委譲して、
     //!   別タブ表示中は space.prev/next・agent.prev/next へフォールバックする
     //! - object の action を、無い `layout:<name>` の section に足し、記録し、記録どおりなら書き換える。section のキーを替えると、前のキーを外して
     //!   新しいキーを同じ section に足す
@@ -1760,10 +1760,10 @@ mod tests {
 
     /// 本物の repo のキー: layout pjp-main を出している間の Ctrl+Alt+← / → が、サイドパネルのタブの mod pjp-sidebar-tabs に prev / next を
     /// 渡し (`<mod>.<command>`)、mod がその命令を受けて、出ている子の 1 つ左 / 右を layout.select {stack, child} で出す (サイドパネルの stack は
-    /// herdr-app-pjp-spaces が書く sidebar-lists。子は会話の木・Spaces・Agents の 3 つで、キーごとに決まった子を選ぶ layout.select では左右に
+    /// herdr-app-pjp-spaces が書く sidebar-lists。子は ConvTree・MQ・Spaces・Agents の 4 つで、キーごとに決まった子を選ぶ layout.select では左右に
     /// 送れない)。前に当てた Ctrl+Shift+← / → は割り当てない (端末のプログラムに返す)。
     /// 同じ layout:pjp-main の Ctrl+Alt+↑ / ↓・Alt+↑ / ↓ も pjp-sidebar-tabs に root-prev / root-next / item-prev / item-next を渡し、
-    /// 会話の木 (convo) 表示中だけ pjp-convo-tree へ委譲し、他タブでは既存の space.prev/next・agent.prev/next を実行する
+    /// ConvTree (convo) 表示中だけ pjp-convo-tree へ委譲し、他タブでは既存の space.prev/next・agent.prev/next を実行する
     #[test]
     fn real_repo_keys_step_the_sidebar_tabs() {
         use super::super::herdr_app_pjp_spaces::{LAYOUT, TABS, TREE};
@@ -1804,7 +1804,7 @@ mod tests {
                 "{key} がある"
             );
         }
-        // タブの mod が命令 (nextCommand の prev / next と上下移動 4 命令) を受け、タブ切替と会話の木委譲/フォールバックを行う
+        // タブの mod が命令 (nextCommand の prev / next と上下移動 4 命令) を受け、タブ切替と ConvTree 委譲/フォールバックを行う
         let main = std::fs::read_to_string(
             join_segments(&repo, "win/herdr-app/mods")
                 .join(TABS)
@@ -1834,7 +1834,7 @@ mod tests {
                 "pjp-sidebar-tabs/main.js に {needle} が無い"
             );
         }
-        // 会話の木の mod が委譲された 4 命令を nextCommand() で受ける
+        // ConvTree の mod が委譲された 4 命令を nextCommand() で受ける
         let tree_main = std::fs::read_to_string(
             join_segments(&repo, "win/herdr-app/mods")
                 .join(TREE)
