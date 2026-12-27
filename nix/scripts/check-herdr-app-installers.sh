@@ -13,8 +13,8 @@
 # 手順を変えると、入れるもの・外すもの (-Uninstall) が黙ってずれるので、中身が変わったら知らせ、差分を読んで合わせる
 # (win/README.md の「公式の install.ps1 が変わったとき」)。
 #
-# GitHub Actions の herdr-app-installers (.github/workflows/herdr-app-installers.yml) が週 1 回と PR で流し、落ちる
-# ことで知らせる。win/ は flake からは見えない (ADR 010) ので、flake check ではなく checkout の上で走らせる。手元でも打てる。
+# herdr-app を上げるときに手元で流す (win/README.md の「固定した版を上げる」)。CI (.github/workflows/herdr-app-installers.yml) も流し、
+# 変わっていれば落ちる。win/ は flake からは見えない (ADR 010) ので、flake check ではなく checkout の上で走らせる。
 #
 # 終了コード: 0 = 変わっていない、1 = 変わった (今の sha256 と、差分を読む所を出す)、2 = 確かめられなかった
 # (記録が読めない・書き損じ・install.ps1 の行が無い・落とせない)。1 と 2 が両方あれば 1。GitHub Actions の中では、

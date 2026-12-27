@@ -9,6 +9,9 @@ dotfiles は Windows のアプリを版を固定して入れる。新しい版�
 - winget で入れるものは winget の版だけを数える (GitHub にあって winget にまだ無い版は上げ先にならない)。gcloud の出た日は GCS に
   置かれた日時。ほかの引き方は `win/README.md` の「固定した版より新しい版の知らせ」
 - 口の JSON で `error` のある名前は確かめられていない。その名前は上げず、わけを報告と PR の本文に書く
+- 候補にも runner の知らせにも出ないものがある: winget のパッケージ ID の引っ越し (GitHub に出た版が winget に載らない)・版の付け方の変化・
+  固定した版だけが winget から消えたこと。winget の名前は `nix/scripts/check-winget-version.sh <名前>` (引数は名前だけ) も 1 回ずつ流し、
+  それを知らせる行があれば報告に書く (直し方は `win/README.md` の「winget の新しい版を確かめる」)
 - `cua-driver` は口に載っていない。新しい版は runner の `pin-updates` の知らせか GitHub の release で確かめ、`win/README.md` の
   「Cua Driver の新しい版が出たとき」のとおり上げる
 
@@ -23,7 +26,7 @@ dotfiles は Windows のアプリを版を固定して入れる。新しい版�
 - `starship` だけは、Linux の home-manager が入れる starship と同じ版を推奨にする (`nix eval --raw --inputs-from ./nix nixpkgs#starship.version`)。
   その版が猶予の上げ先に入っていなければ (winget にまだ無い・猶予の内側)、「上げない」の「今は決めない」を推奨にして、わけを説明に書く。
   flake.lock を上げて nixpkgs の starship が変わったときも、この問いで揃える
-- 「上げない」なら続けて聞く: **見送る** (見送りの一覧に足す。今出ている新しい版は、次から runner も CI も知らせない。理由も聞いて一覧に書く)
+- 「上げない」なら続けて聞く: **見送る** (見送りの一覧に足す。今出ている新しい版は、次から候補にも runner の知らせにも出ない。理由も聞いて一覧に書く)
   か、**今は決めない** (何もしない。出てから 7 日たった版は、runner の `pin-updates` がまた知らせる)
 - 話している相手がユーザーなら AskUserQuestion で聞く (1 回に 4 問・1 問に選択肢 4 つまで。溢れたら答えを受けてから続ける)。
   指揮役から動かされる子の会話では、問いと選択肢 (推奨を先頭に、理由つき) を報告に書いて止まる
@@ -47,7 +50,7 @@ vs-buildtools・rustup は「bootstrap の固定した版の新しい版が出�
 - 上げる前に release notes (CHANGELOG) を読み、設定・置き場所・更新の仕組みに触る変更が無いかを見る。気になる変更があれば、PR を出す前に
   ユーザーに伝える (定期実行なら PR の本文に書く)
 - herdr-app を上げるときは、増えた・変わった既定のキーも同じ PR で `win/herdr-app/keys.json`・`keys.defaults.json` に写す (「固定した版を
-  上げる」の 3。上げても既定のキーは足されないため)
+  上げる」の 3。上げても既定のキーは足されないため)。公式の install.ps1 が写したときから変わっていないかも確かめる (同じ節の 4)
 - winget の portable の道具 (`ntn`・`ghq`・`fzf`・`starship`・`mise`) は、`win/pins.json` の `tools.<名前>.package_id`・`version` を直し、上げる版の manifest
   (`microsoft/winget-pkgs` の `<ID>.installer.yaml`) の `Dependencies` が変わっていないかも見る。依存を入れる道具 (`--skip-dependencies` を
   付けない道具) に依存が増えたら、道具の表の `InstallerType` を `$null` にする (`win/README.md` の「道具を足す」の 3)
@@ -78,5 +81,5 @@ codex・herdr-core は `~/dotfiles/setup --self-update --update` で入る。PR 
 
 ## 対象の外
 
-SKILL.md の「範囲」の「外すもの」と、WSL・Linux の側の固定 (「上げ方」のほかの行)。週 1 回の CI (`winget-versions`・`herdr-app-installers`・
-`codex-version`・`claude-code-version`) は、これと別に知らせる。見送りの一覧はどれにも効く。
+SKILL.md の「範囲」の「外すもの」と、WSL・Linux の側の固定 (「上げ方」のほかの行)。CI (`winget-versions`・`herdr-app-installers`・
+`codex-version`・`claude-code-version`・`gcloud-version`) は新しい版を知らせず、PR で書いた版が公式と合うかだけを確かめる。

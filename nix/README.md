@@ -1958,18 +1958,21 @@ CI では通るのにマシン上の switch で落ちる。module から `../../
 
 ### Windows に固定した版を確かめる
 
-Windows に固定した版を確かめる script は WSL・Linux の側に残る（Windows には触らない。CI も流す）。
+Windows に固定した版を確かめる script は WSL・Linux の側に残る（Windows には触らない）。
 
 ```sh
-./nix/scripts/check-winget-version.sh openssh       # winget で固定した版が winget の最新か（名前は openssh・google-japanese-input・ntn・tailscale・ghq・fzf・starship・mise と bootstrap の git・gh・pwsh・vs-buildtools・rustup。CI の winget-versions が週 1 回流す。gh のログインが要る）
-./nix/scripts/check-claude-code-version.sh          # Claude Code の固定した版 (nix/pkgs/claude-code/releases.json) の asset の digest と署名つきの SHASUMS256.txt、7 日たった新しい版（CI の claude-code-version が週 1 回流す。gh のログインと gpgv が要る）
-./nix/scripts/check-codex-version.sh                # Codex CLI の固定した版 (nix/pkgs/codex/releases.json) の asset の digest と codex-package_SHA256SUMS、7 日たった新しい版（CI の codex-version が週 1 回流す。gh のログインが要る）
-./nix/scripts/check-herdr-app-version.sh            # herdr-app と herdr-core の固定した版の成果物 (core は Windows と Linux) が変わっていないかと、7 日たった新しい版（CI の herdr-app-installers が週 1 回流す。gh のログインが要る）
-./nix/scripts/check-herdr-app-installers.sh         # herdr-app の公式の install.ps1 が、写したときから変わっていないか（CI の herdr-app-installers が週 1 回流す）
+./nix/scripts/check-winget-version.sh openssh       # winget で固定した版が winget の最新か（名前は openssh・google-japanese-input・ntn・tailscale・ghq・fzf・starship・mise と bootstrap の git・gh・pwsh・vs-buildtools・rustup。gh のログインが要る）
+./nix/scripts/check-claude-code-version.sh          # Claude Code の固定した版 (nix/pkgs/claude-code/releases.json) の asset の digest と署名つきの SHASUMS256.txt、7 日たった新しい版（gh のログインと gpg・gpgv が要る）
+./nix/scripts/check-codex-version.sh                # Codex CLI の固定した版 (nix/pkgs/codex/releases.json) の asset の digest と codex-package_SHA256SUMS、7 日たった新しい版（gh のログインが要る）
+./nix/scripts/check-herdr-app-version.sh            # herdr-app と herdr-core の固定した版の成果物 (core は Windows と Linux) が変わっていないかと、7 日たった新しい版（gh のログインが要る）
+./nix/scripts/check-gcloud-version.sh               # Google Cloud CLI の固定した版 (win/pins.json) が GCS にあるかと、7 日たった新しい版
+./nix/scripts/check-herdr-app-installers.sh         # herdr-app の公式の install.ps1 が、写したときから変わっていないか（herdr-app を上げるときに流す）
 ./nix/scripts/windows-pin-updates.sh --candidates   # Windows に固定した版より新しい版と、猶予ごとの上げ先の候補（--json・--list --json は依存の更新の skill が読む口。gh のログインが要る）
 ```
 
 新しい版の知らせは Windows の runner の手順 `pin-updates` が出す（[`win/README.md`](../win/README.md#固定した版より新しい版の知らせ)）。
+`check-*-version.sh` に `--pinned-only` を付けると、固定した版が公式と合うかだけを確かめる（新しい版は見ない）。CI は、固定した版を変える PR で
+これを流す（[後述](#ci)）。
 
 経緯は [ADR 010](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/010_win_files_from_wsl_20260928T003933JST/README.md)（WSL から配っていたとき）。
 
@@ -6777,12 +6780,18 @@ dotfiles.herdrApp = {
 `check` と同じことを手元でするには `./nix/scripts/verify.sh` を使う。`lock-age`・`closure-scan`・`head-diff` は、
 表の script を手元で打てば同じ判定になる。
 
-Windows の winget で固定した版 (OpenSSH・Google 日本語入力など) が winget の最新に追いついているかは、別の
-workflow `.github/workflows/winget-versions.yml` が週 1 回と PR で確かめる (`check-winget-version.sh`。
-[`win/README.md`](../win/README.md#winget-の新しい版を確かめる))。winget に無い herdr-app を入れる `Install-HerdrApp.ps1` が写した
-公式の install.ps1 が変わっていないかと、固定した版の成果物 (app と core の、どちらも Windows と Linux の 2 つ) が変わっていないか・7 日たった
-新しい版があるかは、別の workflow `.github/workflows/herdr-app-installers.yml` が週 1 回と PR で確かめる (`check-herdr-app-installers.sh`・
-`check-herdr-app-version.sh`。[`win/README.md`](../win/README.md#固定した版を上げる))。Linux の herdr-core の package の build
+固定した版を変える PR では、書いた版が公式と合うかを、別の workflow が確かめる。合わないか確かめられなければ落ちる。新しい版があっても落ちず、
+定期には流れない (新しい版は、Windows の runner の手順 `pin-updates` の知らせと、依存の更新の skill の候補で知る。
+[`win/README.md`](../win/README.md#固定した版より新しい版の知らせ))。Actions の画面から手で流すと、同じ照合をやり直せる。
+
+| workflow | 確かめること | 中身 |
+| --- | --- | --- |
+| `winget-versions.yml` | Windows の winget で固定した版 (OpenSSH・Google 日本語入力など) が winget にあるか | `check-winget-version.sh --pinned-only`。[`win/README.md`](../win/README.md#winget-の新しい版を確かめる) |
+| `herdr-app-installers.yml` | herdr-app と herdr-core の固定した版の成果物 (どちらも Windows と Linux の 2 つ) と manifest が合うか・`Install-HerdrApp.ps1` が写した公式の install.ps1 が変わっていないか | `check-herdr-app-version.sh --pinned-only`・`check-herdr-app-installers.sh`。[`win/README.md`](../win/README.md#固定した版を上げる) |
+| `codex-version.yml`・`claude-code-version.yml` | GitHub の release の digest と checksum の一覧 (Claude Code は署名も) が合うか。merge の後の main でも流れる | `check-codex-version.sh`・`check-claude-code-version.sh` の `--pinned-only` |
+| `gcloud-version.yml` | Google Cloud CLI の固定した版が GCS にあるか | `check-gcloud-version.sh --pinned-only` |
+
+Linux の herdr-core の package の build
 (固定した sha256 で落とし、`hc --version` を版と照らす) は、`check` の `herdr-core-test` が見る ([前述](#herdr-core-hc-を-nix-で入れる))。Linux の herdr-app の
 package の build (autoPatchelfHook の後に `herdr-app --version`・RUNPATH・フィードを見る) は `herdr-app-test` ([前述](#herdr-app-linux-を-nix-で入れる))。
 

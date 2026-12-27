@@ -1,6 +1,6 @@
 # herdr-app と herdr-core の公式の install.ps1 の sha256。Install-HerdrApp.ps1 は、この中身と同じ置き場所・手順を踏む。
-# nix/scripts/check-herdr-app-installers.sh (GitHub Actions の herdr-app-installers が週 1 回と PR で流す) が URL から
-# 落として比べ、違えば落ちて知らせる。変わったら、差分 (3 列目の履歴) を読んで Install-HerdrApp.ps1 を合わせてから、
+# nix/scripts/check-herdr-app-installers.sh が URL から落として比べ、違えば落ちる (herdr-app を上げるときに流す。win/README.md の
+# 「固定した版を上げる」)。変わったら、差分 (3 列目の履歴) を読んで Install-HerdrApp.ps1 を合わせてから、
 # ここの sha256 を書き換える (win/README.md の「公式の install.ps1 が変わったとき」)。合わせることが無くても書き換える。
 # このファイルは manifest に無いので Windows へは配らない。
 #

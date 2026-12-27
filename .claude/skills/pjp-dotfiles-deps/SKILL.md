@@ -101,7 +101,8 @@ CI の `cargo-lock-vulns` は、git が追う `Cargo.lock` に受け入れてい
   Claude はこの PC の Windows 側を書き換えない)
 - 閉包スキャンは、flake.lock を上げる `update` が挟むゲートだけ (別には流さない)
 - PR を出すと、CI の `nix` (lint・lock-age・閉包スキャン) と、触った所に応じて `winget-versions`・`herdr-app-installers`・`codex-version`・
-  `claude-code-version` (書いた版と sha256)・`cargo-lock-vulns`・`go` が走る。落ちたら直すか、直せなければ PR の本文に書く
+  `claude-code-version`・`gcloud-version` (書いた版が公式と合うか。新しい版があっても落ちない)・`cargo-lock-vulns`・`go` が走る。落ちたら
+  直すか、直せなければ PR の本文に書く
 
 ## 反映
 
