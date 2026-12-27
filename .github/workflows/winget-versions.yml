@@ -1,20 +1,17 @@
 name: winget-versions
 
-# Windows で winget の版を固定しているもの (OpenSSH・Google 日本語入力・ntn・Tailscale・ghq・fzf・starship・mise と、bootstrap が
-# 入れる Git for Windows・GitHub CLI・PowerShell 7・Visual Studio Build Tools・rustup) が、winget の最新に追いついているかを確かめる (TKT-110・TKT-156)。
-# 固定した版は win/pins.json の tools.<名前> (bootstrap の 5 つは win/bootstrap/Install-Bootstrap.ps1 の
-# -GitVersion などの既定値)。
+# Windows で winget の版を固定しているもの (OpenSSH・Google 日本語入力・ntn・Tailscale・ghq・fzf・starship・mise などと、bootstrap が
+# 入れる Git for Windows・GitHub CLI・PowerShell 7・Visual Studio Build Tools・rustup) の版を変える PR で、書いた版が winget に
+# あるかを確かめる (nix/scripts/check-winget-version.sh --pinned-only)。固定した版は win/pins.json の tools.<名前> (bootstrap の 5 つは
+# win/bootstrap/Install-Bootstrap.ps1 の -GitVersion などの既定値)。
 #
-# 新しい版が出ても、手元では setup --update の ※ の 1 行でしか見えず、流さない間は気付けない。
-# そこで週 1 回ここで確かめ、固定した版より新しい版 (見送りの一覧に無いもの) が出て 30 日たつと
-# 落ちて知らせる。30 日の間は落ちず、版・出た日・あと何日で知らせるかを ::notice の行と summary に出す。
-# 出た日は、OpenSSH は GitHub の release、Google 日本語入力・ntn・Tailscale・ghq・fzf・starship・mise は winget-pkgs に載った日
-# (nix/scripts/check-winget-version.sh の先頭)。GitHub に出た版が 30 日たっても winget に載らないとき
-# (パッケージ ID が移ったなど)・固定した版やパッケージが winget に無いときと、確かめられなかったとき
-# (API の失敗など) も落ちる。何で落ちたかは summary と ::error の行に出る。
-# 名前ごとに別の job にするので、1 つが落ちてもほかは確かめ、どれで落ちたかが job の名前で分かる。
-# 落ちた定期実行の通知は、closure-scan の定期実行 (nix.yml) と同じく workflow を作った人に届く。
-# 上げるか見送るかの手順は win/README.md の「<名前> の新しい版が出たとき」。
+# 固定した版かパッケージが winget に無ければ (新しいマシンで入れられない) 落ちる。確かめられなかったとき (API の失敗など) も落ちる。何で
+# 落ちたかは summary と ::error の行に出る。名前ごとに別の job にするので、1 つが落ちてもほかは確かめ、どれで落ちたかが job の名前で
+# 分かる。
+#
+# 新しい版は見ない (あっても落ちない)。新しい版は、Windows の runner の手順 pin-updates の知らせと、依存の更新の skill の候補
+# (nix/scripts/windows-pin-updates.sh) で知る (win/README.md の「固定した版より新しい版の知らせ」)。上げるか見送るかの手順は
+# win/README.md の「<名前> の新しい版が出たとき」。
 #
 # Claude Code と Codex CLI は winget でなく GitHub の release から入れるので、ここでは見ない (claude-code-version・codex-version の workflow)。
 #
@@ -22,14 +19,8 @@ name: winget-versions
 # (gh と jq は GitHub の ubuntu のランナーに入っている)。
 
 on:
-  # 月曜の朝 (JST 7:23)。毎時 0 分は混んで遅れたり飛ばされたりするのでずらす (週 1 回なので、
-  # 1 回飛ぶと 2 週間空く)。nix.yml に cron を足さず workflow を分けるのは、足すとその日に
-  # closure-scan も 2 回走るため
-  schedule:
-    - cron: "23 22 * * 0"
-  # 固定した版を変える・見送りを足す PR で、書いた版が winget にあるかと、落ちなくなるかを確かめる。
-  # どれか 1 つを変えた PR でも全部の job が走るので、猶予 (30 日) がたった新しい版がある間は、
-  # 別の理由でこれらを直す PR も赤くなる (merge は止まらない)
+  # 照合の結果を変えうるファイルだけに絞る: 固定した版・見送りの一覧・script・この workflow。どれか 1 つを変えた PR でも、全部の名前の
+  # job が走る
   pull_request:
     paths:
       - "win/pins.json"
@@ -50,6 +41,7 @@ on:
       - "win/bootstrap/skipped-versions/**"
       - "nix/scripts/check-winget-version.sh"
       - ".github/workflows/winget-versions.yml"
+  # 手で流すと、同じ照合をする (固定した版が今も winget にあるかを見直すとき)
   workflow_dispatch:
 
 concurrency:
@@ -162,7 +154,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PACKAGE: ${{ matrix.package }}
-        run: ./nix/scripts/check-winget-version.sh "${PACKAGE}" 2>&1 | tee report.txt
+        run: ./nix/scripts/check-winget-version.sh --pinned-only "${PACKAGE}" 2>&1 | tee report.txt
 
       # 落ちた実行でも、何が出たかを summary で読めるようにする (::error の行は実行の画面の先頭に出る)
       - name: レポートを summary へ

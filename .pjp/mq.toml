@@ -6,13 +6,8 @@ schema = 1
 # 承認した head のままで、競合が無く、必須 check が全部通っていれば機械で merge する
 mode = "mechanical"
 # method は省略し GitHub の既定 (squash) を使う (Stacked PR 等で --method を都度指定できるようにする)
-# 外部バージョン監視 (公開から 7 日以上たった新しい版があるだけで失敗する) の check は merge を止めない
-advisory_checks = [
-  "herdr-app-installers / 固定した版と新しい版",
-  "claude-code-version / 固定した版と新しい版",
-  "codex-version / 固定した版と新しい版",
-  "gcloud-version / Google Cloud CLI の固定した版 (GCS)",
-]
+# 落ちても merge を止めない check (advisory_checks) は置かない。固定した版を照らす workflow (codex-version など) も、新しい版があるだけでは
+# 落ちず、落ちるのは書いた版が公式と合わないか確かめられなかったときなので、merge を止める
 allow_no_checks = false
 approval_ttl_seconds = 21600
 

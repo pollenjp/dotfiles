@@ -1,26 +1,21 @@
 name: claude-code-version
 
-# Claude Code の固定した版 (nix/pkgs/claude-code/releases.json。Windows と Linux・macOS で同じ版を入れるための 1 か所) を、週 1 回ここで
-# 確かめる (nix/scripts/check-claude-code-version.sh の先頭):
+# Claude Code の固定した版 (nix/pkgs/claude-code/releases.json。Windows と Linux・macOS で同じ版を入れるための 1 か所) を変える PR と、
+# merge の後の main で、書いた版と sha256 が公式と合うかを確かめる (nix/scripts/check-claude-code-version.sh --pinned-only):
 #
 # - 固定した版の GitHub の release (anthropics/claude-code の v<版>) の claude-<platform>.tar.gz・.zip の digest と SHASUMS256.txt が、
-#   固定した sha256 と同じか (公開の後で差し替えられていないか)。SHASUMS256.txt は、同じ release の SHASUMS256.txt.sig を Anthropic の
-#   release の鍵 (nix/pkgs/claude-code/release-key.asc。指紋は script が固定) で gpgv に確かめさせる
-# - 公開から 7 日たった新しい版 (見送りの一覧 nix/pkgs/claude-code/skipped-versions.txt に無いもの) があれば、その版の sha256 (署名を
-#   確かめた SHASUMS256.txt の値) と release の URL を添えて知らせる。7 日の間は落ちず、::notice の行と summary に出す
+#   固定した sha256 と同じか。SHASUMS256.txt は、同じ release の SHASUMS256.txt.sig を Anthropic の release の鍵
+#   (nix/pkgs/claude-code/release-key.asc。指紋は script が固定) で gpgv に確かめさせる
 #
-# 知らせることがあれば落ちる (::error の行と summary に出す)。確かめられなかったとき (API の失敗・落とせない・鍵が使えない) も落ちる。
-# 落ちた定期実行の通知は、winget-versions と同じく workflow を作った人に届く。上げ方は win/README.md の「Claude Code の新しい版が出たとき」。
-# Linux (x86_64-linux) の package の build (固定した sha256 で落として claude --version を照らす) は nix の workflow の flake check が見る。
+# 合わなければ落ちる (::error の行と summary に出す)。確かめられなかったとき (API の失敗・落とせない・鍵が使えない) も落ちる。新しい版は見ない
+# (あっても落ちない)。新しい版は、Windows の runner の手順 pin-updates の知らせと、依存の更新の skill の候補
+# (nix/scripts/windows-pin-updates.sh) で知る (win/README.md の「固定した版より新しい版の知らせ」)。上げ方は win/README.md の
+# 「Claude Code の新しい版が出たとき」。Linux (x86_64-linux) の package の build (固定した sha256 で落として claude --version を照らす) は
+# nix の workflow の flake check が見る。
 # curl・jq・gh・gpg・gpgv は GitHub の ubuntu のランナーに入っているので、Nix は要らない。
 
 on:
-  # 月曜の朝 (JST 8:07)。winget-versions (7:23)・herdr-app-installers (7:41)・codex-version (7:53) とずらす。毎時 0 分は混んで遅れたり
-  # 飛ばされたりする (週 1 回なので、1 回飛ぶと 2 週間空く)
-  schedule:
-    - cron: "7 23 * * 0"
-  # 固定した版を上げる・見送りを足す・鍵を替える PR で、書いた版と sha256 が GitHub の release と合うか、署名を確かめられるかを確かめる。
-  # merge の後の main でも確かめる
+  # 照合の結果を変えうるファイルだけに絞る: 固定した版・見送りの一覧・署名の鍵・script・この workflow
   push:
     branches: [main]
     paths:
@@ -28,7 +23,6 @@ on:
       - "nix/pkgs/claude-code/skipped-versions.txt"
       - "nix/pkgs/claude-code/release-key.asc"
       - "nix/scripts/check-claude-code-version.sh"
-      - "nix/tests/check-claude-code-version.test.sh"
       - ".github/workflows/claude-code-version.yml"
   pull_request:
     paths:
@@ -36,8 +30,8 @@ on:
       - "nix/pkgs/claude-code/skipped-versions.txt"
       - "nix/pkgs/claude-code/release-key.asc"
       - "nix/scripts/check-claude-code-version.sh"
-      - "nix/tests/check-claude-code-version.test.sh"
       - ".github/workflows/claude-code-version.yml"
+  # 手で流すと、同じ照合をする (公開の後で asset が差し替えられていないかを見直すとき)
   workflow_dispatch:
 
 concurrency:
@@ -49,7 +43,7 @@ permissions:
 
 jobs:
   version:
-    name: 固定した版と新しい版
+    name: 固定した版の照合
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -63,7 +57,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash ./nix/scripts/check-claude-code-version.sh 2>&1 | tee report.txt
+        run: bash ./nix/scripts/check-claude-code-version.sh --pinned-only 2>&1 | tee report.txt
 
       # 落ちた実行でも、何が出たかを summary で読めるようにする (::error の行は実行の画面の先頭に出る)
       - name: レポートを summary へ
