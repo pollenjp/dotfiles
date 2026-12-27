@@ -81,6 +81,7 @@ dotfiles の Windows 側の runner (win/README.md の「runner」)。
                     記録つきのコピーの手順 (claude-skills・claude-accounts など)・herdr-app-keys ほか。手順ごとの中身は win/README.md)。
                     child-rules は、PC で書き換えた子の運用ルール (衝突していないものも) を <名前>.dotfiles-bak-<日時> に退避して既定に戻す。
                     mq-config は、ローカルで変更した mq.toml を <名前>.dotfiles-bak-<日時> に退避して dotfiles-private の pjp/mq.toml (無ければ既定テンプレート) で上書きする。
+                    ホストの値の [mq.worker] から書く mq.host.toml も、ローカルで変わっていれば同じく退避して上書きする (値を外していれば消す)。
                     ssh-config・port-forward は元を <名前>.dotfiles-bak-<日時> に退避してから上書きし、ssh-config は、正本から消えたが
                     Windows 側で変わっていたファイルも退避して消す。terminal・fancyzones は元を %LOCALAPPDATA%\\dotfiles\\state\\ の下に退避
                     してから書き、fancyzones は PC で直した・消したレイアウトと手であてた組も上書きする。powertoys は変わっていなくても
