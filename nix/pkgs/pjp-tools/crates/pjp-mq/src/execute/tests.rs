@@ -1504,6 +1504,10 @@ fn orca_caller(ticket: Option<&str>, handle: Option<&str>) -> CallerInfo {
     }
 }
 
+fn is_orca_bin(bin: &str) -> bool {
+    matches!(bin.rsplit(['/', '\\']).next(), Some("orca" | "orca.exe"))
+}
+
 #[test]
 fn deliver_to_orca_sends_via_terminal_send_and_records_ack() {
     let w = World::default();
@@ -1538,7 +1542,7 @@ fn deliver_to_orca_sends_via_terminal_send_and_records_ack() {
     let orca_calls: Vec<Vec<String>> = f
         .calls()
         .into_iter()
-        .filter(|c| c.first().is_some_and(|b| b.ends_with("orca")))
+        .filter(|c| c.first().is_some_and(|b| is_orca_bin(b)))
         .collect();
     assert!(
         !orca_calls
@@ -1950,7 +1954,7 @@ fn deliver_to_orca_refuses_unhealthy_terminal_bare_shell_and_ticket_mismatch() {
         !f_no
             .calls()
             .iter()
-            .any(|c| c.first().is_some_and(|b| b.ends_with("orca"))),
+            .any(|c| c.first().is_some_and(|b| is_orca_bin(b))),
         "{:?}",
         f_no.calls()
     );
@@ -2157,7 +2161,7 @@ fn deliver_to_orca_self_tick_prints_instead_of_sending() {
     assert!(
         !f.calls()
             .iter()
-            .any(|c| c.first().is_some_and(|b| b.ends_with("orca"))),
+            .any(|c| c.first().is_some_and(|b| is_orca_bin(b))),
         "自分宛てでは orca CLI も呼ばない: {:?}",
         f.calls()
     );
