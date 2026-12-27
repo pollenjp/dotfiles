@@ -260,13 +260,19 @@ pub fn build_prompt(plan: &ReleaseWorkerPlan) -> Result<String> {
 3. 上記 `bump_pr_patterns` に一致するファイルだけを編集して版上げ commit を作り、版上げ PR を作成して push し、CI が通ることを確認する。
 4. 版上げ PR を作成して push したら、以降の自動 merge・注釈つき tag 作成・完了通知は `pjp mq` が自動で引き取るため、完了報告だけ出力して終了する。
 
+## 人の判断が必要なとき (停止前の必須手順)
+- `{max_level}` を超える版上げ (特に major 上げ) の検出、判断不能、前提不足、または予期せぬエラーで人の判断・選択を求めてターンを終える場合は、PR を作らず、ターンを終える**直前**に端末へ問いの印を付けること:
+  - `pjp mark asking '<短い要旨 (60 字以内)>'` (例: `pjp mark asking 'major 変更を検出: 次版の判断が必要'`)
+  - `pjp` が PATH に無い・`HC_TERMINAL_ID` / `ORCA_WORKTREE_ID` 未設定等でコマンドが失敗しても無視してそのまま停止報告を出力すること (エラーで終了を妨げない)。
+  - ユーザーから回答を受けて作業を再開するときは、最初に `pjp mark answered` を実行して印を外すこと (こちらも失敗時は無視して続行)。
+
 ## 厳格な禁止事項
 - 版上げ PR の merge (`gh pr merge` 等) は禁止。
 - git tag の作成・push (`git tag` / `git push --tags` 等) および GitHub Release の作成 (`gh release create` 等) は禁止。
 - 再帰的な `pjp mq submit` の実行は禁止。
 - `pjp-mq` などの道具自身を直す自己修正 PR の作成は禁止。
 - 上記 `bump_pr_patterns` 外のファイルの編集は禁止。
-- `{max_level}` を超える版上げ (特に major 上げ) や判断不能・予期せぬエラーが起きた場合は、PR を作らず理由を報告して終了すること (自動で自己修正しない)。
+- `{max_level}` を超える版上げ (特に major 上げ) や判断不能・予期せぬエラーが起きた場合は、PR を作らず上の手順で `pjp mark asking` を付けて理由を報告して終了すること (自動で自己修正しない)。
 ",
         repo = plan.repo,
         branch = plan.default_branch,
@@ -1430,6 +1436,14 @@ mod tests {
         assert!(prompt.contains("GitHub Release"), "{prompt}");
         assert!(prompt.contains("pjp mq submit"), "{prompt}");
         assert!(prompt.contains("自己修正 PR"), "{prompt}");
+        // 人の判断が必要な停止前の必須手順 (pjp mark asking / answered) が OS 非依存で明記されている
+        assert!(prompt.contains("pjp mark asking"), "{prompt}");
+        assert!(prompt.contains("pjp mark answered"), "{prompt}");
+        assert!(prompt.contains("失敗しても無視"), "{prompt}");
+        assert!(
+            !prompt.contains("|| true"),
+            "PowerShell 5.1 で動かない bash 専用構文 || true を入れない:\n{prompt}"
+        );
         // 悪意ある生文字列は 1 文字も混入しない
         for forbidden in [
             poison_title,

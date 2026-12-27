@@ -47,6 +47,11 @@
 //!   herdr-app-mods)、`sidebar-lists` の `convo` の右 (`convo` が無ければ先頭) に MQ の block (id は mq、content.mod は pjp-mq-sidebar。大きさなどの
 //!   欄は spaces の block を写す) を足す (`active` は変えない)。置けていなければ ※ でわけを添える (dotfiles-private の
 //!   docs/adr/195_pjp_mq_worker_dir_and_herdr_mq_sidebar_*)
+//! - 要判断トレイ: タブにするとき、herdr-app の home に `mods\pjp-attention-tray\` が置けていれば (main.js があり、mod.json の place が none。置くのは
+//!   herdr-app-mods)、`sidebar` column の `sidebar-lists` 直下 (`sidebar-footer` 直上) に要判断トレイの block (id は `sidebar-attention`、
+//!   初期 `hidden: true`、`size: { px: 68 }`、`content: { mod: "pjp-attention-tray" }`) を足す。0 件時は `pjp-sidebar-tabs` が `layout.hide` で
+//!   縦幅 0px に保ち、1 件以上で `layout.show` + `layout.resize` で自動表示・伸縮する。置けていなければ ※ でわけを添える (dotfiles-private の
+//!   docs/adr/196_*)
 //! - タブの選んだ子は herdr-app が clicks (`layouts\.state\`) に残す。runner はファイルの active をいつも同じ値 (ConvTree があれば convo、
 //!   無ければ spaces) にし (子の並びが替わっても)、clicks に触らない。herdr-app はファイルの active が前と同じなら clicks の active を残すので、
 //!   main が変わって書き直しても MQ タブを増減してもユーザーが選んだタブが残る (herdr-app 0.1.16 の src/layout_sync.rs の forget_edited)。ConvTree を
@@ -102,6 +107,17 @@ pub const TREE_CHILD: &str = "convo";
 pub const MQ: &str = "pjp-mq-sidebar";
 /// MQ サイドバーのタブの子の id (sidebar-lists の子)
 pub const MQ_CHILD: &str = "mq";
+/// サイドバー全体の column の id (同梱の main の sidebar)。要判断トレイ (ATTENTION_NODE) を sidebar-lists の直下に挿入する親
+pub const SIDEBAR: &str = "sidebar";
+/// 全サイドバー共通「要判断」トレイの mod (dotfiles の `win/herdr-app/mods/pjp-attention-tray/`。herdr-app-mods が置く)。置けていれば
+/// sidebar の sidebar-lists 直下 (sidebar-footer 直上) に初期 hidden: true で足す
+pub const ATTENTION: &str = "pjp-attention-tray";
+// dotfiles-ref.LINT.IfChange(attention-node-id)
+/// 全サイドバー共通「要判断」トレイのブロック id (sidebar の子)
+pub const ATTENTION_NODE: &str = "sidebar-attention";
+// dotfiles-ref.LINT.ThenChange(nix/scripts/bootstrap-herdr-app.sh:attention-node-id, win/herdr-app/mods/pjp-attention-tray/attention.js:attention-node-id, win/herdr-app/mods/pjp-sidebar-tabs/attention.js:attention-node-id)
+/// 要判断トレイの初期高さ (px。1 件表示時の高さ。ファイル上は hidden: true で 0px 非表示)
+const ATTENTION_INITIAL_PX: u32 = 68;
 /// タブの帯の高さ (px。herdr-app の header の既定は 30)
 const TABS_HEIGHT: u32 = 36;
 /// herdr-app do の待ちの上限
@@ -364,6 +380,8 @@ fn sync_layout(ctx: &mut Ctx, w: &mut Linker, home: &Path, mod_ok: bool) -> Outc
     let tree = tabs && tree_unfit.is_none();
     let mq_unfit = mod_unfit(home, MQ);
     let mq = tabs && mq_unfit.is_none();
+    let attention_unfit = mod_unfit(home, ATTENTION);
+    let attention = tabs && attention_unfit.is_none();
     if tabs && !stack_lists(&mut wanted, tree, mq) {
         return say_out(
             ctx,
@@ -374,19 +392,32 @@ fn sync_layout(ctx: &mut Ctx, w: &mut Linker, home: &Path, mod_ok: bool) -> Outc
             ),
         );
     }
+    if attention && !attach_attention(&mut wanted) {
+        return say_out(
+            ctx,
+            Kind::Manual,
+            format!(
+                "同梱の layout {BASE} に {SIDEBAR} ({LISTS} を子に持つ column) が無い (herdr-app の形が変わった) → {label} は前のまま。要判断トレイを置く所を決め直す"
+            ),
+        );
+    }
     let wanted = Wanted {
         layout: wanted,
         tabs,
         tree,
         mq,
+        attention,
     };
-    let (o, stuck, tree_stuck, mq_stuck) = match std::fs::read(&dest) {
+    let (o, stuck, tree_stuck, mq_stuck, attention_stuck) = match std::fs::read(&dest) {
         Ok(bytes) => {
             let pointed = points_to_tabs(&bytes);
             let tree_pointed = points_to_tree(&bytes);
             let mq_pointed = points_to_mq(&bytes);
+            let attention_pointed = points_to_attention(&bytes);
             match update_layout(ctx, w, &dest, &label, wanted, &bytes) {
-                (o, _) if o.kind == Kind::Failed => (o, pointed, tree_pointed, mq_pointed),
+                (o, _) if o.kind == Kind::Failed => {
+                    (o, pointed, tree_pointed, mq_pointed, attention_pointed)
+                }
                 (o, wrote) => {
                     let kept = !wrote && o.kind == Kind::Manual;
                     (
@@ -394,6 +425,7 @@ fn sync_layout(ctx: &mut Ctx, w: &mut Linker, home: &Path, mod_ok: bool) -> Outc
                         pointed && kept,
                         tree_pointed && kept,
                         mq_pointed && kept,
+                        attention_pointed && kept,
                     )
                 }
             }
@@ -403,31 +435,35 @@ fn sync_layout(ctx: &mut Ctx, w: &mut Linker, home: &Path, mod_ok: bool) -> Outc
             false,
             false,
             false,
+            false,
         ),
         Err(e) => (
             say_out(ctx, Kind::Failed, format!("{label} が読めない ({e})")),
             false,
             false,
             false,
+            false,
         ),
     };
     let o = tabs_note(o, unfit.as_deref(), stuck);
-    // タブにしないときは、ConvTree・MQ もタブの ※ に含まれる (stack にしない)
+    // タブにしないときは、ConvTree・MQ・要判断トレイもタブの ※ に含まれる (stack にしない)
     if tabs {
         let o = tree_note(o, tree_unfit.as_deref(), tree_stuck);
-        mq_note(o, mq_unfit.as_deref(), mq_stuck)
+        let o = mq_note(o, mq_unfit.as_deref(), mq_stuck);
+        attention_note(o, attention_unfit.as_deref(), attention_stuck)
     } else {
         o
     }
 }
 
-/// 書きたい layout (今の main に、この手順の差し替えをした形。cloned_from は除く) と、sidebar-lists をタブの stack にしたか・ConvTree・MQ の
-/// タブを足したか。
+/// 書きたい layout (今の main に、この手順の差し替えをした形。cloned_from は除く) と、sidebar-lists をタブの stack にしたか・ConvTree・MQ・
+/// 要判断トレイ (sidebar-attention) を足したか。
 struct Wanted {
     layout: OValue,
     tabs: bool,
     tree: bool,
     mq: bool,
+    attention: bool,
 }
 
 /// layout が無いとき (初めて。前に作って外したものは run が先に止める): main を clone して表示を替え、spaces を指す block を pjp-spaces に
@@ -441,7 +477,7 @@ fn create_layout(
     wanted: Wanted,
     mod_ok: bool,
 ) -> Outcome {
-    let shape = shape_label(wanted.tabs, wanted.tree, wanted.mq);
+    let shape = shape_label(wanted.tabs, wanted.tree, wanted.mq, wanted.attention);
     let mode = w.mode;
     match shown_layout(home) {
         Ok(name) if name == BASE => {}
@@ -597,6 +633,7 @@ fn update_layout(
     let tabs = wanted.tabs;
     let tree = wanted.tree;
     let mq = wanted.mq;
+    let attention = wanted.attention;
     let key_now = dest.to_string_lossy().into_owned();
     let found = record_key(&w.records, dest);
     let have = fsutil::sha256_bytes(bytes);
@@ -624,7 +661,7 @@ fn update_layout(
             Kind::Ok,
             format!(
                 "layout {LAYOUT} は今の {BASE} と同じ形 ({})",
-                shape_label(tabs, tree, mq)
+                shape_label(tabs, tree, mq, attention)
             ),
         );
         return (o, false);
@@ -636,20 +673,20 @@ fn update_layout(
             changed_nodes(c, &desired_value)
         )),
         // 差し替えると今の形になる: 人が clone し直した (逃げ道のキーの後など)・clone の後で書けなかった・保存し直した
-        Some(c) if same(&shaped(c, tabs, tree, mq), &desired_value) => {
+        Some(c) if same(&shaped(c, tabs, tree, mq, attention), &desired_value) => {
             Some(if same(c, &desired_value) {
                 "中身は同じで書き方だけが違う (保存し直された) ので、runner の形に書き直す"
                     .to_string()
-            } else if same(&shaped(c, false, false, false), c) {
-                // spaces はもう pjp-spaces: 前の runner が書いた column の形 (記録が消えた・別の綴りの home)
+            } else if same(&shaped(c, false, false, false, false), c) {
+                // spaces はもう pjp-spaces: 前の runner が書いた形 (記録が消えた・別の綴りの home)
                 format!(
                     "前に runner が書いた形 ({SHIPPED} → {MOD}) を引き取り、差し替える ({})",
-                    shape_label(tabs, tree, mq)
+                    shape_label(tabs, tree, mq, attention)
                 )
             } else {
                 format!(
                     "{BASE} の写し (layout.clone) を引き取り、差し替える ({})",
-                    shape_label(tabs, tree, mq)
+                    shape_label(tabs, tree, mq, attention)
                 )
             })
         }
@@ -1004,20 +1041,60 @@ fn find_node_mut<'a>(v: &'a mut OValue, id: &str) -> Option<&'a mut OValue> {
     None
 }
 
+/// `v` の sidebar (`type: "column"`・子に `sidebar-lists` を持つ) の `sidebar-lists` 直下 (`sidebar-footer` 直上) に、
+/// 要判断トレイ (`sidebar-attention`・`content: { mod: "pjp-attention-tray" }`・初期 `hidden: true`) を挿入する。
+/// 既に `sidebar-attention` がある・`sidebar` が column でない・子に `sidebar-lists` が無いなら何もせず false。
+fn attach_attention(v: &mut OValue) -> bool {
+    let Some(OValue::Object(entries)) = find_node_mut(v, SIDEBAR) else {
+        return false;
+    };
+    let is_column = entries
+        .iter()
+        .find(|(k, _)| k == "type")
+        .is_some_and(|(_, t)| matches!(t, OValue::String(s) if s == "column"));
+    if !is_column {
+        return false;
+    }
+    let Some((_, OValue::Array(items))) = entries.iter_mut().find(|(k, _)| k == "children") else {
+        return false;
+    };
+    if items
+        .iter()
+        .any(|c| matches!(c.get("id"), Some(OValue::String(id)) if id == ATTENTION_NODE))
+    {
+        return false;
+    }
+    let Some(lists_pos) = items
+        .iter()
+        .position(|c| matches!(c.get("id"), Some(OValue::String(id)) if id == LISTS))
+    else {
+        return false;
+    };
+    let block = OValue::parse(&format!(
+        r#"{{"id":"{ATTENTION_NODE}","type":"block","size":{{"px":{ATTENTION_INITIAL_PX}}},"hidden":true,"content":{{"mod":"{ATTENTION}"}}}}"#
+    ))
+    .expect("attention block の JSON");
+    items.insert(lists_pos + 1, block);
+    true
+}
+
 /// 同梱の main の写しに、この手順の差し替えをした写し: spaces を指す block を pjp-spaces に替え (point_spaces)、`tabs` なら sidebar-lists を
-/// タブの stack にする (`tree` なら ConvTree、`mq` なら MQ のタブも足す)。
-fn shaped(v: &OValue, tabs: bool, tree: bool, mq: bool) -> OValue {
+/// タブの stack にする (`tree` なら ConvTree、`mq` なら MQ のタブも足す)。`attention` なら sidebar の sidebar-lists 直下に要判断トレイを足す。
+fn shaped(v: &OValue, tabs: bool, tree: bool, mq: bool, attention: bool) -> OValue {
     let mut p = v.clone();
     point_spaces(&mut p);
     if tabs {
         stack_lists(&mut p, tree, mq);
+        if attention {
+            attach_attention(&mut p);
+        }
     }
     p
 }
 
 /// 差し替えの中身 (行に出す)。
-fn shape_label(tabs: bool, tree: bool, mq: bool) -> String {
-    match (tabs, tree, mq) {
+fn shape_label(tabs: bool, tree: bool, mq: bool, attention: bool) -> String {
+    let base = match (tabs, tree, mq) {
         (true, true, true) => format!(
             "{SHIPPED} → {MOD}・{LISTS} → {TABS} のタブ (左から {TREE} の ConvTree・{MQ} の MQ)"
         ),
@@ -1029,6 +1106,11 @@ fn shape_label(tabs: bool, tree: bool, mq: bool) -> String {
         }
         (true, false, false) => format!("{SHIPPED} → {MOD}・{LISTS} → {TABS} のタブ"),
         (false, _, _) => format!("{SHIPPED} → {MOD}"),
+    };
+    if tabs && attention {
+        format!("{base}・{ATTENTION_NODE} ({ATTENTION})")
+    } else {
+        base
     }
 }
 
@@ -1093,6 +1175,32 @@ fn mq_note(o: Outcome, unfit: Option<&str>, stuck: bool) -> Outcome {
         )),
         None => o,
     }
+}
+
+/// タブにしたが要判断トレイ (`sidebar-attention`) を足さなかった行に、わけと戻し方を ※ で添える。
+fn attention_note(o: Outcome, unfit: Option<&str>, stuck: bool) -> Outcome {
+    match unfit {
+        Some(why) if stuck => o.note(format!(
+            "layouts/{LAYOUT}.json は {ATTENTION_NODE} に今も {ATTENTION} を指したまま ({why}。上の行のとおり書かなかった) → {ATTENTION} を置き直すか (dotfiles apply --steps herdr-app-mods)、dotfiles apply --steps herdr-app-pjp-spaces --force で要判断トレイを外す"
+        )),
+        Some(why) => o.note(format!(
+            "{SIDEBAR} に要判断トレイ ({ATTENTION_NODE}) を足さない ({why}。layout から無い mod を指すと sidebar が壊れる) → herdr-app-mods (windowsHerdr) が {ATTENTION} を置けば、同じ dotfiles apply の続きで足す"
+        )),
+        None => o,
+    }
+}
+
+/// layout のファイルの中身が、sidebar-attention に ATTENTION を指しているか。
+fn points_to_attention(bytes: &[u8]) -> bool {
+    let Ok(v) = OValue::parse(&String::from_utf8_lossy(bytes)) else {
+        return false;
+    };
+    let node = nodes(&v).remove(ATTENTION_NODE);
+    let mod_name = node
+        .as_ref()
+        .and_then(|n| n.get("content"))
+        .and_then(|c| c.get("mod"));
+    matches!(mod_name, Some(OValue::String(m)) if m == ATTENTION)
 }
 
 /// layout のファイルの中身が、sidebar-lists の子に指定した mod を指しているか。
@@ -1256,7 +1364,7 @@ mod tests {
     //! - herdr-app-mods (タブの mod を置く) が、手順の並びでこの手順より先に流れる
     //! - dotfiles の repo の pjp-sidebar-tabs: main.js・place が none の mod.json・main.js が使うアイコンがあり、既定の stack が LISTS
     //! - Linux の bash の版 (nix/scripts/bootstrap-herdr-app.sh のハブの段) と同じに置く: 本物の repo の pjp-spaces と、0.1.18 までの main
-    //!   (タブだけ)・0.1.19 からの main (タブと ConvTree・MQ) で、置いた mod・作った pjp-main (並びも)・記録の鍵と mod の sha256 が同じ。2 回目と、main が
+    //!   (タブだけ)・0.1.19 からの main (タブと ConvTree・MQ・要判断トレイ) で、置いた mod・作った pjp-main (並びも)・記録の鍵と mod の sha256 が同じ。2 回目と、main が
     //!   変わったときの書き直しも同じ (bash と jq がある Linux。偽の herdr-app の layout.clone で)
 
     use super::*;
@@ -1548,6 +1656,46 @@ mod tests {
   ]
 }
 "#;
+    /// SIDE_JSON に 4 タブ + 要判断トレイ (sidebar-attention) を入れた形
+    const SIDE_TREE_MQ_ATTENTION_JSON: &str = r#"{
+  "id": "root",
+  "type": "row",
+  "options": {
+    "space_marks": { "kind": "choice", "label": "Space marks", "default": "color", "choices": [ { "value": "color", "label": "Color" }, { "value": "letter", "label": "Letter" } ] }
+  },
+  "titlebar": "none",
+  "children": [
+    {
+      "id": "sidebar",
+      "type": "column",
+      "size": { "px": 268 },
+      "children": [
+        { "id": "sidebar-top", "type": "block", "size": { "px": 46 }, "content": { "mod": "sheet-side", "props": { "part": "top" } } },
+        {
+          "id": "sidebar-lists",
+          "type": "stack",
+          "active": "convo",
+          "header": { "content": { "mod": "pjp-sidebar-tabs", "props": { "stack": "sidebar-lists" } }, "height": 36 },
+          "divider": { "width": 1, "color": "border", "hover": "accent", "active": "accent" },
+          "children": [
+            { "id": "convo", "type": "block", "size": { "weight": 1 }, "min": 90, "content": { "mod": "pjp-convo-tree" } },
+            { "id": "mq", "type": "block", "size": { "weight": 1 }, "min": 90, "content": { "mod": "pjp-mq-sidebar" } },
+            { "id": "spaces", "type": "block", "size": { "weight": 1 }, "min": 90, "content": { "mod": "pjp-spaces" } },
+            { "id": "agents", "type": "block", "size": { "weight": 1 }, "min": 90, "content": { "mod": "sheet-side", "props": { "part": "agents" } } }
+          ]
+        },
+        { "id": "sidebar-attention", "type": "block", "size": { "px": 68 }, "hidden": true, "content": { "mod": "pjp-attention-tray" } },
+        { "id": "sidebar-footer", "type": "block", "size": { "px": 32 }, "content": { "mod": "sheet-side", "props": { "part": "foot" } } }
+      ]
+    },
+    {
+      "id": "main",
+      "type": "block",
+      "content": { "tab": "active", "pane": { "header": { "content": { "mod": "sheet-pane" } } } }
+    }
+  ]
+}
+"#;
     const CLONED_FROM: &str = r#"{"name":"main","version":"0.1.15"}"#;
     const CLONE_ARGS: &str = "do layout.clone {\"name\":\"main\",\"as\":\"pjp-main\"}";
     /// mod の元 (dotfiles の repo の中)
@@ -1615,6 +1763,23 @@ mod tests {
         /// herdr-app の home から pjp-mq-sidebar を外す
         fn remove_mq(&self) {
             std::fs::remove_dir_all(self.home("mods/pjp-mq-sidebar")).unwrap();
+        }
+
+        /// herdr-app の home に pjp-attention-tray を置く (herdr-app-mods の代わり)
+        fn place_attention(&self, mod_json: &str) {
+            self.t.write(
+                "home/.config/herdr-app/mods/pjp-attention-tray/main.js",
+                "// pjp-attention-tray\n",
+            );
+            self.t.write(
+                "home/.config/herdr-app/mods/pjp-attention-tray/mod.json",
+                mod_json,
+            );
+        }
+
+        /// herdr-app の home から pjp-attention-tray を外す
+        fn remove_attention(&self) {
+            std::fs::remove_dir_all(self.home("mods/pjp-attention-tray")).unwrap();
         }
 
         /// herdr-app の home から pjp-sidebar-tabs を外す (herdr-app-mods が流れていない・repo から消えた)
@@ -1841,8 +2006,9 @@ mod tests {
                 o[1].notes
                     .iter()
                     .all(|n| n.contains("ConvTree のタブを足さない")
-                        || n.contains("MQ のタブを足さない")),
-                "表示は pjp-main (ConvTree・MQ の mod は置いていない): {o:?}"
+                        || n.contains("MQ のタブを足さない")
+                        || n.contains("要判断トレイ (sidebar-attention) を足さない")),
+                "表示は pjp-main (ConvTree・MQ・要判断トレイの mod は置いていない): {o:?}"
             );
         }
     }
@@ -2283,7 +2449,8 @@ mod tests {
             o[1].notes
                 .iter()
                 .all(|n| n.contains("ConvTree のタブを足さない")
-                    || n.contains("MQ のタブを足さない")),
+                    || n.contains("MQ のタブを足さない")
+                    || n.contains("要判断トレイ (sidebar-attention) を足さない")),
             "{o:?}"
         );
         // pjp-main を表示している間は、home の layout.error も見る
@@ -2406,19 +2573,24 @@ mod tests {
     }
 
     /// herdr-app 0.1.19 からの main (sheet-side) から初めて作る pjp-main (新しい PC): sheet-side の spaces の部分だけを pjp-spaces に替え、
-    /// sidebar-lists をタブの stack にして ConvTree と MQ を足す。Agents (sheet-side の agents)・sidebar の上 (top) と下 (foot)・options は
-    /// main のまま。タブの mod が無ければ column のまま spaces の部分だけを替える
+    /// sidebar-lists をタブの stack にして ConvTree と MQ を足し、sidebar-lists 直下に要判断トレイ (sidebar-attention) を足す。
+    /// Agents (sheet-side の agents)・sidebar の上 (top) と下 (foot)・options は main のまま。タブの mod が無ければ column のまま spaces の部分だけを替える
     #[test]
     fn replaces_the_sheet_side_spaces_part() {
         let e = Env::new();
         e.t.write("home/.config/herdr-app/layouts/main.json", SIDE_JSON);
         e.place_tree(TABS_MOD_JSON);
         e.place_mq(TABS_MOD_JSON);
+        e.place_attention(TABS_MOD_JSON);
         let (o, out, calls) = e.run(APPLY);
         assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
         assert_eq!(calls, vec![CLONE_ARGS.to_string()]);
-        assert_eq!(e.layout(), expected(SIDE_TREE_MQ_JSON));
+        assert_eq!(e.layout(), expected(SIDE_TREE_MQ_ATTENTION_JSON));
         assert_eq!(mod_of(&e.layout(), "agents").as_deref(), Some(SIDE));
+        assert_eq!(
+            mod_of(&e.layout(), "sidebar-attention").as_deref(),
+            Some("pjp-attention-tray")
+        );
         let (o, out, calls) = e.run(Mode::Check);
         assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
         assert!(calls.is_empty());
@@ -2530,7 +2702,8 @@ mod tests {
             o[1].notes
                 .iter()
                 .all(|n| n.contains("ConvTree のタブを足さない")
-                    || n.contains("MQ のタブを足さない")),
+                    || n.contains("MQ のタブを足さない")
+                    || n.contains("要判断トレイ (sidebar-attention) を足さない")),
             "{o:?}"
         );
         let (o, _, _) = e.run(Mode::Check);
@@ -2749,7 +2922,8 @@ mod tests {
             "{out}"
         );
         assert!(
-            o[1].notes.iter().all(|n| n.contains("MQ のタブを足さない")),
+            o[1].notes.iter().all(|n| n.contains("MQ のタブを足さない")
+                || n.contains("要判断トレイ (sidebar-attention) を足さない")),
             "{o:?}"
         );
         let (o, _, calls) = e.run(Mode::Check);
@@ -2804,13 +2978,14 @@ mod tests {
         );
     }
 
-    /// ConvTree と MQ はタブの stack の子なので、タブの mod が無ければ (column のまま) 足さず、※ はタブのわけだけ
+    /// ConvTree・MQ・要判断トレイはタブ構成の付属なので、タブの mod が無ければ (column のまま) 足さず、※ はタブのわけだけ
     #[test]
     fn tree_tab_needs_the_tabs() {
         let e = Env::new();
         e.remove_tabs();
         e.place_tree(TABS_MOD_JSON);
         e.place_mq(TABS_MOD_JSON);
+        e.place_attention(TABS_MOD_JSON);
         let (o, out, _) = e.run(APPLY);
         assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
         assert_eq!(e.layout(), expected(COLUMN_JSON));
@@ -2818,7 +2993,7 @@ mod tests {
             !o[1]
                 .notes
                 .iter()
-                .any(|n| n.contains("ConvTree") || n.contains("MQ")),
+                .any(|n| n.contains("ConvTree") || n.contains("MQ") || n.contains("要判断トレイ")),
             "{o:?}"
         );
     }
@@ -2863,7 +3038,12 @@ mod tests {
         assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
         assert!(calls.is_empty());
         assert_eq!(e.layout(), expected(TREE_MQ_JSON));
-        assert!(o[1].notes.is_empty(), "{o:?}");
+        assert!(
+            o[1].notes
+                .iter()
+                .all(|n| n.contains("要判断トレイ (sidebar-attention) を足さない")),
+            "{o:?}"
+        );
         assert_eq!(mod_of(&e.layout(), "mq").as_deref(), Some("pjp-mq-sidebar"));
         // place が none でない MQ は指さない
         e.place_mq("{ \"place\": \"left\" }\n");
@@ -2894,6 +3074,141 @@ mod tests {
         let (o, _, _) = e.run(FORCE);
         assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}");
         assert_eq!(e.layout(), expected(TREE_JSON));
+    }
+
+    /// 要判断トレイ (pjp-attention-tray) が置けていれば、sidebar の sidebar-lists 直下 (sidebar-footer 直上) に初期 hidden: true で
+    /// sidebar-attention を足す。外せば取り除き、記録の消えた前の 4 タブ形も引き取って足す。place != none・衝突・sidebar 不在も安全に扱う
+    #[test]
+    fn adds_and_drops_the_attention_tray() {
+        let e = Env::new();
+        e.t.write("home/.config/herdr-app/layouts/main.json", SIDE_JSON);
+        e.place_tree(TABS_MOD_JSON);
+        e.place_mq(TABS_MOD_JSON);
+        e.run(APPLY);
+        assert_eq!(e.layout(), expected(SIDE_TREE_MQ_JSON));
+
+        // 既存 4 タブ環境へ後から pjp-attention-tray が置かれた場合: clone せず sidebar-attention を挿入
+        e.place_attention(TABS_MOD_JSON);
+        let (o, out, calls) = e.run(Mode::Check);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Fix], "{o:?}\n{out}");
+        assert!(
+            o[1].text.contains("増えた node: sidebar-attention"),
+            "{o:?}"
+        );
+        assert!(calls.is_empty());
+        let (o, out, calls) = e.run(APPLY);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
+        assert!(calls.is_empty());
+        assert_eq!(e.layout(), expected(SIDE_TREE_MQ_ATTENTION_JSON));
+        assert!(o[1].notes.is_empty(), "{o:?}");
+        let sb = node(&e.layout(), "sidebar").unwrap();
+        let sb_ids: Vec<&str> = match sb.get("children") {
+            Some(OValue::Array(items)) => items
+                .iter()
+                .filter_map(|c| match c.get("id") {
+                    Some(OValue::String(s)) => Some(s.as_str()),
+                    _ => None,
+                })
+                .collect(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            sb_ids,
+            vec![
+                "sidebar-top",
+                "sidebar-lists",
+                "sidebar-attention",
+                "sidebar-footer"
+            ]
+        );
+
+        // place が none でない pjp-attention-tray は指さない
+        e.place_attention("{ \"place\": \"left\" }\n");
+        let (o, _, _) = e.run(APPLY);
+        assert_eq!(e.layout(), expected(SIDE_TREE_MQ_JSON));
+        assert!(
+            o[1].notes.iter().any(
+                |n| n.contains("要判断トレイ (sidebar-attention) を足さない")
+                    && n.contains("place が none でない (left)")
+            ),
+            "{o:?}"
+        );
+
+        // 手で直した pjp-main で要判断トレイを失うと stuck 警告が出て、--force で外す
+        e.place_attention(TABS_MOD_JSON);
+        e.run(APPLY);
+        let mut edited = e.layout();
+        edited.set("theme", OValue::String("graphite".into()));
+        std::fs::write(e.home("layouts/pjp-main.json"), edited.to_pretty()).unwrap();
+        e.remove_attention();
+        let (o, _, _) = e.run(APPLY);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Manual], "{o:?}");
+        assert!(
+            o[1].notes
+                .iter()
+                .any(|n| n.contains("pjp-attention-tray を指したまま") && n.contains("--force")),
+            "{o:?}"
+        );
+        let (o, _, _) = e.run(FORCE);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}");
+        assert_eq!(e.layout(), expected(SIDE_TREE_MQ_JSON));
+
+        // 記録が消えた前の 4 タブ形 (sidebar-attention 無し) も引き取って sidebar-attention を足す
+        std::fs::remove_file(e.t.path().join("state").join(RECORD_FILE)).unwrap();
+        e.place_attention(TABS_MOD_JSON);
+        let (o, out, calls) = e.run(Mode::Check);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Fix], "{o:?}\n{out}");
+        assert!(
+            o[1].text
+                .contains("前に runner が書いた形 (spaces → pjp-spaces) を引き取り"),
+            "{o:?}"
+        );
+        assert!(calls.is_empty());
+        let (o, _, _) = e.run(APPLY);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}");
+        assert_eq!(e.layout(), expected(SIDE_TREE_MQ_ATTENTION_JSON));
+
+        // main に sidebar (column) が無くなったら前のまま Manual 警告
+        let no_sidebar = SIDE_JSON.replace("\"id\": \"sidebar\"", "\"id\": \"side-renamed\"");
+        e.t.write("home/.config/herdr-app/layouts/main.json", &no_sidebar);
+        let (o, _, calls) = e.run(APPLY);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Manual], "{o:?}");
+        assert!(
+            o[1].text.contains("sidebar") && o[1].text.contains("前のまま"),
+            "{o:?}"
+        );
+        assert!(calls.is_empty());
+        assert_eq!(e.layout(), expected(SIDE_TREE_MQ_ATTENTION_JSON));
+    }
+
+    #[test]
+    fn attach_attention_inserts_only_after_lists_in_sidebar_column() {
+        let mut v = OValue::parse(
+            r#"{"id":"root","children":[{"id":"sidebar","type":"column","children":[{"id":"sidebar-top"},{"id":"sidebar-lists"},{"id":"sidebar-footer"}]}]}"#,
+        )
+        .unwrap();
+        assert!(attach_attention(&mut v));
+        assert_eq!(
+            v,
+            OValue::parse(
+                r#"{"id":"root","children":[{"id":"sidebar","type":"column","children":[{"id":"sidebar-top"},{"id":"sidebar-lists"},{"id":"sidebar-attention","type":"block","size":{"px":68},"hidden":true,"content":{"mod":"pjp-attention-tray"}},{"id":"sidebar-footer"}]}]}"#,
+            )
+            .unwrap()
+        );
+        // 二重挿入しない
+        let once = v.clone();
+        assert!(!attach_attention(&mut v));
+        assert_eq!(v, once);
+        for json in [
+            r#"{"id":"root","children":[{"id":"other","type":"column","children":[{"id":"sidebar-lists"}]}]}"#,
+            r#"{"id":"root","children":[{"id":"sidebar","type":"row","children":[{"id":"sidebar-lists"}]}]}"#,
+            r#"{"id":"root","children":[{"id":"sidebar","type":"column","children":[{"id":"sidebar-top"}]}]}"#,
+        ] {
+            let mut v = OValue::parse(json).unwrap();
+            let before = v.clone();
+            assert!(!attach_attention(&mut v), "{json}");
+            assert_eq!(v, before, "{json}");
+        }
     }
 
     #[test]
@@ -3042,6 +3357,26 @@ mod tests {
         assert_eq!(read_place(MQ, &dir).unwrap().as_deref(), Some("none"));
     }
 
+    /// dotfiles の repo の pjp-attention-tray (herdr-app-mods が置く): layout から指せる形 (main.js と place が none の mod.json)・
+    /// 共通ロジック (attention.js) が pjp-sidebar-tabs の attention.js と同じ中身
+    #[test]
+    fn real_repo_carries_the_attention_mod() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let mods = join_segments(&repo, crate::steps::herdr_app_mods::MODS);
+        let dir = mods.join(ATTENTION);
+        assert!(dir.join("main.js").is_file());
+        assert_eq!(
+            read_place(ATTENTION, &dir).unwrap().as_deref(),
+            Some("none")
+        );
+        assert_eq!(
+            std::fs::read(dir.join("attention.js")).expect("pjp-attention-tray の attention.js"),
+            std::fs::read(mods.join(TABS).join("attention.js"))
+                .expect("pjp-sidebar-tabs の attention.js"),
+            "pjp-sidebar-tabs/attention.js が pjp-attention-tray/attention.js の写しでない"
+        );
+    }
+
     /// dotfiles の repo の pjp-convo-tree (herdr-app-mods が置く): layout から指せる形 (main.js と place が none の mod.json)・印の計算 (marks.js)
     /// が pjp-spaces の marks.js と同じ中身 (herdr-app は mod のフォルダの外を import させないので写しを置く)
     #[test]
@@ -3063,10 +3398,11 @@ mod tests {
         if !parity::available() {
             return;
         }
-        for (base, tree, mq) in [
-            (BASE_JSON, false, false),
-            (SIDE_JSON, true, false),
-            (SIDE_JSON, true, true),
+        for (base, tree, mq, attention) in [
+            (BASE_JSON, false, false, false),
+            (SIDE_JSON, true, false, false),
+            (SIDE_JSON, true, true, false),
+            (SIDE_JSON, true, true, true),
         ] {
             let e = Env::new();
             if tree {
@@ -3074,6 +3410,9 @@ mod tests {
             }
             if mq {
                 e.place_mq(TABS_MOD_JSON);
+            }
+            if attention {
+                e.place_attention(TABS_MOD_JSON);
             }
             let dotfiles = e.t.path().join("dotfiles");
             bash_version::copy_tree(
@@ -3121,12 +3460,12 @@ mod tests {
                 assert_eq!(
                     e.layout(),
                     bash_layout,
-                    "pjp-main (tree={tree} mq={mq} {round} 回目)"
+                    "pjp-main (tree={tree} mq={mq} attention={attention} {round} 回目)"
                 );
                 assert_eq!(
                     bash_version::tree(&e.home("mods").join(MOD)),
                     bash_version::tree(&bash_app.join("mods").join(MOD)),
-                    "pjp-spaces (tree={tree} mq={mq} {round} 回目)"
+                    "pjp-spaces (tree={tree} mq={mq} attention={attention} {round} 回目)"
                 );
                 let bash_record = match bash_version::record(&bash_home, RECORD_FILE) {
                     serde_json::Value::Object(m) => m,
@@ -3144,7 +3483,7 @@ mod tests {
                 assert_eq!(
                     mods_only(bash_version::relative(&e.record(), &e.home(""))),
                     mods_only(bash_version::relative(&bash_record, &bash_app)),
-                    "記録 (tree={tree} mq={mq} {round} 回目)"
+                    "記録 (tree={tree} mq={mq} attention={attention} {round} 回目)"
                 );
             }
         }

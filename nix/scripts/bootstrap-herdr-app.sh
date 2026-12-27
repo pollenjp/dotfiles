@@ -12,7 +12,7 @@
 # ## 何のために
 #
 # herdr-app のキー (prefix の Ctrl+K・space とタブの移動など) と自作の mod (prefix の小窓・worktree を消す小窓・ConvTree・MQ サイドバー・
-# サイドパネルのタブ・ハブの panel・ハブの印) を、Windows と同じ形で Linux の herdr-app でも使う。配るのは、ホストのファイルで明示したホストだけ (herdr-app
+# 要判断トレイ・サイドパネルのタブ・ハブの panel・ハブの印) を、Windows と同じ形で Linux の herdr-app でも使う。配るのは、ホストのファイルで明示したホストだけ (herdr-app
 # を手で使う desktop。ヘッドレスのサーバーには配らない)。中身は Windows と同じ dotfiles の win/herdr-app/ を読む (Linux の置き場は作らない)。
 #
 # ## 何を読むか
@@ -38,7 +38,8 @@
 #                        フォルダがリンクなら、その mod に触らない。repo から消えたファイルは、中身が記録どおりなら消す
 #   ハブ (hub が true)   runner の herdr-app-pjp-spaces。pjp-spaces を同じ形で置き、同梱の layouts/main.json の spaces を指す block を
 #                        pjp-spaces に替え、pjp-sidebar-tabs が置けていれば sidebar-lists をタブの stack に (pjp-convo-tree も置けていれば
-#                        一番左に ConvTree のタブ、pjp-mq-sidebar も置けていればその右に MQ のタブ) した layouts/pjp-main.json を持つ。無ければ、表示が main のときだけ herdr-app do layout.clone
+#                        一番左に ConvTree のタブ、pjp-mq-sidebar も置けていればその右に MQ のタブ、pjp-attention-tray も置けていれば sidebar-lists 直下に
+#                        要判断トレイ sidebar-attention を初期 hidden: true で) した layouts/pjp-main.json を持つ。無ければ、表示が main のときだけ herdr-app do layout.clone
 #                        で main を写し (開いている窓の表示が pjp-main に替わる)、差し替えて書く。前に作って今は無い (逃げ道のキーで退けた・
 #                        手で外した) なら作り直さない。main が変わったら書き直し、手で直したものは衝突で残す (--force で上書き)
 #   キー (mods が true)  runner の herdr-app-keys。home の keys.json に dotfiles のキーを書き足す (ほかのキー・section と順は残す)。同じ
@@ -479,7 +480,10 @@ step_mods() {
 
 # ---- ハブの mod pjp-spaces と layout pjp-main (runner の herdr-app-pjp-spaces) -------------------------------------------------------
 
-# layout の形を変える jq の関数 (runner の point_spaces・stack_lists・shaped・same・changed_nodes と同じ決まり)
+# layout の形を変える jq の関数 (runner の point_spaces・stack_lists・attach_attention・shaped・same・changed_nodes と同じ決まり)
+# dotfiles-ref.LINT.IfChange(attention-node-id)
+attention_node_id="sidebar-attention"
+# dotfiles-ref.LINT.ThenChange(win/runner/src/steps/herdr_app_pjp_spaces.rs:attention-node-id, win/herdr-app/mods/pjp-attention-tray/attention.js:attention-node-id, win/herdr-app/mods/pjp-sidebar-tabs/attention.js:attention-node-id)
 # shellcheck disable=SC2016 # jq の $ は jq の変数
 jq_layout='
 def truthy: . != null and . != false and . != 0 and . != "";
@@ -543,7 +547,31 @@ def stack_lists($tree; $mq):
     else (getpath($p) | stacked($tree; $mq)) as $n
       | if $n == null then {ok: false, v: .} else {ok: true, v: setpath($p; $n)} end
     end;
-def shaped($tabs; $tree; $mq): point_spaces | if $tabs then stack_lists($tree; $mq).v else . end;
+# sidebar (sidebar-lists を子に持つ column) の sidebar-lists 直下に要判断トレイ (sidebar-attention) を挿入した node (替えられなければ null)
+def with_attention($att_id):
+  if .type != "column" or (.children | type) != "array" then null
+  else
+    [.children[] | objects | .id | strings] as $ids
+    | if ($ids | index($att_id)) != null then null
+      else
+        ($ids | index("sidebar-lists")) as $pos
+        | if $pos == null then null
+          else
+            .children = (.children[0:$pos + 1]
+              + [{id: $att_id, type: "block", size: {px: 68}, hidden: true, content: {mod: "pjp-attention-tray"}}]
+              + .children[$pos + 1:])
+          end
+      end
+  end;
+def attach_attention($att_id):
+  node_path("sidebar") as $p
+  | if $p == null then {ok: false, v: .}
+    else (getpath($p) | with_attention($att_id)) as $n
+      | if $n == null then {ok: false, v: .} else {ok: true, v: setpath($p; $n)} end
+    end;
+def shaped($tabs; $tree; $mq; $att; $att_id):
+  point_spaces
+  | if $tabs then stack_lists($tree; $mq).v | if $att then attach_attention($att_id).v else . end else . end;
 # layout の node (id を持つ object) を、id → children・floating を除いた中身で集める
 def nodes:
   if type == "object" then
@@ -569,6 +597,7 @@ def points_to_child_mod($m):
           | (try .content.mod catch null) | select(. == $m)] | length > 0 end;
 def points_to_tree: points_to_child_mod("pjp-convo-tree");
 def points_to_mq: points_to_child_mod("pjp-mq-sidebar");
+def points_to_attention($att_id): (try (nodes | .[$att_id].content.mod) catch null) == "pjp-attention-tray";
 '
 
 # 置いた mod $1 を layout から指してよいか (home に置けていて main.js があり、mod.json の place が none)。指せなければ、わけを出す
@@ -600,16 +629,22 @@ shown_layout() {
 
 # 差し替えの中身 (行に出す)
 shape_label() {
+  local base
   if [[ $1 == true && $2 == true && $3 == true ]]; then
-    echo "spaces → pjp-spaces・sidebar-lists → pjp-sidebar-tabs のタブ (左から pjp-convo-tree の ConvTree・pjp-mq-sidebar の MQ)"
+    base="spaces → pjp-spaces・sidebar-lists → pjp-sidebar-tabs のタブ (左から pjp-convo-tree の ConvTree・pjp-mq-sidebar の MQ)"
   elif [[ $1 == true && $2 == true ]]; then
-    echo "spaces → pjp-spaces・sidebar-lists → pjp-sidebar-tabs のタブ (一番左に pjp-convo-tree の ConvTree)"
+    base="spaces → pjp-spaces・sidebar-lists → pjp-sidebar-tabs のタブ (一番左に pjp-convo-tree の ConvTree)"
   elif [[ $1 == true && $3 == true ]]; then
-    echo "spaces → pjp-spaces・sidebar-lists → pjp-sidebar-tabs のタブ (一番左に pjp-mq-sidebar の MQ)"
+    base="spaces → pjp-spaces・sidebar-lists → pjp-sidebar-tabs のタブ (一番左に pjp-mq-sidebar の MQ)"
   elif [[ $1 == true ]]; then
-    echo "spaces → pjp-spaces・sidebar-lists → pjp-sidebar-tabs のタブ"
+    base="spaces → pjp-spaces・sidebar-lists → pjp-sidebar-tabs のタブ"
   else
-    echo "spaces → pjp-spaces"
+    base="spaces → pjp-spaces"
+  fi
+  if [[ $1 == true && ${4:-false} == true ]]; then
+    echo "${base}・${attention_node_id} (pjp-attention-tray)"
+  else
+    echo "${base}"
   fi
 }
 
@@ -684,13 +719,14 @@ create_layout() {
 }
 
 # layout があるとき: 今の main に同じ差し替えをした形 (cloned_from は今のファイルのまま) にそろえる。書いたら 0、書かなかったら 1 を
-# wrote に、今のファイルが無い mod (タブ・ConvTree・MQ) を指したままかを stuck_tabs・stuck_tree・stuck_mq に入れる
+# wrote に、今のファイルが無い mod (タブ・ConvTree・MQ・要判断トレイ) を指したままかを stuck_tabs・stuck_tree・stuck_mq・stuck_att に入れる
 update_layout() {
-  local dest=$1 wanted_file=$2 tabs=$3 tree=$4 mq=$5 shape=$6 have want recorded decision desired_file reason why
+  local dest=$1 wanted_file=$2 tabs=$3 tree=$4 mq=$5 att=$6 shape=$7 have want recorded decision desired_file reason why
   wrote=1
   stuck_tabs=false
   stuck_tree=false
   stuck_mq=false
+  stuck_att=false
   if ! have=$(sha_file "${dest}"); then
     fail "layouts/pjp-main.json が読めない"
     return 0
@@ -698,17 +734,18 @@ update_layout() {
   recorded=$(rec_get "${cur_rec}" "${dest}")
   desired_file="${work}/pjp-main.json"
   # 今のファイルが JSON として読めれば、cloned_from を写した形と、引き取れるかの見分けを 1 度に出す
-  if decision=$(jq -c --argjson tabs "${tabs}" --argjson tree "${tree}" --argjson mq "${mq}" --slurpfile w "${wanted_file}" "${jq_layout}"'
+  if decision=$(jq -c --argjson tabs "${tabs}" --argjson tree "${tree}" --argjson mq "${mq}" --argjson att "${att}" --arg att_id "${attention_node_id}" --slurpfile w "${wanted_file}" "${jq_layout}"'
       . as $cur
       | ($w[0] | if ($cur | type) == "object" and ($cur | has("cloned_from")) then .cloned_from = $cur.cloned_from else . end) as $desired
       | {desired: $desired,
-         adopt: (($cur | shaped($tabs; $tree; $mq)) == $desired),
+         adopt: (($cur | shaped($tabs; $tree; $mq; $att; $att_id)) == $desired),
          same: ($cur == $desired),
-         prior: (($cur | shaped(false; false; false)) == $cur),
+         prior: (($cur | shaped(false; false; false; false; $att_id)) == $cur),
          changed: changed_nodes($cur; $desired),
          tabs_pointed: ($cur | points_to_tabs),
          tree_pointed: ($cur | points_to_tree),
-         mq_pointed: ($cur | points_to_mq)}' "${dest}" 2>/dev/null); then
+         mq_pointed: ($cur | points_to_mq),
+         att_pointed: ($cur | points_to_attention($att_id))}' "${dest}" 2>/dev/null); then
     jq '.desired' <<<"${decision}" >"${desired_file}"
   else
     decision=""
@@ -748,6 +785,7 @@ update_layout() {
       stuck_tabs=$(jq -r '.tabs_pointed' <<<"${decision}")
       stuck_tree=$(jq -r '.tree_pointed' <<<"${decision}")
       stuck_mq=$(jq -r '.mq_pointed' <<<"${decision}")
+      stuck_att=$(jq -r '.att_pointed' <<<"${decision}")
     fi
     return 0
   fi
@@ -766,14 +804,16 @@ update_layout() {
 
 # layout pjp-main を揃える ($1 は mod を置けたか。置けなければ作らない)
 sync_layout() {
-  local mod_ok=$1 base="${app_home}/layouts/main.json" dest="${app_home}/layouts/pjp-main.json" tabs_why tree_why mq_why tabs tree mq
-  local wanted_file="${work}/wanted.json" shaped_out count lists_ok shape shown first_line file
+  local mod_ok=$1 base="${app_home}/layouts/main.json" dest="${app_home}/layouts/pjp-main.json" tabs_why tree_why mq_why att_why tabs tree mq att
+  local wanted_file="${work}/wanted.json" shaped_out count lists_ok att_ok shape shown first_line file
   tabs_why=$(mod_unfit pjp-sidebar-tabs)
   tree_why=$(mod_unfit pjp-convo-tree)
   mq_why=$(mod_unfit pjp-mq-sidebar)
+  att_why=$(mod_unfit pjp-attention-tray)
   tabs=false
   tree=false
   mq=false
+  att=false
   if [[ -z ${tabs_why} ]]; then
     tabs=true
     if [[ -z ${tree_why} ]]; then
@@ -782,15 +822,24 @@ sync_layout() {
     if [[ -z ${mq_why} ]]; then
       mq=true
     fi
+    if [[ -z ${att_why} ]]; then
+      att=true
+    fi
   fi
-  if ! shaped_out=$(jq -c --argjson tabs "${tabs}" --argjson tree "${tree}" --argjson mq "${mq}" "${jq_layout}"'
+  if ! shaped_out=$(jq -c --argjson tabs "${tabs}" --argjson tree "${tree}" --argjson mq "${mq}" --argjson att "${att}" --arg att_id "${attention_node_id}" "${jq_layout}"'
       spaces_count as $n | point_spaces
-      | if $tabs then stack_lists($tree; $mq) as $r | {count: $n, lists_ok: $r.ok, v: $r.v} else {count: $n, lists_ok: true, v: .} end' "${base}" 2>/dev/null); then
+      | if $tabs then
+          stack_lists($tree; $mq) as $r
+          | if ($r.ok | not) then {count: $n, lists_ok: false, att_ok: true, v: $r.v}
+            elif $att then ($r.v | attach_attention($att_id)) as $a | {count: $n, lists_ok: true, att_ok: $a.ok, v: $a.v}
+            else {count: $n, lists_ok: true, att_ok: true, v: $r.v} end
+        else {count: $n, lists_ok: true, att_ok: true, v: .} end' "${base}" 2>/dev/null); then
     warn "同梱の layout main が JSON として読めない (${base})"
     return 0
   fi
   count=$(jq -r '.count' <<<"${shaped_out}")
   lists_ok=$(jq -r '.lists_ok' <<<"${shaped_out}")
+  att_ok=$(jq -r '.att_ok' <<<"${shaped_out}")
   if [[ ${count} == 0 ]]; then
     warn "同梱の layout main に spaces を指す block (content.mod が spaces か、sheet-side で props.part が spaces) が無い (herdr-app の形が変わった) → layouts/pjp-main.json は前のまま。差し替える所を決め直す"
     return 0
@@ -799,14 +848,19 @@ sync_layout() {
     warn "同梱の layout main に sidebar-lists (spaces と agents を縦に並べる column) が無い (herdr-app の形が変わった) → layouts/pjp-main.json は前のまま。タブにする所を決め直す"
     return 0
   fi
+  if [[ ${att_ok} != true ]]; then
+    warn "同梱の layout main に sidebar (sidebar-lists を子に持つ column) が無い (herdr-app の形が変わった) → layouts/pjp-main.json は前のまま。要判断トレイを置く所を決め直す"
+    return 0
+  fi
   jq '.v' <<<"${shaped_out}" >"${wanted_file}"
-  shape=$(shape_label "${tabs}" "${tree}" "${mq}")
+  shape=$(shape_label "${tabs}" "${tree}" "${mq}" "${att}")
   wrote=1
   stuck_tabs=false
   stuck_tree=false
   stuck_mq=false
+  stuck_att=false
   if [[ -e ${dest} ]]; then
-    update_layout "${dest}" "${wanted_file}" "${tabs}" "${tree}" "${mq}" "${shape}"
+    update_layout "${dest}" "${wanted_file}" "${tabs}" "${tree}" "${mq}" "${att}" "${shape}"
   else
     create_layout "${dest}" "${wanted_file}" "${shape}" "${mod_ok}"
     wrote=0
@@ -830,6 +884,13 @@ sync_layout() {
         warn "layouts/pjp-main.json は sidebar-lists の子 mq に今も pjp-mq-sidebar を指したまま (${mq_why}。上の行のとおり書かなかった) → pjp-mq-sidebar を置き直すか、${self} --force で MQ を外す"
       else
         warn "sidebar-lists に MQ のタブを足さない (${mq_why}。layout から無い mod を指すと sidebar が壊れる) → mod の段が pjp-mq-sidebar を置けば、次の実行で足す"
+      fi
+    fi
+    if [[ -n ${att_why} ]]; then
+      if [[ ${stuck_att} == true ]]; then
+        warn "layouts/pjp-main.json は ${attention_node_id} に今も pjp-attention-tray を指したまま (${att_why}。上の行のとおり書かなかった) → pjp-attention-tray を置き直すか、${self} --force で要判断トレイを外す"
+      else
+        warn "sidebar に要判断トレイ (${attention_node_id}) を足さない (${att_why}。layout から無い mod を指すと sidebar が壊れる) → mod の段が pjp-attention-tray を置けば、次の実行で足す"
       fi
     fi
   fi

@@ -6706,8 +6706,8 @@ MQ サイドバー・サイドパネルのタブ・ハブの panel)、ハブの�
 
 | switch (`modules`) | 配るもの | Windows の対 |
 | --- | --- | --- |
-| `dotfiles.herdrApp.mods.enable` | `win/herdr-app/mods/` の自作の mod (pjp-prefix・pjp-worktree-remove・pjp-convo-tree・pjp-mq-sidebar・pjp-sidebar-tabs・pjp-hub-panel) と、`win/herdr-app/keys.json` のキーの `keys.json` への書き足し。GNOME のワークスペースの左右の移動を `Ctrl+Super+←→` に替える (下の GNOME の件) | `windowsHerdr` の手順 `herdr-app-mods`・`herdr-app-keys` |
-| `dotfiles.herdrApp.hub.enable` | ハブの mod pjp-spaces と、同梱の layout main を写した layout pjp-main (sidebar の Spaces を pjp-spaces にし、ConvTree・MQ・Spaces・Agents をタブで切り替える)。`mods.enable` も付いてくる | `herdrHub` の手順 `herdr-app-pjp-spaces` |
+| `dotfiles.herdrApp.mods.enable` | `win/herdr-app/mods/` の自作の mod (pjp-prefix・pjp-worktree-remove・pjp-convo-tree・pjp-mq-sidebar・pjp-attention-tray・pjp-sidebar-tabs・pjp-hub-panel) と、`win/herdr-app/keys.json` のキーの `keys.json` への書き足し。GNOME のワークスペースの左右の移動を `Ctrl+Super+←→` に替える (下の GNOME の件) | `windowsHerdr` の手順 `herdr-app-mods`・`herdr-app-keys` |
+| `dotfiles.herdrApp.hub.enable` | ハブの mod pjp-spaces と、同梱の layout main を写した layout pjp-main (sidebar の Spaces を pjp-spaces にし、ConvTree・MQ・Spaces・Agents をタブで切り替え、下部に要判断トレイ `sidebar-attention` を置く)。`mods.enable` も付いてくる | `herdrHub` の手順 `herdr-app-pjp-spaces` |
 
 ```nix
 # ホストのファイル (dotfiles-private の nix/hosts/<ホスト>.nix) の modules

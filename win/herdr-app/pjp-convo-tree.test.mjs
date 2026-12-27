@@ -46,9 +46,19 @@ export const terminals = () => S().terminals ?? [];
 export const agents = () => S().agents ?? [];
 export const focused = () => S().focused ?? null;
 export const run = (name, args) => { S().ran.push([name, args]); return null; };
+export const exec = async (cmd, args, opts) => {
+  S().execCalls?.push([cmd, args, opts]);
+  if (S().execImpl) return S().execImpl(cmd, args, opts);
+  return { code: 1, stdout: "", stderr: "" };
+};
 export const hc = async (args) => { S().hc.push(args); return { code: 0, stdout: "", stderr: "" }; };
 export const theme = () => new Proxy({}, { get: (_t, k) => (typeof k === "string" ? "#" + k : undefined) });
 export const shared = (k) => S().shared[k];
+export const setShared = (k, v) => {
+  S().shared = S().shared ?? {};
+  S().shared[k] = v;
+  S().sharedWrites?.push([k, v]);
+};
 export const setAgentOrder = (list) => { S().order = list; return null; };
 export const layout = () => S().layout;
 export const props = () => S().props ?? {};
@@ -83,7 +93,7 @@ before(async () => {
   writeFileSync(join(work, "package.json"), JSON.stringify({ type: "module" }));
   for (const [dir, files] of [
     ["pjp-convo-tree", ["main.js", "marks.js"]],
-    ["pjp-sidebar-tabs", ["main.js"]],
+    ["pjp-sidebar-tabs", ["main.js", "attention.js"]],
   ]) {
     mkdirSync(join(work, dir));
     for (const f of files) copyFileSync(join(mods, dir, f), join(work, dir, f));

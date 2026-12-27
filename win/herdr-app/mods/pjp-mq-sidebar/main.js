@@ -34,6 +34,11 @@ const ACTION_TIMEOUT = 30000;
 export const ATTENTION_KEY = "pjp.mq.attention";
 // dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-sidebar-tabs/main.js:mq-attention-key)
 
+// pjp-attention-tray / pjp-sidebar-tabs と分け合う決定的 MQ スナップショットキー
+// dotfiles-ref.LINT.IfChange(mq-snapshot-key)
+export const MQ_SNAPSHOT_KEY = "pjp.mq.snapshot";
+// dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-attention-tray/attention.js:mq-snapshot-key, win/herdr-app/mods/pjp-sidebar-tabs/attention.js:mq-snapshot-key)
+
 // idle な repo をまとめる節の key (既定で畳む)
 export const IDLE_GROUP = "group:idle";
 
@@ -169,6 +174,53 @@ export function parseStatusJson(stdout) {
   return { worker: Boolean(v.worker), repos: v.repos };
 }
 
+/**
+ * `pjp mq status --json` の結果から `pjp.mq.snapshot` 用の決定的スナップショットを抽出する
+ * (`pjp-attention-tray/attention.js` の `extractMqSnapshot` と同一契約)。
+ * @param {{ repos?: any[] } | null} status
+ */
+export function extractMqSnapshot(status) {
+  const repos = [];
+  for (const raw of Array.isArray(status?.repos) ? status.repos : []) {
+    if (!raw || typeof raw !== "object") continue;
+    const slug = cleanText(raw.repo).replace(/\s+/g, " ").toLowerCase();
+    if (!slug) continue;
+    const error = cleanText(raw.error).replace(/\s+/g, " ") || null;
+    const paused = raw.paused === true;
+    const pauseReason = paused ? cleanText(raw.pause_reason).replace(/\s+/g, " ") || null : null;
+    const mergeBreaker = cleanText(raw.merge_breaker).replace(/\s+/g, " ") || null;
+    const releaseBreaker = cleanText(raw.release_breaker).replace(/\s+/g, " ") || null;
+
+    let workerLease = null;
+    const lease = raw.lease && typeof raw.lease === "object" ? raw.lease : null;
+    if (lease) {
+      const owner = cleanText(lease.owner).replace(/\s+/g, " ");
+      const isWorker = Boolean(lease.worker && typeof lease.worker === "object") || owner.startsWith("mq-worker:");
+      if (isWorker) {
+        const purpose = cleanText(lease.purpose).replace(/\s+/g, " ");
+        const terminal = cleanText(lease.worker?.terminal).replace(/\s+/g, " ") || null;
+        const actKind =
+          raw.lease_activity && typeof raw.lease_activity === "object"
+            ? cleanText(raw.lease_activity.kind).replace(/\s+/g, " ") || null
+            : null;
+        workerLease = { owner, purpose, terminal, activity_kind: actKind };
+      }
+    }
+    if (!error && !paused && !mergeBreaker && !releaseBreaker && !workerLease) continue;
+    repos.push({
+      repo: slug,
+      error,
+      paused,
+      pause_reason: pauseReason,
+      merge_breaker: mergeBreaker,
+      release_breaker: releaseBreaker,
+      worker_lease: workerLease,
+    });
+  }
+  repos.sort((a, b) => (a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : 0));
+  return { repos };
+}
+
 export function shortRepoName(slug) {
   const s = String(slug ?? "");
   return s.startsWith("github.com/") ? s.slice("github.com/".length) : s;
@@ -253,6 +305,7 @@ export function buildMqModel(status, ts, sp, ps) {
     const sid = spaceOf(x);
     const s = sid ? (spaceById.get(sid) ?? null) : null;
     const rawRepo = cleanText(labelsOf(x)["pjp.mq.repo"]).toLowerCase();
+    const asking = cleanText(labelsOf(x)["pjp.asking"]).replace(/\s+/g, " ") || null;
     const program = p?.program ?? x.program ?? null;
     const st = p?.status ?? wordOf(x) ?? "idle";
     const entry = {
@@ -263,6 +316,7 @@ export function buildMqModel(status, ts, sp, ps) {
       space: s,
       program,
       status: st,
+      asking,
       repoSlug: rawRepo,
     };
     if (rawRepo && isValidRepoSlug(rawRepo)) {
@@ -322,7 +376,7 @@ export function buildMqModel(status, ts, sp, ps) {
       workers,
       hasTrainRelease: pendingReleases.some((q) => q?.mode === "train"),
       hasRepoProblem: Boolean(error || paused || mergeBreaker || releaseBreaker),
-      hasWorkerAlert: workers.some((w) => w.status === "blocked" || w.status === "error"),
+      hasWorkerAlert: workers.some((w) => w.status === "blocked" || w.status === "error" || Boolean(w.asking)),
     };
     item.badge = repoBadge(item);
     item.active =
@@ -389,6 +443,7 @@ export default class MqSidebar extends View {
     this.busyAction = null;
     this.feedback = null;
     this.lastSharedAttention = null;
+    this.lastSharedSnapshotSig = null;
     this.keys = new Set();
     this.scroll = ScrollHandle.new();
     if (checking()) return;
@@ -434,6 +489,19 @@ export default class MqSidebar extends View {
     }
   }
 
+  publishSnapshot(parsed) {
+    if (checking()) return;
+    const snap = extractMqSnapshot(parsed);
+    const sig = JSON.stringify(snap);
+    if (sig === this.lastSharedSnapshotSig) return;
+    this.lastSharedSnapshotSig = sig;
+    try {
+      setShared(MQ_SNAPSHOT_KEY, snap);
+    } catch {
+      // 共有できなくても画面表示は継続する
+    }
+  }
+
   refresh(cx) {
     if (checking()) return;
     if (this.refreshing) {
@@ -458,6 +526,7 @@ export default class MqSidebar extends View {
                 (cleanText(repo.error) || repo.paused === true || cleanText(repo.merge_breaker) || cleanText(repo.release_breaker)),
             ).length;
             this.publishAttention(problems);
+            this.publishSnapshot(parsed);
           } else {
             this.error = "pjp mq status --json の出力を JSON として読めない";
           }
@@ -1049,11 +1118,11 @@ export default class MqSidebar extends View {
           .when(Boolean(p.focused), (el) => el.bg(t.raised))
           .when(focusedHere, (el) => el.border(PICKED).border_color(picked(t)))
           .hover((st) => st.bg(t.hover))
-          .tooltip([name, w.address, w.program?.name, p.cwd].filter(Boolean).join(" · "))
+          .tooltip([name, w.address, w.program?.name, p.cwd, w.asking ? `問い: ${w.asking}` : null].filter(Boolean).join(" · "))
           .on_click(() => run("pane.focus", { pane: p.pane }))
           .child(progIcon(w.program, z.icon.pane, t.foreground) ?? svg("mods/workspace-chrome/terminal.svg").size(z.icon.pane).flex_none().text_color(t.dim))
           .child(div().flex_1().min_w(0).truncate().text_size(z.text.item).text_color(p.focused ? t.foreground : t.muted).child(name))
-          .child(this.statusBadge(t, w.status, false, z.k)),
+          .child(this.statusBadge(t, w.asking ? "asking" : w.status, false, z.k)),
       );
     } else {
       const name = w.term?.name || w.program?.name || w.address;
@@ -1068,11 +1137,24 @@ export default class MqSidebar extends View {
           .items_center()
           .cursor_pointer()
           .hover((st) => st.bg(t.hover))
-          .tooltip([name, w.address, w.program?.name].filter(Boolean).join(" · "))
+          .tooltip([name, w.address, w.program?.name, w.asking ? `問い: ${w.asking}` : null].filter(Boolean).join(" · "))
           .on_click(() => run("terminal.peek", { terminal: w.address }))
           .child(progIcon(w.program, z.icon.pane, t.foreground) ?? svg("mods/workspace-chrome/terminal.svg").size(z.icon.pane).flex_none().text_color(t.dim))
           .child(div().flex_1().min_w(0).truncate().text_size(z.text.item).text_color(t.muted).child(name))
-          .child(this.statusBadge(t, w.status, false, z.k)),
+          .child(this.statusBadge(t, w.asking ? "asking" : w.status, false, z.k)),
+      );
+    }
+    if (w.asking) {
+      out.push(
+        div()
+          .id(`worker-asking-${w.address}`)
+          .pl(w.space ? 36 : 24)
+          .pr(4)
+          .truncate()
+          .text_size(z.text.sub)
+          .text_color(t.blocked)
+          .tooltip(w.asking)
+          .child(`❓ ${w.asking}`),
       );
     }
     return out;
@@ -1158,18 +1240,18 @@ export default class MqSidebar extends View {
           .when(Boolean(p?.focused), (el) => el.bg(t.raised))
           .when(focusedHere, (el) => el.border(PICKED).border_color(picked(t)))
           .hover((s) => s.bg(t.hover))
-          .tooltip(`${w.term?.name || w.address} (${w.status})`)
+          .tooltip(`${w.term?.name || w.address} (${w.asking ? `問い: ${w.asking}` : w.status})`)
           .on_click(() => (p ? run("pane.focus", { pane: p.pane }) : run("terminal.peek", { terminal: w.address })))
-          .child(this.statusBadge(t, w.status, true, 1)),
+          .child(this.statusBadge(t, w.asking ? "asking" : w.status, true, 1)),
       );
   }
 
   statusBadge(t, word, compact = false, f = 1) {
-    const st = word === "error" ? "blocked" : word;
+    const st = word === "error" || word === "asking" ? "blocked" : word;
     const color = t[st] ?? t.dim;
     if (st === "working") return svg("mods/workspace-chrome/spinner.svg").size(BASE.icon.status * f).mx(f).flex_none().text_color(t.working).spin(900);
     if (st === "blocked" && compact) {
-      return div().size(14).flex_none().rounded(4).bg(t.blocked + "26").text_size(10.5).font_bold().text_color(t.blocked).flex().items_center().justify_center().child("!");
+      return div().size(14).flex_none().rounded(4).bg(t.blocked + "26").text_size(10.5).font_bold().text_color(t.blocked).flex().items_center().justify_center().child(word === "asking" ? "?" : "!");
     }
     if (st === "blocked") {
       return div()
@@ -1183,7 +1265,7 @@ export default class MqSidebar extends View {
         .text_color(t.blocked)
         .flex()
         .items_center()
-        .child(word === "error" ? "Error" : "Needs you");
+        .child(word === "error" ? "Error" : word === "asking" ? "❓ 判断待ち" : "Needs you");
     }
     if (st === "idle") return div().size(7 * f).mx(3 * f).flex_none().rounded(4 * f).border(1.5 * f).border_color(t.idle ?? t.dim);
     return div().size(7 * f).mx(3 * f).flex_none().rounded(4 * f).bg(st === "done" ? color : t.dim + "00");

@@ -26,6 +26,7 @@ on:
     branches: [main]
     paths:
       - "win/herdr-app/mods/pjp-spaces/**"
+      - "win/herdr-app/mods/pjp-attention-tray/**"
       - "win/herdr-app/mods/pjp-convo-tree/**"
       - "win/herdr-app/mods/pjp-mq-sidebar/**"
       - "win/herdr-app/mods/pjp-sidebar-tabs/**"
@@ -33,6 +34,7 @@ on:
       - "win/herdr-app/mods/pjp-hub-panel/**"
       - "win/herdr-app/upstream/**"
       - "win/herdr-app/pjp-spaces.test.mjs"
+      - "win/herdr-app/pjp-attention-tray.test.mjs"
       - "win/herdr-app/pjp-convo-tree.test.mjs"
       - "win/herdr-app/pjp-mq-sidebar.test.mjs"
       - "win/herdr-app/pjp-worktree-remove.test.mjs"
@@ -48,6 +50,7 @@ on:
   pull_request:
     paths:
       - "win/herdr-app/mods/pjp-spaces/**"
+      - "win/herdr-app/mods/pjp-attention-tray/**"
       - "win/herdr-app/mods/pjp-convo-tree/**"
       - "win/herdr-app/mods/pjp-mq-sidebar/**"
       - "win/herdr-app/mods/pjp-sidebar-tabs/**"
@@ -55,6 +58,7 @@ on:
       - "win/herdr-app/mods/pjp-hub-panel/**"
       - "win/herdr-app/upstream/**"
       - "win/herdr-app/pjp-spaces.test.mjs"
+      - "win/herdr-app/pjp-attention-tray.test.mjs"
       - "win/herdr-app/pjp-convo-tree.test.mjs"
       - "win/herdr-app/pjp-mq-sidebar.test.mjs"
       - "win/herdr-app/pjp-worktree-remove.test.mjs"
@@ -78,7 +82,7 @@ permissions:
 
 jobs:
   test:
-    name: node --test (pjp-spaces・pjp-convo-tree・pjp-mq-sidebar・pjp-worktree-remove)
+    name: node --test (pjp-spaces・pjp-attention-tray・pjp-convo-tree・pjp-mq-sidebar・pjp-worktree-remove)
     runs-on: ubuntu-latest
     # 固まったジョブが分を食いつぶさないようにする (既定は 360 分)
     timeout-minutes: 5
@@ -91,4 +95,4 @@ jobs:
         run: node --version
 
       - name: test
-        run: node --test win/herdr-app/pjp-spaces.test.mjs win/herdr-app/pjp-convo-tree.test.mjs win/herdr-app/pjp-mq-sidebar.test.mjs win/herdr-app/pjp-worktree-remove.test.mjs win/herdr-app/pjp-hub-panel.test.mjs
+        run: node --test win/herdr-app/pjp-spaces.test.mjs win/herdr-app/pjp-attention-tray.test.mjs win/herdr-app/pjp-convo-tree.test.mjs win/herdr-app/pjp-mq-sidebar.test.mjs win/herdr-app/pjp-worktree-remove.test.mjs win/herdr-app/pjp-hub-panel.test.mjs
