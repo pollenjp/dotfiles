@@ -757,11 +757,13 @@ in
       lib.types.submodule {
         options = {
           cli = lib.mkOption {
+            # dotfiles-ref.LINT.IfChange(mq-worker-cli)
             type = lib.types.enum [
               "claude"
               "agy"
               "codex"
             ];
+            # dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/src/model.rs:mq-worker-cli, win/runner/src/host.rs:mq-worker-cli)
             example = "claude";
             description = "ワーカーに使う CLI。";
           };
@@ -772,6 +774,7 @@ in
             description = "その CLI に渡す model。`default` なら CLI の既定のモデル。";
           };
           effort = lib.mkOption {
+            # dotfiles-ref.LINT.IfChange(mq-worker-effort)
             type = lib.types.enum [
               "low"
               "medium"
@@ -779,6 +782,7 @@ in
               "xhigh"
               "max"
             ];
+            # dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/src/model.rs:mq-worker-effort, win/runner/src/host.rs:mq-worker-effort)
             example = "high";
             description = "その CLI に渡す effort。";
           };

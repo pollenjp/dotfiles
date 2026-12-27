@@ -1250,6 +1250,7 @@ pub enum WorkerCli {
 impl WorkerCli {
     pub const ALL: [WorkerCli; 3] = [WorkerCli::Claude, WorkerCli::Agy, WorkerCli::Codex];
 
+    // dotfiles-ref.LINT.IfChange(mq-worker-cli)
     pub fn name(self) -> &'static str {
         match self {
             WorkerCli::Claude => "claude",
@@ -1257,6 +1258,7 @@ impl WorkerCli {
             WorkerCli::Codex => "codex",
         }
     }
+    // dotfiles-ref.LINT.ThenChange(nix/home/options.nix:mq-worker-cli, win/runner/src/host.rs:mq-worker-cli)
 
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|c| c.name() == name)
@@ -1294,6 +1296,7 @@ impl WorkerEffort {
         WorkerEffort::Max,
     ];
 
+    // dotfiles-ref.LINT.IfChange(mq-worker-effort)
     pub fn name(self) -> &'static str {
         match self {
             WorkerEffort::Low => "low",
@@ -1303,6 +1306,7 @@ impl WorkerEffort {
             WorkerEffort::Max => "max",
         }
     }
+    // dotfiles-ref.LINT.ThenChange(nix/home/options.nix:mq-worker-effort, win/runner/src/host.rs:mq-worker-effort)
 
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|e| e.name() == name)
