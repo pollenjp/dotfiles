@@ -101,6 +101,11 @@ herdr-app の mod `pjp-hub-panel` のあるハブでは、まとめ (進み具�
 - PR が merge されたら、片付ける前に、報告の「merge の後にすること」のうち子がするものを子に頼み、ユーザーがするものはユーザーに
   伝える。release の要る repo の PR は、merge と別に「merge の後に release まで行うか」を毎回聞く (`references/panel-steps.md` の
   「merge の後の release の問い」)
+- **PR merge 後の `main` 事後チェック監視**: 重い CI を PR から `push: main` の事後チェックへ分離している repo (`pollenjp/dotfiles` 等)
+  では、PR を merge した直後に担当ハブ会話が `main` の CI 実行を裏で監視し、通過を見届けてから子を片付ける (`references/panel-steps.md` の
+  「merge の後の main CI 監視」)。自分の merge commit の run が `cancel-in-progress: true` で `cancelled` になった場合は、その commit を
+  包含する後続の最新 `main` run の完了まで見届ける。失敗したら子を片付けず (片付け済みなら立て直して) 即修正 PR か revert PR を出し、
+  ユーザーへ報告する
 - 子を立てた・進み具合が変わった・merge を聞くときは、panel の木も進める (`references/panel.md` の「行を足す・状態を進める」)
 - checkout で動かして checkout の中を書き換える作業は、その checkout で子を立てる (`pjp child new --on <machine> --dir <checkout>`)
 - この会話に Autocompact の選択が出たら、聞かずに Keep 1M を選ぶ (閉じてしまったら `/autocompact 1m`)
