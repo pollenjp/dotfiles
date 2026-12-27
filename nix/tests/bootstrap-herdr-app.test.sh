@@ -20,10 +20,10 @@
 #     --dry-run は何も書かない
 #   - ハブ: pjp-spaces を置き、表示が main なら herdr-app do layout.clone を 1 回打って layouts/pjp-main.json を作る。sheet-side の spaces の
 #     部分は pjp-spaces にして props.part を外し、sidebar-lists は stack (active は convo・header は pjp-sidebar-tabs) にして、一番左に spaces の
-#     大きさを写した ConvTree (pjp-convo-tree) と MQ (pjp-mq-sidebar) を足す。clone が書いた cloned_from は残し、数の書き方 (90.0) が違っても同じ形とみる。2 回目は
+#     大きさを写した ConvTree (pjp-convo-tree) と MQ (pjp-mq-sidebar) を足し、sidebar-lists 直下に要判断トレイ (sidebar-attention・pjp-attention-tray・初期 hidden: true) を足す。clone が書いた cloned_from は残し、数の書き方 (90.0) が違っても同じ形とみる。2 回目は
 #     clone を打たず同じ形。main が変わったら変わった node を出して書き直し、手で直したら警告して残す (--force で上書き)。前に作って今は
 #     無ければ、mod も layout も置き直さない。表示が main でなければ作らない。clone が落ちたら警告。0.1.18 までの main (mod spaces) は名前
-#     だけ替える。タブの mod が無ければ column のまま、ConvTree・MQ の mod の place が none でなければ足さずに警告する。同梱の main が
+#     だけ替える。タブの mod が無ければ column のまま、ConvTree・MQ・要判断トレイの mod の place が none でなければ足さずに警告する。同梱の main が
 #     無ければ mod も置かない。--dry-run は clone を打たない
 #   - キー: repo のキーを section の末尾に repo の順で足し、無い section は末尾に作り、ほかのキー・section の順と制御文字の値を残す。
 #     keys.defaults.json の既定の値は書き換える。書く前の中身を控えに写し、記録 ({"version":1,"files":{…}}) を書く。2 回目は書かない。
@@ -81,6 +81,8 @@ put "${src}/mods/pjp-convo-tree/mod.json" '{"place":"none"}'
 put "${src}/mods/pjp-convo-tree/main.js" $'// tree\n'
 put "${src}/mods/pjp-mq-sidebar/mod.json" '{"place":"none"}'
 put "${src}/mods/pjp-mq-sidebar/main.js" $'// mq\n'
+put "${src}/mods/pjp-attention-tray/mod.json" '{"place":"none"}'
+put "${src}/mods/pjp-attention-tray/main.js" $'// attention\n'
 put "${src}/mods/pjp-spaces/mod.json" '{"place":"none"}'
 put "${src}/mods/pjp-spaces/main.js" $'// spaces v1\n'
 put "${src}/mods/pjp-spaces/marks.js" $'// marks\n'
@@ -153,11 +155,17 @@ main_old='{
   "type": "row",
   "children": [
     {
-      "id": "sidebar-lists",
+      "id": "sidebar",
       "type": "column",
       "children": [
-        {"id": "spaces", "type": "block", "size": {"weight": 1}, "content": {"mod": "spaces", "props": {"compact": true}}},
-        {"id": "agents", "type": "block", "size": {"weight": 1}, "content": {"mod": "agents"}}
+        {
+          "id": "sidebar-lists",
+          "type": "column",
+          "children": [
+            {"id": "spaces", "type": "block", "size": {"weight": 1}, "content": {"mod": "spaces", "props": {"compact": true}}},
+            {"id": "agents", "type": "block", "size": {"weight": 1}, "content": {"mod": "agents"}}
+          ]
+        }
       ]
     }
   ]
@@ -265,7 +273,7 @@ printf '%s' "${default_keys}" >"${app}/keys.json"
 run
 rec="${state}/herdr-app-mods.deployed.json"
 deployed=$(cd "${app}/mods" && find . -type f | sed 's|^\./||' | sort | tr '\n' ' ')
-want_deployed="alpha/lib/util.js alpha/main.js alpha/mod.json pjp-convo-tree/main.js pjp-convo-tree/mod.json pjp-mq-sidebar/main.js pjp-mq-sidebar/mod.json pjp-sidebar-tabs/main.js pjp-sidebar-tabs/mod.json "
+want_deployed="alpha/lib/util.js alpha/main.js alpha/mod.json pjp-attention-tray/main.js pjp-attention-tray/mod.json pjp-convo-tree/main.js pjp-convo-tree/mod.json pjp-mq-sidebar/main.js pjp-mq-sidebar/mod.json pjp-sidebar-tabs/main.js pjp-sidebar-tabs/mod.json "
 if [[ ${rc} == 0 && ${deployed} == "${want_deployed}" ]] && cmp -s "${src}/mods/alpha/lib/util.js" "${app}/mods/alpha/lib/util.js"; then
   ok "mod のファイルを同じパスへ置く (pjp-spaces・. で始まる名前・gpui-kit.d.ts・jsconfig.json は置かない)"
 else
@@ -278,7 +286,7 @@ else
   ng "置く順" "${order}"
 fi
 if [[ $(jq -r --arg k "${app}/mods/alpha/main.js" '.[$k]' "${rec}") == "$(sha "${src}/mods/alpha/main.js")" ]] \
-  && [[ $(jq 'length' "${rec}") == 9 ]] && [[ $(jq -S . "${rec}") == "$(cat "${rec}")" ]]; then
+  && [[ $(jq 'length' "${rec}") == 11 ]] && [[ $(jq -S . "${rec}") == "$(cat "${rec}")" ]]; then
   ok "記録は置き先のパスと sha256 (キーの順に並べた 2 字下げ)"
 else
   ng "mod の記録" "$(cat "${rec}")"
@@ -288,7 +296,7 @@ fi
 printf 'generated\n' >"${app}/mods/alpha/gpui-kit.d.ts"
 printf '{"user": true}\n' >"${app}/mods/alpha/jsconfig.json"
 run
-if [[ ${out} == *"mod: 追加 0 / 更新 0 / 削除 0 / 同じ 9 / 飛ばした 0"* && $(cat "${app}/mods/alpha/gpui-kit.d.ts") == generated && $(cat "${app}/mods/alpha/jsconfig.json") == '{"user": true}' ]]; then
+if [[ ${out} == *"mod: 追加 0 / 更新 0 / 削除 0 / 同じ 11 / 飛ばした 0"* && $(cat "${app}/mods/alpha/gpui-kit.d.ts") == generated && $(cat "${app}/mods/alpha/jsconfig.json") == '{"user": true}' ]]; then
   ok "2 回目は全部同じで、herdr-app が書いた gpui-kit.d.ts・jsconfig.json に触らない"
 else
   ng "mod の 2 回目" "${out}"
@@ -323,7 +331,7 @@ fi
 # 同じ中身で記録が無ければ記録だけ作る
 rm -f "${rec}"
 run
-if [[ ${out} == *"mod: 追加 0 / 更新 0 / 削除 0 / 同じ 9 / 飛ばした 0"* && $(jq 'length' "${rec}") == 9 ]]; then
+if [[ ${out} == *"mod: 追加 0 / 更新 0 / 削除 0 / 同じ 11 / 飛ばした 0"* && $(jq 'length' "${rec}") == 11 ]]; then
   ok "同じ中身で記録が無ければ、記録だけ作る (手で置いた同じ中身を引き取る)"
 else
   ng "記録だけ作る" "out=${out} rec=$(cat "${rec}" 2>/dev/null)"
@@ -392,6 +400,14 @@ if [[ ${rc} == 0 && ${lists} == "${want_lists}" ]]; then
   ok "sidebar-lists をタブの stack にし、左から ConvTree・MQ、spaces は pjp-spaces (props.part を外す)"
 else
   ng "pjp-main の sidebar-lists" "rc=${rc} lists=${lists} err=${err}"
+fi
+sb_ids=$(jq -c '.. | objects | select(.id? == "sidebar") | [.children[].id]' "${layout}" 2>/dev/null)
+att_block=$(jq -c '.. | objects | select(.id? == "sidebar-attention")' "${layout}" 2>/dev/null)
+if [[ ${sb_ids} == '["sidebar-top","sidebar-lists","sidebar-attention","sidebar-footer"]' ]] \
+  && [[ ${att_block} == '{"id":"sidebar-attention","type":"block","size":{"px":68},"hidden":true,"content":{"mod":"pjp-attention-tray"}}' ]]; then
+  ok "sidebar の sidebar-lists 直下 (sidebar-footer 直上) に初期 hidden: true の要判断トレイ (sidebar-attention) を置く"
+else
+  ng "pjp-main の sidebar-attention" "sb_ids=${sb_ids} att=${att_block}"
 fi
 if [[ $(jq -c '.cloned_from' "${layout}") == '{"name":"main","version":"0.1.20"}' ]] \
   && [[ $(jq -c '[.. | objects | select(.id? == "main") | .veil][0]' "${layout}") == 0.15 ]] \
@@ -512,6 +528,17 @@ if [[ $(jq -c '[.. | objects | select(.id? == "sidebar-lists") | .active, ([.chi
   ok "MQ の mod の place が none でなければ、MQ を足さずに警告する"
 else
   ng "MQ の place" "warnings=$(cat "${warnings}")"
+fi
+hub_case hub-noatt "${main_v1}"
+cp "${src}/mods/pjp-attention-tray/mod.json" "${case_dir}/att-mod.json"
+printf '{"place":"left"}' >"${src}/mods/pjp-attention-tray/mod.json"
+run
+cp "${case_dir}/att-mod.json" "${src}/mods/pjp-attention-tray/mod.json"
+if [[ $(jq -c '.. | objects | select(.id? == "sidebar") | [.children[].id]' "${app}/layouts/pjp-main.json") == '["sidebar-top","sidebar-lists","sidebar-footer"]' ]] \
+  && grep -q 'sidebar に要判断トレイ (sidebar-attention) を足さない (置いた pjp-attention-tray の mod.json の place が none でない (left)' "${warnings}"; then
+  ok "要判断トレイの mod の place が none でなければ、sidebar-attention を足さずに警告する"
+else
+  ng "要判断トレイの place" "warnings=$(cat "${warnings}")"
 fi
 
 # 同梱の main が無ければ mod も置かない。--dry-run は clone を打たない

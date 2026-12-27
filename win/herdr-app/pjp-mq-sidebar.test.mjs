@@ -407,7 +407,14 @@ test("checking() 中はポーリングも直接操作も exec を呼ばず、通
   assert.equal(timers.length, 1);
   assert.equal(timers[0][0], mq.POLL_EVERY);
   assert.deepEqual(globalThis.__herdr.execCalls[0].slice(0, 2), ["pjp", ["mq", "status", "--json"]]);
-  assert.deepEqual(globalThis.__herdr.sharedWrites, [[mq.ATTENTION_KEY, 1]]);
+  assert.deepEqual(
+    globalThis.__herdr.sharedWrites.filter(([k]) => k === mq.ATTENTION_KEY),
+    [[mq.ATTENTION_KEY, 1]],
+  );
+  assert.deepEqual(
+    globalThis.__herdr.sharedWrites.filter(([k]) => k === mq.MQ_SNAPSHOT_KEY),
+    [[mq.MQ_SNAPSHOT_KEY, mq.extractMqSnapshot(sampleStatus())]],
+  );
 
   // 直接操作 pause: 実行中は二重実行ロックされ、完了後にフィードバックを出して即時再取得する
   spawned.length = 0;
@@ -433,4 +440,59 @@ test("checking() 中はポーリングも直接操作も exec を呼ばず、通
   assert.match(view.error, /gh auth expired/);
   const root = view.render(cx);
   assert.ok(findId(root, "mq-error"), "エラーバナーが出る");
+});
+
+test("mq-worker に pjp.asking が付くと判断待ちバッジと要旨を描画し、要対応として強調する", () => {
+  const status = {
+    worker: true,
+    repos: [
+      {
+        repo: "github.com/example-org/app-alpha",
+        paused: false,
+        merge_breaker: null,
+        release_breaker: null,
+        lease: null,
+        release_activity: null,
+        pending_merges: [],
+        pending_releases: [],
+        bad_lines: 0,
+      },
+    ],
+  };
+  const sps = [space("sw1", "mq release: app-alpha", { machine: "box1" })];
+  const ts = [
+    term("box1/t10", {
+      space: "sw1",
+      role: "mq-worker",
+      repo: "github.com/example-org/app-alpha",
+      status: "done",
+      labels: { "pjp.asking": "major 変更を検出: 次版の判断が必要" },
+    }),
+  ];
+  const ps = [pane("box1/p10", "box1/sw1-tab1", { terminal: "box1/t10", status: "done" })];
+  const m = mq.buildMqModel(status, ts, sps, ps);
+  assert.equal(m.activeRepos.length, 1);
+  assert.equal(m.activeRepos[0].workers[0].asking, "major 変更を検出: 次版の判断が必要");
+
+  globalThis.__herdr = {
+    spaces: sps,
+    panes: ps,
+    terminals: ts,
+    focused: null,
+    shared: {},
+    sharedWrites: [],
+    ran: [],
+    execCalls: [],
+    checking: true,
+    layout: { id: "root", children: [{ id: "sidebar", size: { px: 300 } }] },
+  };
+  const view = new mq.default();
+  view.init({}, { timer: { every() {} }, spawn() {}, notify() {}, open_url() {} });
+  view.status = status;
+  const root = view.render({ open_url() {}, notify() {} });
+  const paneRow = findId(root, "worker-pane-box1/p10");
+  assert.ok(paneRow);
+  const allTexts = texts(nodeOf(root));
+  assert.ok(allTexts.includes("❓ 判断待ち"), "判断待ちバッジが出る");
+  assert.ok(allTexts.some((t) => t.includes("major 変更を検出")), "asking 要旨が出る");
 });

@@ -1,7 +1,11 @@
 // pjp-sidebar-tabs: 左のサイドパネルの上端に、ConvTree・MQ・Spaces・Agents を切り替えるアイコンのタブを描く、layout の stack の header の mod。
 // 選んでいるタブはアイコン + 名前 (薄い地の角丸)、ほかはアイコンだけ (hover で名前)。Agents のタブには、確認の画面で止まっている (status が
-// blocked の) agent の数を、MQ のタブには要対応件数 (blocked/error な mq-worker + pjp.mq state=action または pjp-mq-sidebar が共有する異常 repo 数)
+// blocked の) agent の数を、MQ のタブには要対応件数 (blocked/error/pjp.asking/滞留な mq-worker + pjp.mq state=action または MQ 異常 repo 数)
 // を赤い丸の数の印で出す (0 なら出さない)。
+//
+// あわせて、全サイドバー共通の「要判断」トレイ (layout の `sidebar-attention` ブロック・mod `pjp-attention-tray`) の表示・非表示と
+// 高さを制御する: herdr-app は `hidden: true` の mod を初回表示までマウントしないため、サイドバー表示中に常時マウントされているこの mod が
+// 全会話横断の要判断件数と `pjp mq status --json` の軽量ポーリング結果を見て `layout.hide` / `layout.show` / `layout.resize` を差分時のみ発行する。
 //
 // layout (dotfiles の runner の herdr-app-pjp-spaces が、同梱の main の column sidebar-lists をこの形にして layout pjp-main に書く):
 //
@@ -22,7 +26,7 @@
 //   sidebar-lists とみる
 // - 出ている子は layout() の stack の node の active。active が無い・隠れた子を指すときは、隠れていない最初の子 (本体の active_child と同じ)
 // - layout() を読んだ copy は layout が変わると描き直る。押した後も、ほかの手 (コマンドの layout.select・clicks の復元・layout のファイルの
-//   書き直し) で替わっても、描き直しで追いつく。agents()・terminals() も同じ (状態が変わると描き直る)。なので timer は回さない
+//   書き直し) で替わっても、描き直しで追いつく。agents()・terminals() も同じ (状態が変わると描き直る)
 // - 押すと layout.select {stack, child}。選んだ子は herdr-app が clicks (layouts\.state\) に残し、再起動をまたぐ。layout のファイルの active
 //   (runner が書く convo または spaces) が前と変わらない限り、ファイルを書き直しても clicks の選んだ子が残る
 // - キーでも替わる: dotfiles の keys.json の section layout:pjp-main が、Ctrl+Alt+← / → に pjp-sidebar-tabs.prev / pjp-sidebar-tabs.next を
@@ -46,11 +50,23 @@
 //
 // 配る: dotfiles の runner の herdr-app-mods (mod.json の place は none: herdr-app は初めて見た mod を place に従って表示中の layout へ
 // 差し込むので)。layout に置くのは herdr-app-pjp-spaces。win/README.md の「サイドパネルのタブ (pjp-sidebar-tabs)」。経緯は dotfiles-private
-// の ADR 106 (docs/adr/106_win_herdr_app_sidebar_tabs_*)。
+// の ADR 106 (docs/adr/106_win_herdr_app_sidebar_tabs_*)・ADR 196 (docs/adr/196_herdr_attention_tray_and_mq_asking_*)。
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { agents, layout, nextCommand, props, run, setAgentOrder, shared, terminals, theme } from "herdr";
+import { agents, checking, exec, layout, nextCommand, panes, props, run, setAgentOrder, setShared, shared, spaces, terminals, theme } from "herdr";
+import {
+  MQ_SNAPSHOT_KEY,
+  STALL_GRACE_MS,
+  cleanOneLine,
+  collectAttention,
+  countSnapshotProblems,
+  extractMqSnapshot,
+  findNode,
+  parseMqStatusJson,
+  syncIdleTracker,
+  trayLayoutPlan,
+} from "./attention.js";
 
 // props の stack が無いときの stack の id (runner の herdr_app_pjp_spaces.rs の LISTS と同じ)
 const STACK = "sidebar-lists";
@@ -68,6 +84,10 @@ const MQ_TAB = "mq";
 // dotfiles-ref.LINT.IfChange(mq-attention-key)
 const MQ_ATTENTION_KEY = "pjp.mq.attention";
 // dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-mq-sidebar/main.js:mq-attention-key)
+// MQ 状態スナップショットの軽量ポーリング間隔とタイムアウト (ms)
+export const MQ_POLL_EVERY = 10_000;
+const MQ_STATUS_TIMEOUT = 15_000;
+const MQ_FAIL_BACKOFF_TICKS = 2; // 失敗時は次の 2 周期 (計 30 秒) 飛ばす
 // layout に stack が見つからないとき (herdr-app check・props の stack の書き違い) に並べる子
 const FALLBACK = [{ id: "convo" }, { id: "mq" }, { id: "spaces" }, { id: "agents" }];
 // 数の印に出す上限 (超えたら 99+)
@@ -95,14 +115,16 @@ const NAV = {
 };
 
 /**
- * MQ タブの赤バッジ件数: 生きている mq-worker の blocked/error 件数 + max(他端末の pjp.mq state=action 件数, pjp-mq-sidebar 共有異常 repo 数)。
+ * MQ タブの赤バッジ件数: 生きている mq-worker の blocked/error/pjp.asking 件数 + 滞留フォールバック件数 +
+ * max(他端末の pjp.mq state=action 件数, pjp-mq-sidebar / pjp-sidebar-tabs が共有する異常 repo 数)。
  * MQ タブを一度も開く前でも terminals() だけで要対応を拾え、開いた後は shared の異常件数と二重計上しない。
  * @param {any[]} ts terminals()
  * @param {unknown} sharedProblems shared("pjp.mq.attention")
+ * @param {{ stalledWorkers?: number }} [extra]
  * @returns {number}
  */
-export function mqBadgeCount(ts, sharedProblems) {
-  let blockedWorkers = 0;
+export function mqBadgeCount(ts, sharedProblems, extra = null) {
+  let alertWorkers = 0;
   let actionTerminals = 0;
   for (const x of Array.isArray(ts) ? ts : []) {
     if (!x || (x.state ?? "live") !== "live") continue;
@@ -110,7 +132,8 @@ export function mqBadgeCount(ts, sharedProblems) {
     const role = labels["pjp.role"];
     if (role === "mq-worker") {
       const st = typeof x.status === "string" ? x.status : (x.status?.state ?? x.report?.state ?? null);
-      if (st === "blocked" || st === "error") blockedWorkers += 1;
+      const asking = Boolean(cleanOneLine(labels["pjp.asking"]));
+      if (st === "blocked" || st === "error" || asking) alertWorkers += 1;
       continue;
     }
     const raw = labels["pjp.mq"];
@@ -125,20 +148,13 @@ export function mqBadgeCount(ts, sharedProblems) {
   }
   const n = Number(sharedProblems);
   const sharedCount = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
-  return blockedWorkers + Math.max(actionTerminals, sharedCount);
-}
-
-function find(node, id) {
-  if (node?.id === id) return node;
-  for (const child of node?.children ?? []) {
-    const found = find(child, id);
-    if (found) return found;
-  }
-  return null;
+  const stalled = Number(extra?.stalledWorkers);
+  const stalledCount = Number.isFinite(stalled) && stalled > 0 ? Math.floor(stalled) : 0;
+  return alertWorkers + stalledCount + Math.max(actionTerminals, sharedCount);
 }
 
 // 同梱の spaces・agents と同じ: sidebar の幅が 160px 未満なら rail
-const narrow = (root) => (find(root, "sidebar")?.size?.px ?? Infinity) < 160;
+const narrow = (root) => (findNode(root, "sidebar")?.size?.px ?? Infinity) < 160;
 
 // 並べる子 (隠れていない子) と、出ている子の id。herdr-app の active_child と同じく、active が隠れていない子を指せばそれ、ほかは最初の子
 function tabsOf(node) {
@@ -204,13 +220,24 @@ export function routeNav(node, command) {
 }
 
 export default class SidebarTabs extends View {
-  // キーの命令を受ける (頭のコメントの「キーでも替わる」)
+  constructor() {
+    super();
+    this.idleSince = new Map();
+    this.hasPendingGrace = false;
+    this.lastTrayTarget = null;
+    this.mqRefreshing = false;
+    this.mqSkipTicks = 0;
+    this.lastSnapshotSig = null;
+    this.lastAttentionCount = null;
+  }
+
+  // キーの命令を受ける (頭のコメントの「キーでも替わる」) と、MQ 状態の軽量ポーリング
   init(_props, cx) {
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
         const stack = props()?.stack ?? STACK;
-        const node = find(layout(), stack);
+        const node = findNode(layout(), stack);
         const child = node ? stepTo(node, command) : null;
         if (child) {
           run("layout.select", { stack, child });
@@ -221,20 +248,125 @@ export default class SidebarTabs extends View {
         cx.notify();
       }
     });
+    if (checking() || !cx?.timer?.every) return;
+    this.refreshMq(cx);
+    cx.timer.every(MQ_POLL_EVERY, (c) => {
+      if (this.hasPendingGrace) c?.notify?.();
+      if (this.mqSkipTicks > 0) {
+        this.mqSkipTicks -= 1;
+        return;
+      }
+      this.refreshMq(c ?? cx);
+    });
+  }
+
+  publishMqSnapshot(parsed) {
+    if (checking()) return;
+    const snap = extractMqSnapshot(parsed);
+    const sig = JSON.stringify(snap);
+    if (sig !== this.lastSnapshotSig) {
+      this.lastSnapshotSig = sig;
+      try {
+        setShared(MQ_SNAPSHOT_KEY, snap);
+      } catch {
+        // 共有できなくても描画は継続
+      }
+    }
+    const problems = countSnapshotProblems(snap);
+    if (problems !== this.lastAttentionCount) {
+      this.lastAttentionCount = problems;
+      try {
+        setShared(MQ_ATTENTION_KEY, problems);
+      } catch {
+        // 共有できなくても描画は継続
+      }
+    }
+  }
+
+  refreshMq(cx) {
+    if (checking() || this.mqRefreshing) return;
+    this.mqRefreshing = true;
+    cx.spawn(async (c) => {
+      try {
+        const r = await exec("pjp", ["mq", "status", "--json"], { timeout: MQ_STATUS_TIMEOUT });
+        if (r && r.code === 0) {
+          const parsed = parseMqStatusJson(r.stdout);
+          if (parsed) {
+            this.mqSkipTicks = 0;
+            this.publishMqSnapshot(parsed);
+          } else {
+            this.mqSkipTicks = MQ_FAIL_BACKOFF_TICKS;
+          }
+        } else {
+          this.mqSkipTicks = MQ_FAIL_BACKOFF_TICKS;
+        }
+      } catch {
+        this.mqSkipTicks = MQ_FAIL_BACKOFF_TICKS;
+      } finally {
+        this.mqRefreshing = false;
+        (c ?? cx)?.notify?.();
+      }
+    });
+  }
+
+  syncTrayLayout(root, count, isRail) {
+    if (checking()) return;
+    const plan = trayLayoutPlan(root, count, isRail);
+    if (!plan.targetKey) return;
+    if (plan.commands.length === 0) {
+      this.lastTrayTarget = null;
+      return;
+    }
+    if (this.lastTrayTarget === plan.targetKey) return;
+    this.lastTrayTarget = plan.targetKey;
+    for (const [cmd, args] of plan.commands) {
+      run(cmd, args);
+    }
   }
 
   render() {
     const t = theme();
     const root = layout();
     const stack = props()?.stack ?? STACK;
-    const node = find(root, stack);
+    const node = findNode(root, stack);
     const { kids, active } = tabsOf(node);
-    const list = agents();
+    const list = agents() ?? [];
+    const ts = terminals() ?? [];
+    const sp = spaces() ?? [];
+    const ps = panes() ?? [];
+    const mqSnapshot = shared(MQ_SNAPSHOT_KEY) ?? null;
+    const now = Date.now();
+
+    const tracked = syncIdleTracker(this.idleSince, {
+      terminals: ts,
+      panes: ps,
+      agents: list,
+      mqSnapshot,
+      now,
+      stallGraceMs: STALL_GRACE_MS,
+    });
+    this.idleSince = tracked.nextMap;
+    this.hasPendingGrace = tracked.hasPendingGrace;
+
+    const attentionItems = collectAttention({
+      terminals: ts,
+      spaces: sp,
+      panes: ps,
+      agents: list,
+      mqSnapshot,
+      idleSinceMap: this.idleSince,
+      now,
+      stallGraceMs: STALL_GRACE_MS,
+    });
+    const stalledWorkers = attentionItems.filter((it) => it.kind === "mq-stalled").length;
+
+    const rail = narrow(root) ? railSpec(kids.length) : null;
+    this.syncTrayLayout(root, attentionItems.length, Boolean(rail));
+
     const blocked = list.filter((a) => a.status === "blocked").length;
-    const mqCount = mqBadgeCount(terminals(), shared(MQ_ATTENTION_KEY));
+    const mqCount = mqBadgeCount(ts, shared(MQ_ATTENTION_KEY), { stalledWorkers });
     // agents の子を隠している間は、同梱の agents の代わりに一覧の順を渡す (頭のコメント)
     if (node && active !== COUNTED && (node.children ?? []).some((c) => c.id === COUNTED)) setAgentOrder(agentOrder(list, shared("agents.sort")));
-    const rail = narrow(root) ? railSpec(kids.length) : null;
     const badgeOf = (id) => (id === COUNTED ? blocked : id === MQ_TAB ? mqCount : 0);
     return h_flex()
       .id("pjp-sidebar-tabs")
@@ -321,3 +453,4 @@ export default class SidebarTabs extends View {
       .child(n > MAX_COUNT ? `${MAX_COUNT}+` : String(n));
   }
 }
+

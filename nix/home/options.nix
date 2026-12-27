@@ -1157,7 +1157,7 @@ in
     example = true;
     description = ''
       dotfiles のキー (win/herdr-app/keys.json) と自作の mod (win/herdr-app/mods/ の pjp-prefix・pjp-worktree-remove・pjp-convo-tree・
-      pjp-mq-sidebar・pjp-sidebar-tabs・pjp-hub-panel) を、この Linux の herdr-app の home (~/.config/herdr-app) に配るか。配るのは setup の手順
+      pjp-mq-sidebar・pjp-attention-tray・pjp-sidebar-tabs・pjp-hub-panel) を、この Linux の herdr-app の home (~/.config/herdr-app) に配るか。配るのは setup の手順
       bootstrap-herdr-app (Windows の runner の herdr-app-keys・herdr-app-mods と同じ決まり。nix/README.md の
       「herdr-app (Linux) のキーと mod」)。GNOME のワークスペースを左右へ移るキーも `Ctrl+Alt+←→` から `Ctrl+Super+←→` に替える
       (layout pjp-main の `Ctrl+Alt+←→` を herdr-app に届けるため。home-manager の dconf.settings)。
