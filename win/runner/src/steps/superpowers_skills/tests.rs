@@ -78,7 +78,7 @@ fn run_step(t: &TempDir, sys: &FakeSys, agent: Agent, mode: Mode) -> (Vec<Outcom
             roots: Roots::from_home(&t.path().join("home")),
             state_dir: t.path().join("state"),
             host: parse(
-                "[tools]\nwindowsAgy = true\nwindowsChrome = true\nwindowsNodejs = true\nwindowsCodex = true\n",
+                "[tools]\nwindowsAgy = true\nwindowsChrome = true\nwindowsCodex = true\n",
                 Path::new("h.toml"),
                 Groups::embedded().unwrap(),
             )

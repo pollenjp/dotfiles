@@ -572,7 +572,7 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // mise の shims の置き場をユーザーの PATH の頭に置く (Windows にしか無い手順。mise を入れるのは ps1 の手順 mise。dotfiles-private の
         // docs/superpowers/specs/2026-12-14-win-mise-design.md)
         Box::new(mise_shims_path::MiseShimsPath),
-        // mise で全体に入れる道具 (win/mise/dotfiles-tools.toml の bottom・go) を固定した版で入れる (Windows にしか無い手順。dotfiles-private の
+        // mise で全体に入れる道具 (win/mise/dotfiles-tools.toml の bottom・go・node) を固定した版で入れる (Windows にしか無い手順。dotfiles-private の
         // docs/superpowers/specs/2026-12-16-win-go-mise-design.md)
         Box::new(mise_tools::MiseTools),
         // Orca のハブ ~/o を公開の pjp-hub.exe init --flavor orca で作り、Orca に登録する (Windows にしか無い手順。dotfiles-private の
@@ -711,7 +711,6 @@ mod tests {
                 (97, "mise"),
                 (97, "mupdf"),
                 (97, "nerd-font"),
-                (97, "nodejs"),
                 (97, "notion-app"),
                 (97, "ntn"),
                 (97, "obs-studio"),
@@ -871,7 +870,7 @@ mod tests {
         }
     }
 
-    /// 全 113 手順の `apply_after_steps()` が実在する手順 id かつ `steps::all()` 順 (`order` + `<id>.sh`) で
+    /// 全 112 手順の `apply_after_steps()` が実在する手順 id かつ `steps::all()` 順 (`order` + `<id>.sh`) で
     /// 厳密に先行する手順だけを指し、重複が無いことを検証する。
     #[test]
     fn apply_after_steps_reference_strictly_earlier_steps() {

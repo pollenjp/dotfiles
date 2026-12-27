@@ -1,4 +1,4 @@
-//! mise-tools (order 98): mise で全体に入れる道具 (`win/mise/dotfiles-tools.toml` の `[tools]`。bottom・go) を、固定した版で入れる。Windows にしか
+//! mise-tools (order 98): mise で全体に入れる道具 (`win/mise/dotfiles-tools.toml` の `[tools]`。bottom・go・node) を、固定した版で入れる。Windows にしか
 //! 無い手順で、mise を入れるのは ps1 の手順 mise (order 97。`Install-Mise.ps1`)、`dotfiles-tools.toml` を mise の conf.d に置くのは手順 files
 //! (order 90)。
 //!
@@ -12,14 +12,18 @@
 //! - 知らせるだけのこと (行の ※。終了コードに数えない):
 //!   - mise のグローバルの設定 (`mise ls --global --json`) で、道具の版が固定した版でない (`mise use -g` で書いた config.toml が勝っている・
 //!     `dotfiles-tools.toml` がまだ置かれていない)
+//!   - PATH で mise の shims (`%LOCALAPPDATA%\mise\shims`) や installs 以外の実行ファイルが優先されている (Windows では Machine PATH の旧 winget 版
+//!     `C:\Program Files\nodejs\node.exe` 等が User PATH の shims より先に評価される)
 //!   - 固定した版より新しい版がある (`mise latest <道具>`。mise の `minimum_release_age` を過ぎた版の中の最新)。確かめられなければ `!!` の
 //!     行だけを出す。`mise latest` は版の一覧の cache を使わずに引く (`LATEST_ENV`): mise 2026.12.0 は、入っていない版の `mise where`・
 //!     `mise install` で版の一覧を出た日なしで cache に書き、その cache が切れるまで (`fetch_remote_versions_cache` の 1 時間) の `mise latest`
 //!     が猶予の中の版を返す。出た日つきで引き直すと cache も書き直されるので、`where`・`install` の後に打つ
 //! - check と dry-run は読むだけ (mise の版の一覧の問い合わせは mise の cache を書く)
 
+use super::mise_shims_path::data_dir as mise_data_dir;
 use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::{Ctx, join_segments};
+use crate::link::path_key;
 use crate::process::{CommandSpec, Exit, RunResult, strip_ansi};
 use crate::report::Kind;
 use std::cmp::Ordering;
@@ -41,7 +45,7 @@ const QUERY_SECS: u64 = 60;
 /// `mise install` を待つ上限 (go は落として解くのに 20 秒ほど)
 const INSTALL_SECS: u64 = 900;
 /// 入れた後の ※ の行
-pub const INSTALLED_NOTE: &str = "shims (mise-shims-path がユーザーの PATH の頭に置く) から引ける。新しく開く端末で go version・btm --version などを打って確かめる (mise.toml で別の版を決めたディレクトリでは、その版になる)";
+pub const INSTALLED_NOTE: &str = "shims (mise-shims-path がユーザーの PATH の頭に置く) から引ける。新しく開く端末で node -v・go version・btm --version などを打って確かめる (mise.toml で別の版を決めたディレクトリでは、その版になる)";
 
 pub struct MiseTools;
 
@@ -50,7 +54,7 @@ impl Step for MiseTools {
         StepInfo {
             id: ID,
             order: 98,
-            title: "mise で全体に入れる道具 (win/mise/dotfiles-tools.toml の bottom・go など) を固定した版で入れる",
+            title: "mise で全体に入れる道具 (win/mise/dotfiles-tools.toml の bottom・go・node など) を固定した版で入れる",
             gate: Gate::Always,
             ported: true,
         }
@@ -102,6 +106,10 @@ impl Step for MiseTools {
                     Some(n) => row.note(n),
                     None => row,
                 };
+                let row = match shadow_note(ctx, name) {
+                    Some(n) => row.note(n),
+                    None => row,
+                };
                 match newer_note(ctx, &mise, name, want) {
                     Some(n) => row.note(n),
                     None => row,
@@ -111,7 +119,7 @@ impl Step for MiseTools {
     }
 
     /// 2 フェーズ apply: apply が書くのは、入っていない道具の `mise install` だけ (check の missing)。ok の行の ※ (グローバルの設定の版・
-    /// 新しい版) は知らせるだけで、apply も何もしない。--force は読まない
+    /// PATH で別の実行ファイルが優先されている知らせ・新しい版) は知らせるだけで、apply も何もしない。--force は読まない
     fn apply_decision(
         &self,
         _ctx: &Ctx,
@@ -385,6 +393,57 @@ pub fn override_note(global: &Option<serde_json::Value>, name: &str, want: &str)
     ))
 }
 
+/// `dotfiles-tools.toml` の道具名から PATH で探すコマンド名を返す (`bottom` だけ実行ファイル名が `btm`)。
+pub fn command_name(tool: &str) -> &str {
+    match tool {
+        "bottom" => "btm",
+        other => other,
+    }
+}
+
+/// `path` が `dir` の配下にあるか (Windows のパスの決まり: `/` と `\`・大文字小文字・末尾区切りを揃えて境界で比べる。
+/// 書いた形で合わなければ、両方存在するときは `canonicalize` 後でも比べる)。
+fn is_under_dir(path: &Path, dir: &Path) -> bool {
+    let check = |p: &Path, d: &Path| {
+        let pk = path_key(&p.to_string_lossy(), true);
+        let dk = path_key(&d.to_string_lossy(), true);
+        !dk.is_empty() && pk.starts_with(&format!("{dk}\\"))
+    };
+    if check(path, dir) {
+        return true;
+    }
+    match (std::fs::canonicalize(path), std::fs::canonicalize(dir)) {
+        (Ok(p), Ok(d)) => check(&p, &d),
+        _ => false,
+    }
+}
+
+/// PATH 上で mise の shims (および `mise exec` / `mise activate` が使う installs) 以外の実行ファイルが優先されていれば、その ※ の行。
+/// Windows では PC 全体の PATH (Machine PATH。例: 旧 winget 版の `C:\Program Files\nodejs\node.exe`) がユーザーの PATH (`mise\shims`) より先に評価される。
+pub fn shadow_note(ctx: &Ctx, name: &str) -> Option<String> {
+    let cmd = command_name(name);
+    let found = ctx.sys.which(cmd)?;
+    let data = mise_data_dir(ctx);
+    let shims = data.join("shims");
+    let installs = data.join("installs");
+    if is_under_dir(&found, &shims) || is_under_dir(&found, &installs) {
+        return None;
+    }
+    if name == "node" {
+        Some(format!(
+            "PATH で mise の shims ({}) より先に {} が引かれている (PC 全体の PATH はユーザーの PATH より先に評価される)。旧版 (例: winget の OpenJS.NodeJS.LTS) が優先されているため、winget uninstall --id OpenJS.NodeJS.LTS --exact 等で外してから新しく端末を開くと mise 版の node が使われる (手順は migrations/20261227-win-nodejs-to-mise.md)",
+            shims.display(),
+            found.display(),
+        ))
+    } else {
+        Some(format!(
+            "PATH で mise の shims ({}) より先に {} が引かれている (PC 全体の PATH はユーザーの PATH より先に評価される)。別の {cmd} (winget・MSI 等) を外すか PATH の並びを見直してから新しく端末を開くと mise 版の {name} が使われる",
+            shims.display(),
+            found.display(),
+        ))
+    }
+}
+
 /// 固定した版より新しい版 (mise の minimum_release_age を過ぎたもの) があれば、その ※ の行。確かめられなければ `!!` の行だけを出す。
 fn newer_note(ctx: &mut Ctx, mise: &Path, name: &str, want: &str) -> Option<String> {
     let r = run_mise(
@@ -432,7 +491,7 @@ mod tests {
     //! - 入っていれば、どの流し方でも ok で入れない
     //! - mise が PATH に無ければ winget の置き場を見る。どちらにも無ければ check は missing、apply は failed
     //! - install が落ちた・読み直して入っていなければ failed
-    //! - グローバルの設定の版が違えば・無ければ ※、新しい版があれば ※ (どちらも行の種類は変えない)
+    //! - グローバルの設定の版が違えば・無ければ ※、PATH で mise の shims/installs 以外の実行ファイルが優先されていれば ※、新しい版があれば ※ (どれも行の種類は変えない)
     //! - mise は `%USERPROFILE%` で、色を付けずに起こす
 
     use super::*;
@@ -618,7 +677,7 @@ mod tests {
     fn real_repo_tools_are_pinned_and_deployed_to_the_mise_conf_d() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
         let tools = read_tools(&repo.join("win").join("mise").join("dotfiles-tools.toml")).unwrap();
-        for want in ["bottom", "go"] {
+        for want in ["bottom", "go", "node"] {
             assert!(
                 tools.iter().any(|(n, _)| n == want),
                 "{want} を入れる: {tools:?}"
@@ -888,6 +947,136 @@ mod tests {
             installs(&sys),
             vec!["install bottom@0.15.0"],
             "未導入の bottom だけ入れる"
+        );
+    }
+
+    #[test]
+    fn notes_when_non_mise_executable_shadows_shims_on_path() {
+        let w = World::new("[tools]\nbottom = \"0.15.0\"\ngo = \"1.27.5\"\nnode = \"26.15.1\"\n");
+        let conf_d = "C:\\h\\.config\\mise\\conf.d\\dotfiles-tools.toml";
+        let mut fake = Fake::new(&["bottom@0.15.0", "go@1.27.5", "node@26.15.1"]);
+        fake.global = serde_json::json!({
+            "bottom": [{
+                "version": "0.15.0",
+                "requested_version": "0.15.0",
+                "source": { "type": "mise.toml", "path": conf_d },
+                "installed": true,
+                "active": true,
+            }],
+            "go": [{
+                "version": "1.27.5",
+                "requested_version": "1.27.5",
+                "source": { "type": "mise.toml", "path": conf_d },
+                "installed": true,
+                "active": true,
+            }],
+            "node": [{
+                "version": "26.15.1",
+                "requested_version": "26.15.1",
+                "source": { "type": "mise.toml", "path": conf_d },
+                "installed": true,
+                "active": true,
+            }],
+        })
+        .to_string();
+        fake.latest_by_tool
+            .insert("bottom".to_string(), "0.15.0".to_string());
+        fake.latest_by_tool
+            .insert("go".to_string(), "1.27.5".to_string());
+        fake.latest_by_tool
+            .insert("node".to_string(), "26.15.1".to_string());
+
+        let shims = Roots::from_home(&w.home())
+            .local_app_data
+            .join("mise")
+            .join("shims");
+        let installs_dir = Roots::from_home(&w.home())
+            .local_app_data
+            .join("mise")
+            .join("installs");
+
+        // 1. node が旧 winget 版 (Machine PATH) に乗っ取られ、bottom (btm) が別場所、go は shims から引かれる場合
+        let sys = w
+            .sys(&fake, true)
+            .with_program("node", r"C:\Program Files\nodejs\node.exe")
+            .with_program("btm", r"C:\tools\btm.exe")
+            .with_program("go", &shims.join("go.exe").to_string_lossy());
+        for mode in [Mode::Check, APPLY] {
+            let (rows, _) = w.run(&sys, mode);
+            assert_eq!(rows.len(), 3, "{mode:?} {rows:?}");
+            // bottom (btm): 汎用通知 (行の種類は Ok のまま)
+            assert_eq!(rows[0].kind, Kind::Ok, "{mode:?} {rows:?}");
+            assert_eq!(rows[0].notes.len(), 1, "{mode:?} {rows:?}");
+            assert!(
+                rows[0].notes[0].contains(r"C:\tools\btm.exe")
+                    && rows[0].notes[0].contains("別の btm")
+                    && rows[0].notes[0].contains("mise 版の bottom"),
+                "{rows:?}"
+            );
+            // go: shims 配下なので通知なし
+            assert_eq!(rows[1].kind, Kind::Ok, "{mode:?} {rows:?}");
+            assert!(rows[1].notes.is_empty(), "{mode:?} {rows:?}");
+            // node: 旧 winget 版の移行手順 (OpenJS.NodeJS.LTS) を含む通知 (行の種類は Ok のまま)
+            assert_eq!(rows[2].kind, Kind::Ok, "{mode:?} {rows:?}");
+            assert_eq!(rows[2].notes.len(), 1, "{mode:?} {rows:?}");
+            assert!(
+                rows[2].notes[0].contains(r"C:\Program Files\nodejs\node.exe")
+                    && rows[2].notes[0].contains("winget uninstall --id OpenJS.NodeJS.LTS --exact")
+                    && rows[2].notes[0].contains("migrations/20261227-win-nodejs-to-mise.md"),
+                "{rows:?}"
+            );
+        }
+
+        // 2. installs 配下 (mise exec / mise activate) や大文字小文字・区切り違いの shims は乗っ取りとみなさない
+        let sys = w
+            .sys(&fake, true)
+            .with_program(
+                "node",
+                &installs_dir
+                    .join("node")
+                    .join("26.15.1")
+                    .join("node.exe")
+                    .to_string_lossy(),
+            )
+            .with_program(
+                "go",
+                &shims
+                    .join("GO.EXE")
+                    .to_string_lossy()
+                    .to_uppercase()
+                    .replace('/', "\\"),
+            )
+            .with_program("btm", &shims.join("btm.exe").to_string_lossy());
+        let (rows, _) = w.run(&sys, Mode::Check);
+        assert!(
+            rows.iter()
+                .all(|r| r.kind == Kind::Ok && r.notes.is_empty()),
+            "{rows:?}"
+        );
+
+        // 3. MISE_DATA_DIR 指定とディレクトリ境界 (shims-old は shims 配下ではない)
+        let sys = w
+            .sys(&fake, true)
+            .with_env("MISE_DATA_DIR", r"D:\custom\mise")
+            .with_program("node", r"D:\custom\mise\shims-old\node.exe")
+            .with_program("go", r"d:/custom/mise/shims/go.exe");
+        let (rows, _) = w.run(&sys, Mode::Check);
+        assert!(
+            rows[0].notes.is_empty(),
+            "PATH に無い btm は通知しない: {rows:?}"
+        );
+        assert!(
+            rows[1].notes.is_empty(),
+            "MISE_DATA_DIR の shims 配下の go は通知しない: {rows:?}"
+        );
+        assert_eq!(
+            rows[2].notes.len(),
+            1,
+            "shims-old は shims 配下ではないので通知する: {rows:?}"
+        );
+        assert!(
+            rows[2].notes[0].contains(r"D:\custom\mise\shims-old\node.exe"),
+            "{rows:?}"
         );
     }
 }

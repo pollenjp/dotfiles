@@ -2492,7 +2492,7 @@ mod tests {
     }
 
     /// runner が手順の gate で読む道具 (Nix の lib/groups.nix の runnerTools と同じ。最後の pjpPrivateRepos・windowsGh は runner だけが読む道具)
-    const RUNNER_TOOLS: [&str; 54] = [
+    const RUNNER_TOOLS: [&str; 53] = [
         "windowsClaudeCode",
         "windowsHerdr",
         "windowsT3Code",
@@ -2536,7 +2536,6 @@ mod tests {
         "windowsLine",
         "windowsGoogleDrive",
         "windowsGeminiDesktop",
-        "windowsNodejs",
         "windowsPower",
         "windowsGoogleImeOnly",
         "windowsUtf8Locale",
@@ -3028,11 +3027,10 @@ mod tests {
     /// privateSkills は pjpPrivateRepos と 3 agent のいずれかが必要。devTracker は privateSkills が必要。
     #[test]
     fn hub_needs_claude_code_and_herdr() {
-        // minimum に 3 つを足したホスト (pjpPrivateRepos は既定の off) は通る (agy や codex でも通る。windowsAgy は windowsNodejs と
-        // windowsChrome も必須)
+        // minimum に 3 つを足したホスト (pjpPrivateRepos は既定の off) は通る (agy や codex でも通る。windowsAgy は windowsChrome も必須)
         for (agent, extra) in [
             ("windowsClaudeCode", ""),
-            ("windowsAgy", "windowsNodejs = true\nwindowsChrome = true\n"),
+            ("windowsAgy", "windowsChrome = true\n"),
             ("windowsCodex", ""),
         ] {
             let h = host(&format!(
@@ -3047,42 +3045,20 @@ mod tests {
             .unwrap();
             assert!(h.tool("privateSkills"));
         }
-        // windowsAgy は windowsNodejs と windowsChrome (/browser 用) が必須。minimum ではどちらも既定で off なので、書かなければ 2 行
-        // (要る道具の名前の順) で止まる。runner は要る道具を自動で on にしない
+        // windowsAgy は windowsChrome (/browser 用) が必須。minimum では既定で off なので、書かなければ止まる。runner は要る道具を自動で on にしない
         let e = host("[tools]\nwindowsAgy = true\n").unwrap_err();
-        let lines: Vec<&str> = e.lines().collect();
-        assert_eq!(lines.len(), 2, "{e}");
-        assert!(
-            lines[0].starts_with(
-                "h.toml: [tools] windowsChrome が off (グループ minimum の既定) なのに、それを要る道具が on です: windowsAgy ("
-            ),
-            "{e}"
-        );
-        assert!(
-            lines[1].starts_with(
-                "h.toml: [tools] windowsNodejs が off (グループ minimum の既定) なのに、それを要る道具が on です: windowsAgy ("
-            ),
-            "{e}"
-        );
-        // windowsNodejs だけを足しても、windowsChrome (minimum の既定の off) で止まる
-        let e = host("[tools]\nwindowsAgy = true\nwindowsNodejs = true\n").unwrap_err();
         assert_eq!(
             e,
             "h.toml: [tools] windowsChrome が off (グループ minimum の既定) なのに、それを要る道具が on です: windowsAgy (Antigravity (agy) の /browser がローカルの Google Chrome (v144+) へ接続する)。[tools] に windowsChrome = true を書くか、その道具を false にしてください (dotfiles の win/README.md の「ホストの値」)"
         );
-        let e = host("[tools]\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = false\n")
-            .unwrap_err();
+        let e = host("[tools]\nwindowsAgy = true\nwindowsChrome = false\n").unwrap_err();
         assert!(
             e.starts_with(
                 "h.toml: [tools] windowsChrome が off (ホストの値) なのに、それを要る道具が on です: windowsAgy ("
             ),
             "{e}"
         );
-        assert!(
-            host("[tools]\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\n")
-                .is_ok()
-        );
-        assert!(host("group = \"all\"\n[tools]\nwindowsNodejs = false\n").is_err());
+        assert!(host("[tools]\nwindowsAgy = true\nwindowsChrome = true\n").is_ok());
         assert!(host("group = \"all\"\n[tools]\nwindowsChrome = false\n").is_err());
         let e = host("[tools]\nwindowsClaudeCode = true\nherdrHub = true\n").unwrap_err();
         assert_eq!(
@@ -3127,19 +3103,19 @@ mod tests {
     fn legacy_aliases_and_conflicts() {
         // claudePrivateSkills のみ → privateSkills として受理
         let h = host(
-            "[tools]\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\npjpPrivateRepos = true\nwindowsGh = true\nclaudePrivateSkills = true\n",
+            "[tools]\nwindowsAgy = true\nwindowsChrome = true\npjpPrivateRepos = true\nwindowsGh = true\nclaudePrivateSkills = true\n",
         )
         .unwrap();
         assert!(h.tool("privateSkills"));
         // 同じ値なら両方書いても通る
         let h = host(
-            "[tools]\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\nclaudePrivateSkills = true\n",
+            "[tools]\nwindowsAgy = true\nwindowsChrome = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\nclaudePrivateSkills = true\n",
         )
         .unwrap();
         assert!(h.tool("privateSkills"));
         // 異なる値なら明確なエラー
         let e = host(
-            "[tools]\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\nclaudePrivateSkills = false\n",
+            "[tools]\nwindowsAgy = true\nwindowsChrome = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\nclaudePrivateSkills = false\n",
         )
         .unwrap_err();
         assert!(

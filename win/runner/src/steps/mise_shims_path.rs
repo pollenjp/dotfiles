@@ -30,8 +30,8 @@ pub const DEFAULT_SHIMS_REL: &str = "mise/shims";
 /// 足した・移した後の ※ の行
 pub const NEW_TERMINAL_NOTE: &str = "PATH は新しく開く端末から効く。開いている端末 (herdr-app の中の端末・PowerShell) と、動いている herdr-app・Claude Code には効かないので、開き直してから mise.toml のあるディレクトリで python などを打つ";
 
-/// mise の shims の置き場 (mise と同じ決め方。モジュールの頭の説明)
-pub fn shims_dir(ctx: &Ctx) -> PathBuf {
+/// mise の data dir (mise と同じ決め方: 環境変数 `MISE_DATA_DIR` → `XDG_DATA_HOME/mise` → `%LOCALAPPDATA%\mise`。空の値は無いとみる)
+pub fn data_dir(ctx: &Ctx) -> PathBuf {
     let var = |name: &str| {
         ctx.sys
             .env(name)
@@ -40,8 +40,12 @@ pub fn shims_dir(ctx: &Ctx) -> PathBuf {
     };
     var("MISE_DATA_DIR")
         .or_else(|| var("XDG_DATA_HOME").map(|d| d.join("mise")))
-        .map(|data| data.join("shims"))
-        .unwrap_or_else(|| join_segments(&ctx.roots.local_app_data, DEFAULT_SHIMS_REL))
+        .unwrap_or_else(|| join_segments(&ctx.roots.local_app_data, "mise"))
+}
+
+/// mise の shims の置き場 (mise と同じ決め方。モジュールの頭の説明)
+pub fn shims_dir(ctx: &Ctx) -> PathBuf {
+    data_dir(ctx).join("shims")
 }
 
 pub struct MiseShimsPath;

@@ -968,7 +968,7 @@ let
           }
         ) runnerRows
         # Windows の runner だけが読む道具 (Windows のアプリと設定の windowsXxx・pjpPrivateRepos・windowsGh)。効く条件は表の requires (runner の
-        # 道具の key) と、runner の止める条件 (pjpPrivateRepos は windowsGh が要る・windowsAgy は windowsNodejs と windowsChrome が要る) の depReq
+        # 道具の key) と、runner の止める条件 (pjpPrivateRepos は windowsGh が要る・windowsAgy は windowsChrome が要る) の depReq
         ++ map (
           r:
           let
