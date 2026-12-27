@@ -1,0 +1,8 @@
+# pjp mq の、このホストだけの値 (手元の ~/.config/pjp/mq.host.toml)。共通の設定 mq.toml より先に読む。
+# dotfiles がホストの値 (Nix は dotfiles.mq.worker、Windows は [mq.worker]) から書く。手で直さず、ホストの値を直して配り直す。
+schema = 1
+
+[release.worker]
+cli = "claude"
+model = "claude-opus-5-6"
+effort = "high"

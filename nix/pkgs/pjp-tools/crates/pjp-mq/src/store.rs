@@ -20,7 +20,7 @@
 //! 錠を両方取るときは `lock` → `state.lock` の順 (lib.rs)。
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -34,8 +34,9 @@ use pjp_hc_child::mqbox::{
 use serde_json::Value;
 
 use crate::model::{
-    CallerInfo, CircuitState, EventKind, Intent, IntentRecord, Lease, LeasePurpose, Level,
-    MergeMethod, OutboxEvent, ReleaseMode, RepoKey, USER_CONFIG, UserConfig, View, iso, jst_date,
+    CallerInfo, CircuitState, EventKind, HOST_CONFIG, HostWorker, Intent, IntentRecord, Lease,
+    LeasePurpose, Level, MergeMethod, OutboxEvent, ReleaseMode, RepoKey, USER_CONFIG, UserConfig,
+    View, iso, jst_date,
 };
 
 const INTENTS: &str = "intents.jsonl";
@@ -103,6 +104,8 @@ pub struct Store {
     boxes: Boxes,
     /// 手元の設定 (`<XDG_CONFIG_HOME>/pjp/mq.toml`) の場所。
     config: PathBuf,
+    /// その隣の、このホストだけの設定 (`mq.host.toml`) の場所。
+    host_config: PathBuf,
 }
 
 impl Store {
@@ -110,6 +113,7 @@ impl Store {
         Ok(Self {
             boxes: Boxes::at(&r.state_dir()?),
             config: r.config_dir()?.join(USER_CONFIG),
+            host_config: r.config_dir()?.join(HOST_CONFIG),
         })
     }
 
@@ -141,14 +145,16 @@ impl Store {
         }
     }
 
-    /// 手元の設定 (無ければ空)。
+    /// このホストだけの設定 (`mq.toml` の隣の `mq.host.toml`) の場所。
+    pub fn host_config(&self) -> &Path {
+        &self.host_config
+    }
+
+    /// 手元の設定 (`mq.toml` と `mq.host.toml`。無ければ空)。どちらかが壊れていれば失敗。
     pub fn user_config(&self) -> Result<UserConfig> {
-        let at = self.config.display().to_string();
-        match std::fs::read(&self.config) {
-            Ok(b) => UserConfig::parse(&pjp_core::text::decode_text(&b), &at),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(UserConfig::default()),
-            Err(e) => Err(Error::io(format!("{at} を読めません"), &e)),
-        }
+        let mut out = read_config(&self.config, UserConfig::parse)?.unwrap_or_default();
+        out.host = read_config(&self.host_config, HostWorker::parse)?;
+        Ok(out)
     }
 
     /// 常駐の錠。
@@ -264,6 +270,16 @@ impl Store {
             .collect();
         names.sort();
         names.last().map(|n| dir.join(n))
+    }
+}
+
+/// 設定のファイル `path` を読んで `parse` に渡す (`parse` の 2 つ目は、誤りの文に出す場所)。無ければ None。
+fn read_config<T>(path: &Path, parse: impl Fn(&str, &str) -> Result<T>) -> Result<Option<T>> {
+    let at = path.display().to_string();
+    match std::fs::read(path) {
+        Ok(b) => parse(&pjp_core::text::decode_text(&b), &at).map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(Error::io(format!("{at} を読めません"), &e)),
     }
 }
 
@@ -674,6 +690,7 @@ mod tests {
     //! - 札は 1 枚だけで、期限の切れた札は無いのと同じ。同じ持ち主は延ばせる
     //! - 待っている印は、持っている間だけ立ち、落ちた process の印は片付ける
     //! - 形の版の新しい依頼のファイルは失敗し、書き換えない
+    //! - 手元の設定は、共通の mq.toml と、このホストだけの mq.host.toml の両方を読む (どちらも無くてよい。壊れていれば失敗)
 
     use super::*;
     use crate::testutil::{Fake, at, caller, merge, record, release};
@@ -876,6 +893,36 @@ mod tests {
         let (lines, bad) = read_jsonl(&path, None).unwrap();
         assert_eq!((lines.len(), bad), (1, 0));
         assert_eq!(lines[0]["what"], "tick");
+    }
+
+    #[test]
+    fn user_config_reads_both_files() {
+        let f = Fake::quiet();
+        let store = Store::open(&f).unwrap();
+        let write = |name: &str, body: &str| {
+            std::fs::create_dir_all(f.config()).unwrap();
+            std::fs::write(f.config().join(name), body).unwrap();
+        };
+        assert_eq!(store.user_config().unwrap(), UserConfig::default());
+        assert_eq!(store.host_config(), f.config().join("mq.host.toml"));
+
+        // このホストだけの値 (BOM つきも) は、共通の設定が無くても読む
+        let sample = crate::model::HOST_CONFIG_SAMPLE;
+        write("mq.host.toml", &format!("\u{feff}{sample}"));
+        let host = store.user_config().unwrap().host.unwrap();
+        assert_eq!(host.model, "claude-opus-5-6");
+        assert!(host.deployed);
+        write("mq.toml", "schema = 1\n[worker]\nidle_seconds = 60\n");
+        let both = store.user_config().unwrap();
+        assert_eq!((both.idle_seconds, both.host), (Some(60), Some(host)));
+
+        // 壊れていれば、共通の設定が壊れているときと同じく失敗にする
+        write(
+            "mq.host.toml",
+            "schema = 1\n[release.worker]\ncli = \"claude\"\n",
+        );
+        let e = store.user_config().unwrap_err();
+        assert!(e.message().contains("mq.host.toml"), "{e}");
     }
 
     #[test]
