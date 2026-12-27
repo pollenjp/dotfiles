@@ -6421,7 +6421,7 @@ pjp mq submit merge owner/repo 12 --head <承認した head>   # ユーザーが
 pjp mq submit release owner/repo --requires 12            # ほかとまとめて 1 回で出す（単独なら --mode now）
 pjp mq wait owner/repo --mine                # 知らせを待つ。終了コードの意味は pjp mq --help
 pjp mq lease release owner/repo --purpose release         # 番の札を返す（済んだときも、できずに止めるときも）
-pjp mq status owner/repo                     # 待っているもの・占有札・進めないわけ
+pjp mq status [owner/repo] [--compact] [--all] [--json]  # キューの実行順・占有札の作業状況 (URL・CI)・待ち理由 (--compact で簡潔表示、--all で idle も展開)
 pjp mq pause owner/repo                      # 止める（動かすのは resume）
 pjp mq doctor owner/repo                     # gh・hc・設定を確かめ、効いている設定を出す
 ```

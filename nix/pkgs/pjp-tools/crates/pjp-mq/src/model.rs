@@ -848,14 +848,106 @@ impl CircuitState {
     }
 }
 
+/// CI チェックのサマリ (`view.json` 表示用。`advisory_checks` は含めない)。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CheckSummaryView {
+    pub pass: usize,
+    pub pending: usize,
+    pub fail: usize,
+    /// 実行中の check 名 (先頭の一部)。
+    pub pending_names: Vec<String>,
+    /// 失敗した check 名 (先頭の一部)。
+    pub failed_names: Vec<String>,
+}
+
+impl CheckSummaryView {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "pass": self.pass,
+            "pending": self.pending,
+            "fail": self.fail,
+            "pending_names": self.pending_names,
+            "failed_names": self.failed_names,
+        })
+    }
+}
+
+/// PR の番号・タイトル・URL (`view.json` 表示用)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrLinkView {
+    pub number: u64,
+    pub title: Option<String>,
+    pub url: Option<String>,
+}
+
+impl PrLinkView {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "number": self.number,
+            "title": self.title,
+            "url": self.url,
+        })
+    }
+}
+
+/// 占有札または自動 release 処理が進行中の作業詳細 (`view.json` 表示用)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeaseActivityView {
+    /// 作業種別 (`"bump_pr"`・`"bot_release_pr"`・`"merged_bump_pr"`・`"workflow"`・`"creating_bump_pr"`・`"merge_pr"`)。
+    pub kind: String,
+    /// 作業状態の 1 行要約。
+    pub summary: String,
+    /// 対象 PR 番号 (版上げ PR・bot release PR・merge 対象 PR)。
+    pub pr: Option<u64>,
+    /// 対象 PR のタイトル (制御文字除去済み)。
+    pub title: Option<String>,
+    /// 対象 PR または workflow run の URL。
+    pub url: Option<String>,
+    /// 対象 PR が draft か。
+    pub is_draft: bool,
+    /// 対象 PR が競合しているか。
+    pub conflicting: bool,
+    /// CI サマリ (対象 PR または main head)。
+    pub checks: Option<CheckSummaryView>,
+    /// workflow 名 (`workflow-dispatch`・`release_workflow`)。
+    pub workflow: Option<String>,
+    /// workflow 状態 (`"pending"`・`"pass"`・`"fail"`)。
+    pub workflow_status: Option<String>,
+    /// 関連タグ名 (タグ作成後の `release_workflow` 待ちなど)。
+    pub tag: Option<String>,
+    /// 対象の `requires` PR 一覧 (`creating_bump_pr` や workflow 待ちなど)。
+    pub require_prs: Vec<PrLinkView>,
+}
+
+impl LeaseActivityView {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "kind": self.kind,
+            "summary": self.summary,
+            "pr": self.pr,
+            "title": self.title,
+            "url": self.url,
+            "is_draft": self.is_draft,
+            "conflicting": self.conflicting,
+            "checks": self.checks.as_ref().map(CheckSummaryView::to_json),
+            "workflow": self.workflow,
+            "workflow_status": self.workflow_status,
+            "tag": self.tag,
+            "require_prs": self.require_prs.iter().map(PrLinkView::to_json).collect::<Vec<_>>(),
+        })
+    }
+}
+
 /// 待っている merge 1 件の見せ方。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeView {
     pub pr: u64,
     pub url: Option<String>,
+    pub title: Option<String>,
     pub head: String,
     /// 今どうなっているか (1 行)。
     pub state: String,
+    pub checks: Option<CheckSummaryView>,
     pub approved_at: Timestamp,
     pub expires_at: Timestamp,
     pub intent_ids: Vec<String>,
@@ -868,6 +960,7 @@ pub struct ReleaseView {
     pub intent_id: String,
     pub mode: ReleaseMode,
     pub requires: Vec<u64>,
+    pub require_prs: Vec<PrLinkView>,
     pub state: String,
     pub approved_at: Timestamp,
     pub expires_at: Timestamp,
@@ -882,6 +975,10 @@ pub struct View {
     pub repo: String,
     pub paused: bool,
     pub lease: Option<Lease>,
+    /// 生きた占有札が進行中の作業詳細。
+    pub lease_activity: Option<LeaseActivityView>,
+    /// 占有札は無いが自動進行中の release 作業 (開いている版上げ PR の CI 待ちなど)。
+    pub release_activity: Option<LeaseActivityView>,
     pub pending_merges: Vec<MergeView>,
     pub pending_releases: Vec<ReleaseView>,
     /// 次の 1 手を始めないわけ (始めたなら None)。
@@ -893,17 +990,20 @@ pub struct View {
 // dotfiles-ref.LINT.IfChange(mq-view)
 impl View {
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut v = json!({
             "schema": SCHEMA,
             "updated_at": iso(self.updated_at),
             "repo": self.repo,
             "paused": self.paused,
             "lease": self.lease.as_ref().map(Lease::to_json),
+            "lease_activity": self.lease_activity.as_ref().map(LeaseActivityView::to_json),
             "pending_merges": self.pending_merges.iter().map(|m| json!({
                 "pr": m.pr,
                 "url": m.url,
+                "title": m.title,
                 "head": m.head,
                 "state": m.state,
+                "checks": m.checks.as_ref().map(CheckSummaryView::to_json),
                 "approved_at": iso(m.approved_at),
                 "expires_at": iso(m.expires_at),
                 "intent_ids": m.intent_ids,
@@ -913,6 +1013,7 @@ impl View {
                 "intent_id": r.intent_id,
                 "mode": r.mode.name(),
                 "requires": r.requires,
+                "require_prs": r.require_prs.iter().map(PrLinkView::to_json).collect::<Vec<_>>(),
                 "state": r.state,
                 "approved_at": iso(r.approved_at),
                 "expires_at": iso(r.expires_at),
@@ -920,7 +1021,11 @@ impl View {
             })).collect::<Vec<_>>(),
             "waiting_reason": self.waiting_reason,
             "next_eval_at": self.next_eval_at.map(iso),
-        })
+        });
+        if let Some(ra) = &self.release_activity {
+            v["release_activity"] = ra.to_json();
+        }
+        v
     }
 }
 // dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-hc-child/src/push/mq.rs:mq-view)

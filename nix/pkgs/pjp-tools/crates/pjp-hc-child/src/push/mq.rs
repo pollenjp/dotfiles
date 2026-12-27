@@ -325,6 +325,8 @@ fn build_repo_entry(
     ctx: &MqContext,
     now: Timestamp,
 ) -> Option<Value> {
+    // panel 側の要約は基本フィールド (repo・paused・lease・pending_merges・pending_releases・waiting_reason・next_eval_at)
+    // のみを使い、リッチ表示向けの追加フィールド (lease_activity・release_activity・title・checks・require_prs) は後方互換で無視する
     let view = read_json(&repo_box.dir.join(VIEW_FILE)).ok()??;
     let slug = view["repo"]
         .as_str()
@@ -899,5 +901,87 @@ mod tests {
         let hc_ctx = MqContext::for_terminal("host-a/t8", None);
         assert!(lease_owner_matches("hc:host-a/t8", &hc_ctx));
         assert!(lease_owner_matches("hc:other/t8", &hc_ctx));
+    }
+
+    #[test]
+    fn ignores_rich_view_fields_backwards_compatibly() {
+        let f = Fake::new(|a| fail(127, &a.join(" ")));
+        let now = f.now().unwrap();
+        let expires = Timestamp {
+            secs: now.secs + 600,
+            nanos: 0,
+        };
+        write_view(
+            &f,
+            "github.com/example/demo",
+            &json!({
+                "schema": 1,
+                "updated_at": crate::mqbox::iso(now),
+                "repo": "github.com/example/demo",
+                "paused": false,
+                "lease": {
+                    "schema": 1,
+                    "owner": "mq-worker:t99",
+                    "purpose": "release",
+                    "acquired_at": crate::mqbox::iso(now),
+                    "expires_at": crate::mqbox::iso(expires),
+                    "reason": "bump",
+                    "intent_ids": ["r1"]
+                },
+                "lease_activity": {
+                    "kind": "bump_pr",
+                    "summary": "版上げ PR の CI 実行中",
+                    "pr": 30,
+                    "title": "chore(release): v1.2.0",
+                    "url": "https://github.com/example/demo/pull/30",
+                    "is_draft": false,
+                    "conflicting": false,
+                    "checks": {
+                        "pass": 3,
+                        "pending": 1,
+                        "fail": 0,
+                        "pending_names": ["ci / test"],
+                        "failed_names": []
+                    },
+                    "workflow": null,
+                    "workflow_status": null,
+                    "tag": null,
+                    "require_prs": []
+                },
+                "pending_merges": [{
+                    "pr": 12,
+                    "url": "https://github.com/example/demo/pull/12",
+                    "title": "feat: add demo",
+                    "head": "a".repeat(40),
+                    "state": "CI 待ち",
+                    "checks": {"pass": 2, "pending": 1, "fail": 0, "pending_names": ["ci / build"], "failed_names": []},
+                    "approved_at": crate::mqbox::iso(now),
+                    "expires_at": crate::mqbox::iso(expires),
+                    "intent_ids": ["m1"],
+                    "callers": ["ABC-1 (t8)"]
+                }],
+                "pending_releases": [{
+                    "intent_id": "r1",
+                    "mode": "train",
+                    "requires": [12],
+                    "require_prs": [{"number": 12, "title": "feat: add demo", "url": "https://github.com/example/demo/pull/12"}],
+                    "state": "#12 の merge を待つ",
+                    "approved_at": crate::mqbox::iso(now),
+                    "expires_at": crate::mqbox::iso(expires),
+                    "caller": "ABC-1 (t8)"
+                }],
+                "waiting_reason": "版上げ PR #30 が開いている",
+                "next_eval_at": null,
+            }),
+        );
+        let ctx = MqContext::for_terminal("t8", Some("ABC-1"));
+        let out = inject(&f, &base_panel(), &ctx);
+        let problems = pjp_panel_schema::check(&out);
+        assert!(problems.is_empty(), "{problems:?}\n{out:#}");
+        let repos = out["sections"][1]["repos"].as_array().unwrap();
+        assert_eq!(repos.len(), 1);
+        assert_eq!(repos[0]["lease"], "release (mq-worker)");
+        assert_eq!(repos[0]["merges"][0]["label"], "#12");
+        assert_eq!(repos[0]["releases"][0]["label"], "release (#12)");
     }
 }

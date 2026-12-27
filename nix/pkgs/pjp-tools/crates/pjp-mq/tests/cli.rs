@@ -73,6 +73,9 @@ fn reads_without_github_or_hc_and_writes_nothing() {
         &[][..],
         &["--version"][..],
         &["status"][..],
+        &["status", "--compact"][..],
+        &["status", "--all"][..],
+        &["status", "--json"][..],
         &["events"][..],
         &["log"][..],
     ] {
@@ -84,6 +87,10 @@ fn reads_without_github_or_hc_and_writes_nothing() {
             text(&out.stderr)
         );
         assert!(!out.stdout.is_empty(), "{args:?}");
+        assert!(
+            !text(&out.stdout).contains('\x1b'),
+            "非 TTY の出力に ANSI コードを含めない: {args:?}"
+        );
     }
     let written: Vec<_> = std::fs::read_dir(h.path("home")).unwrap().collect();
     assert!(written.is_empty(), "{written:?}");

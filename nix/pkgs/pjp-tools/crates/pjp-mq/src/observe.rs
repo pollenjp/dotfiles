@@ -1086,6 +1086,8 @@ fn latest(checks: impl Iterator<Item = (String, CheckObs)>) -> Vec<CheckObs> {
 pub struct CheckSummary {
     /// 数えた check の数 (advisory も)。
     pub total: usize,
+    /// 通った必須 check の数 (`advisory` を除く)。
+    pub pass: usize,
     pub failed: Vec<String>,
     pub pending: Vec<String>,
     /// 最後に終わった check の時刻。
@@ -1104,7 +1106,7 @@ pub fn summarize_checks(checks: &[CheckObs], advisory: &[String]) -> CheckSummar
             continue;
         }
         match c.result {
-            CheckResult::Pass => {}
+            CheckResult::Pass => s.pass += 1,
             CheckResult::Pending => s.pending.push(c.label()),
             CheckResult::Fail => s.failed.push(c.label()),
         }

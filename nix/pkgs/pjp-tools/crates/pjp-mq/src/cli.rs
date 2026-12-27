@@ -25,6 +25,8 @@ use crate::store::{RepoStore, Store, new_id};
 use crate::who::{self, Me, OFF_ENV};
 use crate::worker::{self, WaitOptions, Worker, mark};
 
+mod status;
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Release の exe に埋める key (入口 `pjp --version` と同じ値。手元と Nix の build は空)。
 const KEY: Option<&str> = option_env!("PJP_TOOLS_KEY");
@@ -54,7 +56,8 @@ pjp mq — 同じ repo の PR の merge と release を、複数の会話から 
          待つものが無ければ、前に届いた知らせを言い直して、その番号で終わる。終了コード: 0 merge・release が済んだ /
          20 PR を直す / 21 承認の後に head が替わった / 22 GitHub の決まりで進めない / 23 人の判断が要る / 24 依頼が終わった
          (期限切れ・取り消し・閉じた) / 30 この会話が release する番 / 31 この会話が merge する番 / 124 時間切れ (続けて待つなら打ち直す)
-  pjp mq status [<R>] [--json]             待っている依頼・占有札・進めないわけ
+  pjp mq status [<R>] [--compact] [--all] [--json]
+         待っている依頼・占有札・進行中の作業を縦番号キューで表示 (--compact は従来の簡潔表示、--all は idle な repo も展開)
   pjp mq events [<R>] [--mine] [--ack] [--all] [--json]
          知らせの一覧。--mine はこの会話宛てで読んでいないもの (--all で読んだものも)、--ack は読んだことにする
   pjp mq flush [<R>]                       まとめの release を、続く依頼を待たずに出す
@@ -80,10 +83,21 @@ PJP_MQ=off を立てた端末では依頼を断る (前からの手順で進め�
 ";
 
 pub fn main(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
-    exit::report("pjp mq", run(r, args, out), err)
+    main_with_tty(r, args, false, out, err)
 }
 
-fn run(r: &dyn Runner, argv: &[String], out: &mut dyn Write) -> Result<u8> {
+/// 標準出力が端末 (`is_tty`) かを受け取って実行する (既定では非端末扱い)。
+pub fn main_with_tty(
+    r: &dyn Runner,
+    args: &[String],
+    is_tty: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    exit::report("pjp mq", run(r, args, is_tty, out), err)
+}
+
+fn run(r: &dyn Runner, argv: &[String], is_tty: bool, out: &mut dyn Write) -> Result<u8> {
     let Some((sub, rest)) = argv.split_first() else {
         let _ = write!(out, "{USAGE}");
         return Ok(exit::OK);
@@ -109,7 +123,7 @@ fn run(r: &dyn Runner, argv: &[String], out: &mut dyn Write) -> Result<u8> {
             )),
         },
         "wait" => wait(r, rest, out),
-        "status" => status(r, rest, out),
+        "status" => status::run(r, rest, is_tty, out),
         "events" => events(r, rest, out),
         "flush" => flush(r, rest, out),
         "cancel" => cancel(r, rest, out),
@@ -582,178 +596,6 @@ fn wait(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
         json: p.flag("--json"),
     };
     worker::wait(r, out, &Me::look(r).caller, &opts)
-}
-
-fn status(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
-    let p = Line::read(rest, &["--json"], &[])?;
-    p.none_left()?;
-    let store = Store::open(r)?;
-    let now = r.now()?;
-    let mut all = Vec::new();
-    for repo in p.repos(&store) {
-        let (state, view) = match repo.load(&store, now).and_then(|s| Ok((s, repo.view()?))) {
-            Ok((s, v)) => (s, v.unwrap_or(Value::Null)),
-            // 名指しなら失敗。全部を見せるときは、読めない repo がほかを隠さない
-            Err(e) if p.repo.is_some() => return Err(e),
-            Err(e) => {
-                all.push(json!({"repo": repo.key.slug(), "error": e.message()}));
-                continue;
-            }
-        };
-        // 写しは前の回のもの。依頼と札は、今の手元のものを見せる
-        let states = |list: &str, key: &str, id: &Value| -> String {
-            view[list]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|v| v[key] == *id)
-                .and_then(|v| v["state"].as_str())
-                .unwrap_or("まだ見ていない")
-                .to_owned()
-        };
-        let merges: Vec<Value> = state
-            .pending_merges()
-            .iter()
-            .map(|m| {
-                json!({
-                    "pr": m.pr, "head": m.head, "approved_at": iso(m.approved_at), "expires_at": iso(m.expires_at),
-                    "intent_ids": m.intent_ids, "callers": m.callers.iter().map(CallerInfo::label).collect::<Vec<_>>(),
-                    "state": states("pending_merges", "pr", &json!(m.pr)),
-                })
-            })
-            .collect();
-        let releases: Vec<Value> = state
-            .pending_releases()
-            .iter()
-            .map(|q| {
-                json!({
-                    "intent_id": q.id, "mode": q.mode.name(), "requires": q.requires,
-                    "approved_at": iso(q.approved_at), "expires_at": iso(q.expires_at), "caller": q.caller.label(),
-                    "state": states("pending_releases", "intent_id", &json!(q.id)),
-                })
-            })
-            .collect();
-        let lease = state.lease.as_ref().filter(|l| l.alive(now));
-        let c = &state.circuit;
-        all.push(json!({
-            "repo": repo.key.slug(),
-            "paused": c.paused,
-            "pause_reason": c.pause_reason,
-            "merge_breaker": c.merge_breaker.open.then(|| c.merge_breaker.error.clone()),
-            "release_breaker": c.release_breaker.open.then(|| c.release_breaker.error.clone()),
-            "lease": lease.map(Lease::to_json),
-            "pending_merges": merges,
-            "pending_releases": releases,
-            "waiting_reason": view["waiting_reason"],
-            "next_eval_at": view["next_eval_at"],
-            "viewed_at": view["updated_at"],
-            "bad_lines": state.bad_lines,
-        }));
-    }
-    let alive = store.worker_alive()?;
-    if p.flag("--json") {
-        let _ = writeln!(out, "{}", json!({"worker": alive, "repos": all}));
-        return Ok(exit::OK);
-    }
-    let _ = writeln!(
-        out,
-        "常駐: {}",
-        if alive {
-            "動いている"
-        } else {
-            "動いていない (submit・wait が起こす)"
-        }
-    );
-    for v in &all {
-        show_status(out, v);
-    }
-    if all.is_empty() {
-        let _ = writeln!(out, "待っている依頼は無い");
-    }
-    Ok(exit::OK)
-}
-
-fn show_status(out: &mut dyn Write, v: &Value) {
-    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
-    let time = |v: &Value| text(v).get(11..16).unwrap_or("--:--").to_owned();
-    let list = |v: &Value| -> Vec<Value> { v.as_array().cloned().unwrap_or_default() };
-    let _ = writeln!(out, "{}", text(&v["repo"]));
-    if let Some(why) = v["error"].as_str() {
-        let _ = writeln!(out, "  !! 読めない: {why}");
-        return;
-    }
-    if v["paused"] == json!(true) {
-        let _ = writeln!(out, "  止めてある (pause): {}", text(&v["pause_reason"]));
-    }
-    for (k, name) in [("merge_breaker", "merge"), ("release_breaker", "release")] {
-        if !v[k].is_null() {
-            let _ = writeln!(
-                out,
-                "  {name} の遮断器が開いている: {} (直したら pjp mq resume)",
-                text(&v[k])
-            );
-        }
-    }
-    if !v["lease"].is_null() {
-        let l = &v["lease"];
-        let _ = writeln!(
-            out,
-            "  札: {} ({}・持ち主 {}・{} まで)",
-            text(&l["purpose"]),
-            text(&l["reason"]),
-            text(&l["owner"]),
-            time(&l["expires_at"])
-        );
-    }
-    let merges = list(&v["pending_merges"]);
-    for m in &merges {
-        let who: Vec<String> = list(&m["callers"]).iter().map(&text).collect();
-        let _ = writeln!(
-            out,
-            "  merge #{} (head {}): {} — {} に {} が承認",
-            m["pr"],
-            short(&text(&m["head"])),
-            text(&m["state"]),
-            time(&m["approved_at"]),
-            who.join("・")
-        );
-    }
-    let releases = list(&v["pending_releases"]);
-    for q in &releases {
-        let prs: Vec<u64> = list(&q["requires"])
-            .iter()
-            .filter_map(Value::as_u64)
-            .collect();
-        let mode = if q["mode"] == "now" {
-            "単独"
-        } else {
-            "まとめる"
-        };
-        let _ = writeln!(
-            out,
-            "  release {} ({mode}): {} — {} に {} が承認",
-            numbers(&prs),
-            text(&q["state"]),
-            time(&q["approved_at"]),
-            text(&q["caller"])
-        );
-    }
-    if merges.is_empty() && releases.is_empty() {
-        let _ = writeln!(out, "  待っている依頼は無い");
-    } else if let Some(why) = v["waiting_reason"].as_str() {
-        let _ = writeln!(
-            out,
-            "  進めないわけ: {why} ({} に見た)",
-            time(&v["viewed_at"])
-        );
-    }
-    if v["bad_lines"].as_u64().is_some_and(|n| n > 0) {
-        let _ = writeln!(
-            out,
-            "  !! 読めない行が {} 行ある (承認として扱わない)",
-            v["bad_lines"]
-        );
-    }
 }
 
 fn events(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
@@ -1324,6 +1166,8 @@ fn switch(r: &dyn Runner, rest: &[String], out: &mut dyn Write, pause: bool) -> 
                     repo: repo.key.slug(),
                     paused: pause,
                     lease: state.lease.filter(|l| l.alive(now)),
+                    lease_activity: None,
+                    release_activity: None,
                     pending_merges: Vec::new(),
                     pending_releases: Vec::new(),
                     waiting_reason: if pause {
