@@ -902,7 +902,7 @@ fn doctor_reports_release_worker_hub_toml_and_missing_warnings() {
     let hub_path = f.config().join("hub.toml");
     std::fs::create_dir_all(mq_path.parent().unwrap()).unwrap();
 
-    // 1. worker.enabled = true で cli・model どちらも未指定 → NG と設定案内を表示
+    // 1. worker.enabled = true で cli がどこにも無く、使える CLI も無い → NG
     w.with(|s| {
         s.config = Some(
             "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\n"
@@ -913,10 +913,8 @@ fn doctor_reports_release_worker_hub_toml_and_missing_warnings() {
     assert_eq!(code, 1, "{out}");
     for want in [
         "OK hub.toml: なし (未設定)",
-        "NG release 専用ワーカー: on・backend=auto (hc)・cli=未指定",
-        "[release.worker].cli",
-        "[child].default_cli",
-        "model=未指定",
+        "NG 使える CLI: claude: 無い・agy: 無い・codex: 無い → どれも使えない",
+        "NG release 専用ワーカー: on・backend=auto (hc)・cli=使えるものが無い",
     ] {
         assert!(out.contains(want), "{want}: {out}");
     }
@@ -1031,6 +1029,84 @@ default_effort = "xhigh"
     assert_eq!(code, 0, "{out}");
     assert!(
         out.contains("dir=~/remote-mq (手元の全体の設定 (厳格化)・リモート側で展開)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn doctor_shows_the_host_file_and_the_search() {
+    let w = world();
+    let f = shell(&w, 1);
+    std::fs::create_dir_all(f.config()).unwrap();
+    let host_path = f.config().join("mq.host.toml");
+    let worker = |enabled: bool| {
+        w.with(|s| {
+            s.config = Some(format!(
+                "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = {enabled}\n"
+            ));
+        });
+    };
+    worker(true);
+
+    // どこにも cli が無い → 使える CLI を探し、起こすものと由来を出す
+    w.clis(Some(false), Some(true), None);
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    for want in [
+        "OK ホスト別の設定: なし",
+        "OK 使える CLI: claude: 未ログイン・agy: 使える・codex: 無い → agy で起こす",
+        "OK release 専用ワーカー: on・backend=auto (hc)・cli=agy (自動で探した)・model=gemini-4-neon-high (agent-selector の既定)・effort=high",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+    // 探せない (そのマシンに届かないなど) → わけを出す
+    w.with(|s| s.hc_exec_error = Some("no route to host".to_owned()));
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("NG 使える CLI: 探せない (") && out.contains("no route to host"),
+        "{out}"
+    );
+    // ワーカーを使わない repo では探さない
+    worker(false);
+    let before = w.with(|s| s.hc_exec_calls.len());
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        !out.contains("使える CLI") && out.contains("cli=自動で探す"),
+        "{out}"
+    );
+
+    // このホストだけの値があれば、中身と由来を出し、探さない
+    worker(true);
+    std::fs::write(&host_path, crate::model::HOST_CONFIG_SAMPLE).unwrap();
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    for want in [
+        "OK ホスト別の設定: cli=claude・model=claude-opus-5-6・effort=high (dotfiles がホストの値から配ったもの)",
+        "cli=claude (このホストの設定 (mq.host.toml))・model=claude-opus-5-6 (このホストの設定 (mq.host.toml))・effort=high (このホストの設定 (mq.host.toml))",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+    assert!(!out.contains("使える CLI"), "{out}");
+    assert_eq!(w.with(|s| s.hc_exec_calls.len()), before, "探らない");
+
+    // 手で書いたもの・壊れたもの
+    std::fs::write(
+        &host_path,
+        "schema = 1\n[release.worker]\ncli = \"agy\"\nmodel = \"default\"\neffort = \"low\"\n",
+    )
+    .unwrap();
+    let (_, out, _) = pjp(&f, "doctor");
+    assert!(
+        out.contains("OK ホスト別の設定: cli=agy・model=default・effort=low (手で書いたもの)"),
+        "{out}"
+    );
+    std::fs::write(&host_path, "schema = 1\n").unwrap();
+    let (code, out, _) = pjp(&f, "doctor");
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("NG 手元の設定: ") && out.contains("mq.host.toml"),
         "{out}"
     );
 }
