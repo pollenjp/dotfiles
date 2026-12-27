@@ -478,7 +478,8 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // 子の運用ルールの既定 (pjp-tools の crate の assets/child-rules.md) を、ユーザーの変更を残して ~/.config/pjp/ へ配る (Linux は
         // bootstrap-child-rules.sh。dotfiles-private の docs/adr/171_*)
         Box::new(child_rules::ChildRules),
-        // pjp mq の手元設定 (dotfiles-private の pjp/mq.toml、無ければ既定テンプレート user-mq.toml) を ~/.config/pjp/mq.toml へ配る
+        // pjp mq の手元設定 (dotfiles-private の pjp/mq.toml、無ければ既定テンプレート user-mq.toml) を ~/.config/pjp/mq.toml へ、この PC だけの値
+        // (ホストの値の [mq.worker]) を mq.host.toml へ配る
         // (Linux は bootstrap-mq-config.sh)
         Box::new(mq_config::MqConfigStep),
         // Windows の Claude Code に dotfiles の設定を配る (Windows にしか無い手順。dotfiles-private の docs/adr/065_win_claude_config_*)
