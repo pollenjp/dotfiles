@@ -27,7 +27,8 @@
 #     あれば cargo を打ち、無ければ直し方を出して 2。cargo へ回って 101 なら直し方を出す (明示の cargo のモードでは出さない)。置き場の exe を
 #     替えたら印を作り直す
 #   - 通し (Linux・python3 の HTTP server): exe だけが置き場に残っていれば起こさずに落とした物で置き換える・落とした物を起こせなければ (exe の
-#     モード) 2、自動で cargo があれば cargo・Release の sha256 が合わなければ cargo があっても 2 で置かない・404 は直し方を出して 2
+#     モード) 2、自動で cargo があれば cargo・Release の sha256 が合わなければ cargo があっても 2 で置かない・404 は直し方を出して 2・
+#     第 2 段フォールバックの key 不一致は未公開 (download) 扱いとし、キャッシュ消去のうえ cargo があれば cargo フォールバック・無ければ CI 待ち案内で 2 (第 1 段の key 不一致と第 2 段の sha256 不一致は引き続き hard で止まる)
 #
 # BOM 付きの UTF-8 で保存すること (win/README.md の「dotfiles.ps1 を書くときの注意」)。
 $ErrorActionPreference = 'Stop'
@@ -482,6 +483,63 @@ if (([IO.Path]::DirectorySeparatorChar -eq '\') -or (-not $git)) {
                 Test-Case '通し (HTTP): 第 2 段 v1.0.0 の sha256 が合わなければ cargo があっても 2 で止まり配置しない' '2 0 False' {
                     "$(Get-ChildValue $out 'code') $(@($out | Where-Object { $_ -like 'cargo-*' }).Count) $(Test-Path -LiteralPath ([IO.Path]::Combine($lad, 'dotfiles', 'runner', $key, 'dotfiles-win.exe')))"
                 }
+
+                # 第 2 段フォールバックで key 不一致 (案 C): 改ざん (hard) ではなく未公開 (download) 扱いとし、不整合ファイルをキャッシュから消去する
+                # (Linux では落としたファイルに実行 bit が無いため、子の pwsh で dot-source し Read-DotfilesRunnerVersion をモックして検証する)
+                function Invoke-ResolveWithWrongKey {
+                    param([string]$LocalAppData, [string]$BaseUrl, [switch]$WithCargo, [string]$Mode = '')
+                    $child = Join-Path $root 'child-wrongkey.ps1'
+                    $body = @(
+                        'param([string]$Launcher, [string]$Clone, [string]$WithCargo)'
+                        '. $Launcher'
+                        'function Read-DotfilesRunnerVersion { param([string]$ExePath) [pscustomobject]@{ Key = (''f'' * 40); Error = '''' } }'
+                        'if ($WithCargo -eq ''1'') { function cargo { ''cargo-called'' } }'
+                        '$plan = Resolve-DotfilesRunner -Clone $Clone -Arguments @(''check'')'
+                        '"plan-kind=$($plan.Kind)"'
+                    ) -join "`n"
+                    Set-Content -LiteralPath $child -Value $body -Encoding utf8
+                    $envNames = @('HOME', 'USERPROFILE', 'LOCALAPPDATA', 'PATH', 'CARGO_HOME', 'DOTFILES_RUNNER', 'DOTFILES_RUNNER_BASE_URL', 'NO_COLOR')
+                    $saved = @{}
+                    foreach ($n in $envNames) { $saved[$n] = [Environment]::GetEnvironmentVariable($n) }
+                    $ErrorActionPreference = 'Continue'
+                    try {
+                        $env:HOME = $home2
+                        $env:USERPROFILE = $home2
+                        $env:LOCALAPPDATA = $LocalAppData
+                        $env:PATH = Split-Path -Parent $git
+                        $env:CARGO_HOME = Join-Path $root 'no-cargo'
+                        $env:DOTFILES_RUNNER = $Mode
+                        $env:DOTFILES_RUNNER_BASE_URL = $BaseUrl
+                        $env:NO_COLOR = '1'
+                        $flag = if ($WithCargo) { '1' } else { '0' }
+                        $pwsh = (Get-Process -Id $PID).Path
+                        & $pwsh -NoProfile -NonInteractive -File $child -Launcher $Launcher -Clone $clone -WithCargo $flag 2>&1 | ForEach-Object { "$_" }
+                    } finally {
+                        foreach ($n in $envNames) { [Environment]::SetEnvironmentVariable($n, $saved[$n]) }
+                    }
+                }
+
+                # (a) 第 2 段 key 不一致 + 自動 + cargo あり → キャッシュ削除して cargo フォールバック
+                $lad = Join-Path $root 'lad-h7'
+                $out = @(Invoke-ResolveWithWrongKey -LocalAppData $lad -BaseUrl "$base/v1only" -WithCargo)
+                Test-Case '通し (HTTP): 第 2 段 v1.0.0 の key 不一致は未公開扱いとなり cargo ありなら cargo フォールバックしキャッシュを消去する' 'cargo False True' {
+                    "$(Get-ChildValue $out 'plan-kind') $(Test-Path -LiteralPath ([IO.Path]::Combine($lad, 'dotfiles', 'runner', $key, 'dotfiles-win.exe'))) $([bool]($out | Where-Object { $_ -like '*未公開*v1.0.0*手元で build する (cargo)*' }))"
+                }
+
+                # (b) 第 2 段 key 不一致 + cargo なし → CI 完了待ちの案内で停止 (壊れている/差し替えられているとは言わない) しキャッシュを消去
+                $lad = Join-Path $root 'lad-h8'
+                $out = @(Invoke-ResolveWithWrongKey -LocalAppData $lad -BaseUrl "$base/v1only")
+                Test-Case '通し (HTTP): 第 2 段 v1.0.0 の key 不一致で cargo が無ければ CI 完了待ち案内で停止しキャッシュを消去する' 'error False True False' {
+                    "$(Get-ChildValue $out 'plan-kind') $(Test-Path -LiteralPath ([IO.Path]::Combine($lad, 'dotfiles', 'runner', $key, 'dotfiles-win.exe'))) $([bool]($out | Where-Object { $_ -like '  → merge の直後なら*' })) $([bool]($out | Where-Object { $_ -like '*壊れているか、差し替えられている*' }))"
+                }
+
+                # (c) 第 1 段 key 不一致 + cargo あり → 引き続き hard 停止 (cargo に戻らない) しキャッシュを消去
+                $lad = Join-Path $root 'lad-h9'
+                $out = @(Invoke-ResolveWithWrongKey -LocalAppData $lad -BaseUrl "$base/good" -WithCargo)
+                Test-Case '通し (HTTP): 第 1 段の key 不一致は引き続き cargo があっても hard 停止しキャッシュを消去する' 'error False True' {
+                    "$(Get-ChildValue $out 'plan-kind') $(Test-Path -LiteralPath ([IO.Path]::Combine($lad, 'dotfiles', 'runner', $key, 'dotfiles-win.exe'))) $([bool]($out | Where-Object { $_ -like '*壊れているか、差し替えられている*' }))"
+                }
+
                 Remove-Item -LiteralPath (Join-Path $clone 'VERSION') -Force
             } finally {
                 if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }

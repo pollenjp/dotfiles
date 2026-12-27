@@ -394,6 +394,7 @@
           );
           setup-post-notes-test = scriptTest "setup-post-notes" ./scripts;
           setup-self-update-clones-test = scriptTest "setup-self-update-clones" ./scripts;
+          setup-self-update-dist-ready-test = scriptTest "setup-self-update-dist-ready" ./scripts;
           setup-applied-state-test = scriptTest "setup-applied-state" ./scripts;
           verify-test = scriptTest "verify" ./scripts/verify.sh;
           # flake.lock・flake.nix・設定 (release-age.nix) を本物の nix eval で読むので、nix を足して流す

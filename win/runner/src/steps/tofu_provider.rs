@@ -47,7 +47,7 @@ pub const TAG_PREFIX: &str = "win-tofu-provider-";
 pub const RELEASE_EXE_NAME: &str = "terraform-provider-windotfiles.exe";
 /// Release の .sha256 アセット名
 pub const RELEASE_SHA_NAME: &str = "terraform-provider-windotfiles.exe.sha256";
-// dotfiles-ref.LINT.ThenChange(.github/scripts/win-tofu-provider-publish.sh:win-tofu-provider-release-asset, .github/workflows/win-tofu-provider-release.yml:win-tofu-provider-release-asset)
+// dotfiles-ref.LINT.ThenChange(.github/scripts/win-tofu-provider-publish.sh:win-tofu-provider-release-asset, .github/workflows/win-tofu-provider-release.yml:win-tofu-provider-release-asset, .github/scripts/dist-ready.sh:win-tofu-provider-release-asset)
 /// ダウンロード用 PowerShell に値を渡す環境変数
 pub const SHA_URL_ENV: &str = "DOTFILES_TOFU_PROVIDER_SHA_URL";
 pub const SHA_OUT_ENV: &str = "DOTFILES_TOFU_PROVIDER_SHA_OUT";

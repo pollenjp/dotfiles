@@ -103,7 +103,7 @@ jobs:
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exePath).Hash.ToLowerInvariant()
           $shaPath = Join-Path $dist 'terraform-provider-windotfiles.exe.sha256'
           [IO.File]::WriteAllText($shaPath, "$hash  terraform-provider-windotfiles.exe`n")
-          # dotfiles-ref.LINT.ThenChange(.github/scripts/win-tofu-provider-publish.sh:win-tofu-provider-release-asset, win/runner/src/steps/tofu_provider.rs:win-tofu-provider-release-asset)
+          # dotfiles-ref.LINT.ThenChange(.github/scripts/win-tofu-provider-publish.sh:win-tofu-provider-release-asset, win/runner/src/steps/tofu_provider.rs:win-tofu-provider-release-asset, .github/scripts/dist-ready.sh:win-tofu-provider-release-asset)
           Get-Content -LiteralPath $shaPath
 
       # Visual C++ の再頒布可能パッケージや cgo 外部ランタイム DLL を読まないこと

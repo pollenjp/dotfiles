@@ -35,7 +35,7 @@ max_create_retries=3
 tag_prefix=win-tofu-provider-
 exe_name=terraform-provider-windotfiles.exe
 sha_name=${exe_name}.sha256
-# dotfiles-ref.LINT.ThenChange(.github/workflows/win-tofu-provider-release.yml:win-tofu-provider-release-asset, win/runner/src/steps/tofu_provider.rs:win-tofu-provider-release-asset)
+# dotfiles-ref.LINT.ThenChange(.github/workflows/win-tofu-provider-release.yml:win-tofu-provider-release-asset, win/runner/src/steps/tofu_provider.rs:win-tofu-provider-release-asset, .github/scripts/dist-ready.sh:win-tofu-provider-release-asset)
 
 usage() {
   echo "使い方: $0 --dry-run|--publish --key <40 字> --commit <40 字> --dist <dir> / $0 --state --key <40 字>" >&2
