@@ -1505,10 +1505,11 @@ fn orca_caller(ticket: Option<&str>, handle: Option<&str>) -> CallerInfo {
 }
 
 #[test]
-fn deliver_to_orca_sends_notification_and_records_ack() {
+fn deliver_to_orca_sends_via_terminal_send_and_records_ack() {
     let w = World::default();
     let f = w.fake();
     let b = bench(&f, &w);
+    w.orca_terminal("term_hub", "ABC-1", "done");
     w.put(12, 'a');
     let me = orca_caller(Some("ABC-1"), Some("term_hub"));
     b.repo
@@ -1521,24 +1522,55 @@ fn deliver_to_orca_sends_notification_and_records_ack() {
     assert_eq!(orca.len(), 1, "{orca:?}");
     assert_eq!(orca[0].0, "term_hub");
     assert!(
-        orca[0].1.starts_with("[pjp mq] owner/demo-repo #12"),
-        "{orca:?}"
-    );
-    assert!(
-        orca[0].2.starts_with("[pjp mq] owner/demo-repo #12") && !orca[0].2.contains("<hc from="),
-        "Orca 本文は <hc> で包まない: {:?}",
+        orca[0].1.starts_with("[pjp mq] owner/demo-repo #12")
+            && !orca[0].1.contains("<hc from=")
+            && !orca[0].1.contains('\n'),
+        "Orca 本文は <hc> で包まず 1 行で送る: {:?}",
         orca[0]
     );
-    // CLI 引数に --type notification と --json が付いている
-    let send_call = f
+    assert!(
+        rep.lines
+            .iter()
+            .any(|l| l.contains("Orca で送った (ターン開始を確認)")),
+        "{rep:?}"
+    );
+    // CLI 呼び出しは terminal show → worktree ps → terminal send (--enter --wait-submit 5 --json) で、orchestration send は打たない
+    let orca_calls: Vec<Vec<String>> = f
         .calls()
         .into_iter()
-        .find(|c| c.get(1).map(String::as_str) == Some("orchestration"))
+        .filter(|c| c.first().is_some_and(|b| b.ends_with("orca")))
+        .collect();
+    assert!(
+        !orca_calls
+            .iter()
+            .any(|c| c.get(1).map(String::as_str) == Some("orchestration")),
+        "orchestration send は打たない: {orca_calls:?}"
+    );
+    assert!(
+        orca_calls.iter().any(
+            |c| c.get(1..3) == Some(&["terminal".to_owned(), "show".to_owned()])
+                && c.windows(2).any(|p| p == ["--terminal", "term_hub"])
+                && c.last().map(String::as_str) == Some("--json")
+        ),
+        "{orca_calls:?}"
+    );
+    assert!(
+        orca_calls.iter().any(
+            |c| c.get(1..3) == Some(&["worktree".to_owned(), "ps".to_owned()])
+                && c.last().map(String::as_str) == Some("--json")
+        ),
+        "{orca_calls:?}"
+    );
+    let send_call = orca_calls
+        .iter()
+        .find(|c| c.get(1..3) == Some(&["terminal".to_owned(), "send".to_owned()]))
         .unwrap();
     assert!(
         send_call
             .windows(2)
-            .any(|p| p == ["--type", "notification"])
+            .any(|p| p == ["--terminal", "term_hub"])
+            && send_call.iter().any(|a| a == "--enter")
+            && send_call.windows(2).any(|p| p == ["--wait-submit", "5"])
             && send_call.last().map(String::as_str) == Some("--json"),
         "{send_call:?}"
     );
@@ -1554,12 +1586,382 @@ fn deliver_to_orca_sends_notification_and_records_ack() {
 }
 
 #[test]
-fn deliver_to_orca_failure_leaves_unread_for_mqbox_and_drops_turn() {
-    // 1. Orca 未起動・宛先不在で送信失敗 → Failed を記録し、次回の mqbox (hook) で拾える
+fn deliver_to_orca_flattens_multiline_notices_and_formats_result_notes() {
+    // 複数行 (detail や Released の facts) を 1 行に畳み、result.send.prompt に応じた note を返す
+    let cases = [
+        (
+            json!({
+                "send": {
+                    "handle": "term_hub",
+                    "accepted": true,
+                    "bytesWritten": 10,
+                    "prompt": {"stages": ["input_accepted"], "observation": "supported"}
+                }
+            }),
+            "Orca で送った (入力受付済み・開始は未確認)",
+        ),
+        (
+            json!({
+                "send": {
+                    "handle": "term_hub",
+                    "accepted": true,
+                    "bytesWritten": 10,
+                    "prompt": {"stages": ["input_accepted"], "observation": "permission"}
+                }
+            }),
+            "Orca で送った (確認画面のため開始は未確認)",
+        ),
+        (
+            json!({"send": {"handle": "term_hub", "accepted": true, "bytesWritten": 10}}),
+            "Orca で送った",
+        ),
+    ];
+    for (res, want_note) in cases {
+        let w = World::default();
+        let f = w.fake();
+        let b = bench(&f, &w);
+        w.orca_terminal("term_hub", "ABC-1", "done");
+        w.with(|s| {
+            s.config = Some("schema = 1\n[release]\nstrategy = \"tag\"\n".to_owned());
+            s.do_tag("v1.2.0");
+            s.orca_send_result = Some(res);
+        });
+        w.put(12, 'a');
+        w.merge_by_hand(12, 10);
+        let me = orca_caller(Some("ABC-1"), Some("term_hub"));
+        b.repo
+            .append_intent(&record("r1", 10, me, release(&[12], ReleaseMode::Now, DAY)))
+            .unwrap();
+        let rep = b.tick(&f);
+        assert!(
+            rep.lines.iter().any(|l| l.contains(want_note)),
+            "want={want_note} got={rep:?}"
+        );
+        let sent = w.orca_sent();
+        assert_eq!(sent.len(), 1);
+        assert!(
+            !sent[0].1.contains('\n') && !sent[0].1.contains('\r'),
+            "{sent:?}"
+        );
+        assert!(
+            sent[0].1.contains("v1.2.1 で release した") && sent[0].1.contains(" / 版 v1.2.1・"),
+            "Released の facts 行も 1 行に畳んで含める: {sent:?}"
+        );
+    }
+    // 制御文字 (ESC・タブ等) が混ざっていても空白に置換し、改行も 1 行に畳む
+    let ev = OutboxEvent {
+        id: "e1".to_owned(),
+        at: at(0),
+        kind: EventKind::Escalated,
+        repo: "github.com/owner/demo-repo".to_owned(),
+        pr: Some(12),
+        intent_ids: vec!["m1".to_owned()],
+        targets: vec![],
+        summary: "owner/demo-repo #12 停止\x1b[31m".to_owned(),
+        detail: Some("1 行目\r\n2 行目\t詳細".to_owned()),
+        tag: None,
+        url: None,
+        merge_sha: None,
+    };
+    let text = orca_notice_text(&ev);
+    assert!(!text.contains('\n') && !text.contains('\r') && !text.contains('\x1b'));
+    assert_eq!(
+        text,
+        "[pjp mq] owner/demo-repo #12 停止 [31m / 1 行目 / 2 行目 詳細"
+    );
+}
+
+#[test]
+fn deliver_to_orca_defers_while_working_blocked_or_waiting_until_idle_or_timeout() {
+    // 1. working / blocked / waiting の間は MID_TURN_SECS まで見送り、done で即送る
+    for (state, held) in [
+        ("working", true),
+        ("blocked", true),
+        ("waiting", true),
+        ("done", false),
+    ] {
+        let w = World::default();
+        let f = w.fake();
+        let b = bench(&f, &w);
+        w.orca_terminal("term_hub", "ABC-1", state);
+        w.put(12, 'a');
+        b.repo
+            .append_intent(&record(
+                "m1",
+                0,
+                orca_caller(Some("ABC-1"), Some("term_hub")),
+                merge_intent(12, 'a', DAY),
+            ))
+            .unwrap();
+        let rep = b.tick(&f);
+        assert_eq!(
+            (w.orca_sent().is_empty(), rep.busy),
+            (held, held),
+            "{state}"
+        );
+        f.advance(60);
+        b.tick(&f);
+        assert_eq!(w.orca_sent().is_empty(), held, "{state}");
+        w.orca_agent("term_hub", "done");
+        b.tick(&f);
+        b.tick(&f);
+        assert_eq!(w.orca_sent().len(), 1, "{state}: 完了後に 1 回だけ送る");
+    }
+
+    // 2. address が省略された旧ホスト相当でも paneKey (<tabId>:<leafId>) で照合し見送る
+    //    (別 handle の address を持つ別行は paneKey で誤マッチしない)
     let w = World::default();
     let f = w.fake();
     let b = bench(&f, &w);
-    w.with(|s| s.orca_send_error = Some("terminal not found".to_owned()));
+    w.orca_terminal("term_hub", "ABC-1", "working");
+    w.with(|s| {
+        s.orca_worktrees_ps[0]["agents"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("address");
+        let pk = s.orca_worktrees_ps[0]["agents"][0]["paneKey"].clone();
+        s.orca_worktrees_ps[0]["agents"]
+            .as_array_mut()
+            .unwrap()
+            .insert(
+                0,
+                json!({
+                    "paneKey": pk,
+                    "address": "term_other",
+                    "state": "done",
+                    "agentType": "claude",
+                }),
+            );
+    });
+    w.put(12, 'a');
+    b.repo
+        .append_intent(&record(
+            "m1",
+            0,
+            orca_caller(Some("ABC-1"), Some("term_hub")),
+            merge_intent(12, 'a', DAY),
+        ))
+        .unwrap();
+    let rep = b.tick(&f);
+    assert!(w.orca_sent().is_empty() && rep.busy, "paneKey 一致で見送る");
+    // 終わらないターンには MID_TURN_SECS 経過後に送る
+    b.run_until(&f, MID_TURN_SECS);
+    assert!(w.orca_sent().is_empty());
+    b.run_until(&f, MID_TURN_SECS + 15);
+    assert_eq!(w.orca_sent().len(), 1);
+
+    // 3. terminal show が agentWait (object) を返す場合も MID_TURN_SECS の間は見送り、消えたら送る
+    let w3 = World::default();
+    let f3 = w3.fake();
+    let b3 = bench(&f3, &w3);
+    w3.orca_terminal("term_wait", "ABC-1", "done");
+    w3.with(|s| {
+        s.orca_terminals.get_mut("term_wait").unwrap()["agentWait"] =
+            json!({"reason": "agent-approval-prompt"});
+    });
+    w3.put(12, 'a');
+    b3.repo
+        .append_intent(&record(
+            "m1",
+            0,
+            orca_caller(Some("ABC-1"), Some("term_wait")),
+            merge_intent(12, 'a', DAY),
+        ))
+        .unwrap();
+    let rep3 = b3.tick(&f3);
+    assert!(
+        w3.orca_sent().is_empty() && rep3.busy,
+        "agentWait ありで見送る"
+    );
+    w3.with(|s| {
+        s.orca_terminals.get_mut("term_wait").unwrap()["agentWait"] = Value::Null;
+    });
+    b3.tick(&f3);
+    assert_eq!(w3.orca_sent().len(), 1);
+}
+
+#[test]
+fn deliver_to_orca_refuses_unhealthy_terminal_bare_shell_and_ticket_mismatch() {
+    // 1. connected=false / writable=false / orphaned=true / verdict=exited は送信せず Failed
+    for (field, val, expect_msg) in [
+        ("connected", json!(false), "未接続"),
+        ("writable", json!(false), "書き込み不可"),
+        ("orphaned", json!(true), "孤立 (orphaned)"),
+        ("verdict", json!("exited"), "終了している"),
+    ] {
+        let w = World::default();
+        let f = w.fake();
+        let b = bench(&f, &w);
+        w.orca_terminal("term_hub", "ABC-1", "done");
+        w.with(|s| {
+            s.orca_terminals.get_mut("term_hub").unwrap()[field] = val;
+        });
+        w.put(12, 'a');
+        b.repo
+            .append_intent(&record(
+                "m1",
+                0,
+                orca_caller(Some("ABC-1"), Some("term_hub")),
+                merge_intent(12, 'a', DAY),
+            ))
+            .unwrap();
+        let rep = b.tick(&f);
+        assert!(w.orca_sent().is_empty(), "{field}");
+        assert!(
+            rep.lines.iter().any(|l| l.contains(expect_msg)),
+            "{field}: {rep:?}"
+        );
+        assert!(!b.tick(&f).busy, "{field}: 失敗後に再試行ループしない");
+    }
+
+    // 2. チケット不一致 (worktree ps の displayName から別チケットが読める) は誤送信防止で拒否
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.orca_terminal("term_hub", "ABC-9", "done");
+    w.put(12, 'a');
+    b.repo
+        .append_intent(&record(
+            "m1",
+            0,
+            orca_caller(Some("ABC-1"), Some("term_hub")),
+            merge_intent(12, 'a', DAY),
+        ))
+        .unwrap();
+    let rep = b.tick(&f);
+    assert!(w.orca_sent().is_empty());
+    assert!(
+        rep.lines.iter().any(|l| l.contains("替わっている (ABC-9)")),
+        "{rep:?}"
+    );
+
+    // 3. 裸のシェル (worktree ps に該当なし かつ terminal show に agentIdentity なし) は安全側で拒否
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.orca_terminal("term_shell", "ABC-1", "done");
+    w.with(|s| {
+        s.orca_terminals
+            .get_mut("term_shell")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove("agentIdentity");
+        s.orca_worktrees_ps[0]["agents"] = json!([]);
+    });
+    w.put(12, 'a');
+    b.repo
+        .append_intent(&record(
+            "m1",
+            0,
+            orca_caller(Some("ABC-1"), Some("term_shell")),
+            merge_intent(12, 'a', DAY),
+        ))
+        .unwrap();
+    let rep = b.tick(&f);
+    assert!(w.orca_sent().is_empty());
+    assert!(
+        rep.lines
+            .iter()
+            .any(|l| l.contains("エージェントが動いていない")),
+        "{rep:?}"
+    );
+
+    // 4. worktree ps に該当エージェントが無くても terminal show に agentIdentity があれば、worktreeId で
+    //    チケット一致を確認したうえで送信できる (不一致なら拒否)
+    for (wt_ticket, want_sent) in [("ABC-1", true), ("ABC-8", false)] {
+        let w = World::default();
+        let f = w.fake();
+        let b = bench(&f, &w);
+        w.orca_terminal("term_fresh", wt_ticket, "done");
+        w.with(|s| {
+            s.orca_worktrees_ps[0]["agents"] = json!([]);
+        });
+        w.put(12, 'a');
+        b.repo
+            .append_intent(&record(
+                "m1",
+                0,
+                orca_caller(Some("ABC-1"), Some("term_fresh")),
+                merge_intent(12, 'a', DAY),
+            ))
+            .unwrap();
+        let rep = b.tick(&f);
+        assert_eq!(
+            w.orca_sent().len(),
+            usize::from(want_sent),
+            "{wt_ticket}: {rep:?}"
+        );
+        if !want_sent {
+            assert!(
+                rep.lines.iter().any(|l| l.contains("替わっている (ABC-8)")),
+                "{rep:?}"
+            );
+        }
+    }
+
+    // 5. worktree ps がエラーを返した場合は安全側で送信せず Failed
+    let w_ps = World::default();
+    let f_ps = w_ps.fake();
+    let b_ps = bench(&f_ps, &w_ps);
+    w_ps.orca_terminal("term_ps", "ABC-1", "done");
+    w_ps.with(|s| {
+        s.orca_ps_error = Some(("runtime_unavailable".to_owned(), "ps failed".to_owned()));
+    });
+    w_ps.put(12, 'a');
+    b_ps.repo
+        .append_intent(&record(
+            "m1",
+            0,
+            orca_caller(Some("ABC-1"), Some("term_ps")),
+            merge_intent(12, 'a', DAY),
+        ))
+        .unwrap();
+    let rep_ps = b_ps.tick(&f_ps);
+    assert!(w_ps.orca_sent().is_empty());
+    assert!(
+        rep_ps.lines.iter().any(|l| l.contains("ps failed")),
+        "{rep_ps:?}"
+    );
+
+    // 6. 端末 handle が無い Orca 会話は orca CLI を呼ばず Failed
+    let w_no = World::default();
+    let f_no = w_no.fake();
+    let b_no = bench(&f_no, &w_no);
+    w_no.put(12, 'a');
+    b_no.repo
+        .append_intent(&record(
+            "m1",
+            0,
+            orca_caller(Some("ABC-1"), None),
+            merge_intent(12, 'a', DAY),
+        ))
+        .unwrap();
+    let rep_no = b_no.tick(&f_no);
+    assert!(w_no.orca_sent().is_empty());
+    assert!(
+        rep_no
+            .lines
+            .iter()
+            .any(|l| l.contains("端末 handle の無い会話")),
+        "{rep_no:?}"
+    );
+    assert!(
+        !f_no
+            .calls()
+            .iter()
+            .any(|c| c.first().is_some_and(|b| b.ends_with("orca"))),
+        "{:?}",
+        f_no.calls()
+    );
+}
+
+#[test]
+fn deliver_to_orca_failure_leaves_unread_for_mqbox_and_drops_turn() {
+    // 1. Orca 端末不在 (terminal show が terminal_not_found) → Failed を記録し、次回の mqbox (hook) で拾える
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
     w.put(12, 'a');
     let me = orca_caller(Some("ABC-1"), Some("term_gone"));
     b.repo
@@ -1593,13 +1995,128 @@ fn deliver_to_orca_failure_leaves_unread_for_mqbox_and_drops_turn() {
     assert!(note.contains("owner/demo-repo #12"), "{note}");
     assert!(!b.repo.files.acks(&me.key()).unwrap().unread(&ev_id, at(20)));
 
-    // 2. Orca 宛ての番 (merge-turn) が届かないと札を外して別の会話 (hc t1) へ回る
+    // 2. agent_prompt_blocked (permission / trust menu 表示中) → 確認画面を壊さず Failed・未読維持
+    let w_blk = World::default();
+    let f_blk = w_blk.fake();
+    let b_blk = bench(&f_blk, &w_blk);
+    w_blk.orca_terminal("term_perm", "ABC-1", "done");
+    w_blk.with(|s| {
+        s.orca_send_error = Some((
+            "agent_prompt_blocked".to_owned(),
+            "permission menu active".to_owned(),
+        ));
+    });
+    w_blk.put(12, 'a');
+    let me_blk = orca_caller(Some("ABC-1"), Some("term_perm"));
+    b_blk
+        .repo
+        .append_intent(&record("m1", 0, me_blk.clone(), merge_intent(12, 'a', DAY)))
+        .unwrap();
+    let rep_blk = b_blk.tick(&f_blk);
+    assert!(w_blk.orca_sent().is_empty());
+    assert!(
+        rep_blk
+            .lines
+            .iter()
+            .any(|l| l.contains("agent_prompt_blocked") && l.contains("確認画面")),
+        "{rep_blk:?}"
+    );
+    let ev_blk = b_blk.repo.files.events(None).unwrap().0[0].id.clone();
+    assert_eq!(
+        b_blk
+            .repo
+            .files
+            .acks(&me_blk.key())
+            .unwrap()
+            .get(&ev_blk)
+            .unwrap()
+            .state,
+        AckState::Failed
+    );
+    assert!(
+        b_blk
+            .repo
+            .files
+            .acks(&me_blk.key())
+            .unwrap()
+            .unread(&ev_blk, at(10))
+    );
+    assert!(!b_blk.tick(&f_blk).busy);
+
+    // 3. accepted: false (ok: true かつ終了コード 1) も失敗・未読として扱う
+    let w_ref = World::default();
+    let f_ref = w_ref.fake();
+    let b_ref = bench(&f_ref, &w_ref);
+    w_ref.orca_terminal("term_ref", "ABC-1", "done");
+    w_ref.with(|s| {
+        s.orca_send_result = Some(json!({
+            "send": {
+                "handle": "term_ref",
+                "accepted": false,
+                "bytesWritten": 0,
+                "refusedReason": "permission"
+            }
+        }));
+    });
+    w_ref.put(12, 'a');
+    let me_ref = orca_caller(Some("ABC-1"), Some("term_ref"));
+    b_ref
+        .repo
+        .append_intent(&record("m1", 0, me_ref.clone(), merge_intent(12, 'a', DAY)))
+        .unwrap();
+    let rep_ref = b_ref.tick(&f_ref);
+    assert!(w_ref.orca_sent().is_empty());
+    assert!(
+        rep_ref
+            .lines
+            .iter()
+            .any(|l| l.contains("確認画面") && l.contains("permission")),
+        "{rep_ref:?}"
+    );
+    let ev_ref = b_ref.repo.files.events(None).unwrap().0[0].id.clone();
+    assert_eq!(
+        b_ref
+            .repo
+            .files
+            .acks(&me_ref.key())
+            .unwrap()
+            .get(&ev_ref)
+            .unwrap()
+            .state,
+        AckState::Failed
+    );
+
+    // 4. Orca 送信の途中で落ちても、write-ahead Sending により再起動後に二重送信しない
+    let w_cr = World::default();
+    let f_cr = w_cr.fake();
+    let b_cr = bench(&f_cr, &w_cr);
+    w_cr.orca_terminal("term_cr", "ABC-1", "done");
+    w_cr.with(|s| s.crash_on_orca_send = true);
+    w_cr.put(12, 'a');
+    b_cr.repo
+        .append_intent(&record(
+            "m1",
+            0,
+            orca_caller(Some("ABC-1"), Some("term_cr")),
+            merge_intent(12, 'a', DAY),
+        ))
+        .unwrap();
+    assert!(catch_unwind(AssertUnwindSafe(|| b_cr.tick(&f_cr))).is_err());
+    let next = w_cr.fake_after(&f_cr);
+    b_cr.tick(&next);
+    assert_eq!(w_cr.orca_sent().len(), 1, "落下後に再送しない");
+
+    // 5. Orca 宛ての番 (merge-turn) が届かないと札を外して別の会話 (hc t1) へ回る (agent_prompt_blocked も同じ)
     let w2 = World::default();
     let f2 = w2.fake();
     let b2 = bench(&f2, &w2);
+    w2.orca_terminal("term_off", "ABC-2", "done");
     w2.with(|s| {
         s.config = None;
-        s.orca_send_error = Some("orca offline".to_owned());
+        s.orca_send_error = Some((
+            "agent_prompt_blocked".to_owned(),
+            "permission menu active".to_owned(),
+        ));
     });
     w2.put(12, 'a');
     b2.submit("a1", 0, 1, merge_intent(12, 'a', DAY));
@@ -1638,6 +2155,13 @@ fn deliver_to_orca_self_tick_prints_instead_of_sending() {
     let rep = b.tick(&f);
     assert!(w.orca_sent().is_empty(), "自分自身へは orca send しない");
     assert!(
+        !f.calls()
+            .iter()
+            .any(|c| c.first().is_some_and(|b| b.ends_with("orca"))),
+        "自分宛てでは orca CLI も呼ばない: {:?}",
+        f.calls()
+    );
+    assert!(
         rep.lines
             .iter()
             .any(|l| l.starts_with("この会話へ: [pjp mq] owner/demo-repo #12")),
@@ -1661,6 +2185,7 @@ fn bump_pr_release_worker_orca_auto_spawns_visible_worktree_and_hands_off() {
     let w = World::default();
     let f = w.fake();
     let b = bench(&f, &w);
+    w.orca_terminal("term_hub", "ABC-1", "done");
     w.with(|s| {
         s.config = Some(
             r#"
@@ -1792,6 +2317,7 @@ fn bump_pr_release_worker_orca_failures_timeouts_and_explicit_backend() {
     let w = World::default();
     let f = w.fake();
     let b = bench(&f, &w);
+    w.orca_terminal("term_hub", "ABC-1", "done");
     w.with(|s| {
         s.config = Some(
             "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\n"

@@ -903,3 +903,33 @@ fn rm_worktree_dry_run_does_not_ask() {
     );
     assert!(creates(&f).is_empty());
 }
+
+#[test]
+fn try_json_surfaces_terminal_send_refused_reason_on_nonzero_exit() {
+    let f = Fake::new(|_| Output {
+        code: Some(1),
+        stdout: json!({
+            "ok": true,
+            "result": {
+                "send": {
+                    "handle": "term_1",
+                    "accepted": false,
+                    "bytesWritten": 0,
+                    "refusedReason": "permission"
+                }
+            }
+        })
+        .to_string(),
+        stderr: String::new(),
+        timed_out: false,
+    });
+    let orca = super::Orca::new(&f).unwrap();
+    let err = orca
+        .try_json(&["terminal", "send", "--terminal", "term_1", "--enter"])
+        .unwrap_err();
+    assert!(
+        err.message().contains("が断った (permission)"),
+        "{}",
+        err.message()
+    );
+}
