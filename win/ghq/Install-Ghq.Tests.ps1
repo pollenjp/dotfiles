@@ -84,10 +84,9 @@ Test-Case 'パッケージ ID は $packageId の行 (版の知らせが読む)' 
 Test-Case '名前・関数・PATH で引く名前・README の節' 'ghq|Install-Ghq|ghq|ghq・fzf' { "$($T.Name)|$($T.Command)|$($T.CommandName)|$($T.Readme)" }
 Test-Case 'ghq.exe は ghq_windows_amd64 の下。無ければ置き場所の下を探す' 'ghq_windows_amd64\ghq.exe True ghq.exe' { "$($T.ExePath) $($T.ExeSearch) $($T.ExeName)" }
 Test-Case 'MSI は見ない・portable を名指しする' 'True portable' { "$($null -eq $T.Msi) $($T.InstallerType)" }
-# CI の .github/workflows/win-runner.yml は、pjp-ghq-pull のテストのために ghq の公式の zip を版と sha256 で固定して落とす。版は -Version の既定値と同じ
-Test-Case '.github/workflows/win-runner.yml が落とす ghq の zip は、-Version の既定値の版 (上げたら zip の sha256 も直す)' 'True' {
-    $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'Install-Ghq.ps1'), [ref]$null, [ref]$null)
-    $default = ($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'Version' }).DefaultValue.Value
+# CI の .github/workflows/win-runner.yml は、pjp-ghq-pull のテストのために ghq の公式の zip を版と sha256 で固定して落とす。版は win/pins.json の版と同じ
+Test-Case '.github/workflows/win-runner.yml が落とす ghq の zip は、win/pins.json の固定版 (上げたら zip の sha256 も直す)' 'True' {
+    $default = Get-GhqDefaultVersion
     $yml = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../.github/workflows/win-runner.yml'))
     $m = [regex]::Matches($yml, 'x-motemen/ghq/releases/download/v([0-9][0-9.]*)/ghq_windows_amd64\.zip')
     ($m.Count -eq 1) -and ($m[0].Groups[1].Value -ceq $default)

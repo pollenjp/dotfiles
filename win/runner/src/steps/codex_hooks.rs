@@ -26,6 +26,7 @@
 //! 理由はコマンドの ASK_REASON だけ。Codex は落ちた hook のコマンドを止めない。Linux の bootstrap-codex-hooks.sh に当たる。前に置いたもの
 //! (別の場所の exe も) は dotfiles の管理として差し替え、置かないホストでは外す。
 
+use super::agy_hooks::pjp_hub_exe;
 use super::ask_reason_hook;
 use super::claude_hook::{ENTRY_TIMEOUT_SECS, exe_is_current};
 use super::codex_files::hook_exe;
@@ -186,6 +187,28 @@ pub fn ask_reason_command(exe: &Path) -> Result<String, String> {
 pub const ASK_REASON_MATCHER: &str = "Bash";
 // dotfiles-ref.LINT.ThenChange(nix/scripts/bootstrap-codex-hooks.sh:ask-reason-matcher)
 
+// dotfiles-ref.LINT.IfChange(codex-child-watch)
+/// `~/h` ハブ向け子完了通知監視 (`pjp-hub.exe child-watch stop --agent codex`) の timeout (秒)
+pub const CHILD_WATCH_TIMEOUT_SECS: u64 = 10;
+// dotfiles-ref.LINT.ThenChange(nix/scripts/bootstrap-codex-hooks.sh:codex-child-watch)
+
+/// child-watch の Stop hook の command: `& '<pjp-hub.exe>' 'child-watch' 'stop' '--agent' 'codex'` に `EXIT_SUFFIX` を足したもの。
+pub fn child_watch_command(exe: &Path) -> Result<String, String> {
+    let program = exe.to_str().ok_or_else(|| {
+        format!(
+            "pjp-hub.exe のパス {} が UTF-8 でないので、hooks.json の command に書けない",
+            exe.display()
+        )
+    })?;
+    let code = winquote::powershell::join(program, ["child-watch", "stop", "--agent", "codex"])
+        .map_err(|e| {
+            format!(
+                "pjp-hub.exe のパス {program} と引数 (child-watch stop --agent codex) を、PowerShell の command に組めない (winquote が断った: {e})"
+            )
+        })?;
+    Ok(format!("{code}{EXIT_SUFFIX}"))
+}
+
 /// dotfiles の登録か。runner が書いてきた 3 つの形のどれも dotfiles の登録と認め、apply で今の形に置き換える:
 ///
 /// - 最初の形: `"<exe>" codex-hook <guard>`
@@ -216,6 +239,10 @@ fn is_managed_cmd(cmd: &str) -> bool {
         "ask-reason.exe') 'hook' 'codex'",
         "ask-reason.exe'}) 'hook' 'codex'",
         "ask-reason.exe')}) 'hook' 'codex'",
+        "pjp-hub.exe' 'child-watch' 'stop' '--agent' 'codex'",
+        "pjp-hub.exe') 'child-watch' 'stop' '--agent' 'codex'",
+        "pjp-hub.exe'}) 'child-watch' 'stop' '--agent' 'codex'",
+        "pjp-hub.exe')}) 'child-watch' 'stop' '--agent' 'codex'",
     ];
     MARKERS.iter().any(|m| cmd.contains(m))
 }
@@ -289,12 +316,13 @@ fn without_managed(val: &OValue, what: &str) -> Result<Vec<OValue>, String> {
     Ok(kept)
 }
 
-/// 既存の他キー・他イベント・ユーザー定義 PreToolUse・PostToolUse を保持し、dotfiles 管理の guard と念押し (と、`op` があれば op-reason の hook、`ask` が
+/// 既存の他キー・他イベント・ユーザー定義 PreToolUse・PostToolUse・Stop を保持し、dotfiles 管理の guard・念押し・child-watch (と、`op` があれば op-reason の hook、`ask` が
 /// あれば ask-reason の hook) を反映した JSON を返す。`op` は置く op-reason の hook の op-reason.exe、`ask` は置く ask-reason の hook の
 /// ask-reason.exe (どちらも None なら前に置いたものを外すだけ)。`grouped` なら同じ tool に合う guard と念押しを 1 件にまとめ、でなければ 1 本ずつ登録する
 pub fn with_hooks(
     before: &OValue,
     exe: &Path,
+    pjp_hub: &Path,
     op: Option<&Path>,
     ask: Option<&Path>,
     grouped: bool,
@@ -319,6 +347,8 @@ pub fn with_hooks(
     let mut has_pre = false;
     let mut kept_post: Vec<OValue> = Vec::new();
     let mut has_post = false;
+    let mut kept_stop: Vec<OValue> = Vec::new();
+    let mut has_stop = false;
     for (ev, val) in &existing_hooks_obj {
         if ev == "PreToolUse" {
             has_pre = true;
@@ -326,6 +356,9 @@ pub fn with_hooks(
         } else if ev == "PostToolUse" {
             has_post = true;
             kept_post = without_managed(val, "hooks.PostToolUse")?;
+        } else if ev == "Stop" {
+            has_stop = true;
+            kept_stop = without_managed(val, "hooks.Stop")?;
         }
     }
 
@@ -386,12 +419,31 @@ pub fn with_hooks(
         }
     }
 
+    // child-watch: Stop の末尾に 1 件置く (matcher なし)
+    let child_watch_hook = OValue::Object(vec![
+        ("type".to_string(), OValue::String("command".to_string())),
+        (
+            "command".to_string(),
+            OValue::String(child_watch_command(pjp_hub)?),
+        ),
+        (
+            "timeout".to_string(),
+            OValue::Number(CHILD_WATCH_TIMEOUT_SECS.into()),
+        ),
+    ]);
+    kept_stop.push(OValue::Object(vec![(
+        "hooks".to_string(),
+        OValue::Array(vec![child_watch_hook]),
+    )]));
+
     let mut next_hooks_obj = Vec::new();
     for (ev, val) in existing_hooks_obj {
         if ev == "PreToolUse" {
             next_hooks_obj.push((ev, OValue::Array(kept_pre.clone())));
         } else if ev == "PostToolUse" {
             next_hooks_obj.push((ev, OValue::Array(kept_post.clone())));
+        } else if ev == "Stop" {
+            next_hooks_obj.push((ev, OValue::Array(kept_stop.clone())));
         } else {
             next_hooks_obj.push((ev, val));
         }
@@ -401,6 +453,9 @@ pub fn with_hooks(
     }
     if !has_post {
         next_hooks_obj.push(("PostToolUse".to_string(), OValue::Array(kept_post)));
+    }
+    if !has_stop {
+        next_hooks_obj.push(("Stop".to_string(), OValue::Array(kept_stop)));
     }
 
     let mut next_top = Vec::new();
@@ -486,6 +541,7 @@ impl Step for CodexHooks {
             }
         };
         let exe = hook_exe(ctx);
+        let pjp_hub = pjp_hub_exe(ctx);
         let op_exe = op_reason_hook::wanted(ctx);
         let ask = ask_reason_hook::wanted(ctx);
         // 口の exe が前の版のままなら 1 本ずつ (この file の頭)。書かない check と dry-run は、同じ apply の中で codex-files が写した後に落ち着く、
@@ -494,6 +550,7 @@ impl Step for CodexHooks {
         let after = match with_hooks(
             &before,
             &exe,
+            &pjp_hub,
             op_exe.as_deref(),
             ask.exe(),
             current || !mode.writes(),
@@ -561,6 +618,12 @@ impl Step for CodexHooks {
             o = o.note(format!(
                 "hook の口 {} がこの runner と違う。{how}",
                 exe.display()
+            ));
+        }
+        if !pjp_hub.is_file() {
+            o = o.note(format!(
+                "pjp-hub.exe が無い ({})。手順 pjp-tools が置く (dotfiles apply --steps pjp-tools)",
+                pjp_hub.display()
             ));
         }
         if let Some(op) = op_exe.as_ref().filter(|p| !p.is_file()) {
@@ -639,6 +702,8 @@ mod tests {
     use crate::manifest::Roots;
     use crate::testutil::{FakeSys, TempDir};
 
+    const HUB: &str = r"C:\Users\a b\AppData\Local\dotfiles\bin\pjp-hub.exe";
+
     /// まとめた形の `super::with_hooks`
     fn with_hooks(
         before: &OValue,
@@ -646,7 +711,7 @@ mod tests {
         op: Option<&Path>,
         ask: Option<&Path>,
     ) -> Result<OValue, String> {
-        super::with_hooks(before, exe, op, ask, true)
+        super::with_hooks(before, exe, Path::new(HUB), op, ask, true)
     }
 
     const SHELLS: &str = "Bash|PowerShell|shell|exec_command|shell_command";
@@ -861,6 +926,10 @@ mod tests {
         assert_eq!(pre[0]["hooks"][0]["command"], "my-custom");
         assert_eq!(pre[1..], want_pre);
         assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["command"], "my-stop");
+        assert_eq!(
+            v["hooks"]["Stop"][1],
+            serde_json::json!({"hooks": [{"type": "command", "command": child_watch_command(Path::new(HUB)).unwrap(), "timeout": 10}]})
+        );
         assert!(!after.to_pretty().contains("old-guard"));
         assert_eq!(with_hooks(&after, exe, None, None).unwrap().to_value(), v);
         // PostToolUse は無ければ作る
@@ -894,7 +963,7 @@ mod tests {
     fn single_entries_turn_into_the_grouped_one_and_back() {
         let exe = Path::new(EXE);
         let form = |from: &OValue, grouped: bool| {
-            super::with_hooks(from, exe, None, None, grouped).unwrap()
+            super::with_hooks(from, exe, Path::new(HUB), None, None, grouped).unwrap()
         };
         let empty = OValue::parse("{}").unwrap();
         let (single, grouped) = (form(&empty, false), form(&empty, true));
@@ -926,6 +995,7 @@ mod tests {
             sys: &sys,
             out: &mut out,
         };
+        t.write("home/AppData/Local/dotfiles/bin/pjp-hub.exe", "x");
         for (have, grouped) in [("old", false), ("new", true), ("old", false)] {
             t.write("home/.codex/hooks/dotfiles-codex.exe", have);
             let o = CodexHooks
@@ -1366,5 +1436,25 @@ mod tests {
             !o.notes.iter().any(|n| n.contains("Codex の /hooks")),
             "{o:?}"
         );
+    }
+
+    #[test]
+    fn child_watch_command_is_powershell_call_with_exit_code() {
+        let cmd = child_watch_command(Path::new(HUB)).unwrap();
+        assert_eq!(
+            cmd,
+            r"& 'C:\Users\a b\AppData\Local\dotfiles\bin\pjp-hub.exe' 'child-watch' 'stop' '--agent' 'codex'; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1"
+        );
+        assert!(is_managed_cmd(&cmd), "{cmd}");
+        for exe in [
+            r"C:\Users\café\AppData\Local\dotfiles\bin\pjp-hub.exe",
+            r"C:\Users\a[1]\AppData\Local\dotfiles\bin\pjp-hub.exe",
+            r"C:\Users\café[\AppData\Local\dotfiles\bin\pjp-hub.exe",
+        ] {
+            let cmd = child_watch_command(Path::new(exe)).unwrap();
+            assert!(cmd.is_ascii(), "{cmd}");
+            assert!(is_managed_cmd(&cmd), "{cmd}");
+        }
+        assert!(!is_managed_cmd("pjp hub child-watch stop --agent codex"));
     }
 }

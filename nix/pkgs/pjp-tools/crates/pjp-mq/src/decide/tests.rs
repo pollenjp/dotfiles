@@ -3,7 +3,7 @@
 //! ## 確かめること
 //!
 //! - 0. pause・札・遮断器は新しい仕事を止め、期限の切れた札と仕事の済んだ番の札は外す。知らせる前に落ちた番は知らせ直す
-//! - 1. 開いている版上げ PR (branch の名前か VERSION) は新しい merge と release を止め、その PR 自身の承認だけを進める
+//! - 1. 開いている版上げ PR (branch の名前か VERSION だけの変更) は新しい merge と release を止め、その PR 自身の承認だけを進める
 //! - 2. 済んだ・閉じた・期限切れ・head の替わり・競合・check の失敗・draft・レビュー・保護を、それぞれの種類で知らせる。直すものは後ろを止めない
 //! - 3. 単独の release は待たずに始め、後から承認された PR は、その release が済むまで入れない (見込みの無い単独の release は止めない)
 //! - 4. check を待つ PR を追い越し、承認の順に 1 本。積んだ PR は下の PR の後。merge.mode ごとに、機械・控え・番に分かれる
@@ -303,6 +303,23 @@ fn an_open_bump_pr_stops_merges_and_releases() {
     )];
     let (acts, _) = run(10, &c, &s, &obs);
     assert_eq!(acts[1], "take release hc:host-a/t3 i3");
+
+    // 通常機能ブランチが bump_pr_patterns のファイルと機能コードを両方含んでいても版上げ PR と誤認せず merge・release を止めない
+    let mut c_with_changelog = mechanical();
+    c_with_changelog.release.bump_pr_patterns =
+        vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()];
+    let mut obs = observation(prs());
+    obs.open_prs = vec![
+        other_pr(12, "feat/12", &["src/a.rs"]),
+        other_pr(
+            30,
+            "feat/feature-with-changelog",
+            &["CHANGELOG.md", "src/main.rs"],
+        ),
+    ];
+    let (acts, view) = run(10, &c_with_changelog, &s, &obs);
+    assert_eq!(acts[1], "take release hc:host-a/t3 i3");
+    assert!(view.waiting_reason.is_none());
 }
 
 #[test]
@@ -1181,10 +1198,16 @@ fn strategy_release_pr_bot_table() {
             "release-merge release-pr-bot #50 e squash",
         ),
         (
-            "label のみ一致でも検出",
+            "想定外 author は label 一致のみでは検出しない",
             |o| o.open_prs[0].author = Some("other-app[bot]".to_owned()),
             Some(Level::Minor),
-            "release-merge release-pr-bot #50 e squash",
+            "",
+        ),
+        (
+            "外部 fork の bot PR は検出しない",
+            |o| o.open_prs[0].is_cross_repository = Some(true),
+            Some(Level::Minor),
+            "",
         ),
         (
             "想定外ファイル変更は escalated",
@@ -1404,6 +1427,19 @@ fn strategy_bump_pr_open_and_same_tree_vs_diff_tree() {
             "escalated r1 → ABC-1",
         ),
         (
+            "files_truncated な版上げブランチは escalated",
+            |_, o| o.open_prs[0].files_truncated = true,
+            "escalated r1 → ABC-1",
+        ),
+        (
+            "通常ブランチに CHANGELOG.md と機能コードが混在しても版上げ PR と誤認せず release-turn へ進む",
+            |_, o| {
+                o.open_prs[0].head_ref = "feat/feature-with-changelog".to_owned();
+                o.open_prs[0].files = vec!["CHANGELOG.md".to_owned(), "src/main.rs".to_owned()];
+            },
+            "take release hc:host-a/t1 r1;release-turn r1 → ABC-1",
+        ),
+        (
             "major 上げは escalated",
             |_, o| {
                 o.open_prs[0].title = "chore: release v2.0.0".to_owned();
@@ -1441,6 +1477,7 @@ fn strategy_bump_pr_open_and_same_tree_vs_diff_tree() {
         number: 30,
         url: "https://github.com/owner/demo-repo/pull/30".to_owned(),
         title: "chore: release v1.3.0".to_owned(),
+        is_cross_repository: Some(false),
         base_ref: "main".to_owned(),
         head_ref: "chore/release-v1-3-0".to_owned(),
         head_oid: sha('e'),
@@ -1552,8 +1589,11 @@ fn strategy_bump_pr_release_worker_table() {
             enabled,
             daily_limit: 3,
             cli: Some(WorkerCli::Agy),
+            model: Some("gemini-4-neon-high".to_owned()),
             effort: WorkerEffort::High,
+            effort_explicit: true,
             machine: Some("box-a".to_owned()),
+            backend: crate::model::WorkerBackend::Auto,
         };
         c
     };
@@ -1656,6 +1696,8 @@ fn strategy_bump_pr_release_worker_table() {
                         name: "pjp-mq-rel-demo-0001".to_owned(),
                         terminal: Some("t99".to_owned()),
                         space: Some("sp99".to_owned()),
+                        worktree: None,
+                        backend: Some("hc".to_owned()),
                         spawned_at: at(10),
                     }),
                 });
@@ -1677,6 +1719,8 @@ fn strategy_bump_pr_release_worker_table() {
                         name: "pjp-mq-rel-demo-0001".to_owned(),
                         terminal: Some("t99".to_owned()),
                         space: None,
+                        worktree: None,
+                        backend: Some("hc".to_owned()),
                         spawned_at: at(10),
                     }),
                 });
@@ -1708,6 +1752,8 @@ fn strategy_bump_pr_release_worker_table() {
                         name: "pjp-mq-rel-demo-0001".to_owned(),
                         terminal: Some("t99".to_owned()),
                         space: Some("sp99".to_owned()),
+                        worktree: None,
+                        backend: Some("hc".to_owned()),
                         spawned_at: at(10),
                     }),
                 });
@@ -1803,6 +1849,7 @@ fn mirror_merges_and_trains_with_local_intents_without_duplication() {
         number: 11,
         url: "https://github.com/owner/demo-repo/pull/11".to_owned(),
         title: "feat: pr 11".to_owned(),
+        is_cross_repository: Some(false),
         base_ref: "main".to_owned(),
         head_ref: "feat/11".to_owned(),
         head_oid: sha('b'),
@@ -1925,5 +1972,452 @@ fn mirror_merges_and_trains_with_local_intents_without_duplication() {
             "warn-mirror #13 pjp-mq:merge commit_pushed_after_label",
             "remove-label #13 pjp-mq:merge",
         ]
+    );
+}
+
+#[test]
+fn zerotrust_cross_repo_and_allowed_pr_authors() {
+    use crate::observe::{MergeCommitObs, MergedPr, MirrorTimeline, ParentCommitObs};
+
+    // 1. 外部 fork の版上げ PR (is_cross_repository = true / None) は gate_bump_pr DoS も自動 merge も起こさない
+    let mut bump_cfg = release_cfg(ReleaseStrategy::BumpPr);
+    bump_cfg.release.bump_pr_patterns = vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()];
+    for bad_cross in [Some(true), None] {
+        let mut fork_bump = other_pr(99, "chore/release-v1-3-0", &["VERSION", "CHANGELOG.md"]);
+        fork_bump.title = "chore: release v1.3.0".to_owned();
+        fork_bump.is_cross_repository = bad_cross;
+
+        // 通常 PR の merge をブロックしない (DoS 防止)
+        let s_merge = state(vec![record("m1", 0, who(1), merge(12, 'a', DAY))]);
+        let mut obs_m = observation(vec![open_pr(12, 'a')]);
+        obs_m.open_prs = vec![fork_bump.clone()];
+        assert_eq!(
+            run(20, &bump_cfg, &s_merge, &obs_m).0,
+            ["merge #12 a squash"],
+            "is_cross_repository={bad_cross:?} の偽版上げ PR は通常 merge を止めない"
+        );
+
+        // release 承認時も外部 fork の版上げ PR を自動 merge せず、通常の release-turn へ進む
+        let s_rel = state(vec![record(
+            "r1",
+            0,
+            who(1),
+            release_with_level(&[12], ReleaseMode::Now, Some(Level::Minor)),
+        )]);
+        let mut obs_r = observation(vec![merged_pr(12, 'a', 'c', 10)]);
+        obs_r.tags = vec![tag("v1.2.0", '9')];
+        obs_r.open_prs = vec![fork_bump];
+        assert_eq!(
+            run(20, &bump_cfg, &s_rel, &obs_r).0,
+            ["take release hc:host-a/t1 r1", "release-turn r1 → ABC-1"],
+            "is_cross_repository={bad_cross:?} の偽版上げ PR を自動 merge しない"
+        );
+
+        // merged な外部 fork 版上げ PR に反応してタグ打刻しない
+        let mut obs_rm = observation(vec![merged_pr(12, 'a', 'c', 10)]);
+        obs_rm.tags = vec![tag("v1.2.0", '9')];
+        obs_rm.recent_merged = vec![MergedPr {
+            number: 99,
+            url: "https://github.com/owner/demo-repo/pull/99".to_owned(),
+            title: "chore: release v1.3.0".to_owned(),
+            is_cross_repository: bad_cross,
+            base_ref: "main".to_owned(),
+            head_ref: "chore/release-v1-3-0".to_owned(),
+            head_oid: sha('e'),
+            head_tree_oid: Some(sha('7')),
+            author: Some("example-user".to_owned()),
+            labels: Vec::new(),
+            merged_at: Some(at(15)),
+            files: vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()],
+            files_truncated: false,
+            head_checks: vec![check("test", CheckResult::Pass)],
+            head_checks_truncated: false,
+            merge_commit: Some(MergeCommitObs {
+                oid: sha('0'),
+                tree_oid: Some(sha('7')),
+                parents: vec![ParentCommitObs {
+                    oid: sha('6'),
+                    tree_oid: Some(sha('6')),
+                    checks: vec![check("test", CheckResult::Pass)],
+                    checks_truncated: false,
+                }],
+            }),
+            timeline: MirrorTimeline::default(),
+        }];
+        assert_eq!(
+            run(20, &bump_cfg, &s_rel, &obs_rm).0,
+            ["take release hc:host-a/t1 r1", "release-turn r1 → ABC-1"],
+            "is_cross_repository={bad_cross:?} の merged 版上げ PR でタグを打たない"
+        );
+    }
+
+    // 2. [release].allowed_pr_authors: 許可外/None author の版上げ PR は無視し、許可 author のみ自動 merge・タグ打刻する
+    bump_cfg.release.allowed_pr_authors = Some(vec!["example-user".to_owned()]);
+    let s_rel = state(vec![record(
+        "r1",
+        0,
+        who(1),
+        release_with_level(&[12], ReleaseMode::Now, Some(Level::Minor)),
+    )]);
+    let mut obs_rel = observation(vec![merged_pr(12, 'a', 'c', 10)]);
+    obs_rel.tags = vec![tag("v1.2.0", '9')];
+    let mut untrusted_bump = other_pr(30, "chore/release-v1-3-0", &["VERSION", "CHANGELOG.md"]);
+    untrusted_bump.title = "chore: release v1.3.0".to_owned();
+    untrusted_bump.author = Some("outsider".to_owned());
+    obs_rel.open_prs = vec![untrusted_bump.clone()];
+    assert_eq!(
+        run(20, &bump_cfg, &s_rel, &obs_rel).0,
+        ["take release hc:host-a/t1 r1", "release-turn r1 → ABC-1"]
+    );
+    obs_rel.open_prs[0].author = Some("Example-User".to_owned());
+    assert_eq!(
+        run(20, &bump_cfg, &s_rel, &obs_rel).0,
+        ["release-merge bump-pr #30 e squash"]
+    );
+
+    // 3. [merge].allowed_pr_authors: mechanical で許可外/None author は Escalated で止め、後続の許可 PR はそのまま merge する
+    let mut m_cfg = mechanical();
+    m_cfg.merge.allowed_pr_authors = Some(vec!["example-user".to_owned()]);
+    let s_m = state(vec![
+        record("m1", 0, who(1), merge(12, 'a', DAY)),
+        record("m2", 1, who(2), merge(13, 'b', DAY)),
+        record("m3", 2, who(3), merge(14, 'c', DAY)),
+    ]);
+    let mut p12 = open_pr(12, 'a');
+    p12.author = Some("outsider".to_owned());
+    let mut p13 = open_pr(13, 'b');
+    p13.author = None;
+    let mut p14 = open_pr(14, 'c');
+    p14.author = Some("Example-User".to_owned());
+    let obs_m = observation(vec![p12.clone(), p13, p14]);
+    let d = decide(at(10), &m_cfg, &s_m, &obs_m);
+    let acts: Vec<String> = d.actions.iter().map(brief).collect();
+    assert_eq!(
+        acts,
+        [
+            "escalated m1 → ABC-1",
+            "escalated m2 → ABC-2",
+            "merge #14 c squash",
+        ]
+    );
+    let Action::EmitEvent(e1) = &d.actions[0] else {
+        panic!("{:?}", d.actions)
+    };
+    assert!(
+        e1.summary.contains("outsider") && e1.summary.contains("merge.allowed_pr_authors"),
+        "{e1:?}"
+    );
+    let Action::EmitEvent(e2) = &d.actions[1] else {
+        panic!("{:?}", d.actions)
+    };
+    assert!(e2.summary.contains("作成者を確認できない"), "{e2:?}");
+
+    // Some([]) (全員拒否) は許可 author がいても機械 merge しない
+    m_cfg.merge.allowed_pr_authors = Some(Vec::new());
+    let s_one = state(vec![record("m3", 0, who(3), merge(14, 'c', DAY))]);
+    assert_eq!(run(10, &m_cfg, &s_one, &obs_m).0, ["escalated m3 → ABC-3"]);
+
+    // shadow モードでは許可外 author に対して LogShadowMerge を出さず MergeTurn (先に手で確かめる) にする
+    let mut sh_cfg = MqConfig::default();
+    sh_cfg.merge.mode = MergeMode::Shadow;
+    sh_cfg.merge.allowed_pr_authors = Some(vec!["example-user".to_owned()]);
+    let s_sh = state(vec![record("m1", 0, who(1), merge(12, 'a', DAY))]);
+    let d_sh = decide(at(10), &sh_cfg, &s_sh, &observation(vec![p12]));
+    let sh_acts: Vec<String> = d_sh.actions.iter().map(brief).collect();
+    assert_eq!(
+        sh_acts,
+        ["take merge hc:host-a/t1 m1", "merge-turn m1 → ABC-1"]
+    );
+    let Action::EmitEvent(e_sh) = &d_sh.actions[1] else {
+        panic!("{:?}", d_sh.actions)
+    };
+    assert!(
+        e_sh.detail
+            .as_deref()
+            .unwrap()
+            .contains("merge.allowed_pr_authors"),
+        "{e_sh:?}"
+    );
+}
+
+#[test]
+fn view_captures_lease_activity_and_pr_details() {
+    use crate::model::WorkerLeaseRecord;
+    use crate::observe::{MergeCommitObs, MergedPr, WorkflowRunObs};
+
+    // 1. release 札 + 開いている版上げ PR (CI pass 2 / pending 1 + 制御文字入りタイトル) + 待機中 merge/release
+    let mut s = state(vec![
+        record("m1", 0, who(1), merge(12, 'a', DAY)),
+        record("r1", 1, who(1), release(&[12], ReleaseMode::Train, DAY)),
+    ]);
+    s.lease = Some(lease(LeasePurpose::Release, 3600, &["r1"]));
+    let mut pr12 = open_pr(12, 'a');
+    pr12.title = "feat: improve\nstatus\x1b[31m".to_owned();
+    pr12.checks = vec![
+        check("lint", CheckResult::Pass),
+        check("unit", CheckResult::Pending),
+    ];
+    let mut bump = other_pr(30, "chore/release-v1-3-0", &["VERSION", "CHANGELOG.md"]);
+    bump.title = "chore(release): v1.3.0\tへ版上げ".to_owned();
+    bump.url = "https://github.com/owner/demo-repo/pull/30".to_owned();
+    bump.checks = vec![
+        check("lint", CheckResult::Pass),
+        check("build", CheckResult::Pass),
+        CheckObs {
+            workflow: Some("nix".to_owned()),
+            name: "pjp-tools-test".to_owned(),
+            result: CheckResult::Pending,
+            started_at: Some(at(7)),
+            finished_at: None,
+        },
+    ];
+    let mut obs = observation(vec![pr12]);
+    obs.open_prs = vec![bump];
+    let d = decide(at(20), &MqConfig::default(), &s, &obs);
+    let act = d.view.lease_activity.as_ref().expect("lease_activity");
+    assert_eq!(act.kind, "bump_pr");
+    assert_eq!(act.pr, Some(30));
+    assert_eq!(
+        act.title.as_deref(),
+        Some("chore(release): v1.3.0 へ版上げ")
+    );
+    assert_eq!(
+        act.url.as_deref(),
+        Some("https://github.com/owner/demo-repo/pull/30")
+    );
+    let b_checks = act.checks.as_ref().expect("bump checks");
+    assert_eq!((b_checks.pass, b_checks.pending, b_checks.fail), (2, 1, 0));
+    assert_eq!(b_checks.pending_names, ["nix / pjp-tools-test"]);
+    assert!(d.view.release_activity.is_none());
+
+    // MergeView / ReleaseView にもタイトル・URL・CI サマリが入る
+    let mv = &d.view.pending_merges[0];
+    assert_eq!(mv.title.as_deref(), Some("feat: improve status [31m"));
+    assert_eq!(
+        mv.url.as_deref(),
+        Some("https://github.com/owner/demo-repo/pull/12")
+    );
+    let m_checks = mv.checks.as_ref().expect("merge checks");
+    assert_eq!((m_checks.pass, m_checks.pending, m_checks.fail), (1, 1, 0));
+    assert_eq!(m_checks.pending_names, ["ci / unit"]);
+    let rv = &d.view.pending_releases[0];
+    assert_eq!(rv.require_prs.len(), 1);
+    assert_eq!(rv.require_prs[0].number, 12);
+    assert_eq!(
+        rv.require_prs[0].url.as_deref(),
+        Some("https://github.com/owner/demo-repo/pull/12")
+    );
+    let json_view = d.view.to_json();
+    assert_eq!(json_view["lease_activity"]["kind"], "bump_pr");
+    assert_eq!(json_view["pending_merges"][0]["checks"]["pending"], 1);
+    assert_eq!(
+        json_view["pending_releases"][0]["require_prs"][0]["number"],
+        12
+    );
+
+    // 2. release 札 + 直近 merge 済み・未タグ版上げ PR + main head CI 実行中
+    let mut obs_merged = observation(vec![merged_pr(12, 'a', 'c', 10)]);
+    obs_merged.head_oid = sha('m');
+    obs_merged.head_checks = vec![
+        check("build", CheckResult::Pass),
+        check("e2e", CheckResult::Pending),
+    ];
+    obs_merged.recent_merged = vec![MergedPr {
+        number: 31,
+        url: "https://github.com/owner/demo-repo/pull/31".to_owned(),
+        title: "chore(release): v1.3.0".to_owned(),
+        is_cross_repository: Some(false),
+        base_ref: "main".to_owned(),
+        head_ref: "chore/release-v1-3-0".to_owned(),
+        head_oid: sha('e'),
+        head_tree_oid: None,
+        author: Some("example-user".to_owned()),
+        labels: Vec::new(),
+        merged_at: Some(at(12)),
+        files: vec!["VERSION".to_owned()],
+        files_truncated: false,
+        head_checks: Vec::new(),
+        head_checks_truncated: false,
+        merge_commit: Some(MergeCommitObs {
+            oid: sha('m'),
+            tree_oid: None,
+            parents: Vec::new(),
+        }),
+        timeline: Default::default(),
+    }];
+    let mut s_m = state(vec![record(
+        "r1",
+        0,
+        who(1),
+        release(&[12], ReleaseMode::Now, DAY),
+    )]);
+    s_m.lease = Some(lease(LeasePurpose::Release, 3600, &["r1"]));
+    let d_m = decide(at(20), &MqConfig::default(), &s_m, &obs_merged);
+    let act_m = d_m.view.lease_activity.as_ref().expect("merged_bump_pr");
+    assert_eq!(act_m.kind, "merged_bump_pr");
+    assert_eq!(act_m.pr, Some(31));
+    assert_eq!(
+        act_m.url.as_deref(),
+        Some("https://github.com/owner/demo-repo/pull/31")
+    );
+    let head_c = act_m.checks.as_ref().expect("main head checks");
+    assert_eq!((head_c.pass, head_c.pending, head_c.fail), (1, 1, 0));
+
+    // 3. workflow-dispatch 札 + workflow_runs に実行中 run (URL 付き)
+    let mut s_wf = state(vec![record(
+        "r1",
+        0,
+        who(1),
+        release(&[12], ReleaseMode::Now, DAY),
+    )]);
+    s_wf.lease = Some(Lease {
+        owner: "pjp-mq:workflow-dispatch".to_owned(),
+        purpose: LeasePurpose::Release,
+        acquired_at: at(15),
+        expires_at: at(3615),
+        reason: "workflow release.yml".to_owned(),
+        intent_ids: vec!["r1".to_owned()],
+        dispatch: Some(DispatchRecord {
+            workflow: "release.yml".to_owned(),
+            git_ref: "main".to_owned(),
+            head_oid: sha('f'),
+            dispatched_at: at(15),
+        }),
+        worker: None,
+    });
+    let mut obs_wf = observation(vec![merged_pr(12, 'a', 'c', 10)]);
+    obs_wf.workflow_runs = vec![WorkflowRunObs {
+        workflow: "Release".to_owned(),
+        head_branch: Some("main".to_owned()),
+        head_sha: Some(sha('f')),
+        event: Some("workflow_dispatch".to_owned()),
+        result: CheckResult::Pending,
+        created_at: Some(at(16)),
+        url: Some("https://github.com/owner/demo-repo/actions/runs/999".to_owned()),
+    }];
+    let d_wf = decide(at(20), &MqConfig::default(), &s_wf, &obs_wf);
+    let act_wf = d_wf.view.lease_activity.as_ref().expect("workflow");
+    assert_eq!(act_wf.kind, "workflow");
+    assert_eq!(act_wf.workflow.as_deref(), Some("release.yml"));
+    assert_eq!(act_wf.workflow_status.as_deref(), Some("pending"));
+    assert_eq!(
+        act_wf.url.as_deref(),
+        Some("https://github.com/owner/demo-repo/actions/runs/999")
+    );
+    assert_eq!(act_wf.require_prs.len(), 1);
+
+    // 4. タグ作成済み・release_workflow 待ち (release 札あり)
+    let mut wf_cfg = MqConfig::default();
+    wf_cfg.release.release_workflow = Some("release.yml".to_owned());
+    let mut obs_tag = observation(vec![merged_pr(12, 'a', 'c', 10)]);
+    obs_tag.tags = vec![tag("v1.3.0", 'c')];
+    obs_tag.workflow_runs = vec![WorkflowRunObs {
+        workflow: "release".to_owned(),
+        head_branch: Some("v1.3.0".to_owned()),
+        head_sha: Some(sha('c')),
+        event: Some("push".to_owned()),
+        result: CheckResult::Pending,
+        created_at: Some(at(18)),
+        url: Some("https://github.com/owner/demo-repo/actions/runs/1001".to_owned()),
+    }];
+    let d_tag = decide(at(20), &wf_cfg, &s_m, &obs_tag);
+    let act_tag = d_tag.view.lease_activity.as_ref().expect("tagged workflow");
+    assert_eq!(act_tag.kind, "workflow");
+    assert_eq!(act_tag.tag.as_deref(), Some("v1.3.0"));
+    assert_eq!(
+        act_tag.url.as_deref(),
+        Some("https://github.com/owner/demo-repo/actions/runs/1001")
+    );
+
+    // 5. mq-worker 札で版上げ PR まだ無し → creating_bump_pr + require_prs
+    let mut s_wk = state(vec![record(
+        "r1",
+        0,
+        who(1),
+        release(&[12], ReleaseMode::Now, DAY),
+    )]);
+    s_wk.lease = Some(Lease {
+        owner: "mq-worker:host-a/t99".to_owned(),
+        purpose: LeasePurpose::Release,
+        acquired_at: at(15),
+        expires_at: at(3615),
+        reason: "worker".to_owned(),
+        intent_ids: vec!["r1".to_owned()],
+        dispatch: None,
+        worker: Some(WorkerLeaseRecord {
+            name: "pjp-mq-rel-demo-0001".to_owned(),
+            terminal: Some("host-a/t99".to_owned()),
+            space: None,
+            worktree: None,
+            backend: Some("hc".to_owned()),
+            spawned_at: at(15),
+        }),
+    });
+    let obs_empty = observation(vec![merged_pr(12, 'a', 'c', 10)]);
+    let d_wk = decide(at(20), &MqConfig::default(), &s_wk, &obs_empty);
+    let act_wk = d_wk.view.lease_activity.as_ref().expect("creating_bump_pr");
+    assert_eq!(act_wk.kind, "creating_bump_pr");
+    assert!(act_wk.summary.contains("版上げ PR を作成中"), "{act_wk:?}");
+    assert_eq!(act_wk.require_prs.len(), 1);
+    assert_eq!(act_wk.require_prs[0].number, 12);
+
+    // 6. merge 札 (新規 AcquireMergeLease) → lease_activity に merge_pr が入る
+    let s_mg = state(vec![record("m1", 0, who(1), merge(12, 'a', DAY))]);
+    let obs_mg = observation(vec![open_pr(12, 'a')]);
+    let d_mg = decide(at(20), &MqConfig::default(), &s_mg, &obs_mg);
+    let act_mg = d_mg.view.lease_activity.as_ref().expect("merge_pr");
+    assert_eq!(act_mg.kind, "merge_pr");
+    assert_eq!(act_mg.pr, Some(12));
+    assert_eq!(
+        act_mg.url.as_deref(),
+        Some("https://github.com/owner/demo-repo/pull/12")
+    );
+    assert_eq!(act_mg.checks.as_ref().map(|c| c.pass), Some(1));
+
+    // 7. 札無し + 開いている版上げ PR (bump-pr 自動化で CI 待ち) → release_activity に入る
+    let mut bump_cfg = MqConfig::default();
+    bump_cfg.release.strategy = ReleaseStrategy::BumpPr;
+    bump_cfg.release.bump_pr_auto_merge = true;
+    let s_no_lease = state(vec![record(
+        "r1",
+        0,
+        who(1),
+        release(&[12], ReleaseMode::Now, DAY),
+    )]);
+    let mut obs_auto = observation(vec![merged_pr(12, 'a', 'c', 10)]);
+    obs_auto.tags = vec![tag("v1.2.0", '9')];
+    let mut bump_pending = other_pr(30, "chore/release-v1-3-0", &["VERSION"]);
+    bump_pending.title = "chore(release): v1.3.0".to_owned();
+    bump_pending.url = "https://github.com/owner/demo-repo/pull/30".to_owned();
+    bump_pending.checks = vec![check("test", CheckResult::Pending)];
+    obs_auto.open_prs = vec![bump_pending];
+    let d_auto = decide(at(20), &bump_cfg, &s_no_lease, &obs_auto);
+    assert!(d_auto.view.lease_activity.is_none());
+    let ra = d_auto
+        .view
+        .release_activity
+        .as_ref()
+        .expect("release_activity");
+    assert_eq!(ra.kind, "bump_pr");
+    assert_eq!(ra.pr, Some(30));
+    assert_eq!(ra.checks.as_ref().map(|c| c.pending), Some(1));
+
+    // 8. 札無し・版上げ PR 無し・通常 merge CI 待ち → lease_activity / release_activity どちらも None
+    let mut pr12_wait = open_pr(12, 'a');
+    pr12_wait.checks = vec![check("test", CheckResult::Pending)];
+    let d_wait = decide(
+        at(20),
+        &MqConfig::default(),
+        &s_mg,
+        &observation(vec![pr12_wait]),
+    );
+    assert!(d_wait.view.lease_activity.is_none());
+    assert!(d_wait.view.release_activity.is_none());
+    assert_eq!(
+        d_wait.view.pending_merges[0]
+            .checks
+            .as_ref()
+            .map(|c| c.pending),
+        Some(1)
     );
 }

@@ -24,8 +24,8 @@
 #   - custom の口が、決まった段で呼ばれ、表と締めの行の決まった所に行を足す
 #   - 流れ: -Check と -IfMissing は入れ替えない。揃える流れは取得を確かめてから外して入れ、pin を足す。動いている exe があれば・
 #     取得が落ちたら・固定した版が winget に無ければ、何も変えずに止まる。人が直すことだけなら winget を打たない
-#   - 入口 (Install-*.ps1): 配った写し (隣の WingetPortable.ps1) からも clone からも枠を読み、枠が無ければ終了コード 2。
-#     版の知らせが読む 2 行 ([string]$Version = '<版>'・$packageId = '<ID>') を持つ
+#   - 入口 (Install-*.ps1): 配った写し (隣の WingetPortable.ps1・WinPins.ps1・pins.json) からも clone からも枠と正本を読み、枠が無ければ終了コード 2。
+#     固定版とパッケージ ID は win/pins.json から読む
 #
 # BOM 付きの UTF-8 で保存すること (win/README.md の「dotfiles.ps1 を書くときの注意」)。
 $ErrorActionPreference = 'Stop'
@@ -503,19 +503,19 @@ $winDir = Split-Path -Parent $PSScriptRoot
 $entries = @(Get-ChildItem -Path (Join-Path $winDir '*\Install-*.ps1') -File | Where-Object { $_.Name -notlike '*.Tests.ps1' } |
         Where-Object { (Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8) -match '(?m)^\. \$frame\s*$' } | Sort-Object FullName)
 Test-Case '枠を使う入口がある' 'True' { $entries.Count -gt 0 }
-Test-Case '入口は版の知らせが読む 2 行 ([string]$Version の既定値・$packageId) を持つ' '' {
+Test-Case '入口は WinPins.ps1 から固定版・パッケージ ID を読む' '' {
     @($entries | Where-Object {
             $text = Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8
-            ($text -notmatch "(?m)^\s*\[string\]\`$Version\s*=\s*'[^']+'") -or ($text -notmatch "(?m)^\s*\`$packageId\s*=\s*'[A-Za-z0-9][A-Za-z0-9.-]*'")
+            ($text -notmatch 'Get-WinPinVersion') -or ($text -notmatch 'Get-WinPinPackageId')
         } | ForEach-Object { $_.Name }) -join ' '
 }
-Test-Case '入口は BOM 付きの UTF-8 (枠も)' '' {
-    @(@($entries) + @(Get-Item -LiteralPath (Join-Path $PSScriptRoot 'WingetPortable.ps1')) | Where-Object {
+Test-Case '入口は BOM 付きの UTF-8 (枠・WinPins.ps1 も)' '' {
+    @(@($entries) + @(Get-Item -LiteralPath (Join-Path $PSScriptRoot 'WingetPortable.ps1')) + @(Get-Item -LiteralPath (Join-Path (Join-Path $winDir 'pins') 'WinPins.ps1')) | Where-Object {
             $bytes = [IO.File]::ReadAllBytes($_.FullName)
             -not (($bytes.Count -ge 3) -and ($bytes[0] -eq 0xEF) -and ($bytes[1] -eq 0xBB) -and ($bytes[2] -eq 0xBF))
         } | ForEach-Object { $_.Name }) -join ' '
 }
-# 配った写し (%USERPROFILE%\.config\powershell) の形: 入口と枠が同じディレクトリに並ぶ。Linux の pwsh には $env:LOCALAPPDATA が無く、
+# 配った写し (%USERPROFILE%\.config\powershell) の形: 入口・WinPins.ps1・pins.json・枠が同じディレクトリに並ぶ。Linux の pwsh には $env:LOCALAPPDATA が無く、
 # 枠を読めたら本体の最初で例外になり、終了コード 2 で止まる (成功 (0) に見せない)。枠が無ければ、配り直しを出して 2
 $pwsh = (Get-Process -Id $PID).Path
 $deployed = Join-Path ([IO.Path]::GetTempPath()) "winget-portable-tests-deployed-$PID"
@@ -523,17 +523,19 @@ foreach ($entry in $entries) {
     Remove-Item -LiteralPath $deployed -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path $deployed | Out-Null
     Copy-Item -LiteralPath $entry.FullName -Destination $deployed
+    Copy-Item -LiteralPath (Join-Path (Join-Path $winDir 'pins') 'WinPins.ps1') -Destination $deployed
+    Copy-Item -LiteralPath (Join-Path $winDir 'pins.json') -Destination $deployed
     $copy = Join-Path $deployed $entry.Name
     Test-Case "$($entry.Name): 枠が隣に無ければ、配り直しを出して終了コード 2" '2 True' {
         $out = @(& $pwsh -NoProfile -NonInteractive -File $copy -Check 2>&1 | ForEach-Object { "$_" })
         "$LASTEXITCODE $(($out -join "`n") -like '*共通の枠 (WingetPortable.ps1)*')"
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'WingetPortable.ps1') -Destination $deployed
-    Test-Case "$($entry.Name): 隣の枠を読み、思わぬ例外では終了コード 2 で止まる" '2 True' {
+    Test-Case "$($entry.Name): 隣の枠・pins.json を読み、思わぬ例外では終了コード 2 で止まる" '2 True' {
         $out = @(& $pwsh -NoProfile -NonInteractive -File $copy -Check 2>&1 | ForEach-Object { "$_" })
         "$LASTEXITCODE $(($out -join "`n") -like '*エラーで止まった*')"
     }
-    Test-Case "$($entry.Name): clone の win\winget\ の枠を読み、思わぬ例外では終了コード 2 で止まる" '2 True' {
+    Test-Case "$($entry.Name): clone の win\winget\ の枠・win\pins.json を読み、思わぬ例外では終了コード 2 で止まる" '2 True' {
         $out = @(& $pwsh -NoProfile -NonInteractive -File $entry.FullName -Check 2>&1 | ForEach-Object { "$_" })
         "$LASTEXITCODE $(($out -join "`n") -like '*エラーで止まった*')"
     }

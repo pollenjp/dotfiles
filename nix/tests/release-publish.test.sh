@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# .github/scripts/bin-release-publish.sh (pjp-tools・agent-selector・pjp-ghq-pull) と .github/scripts/win-runner-publish.sh の振る舞いを、
-# 偽の gh と仮の dist ファイルで確かめる。
+# .github/scripts/bin-release-publish.sh (pjp-tools・agent-selector・pjp-ghq-pull)・.github/scripts/win-runner-publish.sh・
+# .github/scripts/win-tofu-provider-publish.sh の振る舞いを、偽の gh と仮の dist ファイルで確かめる。
 #
 #   bash nix/tests/release-publish.test.sh [<repo root のパス>]
 #
@@ -11,7 +11,7 @@
 #
 # ## 確かめること
 #
-#   bin-release-publish.sh (pjp-tools・agent-selector・pjp-ghq-pull) と win-runner-publish.sh について:
+#   bin-release-publish.sh (pjp-tools・agent-selector・pjp-ghq-pull)・win-runner-publish.sh・win-tofu-provider-publish.sh について:
 #   - 引数・環境変数: 必須引数が欠ける・--key が 40 桁 16 進でない・GH_REPO が無い・未知の --id のときは gh を呼ばずに exit 2
 #   - --state: Release が無いと none、draft なら draft、公開済みなら published を出して exit 0。別のエラーは exit 1
 #   - --dry-run: 何も書かず (POST・create・delete を呼ばず)、none では公開時点の main の HEAD を親にする旨とビルド元 commit・asset 名を出し、
@@ -747,6 +747,12 @@ run_suite "win-runner-publish.sh" \
   "win-runner-" \
   "dotfiles-win.exe" \
   "pjp-tools-"
+
+run_suite "win-tofu-provider-publish.sh" \
+  "${repo_root}/.github/scripts/win-tofu-provider-publish.sh" \
+  "win-tofu-provider-" \
+  "terraform-provider-windotfiles.exe" \
+  "win-runner-"
 
 echo ""
 echo "結果: pass=${pass}, fail=${fail}"

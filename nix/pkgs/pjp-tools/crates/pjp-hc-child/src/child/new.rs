@@ -47,13 +47,13 @@ pub const HERDR_ENV_NAMES: [&str; 6] = [
     "HERDR_BIN_PATH",
 ];
 
-/// 受ける effort (Claude Code の `--effort` が受ける値の全部)。どれを選ぶかは child-rules.md の「effort」の決まりで、道具は絞らない。
+/// 受ける effort (Claude Code の `--effort` が受ける値の全部)。どれを選ぶかは child-rules.md の性能レベル表の決まりで、道具は絞らない。
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// 立てた子の状態の報告を待つ秒数 (spec §7.4 の 7)。
 const REPORT_WAIT_SECS: u32 = 30;
 
-/// `--effort` を渡さないときの effort (new と、控えに前の値の無い restart)。既定の child-rules.md の「effort」の既定と同じ値。
+/// `--effort` を渡さないときの effort (new と、控えに前の値の無い restart)。既定の child-rules.md の `L2 (standard)` (claude・agy) と同じ値。
 pub(super) const DEFAULT_EFFORT: &str = "high";
 
 /// 子のマシンで、`worktree/<名前>` の worktree と branch が既にある番号 (1 は数字なし、2 は `-2`) を出す `sh` の script。
@@ -106,15 +106,16 @@ pub(crate) fn codex_config_args() -> Result<Vec<String>> {
     parse_config_args(CODEX_ARGS, "assets/codex-args.toml")
 }
 
-/// `cli == agy` の effort を整える。実機の `agy models` に `max` を持つモデルが存在しないため、`max` は `high` に丸めて
-/// `note:` を 1 行出す (`low|medium|high|xhigh` はそのまま)。
+// dotfiles-ref.LINT.IfChange(agy-codex-effort-clamp)
+/// `cli == agy` の effort を整える。実機の `agy models` に `max` を持つモデルが存在せず `xhigh` が最上位のため、
+/// `max` は `xhigh` に丸めて `note:` を 1 行出す (`low|medium|high|xhigh` はそのまま)。
 fn agy_effort<'a>(effort: &'a str, err: &mut dyn Write) -> &'a str {
     if effort == "max" {
         let _ = writeln!(
             err,
-            "note: --cli agy には effort max を持つモデルが無いため high で起動します"
+            "note: --cli agy には effort max を持つモデルが無いため xhigh で起動します"
         );
-        "high"
+        "xhigh"
     } else {
         effort
     }
@@ -133,14 +134,24 @@ fn codex_effort<'a>(effort: &'a str, err: &mut dyn Write) -> &'a str {
         effort
     }
 }
+// dotfiles-ref.LINT.ThenChange(nix/files/claude/skills/pjp-hc-child/references/delegate.md:agy-codex-effort-clamp)
+
+/// `cli` の受ける effort に整える ([`agy_effort`]・[`codex_effort`]。`claude` はそのまま)。
+pub(crate) fn cli_effort<'a>(cli: Cli, effort: &'a str, err: &mut dyn Write) -> &'a str {
+    match cli {
+        Cli::Claude => effort,
+        Cli::Agy => agy_effort(effort, err),
+        Cli::Codex => codex_effort(effort, err),
+    }
+}
 
 /// 子の端末で動かす argv を組み立てる。shell を通さないので、依頼の改行・引用符・backquote はそのまま届く。`pack_args` は pack の skill を
 /// 一覧に出す引数 ([`settings_args`]・[`agy_pack_args`])。
 ///
-/// - `Cli::Claude`: Unix は `env -u HERDR_* -u CLAUDE_CONFIG_DIR … <claude> <args> --effort <e> --no-chrome|--chrome [--settings <JSON>] [--continue|--resume <ID>] [<依頼>]`、Windows は `pjp child env … -- <claude> …`
+/// - `Cli::Claude`: Unix は `env -u HERDR_* -u CLAUDE_CONFIG_DIR … <claude> <args> --effort <e> --no-chrome [--settings <JSON>] [--continue|--resume <ID>] [<依頼>]`、Windows は `pjp child env … -- <claude> …`
 /// - `Cli::Agy`・`Cli::Codex` は、子のマシンの PR の既定の Assignee があれば `GIT_CONFIG_*` の後ろに `PJP_PR_ASSIGNEE=<値>` も足す
-/// - `Cli::Agy`: Unix は `env -u HERDR_* GIT_CONFIG_COUNT=5 … <agy> --dangerously-skip-permissions --effort <e> [--add-dir <入口の dir>]… [--continue|--resume <ID>] [-i <依頼>]`、Windows は `pjp child env -u HERDR_* GIT_CONFIG_COUNT=5 … GCM_INTERACTIVE=never -- <agy> …`
-/// - `Cli::Codex`: Unix は `env -u HERDR_* GIT_CONFIG_COUNT=5 … <codex> --dangerously-bypass-approvals-and-sandbox -c model_reasoning_effort="<e>" [resume --last|resume <ID>] [<依頼>]`、Windows は `pjp child env … -- <codex> …`
+/// - `Cli::Agy`: Unix は `env -u HERDR_* GIT_CONFIG_COUNT=5 … <agy> --dangerously-skip-permissions [--model <m>] --effort <e> [--add-dir <入口の dir>]… [--continue|--resume <ID>] [-i <依頼>]`、Windows は `pjp child env -u HERDR_* GIT_CONFIG_COUNT=5 … GCM_INTERACTIVE=never -- <agy> …`
+/// - `Cli::Codex`: Unix は `env -u HERDR_* GIT_CONFIG_COUNT=5 … <codex> --dangerously-bypass-approvals-and-sandbox [--model <m>] -c model_reasoning_effort="<e>" [resume --last|resume <ID>] [<依頼>]`、Windows は `pjp child env … -- <codex> …`
 #[allow(clippy::too_many_arguments)]
 fn child_argv(
     cli: Cli,
@@ -149,7 +160,6 @@ fn child_argv(
     program: &str,
     model: Option<&str>,
     effort: &str,
-    chrome: bool,
     pack_args: &[String],
     resume: Resume<'_>,
     brief: Option<&str>,
@@ -180,7 +190,8 @@ fn child_argv(
             }
             argv.extend(cfg);
             argv.extend(["--effort".to_owned(), effort.to_owned()]);
-            argv.push(if chrome { "--chrome" } else { "--no-chrome" }.to_owned());
+            // /chrome で Claude in Chrome を既定にしたマシンでも、付けずに立てる (ブラウザは shell から打つ道具で操作する)
+            argv.push("--no-chrome".to_owned());
             argv.extend_from_slice(pack_args);
             match resume {
                 Resume::No => {}
@@ -450,7 +461,7 @@ pub fn new(
     err: &mut dyn Write,
 ) -> Result<u8> {
     let spec = Spec {
-        flags: &["--chrome", "--dry-run", "--no-effort-cap"],
+        flags: &["--dry-run", "--no-effort-cap"],
         values: &[
             "--agent",
             "--label",
@@ -502,7 +513,6 @@ pub fn new(
         None => None,
     };
     let no_effort_cap = p.flag("--no-effort-cap");
-    let chrome = p.flag("--chrome");
     let dry = p.flag("--dry-run");
     if p.value("--base")?.is_some_and(|b| b.starts_with('-')) {
         return Err(Error::config(
@@ -571,19 +581,11 @@ pub fn new(
             }
         }
     };
-    if matches!(cli, Cli::Agy | Cli::Codex) {
-        if p.value("--account")?.is_some() {
-            return Err(Error::config(format!(
-                "--account は --cli {} では使えません",
-                cli.name()
-            )));
-        }
-        if chrome {
-            return Err(Error::config(format!(
-                "--chrome は --cli {} では使えません",
-                cli.name()
-            )));
-        }
+    if matches!(cli, Cli::Agy | Cli::Codex) && p.value("--account")?.is_some() {
+        return Err(Error::config(format!(
+            "--account は --cli {} では使えません",
+            cli.name()
+        )));
     }
     let (model, model_why) = match explicit_model {
         Some(m) => (Some(m.to_owned()), "--model から".to_owned()),
@@ -614,11 +616,7 @@ pub fn new(
     } else {
         desired_effort
     };
-    let effort = match cli {
-        Cli::Claude => capped_effort,
-        Cli::Agy => agy_effort(capped_effort, err),
-        Cli::Codex => codex_effort(capped_effort, err),
-    };
+    let effort = cli_effort(cli, capped_effort, err);
     // 子を立てるアカウント (cli=claude のときだけ: --account → hub.toml [child].default_account → ハブの CLAUDE_CONFIG_DIR)。
     // cli=agy|codex のときは hub.toml の default_account を無視する
     let choice = match cli {
@@ -714,7 +712,7 @@ pub fn new(
             (Some(got.machine), pr, ready, Some(chose))
         }
         Target::Auto(auto) => {
-            let got = machine::choose(r, &hc, &auto, repo_arg, cli, &choice.account, chrome)?;
+            let got = machine::choose(r, &hc, &auto, repo_arg, cli, &choice.account)?;
             for line in &got.lines {
                 let _ = writeln!(out, "{line}");
             }
@@ -756,7 +754,6 @@ pub fn new(
         &ready.program,
         model.as_deref(),
         effort,
-        chrome,
         &pack_args,
         Resume::No,
         Some(&brief),
@@ -876,7 +873,6 @@ pub fn new(
         updated: now.clone(),
         effort: effort.to_owned(),
         packs: Row::join_packs(&packs_used, &synced_used),
-        chrome: if chrome { "1" } else { "" }.to_owned(),
         account: match cli {
             Cli::Claude => choice.account.ledger_value().to_owned(),
             Cli::Agy | Cli::Codex => String::new(),
@@ -1063,16 +1059,11 @@ pub fn new(
             }
             let _ = writeln!(
                 out,
-                "  effort: {effort}  pack: {}  chrome: {}",
+                "  effort: {effort}  pack: {}",
                 if pack_text.is_empty() {
                     "なし"
                 } else {
                     &pack_text
-                },
-                if chrome {
-                    "使う (--chrome)"
-                } else {
-                    "使わない (--no-chrome)"
                 }
             );
         }
@@ -1470,6 +1461,36 @@ fn check_parent(term: &Value, addr: &str, me: &str, m: Option<&str>, out: &mut d
     false
 }
 
+// dotfiles-ref.LINT.IfChange(mise-trust-confirm)
+/// 画面の末尾行に `mise` の trust 確認プロンプト (`mise config files in <dir> are not trusted. Trust them?` 等) が出ているか。
+/// 長いパスで折り返されていても拾えるよう、空白を 1 つに潰した文字列と改行を除いた文字列の両方で確かめる。
+pub(super) fn is_mise_trust_prompt(lines: &[&str]) -> bool {
+    let compact_ws = lines
+        .iter()
+        .flat_map(|l| l.split_whitespace())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let joined = lines.concat();
+    compact_ws.contains("not trusted. Trust")
+        || joined.contains("not trusted. Trust")
+        || ((compact_ws.contains("mise") || joined.contains("mise"))
+            && (compact_ws.contains("not trusted") || joined.contains("not trusted"))
+            && (compact_ws.contains("Trust ")
+                || compact_ws.contains("Trust?")
+                || joined.contains("Trustthem?")
+                || joined.contains("Trustit?")))
+}
+
+fn mise_trust_hint(addr: &str) -> String {
+    format!(
+        "  !! mise の trust 確認画面です。初期選択が No なので、そのまま enter を送らない (恒久的に ignore される)。\
+         pjp-hc-child の手順 (references/common.md の「mise の trust 確認画面」) に従い、別経路から関連ファイルを全件確認し、\
+         問題なければ画面で並びを確かめて All (hc keys {addr} a または hc keys {addr} right enter) で承認する。\
+         判断がつかなければキーを送らず、理由を添えてユーザーに聞く"
+    )
+}
+// dotfiles-ref.LINT.ThenChange(nix/files/claude/skills/pjp-hc-child/references/common.md:mise-trust-confirm)
+
 /// 立てた子が状態を報告するのを、最長 30 秒待って確かめる (spec §7.4 の 7)。確認の画面で止まっていれば画面を出す。
 /// 子の親がこの会話の端末 (`me`) かも確かめ、違えば false を返す。
 fn confirm(
@@ -1525,11 +1546,14 @@ fn confirm(
             "30 秒たっても状態の報告がありません".to_owned()
         };
         let _ = writeln!(out, "  !! {why}。画面:");
+        let mut mise_trust = false;
         match hc.read(addr, 0) {
             Ok(text) => {
                 let lines: Vec<&str> = text.lines().collect();
                 let start = lines.len().saturating_sub(30);
-                for l in &lines[start..] {
+                let tail = &lines[start..];
+                mise_trust = is_mise_trust_prompt(tail);
+                for l in tail {
                     let _ = writeln!(out, "     | {l}");
                 }
             }
@@ -1538,16 +1562,20 @@ fn confirm(
             }
         }
         if !finished(&term) {
-            let hint = match cli {
-                Cli::Claude => format!(
-                    "  !! 今作った worktree の信頼の確認・Claude in Chrome の案内 (--chrome の子) なら、hc keys {addr} <キー>… で答える (並びは画面で確かめる)。ほかの画面はユーザーに聞く"
-                ),
-                Cli::Agy => format!(
-                    "  !! 今作った worktree の信頼の確認 (Do you trust the contents of this project?) なら hc keys {addr} enter で承認できる。ほかの画面はユーザーに聞く"
-                ),
-                Cli::Codex => format!(
-                    "  !! 今作った worktree の信頼の確認・承認画面なら hc keys {addr} <キー>… で答える (並びは画面で確かめる)。ほかの画面はユーザーに聞く"
-                ),
+            let hint = if mise_trust {
+                mise_trust_hint(addr)
+            } else {
+                match cli {
+                    Cli::Claude => format!(
+                        "  !! 今作った worktree の信頼の確認なら、hc keys {addr} <キー>… で答える (並びは画面で確かめる)。ほかの画面はユーザーに聞く"
+                    ),
+                    Cli::Agy => format!(
+                        "  !! 今作った worktree の信頼の確認 (Do you trust the contents of this project?) なら hc keys {addr} enter で承認できる。ほかの画面はユーザーに聞く"
+                    ),
+                    Cli::Codex => format!(
+                        "  !! 今作った worktree の信頼の確認・承認画面なら hc keys {addr} <キー>… で答える (並びは画面で確かめる)。ほかの画面はユーザーに聞く"
+                    ),
+                }
             };
             let _ = writeln!(out, "{hint}");
         }
@@ -1674,13 +1702,7 @@ pub fn restart(
     err: &mut dyn Write,
 ) -> Result<u8> {
     let spec = Spec {
-        flags: &[
-            "--chrome",
-            "--no-chrome",
-            "--force",
-            "--fresh",
-            "--no-effort-cap",
-        ],
+        flags: &["--force", "--fresh", "--no-effort-cap"],
         values: &[
             "--effort",
             "--cli",
@@ -1702,9 +1724,6 @@ pub fn restart(
             "立て直す子の英字を 1 つ渡す (pjp child restart A)",
         ));
     };
-    if p.flag("--chrome") && p.flag("--no-chrome") {
-        return Err(Error::config("--chrome と --no-chrome はどちらか 1 つ"));
-    }
     // --fresh: 前の会話を続けずに新しい会話で立てる (前の作業の文脈を持ち越さない)。文脈が無いので依頼が要る
     let fresh = p.flag("--fresh");
     if fresh && p.value("--session")?.is_some() {
@@ -1751,26 +1770,18 @@ pub fn restart(
     };
     let (_hub_path, _hub_table, hub_rules) = rules::load_hub_child(r)?;
     let no_effort_cap = p.flag("--no-effort-cap");
-    // cli・effort・model・pack・chrome は、渡されなければ控えの前の起動の値を引き継ぐ
+    // cli・effort・model・pack は、渡されなければ控えの前の起動の値を引き継ぐ
     // (ただし --cli で別 CLI へ切り替えたときは前の CLI 向け model を引き継がず、新 CLI 向けの hub.toml を引く)
     let prev_cli = Cli::from_ledger(&row.cli);
     let cli = match p.value("--cli")? {
         Some(v) => Cli::from_flag(v)?,
         None => prev_cli,
     };
-    if matches!(cli, Cli::Agy | Cli::Codex) {
-        if p.value("--account")?.is_some() {
-            return Err(Error::config(format!(
-                "--account は --cli {} では使えません",
-                cli.name()
-            )));
-        }
-        if p.flag("--chrome") {
-            return Err(Error::config(format!(
-                "--chrome は --cli {} では使えません",
-                cli.name()
-            )));
-        }
+    if matches!(cli, Cli::Agy | Cli::Codex) && p.value("--account")?.is_some() {
+        return Err(Error::config(format!(
+            "--account は --cli {} では使えません",
+            cli.name()
+        )));
     }
     let model = match explicit_model {
         Some(m) => Some(m),
@@ -1826,23 +1837,7 @@ pub fn restart(
     } else {
         desired_effort
     };
-    let effort = match cli {
-        Cli::Claude => capped_effort,
-        Cli::Agy => agy_effort(capped_effort, err),
-        Cli::Codex => codex_effort(capped_effort, err),
-    };
-    let chrome = match cli {
-        Cli::Claude => {
-            if p.flag("--chrome") {
-                true
-            } else if p.flag("--no-chrome") {
-                false
-            } else {
-                row.chrome == "1"
-            }
-        }
-        Cli::Agy | Cli::Codex => false,
-    };
+    let effort = cli_effort(cli, capped_effort, err);
     // 渡されなければ、控えの前の起動の pack
     let kept_packs = p.values("--pack").is_empty() && p.values("--synced").is_empty();
     let (mut packs, synced) = if kept_packs {
@@ -1911,7 +1906,6 @@ pub fn restart(
         &ready.program,
         model.as_deref(),
         effort,
-        chrome,
         &pack_args,
         resume,
         brief.as_deref(),
@@ -2152,7 +2146,6 @@ pub fn restart(
         x.updated = now;
         x.effort = effort.to_owned();
         x.packs = crate::ledger::Row::join_packs(&packs, &synced);
-        x.chrome = if chrome { "1" } else { "" }.to_owned();
         x.account = match cli {
             Cli::Claude => choice.account.ledger_value().to_owned(),
             Cli::Agy | Cli::Codex => String::new(),
@@ -2177,15 +2170,14 @@ pub fn restart(
             let pack_text = crate::ledger::Row::join_packs(&packs, &synced);
             let _ = writeln!(
                 out,
-                "子 {} を立て直した: {} ({addr})。{how}、effort {effort}{model_text}、pack {}、chrome {}",
+                "子 {} を立て直した: {} ({addr})。{how}、effort {effort}{model_text}、pack {}",
                 row.letter,
                 row.name,
                 if pack_text.is_empty() {
                     "なし"
                 } else {
                     &pack_text
-                },
-                if chrome { "使う" } else { "使わない" }
+                }
             );
             let _ = writeln!(out, "  worktree: {}", short_remote(&row.worktree, &pr.home));
             let _ = writeln!(out, "  アカウント: {}", account::describe(&choice, &ready));

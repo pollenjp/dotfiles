@@ -33,10 +33,26 @@ version と揃える (win/README.md の「T3 Code の新しい版が出たとき
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '0.1.11',
+    [string]$Version = '',
     [switch]$Check,
     [switch]$IfMissing
 )
+
+$script:T3CodeScriptRoot = $PSScriptRoot
+$winPinsHelper = @(
+    (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'pins') 'WinPins.ps1'),
+    (Join-Path $PSScriptRoot 'WinPins.ps1')
+) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $winPinsHelper) {
+    $missing = "固定版の読み込みヘルパー (WinPins.ps1) が $PSScriptRoot に無い。dotfiles apply で配り直す"
+    if ($MyInvocation.InvocationName -eq '.') { throw $missing }
+    Write-Host $missing -ForegroundColor Red
+    exit 2
+}
+. $winPinsHelper
+
+function Get-T3CodeDefaultVersion { Get-WinPinVersion -Name 't3-code' -ScriptRoot $script:T3CodeScriptRoot }
+function Get-T3CodePackageId { Get-WinPinPackageId -Name 't3-code' -ScriptRoot $script:T3CodeScriptRoot }
 
 # ---------------------------------------------------------------------------
 # 副作用の無い関数 (Install-T3Code.Tests.ps1 で確かめる)
@@ -297,7 +313,8 @@ function Write-T3CodeState {
 
 function Invoke-InstallT3Code {
     param([string]$Version, [switch]$Check, [switch]$IfMissing)
-    $packageId = 'T3Tools.T3Code'
+    if (-not $Version) { $Version = Get-T3CodeDefaultVersion }
+    $packageId = Get-T3CodePackageId
     $productCode = 'e9197887-efb3-55e0-985e-d6d3b5dd594a'
     # 書き間違えた -Version は、winget を打つ前にここで例外になる (終了コード 2)
     $target = ConvertTo-T3CodeVersion -Text $Version

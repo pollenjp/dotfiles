@@ -506,7 +506,13 @@ fn the_commands_of_the_skills_work_end_to_end() {
     assert_eq!(code, 30, "{out}");
     assert!(out.contains("上げてよい版は minor まで"), "{out}");
     let (_, out, _) = pjp(&f, "status owner/demo-repo");
-    assert!(out.contains("札: release"), "{out}");
+    assert!(out.contains("実行中  release"), "{out}");
+    assert!(
+        out.contains("https://github.com/owner/demo-repo/pull/12"),
+        "{out}"
+    );
+    let (_, compact, _) = pjp(&f, "status owner/demo-repo --compact");
+    assert!(compact.contains("札: release"), "{compact}");
     w.with(|s| s.do_tag("v1.3.0"));
     pjp(&f, "lease release owner/demo-repo --purpose release");
     let id = state(&f).intents.last().unwrap().id.clone();
@@ -567,7 +573,13 @@ fn pause_stops_and_resume_closes_the_breaker() {
     let (_, out, _) = pjp(&f, &format!("submit merge 12 {R}"));
     assert_eq!(state(&f).events.len(), 0, "{out}");
     let (_, out, _) = pjp(&f, &format!("status {R}"));
-    assert!(out.contains("止めてある (pause): 調べる"), "{out}");
+    assert!(
+        out.contains("停止中 (pause): 調べる")
+            && out.contains("解除: pjp mq resume owner/demo-repo"),
+        "{out}"
+    );
+    let (_, compact, _) = pjp(&f, &format!("status {R} --compact"));
+    assert!(compact.contains("止めてある (pause): 調べる"), "{compact}");
     let store = Store::open(&f).unwrap();
     let repo = store.repos().remove(0);
     repo.update_circuit(|c| c.merge_breaker.trip("x", at(0)))
@@ -590,8 +602,13 @@ fn views_do_not_change_anything() {
     let f = shell(&w, 1).env("PJP_MQ_WORKER", "off");
     let (_, out, _) = pjp(&f, "status");
     assert!(
-        out.contains("常駐: 動いていない") && out.contains("待っている依頼は無い"),
+        out.contains("○ 常駐: 停止中") && out.contains("待っている依頼は無い"),
         "{out}"
+    );
+    let (_, compact, _) = pjp(&f, "status --compact");
+    assert!(
+        compact.contains("常駐: 動いていない") && compact.contains("待っている依頼は無い"),
+        "{compact}"
     );
     let (_, out, _) = pjp(&f, "log");
     assert!(out.contains("控えはまだ無い"), "{out}");
@@ -610,14 +627,25 @@ fn views_do_not_change_anything() {
     assert!(state(&f).events.is_empty() && state(&f).lease.is_none());
     pjp(&f, &format!("tick {R}"));
     let (_, out, _) = pjp(&f, "status");
+    assert!(out.contains("1. ▶ 実行中  merge"), "{out}");
     assert!(
-        out.contains("札: merge (#12 の merge の番 (ABC-1 (t1))"),
+        out.contains("https://github.com/owner/demo-repo/pull/12"),
         "{out}"
     );
-    assert!(out.contains("merge #12 (head aaaaaaa): "), "{out}");
+    let (_, compact, _) = pjp(&f, "status --compact");
+    assert!(
+        compact.contains("札: merge (#12 の merge の番 (ABC-1 (t1))"),
+        "{compact}"
+    );
+    assert!(compact.contains("merge #12 (head aaaaaaa): "), "{compact}");
     let (_, out, _) = pjp(&f, "status --json");
     let v: Value = serde_json::from_str(out.trim()).unwrap();
     assert_eq!(v["repos"][0]["pending_merges"][0]["pr"], 12);
+    assert_eq!(
+        v["repos"][0]["pending_merges"][0]["url"],
+        "https://github.com/owner/demo-repo/pull/12"
+    );
+    assert_eq!(v["repos"][0]["lease_activity"]["kind"], "merge_pr");
     // 読む前は残っていて、--ack で読んだことになる
     let g = w.fake_after(&f).env("HC_TERMINAL_ID", "t1");
     let ev = repo.files.events(None).unwrap().0;
@@ -644,8 +672,16 @@ fn views_do_not_change_anything() {
     let (code, out, _) = pjp(&g, "status");
     assert_eq!(code, 0, "{out}");
     assert!(
-        out.contains("owner/newer\n  !! 読めない") && out.contains("merge #12"),
+        out.contains("┌─ owner/newer  [読めない]")
+            && out.contains("✖ 読めない")
+            && out.contains("1. ▶ 実行中  merge"),
         "{out}"
+    );
+    let (code, compact, _) = pjp(&g, "status --compact");
+    assert_eq!(code, 0, "{compact}");
+    assert!(
+        compact.contains("owner/newer\n  !! 読めない") && compact.contains("merge #12"),
+        "{compact}"
     );
     assert_eq!(pjp(&g, "status owner/newer").0, 2);
 }
@@ -722,6 +758,240 @@ fn doctor_reports_what_is_broken() {
 }
 
 #[test]
+fn global_defaults_apply_to_unconfigured_repo_and_doctor_shows_origins() {
+    let w = world();
+    w.put(12, 'a');
+    let f = shell(&w, 1).env("PJP_MQ_WORKER", "off");
+    let path = f.config().join("mq.toml");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        r#"
+schema = 1
+
+[[defaults]]
+name = "owner-wide"
+match = ["owner/*"]
+[defaults.merge]
+mode = "mechanical"
+approval_ttl_seconds = 43200
+
+[[defaults]]
+name = "private-only"
+match = ["owner/*"]
+visibility = ["private"]
+[defaults.release]
+debounce_seconds = 180
+
+[release]
+max_hold_seconds = 1200
+"#,
+    )
+    .unwrap();
+
+    // doctor が .pjp/mq.toml 有無 (visibility・非 fork)・土台・除外ルール・由来・手元での厳格化をすべて表示する
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    for want in [
+        "OK repo の .pjp/mq.toml: なし (visibility=public・非 fork)",
+        "OK 設定の土台: 組み込み既定 + [[defaults]] #1 \"owner-wide\" (owner/*)",
+        "OK 除外した既定ルール: [[defaults]] #2 \"private-only\" (owner/*): visibility=public が許可 (private) 外",
+        "OK 効いている設定: merge.mode=mechanical・release.strategy=ai・まとめる待ち 60 秒 (上限 1200 秒)・承認の期限 43200 秒",
+        "OK 項目の由来:",
+        "merge.mode ← [[defaults]] #1 \"owner-wide\" (owner/*)",
+        "release.max_hold_seconds ← 手元の全体の設定 (厳格化)",
+        "OK 手元での厳格化: 手元の全体の設定: release.max_hold_seconds (900 → 1200)",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+
+    // submit merge で --ttl 省略時に [[defaults]] の 43200 秒が使われ、未配置 repo でも機械 merge がそのまま通る
+    let (code, out, err) = pjp(&f, &format!("submit merge 12 {R}"));
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("owner/demo-repo #12 を merge した"), "{out}");
+    let rec = &state(&f).intents[0];
+    match &rec.intent {
+        Intent::Merge { expires_at, .. } => assert_eq!(*expires_at, at(43_200)),
+        other => panic!("unexpected intent: {other:?}"),
+    }
+
+    // 空の .pjp/mq.toml や非 Blob は未配置にフォールバックせず NG になる
+    w.with(|s| s.config = Some(String::new()));
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("NG repo の設定: .pjp/mq.toml の頭に schema = 1"),
+        "{out}"
+    );
+
+    w.with(|s| {
+        s.config = None;
+        s.raw_config_json = Some(json!({"__typename": "Tree"}));
+    });
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("NG repo の設定: .pjp/mq.toml が通常のファイル (Blob)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn doctor_displays_allowed_pr_authors_and_tightening() {
+    let w = world();
+    let f = shell(&w, 1);
+    let path = f.config().join("mq.toml");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        r#"
+schema = 1
+[merge]
+allowed_pr_authors = ["example-user", "extra-user"]
+[release]
+allowed_pr_authors = ["example-user"]
+"#,
+    )
+    .unwrap();
+    w.with(|s| {
+        s.config = Some(
+            r#"
+schema = 1
+[merge]
+mode = "mechanical"
+allowed_pr_authors = ["example-user", "other-user"]
+[release]
+strategy = "bump-pr"
+"#
+            .to_owned(),
+        );
+    });
+
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    for want in [
+        "OK PR 作成者の制限: merge=example-user・release=example-user",
+        "merge.allowed_pr_authors ← 手元の全体の設定 (厳格化)",
+        "release.allowed_pr_authors ← 手元の全体の設定 (厳格化)",
+        "OK 手元での厳格化: 手元の全体の設定: merge.allowed_pr_authors (2 件 → 1 件)",
+        "OK 手元での厳格化: 手元の全体の設定: release.allowed_pr_authors (無制限 → 1 件 (example-user))",
+        "OK 使わない手元の値: 手元の全体の設定の merge.allowed_pr_authors は使わない",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+
+    // 積集合が空になった場合は「全員拒否 ([])」と表示される
+    std::fs::write(
+        &path,
+        "schema = 1\n[merge]\nallowed_pr_authors = [\"outsider\"]\n",
+    )
+    .unwrap();
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("OK PR 作成者の制限: merge=全員拒否 ([])・release=制限なし"),
+        "{out}"
+    );
+}
+
+#[test]
+fn doctor_reports_release_worker_hub_toml_and_missing_warnings() {
+    let w = world();
+    let f = shell(&w, 1);
+    let mq_path = f.config().join("mq.toml");
+    let hub_path = f.config().join("hub.toml");
+    std::fs::create_dir_all(mq_path.parent().unwrap()).unwrap();
+
+    // 1. worker.enabled = true で cli・model どちらも未指定 → NG と設定案内を表示
+    w.with(|s| {
+        s.config = Some(
+            "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\n"
+                .to_owned(),
+        );
+    });
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 1, "{out}");
+    for want in [
+        "OK hub.toml: なし (未設定)",
+        "NG release 専用ワーカー: on・backend=auto (hc)・cli=未指定",
+        "[release.worker].cli",
+        "[child].default_cli",
+        "model=未指定",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+
+    // 2. Stage 2 mq.toml に cli = "agy" のみ設定、model 未指定 → NG と model 設定案内を表示
+    std::fs::write(&mq_path, "schema = 1\n[release.worker]\ncli = \"agy\"\n").unwrap();
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 1, "{out}");
+    for want in [
+        "NG release 専用ワーカー: on・backend=auto (hc)・cli=agy (手元の全体の設定 (厳格化))・model=未指定",
+        "[child.agy].model",
+        "\"default\"",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+
+    // 3. hub.toml に [child.agy] model・default_effort と [child].max_effort を設定 → OK で由来・キャップを表示
+    std::fs::write(
+        &hub_path,
+        r#"
+[child]
+max_effort = "high"
+
+[child.agy]
+model = "gemini-4-neon-xhigh"
+default_effort = "xhigh"
+"#,
+    )
+    .unwrap();
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    for want in [
+        "OK hub.toml: 読めた",
+        "OK release 専用ワーカー: on・backend=auto (hc)・cli=agy (手元の全体の設定 (厳格化))・model=gemini-4-neon-xhigh (hub.toml の [child.agy].model)・effort=high (hub.toml の [child].max_effort (high) で上限キャップ (元: xhigh))・daily_limit=3",
+        "release.worker.cli ← 手元の全体の設定 (厳格化)",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+
+    // 4. Stage 2 mq.toml で model = "default" + repo で effort = "max" (hub.toml なし) → agy の max→xhigh 丸めと origin_summary 表示
+    std::fs::remove_file(&hub_path).unwrap();
+    std::fs::write(
+        &mq_path,
+        "schema = 1\n[release.worker]\ncli = \"agy\"\nmodel = \"default\"\n",
+    )
+    .unwrap();
+    w.with(|s| {
+        s.config = Some(
+            "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\neffort = \"max\"\n"
+                .to_owned(),
+        );
+    });
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    for want in [
+        "OK release 専用ワーカー: on・backend=auto (hc)・cli=agy (手元の全体の設定 (厳格化))・model=default (CLI 既定モデル・手元の全体の設定 (厳格化))・effort=xhigh (max から CLI 制約で丸め・.pjp/mq.toml)・daily_limit=3",
+        "release.worker.model ← 手元の全体の設定 (厳格化)",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+
+    // 5. hub.toml 構文エラー時は NG
+    std::fs::write(&hub_path, "[child\nbroken").unwrap();
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("NG hub.toml:"), "{out}");
+    assert!(
+        out.contains(
+            "NG release 専用ワーカー: on・backend=auto (hc)・hub.toml エラーのため解決不可"
+        ),
+        "{out}"
+    );
+}
+
+#[test]
 fn help_names_every_command_and_code() {
     let f = Fake::quiet();
     for line in ["", "--help", "submit --help", "lease acquire -h"] {
@@ -768,4 +1038,439 @@ fn help_names_every_command_and_code() {
     assert!(text.contains(&ttl(LeasePurpose::Merge)) && text.contains(&ttl(LeasePurpose::Release)));
     let (_, out, _) = pjp(&f, "--version");
     assert!(out.starts_with(&format!("pjp-mq {VERSION}\nkey=")), "{out}");
+}
+
+fn pjp_tty(f: &Fake, args: &[&str], is_tty: bool) -> (u8, String, String) {
+    let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = main_with_tty(f, &args, is_tty, &mut out, &mut err);
+    (
+        code,
+        String::from_utf8(out).unwrap(),
+        String::from_utf8(err).unwrap(),
+    )
+}
+
+#[test]
+fn status_rich_displays_ordered_queue_ci_urls_progress_and_options() {
+    use crate::model::{Lease, LeasePurpose, WorkerLeaseRecord};
+    let w = world();
+    let f = shell(&w, 1).env("PJP_MQ_WORKER", "off");
+    let store = Store::open(&f).unwrap();
+    let active_repo = store.repo(&RepoKey::parse("example/demo").unwrap());
+    let idle_repo = store.repo(&RepoKey::parse("example/idle-app").unwrap());
+    std::fs::create_dir_all(&idle_repo.files.dir).unwrap();
+
+    // 1. 実行中の mq-worker release 札 (r0 をカバー、残り 44 分) + 待機中の now release + merge + train release
+    active_repo
+        .append_intent(&crate::testutil::record(
+            "r0",
+            0,
+            crate::testutil::caller("ABC-1", "t1"),
+            crate::testutil::release(&[10], ReleaseMode::Train, DAY),
+        ))
+        .unwrap();
+    active_repo
+        .append_intent(&crate::testutil::record(
+            "m12",
+            10,
+            crate::testutil::caller("ABC-1", "t1"),
+            crate::testutil::merge(12, 'a', DAY),
+        ))
+        .unwrap();
+    active_repo
+        .append_intent(&crate::testutil::record(
+            "m13",
+            20,
+            crate::testutil::caller("ABC-2", "t2"),
+            crate::testutil::merge(13, 'b', DAY),
+        ))
+        .unwrap();
+    active_repo
+        .append_intent(&crate::testutil::record(
+            "r_now",
+            25,
+            crate::testutil::caller("ABC-2", "t2"),
+            crate::testutil::release(&[11], ReleaseMode::Now, DAY),
+        ))
+        .unwrap();
+    active_repo
+        .append_intent(&crate::testutil::record(
+            "r_train",
+            30,
+            crate::testutil::caller("ABC-2", "t2"),
+            crate::testutil::release(&[12, 13], ReleaseMode::Train, DAY),
+        ))
+        .unwrap();
+
+    let lease = Lease {
+        owner: "mq-worker:host-a/t99".to_owned(),
+        purpose: LeasePurpose::Release,
+        acquired_at: at(0),
+        expires_at: at(3600),
+        reason: "版上げ PR 作成".to_owned(),
+        intent_ids: vec!["r0".to_owned()],
+        dispatch: None,
+        worker: Some(WorkerLeaseRecord {
+            name: "pjp-mq-rel-demo-0001".to_owned(),
+            terminal: Some("host-a/t99".to_owned()),
+            space: None,
+            worktree: None,
+            backend: Some("hc".to_owned()),
+            spawned_at: at(0),
+        }),
+    };
+    assert!(
+        active_repo
+            .take_lease(lease.clone(), at(0))
+            .unwrap()
+            .is_ok()
+    );
+
+    // 時刻を 16 分進める (残り 44 分 / 60 分 = 73% → 7 マス)
+    f.advance(16 * 60);
+    let view_json = json!({
+        "schema": 1,
+        "updated_at": iso(at(16 * 60)),
+        "repo": "github.com/example/demo",
+        "paused": false,
+        "lease": lease.to_json(),
+        "lease_activity": {
+            "kind": "bump_pr",
+            "summary": "版上げ PR の CI 実行中",
+            "pr": 30,
+            "title": "chore(release): v1.2.0 へ版上げ",
+            "url": "https://github.com/example/demo/pull/30",
+            "is_draft": false,
+            "conflicting": false,
+            "checks": {
+                "pass": 5,
+                "pending": 1,
+                "fail": 0,
+                "pending_names": ["ci / test-suite"],
+                "failed_names": []
+            },
+            "workflow": null,
+            "workflow_status": null,
+            "tag": null,
+            "require_prs": []
+        },
+        "pending_merges": [
+            {
+                "pr": 12,
+                "url": "https://github.com/example/demo/pull/12",
+                "title": "feat: add alpha",
+                "head": sha('a'),
+                "state": "版上げ PR #30 が開いている",
+                "checks": {"pass": 4, "pending": 0, "fail": 0, "pending_names": [], "failed_names": []},
+                "approved_at": iso(at(10)),
+                "expires_at": iso(at(DAY)),
+                "intent_ids": ["m12"],
+                "callers": ["ABC-1 (t1)"]
+            },
+            {
+                "pr": 13,
+                "url": "https://github.com/example/demo/pull/13",
+                "title": "fix: beta",
+                "head": sha('b'),
+                "state": "check を待つ (ci / lint)",
+                "checks": {"pass": 2, "pending": 1, "fail": 0, "pending_names": ["ci / lint"], "failed_names": []},
+                "approved_at": iso(at(20)),
+                "expires_at": iso(at(DAY)),
+                "intent_ids": ["m13"],
+                "callers": ["ABC-2 (t2)"]
+            }
+        ],
+        "pending_releases": [
+            {
+                "intent_id": "r0",
+                "mode": "train",
+                "requires": [10],
+                "require_prs": [{"number": 10, "title": "feat: base", "url": "https://github.com/example/demo/pull/10"}],
+                "state": "release の札がある",
+                "approved_at": iso(at(0)),
+                "expires_at": iso(at(DAY)),
+                "caller": "ABC-1 (t1)"
+            },
+            {
+                "intent_id": "r_now",
+                "mode": "now",
+                "requires": [11],
+                "require_prs": [{"number": 11, "title": "fix: hotfix", "url": "https://github.com/example/demo/pull/11"}],
+                "state": "release の札がある",
+                "approved_at": iso(at(25)),
+                "expires_at": iso(at(DAY)),
+                "caller": "ABC-2 (t2)"
+            },
+            {
+                "intent_id": "r_train",
+                "mode": "train",
+                "requires": [12, 13],
+                "require_prs": [
+                    {"number": 12, "title": "feat: add alpha", "url": "https://github.com/example/demo/pull/12"},
+                    {"number": 13, "title": "fix: beta", "url": "https://github.com/example/demo/pull/13"}
+                ],
+                "state": "#12・#13 の merge を待つ",
+                "approved_at": iso(at(30)),
+                "expires_at": iso(at(DAY)),
+                "caller": "ABC-2 (t2)"
+            }
+        ],
+        "waiting_reason": "release の札がある",
+        "next_eval_at": iso(at(3600))
+    });
+    std::fs::write(
+        active_repo.files.dir.join("view.json"),
+        serde_json::to_string_pretty(&view_json).unwrap(),
+    )
+    .unwrap();
+
+    // 既定 (リッチ表示・非 TTY)
+    let (code, out, err) = pjp(&f, "status");
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(!out.contains('\x1b'), "非 TTY で ANSI 色を出さない:\n{out}");
+    for want in [
+        "○ 常駐: 停止中",
+        "(active 1 / idle 1)",
+        "┌─ example/demo  [実行中: release]",
+        "[キュー (実行順)]",
+        "1. ▶ 実行中  release [mq-worker]  (mq-worker:host-a/t99)",
+        "札の残り: [███████░░░] 残り 44m (11:05 まで)",
+        "作業: 版上げ PR #30 「chore(release): v1.2.0 へ版上げ」",
+        "│      https://github.com/example/demo/pull/30",
+        "CI: ⏳ 実行中 (pass 5 / pending 1: ci / test-suite)",
+        "2. ⏸ release #11  [単独]  ← 1 の完了待ち",
+        "│      https://github.com/example/demo/pull/11",
+        "3. ⏸ merge #12 「feat: add alpha」  ← 1 の完了待ち",
+        "│      https://github.com/example/demo/pull/12",
+        "CI: ✅ 全通過 (pass 4)",
+        "4. ⏳ merge #13 「fix: beta」  ← 1 の完了待ち",
+        "│      https://github.com/example/demo/pull/13",
+        "5. ⏸ release #12・#13  [まとめる]  ← 3・4 の merge 待ち",
+        "idle (1): example/idle-app",
+    ] {
+        assert!(out.contains(want), "missing {want:?} in:\n{out}");
+    }
+    // 札がカバーしている r0 (#10) は待機リストに重複して出ない
+    assert!(!out.contains("release #10"), "札と重複させない:\n{out}");
+    // 順番の検証 (1 → 2 → 3 → 4 → 5)
+    let p1 = out.find("1. ▶ 実行中").unwrap();
+    let p2 = out.find("2. ⏸ release #11").unwrap();
+    let p3 = out.find("3. ⏸ merge #12").unwrap();
+    let p4 = out.find("4. ⏳ merge #13").unwrap();
+    let p5 = out.find("5. ⏸ release #12・#13").unwrap();
+    assert!(p1 < p2 && p2 < p3 && p3 < p4 && p4 < p5, "{out}");
+
+    // --all では idle repo も展開される
+    let (code, all_out, _) = pjp(&f, "status --all");
+    assert_eq!(code, 0);
+    assert!(
+        all_out.contains("┌─ example/idle-app  [idle]") && all_out.contains("待っている依頼は無い"),
+        "{all_out}"
+    );
+    assert!(!all_out.contains("idle (1):"), "{all_out}");
+
+    // repo を名指しすれば idle でも展開される
+    let (code, one_out, _) = pjp(&f, "status example/idle-app");
+    assert_eq!(code, 0);
+    assert!(one_out.contains("┌─ example/idle-app  [idle]"), "{one_out}");
+
+    // --compact は従来の簡潔出力
+    let (code, compact, _) = pjp(&f, "status --compact");
+    assert_eq!(code, 0);
+    assert!(
+        compact.contains("常駐: 動いていない")
+            && compact.contains("札: release (版上げ PR 作成")
+            && compact.contains("merge #12 (head aaaaaaa)"),
+        "{compact}"
+    );
+    assert!(!compact.contains("┌─"), "{compact}");
+
+    // --json は拡張フィールドを含み既存キーを維持
+    let (code, json_out, _) = pjp(&f, "status --json");
+    assert_eq!(code, 0);
+    let parsed: Value = serde_json::from_str(json_out.trim()).unwrap();
+    let demo = parsed["repos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["repo"] == "github.com/example/demo")
+        .unwrap();
+    assert_eq!(demo["lease_activity"]["kind"], "bump_pr");
+    assert_eq!(demo["lease_activity"]["pr"], 30);
+    assert_eq!(demo["lease_activity"]["checks"]["pending"], 1);
+    assert_eq!(
+        demo["pending_merges"][0]["url"],
+        "https://github.com/example/demo/pull/12"
+    );
+    assert_eq!(demo["pending_merges"][0]["title"], "feat: add alpha");
+    assert_eq!(demo["pending_merges"][0]["checks"]["pass"], 4);
+    assert_eq!(
+        demo["pending_releases"][2]["require_prs"][0]["url"],
+        "https://github.com/example/demo/pull/12"
+    );
+
+    // --json と --compact の併用はエラー (exit 2)
+    let (code, _, err) = pjp(&f, "status --json --compact");
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("--json と --compact"), "{err}");
+
+    // TTY と NO_COLOR の制御
+    let (_, tty_out, _) = pjp_tty(&f, &["status"], true);
+    assert!(
+        tty_out.contains('\x1b'),
+        "TTY かつ NO_COLOR 未設定なら色付き"
+    );
+    // URL 行には ANSI コードを混ぜない (どの端末でもクリック・コピー可能)
+    let url_line = tty_out
+        .lines()
+        .find(|l| l.contains("https://github.com/example/demo/pull/30"))
+        .unwrap();
+    assert!(
+        url_line.ends_with("https://github.com/example/demo/pull/30"),
+        "{url_line:?}"
+    );
+    let f_empty_nc = w.fake_after(&f).env("NO_COLOR", "");
+    let (_, tty_empty_nc, _) = pjp_tty(&f_empty_nc, &["status"], true);
+    assert!(tty_empty_nc.contains('\x1b'), "NO_COLOR 空文字は色あり");
+    let f_nc = w.fake_after(&f).env("NO_COLOR", "1");
+    let (_, tty_nc, _) = pjp_tty(&f_nc, &["status"], true);
+    assert!(
+        !tty_nc.contains('\x1b'),
+        "NO_COLOR=1 では色を出さない:\n{tty_nc}"
+    );
+}
+
+#[test]
+fn status_rich_handles_legacy_view_json_and_special_states() {
+    use crate::model::{Lease, LeasePurpose};
+    let w = world();
+    let f = shell(&w, 1).env("PJP_MQ_WORKER", "off");
+    let store = Store::open(&f).unwrap();
+    let repo = store.repo(&RepoKey::parse("example/legacy").unwrap());
+
+    // 1. 新フィールドが一切無い古い view.json でもフォールバック表示できる
+    repo.append_intent(&crate::testutil::record(
+        "m1",
+        0,
+        crate::testutil::caller("ABC-1", "t1"),
+        crate::testutil::merge(5, 'a', DAY),
+    ))
+    .unwrap();
+    repo.append_intent(&crate::testutil::record(
+        "r1",
+        5,
+        crate::testutil::caller("ABC-1", "t1"),
+        crate::testutil::release(&[5], ReleaseMode::Train, DAY),
+    ))
+    .unwrap();
+    let lease = Lease {
+        owner: "hc:host-a/t1".to_owned(),
+        purpose: LeasePurpose::Merge,
+        acquired_at: at(0),
+        expires_at: at(900),
+        reason: "#5 の merge の番".to_owned(),
+        intent_ids: vec!["m1".to_owned()],
+        dispatch: None,
+        worker: None,
+    };
+    assert!(repo.take_lease(lease.clone(), at(0)).unwrap().is_ok());
+    let legacy_view = json!({
+        "schema": 1,
+        "updated_at": iso(at(0)),
+        "repo": "github.com/example/legacy",
+        "paused": false,
+        "lease": lease.to_json(),
+        "pending_merges": [{
+            "pr": 5,
+            "head": sha('a'),
+            "state": "進められる",
+            "approved_at": iso(at(0)),
+            "expires_at": iso(at(DAY)),
+            "intent_ids": ["m1"],
+            "callers": ["ABC-1 (t1)"]
+        }],
+        "pending_releases": [{
+            "intent_id": "r1",
+            "mode": "train",
+            "requires": [5],
+            "state": "#5 の merge を待つ",
+            "approved_at": iso(at(5)),
+            "expires_at": iso(at(DAY)),
+            "caller": "ABC-1 (t1)"
+        }],
+        "waiting_reason": "merge の札がある",
+        "next_eval_at": iso(at(900))
+    });
+    std::fs::write(repo.files.dir.join("view.json"), legacy_view.to_string()).unwrap();
+
+    let (code, out, err) = pjp(&f, "status");
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    for want in [
+        "1. ▶ 実行中  merge  (hc:host-a/t1)",
+        "理由: #5 の merge の番",
+        "https://github.com/example/legacy/pull/5",
+        "2. ⏸ release #5  [まとめる]  ← 1 の merge 待ち",
+    ] {
+        assert!(out.contains(want), "missing {want:?} in:\n{out}");
+    }
+
+    // 2. 札無し自動進行中 release (release_activity) + 遮断器バナー
+    repo.drop_lease().unwrap();
+    repo.update_circuit(|c| c.release_breaker.trip("tag failed", at(10)))
+        .unwrap();
+    let auto_view = json!({
+        "schema": 1,
+        "updated_at": iso(at(10)),
+        "repo": "github.com/example/legacy",
+        "paused": false,
+        "lease": null,
+        "lease_activity": null,
+        "release_activity": {
+            "kind": "workflow",
+            "summary": "タグ v1.0.0 の release workflow 実行中",
+            "pr": null,
+            "title": null,
+            "url": "https://github.com/example/legacy/actions/runs/777",
+            "is_draft": false,
+            "conflicting": false,
+            "checks": null,
+            "workflow": "release.yml",
+            "workflow_status": "pending",
+            "tag": "v1.0.0",
+            "require_prs": []
+        },
+        "pending_merges": [],
+        "pending_releases": [],
+        "waiting_reason": "タグ作成後の workflow release.yml の完了を待つ",
+        "next_eval_at": null
+    });
+    std::fs::write(repo.files.dir.join("view.json"), auto_view.to_string()).unwrap();
+    let (code, out, _) = pjp(&f, "status");
+    assert_eq!(code, 0);
+    for want in [
+        "[遮断器オープン]",
+        "⚠ release の遮断器が開いている: tag failed",
+        "解除: pjp mq resume example/legacy",
+        "1. ▶ 進行中  release  (自動処理)",
+        "作業: workflow release.yml (v1.0.0)",
+        "https://github.com/example/legacy/actions/runs/777",
+    ] {
+        assert!(out.contains(want), "missing {want:?} in:\n{out}");
+    }
+
+    // 3. 全 repo が idle のとき 1 行に畳まれる
+    let f2 = w.fake().env("PJP_MQ_WORKER", "off");
+    let st2 = Store::open(&f2).unwrap();
+    for name in ["example/one", "example/two"] {
+        std::fs::create_dir_all(&st2.repo(&RepoKey::parse(name).unwrap()).files.dir).unwrap();
+    }
+    let (code, idle_out, _) = pjp(&f2, "status");
+    assert_eq!(code, 0);
+    assert!(
+        idle_out.contains("(active 0 / idle 2)")
+            && idle_out.contains("待っている依頼は無い (2 repos: example/one · example/two)")
+            && idle_out.contains("--all"),
+        "{idle_out}"
+    );
 }

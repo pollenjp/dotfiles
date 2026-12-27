@@ -7,14 +7,22 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 )
 
-// PowerShellRunner invokes PowerShell with fixed script text and UTF-8 JSON on stdin.
-// All dynamic values are passed exclusively as JSON on stdin and parsed via ConvertFrom-Json
-// to guarantee immunity against shell/PowerShell command injection.
-type PowerShellRunner func(ctx context.Context, script string, stdinJSON []byte) (stdout, stderr string, err error)
+const (
+	taskReqJSONEnv        = "DOTFILES_TASK_REQ_JSON"
+	taskReqFileEnv        = "DOTFILES_TASK_REQ_FILE"
+	maxInlineTaskReqBytes = 16 * 1024
+)
+
+// PowerShellRunner invokes PowerShell with fixed script text and a UTF-8 JSON payload.
+// All dynamic values are passed exclusively as JSON via environment variable (or temp file
+// when large) and parsed via ConvertFrom-Json to guarantee immunity against command injection
+// while avoiding Windows PowerShell 5.1 stdin pipe deadlocks.
+type PowerShellRunner func(ctx context.Context, script string, payloadJSON []byte) (stdout, stderr string, err error)
 
 type windowsTaskSchedulerClient struct {
 	run PowerShellRunner
@@ -24,16 +32,51 @@ func newPlatformTaskSchedulerClient() TaskSchedulerClient {
 	return &windowsTaskSchedulerClient{run: defaultPowerShellRunner}
 }
 
-func defaultPowerShellRunner(ctx context.Context, script string, stdinJSON []byte) (string, string, error) {
+func buildTaskEnv(baseEnv []string, key, value string) []string {
+	env := make([]string, 0, len(baseEnv)+1)
+	for _, entry := range baseEnv {
+		k, _, ok := strings.Cut(entry, "=")
+		if ok && (strings.EqualFold(k, taskReqJSONEnv) || strings.EqualFold(k, taskReqFileEnv)) {
+			continue
+		}
+		env = append(env, entry)
+	}
+	return append(env, key+"="+value)
+}
+
+func defaultPowerShellRunner(ctx context.Context, script string, payloadJSON []byte) (string, string, error) {
+	var envKey, envVal string
+	if len(payloadJSON) <= maxInlineTaskReqBytes {
+		envKey = taskReqJSONEnv
+		envVal = string(payloadJSON)
+	} else {
+		f, err := os.CreateTemp("", "windotfiles-task-req-*.json")
+		if err != nil {
+			return "", "", fmt.Errorf("create temp task payload file: %w", err)
+		}
+		tmpPath := f.Name()
+		defer func() { _ = os.Remove(tmpPath) }()
+		if _, err := f.Write(payloadJSON); err != nil {
+			_ = f.Close()
+			return "", "", fmt.Errorf("write temp task payload file: %w", err)
+		}
+		if err := f.Close(); err != nil {
+			return "", "", fmt.Errorf("close temp task payload file: %w", err)
+		}
+		envKey = taskReqFileEnv
+		envVal = tmpPath
+	}
+
 	cmd := exec.CommandContext(
 		ctx,
 		"powershell.exe",
 		"-NoProfile",
 		"-NonInteractive",
+		"-InputFormat", "None",
 		"-ExecutionPolicy", "Bypass",
 		"-Command", script,
 	)
-	cmd.Stdin = bytes.NewReader(stdinJSON)
+	cmd.Env = buildTaskEnv(os.Environ(), envKey, envVal)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -43,9 +86,15 @@ func defaultPowerShellRunner(ctx context.Context, script string, stdinJSON []byt
 
 const psGetScheduledTaskScript = `
 $ErrorActionPreference = 'Stop'
-[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-$raw = [Console]::In.ReadToEnd()
+if ($env:DOTFILES_TASK_REQ_FILE) {
+  $raw = [System.IO.File]::ReadAllText($env:DOTFILES_TASK_REQ_FILE, [System.Text.UTF8Encoding]::new($false))
+} else {
+  $raw = $env:DOTFILES_TASK_REQ_JSON
+}
+if ([string]::IsNullOrWhiteSpace($raw)) {
+  throw 'DOTFILES_TASK_REQ_JSON/DOTFILES_TASK_REQ_FILE is empty'
+}
 $req = $raw | ConvertFrom-Json
 $task = Get-ScheduledTask -TaskPath $req.task_path -TaskName $req.task_name -ErrorAction SilentlyContinue
 if ($null -eq $task) {
@@ -110,9 +159,15 @@ if ($task.Settings -and $null -ne $task.Settings.Enabled) {
 
 const psUpsertScheduledTaskScript = `
 $ErrorActionPreference = 'Stop'
-[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-$raw = [Console]::In.ReadToEnd()
+if ($env:DOTFILES_TASK_REQ_FILE) {
+  $raw = [System.IO.File]::ReadAllText($env:DOTFILES_TASK_REQ_FILE, [System.Text.UTF8Encoding]::new($false))
+} else {
+  $raw = $env:DOTFILES_TASK_REQ_JSON
+}
+if ([string]::IsNullOrWhiteSpace($raw)) {
+  throw 'DOTFILES_TASK_REQ_JSON/DOTFILES_TASK_REQ_FILE is empty'
+}
 $req = $raw | ConvertFrom-Json
 
 $actionParams = @{ Execute = [string]$req.execute }
@@ -148,9 +203,15 @@ if (-not [bool]$req.enabled) {
 
 const psDeleteScheduledTaskScript = `
 $ErrorActionPreference = 'Stop'
-[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-$raw = [Console]::In.ReadToEnd()
+if ($env:DOTFILES_TASK_REQ_FILE) {
+  $raw = [System.IO.File]::ReadAllText($env:DOTFILES_TASK_REQ_FILE, [System.Text.UTF8Encoding]::new($false))
+} else {
+  $raw = $env:DOTFILES_TASK_REQ_JSON
+}
+if ([string]::IsNullOrWhiteSpace($raw)) {
+  throw 'DOTFILES_TASK_REQ_JSON/DOTFILES_TASK_REQ_FILE is empty'
+}
 $req = $raw | ConvertFrom-Json
 $task = Get-ScheduledTask -TaskPath $req.task_path -TaskName $req.task_name -ErrorAction SilentlyContinue
 if ($null -ne $task) {

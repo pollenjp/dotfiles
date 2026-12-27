@@ -14,6 +14,7 @@
 #   - 一部未公開・draft・アセット欠損: 最新 commit のバイナリが未公開 / draft / sha256 欠損のときは、その手前の全揃い commit で止まる
 #   - 公式タグ v<VERSION> 代替: Pre-release が無くても該当 commit が公式タグ v<VERSION> と一致し、v<VERSION> Release に期待アセットがあれば準備完了と判定する
 #   - .github/release-artifacts.json の動的読込: 5 つ目のバイナリ (key_paths_file あり/なし両方) を増やしてもハードコードなしで判定できる
+#   - win-tofu-provider (1 層 Pre-release): win/tofu/provider/release-key-paths.txt がある commit では win-tofu-provider-<key12> の公開も要求する
 #   - 巻き戻し拒否: remote の dist/ready が main の祖先でない (分岐している) ときは force push せず exit 1 で停止する
 #   - --dry-run: 判定のみ行い remote の dist/ready を更新しない
 
@@ -279,6 +280,40 @@ if ((rc == 0)) && [[ ${remote_ready} == "${c4}" ]]; then
   ok "公式タグ v<VERSION> 代替: C4 が v1.1.0 タグと一致し v1.1.0 Release が揃っていれば前進する"
 else
   ng "公式タグ v<VERSION> 代替" "rc=${rc} ready=${remote_ready} c4=${c4} out=$(cat "${work}/t7b.out")"
+fi
+
+# 7c. win/tofu/provider/release-key-paths.txt を持つ commit (release-artifacts.json 未登録の 1 層 Pre-release)
+# (C4 の custom-tool も Pre-release 公開済みの状態にして win-tofu-provider 単体の挙動を検証する)
+custom_k4=$(tgit -C "${repo}" rev-parse "${c4}:win/custom-tool")
+set_release "${state}" "custom-tool-${custom_k4:0:12}" false "custom-tool.zip" "custom-tool.zip.sha256"
+mkdir -p "${repo}/win/tofu/provider"
+printf 'win/tofu/provider\n' >"${repo}/win/tofu/provider/release-key-paths.txt"
+printf 'package main\n' >"${repo}/win/tofu/provider/main.go"
+tgit -C "${repo}" add win/tofu/provider
+tgit -C "${repo}" commit --quiet -m "c5: add win-tofu-provider"
+c5=$(tgit -C "${repo}" rev-parse HEAD)
+tgit -C "${repo}" push --quiet origin main
+tofu_k5=$(bash "${tree_key_script}" --repo "${repo}" --rev "${c5}" --paths-file win/tofu/provider/release-key-paths.txt)
+
+# win-tofu-provider-<key12> が未公開の間は C4 のまま待機
+rc=0
+run_dist_ready "${repo}" "${state}" "${work}/gh.log" "${work}/t7c.out" "${work}/t7c.err" || rc=$?
+remote_ready=$(tgit --git-dir="${bare}" rev-parse --verify --quiet refs/heads/dist/ready || true)
+if ((rc == 0)) && [[ ${remote_ready} == "${c4}" ]] && grep -qF "未公開 (win-tofu-provider: win-tofu-provider-${tofu_k5:0:12})" "${work}/t7c.out"; then
+  ok "win-tofu-provider 未公開: release-key-paths.txt がある C5 は win-tofu-provider-<key12> 公開まで待機する"
+else
+  ng "win-tofu-provider 未公開" "rc=${rc} ready=${remote_ready} c4=${c4} out=$(cat "${work}/t7c.out") err=$(cat "${work}/t7c.err")"
+fi
+
+# win-tofu-provider-<key12> が published + 両アセット完備 → C5 へ前進する
+set_release "${state}" "win-tofu-provider-${tofu_k5:0:12}" false "terraform-provider-windotfiles.exe" "terraform-provider-windotfiles.exe.sha256"
+rc=0
+run_dist_ready "${repo}" "${state}" "${work}/gh.log" "${work}/t7d.out" "${work}/t7d.err" || rc=$?
+remote_ready=$(tgit --git-dir="${bare}" rev-parse --verify --quiet refs/heads/dist/ready || true)
+if ((rc == 0)) && [[ ${remote_ready} == "${c5}" ]]; then
+  ok "win-tofu-provider 公開済み: win-tofu-provider-<key12> が揃うと C5 へ前進する"
+else
+  ng "win-tofu-provider 公開済み" "rc=${rc} ready=${remote_ready} c5=${c5} out=$(cat "${work}/t7d.out") err=$(cat "${work}/t7d.err")"
 fi
 
 # 8. 巻き戻し拒否: remote の dist/ready が main から分岐している場合は force push せず exit 1

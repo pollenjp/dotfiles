@@ -39,11 +39,10 @@ $V = '3.5.1'
 $release = (Get-NerdFontReleases)[$V]
 $FontDir = 'C:\Users\u\AppData\Local\Microsoft\Windows\Fonts'
 
-# Get-NerdFontReleases: 表の形 (既定の版の行があり、4 つの字体と 64 字の 16 進の SHA-256)
-Test-Case '既定の版 (param の -Version) が表にある' 'True' {
-    $text = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Install-NerdFont.ps1') -Raw
-    $m = [regex]::Match($text, "\[string\]\`$Version = '([^']+)'")
-    $m.Success -and (Get-NerdFontReleases).Contains($m.Groups[1].Value)
+# Get-NerdFontReleases: 表の形 (既定の版が表にあり、4 つの字体と 64 字の 16 進の SHA-256)
+Test-Case '既定の版 (win/pins.json) が表にある' 'True' {
+    $defaultVersion = Get-NerdFontDefaultVersion
+    ($defaultVersion -ne '') -and (Get-NerdFontReleases).Contains($defaultVersion)
 }
 Test-Case '4 つの字体 (Regular・Bold・Italic・BoldItalic) と名前' 'MesloLGMNerdFont-Regular.ttf=MesloLGM Nerd Font Regular MesloLGMNerdFont-Bold.ttf=MesloLGM Nerd Font Bold MesloLGMNerdFont-Italic.ttf=MesloLGM Nerd Font Italic MesloLGMNerdFont-BoldItalic.ttf=MesloLGM Nerd Font Bold Italic' {
     @($release.Fonts | ForEach-Object { "$($_.File)=$($_.Name)" })

@@ -32,10 +32,26 @@ BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '1.106.4',
+    [string]$Version = '',
     [switch]$Check,
     [switch]$IfMissing
 )
+
+$script:TailscaleScriptRoot = $PSScriptRoot
+$winPinsHelper = @(
+    (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'pins') 'WinPins.ps1'),
+    (Join-Path $PSScriptRoot 'WinPins.ps1')
+) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $winPinsHelper) {
+    $missing = "固定版の読み込みヘルパー (WinPins.ps1) が $PSScriptRoot に無い。dotfiles apply で配り直す"
+    if ($MyInvocation.InvocationName -eq '.') { throw $missing }
+    Write-Host $missing -ForegroundColor Red
+    exit 2
+}
+. $winPinsHelper
+
+function Get-TailscaleDefaultVersion { Get-WinPinVersion -Name 'tailscale' -ScriptRoot $script:TailscaleScriptRoot }
+function Get-TailscalePackageId { Get-WinPinPackageId -Name 'tailscale' -ScriptRoot $script:TailscaleScriptRoot }
 
 # ---------------------------------------------------------------------------
 # 副作用の無い関数 (Install-Tailscale.Tests.ps1 で確かめる)
@@ -350,7 +366,8 @@ function Write-TailscaleState {
 
 function Invoke-InstallTailscale {
     param([string]$Version, [switch]$Check, [switch]$IfMissing)
-    $packageId = 'Tailscale.Tailscale'
+    if (-not $Version) { $Version = Get-TailscaleDefaultVersion }
+    $packageId = Get-TailscalePackageId
     # 書き間違えた -Version は、winget を打つ前にここで例外になる (終了コード 2)
     $target = ConvertTo-TailscaleVersion -Text $Version
     if (-not $target) { throw "-Version の形が違う: $Version" }

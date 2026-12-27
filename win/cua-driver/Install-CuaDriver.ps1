@@ -37,22 +37,36 @@ Windows PowerShell 5.1 と PowerShell 7 の両方で動く書き方にする。
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '0.73.7',
+    [string]$Version = '',
     [switch]$Check,
     [switch]$IfMissing,
     [string]$InstallDir = ''
 )
 
+$script:CuaDriverScriptRoot = $PSScriptRoot
+$winPinsHelper = @(
+    (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'pins') 'WinPins.ps1'),
+    (Join-Path $PSScriptRoot 'WinPins.ps1')
+) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $winPinsHelper) {
+    $missing = "固定版の読み込みヘルパー (WinPins.ps1) が $PSScriptRoot に無い。dotfiles apply で配り直す"
+    if ($MyInvocation.InvocationName -eq '.') { throw $missing }
+    Write-Host $missing -ForegroundColor Red
+    exit 2
+}
+. $winPinsHelper
+
 # ---------------------------------------------------------------------------
 # 副作用の無い関数 (Install-CuaDriver.Tests.ps1 で確かめる)
 # ---------------------------------------------------------------------------
 
-# 版ごとの binary zip の SHA-256 (公式 SHA256SUMS の値。小文字の 64 桁 16 進)。
-# 版を上げるときは行を足して -Version の既定値を変える。
+function Get-CuaDriverDefaultVersion {
+    Get-WinPinVersion -Name 'cua-driver' -ScriptRoot $script:CuaDriverScriptRoot
+}
+
+# 版ごとの binary zip の SHA-256 (win/pins.json の tools.cua-driver.releases から読む)。
 function Get-CuaDriverReleases {
-    [ordered]@{
-        '0.73.7' = '6c631eabe1504c613d16567a2df245c441a7f37f11ca7818416e5085f9b2d8c3'
-    }
+    Get-WinPinReleaseStringMap -Name 'cua-driver' -Field 'zip' -ScriptRoot $script:CuaDriverScriptRoot
 }
 
 # zip 直下に展開される必須 6 ファイル
@@ -509,6 +523,7 @@ function Save-CuaDriverPackage {
 
 function Invoke-InstallCuaDriver {
     param([string]$Version, [switch]$Check, [switch]$IfMissing, [string]$InstallDir)
+    if (-not $Version) { $Version = Get-CuaDriverDefaultVersion }
     $releases = Get-CuaDriverReleases
     if (-not $releases.Contains($Version)) {
         Write-Host "版 $Version の SHA-256 が Install-CuaDriver.ps1 の表 (Get-CuaDriverReleases) に無い。表にある版: $(@($releases.Keys) -join ', ')"

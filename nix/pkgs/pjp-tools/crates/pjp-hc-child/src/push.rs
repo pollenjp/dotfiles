@@ -269,7 +269,6 @@ pub fn publish(
             let _ = writeln!(out, "図: {p}");
         }
     }
-    let fp = fingerprint(&panel, &figs);
     let mut code = exit::OK;
 
     match &plan.app {
@@ -315,18 +314,20 @@ pub fn publish(
             }
             Some(bin) => {
                 let stamp = ccpages::binary_stamp(&bin);
+                let cc_panel = mq::inject_markdown(r, &panel, &plan.mq);
+                let cc_fp = fingerprint(&cc_panel, &figs);
                 let same = rec
                     .fingerprint(CC_PAGES)
-                    .is_some_and(|(f, s)| f == fp && s == Some(session.as_str()));
+                    .is_some_and(|(f, s)| f == cc_fp && s == Some(session.as_str()));
                 if !force && rec.cc_pages_missing() == Some(stamp.as_str()) {
                     // 前に panel のサブコマンドが無いと分かった cc-pages のまま (入れ替わるまで打たない)
                 } else if !force && same {
                     let _ = writeln!(out, "cc-pages: 変わっていない (session {session})");
                 } else {
-                    let cc = figures::to_cc(&panel, &figs);
+                    let cc = figures::to_cc(&cc_panel, &figs);
                     match ccpages::publish(r, session, &cc, dir) {
                         Ok(Published::Url(u)) => {
-                            rec.set_sent(CC_PAGES, &fp, &at, Some(session));
+                            rec.set_sent(CC_PAGES, &cc_fp, &at, Some(session));
                             rec.set_cc_pages_missing(None);
                             let _ = writeln!(out, "cc-pages: 出した (session {session})");
                             url = u;
@@ -481,10 +482,15 @@ pub fn plan_hc(
     }
 }
 
-/// session id (`--session` → `CLAUDE_CODE_SESSION_ID`) を、出さないわけつきで。使えない字は Err。
-fn session_of(r: &dyn Runner, given: Option<&str>) -> Result<std::result::Result<String, String>> {
-    Ok(ccpages::session_id(r, given)?.ok_or_else(|| {
-        "session id が無い (Claude Code の Bash・PowerShell の tool から打つか、--session <id> を渡す)".to_owned()
+/// 正本 `source` を出す会話の session id ([`ccpages::session_id`]) を、出さないわけつきで。使えない字は Err。
+fn session_of(
+    r: &dyn Runner,
+    given: Option<&str>,
+    source: Option<&Path>,
+) -> Result<std::result::Result<String, String>> {
+    Ok(ccpages::session_id(r, given, source)?.ok_or_else(|| {
+        "session id が無い (Claude Code・Codex CLI・Antigravity の会話の tool から打つか、--session <id> を渡す)"
+            .to_owned()
     }))
 }
 
@@ -523,7 +529,7 @@ pub fn mark_hc(
     err: &mut dyn Write,
 ) -> Result<u8> {
     let source = check_source(path)?;
-    let session = session_of(r, session)?;
+    let session = session_of(r, session, Some(&source))?;
     let shown = source.to_string_lossy().into_owned();
     let term = hc.get(target)?;
     if label
@@ -597,7 +603,7 @@ pub fn clear_hc(
 ) -> Result<u8> {
     hc.label(target, &[format!("{LABEL_PANEL}=")])?;
     let _ = writeln!(out, "{target}: label {LABEL_PANEL} を外した");
-    if let Some(session) = ccpages::session_id(r, session)? {
+    if let Some(session) = ccpages::session_id(r, session, None)? {
         clear_cc_pages(r, &session, out, err)?;
     }
     Ok(exit::OK)
@@ -622,7 +628,8 @@ fn clear_cc_pages(
 
 // ---- Orca ----
 
-/// Orca の session ごとの控え (`<state>/orca-panel/<session id>.json`。`file` に正本)。Orca の hook が session id から正本を引く。
+/// Orca の session ごとの控え (`<state>/orca-panel/<session id>.json`。`file` に正本)。Orca の hook が session id (か、その代わりの鍵
+/// [`crate::orca::fallback_sessions`]) から正本を引く。
 fn orca_record(r: &dyn Runner, session: &str) -> Result<PathBuf> {
     Ok(r.state_dir()?
         .join("orca-panel")
@@ -658,17 +665,17 @@ fn orca_forget(r: &dyn Runner, session: &str) -> Result<()> {
     }
 }
 
-/// Orca の会話の Plan (herdr-app の panel は無い。木の材料は Orca の worktree)。
+/// Orca の会話の Plan (herdr-app の panel は無い。木の材料と `pjp mq` の文脈は Orca の worktree から引く)。
 fn plan_orca(r: &dyn Runner, session: std::result::Result<String, String>) -> Result<Plan> {
     let orca = crate::orca::Orca::new(r)?;
-    let tree = crate::orca::panel::material(r, &orca)?;
+    let (tree, mq) = crate::orca::panel::gather(r, &orca)?;
     Ok(Plan {
         app: App::Off,
         home: r.herdr_app_home(),
         session,
         tree: Some(tree),
         ticket: None,
-        mq: mq::MqContext::default(),
+        mq,
     })
 }
 
@@ -681,12 +688,11 @@ pub fn mark_orca(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<u8> {
-    let session = session_of(r, session)?;
     if clear {
         if !positionals.is_empty() {
             return Err(Error::config("--clear にパスは渡さない"));
         }
-        let Ok(session) = session else {
+        let Ok(session) = session_of(r, session, None)? else {
             let _ = writeln!(err, "note: session id が無いので、消すものが無い");
             return Ok(exit::OK);
         };
@@ -701,6 +707,7 @@ pub fn mark_orca(
         ));
     };
     let source = check_source(path)?;
+    let session = session_of(r, session, Some(&source))?;
     let Some(panel) = read_source(&source, out)? else {
         return Ok(exit::FAILURE);
     };
@@ -720,13 +727,17 @@ pub fn mark_orca(
                 err,
                 "warning: 進み具合の木を引けない ({e})。panel.json の中身だけで出す"
             );
+            let mut mq = mq::MqContext::default();
+            if let Some(handle) = crate::orca::terminal_handle(r) {
+                mq.add_terminal(&handle);
+            }
             Plan {
                 app: App::Off,
                 home: r.herdr_app_home(),
                 session: Ok(session),
                 tree: None,
                 ticket: None,
-                mq: mq::MqContext::default(),
+                mq,
             }
         }
     };
@@ -736,7 +747,7 @@ pub fn mark_orca(
 // ---- hook ----
 
 /// `pjp mark hook stop` (hc の端末): label `pjp.panel` の正本を、前に出した時から変わった出し先にだけ出し直す。誤りのある正本は出さない
-/// (欄の検査の知らせに任せる)。失敗は note に 1 行。`session` は Claude Code の形の hook の入力の session id。
+/// (欄の検査の知らせに任せる)。失敗は note に 1 行。`session` は hook の入力の会話の id。
 pub fn hook_hc(
     r: &dyn Runner,
     id: &str,
@@ -766,19 +777,20 @@ pub fn hook_hc(
     rerun(r, &source, panel, &plan, note);
 }
 
-/// `pjp mark hook stop` (Orca の会話): session ごとの控えのある会話だけ、正本を出し直す (木は毎回引き直し、変わっていれば出す)。
-pub fn hook_orca(r: &dyn Runner, input: &Value, err: &mut dyn Write) {
+/// `pjp mark hook stop` (Orca の会話): 控えのある会話だけ、正本を出し直す (木は毎回引き直し、変わっていれば出す)。`session` は hook の入力の
+/// 会話の id。その控えが無ければ、Orca の値から作る鍵の控えを引く ([`mark_orca`] が会話の id を引けずに、その鍵で出した会話)。出し直す先は、
+/// 控えの当たった鍵の会話のトップ (前に出して、ユーザーが開いているページ)。
+pub fn hook_orca(r: &dyn Runner, session: Option<&str>, err: &mut dyn Write) {
     let mut note = |msg: &str| {
         let _ = writeln!(err, "pjp mark hook stop (Orca): {msg}");
     };
-    let Some(session) = input["session_id"]
-        .as_str()
+    let Some((session, source)) = session
         .filter(|s| ccpages::valid_session(s))
+        .map(str::to_owned)
+        .into_iter()
+        .chain(crate::orca::fallback_sessions(r))
+        .find_map(|s| orca_remembered(r, &s).map(|source| (s, source)))
     else {
-        note("hook の JSON に session_id が無いので何もしない");
-        return;
-    };
-    let Some(source) = orca_remembered(r, session) else {
         // panel を出していない会話 (控えが無い)
         return;
     };
@@ -804,7 +816,7 @@ pub fn hook_orca(r: &dyn Runner, input: &Value, err: &mut dyn Write) {
         // 前に panel のサブコマンドが無いと分かった cc-pages のまま (入れ替わるまで、orca と gh も引かない)
         return;
     }
-    let plan = match plan_orca(r, Ok(session.to_owned())) {
+    let plan = match plan_orca(r, Ok(session)) {
         Ok(p) => p,
         Err(e) => {
             note(&format!("進み具合の木を引けない ({e})。何もしない"));

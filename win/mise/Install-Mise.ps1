@@ -20,7 +20,7 @@ shims も PATH の mise を呼ぶので、作り直す前も動く。
 BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無い UTF-8 を CP932 として読む)。
 
 .PARAMETER Version
-固定する版。winget show --id jdx.mise --versions に出る値。版を変えるときはここの既定値を変える。
+固定する版。省略時は win/pins.json (配布先は %USERPROFILE%\.config\powershell\pins.json) の tools.mise.version を読む。
 
 .PARAMETER Check
 今の状態と固定した版との差を出すだけで、何も変えない。揃っていれば終了コード 0、差があれば 1、入っていなければ 3
@@ -31,10 +31,24 @@ BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '2026.12.0',
+    [string]$Version = '',
     [switch]$Check,
     [switch]$IfMissing
 )
+
+$script:MiseScriptRoot = $PSScriptRoot
+
+$winPinsHelper = @(
+    (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'pins') 'WinPins.ps1'),
+    (Join-Path $PSScriptRoot 'WinPins.ps1')
+) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $winPinsHelper) {
+    $missing = "固定版の読み込みヘルパー (WinPins.ps1) が $PSScriptRoot に無い。dotfiles apply で配り直す"
+    if ($MyInvocation.InvocationName -eq '.') { throw $missing }
+    Write-Host $missing -ForegroundColor Red
+    exit 2
+}
+. $winPinsHelper
 
 # 共通の枠。配った写し (%USERPROFILE%\.config\powershell) なら隣に、clone なら win\winget\ にある
 $frame = @((Join-Path $PSScriptRoot 'WingetPortable.ps1'), (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'winget') 'WingetPortable.ps1')) |
@@ -47,9 +61,11 @@ if (-not $frame) {
 }
 . $frame
 
-# winget のパッケージ ID。上の -Version の既定値の行と同じく、この形のまま置く (版の知らせがこの 2 行を字で読む。win/README.md の
-# 「winget の portable の道具」の「道具を足す」)
-$packageId = 'jdx.mise'
+function Get-MiseDefaultVersion {
+    Get-WinPinVersion -Name 'mise' -ScriptRoot $script:MiseScriptRoot
+}
+
+$packageId = Get-WinPinPackageId -Name 'mise' -ScriptRoot $script:MiseScriptRoot
 
 # mise の表 (key は WingetPortable.ps1 の頭の「道具の表」)
 function Get-MiseTool {
@@ -74,5 +90,6 @@ function Get-MiseTool {
 if ($MyInvocation.InvocationName -ne '.') {
     $ErrorActionPreference = 'Stop'
     Set-StrictMode -Version Latest
+    if (-not $Version) { $Version = Get-MiseDefaultVersion }
     exit (Start-WingetPortable -Tool (Get-MiseTool) -Version $Version -Check:$Check -IfMissing:$IfMissing)
 }

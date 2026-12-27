@@ -11,6 +11,8 @@
 #   1. main-ref の先端から現在の dist/ready の位置まで (最大 max-commits 件。first-parent 順) を新しい commit から順にたどる。
 #   2. 各 commit について、その commit の .github/release-artifacts.json を動的に読み、全エントリの key を算出する
 #      (key_paths_file があれば .github/scripts/tree-key.sh --rev <sha>、無ければ git rev-parse <sha>:<tree_path>)。
+#      加えて、該当 commit に win/tofu/provider/release-key-paths.txt が存在し .github/release-artifacts.json に
+#      win-tofu-provider が未登録であれば、自前 Go Provider (win-tofu-provider-<key12>) も判定対象に含める。
 #   3. 全エントリについて <tag_prefix><key12> Release (または該当 commit が公式タグ v<VERSION> と一致していればその v<VERSION> Release) が
 #      published (非 draft) かつ期待する asset と sha256 アセットを持つ最新の commit を特定する。
 #   4. 特定した commit が現在の dist/ready より厳密に進んでいるときだけ fast-forward push する (巻き戻し・force push は絶対にしない)。
@@ -37,6 +39,16 @@ manifest_path=.github/release-artifacts.json
 max_commits=30
 dry_run=0
 output_file=""
+
+# 1 層 Pre-release 配布の自前 Go Provider (win-tofu-provider-release.yml)。
+# .github/release-artifacts.json にまだ登録されていない commit でも release-key-paths.txt があれば判定に含める。
+tofu_provider_tree_path=win/tofu/provider
+tofu_provider_key_paths_file=win/tofu/provider/release-key-paths.txt
+# dotfiles-ref.LINT.IfChange(win-tofu-provider-release-asset)
+tofu_provider_tag_prefix=win-tofu-provider-
+tofu_provider_asset=terraform-provider-windotfiles.exe
+tofu_provider_sha256=${tofu_provider_asset}.sha256
+# dotfiles-ref.LINT.ThenChange(.github/scripts/win-tofu-provider-publish.sh:win-tofu-provider-release-asset, .github/workflows/win-tofu-provider-release.yml:win-tofu-provider-release-asset, win/runner/src/steps/tofu_provider.rs:win-tofu-provider-release-asset)
 
 while (($# > 0)); do
   case $1 in
@@ -194,7 +206,7 @@ official_tag_for_commit() {
 commit_is_ready() {
   local sha=$1
   local manifest_json official_tag id tree_path key_paths_file tag_prefix asset sha_file
-  local key short primary_tag rc count=0
+  local key short primary_tag rc count=0 has_tofu_provider=0
 
   if ! manifest_json=$(git -C "${repo_dir}" show "${sha}:${manifest_path}" 2>/dev/null); then
     echo "  ${sha:0:12}: ${manifest_path} が無いためスキップ"
@@ -210,6 +222,9 @@ commit_is_ready() {
 
   while IFS=$'\t' read -r id tree_path key_paths_file tag_prefix asset sha_file; do
     [[ -n ${id} ]] || continue
+    if [[ ${id} == win-tofu-provider ]]; then
+      has_tofu_provider=1
+    fi
     count=$((count + 1))
     if ! key=$(entry_key_at "${sha}" "${tree_path}" "${key_paths_file}"); then
       echo "  ${sha:0:12}: ${id} の key を算出できないため未準備"
@@ -243,6 +258,38 @@ commit_is_ready() {
     echo "  ${sha:0:12}: ${manifest_path} の artifacts が空のためスキップ"
     return 1
   fi
+
+  # .github/release-artifacts.json に未登録でも win/tofu/provider/release-key-paths.txt がある commit では
+  # win-tofu-provider-<key12> の Pre-release 公開も必須とする (win-tofu-provider-release.yml)
+  if ((has_tofu_provider == 0)) \
+    && git -C "${repo_dir}" cat-file -e "${sha}:${tofu_provider_key_paths_file}" 2>/dev/null; then
+    if ! key=$(entry_key_at "${sha}" "${tofu_provider_tree_path}" "${tofu_provider_key_paths_file}"); then
+      echo "  ${sha:0:12}: win-tofu-provider の key を算出できないため未準備"
+      return 1
+    fi
+    short=${key:0:12}
+    primary_tag="${tofu_provider_tag_prefix}${short}"
+    rc=0
+    release_has_assets "${primary_tag}" "${tofu_provider_asset}" "${tofu_provider_sha256}" || rc=$?
+    if ((rc == 2)); then
+      return 2
+    fi
+    if ((rc != 0)); then
+      if [[ -n ${official_tag} ]]; then
+        rc=0
+        release_has_assets "${official_tag}" "${tofu_provider_asset}" "${tofu_provider_sha256}" || rc=$?
+        if ((rc == 2)); then
+          return 2
+        fi
+        if ((rc == 0)); then
+          return 0
+        fi
+      fi
+      echo "  ${sha:0:12}: 未公開 (win-tofu-provider: ${primary_tag})"
+      return 1
+    fi
+  fi
+
   return 0
 }
 

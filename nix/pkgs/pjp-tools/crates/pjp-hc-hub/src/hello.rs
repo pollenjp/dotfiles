@@ -813,7 +813,7 @@ fn machine_lines(r: &dyn Runner, hc: &Path) -> Vec<Line> {
             Mark::Warn,
             format!("{LABEL} (WSL)"),
             format!(
-                "手元の WSL の machine が無い (WSL でしか動かない子 (pjp child new --on wsl・--chrome) {ticket}に要る)。\
+                "手元の WSL の machine が無い (WSL でしか動かない子 (pjp child new --on wsl) {ticket}に要る)。\
                  足すなら: {WSL_ADD} (ディストリビューションの名前は wsl.exe -l -v で見る。名前は自由で、pjp child new \
                  --on wsl は名前によらず WSL の machine を選ぶ)"
             ),
@@ -2264,7 +2264,7 @@ mod tests {
             let lines = hc_lines(&f, Some(&hub(true)));
             let wsl = wsl_line(&lines).expect("WSL の行が無い");
             assert_eq!(wsl.detail.contains("pjp ticket"), extras, "{wsl}");
-            assert!(wsl.detail.contains("--chrome) "), "{wsl}");
+            assert!(wsl.detail.contains("--on wsl) "), "{wsl}");
         }
     }
 

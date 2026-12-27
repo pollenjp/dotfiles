@@ -11,7 +11,8 @@ import (
 	"sync"
 )
 
-// MsiProduct represents an installed per-user MSI package discovered in HKCU Uninstall registry.
+// MsiProduct represents an installed MSI package discovered in HKCU/HKLM Uninstall
+// or Installer UserData registry keys.
 type MsiProduct struct {
 	ProductCode string
 	DisplayName string

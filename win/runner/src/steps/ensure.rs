@@ -226,38 +226,6 @@ pub const SPECS: &[EnsureSpec] = &[
     // x64 は requestedExecutionLevel が asInvoker の NSIS、x86 は manifest の Scope が user なので、このユーザーに入る (UAC は出ない)。入れた後は
     // LINE が自分で上がる
     winget_app!("line", "windowsLine", "LINE", "XPFCC4CD725961", source: "msstore", uac: false, reboot: false),
-    // Node.js (LTS)。Antigravity (agy) の /browser が npx 経由で Chrome DevTools MCP を起動するのに要る (windowsAgy の runnerRequires)。
-    // machine スコープのインストーラーなので、入れるときに UAC の確認が出る。PATH で npx が引ければ、winget 以外で入れたものも入っているとみる
-    EnsureSpec {
-        id: "nodejs",
-        order: 97,
-        title: "Node.js (LTS) を入っていなければ入れる (winget の OpenJS.NodeJS.LTS。版は固定しない)",
-        gate: Gate::Tool("windowsNodejs"),
-        script: WINGET_APP,
-        params: &[
-            ("Id", "OpenJS.NodeJS.LTS"),
-            ("Name", "Node.js (LTS)"),
-            ("Command", "npx"),
-        ],
-        host_params: None,
-        command: "Install-WingetApp -Id OpenJS.NodeJS.LTS -Command npx",
-        sync_notice: "",
-        header: "Node.js (LTS) (winget の OpenJS.NodeJS.LTS",
-        check_secs: 120,
-        // インストーラーを落として入れる。UAC の確認を押すまでの間も待つ
-        apply_secs: 1200,
-        uac: true,
-        reboot: false,
-        ok_text: "Windows の Node.js (LTS) は入っています (版は winget upgrade で上げる)。",
-        install_notice: "Windows に Node.js (LTS) (winget の OpenJS.NodeJS.LTS) が入っていないので、そのときの最新版を入れます",
-        drift: "揃っていない",
-        done: &[
-            "Windows に Node.js (LTS) を入れました (版は winget upgrade で上げる)。node・npx は新しく開いた端末から引ける。",
-        ],
-        fix: &[
-            "[段 1: コマンド] 入れるには PowerShell で Install-WingetApp -Id OpenJS.NodeJS.LTS -Command npx を打つか、dotfiles apply --steps nodejs を流し直す (UAC の確認で「はい」を押す。SSH の会話では出せないので、デスクトップの端末で流す)",
-        ],
-    },
     // MesloLGM Nerd Font (Nerd Fonts の Release の Meslo.zip の 4 つ)。starship のプロンプトの記号に要り、starship はいつも入るので、どのホストでも
     // (minimum でも) このユーザーに入れる (UAC は出ない)。Windows Terminal の字体にするのは手順 terminal (win/windows-terminal/managed.json の
     // profiles.defaults.font.face。order 99 で、この手順の後)。版と SHA-256 (zip と中の 4 つ) は ps1 の表に固定する
@@ -1756,21 +1724,6 @@ mod tests {
             "{}",
             calls[0]
         );
-        let (_, _, calls) = run(
-            "nodejs",
-            &sys(
-                (0, vec![header_line(spec("nodejs")), "入っている".into()]),
-                (0, vec![]),
-            ),
-            Mode::Check,
-        );
-        assert!(
-            calls[0].contains(
-                "Install-WingetApp.ps1' -Id 'OpenJS.NodeJS.LTS' -Name 'Node.js (LTS)' -Command 'npx' -Check;"
-            ),
-            "{}",
-            calls[0]
-        );
         // msstore の source のアプリ (LINE) は -Source 'msstore' を、-Check にも入れる流れ (-IfMissing) にも渡す
         let line = spec("line");
         let (_, _, calls) = run(
@@ -1926,7 +1879,7 @@ mod tests {
         // ps1 が受ける source (既定の winget と msstore)
         assert!(text.contains("$SourceName -in @('winget', 'msstore')"));
         let apps: Vec<&EnsureSpec> = SPECS.iter().filter(|s| s.script == WINGET_APP).collect();
-        assert_eq!(apps.len(), 16);
+        assert_eq!(apps.len(), 15);
         for s in apps {
             let get = |k: &str| {
                 s.params
@@ -1982,9 +1935,6 @@ mod tests {
             assert!(s.host_params.is_none(), "{}", s.id);
         }
         assert_eq!(spec("op-cli").gate, Gate::Tool("onePassword"));
-        assert_eq!(spec("nodejs").gate, Gate::Tool("windowsNodejs"));
-        assert!(spec("nodejs").uac);
-        assert!(!spec("nodejs").reboot);
         // Google Drive は machine スコープの exe だけなので、入れるときに UAC の確認が出る (再起動は要らない)
         assert_eq!(spec("google-drive").gate, Gate::Tool("windowsGoogleDrive"));
         assert!(spec("google-drive").uac);

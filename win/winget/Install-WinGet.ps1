@@ -42,29 +42,43 @@ Get-WinGetRelease の表 (msixbundle と依存の zip の sha256) を一緒に�
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '1.30.310',
+    [string]$Version = '',
     [switch]$Check,
     [switch]$IfMissing,
     [switch]$Force
 )
 
+$script:WinGetScriptRoot = $PSScriptRoot
+$winPinsHelper = @(
+    (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'pins') 'WinPins.ps1'),
+    (Join-Path $PSScriptRoot 'WinPins.ps1')
+) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $winPinsHelper) {
+    $missing = "固定版の読み込みヘルパー (WinPins.ps1) が $PSScriptRoot に無い。dotfiles apply で配り直す"
+    if ($MyInvocation.InvocationName -eq '.') { throw $missing }
+    Write-Host $missing -ForegroundColor Red
+    exit 2
+}
+. $winPinsHelper
+
 # ---------------------------------------------------------------------------
 # 副作用の無い関数 (Install-WinGet.Tests.ps1 で確かめる)
 # ---------------------------------------------------------------------------
 
-# 固定できる版ごとの、GitHub の Release の物の sha256 (小文字の 16 進)。Bundle は Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle、
-# Dependencies は DesktopAppInstaller_Dependencies.zip。値は GitHub の API の asset の digest (Release の <物>.txt の値と同じ)。
-# 表に無い版は入れない (確かめられないため)。版を上げるときは行を足す (古い行は消してよい)
+function Get-WinGetDefaultVersion {
+    Get-WinPinVersion -Name 'winget' -ScriptRoot $script:WinGetScriptRoot
+}
+
+# 固定できる版ごとの、GitHub の Release の物の sha256 (win/pins.json の tools.winget.releases から読む)。
 function Get-WinGetRelease {
     param([string]$Version)
-    $table = @{
-        '1.30.310' = @{
-            Bundle       = '152d6e355abd8c17e2fd13fef2c65e795b9a83822a5c5af63dc79f787d099904'
-            Dependencies = 'bf52a403c3d70cac68bfe3fd7dfefb497bd94e314fb77d33d5abfc3a35a4f8fd'
-        }
+    $raw = Get-WinPinReleases -Name 'winget' -ScriptRoot $script:WinGetScriptRoot
+    if (-not $raw.Contains($Version)) { return $null }
+    $src = $raw[$Version]
+    @{
+        Bundle       = [string]$src['bundle']
+        Dependencies = [string]$src['dependencies']
     }
-    if ($table.ContainsKey($Version)) { return $table[$Version] }
-    $null
 }
 
 # winget --version の出力 ("v1.30.310" など。preview は "v1.31.10-preview") から winget の版を拾う。読めなければ $null
@@ -553,6 +567,7 @@ function Install-WinGetRelease {
 
 function Invoke-InstallWinGet {
     param([string]$Version, [switch]$Check, [switch]$IfMissing, [switch]$Force)
+    if (-not $Version) { $Version = Get-WinGetDefaultVersion }
     $release = Get-WinGetRelease -Version $Version
     if ($null -eq (ConvertTo-WinGetVersion -Text $Version)) {
         Write-Host "固定した版 $Version が版の形 (X.Y.Z) でない"

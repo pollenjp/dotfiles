@@ -49,42 +49,45 @@ BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '0.4.0',
+    [string]$Version = '',
     [switch]$Check,
     [string]$InstallDir = ''
 )
+
+$script:AskReasonScriptRoot = $PSScriptRoot
+$winPinsHelper = @(
+    (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'pins') 'WinPins.ps1'),
+    (Join-Path $PSScriptRoot 'WinPins.ps1')
+) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $winPinsHelper) {
+    $missing = "固定版の読み込みヘルパー (WinPins.ps1) が $PSScriptRoot に無い。dotfiles apply で配り直す"
+    if ($MyInvocation.InvocationName -eq '.') { throw $missing }
+    Write-Host $missing -ForegroundColor Red
+    exit 2
+}
+. $winPinsHelper
 
 # ---------------------------------------------------------------------------
 # 副作用の無い関数 (Install-AskReason.Tests.ps1 で確かめる)
 # ---------------------------------------------------------------------------
 
-# 版ごとの SHA-256 (小文字の 16 進)。
-#   Msi   Release に置いた ask-reason-windows.msi.sha256 の中身 (0.2.0 から)
-#   Zip   Release に置いた ask-reason-windows.zip.sha256 の中身
-#   Tree  zip を展開した ask-reason-windows (と MSI で置いた中身) の値 (Get-AskReasonTreeText の文字列の SHA-256)。入っている版を決めるのに使う
-# 版を上げるときは行を足して -Version の既定値を変える。古い版の行は、入っている版を名前で出すために残す (0.1.0 は zip だけ)
+function Get-AskReasonDefaultVersion {
+    Get-WinPinVersion -Name 'ask-reason' -ScriptRoot $script:AskReasonScriptRoot
+}
+
+# 版ごとの SHA-256 (win/pins.json の tools.ask-reason.releases から読む)。
 function Get-AskReasonReleases {
-    [ordered]@{
-        '0.1.0' = @{
-            Zip  = '99f3bb0f89139945a17fec9dccf7107528e9d8ff4e32d4a9979a734bcc28c004'
-            Tree = '1485718238f848e9c606ceb5cfca2ce1df87725224c3dc60e0a922b72758e021'
-        }
-        '0.2.0' = @{
-            Msi  = '0cc82bb54f7ae85d6149cf2019e6b4f2c240cc19a48c874d70bdf644e85d5458'
-            Zip  = 'f48e372a64e9e6f21e7469937f18a5d3b156dd3643c08c70cc206198dee7402a'
-            Tree = '0d86091e646b33a31ecfbc118648aaf2c8603e7f70f29916b1e41d5e91125673'
-        }
-        '0.3.0' = @{
-            Msi  = 'fdbb33e727069d3fe5198345e067e42ae88655b4c1d5381c89e7406897883a26'
-            Zip  = 'f5c4ce8f8e534af0d6c16a8cc6a714b93ff07a632bc920fb92c1b6abd8c2c5dc'
-            Tree = '186081520b23b42846eb5f241d6de4fe1370d298c7bef5c7e6f240ba55f08b78'
-        }
-        '0.4.0' = @{
-            Msi  = 'dd9e8952d6e6e2a68828ef4b27a4c118eb03faa237b55065d7b5454c5ea98c1a'
-            Zip  = '97c0fc7e1138b89780d17c96a107e4271e684d85f82c3c64657478fae84ff448'
-            Tree = '961798c8aec7f6f8e1725c6312ca5a816609781c7ce650f5aa17ac1ffd25fb84'
-        }
+    $raw = Get-WinPinReleases -Name 'ask-reason' -ScriptRoot $script:AskReasonScriptRoot
+    $out = [ordered]@{}
+    foreach ($ver in $raw.Keys) {
+        $src = $raw[$ver]
+        $entry = @{}
+        if ($src.Contains('msi') -and $src['msi']) { $entry['Msi'] = [string]$src['msi'] }
+        if ($src.Contains('zip') -and $src['zip']) { $entry['Zip'] = [string]$src['zip'] }
+        if ($src.Contains('tree') -and $src['tree']) { $entry['Tree'] = [string]$src['tree'] }
+        $out[$ver] = $entry
     }
+    $out
 }
 
 # 版の Release の MSI の URL
@@ -786,6 +789,7 @@ function Invoke-InstallAskReason {
         [switch]$Check,
         [string]$InstallDir
     )
+    if (-not $Version) { $Version = Get-AskReasonDefaultVersion }
     $releases = Get-AskReasonReleases
     if (-not $releases.Contains($Version)) {
         Write-Host "版 $Version の SHA-256 が Install-AskReason.ps1 の表 (Get-AskReasonReleases) に無い。表にある版: $(@($releases.Keys) -join ', ')"

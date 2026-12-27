@@ -395,6 +395,7 @@
           setup-post-notes-test = scriptTest "setup-post-notes" ./scripts;
           setup-self-update-clones-test = scriptTest "setup-self-update-clones" ./scripts;
           setup-self-update-dist-ready-test = scriptTest "setup-self-update-dist-ready" ./scripts;
+          setup-applied-state-test = scriptTest "setup-applied-state" ./scripts;
           verify-test = scriptTest "verify" ./scripts/verify.sh;
           # flake.lock・flake.nix・設定 (release-age.nix) を本物の nix eval で読むので、nix を足して流す
           # (store は使わない。テストの nix の包みが --store dummy:// を付ける)。新しく作った lock を git の追跡に
@@ -713,6 +714,21 @@
               touch $out
             '';
           bootstrap-ssh-config-test = scriptTest "bootstrap-ssh-config" ./scripts/bootstrap-ssh-config.sh;
+          # script が読む既定テンプレート (pjp-tools の crate の assets/user-mq.toml) と setup.sh の並びを見るため scripts/ も渡す
+          bootstrap-mq-config-test =
+            let
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./scripts
+                  ./pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml
+                ];
+              };
+            in
+            pkgs.runCommand "bootstrap-mq-config-test" { } ''
+              bash ${./tests/bootstrap-mq-config.test.sh} ${src}
+              touch $out
+            '';
           # repo の dotfiles.txt も渡し、警告なしに欄へ入ることを確かめる
           bootstrap-local-env-test = pkgs.runCommand "bootstrap-local-env-test" { } ''
             bash ${./tests/bootstrap-local-env.test.sh} ${./scripts/bootstrap-local-env.sh} ${./pjp-env/dotfiles.txt}

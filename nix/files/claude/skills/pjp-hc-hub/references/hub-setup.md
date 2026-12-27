@@ -43,4 +43,10 @@ hc machine add --via 'wsl.exe -d <ディストリビューション> --cd ~ -e b
   知らせ、どう落ちてもターンを止めない (失敗は stderr だけ)
 - `pjp` が PATH に無い・隣に `pjp-hub` が無いと、hook のエラーが出るだけで書き込みは止まらない (守りが効いていない)。dotfiles の道具を
   置き直してもらう (Windows は `dotfiles apply` の手順 pjp-tools、Linux は home-manager の switch)
+- 3 エージェントのグローバル hook（Antigravity `agy` の `~/.gemini/config/hooks.json` キー `dotfiles-child-watch` (`pjp hub child-watch stop`)・
+  Claude Code の `~/.claude/settings.json` の `hooks.Stop` (`pjp hub child-watch stop --agent claude`)・Codex CLI の `~/.codex/hooks.json` の
+  `hooks.Stop` (`pjp hub child-watch stop --agent codex`)）は、ハブのターン終わりに未片付けの `live` な子が居る場合だけハブ端末ごとに 1 本の
+  切り離し裏監視 (`pjp hub child-watch watch`) を起こし、リモート子からの逆向き `hc` 送信が途切れてもハブ側から `hc get` で完了・停止遷移を
+  検知してローカル `hc send` で起こす（`HC_TERMINAL_ID` の無い非 herdr 会話では即終了し、既存の `~/h` worktree にも `dotfiles apply` /
+  `~/dotfiles/setup --update` 後すぐ効く）
 - `Stop hook feedback` と出るのは、hook がターンを続けさせた印 (エラーではない)

@@ -626,7 +626,7 @@ mod tests {
                 })
                 .collect()
         };
-        let agy = "[tools]\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\n";
+        let agy = "[tools]\nwindowsAgy = true\nwindowsChrome = true\n";
         let private = "pjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\n";
         let hub = "windowsClaudeCode = true\nwindowsHerdr = true\nherdrHub = true\n";
         assert!(hidden(agy).is_empty());
@@ -695,7 +695,7 @@ mod tests {
         let e = Env::new();
         let (o, out) = e.run(
             Mode::Apply { force: false },
-            "[tools]\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\n",
+            "[tools]\nwindowsAgy = true\nwindowsChrome = true\n",
         );
         assert_eq!(o.len(), 1, "{o:?}\n{out}");
         assert_eq!(o[0].kind, Kind::Ok, "{o:?}\n{out}");
@@ -719,7 +719,7 @@ mod tests {
 
         let (o, _) = e.run(
             Mode::Check,
-            "[tools]\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\n",
+            "[tools]\nwindowsAgy = true\nwindowsChrome = true\n",
         );
         assert_eq!(o[0].kind, Kind::Ok, "{o:?}");
     }
@@ -827,8 +827,8 @@ mod tests {
     #[test]
     fn cua_gui_setup_subagent_deploys_and_prunes_by_tool() {
         let e = Env::new();
-        let on = "[tools]\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\nwindowsCuaDriver = true\n";
-        let off = "[tools]\nwindowsAgy = true\nwindowsNodejs = true\nwindowsChrome = true\nwindowsCuaDriver = false\n";
+        let on = "[tools]\nwindowsAgy = true\nwindowsChrome = true\nwindowsCuaDriver = true\n";
+        let off = "[tools]\nwindowsAgy = true\nwindowsChrome = true\nwindowsCuaDriver = false\n";
         let agents_dir = e.home().join(".gemini/config/agents");
         let agent_file = agents_dir.join("pjp-gui-setup/agent.md");
         let manual_file = agents_dir.join("manual/agent.md");

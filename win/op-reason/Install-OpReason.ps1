@@ -85,7 +85,7 @@ op-reason.exe が止められる環境向け)。Windows の runner はホスト�
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '0.13.0',
+    [string]$Version = '',
     [switch]$Check,
     [string]$InstallDir = '',
     [ValidateSet('per-call', 'show-only', 'off')]
@@ -95,81 +95,40 @@ param(
     [switch]$PowerShellEntry
 )
 
+$script:OpReasonScriptRoot = $PSScriptRoot
+$winPinsHelper = @(
+    (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'pins') 'WinPins.ps1'),
+    (Join-Path $PSScriptRoot 'WinPins.ps1')
+) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $winPinsHelper) {
+    $missing = "固定版の読み込みヘルパー (WinPins.ps1) が $PSScriptRoot に無い。dotfiles apply で配り直す"
+    if ($MyInvocation.InvocationName -eq '.') { throw $missing }
+    Write-Host $missing -ForegroundColor Red
+    exit 2
+}
+. $winPinsHelper
+
 # ---------------------------------------------------------------------------
 # 副作用の無い関数 (Install-OpReason.Tests.ps1 で確かめる)
 # ---------------------------------------------------------------------------
 
-# 版ごとの SHA-256 (小文字の 16 進)。
-#   Msi   Release に置いた op-reason-windows.msi.sha256 の中身 (0.11.0 から)
-#   Zip   Release に置いた op-reason-windows.zip.sha256 の中身
-#   Tree  zip を展開した op-reason-windows (および MSI で配置した中身) の値 (Get-OpReasonTreeText の文字列の SHA-256)。入っている版を決めるのに使う
-# 版を上げるときは行を足して -Version の既定値を変える。古い版の行は、入っている版を名前で出すために残す
+function Get-OpReasonDefaultVersion {
+    Get-WinPinVersion -Name 'op-reason' -ScriptRoot $script:OpReasonScriptRoot
+}
+
+# 版ごとの SHA-256 (win/pins.json の tools.op-reason.releases から読む)。
 function Get-OpReasonReleases {
-    [ordered]@{
-        '0.1.0' = @{
-            Zip  = '4b664af358559faf8e94a1142f579236846d75a8e6698dee66dbf35bb0335fb0'
-            Tree = 'b2b09e1c101a7b1da0a9facd81cac8f18ad4018d9a34ecac04db38133d9e796a'
-        }
-        '0.2.0' = @{
-            Zip  = '6e9a104484a019da093726d0bad2ee3da7cedb2e238a592e12c67dcc2336dbf3'
-            Tree = '5ced1fd007b3a92b3bc3539915babdb14c9064548dbb176031427b004342619b'
-        }
-        '0.3.0' = @{
-            Zip  = '28bf706c426fbd3a64097aab8082bd26fda2b9b281cf5bbbfb22b3142bd4d7e1'
-            Tree = 'db5677cc7535d97f78d3a9355dac60d22a92aa1fb02b9f771242b4552b57eb5a'
-        }
-        '0.4.0' = @{
-            Zip  = '557ac348182f9adcddb1697db9f8820e551bf7abd7fc0ee0181a766cd543f3db'
-            Tree = 'ccb6f0aa1380d4ae0257273d992cd6859b8189b57d0783a32d0aaf8b700730ee'
-        }
-        '0.5.0' = @{
-            Zip  = 'ff7c40063b0201e5d0e66c1ed495047c479d5c5eaad21ce1c42889328b15826e'
-            Tree = '7d72ad737aa4b9c87ed325b969fba1f9761cf0fa6cdddbff12edc197e5f20d66'
-        }
-        '0.6.0' = @{
-            Zip  = '0a0ee1e06e3be572a2fc7b4e3e8eea199484410f063a992a4ed6d48581e14c41'
-            Tree = '1a3d3ff97d38f7a2056b1295c5d62320e61dcb3f9b3ef8ea3061344a7eec4141'
-        }
-        '0.7.0' = @{
-            Zip  = '998ce5648effca76c13b6851f237ad4297b56be20966ec9d70124353f43ea56d'
-            Tree = '66643719adc0505c3b64010f573f8be56cc57ee1da652e42ce115502c8511dfc'
-        }
-        '0.8.0' = @{
-            Zip  = '94b1fff595c3684daa9d3be07c0eb65d37eaa4a2e68015ec66820d0aea9a41c1'
-            Tree = '2c50f0f8068ffbc4a06875c840e268a338827b1ecca88473a2a87bd85c2c67ca'
-        }
-        '0.8.1' = @{
-            Zip  = '3b47e7458d80169d1fed5a38bb207520459bfa0ee1bedb76abd4c50d45da36aa'
-            Tree = '918cb136368299769d32194cd5765ccb3ab3b86619c1545fcec95f2f6b67f2e2'
-        }
-        '0.9.0' = @{
-            Zip  = 'a7d591849cb06f03000e106e5a6d420cf44ec53bc1e3560cc9d110f158247775'
-            Tree = 'd7276a312b9ec761940d7b4199fdc3fa1d2bed89f8e1baedb11dc628a9891b91'
-        }
-        '0.9.1' = @{
-            Zip  = '60a360b5533e5b0555d487ddc5eb6e82f7cd9c24a59dfedfcdfa11526e6e00b4'
-            Tree = 'b38465b8b3b8b70cc061781cc67ad64eb251cb8f7d61a562a965e0bd5452998e'
-        }
-        '0.10.0' = @{
-            Zip  = 'bad1d7f0521775a76ab5c93ed55c7caf4b9145026fe6c15a4e676cea51ee8568'
-            Tree = '5f42ca74b30050727771371f37e243c18c187064d70bc524187027696eb60407'
-        }
-        '0.11.0' = @{
-            Msi  = '7b9e0476b7930c498fe44565238ff2f9f471d886ed733fbb33cc9dd769e7f510'
-            Zip  = '89d2e1c43fbaeb1f313ef1e07b7f851d5d14d3031201ac350cca78510df26a78'
-            Tree = 'b66a41c1719874abcd855ba0b9909d002306923ede4d8b123c442d3ea544c794'
-        }
-        '0.12.0' = @{
-            Msi  = '557c01ac5bb24cab6c4ee6b5ff9090360fcf3f834736374cf36744a9af08f086'
-            Zip  = 'ea9e992b8a0eb067543540022c5bbc716d54cde2869a7ba9af892d844d148a13'
-            Tree = '647aeedee491b5ddd4471259737264ed583e0040abf651732672005bb5600521'
-        }
-        '0.13.0' = @{
-            Msi  = 'cbff3d6f2a809717ebe71efee9f5fefcef1a421bd9af5e8def885b41bf388d75'
-            Zip  = '6463745a0f20c96540b48b5698a78fcf093b987dd7d49ff4b9d20fcd0c7c6254'
-            Tree = '1f61b657430445032c2439f0a2552ff8874e83acbb2c984c24e780d5966caee7'
-        }
+    $raw = Get-WinPinReleases -Name 'op-reason' -ScriptRoot $script:OpReasonScriptRoot
+    $out = [ordered]@{}
+    foreach ($ver in $raw.Keys) {
+        $src = $raw[$ver]
+        $entry = @{}
+        if ($src.Contains('msi') -and $src['msi']) { $entry['Msi'] = [string]$src['msi'] }
+        if ($src.Contains('zip') -and $src['zip']) { $entry['Zip'] = [string]$src['zip'] }
+        if ($src.Contains('tree') -and $src['tree']) { $entry['Tree'] = [string]$src['tree'] }
+        $out[$ver] = $entry
     }
+    $out
 }
 
 # 版の Release の MSI または zip の URL (既定は msi)
@@ -2015,6 +1974,7 @@ function Invoke-InstallOpReason {
         [string]$Method = 'msi',
         [switch]$PowerShellEntry
     )
+    if (-not $Version) { $Version = Get-OpReasonDefaultVersion }
     $releases = Get-OpReasonReleases
     if (-not $releases.Contains($Version)) {
         Write-Host "版 $Version の SHA-256 が Install-OpReason.ps1 の表 (Get-OpReasonReleases) に無い。表にある版: $(@($releases.Keys) -join ', ')"

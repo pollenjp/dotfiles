@@ -84,11 +84,11 @@ func (r *MsiPackageResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			},
 			"product_code": schema.StringAttribute{
 				Optional:    true,
-				Description: "Optional MSI ProductCode GUID for HKCU Uninstall lookup and msiexec /x.",
+				Description: "Optional MSI ProductCode GUID for HKCU/HKLM Uninstall lookup and msiexec /x.",
 			},
 			"display_name_prefix": schema.StringAttribute{
 				Optional:    true,
-				Description: "Optional DisplayName prefix to locate the installed package under HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall.",
+				Description: "Optional DisplayName prefix to locate the installed package under HKCU/HKLM Uninstall registry keys.",
 			},
 			"install_args": schema.ListAttribute{
 				Optional:    true,
@@ -114,11 +114,11 @@ func (r *MsiPackageResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			},
 			"installed_version": schema.StringAttribute{
 				Computed:    true,
-				Description: "DisplayVersion observed in HKCU Uninstall registry.",
+				Description: "DisplayVersion observed in Uninstall registry.",
 			},
 			"installed_display_name": schema.StringAttribute{
 				Computed:    true,
-				Description: "DisplayName observed in HKCU Uninstall registry.",
+				Description: "DisplayName observed in Uninstall registry.",
 			},
 		},
 	}

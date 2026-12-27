@@ -310,6 +310,7 @@ pub fn open_pr(number: u64, head: char) -> PrObs {
         title: format!("fix: pr {number}"),
         state: PrState::Open,
         is_draft: false,
+        is_cross_repository: Some(false),
         base_ref: "main".to_owned(),
         head_ref: format!("feat/{number}"),
         head_oid: sha(head),
@@ -317,6 +318,7 @@ pub fn open_pr(number: u64, head: char) -> PrObs {
         mergeable: Mergeable::Yes,
         merge_state: MergeState::Open,
         review: Review::Fine,
+        author: None,
         merge_commit: None,
         merged_at: None,
         checks: vec![check("test", CheckResult::Pass)],
@@ -385,6 +387,7 @@ pub fn other_pr(number: u64, head_ref: &str, files: &[&str]) -> OpenPr {
         url: format!("https://github.com/owner/demo-repo/pull/{number}"),
         title: String::new(),
         is_draft: false,
+        is_cross_repository: Some(false),
         base_ref: "main".to_owned(),
         head_ref: head_ref.to_owned(),
         head_oid: sha('e'),
@@ -420,6 +423,8 @@ pub struct FakePr {
     pub head_tree: String,
     pub state: &'static str,
     pub draft: bool,
+    /// 外部 fork からの PR か (既定 `Some(false)`。`None` で観測不能、`Some(true)` で外部 fork)。
+    pub is_cross_repository: Option<bool>,
     pub mergeable: &'static str,
     pub merge_state: &'static str,
     pub branch: String,
@@ -437,6 +442,14 @@ pub struct FakePr {
     pub first_parent_oid: Option<String>,
     pub first_parent_check: &'static str,
     pub merged_at: Option<i64>,
+}
+
+impl FakePr {
+    /// 外部 fork PR かを切り替えるヘルパー (`cross_repo(true)` で外部 fork)。
+    pub fn cross_repo(&mut self, v: bool) -> &mut Self {
+        self.is_cross_repository = Some(v);
+        self
+    }
 }
 
 /// 偽の workflow run。
@@ -481,6 +494,12 @@ pub struct State {
     /// GitHub Release (tag_name, is_prerelease)。
     pub releases: Vec<(String, bool)>,
     pub config: Option<String>,
+    /// `config` の生 JSON を直接指定したいとき (非 Blob `{}` 等の試験用。Some なら `config` より優先)。
+    pub raw_config_json: Option<Value>,
+    /// GraphQL `repository.visibility` (None なら既定 `"PUBLIC"`、`Some("")` なら欠落を模擬)。
+    pub visibility: Option<&'static str>,
+    /// GraphQL `repository.isFork` (None なら既定 `Some(false)`、`Some(None)` なら欠落を模擬)。
+    pub is_fork: Option<Option<bool>>,
     /// した merge (番号・方法・head)。
     pub merges: Vec<(u64, String, String)>,
     /// 作成したタグ (tag, commit)。
@@ -511,6 +530,24 @@ pub struct State {
     pub sent: Vec<(String, String)>,
     /// `hc send` の途中で、道具の process が落ちる。
     pub crash_on_send: bool,
+    /// `orca orchestration send` の (to, subject, body)。
+    pub orca_sent: Vec<(String, String, String)>,
+    /// `orca orchestration send` が断るエラー (None なら成功)。
+    pub orca_send_error: Option<String>,
+    /// `orca orchestration send` の途中で、道具の process が落ちる。
+    pub crash_on_orca_send: bool,
+    /// `orca repo list` の登録 repo (`(id, canonicalKey)`。空なら既定で `("repo-1", "github.com/owner/demo-repo")`)。
+    pub orca_repos: Option<Vec<(String, String)>>,
+    /// `orca worktree create` の argv。
+    pub orca_worktrees_created: Vec<Vec<String>>,
+    /// `orca worktree set` の argv。
+    pub orca_worktrees_set: Vec<Vec<String>>,
+    /// `orca worktree create` が断るエラー (None なら成功)。
+    pub orca_create_error: Option<String>,
+    /// `orca worktree create` が時間切れになる。
+    pub orca_create_timeout: bool,
+    /// `orca worktree create` の直後に、道具の process が落ちる。
+    pub crash_after_orca_create: bool,
     /// `hc run` の argv。
     pub runs: Vec<Vec<String>>,
     /// `hc run` が落ちる文 (None なら通る)。
@@ -561,6 +598,7 @@ impl World {
                     head_tree: sha(head),
                     state: "OPEN",
                     draft: false,
+                    is_cross_repository: Some(false),
                     mergeable: "MERGEABLE",
                     merge_state: "CLEAN",
                     branch: format!("feat/{number}"),
@@ -599,6 +637,11 @@ impl World {
     /// 送った文の宛先と文。
     pub fn sent(&self) -> Vec<(String, String)> {
         self.with(|s| s.sent.clone())
+    }
+
+    /// Orca へ送った通知の (to, subject, body)。
+    pub fn orca_sent(&self) -> Vec<(String, String, String)> {
+        self.with(|s| s.orca_sent.clone())
     }
 
     /// エージェントの動いている hc の端末を置く。
@@ -731,6 +774,67 @@ impl State {
         json!({"nodes": nodes})
     }
 
+    fn open_pr_json(n: u64, p: &FakePr) -> Value {
+        json!({
+            "number": n,
+            "url": format!("https://github.com/owner/demo-repo/pull/{n}"),
+            "title": p.title,
+            "isDraft": p.draft,
+            "isCrossRepository": p.is_cross_repository,
+            "baseRefName": "main",
+            "headRefName": p.branch,
+            "headRefOid": p.head,
+            "mergeable": p.mergeable,
+            "mergeStateStatus": p.merge_state,
+            "reviewDecision": null,
+            "author": Self::author_json(&p.author),
+            "labels": {"nodes": p.labels.iter().map(|l| json!({"name": l})).collect::<Vec<_>>()},
+            "timelineItems": Self::timeline_json(p),
+            "files": {"pageInfo": {"hasNextPage": false}, "nodes": p.files.iter().map(|f| json!({"path": f})).collect::<Vec<_>>()},
+            "commits": {"nodes": [{"commit": {
+                "tree": {"oid": p.head_tree},
+                "committedDate": p.commit_committed_at.map(|t| iso(at(t))),
+                "pushedDate": p.commit_pushed_at.map(|t| iso(at(t))),
+                "statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": Self::checks_json(p.check)}}
+            }}]},
+        })
+    }
+
+    fn merged_pr_json(n: u64, p: &FakePr) -> Value {
+        let mc_oid = p.merge_commit.clone().unwrap_or_else(|| sha('c'));
+        let mc_tree = p.merge_tree.clone().unwrap_or_else(|| p.head_tree.clone());
+        let p1_oid = p.first_parent_oid.clone().unwrap_or_else(|| sha('0'));
+        json!({
+            "number": n,
+            "url": format!("https://github.com/owner/demo-repo/pull/{n}"),
+            "title": p.title,
+            "isCrossRepository": p.is_cross_repository,
+            "baseRefName": "main",
+            "headRefName": p.branch,
+            "headRefOid": p.head,
+            "mergedAt": p.merged_at.map(|t| iso(at(t))),
+            "author": Self::author_json(&p.author),
+            "labels": {"nodes": p.labels.iter().map(|l| json!({"name": l})).collect::<Vec<_>>()},
+            "timelineItems": Self::timeline_json(p),
+            "files": {"pageInfo": {"hasNextPage": false}, "nodes": p.files.iter().map(|f| json!({"path": f})).collect::<Vec<_>>()},
+            "commits": {"nodes": [{"commit": {
+                "tree": {"oid": p.head_tree},
+                "committedDate": p.commit_committed_at.map(|t| iso(at(t))),
+                "pushedDate": p.commit_pushed_at.map(|t| iso(at(t))),
+                "statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": Self::checks_json(p.check)}}
+            }}]},
+            "mergeCommit": {
+                "oid": mc_oid,
+                "tree": {"oid": mc_tree},
+                "parents": {"nodes": [{
+                    "oid": p1_oid,
+                    "tree": {"oid": p1_oid},
+                    "statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": Self::checks_json(p.first_parent_check)}}
+                }]}
+            }
+        })
+    }
+
     fn pr_json(&self, n: u64) -> Value {
         let Some(p) = self.prs.get(&n) else {
             return Value::Null;
@@ -742,12 +846,14 @@ impl State {
             "title": p.title,
             "state": p.state,
             "isDraft": p.draft,
+            "isCrossRepository": p.is_cross_repository,
             "baseRefName": "main",
             "headRefName": p.branch,
             "headRefOid": p.head,
             "mergeable": if p.state == "OPEN" { p.mergeable } else { "UNKNOWN" },
             "mergeStateStatus": if p.state == "OPEN" { p.merge_state } else { "UNKNOWN" },
             "reviewDecision": null,
+            "author": Self::author_json(&p.author),
             "mergedAt": p.merged_at.map(|t| iso(at(t))),
             "mergeCommit": p.merge_commit.as_ref().map(|c| json!({"oid": c})),
             "labels": {"nodes": p.labels.iter().map(|l| json!({"name": l})).collect::<Vec<_>>()},
@@ -805,8 +911,27 @@ impl State {
             .collect();
         let head_oid = self.current_head();
         let head_checks = Self::checks_json(self.head_check);
+        let config_json = match &self.raw_config_json {
+            Some(raw) => raw.clone(),
+            None => self
+                .config
+                .as_ref()
+                .map_or(Value::Null, |c| json!({"text": c, "isTruncated": false})),
+        };
+        let visibility_json = match self.visibility {
+            Some("") => Value::Null,
+            Some(v) => json!(v),
+            None => json!("PUBLIC"),
+        };
+        let is_fork_json = match self.is_fork {
+            Some(None) => Value::Null,
+            Some(Some(b)) => json!(b),
+            None => json!(false),
+        };
         repo = json!({
             "url": "https://github.com/owner/demo-repo",
+            "visibility": visibility_json,
+            "isFork": is_fork_json,
             "defaultBranchRef": {
                 "name": "main",
                 "target": {
@@ -823,62 +948,9 @@ impl State {
             "tags": {"nodes": tags},
             "versions": {"nodes": tags},
             "releases": {"nodes": releases},
-            "open": {"nodes": self.prs.iter().filter(|(_, p)| p.state == "OPEN").map(|(n, p)| json!({
-                "number": n,
-                "url": format!("https://github.com/owner/demo-repo/pull/{n}"),
-                "title": p.title,
-                "isDraft": p.draft,
-                "baseRefName": "main",
-                "headRefName": p.branch,
-                "headRefOid": p.head,
-                "mergeable": p.mergeable,
-                "mergeStateStatus": p.merge_state,
-                "reviewDecision": null,
-                "author": Self::author_json(&p.author),
-                "labels": {"nodes": p.labels.iter().map(|l| json!({"name": l})).collect::<Vec<_>>()},
-                "timelineItems": Self::timeline_json(p),
-                "files": {"pageInfo": {"hasNextPage": false}, "nodes": p.files.iter().map(|f| json!({"path": f})).collect::<Vec<_>>()},
-                "commits": {"nodes": [{"commit": {
-                    "tree": {"oid": p.head_tree},
-                    "committedDate": p.commit_committed_at.map(|t| iso(at(t))),
-                    "pushedDate": p.commit_pushed_at.map(|t| iso(at(t))),
-                    "statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": Self::checks_json(p.check)}}
-                }}]},
-            })).collect::<Vec<_>>()},
-            "recentMerged": {"nodes": self.prs.iter().filter(|(_, p)| p.state == "MERGED").map(|(n, p)| {
-                let mc_oid = p.merge_commit.clone().unwrap_or_else(|| sha('c'));
-                let mc_tree = p.merge_tree.clone().unwrap_or_else(|| p.head_tree.clone());
-                let p1_oid = p.first_parent_oid.clone().unwrap_or_else(|| sha('0'));
-                json!({
-                    "number": n,
-                    "url": format!("https://github.com/owner/demo-repo/pull/{n}"),
-                    "title": p.title,
-                    "baseRefName": "main",
-                    "headRefName": p.branch,
-                    "headRefOid": p.head,
-                    "mergedAt": p.merged_at.map(|t| iso(at(t))),
-                    "author": Self::author_json(&p.author),
-                    "labels": {"nodes": p.labels.iter().map(|l| json!({"name": l})).collect::<Vec<_>>()},
-                    "timelineItems": Self::timeline_json(p),
-                    "files": {"pageInfo": {"hasNextPage": false}, "nodes": p.files.iter().map(|f| json!({"path": f})).collect::<Vec<_>>()},
-                    "commits": {"nodes": [{"commit": {
-                        "tree": {"oid": p.head_tree},
-                        "committedDate": p.commit_committed_at.map(|t| iso(at(t))),
-                        "pushedDate": p.commit_pushed_at.map(|t| iso(at(t))),
-                        "statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": Self::checks_json(p.check)}}
-                    }}]},
-                    "mergeCommit": {
-                        "oid": mc_oid,
-                        "tree": {"oid": mc_tree},
-                        "parents": {"nodes": [{
-                            "oid": p1_oid,
-                            "tree": {"oid": p1_oid},
-                            "statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": Self::checks_json(p.first_parent_check)}}
-                        }]}
-                    }
-                })
-            }).collect::<Vec<_>>()},
-            "config": self.config.as_ref().map(|c| json!({"text": c, "isTruncated": false})),
+            "open": {"nodes": self.prs.iter().filter(|(_, p)| p.state == "OPEN").map(|(n, p)| Self::open_pr_json(*n, p)).collect::<Vec<_>>()},
+            "recentMerged": {"nodes": self.prs.iter().filter(|(_, p)| p.state == "MERGED").map(|(n, p)| Self::merged_pr_json(*n, p)).collect::<Vec<_>>()},
+            "config": config_json,
         });
         let mut errors = Vec::new();
         for part in q.split("pr_").skip(1) {
@@ -1243,6 +1315,101 @@ impl State {
                 ok(r#"{"ok":true}"#)
             }
             ["gh", "auth", "status", ..] => ok(""),
+            [bin, "repo", "list", ..] if bin.ends_with("orca") || bin.ends_with("orca.exe") => {
+                let repos: Vec<Value> = match &s.orca_repos {
+                    Some(list) => list
+                        .iter()
+                        .map(|(id, key)| {
+                            json!({
+                                "id": id,
+                                "displayName": key.rsplit('/').next().unwrap_or(key),
+                                "gitRemoteIdentity": {"canonicalKey": key},
+                            })
+                        })
+                        .collect(),
+                    None => vec![json!({
+                        "id": "repo-1",
+                        "displayName": "demo-repo",
+                        "gitRemoteIdentity": {"canonicalKey": "github.com/owner/demo-repo"},
+                    })],
+                };
+                ok(&json!({"ok": true, "result": {"repos": repos}}).to_string())
+            }
+            [bin, "worktree", "create", ..]
+                if bin.ends_with("orca") || bin.ends_with("orca.exe") =>
+            {
+                s.orca_worktrees_created.push(argv.to_vec());
+                if s.orca_create_timeout {
+                    return Output {
+                        code: None,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        timed_out: true,
+                    };
+                }
+                if let Some(e) = &s.orca_create_error {
+                    let mut out = fail(1, "");
+                    out.stdout = json!({
+                        "ok": false,
+                        "error": {"code": "CREATE_FAILED", "message": e}
+                    })
+                    .to_string();
+                    return out;
+                }
+                if s.crash_after_orca_create {
+                    s.crash_after_orca_create = false;
+                    drop(s);
+                    panic!("偽の落下: orca worktree create の直後");
+                }
+                ok(&json!({
+                    "ok": true,
+                    "result": {
+                        "worktree": {
+                            "id": "repo-1::/w/rel1",
+                            "path": "/w/rel1",
+                            "branch": "refs/heads/pjp-mq-rel"
+                        },
+                        "launch": {
+                            "outcome": {"handle": "term_rel"},
+                            "prompt": {"outcome": "journaled"}
+                        }
+                    }
+                })
+                .to_string())
+            }
+            [bin, "worktree", "set", ..] if bin.ends_with("orca") || bin.ends_with("orca.exe") => {
+                s.orca_worktrees_set.push(argv.to_vec());
+                ok(&json!({"ok": true, "result": {}}).to_string())
+            }
+            [bin, "orchestration", "send", ..]
+                if bin.ends_with("orca") || bin.ends_with("orca.exe") =>
+            {
+                let arg = |flag: &str| {
+                    a.iter()
+                        .position(|x| *x == flag)
+                        .and_then(|i| a.get(i + 1))
+                        .copied()
+                        .unwrap_or_default()
+                        .to_owned()
+                };
+                if let Some(e) = &s.orca_send_error {
+                    let mut out = fail(1, "");
+                    out.stdout = json!({
+                        "ok": false,
+                        "error": {"code": "SEND_FAILED", "message": e}
+                    })
+                    .to_string();
+                    return out;
+                }
+                s.orca_sent
+                    .push((arg("--to"), arg("--subject"), arg("--body")));
+                if s.crash_on_orca_send {
+                    s.crash_on_orca_send = false;
+                    drop(s);
+                    panic!("偽の落下: Orca 送信の途中");
+                }
+                ok(&json!({"ok": true, "result": {"messageId": "msg_1"}}).to_string())
+            }
             ["git", ..] => fail(1, ""),
             _ => fail(127, &format!("偽物が知らないコマンド: {}", a.join(" "))),
         }

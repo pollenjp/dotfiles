@@ -718,11 +718,6 @@ fn new_happy_path() {
         "{}",
         r.out
     );
-    assert!(
-        r.out.contains("chrome: 使わない (--no-chrome)"),
-        "{}",
-        r.out
-    );
     assert!(r.out.contains("状態: working"), "{}", r.out);
     assert!(r.out.contains("note 用: 子 A = pollenjp/claude-skills (wsl1/t13・~/.herdr/worktrees/claude-skills/w22・effort high)"), "{}", r.out);
     assert!(!r.out.contains("!!"), "{}", r.out);
@@ -1110,7 +1105,7 @@ fn new_brief_with_bom_and_crlf() {
 }
 
 #[test]
-fn new_chrome_and_settings() {
+fn new_passes_pack_settings() {
     let w = world(Sc::default());
     // pack の木 (ハブの skill の置き場)
     let skills = w.fake.base().join("skills");
@@ -1128,19 +1123,16 @@ fn new_chrome_and_settings() {
     .unwrap();
     let r = run(
         &w,
-        &new_args(&w, &["--chrome", "--pack", "diagram", "--effort", "high"]),
+        &new_args(&w, &["--pack", "diagram", "--effort", "high"]),
     );
     assert_eq!(r.code, OK, "{}", r.err);
     let call = run_call(&w);
-    assert!(call.contains(&"--chrome".to_owned()));
-    assert!(!call.contains(&"--no-chrome".to_owned()));
     assert_eq!(
         value_after(&call, "--settings"),
         Some(r#"{"skillOverrides":{"pjp-a":"on"}}"#)
     );
     assert_eq!(value_after(&call, "--effort"), Some("high"));
     assert!(r.out.contains("pack: diagram"), "{}", r.out);
-    assert!(r.out.contains("chrome: 使う (--chrome)"), "{}", r.out);
 
     // 入口の無い pack では何も作らずに止まる
     let w2 = world(Sc::default());
@@ -1206,7 +1198,7 @@ fn new_checkout_without_origin() {
             "--checkout",
             "~/h",
             "--label",
-            "h: chrome",
+            "h: 片付け",
             "--agent",
             "mf",
             "--brief",
@@ -1242,6 +1234,98 @@ fn new_reports_blocked_screen() {
         r.out
     );
     assert!(r.out.contains("hc keys wsl1/t13"), "{}", r.out);
+}
+
+#[test]
+fn new_hints_mise_trust_prompt_when_stuck() {
+    let mise_screen = "mise config files in /home/u/.herdr/worktrees/example-app/w22 are not trusted. Trust them?\n\n   Yes     No     All\n\n←/→ toggle • y/n/a/enter submit\n";
+
+    // 1. 起動前の mise shim で止まり、30 秒たっても状態の報告が無い (--cli agy でも enter 承認ヒントを出さず mise 専用ヒントを出す)
+    let w = world(Sc {
+        child: vec![child_term("", false)],
+        screen: mise_screen.to_owned(),
+        ..Sc::default()
+    });
+    let r = run(&w, &new_args(&w, &["--cli", "agy"]));
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    assert!(
+        r.out.contains("30 秒たっても状態の報告がありません"),
+        "{}",
+        r.out
+    );
+    assert!(r.out.contains("are not trusted. Trust them?"), "{}", r.out);
+    for want in [
+        "mise の trust 確認画面です",
+        "初期選択が No",
+        "そのまま enter を送らない",
+        "pjp-hc-child の手順",
+        "別経路から関連ファイルを全件確認",
+        "All (hc keys wsl1/t13 a または hc keys wsl1/t13 right enter)",
+        "判断がつかなければキーを送らず、理由を添えてユーザーに聞く",
+    ] {
+        assert!(r.out.contains(want), "missing {want:?} in:\n{}", r.out);
+    }
+    assert!(
+        !r.out.contains("enter で承認できる"),
+        "agy の通常 enter ヒントが出てはいけない:\n{}",
+        r.out
+    );
+
+    // 2. 長いパスでプロンプト行が折り返された blocked 状態 (--cli claude) でも専用ヒントが出る
+    let wrapped_screen = "mise config files in /home/u/.herdr/worktrees/example-long-repository/feature-br\nanch are not trus\nted. Trust them?\n   Yes     No     All\n";
+    let w_wrapped = world(Sc {
+        child: vec![child_term("blocked", true)],
+        screen: wrapped_screen.to_owned(),
+        ..Sc::default()
+    });
+    let r_wrapped = run(&w_wrapped, &new_args(&w_wrapped, &[]));
+    assert_eq!(r_wrapped.code, OK, "{}\n{}", r_wrapped.out, r_wrapped.err);
+    assert!(
+        r_wrapped.out.contains("mise の trust 確認画面です"),
+        "{}",
+        r_wrapped.out
+    );
+    assert!(
+        !r_wrapped.out.contains("今作った worktree の信頼の確認"),
+        "{}",
+        r_wrapped.out
+    );
+
+    // 3. 判定ヘルパ: 通常の信頼確認や非対話エラー文言には反応しない
+    assert!(super::new::is_mise_trust_prompt(
+        &mise_screen.lines().collect::<Vec<_>>()
+    ));
+    assert!(super::new::is_mise_trust_prompt(&[
+        "mise: /home/u/app is not trusted — Trust? [Yes/No/All]"
+    ]));
+    assert!(!super::new::is_mise_trust_prompt(&[
+        "Do you trust the files in this folder?",
+        "> 1. Yes, proceed",
+    ]));
+    assert!(!super::new::is_mise_trust_prompt(&[
+        "Do you trust the contents of this project?",
+    ]));
+    assert!(!super::new::is_mise_trust_prompt(&[
+        "mise ERROR Config files in /home/u/app are not trusted.",
+        "Run `mise trust` to trust them.",
+    ]));
+
+    // 4. すでに finished の端末では hc keys ヒントを出さない
+    let mut finished_term = child_term("", false);
+    finished_term["state"] = json!("finished");
+    let w_fin = world(Sc {
+        child: vec![finished_term],
+        screen: mise_screen.to_owned(),
+        ..Sc::default()
+    });
+    let r_fin = run(&w_fin, &new_args(&w_fin, &[]));
+    assert_eq!(r_fin.code, OK, "{}\n{}", r_fin.out, r_fin.err);
+    assert!(
+        r_fin.out.contains("子の claude が終わっています"),
+        "{}",
+        r_fin.out
+    );
+    assert!(!r_fin.out.contains("hc keys"), "{}", r_fin.out);
 }
 
 #[test]
@@ -1588,7 +1672,6 @@ fn claude_args_leave_flags_to_pjp_child() {
     for owned in [
         "--effort",
         "--remote-control",
-        "--chrome",
         "--no-chrome",
         "--settings",
         "--continue",
@@ -3221,18 +3304,18 @@ fn diagram_pack(w: &World) {
 }
 
 #[test]
-fn new_records_effort_packs_and_chrome() {
+fn new_records_effort_and_packs() {
     let w = world(Sc::default());
     diagram_pack(&w);
     let r = run(
         &w,
-        &new_args(&w, &["--effort", "high", "--pack", "diagram", "--chrome"]),
+        &new_args(&w, &["--effort", "high", "--pack", "diagram"]),
     );
     assert_eq!(r.code, OK, "{}", r.err);
     let row = &ledger_rows(&w, "ABC-681")[0];
     assert_eq!(
-        (row.effort.as_str(), row.packs.as_str(), row.chrome.as_str()),
-        ("high", "diagram", "1")
+        (row.effort.as_str(), row.packs.as_str()),
+        ("high", "diagram")
     );
 }
 
@@ -3267,7 +3350,7 @@ fn new_and_restart_accept_every_effort_level() {
 }
 
 #[test]
-fn restart_inherits_effort_packs_and_chrome() {
+fn restart_inherits_effort_and_packs() {
     let w = world(Sc {
         child: vec![child_term("idle", true)],
         ..Sc::default()
@@ -3279,7 +3362,6 @@ fn restart_inherits_effort_packs_and_chrome() {
         Row {
             effort: "max".into(),
             packs: "diagram".into(),
-            chrome: "1".into(),
             ..live_row()
         },
     );
@@ -3287,12 +3369,11 @@ fn restart_inherits_effort_packs_and_chrome() {
     assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
     let call = run_call(&w);
     assert_eq!(value_after(&call, "--effort"), Some("max"));
-    assert!(call.contains(&"--chrome".to_owned()));
     assert_eq!(
         value_after(&call, "--settings"),
         Some(r#"{"skillOverrides":{"pjp-a":"on"}}"#)
     );
-    // 渡したものが先 (effort を上げ、chrome を外す)
+    // 渡したものが先
     let w = world(Sc {
         child: vec![child_term("idle", true)],
         ..Sc::default()
@@ -3302,19 +3383,56 @@ fn restart_inherits_effort_packs_and_chrome() {
         "ABC-681",
         Row {
             effort: "medium".into(),
-            chrome: "1".into(),
             ..live_row()
         },
     );
-    assert_eq!(
-        run(&w, &["restart", "A", "--effort", "max", "--no-chrome"]).code,
-        OK
+    assert_eq!(run(&w, &["restart", "A", "--effort", "max"]).code, OK);
+    assert_eq!(value_after(&run_call(&w), "--effort"), Some("max"));
+    assert_eq!(ledger_rows(&w, "ABC-681")[0].effort, "max");
+}
+
+/// Claude in Chrome を使う形はやめた。前の版が立てた子の控えの列 chrome が 1 でも、付けずに立て直す
+#[test]
+fn chrome_is_gone_even_for_children_that_had_it() {
+    let w = world(Sc {
+        child: vec![child_term("idle", true)],
+        ..Sc::default()
+    });
+    for args in [
+        &["new", "--chrome"][..],
+        &["restart", "A", "--chrome"][..],
+        &["restart", "A", "--no-chrome"][..],
+    ] {
+        let r = run(&w, args);
+        assert_eq!(r.code, CONFIG, "{args:?}: {}", r.err);
+        assert!(
+            r.err.contains("知らない option です"),
+            "{args:?}: {}",
+            r.err
+        );
+    }
+    seed_row(
+        &w,
+        "ABC-681",
+        Row {
+            account: "work".into(),
+            ..live_row()
+        },
     );
-    let call = run_call(&w);
-    assert_eq!(value_after(&call, "--effort"), Some("max"));
-    assert!(call.contains(&"--no-chrome".to_owned()));
-    let row = &ledger_rows(&w, "ABC-681")[0];
-    assert_eq!((row.effort.as_str(), row.chrome.as_str()), ("max", ""));
+    let dir = w.fake.base().join("state").join("pjp").join("children");
+    let path = crate::ledger::Ledger::open(&dir, "ABC-681")
+        .unwrap()
+        .path()
+        .to_path_buf();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("\t\twork\t"), "{text}");
+    std::fs::write(&path, text.replace("\t\twork\t", "\t1\twork\t")).unwrap();
+    let r = run(&w, &["restart", "A", "--account", "default"]);
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    assert!(run_call(&w).contains(&"--no-chrome".to_owned()));
+    let text = std::fs::read_to_string(&path).unwrap();
+    let cols: Vec<&str> = text.lines().nth(1).unwrap().split('\t').collect();
+    assert_eq!((cols[16], cols[19]), ("", "claude"), "{text}");
 }
 
 #[test]

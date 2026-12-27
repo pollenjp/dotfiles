@@ -1,10 +1,11 @@
 # pjp mq の repo の設定の見本。repo の `.pjp/mq.toml` に置く (既定の branch に入ったものだけが効く)。書いてある値は既定で、置かなければ全部
 # この値になる。知らないキーがあると、その repo では何も進めずに知らせる。
 #
-# 手元の ~/.config/pjp/mq.toml にも同じ [merge]・[release]・[mirror] を書ける (全体の既定)。repo ごとの値は
-# [repos."owner/repo".merge]・[repos."owner/repo".release]・[repos."owner/repo".mirror] に書く。手元の値は、repo の設定より厳しくする方
-# (機械の merge をやめる・待ちを長くする・承認の期限を短くする・ミラーを無効化するなど) だけが効き、緩める値は使わない
-# (`pjp mq doctor owner/repo` がわけを出す)。[worker] の idle_seconds (常駐がすることの無いまま終わるまでの秒。既定 600) は手元の設定だけに書ける。
+# 手元の ~/.config/pjp/mq.toml にも設定を書ける (見本は隣の user-mq.toml)。.pjp/mq.toml が無い repo 向けの既定値は [[defaults]]
+# (広域の example-user/* や完全一致の example-org/managed-app ごとのルール) に書き、全体の [merge]・[release]・[mirror] と
+# [repos."owner/repo".*] は厳しくする方 (機械の merge をやめる・待ちを長くする・承認の期限を短くする・ミラーを無効化するなど) だけが効く。
+# .pjp/mq.toml がある repo では [[defaults]] は使われず、緩める手元の値も使わない (`pjp mq doctor owner/repo` が由来とわけを出す)。
+# [worker] の idle_seconds (常駐がすることの無いまま終わるまでの秒。既定 600) は手元の設定だけに書ける。
 schema = 1
 
 [merge]
@@ -21,6 +22,8 @@ advisory_checks = []
 allow_no_checks = false
 # 承認の期限 (秒)。過ぎたら、聞き直すよう知らせる
 approval_ttl_seconds = 21600
+# 機械 merge (mode = "mechanical") を許す PR 作成者の login 一覧 (省略時は無制限、[] は全員拒否、ASCII 小文字で比較、[bot] 付きも可。手元は縮小・積集合のみ)
+# allowed_pr_authors = ["example-user"]
 
 [release]
 # release を誰がどう出すか
@@ -39,7 +42,9 @@ max_hold_seconds = 900
 # 版上げ PR の merge を、release の承認に含めるか
 bump_pr_auto_merge = true
 # 開いている間、ほかの merge と release を止める版上げ PR を見分けるファイル (`*` は / を含まない並び、`**` は含む並び)。branch の名前が
-# release/… か chore/release-… の PR は、これに関わらず版上げ PR とみる。bump-pr の自動 merge では、変更ファイル全部がこれに合うことを見る
+# release/… か chore/release-… の PR はこれに関わらず版上げ PR とみなし、それ以外の branch は変更ファイル全部がこれに合う PR だけを
+# 版上げ PR とみなす (ファイル一覧が上限超過・空の PR は除く)。いずれも同一 repo の PR (isCrossRepository == false) のみを対象とし、
+# 外部 fork PR・観測不能 PR は無視する。bump-pr の自動 merge でも、変更ファイル全部がこれに合うことを見る
 bump_pr_patterns = ["VERSION"]
 # タグの頭に付ける字 (空文字列でプレフィックス無し)
 tag_prefix = "v"
@@ -47,28 +52,34 @@ tag_prefix = "v"
 # workflow = "release.yml"
 # strategy = "workflow-dispatch" で渡す ref (省略時は既定の branch)
 # workflow_ref = "main"
-# strategy = "release-pr-bot" で bot release PR とみなす作者の login
+# strategy = "release-pr-bot" で bot release PR とみなす作者の login (非空時は必須、空なら bot release PR 扱いしない)
 bot_pr_authors = ["release-please[bot]", "github-actions[bot]", "changeset-bot[bot]"]
-# strategy = "release-pr-bot" で bot release PR とみなす PR の label
+# strategy = "release-pr-bot" で bot release PR とみなす PR の label (非空時は bot_pr_authors との両方一致が必要。空配列で author のみ一致)
 bot_pr_labels = ["autorelease: pending"]
 # strategy = "bump-pr" で merge commit の tree が版上げ PR head の tree と同じとき、main の CI 二重待ちを省くか (手元は false のみ)
 skip_main_ci_on_same_tree = true
 # タグ作成後に完了を確かめる workflow の名前またはファイル名 (省略可)
 # release_workflow = "release.yml"
+# 版上げ PR・bot release PR として認める PR 作成者の login 一覧 (省略時は無制限、[] は全員拒否、ASCII 小文字で比較、[bot] 付きも可。手元は縮小・積集合のみ)
+# allowed_pr_authors = ["example-user", "release-please[bot]"]
 # dotfiles-ref.LINT.ThenChange(nix/README.md:mq-release-rules, nix/pkgs/pjp-tools/crates/pjp-mq/src/observe.rs:mq-release-rules)
 
 # dotfiles-ref.LINT.IfChange(mq-release-worker)
 [release.worker]
-# strategy = "bump-pr" で版上げ PR が未作成のとき、可視 space 付き release 専用ワーカーを自動起動するか (既定 false。手元は false のみ)
+# strategy = "bump-pr" で版上げ PR が未作成のとき、可視 space (hc) または可視 worktree (Orca) 付き release 専用ワーカーを自動起動するか (既定 false。手元は false のみ)
 enabled = false
 # 1 日あたりの自動起動上限 (日本時間の日付境界。0 なら起動不可。手元は小さい値のみ)
 daily_limit = 3
-# ワーカーで起動する CLI (claude・agy・codex。省略時は既定に合わせる)
+# ワーカーで起動する CLI (claude・agy・codex。省略時は ~/.config/pjp/mq.toml → ~/.config/pjp/hub.toml の [child].default_cli を参照し、どちらも未指定なら自動起動せず escalated で元会話へ返す。Orca バックエンドは claude のみ)
 # cli = "claude"
-# ワーカーの effort (medium・high・max。既定 high。手元は低い値のみ)
-effort = "high"
-# ワーカーを起動する hc の machine 名 (省略時は自動/local)
+# ワーカーで使うモデル名 (省略時は ~/.config/pjp/mq.toml → ~/.config/pjp/hub.toml の [child.<cli>].model を参照し、どちらも未指定なら自動起動せず escalated で元会話へ返す。CLI 側の既定モデルを使うときは "default" を明示する)
+# model = "default"
+# ワーカーの effort (low・medium・high・xhigh・max。省略時は ~/.config/pjp/hub.toml の [child.<cli>].default_effort → [child].default_effort → 既定 high。さらに hub.toml の max_effort で上限キャップ。手元は低い値のみ)
+# effort = "high"
+# ワーカーを起動する hc の machine 名または Orca の environment 名 (省略時は自動/local)
 # machine = "local"
+# ワーカーを起動するバックエンド (auto・hc・orca。既定 auto: 依頼元・代表会話の via と実行環境から自動選定)
+backend = "auto"
 # dotfiles-ref.LINT.ThenChange(nix/README.md:mq-release-worker)
 
 # dotfiles-ref.LINT.IfChange(mq-mirror)

@@ -10,6 +10,18 @@
           }
         ]
       }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "pjp mark hook prompt"
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "pjp mark hook stop"
+      }
     ]
   }
 }

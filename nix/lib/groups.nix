@@ -154,6 +154,7 @@ let
     windowsGlab = "Win の glab";
     windowsAwsCli = "Win の AWS CLI";
     windowsGcloud = "Win の gcloud";
+    windowsMupdf = "Win の MuPDF";
     codex = "Codex CLI";
     windowsCodex = "Win の Codex CLI";
     agy = "Antigravity (agy)";
@@ -180,7 +181,6 @@ let
     windowsRufus = "Win の Rufus";
     windowsTreeSize = "Win の TreeSize";
     windowsLine = "Win の LINE";
-    windowsNodejs = "Win の Node.js";
     windowsPower = "Win の電源";
     windowsGoogleImeOnly = "Win の IME (Google だけ)";
     windowsUtf8Locale = "Win の UTF-8";
@@ -209,6 +209,7 @@ let
     "windowsGlab"
     "windowsAwsCli"
     "windowsGcloud"
+    "windowsMupdf"
     "windowsCodex"
     "windowsAgy"
     "windowsOpenssh"
@@ -237,7 +238,6 @@ let
     "windowsRufus"
     "windowsTreeSize"
     "windowsLine"
-    "windowsNodejs"
     "windowsPower"
     "windowsGoogleImeOnly"
     "windowsUtf8Locale"
@@ -281,6 +281,8 @@ let
     (winTool "windowsAwsCli" "Windows の AWS CLI (aws)" { })
     # Windows の Google Cloud CLI (gcloud。GCS の bundled-python zip を固定 SHA-256 で展開)。Windows の runner の手順 gcloud が入れて揃える
     (winTool "windowsGcloud" "Windows の Google Cloud CLI (gcloud)" { })
+    # Windows の MuPDF (mutool。公式 Windows 配布 zip を固定 SHA-256 で展開)。Windows の runner の手順 mupdf が入れて揃える
+    (winTool "windowsMupdf" "Windows の MuPDF (mutool)" { })
     (winTool "windowsCodex" "Windows の Codex CLI" { })
     (winTool "windowsAgy" "Windows の Antigravity (agy)" { })
     # Windows の OpenSSH を dotfiles が固定した版 (winget の Microsoft.OpenSSH.Preview) に入れ替える。Windows には OpenSSH (System32) が
@@ -342,9 +344,6 @@ let
     (winTool "windowsTreeSize" "Windows の TreeSize Free" { })
     # LINE のデスクトップ版。winget の source に無く、Microsoft Store の source (msstore) の XPFCC4CD725961 から入れる (このユーザーに入り、UAC は出ない)
     (winTool "windowsLine" "Windows の LINE" { })
-    (winTool "windowsNodejs" "Windows の Node.js (LTS)" {
-      requiredBy.windowsAgy = "Antigravity (agy) の /browser が npx (Node.js) 経由で Chrome DevTools MCP を起動する";
-    })
     # Windows の設定 (新しい PC の手順の手作業を移したもの)。all で on、minimum では off。Windows の runner の手順 power・google-ime-only・
     # utf8-locale・onedrive-removal だけが読む switch。電源の値はホストの値の [power]
     (winTool "windowsPower" "Windows の電源とスクリーンセーバー (ホストの値の [power])" { })

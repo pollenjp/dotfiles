@@ -12,6 +12,7 @@
 #
 #   - 既定の --self-update (main ブランチ): origin/dist/ready まで fast-forward し、未準備の origin/main 先端は踏まない
 #   - --self-update --main: origin/dist/ready が遅れていても origin/main 先端まで fast-forward する
+#   - --self-update-only と --main の併用: 既定は origin/dist/ready、--main 指定で origin/main 先端へ進み手順を実行せず終了する
 #   - ローカル main が origin/dist/ready より先行している状態 (ahead > 0, behind == 0): 警告にせず最新 (dist/ready より N commit 先行) で正常通過する
 #   - ローカル main と origin/dist/ready が本当に分岐している状態 (ahead > 0, behind > 0): 警告を出して進めない
 #   - リモートに dist/ready が存在しない場合: 自動で origin/main へフォールバックし、案内を出して進める
@@ -199,6 +200,37 @@ if [[ $(cat "${c}/rc") == 0 && ${got_head} == "${c_feat}" ]]; then
   ok "main 以外のブランチ: dist/ready ではなく @{upstream} を追う"
 else
   ng "main 以外のブランチ" "want=${c_feat} $(detail "${c}")"
+fi
+
+# 7. --self-update-only でも既定は origin/dist/ready、--main で origin/main 先端へ進み手順を実行せず終了する
+c=$(new_case t7)
+printf 'ready7\n' >"${c}/seed/ready7.txt"
+tgit -C "${c}/seed" add ready7.txt
+tgit -C "${c}/seed" commit -qm "c2 ready7"
+c_ready7=$(tgit -C "${c}/seed" rev-parse HEAD)
+tgit -C "${c}/seed" push -q origin main 2>/dev/null
+tgit -C "${c}/seed" push -q origin "${c_ready7}:refs/heads/dist/ready" 2>/dev/null
+
+printf 'main7\n' >"${c}/seed/main7.txt"
+tgit -C "${c}/seed" add main7.txt
+tgit -C "${c}/seed" commit -qm "c3 main7"
+c_main7=$(tgit -C "${c}/seed" rev-parse HEAD)
+tgit -C "${c}/seed" push -q origin main 2>/dev/null
+
+run_setup "${c}" --self-update-only
+got_head=$(tgit -C "${c}/repo" rev-parse HEAD)
+if [[ $(cat "${c}/rc") == 0 && ${got_head} == "${c_ready7}" ]] && ! grep -qF "step-a ran" "${c}/out"; then
+  ok "--self-update-only: 既定で origin/dist/ready まで進み手順を実行せず終了する"
+else
+  ng "--self-update-only 既定" "want=${c_ready7} $(detail "${c}")"
+fi
+
+run_setup "${c}" --self-update-only --main
+got_head=$(tgit -C "${c}/repo" rev-parse HEAD)
+if [[ $(cat "${c}/rc") == 0 && ${got_head} == "${c_main7}" ]] && ! grep -qF "step-a ran" "${c}/out"; then
+  ok "--self-update-only --main: origin/main 先端まで進み手順を実行せず終了する"
+else
+  ng "--self-update-only --main" "want=${c_main7} $(detail "${c}")"
 fi
 
 echo "== ${pass} passed, ${fail} failed"

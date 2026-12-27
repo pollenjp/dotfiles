@@ -31,7 +31,7 @@
 #     (company など)・知らないグループ・知らない道具・bool でない道具の値と、runner の止める条件 (groups.nix の runnerDeps) の要る道具が
 #     off なのにそれが要る道具が on のホスト (pjpPrivateRepos が off で privateSkills・opReasonSshRelay が on、windowsGh が off で
 #     pjpPrivateRepos が on。all に pjpPrivateRepos = false や windowsGh = false だけを書いたホストも。herdrHub が on で windowsClaudeCode か
-#     windowsHerdr が off。windowsAgy が on で windowsNodejs か windowsChrome が off (minimum の既定の off も)) は評価で止める。herdrHub は pjpPrivateRepos が off でも、windowsClaudeCode と windowsHerdr が on なら止めない。
+#     windowsHerdr が off。windowsAgy が on で windowsChrome が off (minimum の既定の off も)) は評価で止める。herdrHub は pjpPrivateRepos が off でも、windowsClaudeCode と windowsHerdr が on なら止めない。
 #     図の領域の値は、minimum がいつも on、all はグループが all のときだけ on
 #   - files: 入口 (README.md と html/hosts.html)・Nix と Windows のホストのページを出し、入口の表で同じ PC (@ の後ろを小文字で比べる)
 #     の Nix と Windows のホストを結ぶ。入口の図は Nix と Windows の 2 つで、重ねるタブは 2 台以上のときだけ。ホストが 0 台でも
@@ -389,7 +389,6 @@ let
         &&
           (rowOf dave "windowsAgy").requires == [
             "[tools] windowsChrome"
-            "[tools] windowsNodejs"
           ]
         && (rowOf dave "pjpPrivateRepos").source == "host"
         && (rowOf dave "pjpPrivateRepos").effective
@@ -509,28 +508,19 @@ let
             };
           }
         )
-        && throws (
-          hostSummary.winData windowsGroups "x@y" {
-            tools = {
-              windowsAgy = true;
-            };
-          }
-        )
-        && throws (
-          hostSummary.winData windowsGroups "x@y" {
-            tools = {
-              windowsAgy = true;
-              windowsNodejs = true;
-              windowsChrome = false;
-            };
-          }
-        )
         # windowsChrome は minimum の既定で off なので、書かなくても止まる
         && throws (
           hostSummary.winData windowsGroups "x@y" {
             tools = {
               windowsAgy = true;
-              windowsNodejs = true;
+            };
+          }
+        )
+        && throws (
+          hostSummary.winData windowsGroups "x@y" {
+            tools = {
+              windowsAgy = true;
+              windowsChrome = false;
             };
           }
         )
@@ -539,7 +529,6 @@ let
             tools = {
               herdrHub = true;
               windowsAgy = true;
-              windowsNodejs = true;
               windowsChrome = true;
               windowsHerdr = true;
             };

@@ -13,7 +13,7 @@
 # ## 確かめること
 #
 #   - detached-apply.sh: setup を切り離して起こし、終わるまで待ち、ログを <out>/<machine>-<時刻>.log へ拾い、result: rc と setup の
-#     終了コード (0 も 0 以外も)・started: <時刻> setsid・remote_log・local_log・lost_line: 0 を出して exit 0
+#     終了コード (0 も 0 以外も)・started: <時刻> setsid・remote_log・local_log・lost_line: 0 を出して exit 0。--no-self-update で --update のみ渡せる
 #   - hc exec が返らない (exit 5 と、標準エラーに error の JSON) ときは、machine ls の state が connected に戻るのを待って打ち直し、終わりまで
 #     待ち切る (lost_line に返らなかった回数)。target.sh が CRLF でも流れる (Windows の clone)
 #   - 前に切り離して起こした setup が動いていれば、新しく起こさずにそれを待つ (started: <その時刻> adopted)
@@ -136,6 +136,17 @@ if [[ ${rc} == 0 && $(field result) == rc && $(field rc) == 3 ]]; then
   ok "setup の終了コード 3 を rc: 3 で返す (exit 0)"
 else
   ng "終了コード 3" "rc=${rc}"$'\n'"${out}"$'\n'"${err}"
+fi
+
+h=$(new_home noself)
+drive "${h}" --no-self-update
+noself_log=$(field local_log)
+if [[ ${rc} == 0 && $(field result) == rc && $(field rc) == 0 ]] \
+  && grep -qF 'setup start --update' "${noself_log}" \
+  && ! grep -qF -- '--self-update' "${noself_log}"; then
+  ok "--no-self-update は setup --update のみを流す"
+else
+  ng "--no-self-update" "rc=${rc}"$'\n'"${out}"$'\n'"$(cat "${noself_log}" 2>/dev/null)"
 fi
 
 echo "== 線が切れる"

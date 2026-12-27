@@ -3,13 +3,18 @@
 use std::ffi::OsString;
 use std::io::{IsTerminal, Read, Write};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use pjp_core::exit;
 
+use crate::child_watch;
 use crate::compact_guard::{self, dispatch};
 use crate::flavor::Flavor;
 use crate::guard::{self, Decision};
-use crate::{bake, handoff, hello, init, panel, panel_check, panel_edit, panel_marks, panel_push};
+use crate::{
+    bake, handoff, handoff_wait, hello, init, panel, panel_check, panel_edit, panel_marks,
+    panel_push,
+};
 
 const USAGE: &str = "\
 pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-hub)・T3 Code のハブ (pjp-t3-hub) の道具
@@ -31,6 +36,13 @@ pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-h
                                        ハブから新しい集約会話へ話題を切り離す (handoff) ときの agent-selector 起動引数を、
                                        明示引数 > ~/.config/pjp/hub.toml の [handoff.<cli>] > [handoff] > 親ハブ環境の順で解決し、
                                        1 行の JSON ({\"mode\":\"auto\"|\"selector\",\"cli\":...,\"argv\":[...]}) で出す
+  pjp hub handoff-wait --dir WORKTREE --cli claude|agy|codex [--timeout SECONDS] [--json]
+                                       切り離した会話の端末 (cwd が WORKTREE。handoff のために切った worktree の絶対パス) が現れて
+                                       動き出すのを、SECONDS 秒 (既定 30) まで待つ。エージェントが最初に出すフォルダの信頼の確認だけは
+                                       1 回だけ自動で承認し、ほかの確認の画面には答えない。--json は 1 行の JSON
+                                       ({\"status\":\"ready\"|\"other_prompt\"|\"timeout\"|\"exited\",\"address\":...,\"cli\":...,
+                                       \"trust_approved\":...,\"agent\":...,\"agent_state\":...,\"screen\":...}) で出す。status の 4 つは
+                                       どれも終了コード 0、hc が無い・落ちたら 1、引数の誤りは 2
   pjp hub bake PANEL ID... --out DIR [--home HOME]
                                        panel.json (PANEL) の image の節 ID の図に marks の動きを焼いた写しを DIR に書き、
                                        図のキャプションを出す (panel の外にも図を上げる・見せるため)。ID にミニ絵の
@@ -73,10 +85,19 @@ pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-h
                                        捨てる) を 1 行ずつ、節と項目の id と欄の名前つきで出す。誤りがあれば終了コード 1
                                        (JSON として読めないときも)、警告だけなら 0、ファイルを読めなければ 2
   pjp hub compact-guard pre-invocation|stop
-                                       Antigravity CLI (agy) の長大コンテキスト早期警告・反復ブレーキ (PreInvocation) と、
-                                       ハブ向けの自動 /compact トリガ (Stop)。stdin の JSON を読み、常に終了コード 0 で返す
+                                       Antigravity CLI (agy) の長大コンテキスト早期警告・反復ブレーキ (行/行内)・
+                                       ターン間ループ 2 段階介入 (PreInvocation) と、ハブ向け自動 /compact・hc 子停止時の
+                                       親ハブ異常通知トリガ (Stop)。stdin の JSON を読み、常に終了コード 0 で返す
   pjp hub compact-guard auto-compact --backend orca|hc --target ID
-                                       compact-guard stop が切り離し起動する裏プロセス (端末の idle 確認後に /compact を送信)
+                                       compact-guard stop が切り離し起動する裏プロセス (ハブ端末の idle 確認後に /compact を送信)
+  pjp hub compact-guard notify-parent --terminal ID --reason REASON
+                                       compact-guard stop が切り離し起動する裏プロセス (hc 子の異常停止を親ハブへ 1 回通知)
+  pjp hub child-watch stop [--agent agy|claude|codex]
+                                       Stop hook (既定 --agent agy)。常に終了コード 0 (fail-open。agy は {\"decision\":\"allow\"}、claude/codex は空出力) で、
+                                       ~/h ハブに未片付けの live な子がいるときだけ切り離し裏監視 (child-watch watch) を起動する
+  pjp hub child-watch watch --hub ID --children-file PATH [--state-dir DIR] [--interval-ms N] [--timeout-ms N]
+                                       child-watch stop が切り離し起動する裏プロセス (ハブホスト側から子の状態遷移を定期監視し、
+                                       ハブが idle になってからローカル hc send で起こす)
 
 hello は、T3 Code の会話 (env に HC_TERMINAL_ID が無く T3CODE_THREAD_ID がある) では、この端末の代わりに T3 のスレッド・
 T3 のリンク (子のスレッドを立てる先。T3CODE_CLI_PATH の t3 environment list)・T3 の設定 (~/.claude/t3/ のファイルと
@@ -85,7 +106,7 @@ T3 の Launch arguments) を見る。Orca の会話 (env に HC_TERMINAL_ID が�
 登録 (orca repo list に Orca のハブがあるか) を見る。
 
 init は git init・決まりのファイル 6 つ (AGENTS.md・CLAUDE.md・.claude/settings.json・.agents/hooks.json・.codex/hooks.json・.gitignore。
-中身はハブの種類ごと。Orca と T3 Code のハブの hook は guard と、Orca のハブの Claude Code だけ cc-pages の panel を出し直す Stop)・git config pjp.devtracker.repo (DIR の頭のホームを ~ にしたもの) と
+中身はハブの種類ごと。hook は、Orca のハブでは guard・発言時の pjp mq の未読・ターンの終わりの cc-pages の panel、T3 Code のハブでは guard だけ)・git config pjp.devtracker.repo (DIR の頭のホームを ~ にしたもの) と
 pjp.hub.skill (pjp-hc-hub・pjp-orca-hub・pjp-t3-hub)・署名しない commit をする。別の repo の中・remote を持つ repo・
 ハブの worktree・ほかの skill のハブ (ほかの種類のハブなら、その --flavor を添える)・まだハブでないのに雛形の外のものがある
 場所では、何も書かずに止まる (終了コード 1)。
@@ -126,9 +147,11 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
         Some("guard") => guard_command(&rest),
         Some("hello") => hello_command(&rest),
         Some("handoff-argv") => handoff_argv_command(&rest),
+        Some("handoff-wait") => handoff_wait_command(&rest),
         Some("bake") => bake_command(&rest),
         Some("panel") => panel_command(&rest),
         Some("compact-guard") => compact_guard_command(&rest),
+        Some("child-watch") => child_watch_command(&rest),
         _ => usage_error(
             "pjp hub",
             &format!("知らない command: {}", sub.to_string_lossy()),
@@ -716,13 +739,92 @@ fn handoff_argv_command(args: &[OsString]) -> ExitCode {
     }
 }
 
-/// `pjp hub compact-guard pre-invocation|stop|auto-compact …`。
+/// `handoff-wait` の引数を読む。`None` は `-h` / `--help` を出したとき。
+fn parse_handoff_wait(args: &[OsString]) -> Result<Option<handoff_wait::Options>, String> {
+    use pjp_core::hub_config::HubCli;
+
+    let mut dir: Option<String> = None;
+    let mut cli: Option<HubCli> = None;
+    let mut timeout: Option<u64> = None;
+    let mut json = false;
+    let mut args = args.iter();
+    while let Some(a) = args.next() {
+        let raw = a
+            .to_str()
+            .ok_or_else(|| format!("有効な UTF-8 でない引数です: {}", a.to_string_lossy()))?;
+        let (flag, inline) = match raw.split_once('=') {
+            Some((f, v)) if f.starts_with("--") => (f, Some(v)),
+            _ => (raw, None),
+        };
+        let mut value = |what: &str| -> Result<String, String> {
+            match inline {
+                Some(v) => Some(v),
+                None => args.next().and_then(|v| v.to_str()),
+            }
+            .map(str::to_owned)
+            .ok_or_else(|| format!("{flag} に{what}を渡す"))
+        };
+        let twice = match flag {
+            "-h" | "--help" => return Ok(None),
+            "--dir" => {
+                let v = value(" handoff の worktree の絶対パス")?;
+                if !handoff_wait::is_absolute(&v) {
+                    return Err(format!(
+                        "--dir に handoff の worktree の絶対パスを渡す (渡したのは {v:?})"
+                    ));
+                }
+                dir.replace(v).is_some()
+            }
+            "--cli" => {
+                let v = value(" claude・agy・codex のどれか")?;
+                let parsed = HubCli::parse(&v).ok_or_else(|| {
+                    format!("--cli は claude・agy・codex のどれかにする ({v:?} は受けない)")
+                })?;
+                cli.replace(parsed).is_some()
+            }
+            "--timeout" => {
+                let v = value("待つ秒数")?;
+                let secs = v.parse().ok().filter(|s| *s >= 1).ok_or_else(|| {
+                    format!("--timeout は 1 以上の整数 (秒) にする ({v:?} は受けない)")
+                })?;
+                timeout.replace(secs).is_some()
+            }
+            "--json" if inline.is_none() => {
+                json = true;
+                false
+            }
+            _ => return Err(format!("知らない引数: {raw}")),
+        };
+        if twice {
+            return Err(format!("{flag} が 2 つあります"));
+        }
+    }
+    Ok(Some(handoff_wait::Options {
+        dir: dir.ok_or("--dir に handoff の worktree の絶対パスを渡す")?,
+        cli: cli.ok_or("--cli に claude・agy・codex のどれかを渡す")?,
+        timeout: timeout.map_or(handoff_wait::DEFAULT_TIMEOUT, Duration::from_secs),
+        json,
+    }))
+}
+
+fn handoff_wait_command(args: &[OsString]) -> ExitCode {
+    match parse_handoff_wait(args) {
+        Ok(Some(opts)) => exit::finish("pjp hub handoff-wait", handoff_wait::run(&opts)),
+        Ok(None) => {
+            print!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        Err(message) => usage_error("pjp hub handoff-wait", &message),
+    }
+}
+
+/// `pjp hub compact-guard pre-invocation|stop|auto-compact|notify-parent …`。
 /// `pre-invocation` と `stop` は agy の hook から呼ばれるため常に fail-open (終了コード 0 + 妥当な JSON)。
 fn compact_guard_command(args: &[OsString]) -> ExitCode {
     let Some((sub, rest)) = args.split_first() else {
         return usage_error(
             "pjp hub compact-guard",
-            "pre-invocation・stop・auto-compact のどれかを渡す",
+            "pre-invocation・stop・auto-compact・notify-parent のどれかを渡す",
         );
     };
     match sub.to_str() {
@@ -775,10 +877,21 @@ fn compact_guard_command(args: &[OsString]) -> ExitCode {
             }
             Err(message) => usage_error("pjp hub compact-guard auto-compact", &message),
         },
+        Some("notify-parent") => match parse_notify_parent(rest) {
+            Ok(Some(opts)) => {
+                let _ = dispatch::notify_parent(&opts, &dispatch::SystemExecutor);
+                ExitCode::SUCCESS
+            }
+            Ok(None) => {
+                print!("{USAGE}");
+                ExitCode::SUCCESS
+            }
+            Err(message) => usage_error("pjp hub compact-guard notify-parent", &message),
+        },
         _ => usage_error(
             "pjp hub compact-guard",
             &format!(
-                "知らない command: {} (pre-invocation・stop・auto-compact)",
+                "知らない command: {} (pre-invocation・stop・auto-compact・notify-parent)",
                 sub.to_string_lossy()
             ),
         ),
@@ -793,6 +906,15 @@ fn read_hook_stdin() -> Option<Vec<u8>> {
     let mut buf = Vec::new();
     stdin.read_to_end(&mut buf).ok()?;
     Some(buf)
+}
+
+/// 早期終了時に書き手 (hook ランナー) 側で BrokenPipe (EPIPE) が起きないよう、パイプの stdin を読み捨てる。
+fn drain_hook_stdin() {
+    let mut stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return;
+    }
+    let _ = std::io::copy(&mut stdin, &mut std::io::sink());
 }
 
 fn parse_auto_compact(args: &[OsString]) -> Result<Option<dispatch::Options>, String> {
@@ -844,6 +966,234 @@ fn parse_auto_compact(args: &[OsString]) -> Result<Option<dispatch::Options>, St
     Ok(Some(dispatch::Options { backend, target }))
 }
 
+fn parse_notify_parent(args: &[OsString]) -> Result<Option<dispatch::NotifyOptions>, String> {
+    let mut terminal: Option<String> = None;
+    let mut reason: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        let (flag, inline) = match a.to_str() {
+            Some(s) if s.starts_with("--") && s.contains('=') => {
+                let (f, v) = s.split_once('=').unwrap_or((s, ""));
+                (f.to_owned(), Some(v.to_owned()))
+            }
+            Some(s) => (s.to_owned(), None),
+            None => return Err(format!("知らない引数: {}", a.to_string_lossy())),
+        };
+        let mut value = || -> Result<String, String> {
+            if let Some(v) = &inline {
+                return Ok(v.clone());
+            }
+            i += 1;
+            args.get(i)
+                .and_then(|v| v.to_str())
+                .map(str::to_owned)
+                .ok_or_else(|| format!("{flag} に値を渡す"))
+        };
+        match flag.as_str() {
+            "--terminal" => {
+                let v = value()?;
+                if v.trim().is_empty() {
+                    return Err("--terminal に端末 ID を渡す".to_owned());
+                }
+                terminal = Some(v);
+            }
+            "--reason" => {
+                let v = value()?;
+                if v.trim().is_empty() {
+                    return Err("--reason に停止理由を渡す".to_owned());
+                }
+                reason = Some(v);
+            }
+            "-h" | "--help" => return Ok(None),
+            _ => return Err(format!("知らない引数: {}", a.to_string_lossy())),
+        }
+        i += 1;
+    }
+    let terminal = terminal.ok_or("--terminal に端末 ID を渡す")?;
+    let reason = reason.ok_or("--reason に停止理由を渡す")?;
+    Ok(Some(dispatch::NotifyOptions { terminal, reason }))
+}
+
+/// `pjp hub child-watch stop|watch …`。
+/// `stop` は各エージェントの Stop hook から呼ばれるため常に fail-open (終了コード 0。`agy` は `{"decision":"allow"}`、`claude`/`codex` は空 stdout)。
+fn child_watch_command(args: &[OsString]) -> ExitCode {
+    let Some((sub, rest)) = args.split_first() else {
+        return usage_error("pjp hub child-watch", "stop・watch のどれかを渡す");
+    };
+    match sub.to_str() {
+        Some("-h" | "--help") => {
+            print!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        Some("stop") => match parse_child_watch_stop(rest) {
+            Ok(Some(agent)) => {
+                let ctx = child_watch::Context::from_env();
+                let bytes = if ctx.hc_terminal_id.is_some() {
+                    read_hook_stdin().unwrap_or_default()
+                } else {
+                    drain_hook_stdin();
+                    Vec::new()
+                };
+                if let Some(line) = child_watch::stop_for_agent(
+                    &bytes,
+                    agent,
+                    &ctx,
+                    &child_watch::watch::SystemWatchEnv::new(),
+                    &compact_guard::DetachedSpawner,
+                ) {
+                    let mut out = std::io::stdout();
+                    let _ = writeln!(out, "{line}");
+                    let _ = out.flush();
+                }
+                ExitCode::SUCCESS
+            }
+            Ok(None) => {
+                print!("{USAGE}");
+                ExitCode::SUCCESS
+            }
+            Err(message) => usage_error("pjp hub child-watch stop", &message),
+        },
+        Some("watch") => match parse_child_watch(rest) {
+            Ok(Some(opts)) => {
+                let _ = child_watch::watch::run(&opts, &child_watch::watch::SystemWatchEnv::new());
+                ExitCode::SUCCESS
+            }
+            Ok(None) => {
+                print!("{USAGE}");
+                ExitCode::SUCCESS
+            }
+            Err(message) => usage_error("pjp hub child-watch watch", &message),
+        },
+        _ => usage_error(
+            "pjp hub child-watch",
+            &format!("知らない command: {} (stop・watch)", sub.to_string_lossy()),
+        ),
+    }
+}
+
+fn parse_child_watch_stop(args: &[OsString]) -> Result<Option<child_watch::Agent>, String> {
+    let mut agent = child_watch::Agent::Agy;
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        let (flag, inline) = match a.to_str() {
+            Some(s) if s.starts_with("--") && s.contains('=') => {
+                let (f, v) = s.split_once('=').unwrap_or((s, ""));
+                (f.to_owned(), Some(v.to_owned()))
+            }
+            Some(s) => (s.to_owned(), None),
+            None => return Err(format!("知らない引数: {}", a.to_string_lossy())),
+        };
+        match flag.as_str() {
+            "--agent" => {
+                let raw = match inline {
+                    Some(v) => v,
+                    None => {
+                        i += 1;
+                        args.get(i)
+                            .and_then(|v| v.to_str())
+                            .map(str::to_owned)
+                            .ok_or("--agent に agy・claude・codex のどれかを渡す")?
+                    }
+                };
+                agent = child_watch::Agent::parse(&raw).ok_or_else(|| {
+                    format!("--agent は agy・claude・codex のどれかにする ({raw})")
+                })?;
+            }
+            "-h" | "--help" => return Ok(None),
+            _ => return Err(format!("知らない引数: {}", a.to_string_lossy())),
+        }
+        i += 1;
+    }
+    Ok(Some(agent))
+}
+
+fn parse_child_watch(args: &[OsString]) -> Result<Option<child_watch::watch::Options>, String> {
+    let mut hub: Option<String> = None;
+    let mut children_file: Option<std::path::PathBuf> = None;
+    let mut state_dir: Option<std::path::PathBuf> = None;
+    let mut interval_ms: Option<u64> = None;
+    let mut timeout_ms: Option<u64> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        let (flag, inline) = match a.to_str() {
+            Some(s) if s.starts_with("--") && s.contains('=') => {
+                let (f, v) = s.split_once('=').unwrap_or((s, ""));
+                (f.to_owned(), Some(v.to_owned()))
+            }
+            Some(s) => (s.to_owned(), None),
+            None => return Err(format!("知らない引数: {}", a.to_string_lossy())),
+        };
+        let mut value = || -> Result<String, String> {
+            if let Some(v) = &inline {
+                return Ok(v.clone());
+            }
+            i += 1;
+            args.get(i)
+                .and_then(|v| v.to_str())
+                .map(str::to_owned)
+                .ok_or_else(|| format!("{flag} に値を渡す"))
+        };
+        match flag.as_str() {
+            "--hub" => {
+                let v = value()?;
+                if v.trim().is_empty() {
+                    return Err("--hub にハブ端末 ID を渡す".to_owned());
+                }
+                hub = Some(v);
+            }
+            "--children-file" => {
+                let v = value()?;
+                if v.trim().is_empty() {
+                    return Err("--children-file に控え TSV のパスを渡す".to_owned());
+                }
+                children_file = Some(v.into());
+            }
+            "--state-dir" => {
+                let v = value()?;
+                if v.trim().is_empty() {
+                    return Err("--state-dir に状態ディレクトリを渡す".to_owned());
+                }
+                state_dir = Some(v.into());
+            }
+            "--interval-ms" => {
+                let v = value()?;
+                let n = v
+                    .parse::<u64>()
+                    .map_err(|_| format!("--interval-ms は非負整数にする ({v})"))?;
+                interval_ms = Some(n);
+            }
+            "--timeout-ms" => {
+                let v = value()?;
+                let n = v
+                    .parse::<u64>()
+                    .map_err(|_| format!("--timeout-ms は非負整数にする ({v})"))?;
+                timeout_ms = Some(n);
+            }
+            "-h" | "--help" => return Ok(None),
+            _ => return Err(format!("知らない引数: {}", a.to_string_lossy())),
+        }
+        i += 1;
+    }
+    let hub = hub.ok_or("--hub にハブ端末 ID を渡す")?;
+    let children_file = children_file.ok_or("--children-file に控え TSV のパスを渡す")?;
+    let state_dir = state_dir
+        .or_else(child_watch::default_watch_state_dir)
+        .ok_or("--state-dir を省略したときの状態ディレクトリが解決できません")?;
+    let (interval, timeout) =
+        child_watch::watch::Options::resolve_durations(interval_ms, timeout_ms);
+    Ok(Some(child_watch::watch::Options {
+        hub,
+        children_file,
+        state_dir,
+        interval,
+        timeout,
+        initial_delay: None,
+        verify_delay: None,
+    }))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1329,5 +1679,214 @@ mod tests {
         ] {
             assert!(parse_handoff_argv(&argv(bad)).is_err(), "{bad:?}");
         }
+    }
+    #[test]
+    fn parse_notify_parent_args() {
+        assert_eq!(
+            parse_notify_parent(&argv(&["--terminal", "t5s", "--reason", "ループ停止"])).unwrap(),
+            Some(dispatch::NotifyOptions {
+                terminal: "t5s".to_owned(),
+                reason: "ループ停止".to_owned(),
+            })
+        );
+        assert_eq!(
+            parse_notify_parent(&argv(&["--terminal=t5s", "--reason=反復停止"])).unwrap(),
+            Some(dispatch::NotifyOptions {
+                terminal: "t5s".to_owned(),
+                reason: "反復停止".to_owned(),
+            })
+        );
+        assert_eq!(parse_notify_parent(&argv(&["--help"])).unwrap(), None);
+        for bad in [
+            &[][..],
+            &["--terminal", "t5s"],
+            &["--reason", "loop"],
+            &["--terminal", "", "--reason", "loop"],
+            &["--terminal", "t5s", "--reason", "   "],
+            &["--terminal", "t5s", "--reason", "loop", "--bogus"],
+        ] {
+            assert!(parse_notify_parent(&argv(bad)).is_err(), "{bad:?}");
+        }
+        assert!(
+            USAGE.contains("pjp hub compact-guard notify-parent --terminal ID --reason REASON")
+        );
+    }
+
+    #[test]
+    fn parse_child_watch_args() {
+        let parsed = parse_child_watch(&argv(&[
+            "--hub",
+            "t8",
+            "--children-file",
+            "/tmp/children/ABC-1.tsv",
+            "--state-dir",
+            "/tmp/watch",
+            "--interval-ms=250",
+            "--timeout-ms",
+            "5000",
+        ]))
+        .unwrap()
+        .unwrap();
+        assert_eq!(parsed.hub, "t8");
+        assert_eq!(
+            parsed.children_file,
+            std::path::PathBuf::from("/tmp/children/ABC-1.tsv")
+        );
+        assert_eq!(parsed.state_dir, std::path::PathBuf::from("/tmp/watch"));
+        assert_eq!(parsed.interval, std::time::Duration::from_millis(250));
+        assert_eq!(parsed.timeout, std::time::Duration::from_millis(5000));
+
+        assert_eq!(parse_child_watch(&argv(&["--help"])).unwrap(), None);
+        for bad in [
+            &[][..],
+            &["--hub", "t8"],
+            &["--children-file", "/tmp/a.tsv"],
+            &["--hub", "", "--children-file", "/tmp/a.tsv"],
+            &[
+                "--hub",
+                "t8",
+                "--children-file",
+                "/tmp/a.tsv",
+                "--interval-ms",
+                "abc",
+            ],
+            &[
+                "--hub",
+                "t8",
+                "--children-file",
+                "/tmp/a.tsv",
+                "--timeout-ms",
+                "-1",
+            ],
+            &["--hub", "t8", "--children-file", "/tmp/a.tsv", "--unknown"],
+        ] {
+            assert!(parse_child_watch(&argv(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn parse_child_watch_stop_args() {
+        assert_eq!(
+            parse_child_watch_stop(&argv(&[])).unwrap(),
+            Some(child_watch::Agent::Agy)
+        );
+        assert_eq!(
+            parse_child_watch_stop(&argv(&["--agent", "agy"])).unwrap(),
+            Some(child_watch::Agent::Agy)
+        );
+        assert_eq!(
+            parse_child_watch_stop(&argv(&["--agent", "claude"])).unwrap(),
+            Some(child_watch::Agent::Claude)
+        );
+        assert_eq!(
+            parse_child_watch_stop(&argv(&["--agent=codex"])).unwrap(),
+            Some(child_watch::Agent::Codex)
+        );
+        assert_eq!(parse_child_watch_stop(&argv(&["--help"])).unwrap(), None);
+        for bad in [
+            &["--agent"][..],
+            &["--agent", "unknown"],
+            &["--agent=other"],
+            &["--unknown"],
+        ] {
+            assert!(parse_child_watch_stop(&argv(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn parse_handoff_wait_options_and_errors() {
+        use pjp_core::hub_config::HubCli;
+
+        let opts = |dir: &str, cli, secs, json| {
+            Some(handoff_wait::Options {
+                dir: dir.to_owned(),
+                cli,
+                timeout: Duration::from_secs(secs),
+                json,
+            })
+        };
+        // 省けるのは --timeout (30 秒) と --json だけ
+        assert_eq!(
+            parse_handoff_wait(&argv(&["--dir", "/w/hc-x", "--cli", "agy"])).unwrap(),
+            opts("/w/hc-x", HubCli::Agy, 30, false)
+        );
+        assert_eq!(
+            parse_handoff_wait(&argv(&[
+                "--json",
+                "--timeout=90",
+                "--cli=claude",
+                r"--dir=C:\w\hc-x",
+            ]))
+            .unwrap(),
+            opts(r"C:\w\hc-x", HubCli::Claude, 90, true)
+        );
+        assert_eq!(
+            parse_handoff_wait(&argv(&[
+                "--dir",
+                "C:/w/hc-x",
+                "--cli",
+                "codex",
+                "--timeout",
+                "1"
+            ]))
+            .unwrap(),
+            opts("C:/w/hc-x", HubCli::Codex, 1, false)
+        );
+        for help in [&["--help"][..], &["--dir", "/w", "-h"]] {
+            assert_eq!(parse_handoff_wait(&argv(help)).unwrap(), None, "{help:?}");
+        }
+
+        for (bad, why) in [
+            (&[][..], "--dir"),
+            (&["--cli", "agy"], "--dir"),
+            (&["--dir", "/w"], "--cli"),
+            (&["--dir"], "--dir"),
+            (&["--dir", "", "--cli", "agy"], "--dir"),
+            (&["--dir=", "--cli", "agy"], "--dir"),
+            // 端末の cwd は絶対パスなので、相対のパスや開かれなかった ~ は、待っても合わない
+            (&["--dir", "hc-x", "--cli", "agy"], "絶対パス"),
+            (&["--dir", "~/hc-x", "--cli", "agy"], "絶対パス"),
+            (&["--dir", "C:hc-x", "--cli", "agy"], "絶対パス"),
+            (&["--dir", "/a", "--dir", "/b", "--cli", "agy"], "2 つ"),
+            (&["--dir", "/w", "--cli"], "--cli"),
+            (&["--dir", "/w", "--cli", "cursor"], "claude・agy・codex"),
+            (&["--dir", "/w", "--cli", ""], "claude・agy・codex"),
+            (&["--dir", "/w", "--cli", "agy", "--cli", "agy"], "2 つ"),
+            (&["--dir", "/w", "--cli", "agy", "--timeout"], "--timeout"),
+            (&["--dir", "/w", "--cli", "agy", "--timeout", "0"], "1 以上"),
+            (
+                &["--dir", "/w", "--cli", "agy", "--timeout", "-1"],
+                "1 以上",
+            ),
+            (
+                &["--dir", "/w", "--cli", "agy", "--timeout", "1.5"],
+                "1 以上",
+            ),
+            (
+                &["--dir", "/w", "--cli", "agy", "--timeout", "30s"],
+                "1 以上",
+            ),
+            (&["--dir", "/w", "--cli", "agy", "--timeout="], "1 以上"),
+            (
+                &[
+                    "--dir",
+                    "/w",
+                    "--cli",
+                    "agy",
+                    "--timeout",
+                    "1",
+                    "--timeout",
+                    "2",
+                ],
+                "2 つ",
+            ),
+            (&["--dir", "/w", "--cli", "agy", "--json=yes"], "--json"),
+            (&["--dir", "/w", "--cli", "agy", "extra"], "extra"),
+            (&["--dir", "/w", "--cli", "agy", "--force"], "--force"),
+        ] {
+            let e = parse_handoff_wait(&argv(bad)).unwrap_err();
+            assert!(e.contains(why), "{bad:?}: {e}");
+        }
+        assert!(USAGE.contains("pjp hub handoff-wait --dir WORKTREE --cli claude|agy|codex"));
     }
 }

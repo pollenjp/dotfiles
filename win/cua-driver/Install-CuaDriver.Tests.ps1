@@ -45,10 +45,8 @@ $ShaV = '6c631eabe1504c613d16567a2df245c441a7f37f11ca7818416e5085f9b2d8c3'
 Test-Case '0.73.7 は公式 SHA256SUMS と同じ値' $ShaV { (Get-CuaDriverReleases)['0.73.7'] }
 Test-Case '表の値はどれも 64 桁の小文字 16 進' 0 { @((Get-CuaDriverReleases).Values | Where-Object { "$_" -cnotmatch '^[0-9a-f]{64}$' }).Count }
 Test-Case '表の版はどれも X.Y.Z' 0 { @((Get-CuaDriverReleases).Keys | Where-Object { "$_" -notmatch '^\d+\.\d+\.\d+$' }).Count }
-Test-Case '-Version の既定値は表にある' 'True' {
-    $ast = [Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$null)
-    $param = $ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'Version' }
-    (Get-CuaDriverReleases).Contains($param.DefaultValue.Value)
+Test-Case 'win/pins.json の固定版は表にある' 'True' {
+    (Get-CuaDriverReleases).Contains((Get-CuaDriverDefaultVersion))
 }
 Test-Case '落とす先 URL は cua-driver-rs-v<版> の windows-x86_64-binary.zip' "https://github.com/trycua/cua/releases/download/cua-driver-rs-v$V/cua-driver-rs-$V-windows-x86_64-binary.zip" {
     Get-CuaDriverDownloadUrl -Version $V

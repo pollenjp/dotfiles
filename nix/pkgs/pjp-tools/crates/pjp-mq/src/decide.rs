@@ -26,14 +26,15 @@ use crate::mirror::{
     mirror_merge_intent_id, mirror_release_intent_id, verify_pr_labels,
 };
 use crate::model::{
-    CallerInfo, DispatchRecord, EventKind, ExtractedVersion, Intent, IntentRecord, Lease,
-    LeasePurpose, Level, MergeMethod, MergeMode, MergeView, MqConfig, ReleaseMode, ReleaseStrategy,
-    ReleaseView, ReleaseWorkerConfig, RepoKey, SemVer, View, extract_version_from_pr,
-    infer_pr_level, is_bot_release_file, iso, path_matches, short,
+    CallerInfo, CheckSummaryView, DispatchRecord, EventKind, ExtractedVersion, Intent,
+    IntentRecord, Lease, LeaseActivityView, LeasePurpose, Level, MergeMethod, MergeMode, MergeView,
+    MqConfig, PrLinkView, ReleaseMode, ReleaseStrategy, ReleaseView, ReleaseWorkerConfig, RepoKey,
+    SemVer, View, extract_version_from_pr, infer_pr_level, is_bot_release_file, iso, path_matches,
+    short,
 };
 use crate::observe::{
-    CheckObs, CheckResult, MergeState, Mergeable, MergedPr, Observation, OpenPr, PrObs, PrState,
-    Review, clean, summarize_checks,
+    CheckObs, CheckResult, CheckSummary, MergeState, Mergeable, MergedPr, Observation, OpenPr,
+    PrObs, PrState, Review, TagObs, WorkflowRunObs, clean, summarize_checks,
 };
 use crate::release_worker::{is_safe_branch, is_safe_pattern, is_safe_tag};
 use crate::store::{LocalState, MergeRequest, ReleaseRequest};
@@ -46,6 +47,10 @@ const BOT_TAG_WAIT_SECS: i64 = 600;
 const DISPATCH_CLOCK_SKEW_SECS: i64 = 30;
 /// 同じ依頼に番を渡す回数の上限 (札の期限が切れても進んでいなければ、人の判断に回す)。
 const MAX_TURNS: usize = 2;
+/// `view.json` に保存する pending / failed check 名の最大件数。
+const CHECK_NAMES_MAX: usize = 5;
+/// `view.json` に保存する PR タイトルの最大文字数。
+const TITLE_MAX: usize = 100;
 
 /// すること。並びの順に行う ([`crate::execute`])。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,6 +177,8 @@ enum Health {
     Broken(String),
     /// GitHub の決まりで進めない (draft・レビュー・保護)。
     Held(String),
+    /// PR の作成者が `merge.allowed_pr_authors` の許可外または不明 (`mode = "mechanical"` 時は機械 merge せず元会話へ返す)。
+    UnauthorizedAuthor(String),
     /// 待てば進みうる (わけと、見直す時刻)。
     Waiting(String, Option<Timestamp>),
     /// 進められる。
@@ -522,13 +529,10 @@ impl<'a> Round<'a> {
         self.obs.tag_with(&commits?)
     }
 
-    /// `tag` 作成後の `release_workflow` 完了確認 (設定が無ければ Pass)。
-    fn release_workflow_state(&self, tag: &crate::observe::TagObs) -> CheckResult {
-        let Some(wf) = self.config.release.release_workflow.as_deref() else {
-            return CheckResult::Pass;
-        };
-        let matching = self
-            .obs
+    /// `tag` 作成後の `release_workflow` に一致する最新の workflow run。
+    fn matching_release_workflow_run(&self, tag: &TagObs) -> Option<&'a WorkflowRunObs> {
+        let wf = self.config.release.release_workflow.as_deref()?;
+        self.obs
             .workflow_runs
             .iter()
             .filter(|run| {
@@ -548,8 +552,68 @@ impl<'a> Round<'a> {
                             .iter()
                             .all(|r| r.workflow == run.workflow))
             })
-            .max_by_key(|run| run.created_at);
-        matching.map_or(CheckResult::Pending, |run| run.result)
+            .max_by_key(|run| run.created_at)
+    }
+
+    /// `tag` 作成後の `release_workflow` 完了確認 (設定が無ければ Pass)。
+    fn release_workflow_state(&self, tag: &TagObs) -> CheckResult {
+        if self.config.release.release_workflow.is_none() {
+            return CheckResult::Pass;
+        }
+        self.matching_release_workflow_run(tag)
+            .map_or(CheckResult::Pending, |run| run.result)
+    }
+
+    /// `workflow-dispatch` の起動控えに対応する最新の workflow run。
+    fn matching_dispatch_workflow_run(
+        &self,
+        dispatch: &DispatchRecord,
+    ) -> Option<&'a WorkflowRunObs> {
+        let min_created = plus(dispatch.dispatched_at, -DISPATCH_CLOCK_SKEW_SECS);
+        self.obs
+            .workflow_runs
+            .iter()
+            .filter(|run| {
+                run.created_at.is_none_or(|t| t >= min_created)
+                    && run
+                        .event
+                        .as_deref()
+                        .is_none_or(|e| e == "workflow_dispatch")
+            })
+            .max_by_key(|run| run.created_at)
+    }
+
+    /// PR 番号から表示用のリンク情報 (`number`・`title`・`url`) を組み立てる。
+    fn pr_link(&self, repo: &RepoKey, number: u64) -> PrLinkView {
+        if let Some(p) = self.pr(number) {
+            return PrLinkView {
+                number,
+                title: clean_opt(&p.title, TITLE_MAX),
+                url: safe_url(&p.url)
+                    .or_else(|| Some(fallback_pr_url(&self.obs.url, repo, number))),
+            };
+        }
+        if let Some(p) = self.obs.open_prs.iter().find(|p| p.number == number) {
+            return PrLinkView {
+                number,
+                title: clean_opt(&p.title, TITLE_MAX),
+                url: safe_url(&p.url)
+                    .or_else(|| Some(fallback_pr_url(&self.obs.url, repo, number))),
+            };
+        }
+        if let Some(p) = self.obs.recent_merged.iter().find(|p| p.number == number) {
+            return PrLinkView {
+                number,
+                title: clean_opt(&p.title, TITLE_MAX),
+                url: safe_url(&p.url)
+                    .or_else(|| Some(fallback_pr_url(&self.obs.url, repo, number))),
+            };
+        }
+        PrLinkView {
+            number,
+            title: None,
+            url: Some(fallback_pr_url(&self.obs.url, repo, number)),
+        }
     }
 
     /// 要る PR の merge commit がすべて既定の branch の祖先か。
@@ -604,6 +668,11 @@ fn health(
         }
         PrState::Closed => return Health::Closed,
         PrState::Open => {}
+    }
+    if config.merge.mode == MergeMode::Mechanical
+        && !config.merge.is_pr_author_allowed(pr.author.as_deref())
+    {
+        return Health::UnauthorizedAuthor(disallowed_merge_author_reason(pr.author.as_deref()));
     }
     if pr.head_oid != m.head {
         return Health::Stale(pr.head_oid.clone());
@@ -670,7 +739,22 @@ fn health(
             Health::ReadyByHand("check が 1 つも無い".to_owned())
         };
     }
+    if config.merge.mode == MergeMode::Shadow
+        && !config.merge.is_pr_author_allowed(pr.author.as_deref())
+    {
+        return Health::ReadyByHand(disallowed_merge_author_reason(pr.author.as_deref()));
+    }
     Health::Ready
+}
+
+fn disallowed_merge_author_reason(author: Option<&str>) -> String {
+    match author {
+        Some(a) => format!(
+            "PR の作成者 {} が merge.allowed_pr_authors に含まれない",
+            clean(a, 60)
+        ),
+        None => "PR の作成者を確認できない (merge.allowed_pr_authors の制限あり)".to_owned(),
+    }
 }
 
 /// 組み立てている途中の判断。
@@ -700,6 +784,8 @@ impl<'a> Deciding<'a> {
                 repo: state.key.slug(),
                 paused: state.circuit.paused,
                 lease: state.lease.clone().filter(|l| l.alive(now)),
+                lease_activity: None,
+                release_activity: None,
                 pending_merges: Vec::new(),
                 pending_releases: Vec::new(),
                 waiting_reason: None,
@@ -822,19 +908,7 @@ impl<'a> Deciding<'a> {
             return None;
         }
         // workflow run の結果を観測
-        let min_created = plus(dispatch.dispatched_at, -DISPATCH_CLOCK_SKEW_SECS);
-        let latest_run = r
-            .obs
-            .workflow_runs
-            .iter()
-            .filter(|run| {
-                run.created_at.is_none_or(|t| t >= min_created)
-                    && run
-                        .event
-                        .as_deref()
-                        .is_none_or(|e| e == "workflow_dispatch")
-            })
-            .max_by_key(|run| run.created_at);
+        let latest_run = r.matching_dispatch_workflow_run(dispatch);
         if let Some(run) = latest_run {
             match run.result {
                 CheckResult::Pass => {
@@ -1146,6 +1220,14 @@ impl<'a> Deciding<'a> {
                     "妨げを外してから {} を打つ (ほかの PR は待たずに進む)",
                     submit_merge(repo, m.pr)
                 ));
+            }
+            Health::UnauthorizedAuthor(why) => {
+                e.kind = EventKind::Escalated;
+                e.summary = format!("{name} は機械 merge できない: {why}");
+                e.detail = Some(
+                    "PR の作成者が設定の merge.allowed_pr_authors の許可外のため自動で merge しない。内容を確認して手で merge するか、設定を見直す"
+                        .to_owned(),
+                );
             }
             _ => return None,
         }
@@ -2502,17 +2584,27 @@ impl<'a> Deciding<'a> {
                     why.clone()
                 }
                 // 札の番に当たる依頼は、直すことがあっても残っている
-                Health::Broken(why) | Health::Held(why) => why.clone(),
+                Health::Broken(why) | Health::Held(why) | Health::UnauthorizedAuthor(why) => {
+                    why.clone()
+                }
                 Health::Stale(h) => format!("head が {} に替わった", short(h)),
                 _ => String::new(),
             };
             let until = expiry(m.latest_at, m.expires_at, r.config);
             self.look_again(until);
+            let pr_obs = r.pr(m.pr);
+            let checks = pr_obs.and_then(|p| {
+                check_summary_view(&p.check_summary(&r.config.merge.advisory_checks))
+            });
             self.view.pending_merges.push(MergeView {
                 pr: m.pr,
-                url: r.pr(m.pr).map(|p: &PrObs| p.url.clone()),
+                url: pr_obs
+                    .and_then(|p| safe_url(&p.url))
+                    .or_else(|| Some(fallback_pr_url(&r.obs.url, self.repo(), m.pr))),
+                title: pr_obs.and_then(|p| clean_opt(&p.title, TITLE_MAX)),
                 head: m.head.clone(),
                 state,
+                checks,
                 approved_at: m.approved_at,
                 expires_at: until,
                 intent_ids: m.intent_ids.clone(),
@@ -2533,16 +2625,454 @@ impl<'a> Deciding<'a> {
             };
             let until = expiry(q.approved_at, q.expires_at, r.config);
             self.look_again(until);
+            let require_prs = q
+                .requires
+                .iter()
+                .map(|&n| r.pr_link(self.repo(), n))
+                .collect();
             self.view.pending_releases.push(ReleaseView {
                 intent_id: q.id.clone(),
                 mode: q.mode,
                 requires: q.requires.clone(),
+                require_prs,
                 state,
                 approved_at: q.approved_at,
                 expires_at: until,
                 caller: q.caller.label(),
             });
         }
+        self.populate_activity(r, left);
+    }
+
+    /// 占有札または札無し自動 release 処理の作業詳細を `self.view` に算出して載せる。
+    fn populate_activity(&mut self, r: &Round<'_>, left: &Left<'_>) {
+        if let Some(l) = self.view.lease.clone() {
+            self.view.lease_activity = Some(match l.purpose {
+                LeasePurpose::Merge => self.build_merge_activity(r, left, &l.intent_ids),
+                LeasePurpose::Release => self.build_release_activity(r, left, &l),
+            });
+            self.view.release_activity = None;
+            return;
+        }
+        // 今回の tick で新しく札を取る予定なら、取得成功後の表示向けに lease_activity を先に算出しておく
+        // (実際の札取得が競合・失敗して生きた札が無い場合は lease_activity を破棄する契約)
+        for act in &self.actions {
+            match act {
+                Action::AcquireMergeLease(draft) => {
+                    self.view.lease_activity =
+                        Some(self.build_merge_activity(r, left, &draft.intent_ids));
+                    self.view.release_activity = None;
+                    return;
+                }
+                Action::AcquireReleaseLease(draft) => {
+                    let pending = Lease {
+                        owner: draft.owner.clone(),
+                        purpose: LeasePurpose::Release,
+                        acquired_at: self.now,
+                        expires_at: plus(self.now, draft.ttl_seconds),
+                        reason: draft.reason.clone(),
+                        intent_ids: draft.intent_ids.clone(),
+                        dispatch: None,
+                        worker: None,
+                    };
+                    self.view.lease_activity = Some(self.build_release_activity(r, left, &pending));
+                    self.view.release_activity = None;
+                    return;
+                }
+                Action::DispatchReleaseWorkflow {
+                    workflow,
+                    intent_ids,
+                    ..
+                } => {
+                    let require_prs = self.release_require_prs(r, left, intent_ids);
+                    self.view.lease_activity = Some(LeaseActivityView {
+                        kind: "workflow".to_owned(),
+                        summary: "release workflow を起動中".to_owned(),
+                        pr: None,
+                        title: None,
+                        url: None,
+                        is_draft: false,
+                        conflicting: false,
+                        checks: None,
+                        workflow: Some(clean(workflow, 60)),
+                        workflow_status: Some("pending".to_owned()),
+                        tag: None,
+                        require_prs,
+                    });
+                    self.view.release_activity = None;
+                    return;
+                }
+                Action::SpawnReleaseWorker(plan) => {
+                    let require_prs = plan
+                        .prs
+                        .iter()
+                        .map(|&n| r.pr_link(self.repo(), n))
+                        .collect();
+                    self.view.lease_activity = Some(LeaseActivityView {
+                        kind: "creating_bump_pr".to_owned(),
+                        summary: "release 専用ワーカーが版上げ PR を作成中".to_owned(),
+                        pr: None,
+                        title: None,
+                        url: None,
+                        is_draft: false,
+                        conflicting: false,
+                        checks: None,
+                        workflow: None,
+                        workflow_status: None,
+                        tag: None,
+                        require_prs,
+                    });
+                    self.view.release_activity = None;
+                    return;
+                }
+                _ => {}
+            }
+        }
+        self.view.lease_activity = None;
+        self.view.release_activity = self.infer_unleased_release_activity(r, left);
+    }
+
+    /// `merge` 札が作業中の対象 PR の詳細を算出する。
+    fn build_merge_activity(
+        &self,
+        r: &Round<'_>,
+        left: &Left<'_>,
+        intent_ids: &[String],
+    ) -> LeaseActivityView {
+        let target = left
+            .merges
+            .iter()
+            .copied()
+            .find(|m| m.intent_ids.iter().any(|id| intent_ids.contains(id)))
+            .or_else(|| {
+                r.merges
+                    .iter()
+                    .find(|m| m.intent_ids.iter().any(|id| intent_ids.contains(id)))
+            });
+        let Some(m) = target else {
+            return LeaseActivityView {
+                kind: "merge_pr".to_owned(),
+                summary: "手動で merge 作業中".to_owned(),
+                pr: None,
+                title: None,
+                url: None,
+                is_draft: false,
+                conflicting: false,
+                checks: None,
+                workflow: None,
+                workflow_status: None,
+                tag: None,
+                require_prs: Vec::new(),
+            };
+        };
+        let pr_obs = r.pr(m.pr);
+        let checks = pr_obs
+            .and_then(|p| check_summary_view(&p.check_summary(&r.config.merge.advisory_checks)));
+        let is_draft = pr_obs.is_some_and(|p| p.is_draft);
+        let conflicting = pr_obs.is_some_and(|p| {
+            p.mergeable == Mergeable::Conflicting || p.merge_state == MergeState::Dirty
+        });
+        let summary = if conflicting {
+            "競合している".to_owned()
+        } else if checks.as_ref().is_some_and(|c| c.fail > 0) {
+            "CI が失敗".to_owned()
+        } else if is_draft {
+            "draft のまま".to_owned()
+        } else if checks.as_ref().is_some_and(|c| c.pending > 0) {
+            "CI 実行中".to_owned()
+        } else if checks.as_ref().is_some_and(|c| c.pass > 0) {
+            "CI 通過・merge 実行待ち".to_owned()
+        } else {
+            "merge 作業中".to_owned()
+        };
+        LeaseActivityView {
+            kind: "merge_pr".to_owned(),
+            summary,
+            pr: Some(m.pr),
+            title: pr_obs.and_then(|p| clean_opt(&p.title, TITLE_MAX)),
+            url: pr_obs
+                .and_then(|p| safe_url(&p.url))
+                .or_else(|| Some(fallback_pr_url(&r.obs.url, self.repo(), m.pr))),
+            is_draft,
+            conflicting,
+            checks,
+            workflow: None,
+            workflow_status: None,
+            tag: None,
+            require_prs: Vec::new(),
+        }
+    }
+
+    /// `release` 札 (番・ワーカー・workflow-dispatch・手動) が進行中の作業詳細を算出する。
+    fn build_release_activity(
+        &self,
+        r: &Round<'_>,
+        left: &Left<'_>,
+        lease: &Lease,
+    ) -> LeaseActivityView {
+        let require_prs = self.release_require_prs(r, left, &lease.intent_ids);
+        // 1. workflow-dispatch の札
+        if let Some(dispatch) = &lease.dispatch {
+            let run = r.matching_dispatch_workflow_run(dispatch);
+            let (wf_status, summary) = match run.map(|x| x.result) {
+                Some(CheckResult::Pass) => ("pass", "release workflow 完了"),
+                Some(CheckResult::Fail) => ("fail", "release workflow が失敗"),
+                _ => ("pending", "release workflow 実行中"),
+            };
+            return LeaseActivityView {
+                kind: "workflow".to_owned(),
+                summary: summary.to_owned(),
+                pr: None,
+                title: None,
+                url: run.and_then(|x| x.url.as_deref()).and_then(safe_url),
+                is_draft: false,
+                conflicting: false,
+                checks: None,
+                workflow: Some(clean(&dispatch.workflow, 60)),
+                workflow_status: Some(wf_status.to_owned()),
+                tag: None,
+                require_prs,
+            };
+        }
+        // 2. 開いている版上げ PR または bot release PR
+        if let Some(pr) = r.obs.open_bump_pr_details(r.config).into_iter().next() {
+            return self.open_release_pr_activity(r, pr, "bump_pr", "版上げ PR", require_prs);
+        }
+        if let Some(pr) = r.obs.open_bot_release_prs(r.config).into_iter().next() {
+            return self.open_release_pr_activity(
+                r,
+                pr,
+                "bot_release_pr",
+                "bot release PR",
+                require_prs,
+            );
+        }
+        // 3. 直近 merge 済み・未タグの版上げ PR
+        if let Some((mp, _)) = find_untagged_merged_bump_pr(r) {
+            return self.merged_bump_pr_activity(r, mp, require_prs);
+        }
+        // 4. タグが既に出ていて release_workflow の完了待ち
+        if let Some(wf) = self.tagged_workflow_activity(r, left, &lease.intent_ids, &require_prs) {
+            return wf;
+        }
+        // 5. 版上げ PR / workflow がまだ無い状態
+        let summary = if lease.is_worker() {
+            "release 専用ワーカーが版上げ PR を作成中"
+        } else if lease.intent_ids.is_empty() {
+            "手動で release 作業中"
+        } else {
+            "版上げ PR を作成中 (release の番)"
+        };
+        LeaseActivityView {
+            kind: "creating_bump_pr".to_owned(),
+            summary: summary.to_owned(),
+            pr: None,
+            title: None,
+            url: None,
+            is_draft: false,
+            conflicting: false,
+            checks: None,
+            workflow: None,
+            workflow_status: None,
+            tag: None,
+            require_prs,
+        }
+    }
+
+    /// 占有札は無いが自動進行中の release 作業 (開いている版上げ PR・未タグ merged 版上げ PR・タグ後 workflow 待ち等)。
+    fn infer_unleased_release_activity(
+        &self,
+        r: &Round<'_>,
+        left: &Left<'_>,
+    ) -> Option<LeaseActivityView> {
+        let ready = ready_release_batch(r, left);
+        let ready_ids: Vec<String> = ready.iter().map(|q| q.id.clone()).collect();
+        let require_prs = self.release_require_prs(r, left, &ready_ids);
+        if let Some(pr) = r.obs.open_bump_pr_details(r.config).into_iter().next() {
+            return Some(self.open_release_pr_activity(r, pr, "bump_pr", "版上げ PR", require_prs));
+        }
+        if let Some((mp, _)) = find_untagged_merged_bump_pr(r) {
+            return Some(self.merged_bump_pr_activity(r, mp, require_prs));
+        }
+        if !ready.is_empty() {
+            if let Some(wf) = self.tagged_workflow_activity(r, left, &ready_ids, &require_prs) {
+                return Some(wf);
+            }
+            if r.config.release.strategy == ReleaseStrategy::ReleasePrBot
+                && let Some(pr) = r.obs.open_bot_release_prs(r.config).into_iter().next()
+            {
+                return Some(self.open_release_pr_activity(
+                    r,
+                    pr,
+                    "bot_release_pr",
+                    "bot release PR",
+                    require_prs,
+                ));
+            }
+        }
+        None
+    }
+
+    fn open_release_pr_activity(
+        &self,
+        r: &Round<'_>,
+        pr: &OpenPr,
+        kind: &str,
+        label: &str,
+        require_prs: Vec<PrLinkView>,
+    ) -> LeaseActivityView {
+        let checks = check_summary_view(&pr.check_summary(&r.config.merge.advisory_checks));
+        let conflicting =
+            pr.mergeable == Mergeable::Conflicting || pr.merge_state == MergeState::Dirty;
+        let summary = if conflicting {
+            format!("{label} が競合している")
+        } else if checks.as_ref().is_some_and(|c| c.fail > 0) {
+            format!("{label} の CI が失敗")
+        } else if pr.is_draft {
+            format!("{label} が draft のまま")
+        } else if checks.as_ref().is_some_and(|c| c.pending > 0) {
+            format!("{label} の CI 実行中")
+        } else if checks.as_ref().is_some_and(|c| c.pass > 0) {
+            format!("{label} の CI 通過・merge 待ち")
+        } else {
+            format!("{label} が開いている")
+        };
+        LeaseActivityView {
+            kind: kind.to_owned(),
+            summary,
+            pr: Some(pr.number),
+            title: clean_opt(&pr.title, TITLE_MAX),
+            url: safe_url(&pr.url)
+                .or_else(|| Some(fallback_pr_url(&r.obs.url, self.repo(), pr.number))),
+            is_draft: pr.is_draft,
+            conflicting,
+            checks,
+            workflow: None,
+            workflow_status: None,
+            tag: None,
+            require_prs,
+        }
+    }
+
+    fn merged_bump_pr_activity(
+        &self,
+        r: &Round<'_>,
+        mp: &MergedPr,
+        require_prs: Vec<PrLinkView>,
+    ) -> LeaseActivityView {
+        let checks = check_summary_view(&r.obs.head_check_summary(&r.config.merge.advisory_checks));
+        let summary = if checks.as_ref().is_some_and(|c| c.fail > 0) {
+            "版上げ PR merge 後の main CI が失敗"
+        } else if checks.as_ref().is_some_and(|c| c.pending > 0) {
+            "版上げ PR merge 後の main CI 実行中"
+        } else {
+            "版上げ PR merge 済み・タグ作成待ち"
+        };
+        LeaseActivityView {
+            kind: "merged_bump_pr".to_owned(),
+            summary: summary.to_owned(),
+            pr: Some(mp.number),
+            title: clean_opt(&mp.title, TITLE_MAX),
+            url: safe_url(&mp.url)
+                .or_else(|| Some(fallback_pr_url(&r.obs.url, self.repo(), mp.number))),
+            is_draft: false,
+            conflicting: false,
+            checks,
+            workflow: None,
+            workflow_status: None,
+            tag: None,
+            require_prs,
+        }
+    }
+
+    fn tagged_workflow_activity(
+        &self,
+        r: &Round<'_>,
+        left: &Left<'_>,
+        intent_ids: &[String],
+        require_prs: &[PrLinkView],
+    ) -> Option<LeaseActivityView> {
+        let wf = r.config.release.release_workflow.as_deref()?;
+        let batch: Vec<&ReleaseRequest> = if intent_ids.is_empty() {
+            left.releases.clone()
+        } else {
+            let from_left: Vec<&ReleaseRequest> = left
+                .releases
+                .iter()
+                .copied()
+                .filter(|q| intent_ids.contains(&q.id))
+                .collect();
+            if from_left.is_empty() {
+                r.releases
+                    .iter()
+                    .filter(|q| intent_ids.contains(&q.id))
+                    .collect()
+            } else {
+                from_left
+            }
+        };
+        let tag = batch.iter().find_map(|q| {
+            let t = r.released_tag(&q.requires)?;
+            (r.release_workflow_state(t) != CheckResult::Pass).then_some(t)
+        })?;
+        let run = r.matching_release_workflow_run(tag);
+        let (wf_status, summary) = match run.map(|x| x.result) {
+            Some(CheckResult::Fail) => (
+                "fail",
+                format!("タグ {} の release workflow が失敗", tag.name),
+            ),
+            _ => (
+                "pending",
+                format!("タグ {} の release workflow 実行中", tag.name),
+            ),
+        };
+        Some(LeaseActivityView {
+            kind: "workflow".to_owned(),
+            summary,
+            pr: None,
+            title: None,
+            url: run.and_then(|x| x.url.as_deref()).and_then(safe_url),
+            is_draft: false,
+            conflicting: false,
+            checks: None,
+            workflow: Some(clean(wf, 60)),
+            workflow_status: Some(wf_status.to_owned()),
+            tag: Some(tag.name.clone()),
+            require_prs: require_prs.to_vec(),
+        })
+    }
+
+    fn release_require_prs(
+        &self,
+        r: &Round<'_>,
+        left: &Left<'_>,
+        intent_ids: &[String],
+    ) -> Vec<PrLinkView> {
+        let mut nums = BTreeSet::new();
+        let source: Vec<&ReleaseRequest> = if intent_ids.is_empty() {
+            left.releases.clone()
+        } else {
+            let from_left: Vec<&ReleaseRequest> = left
+                .releases
+                .iter()
+                .copied()
+                .filter(|q| intent_ids.contains(&q.id))
+                .collect();
+            if from_left.is_empty() {
+                r.releases
+                    .iter()
+                    .filter(|q| intent_ids.contains(&q.id))
+                    .collect()
+            } else {
+                from_left
+            }
+        };
+        for q in source {
+            nums.extend(q.requires.iter().copied());
+        }
+        nums.into_iter()
+            .map(|n| r.pr_link(self.repo(), n))
+            .collect()
     }
 
     /// GitHub を読まずに、待っている依頼を写しに書く。
@@ -2551,8 +3081,10 @@ impl<'a> Deciding<'a> {
             self.view.pending_merges.push(MergeView {
                 pr: m.pr,
                 url: None,
+                title: None,
                 head: m.head,
                 state: state.to_owned(),
+                checks: None,
                 approved_at: m.approved_at,
                 expires_at: m.expires_at,
                 intent_ids: m.intent_ids,
@@ -2564,6 +3096,7 @@ impl<'a> Deciding<'a> {
                 intent_id: q.id,
                 mode: q.mode,
                 requires: q.requires,
+                require_prs: Vec::new(),
                 state: state.to_owned(),
                 approved_at: q.approved_at,
                 expires_at: q.expires_at,
@@ -2571,6 +3104,45 @@ impl<'a> Deciding<'a> {
             });
         }
     }
+}
+
+fn clean_opt(s: &str, max: usize) -> Option<String> {
+    let c = clean(s, max);
+    (!c.is_empty()).then_some(c)
+}
+
+fn safe_url(s: &str) -> Option<String> {
+    let t = s.trim();
+    if (t.starts_with("https://") || t.starts_with("http://"))
+        && !t.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        Some(t.to_owned())
+    } else {
+        None
+    }
+}
+
+fn fallback_pr_url(obs_url: &str, repo: &RepoKey, pr: u64) -> String {
+    if let Some(base) = safe_url(obs_url) {
+        format!("{}/pull/{pr}", base.trim_end_matches('/'))
+    } else {
+        format!("https://{}/pull/{pr}", repo.slug())
+    }
+}
+
+fn check_summary_view(sum: &CheckSummary) -> Option<CheckSummaryView> {
+    let pending = sum.pending.len();
+    let fail = sum.failed.len();
+    if sum.pass == 0 && pending == 0 && fail == 0 {
+        return None;
+    }
+    Some(CheckSummaryView {
+        pass: sum.pass,
+        pending,
+        fail,
+        pending_names: sum.pending.iter().take(CHECK_NAMES_MAX).cloned().collect(),
+        failed_names: sum.failed.iter().take(CHECK_NAMES_MAX).cloned().collect(),
+    })
 }
 
 /// `m` が merge された知らせ (機械で merge した直後と、次の回に GitHub で見つけたときで同じ文にする)。
@@ -3050,13 +3622,19 @@ fn checks_all_passed(checks: &[CheckObs], truncated: bool, config: &MqConfig) ->
         && (sum.total > 0 || config.merge.allow_no_checks)
 }
 
-/// 直近の merged 版上げ PR (既定 branch 宛て・次版が読める・まだタグが無い) を探す。
+/// 直近の merged 版上げ PR (同一 repo・許可 author・既定 branch 宛て・次版が読める・まだタグが無い) を探す。
 fn find_untagged_merged_bump_pr<'a>(r: &'a Round<'_>) -> Option<(&'a MergedPr, ExtractedVersion)> {
     r.obs.recent_merged.iter().find_map(|p| {
+        if p.is_cross_repository != Some(false) {
+            return None;
+        }
+        if !r.config.release.is_pr_author_allowed(p.author.as_deref()) {
+            return None;
+        }
         if !p.base_ref.is_empty() && p.base_ref != r.obs.default_branch {
             return None;
         }
-        if !Observation::is_bump_pr_fields(&p.head_ref, &p.files, r.config) {
+        if !Observation::is_bump_pr_fields(&p.head_ref, &p.files, p.files_truncated, r.config) {
             return None;
         }
         let ext = extract_version_from_pr(&p.title, &p.head_ref, &r.config.release.tag_prefix);

@@ -133,6 +133,34 @@ fn destinations_match_by_terminal_or_ticket() {
     assert_eq!(caller(Some("ABC-1"), None).key(), "ticket:ABC-1");
     assert_eq!(dir("/w/a").key(), "dir::/w/a");
     assert_eq!(CallerInfo::from_json(&t.to_json()), t);
+
+    // Orca: handle があれば orca:<machine>/<handle>、無ければ ticket → worktree → via へフォールバック
+    let orca = |ticket: Option<&str>, handle: Option<&str>, worktree: Option<&str>| CallerInfo {
+        via: "orca".to_owned(),
+        ticket: ticket.map(ToOwned::to_owned),
+        terminal: handle.map(ToOwned::to_owned),
+        machine: Some("host-a".to_owned()),
+        worktree: worktree.map(ToOwned::to_owned),
+        ..CallerInfo::default()
+    };
+    let oh = orca(Some("ABC-1"), Some("term_1"), Some("/w/o"));
+    assert_eq!(oh.key(), "orca:host-a/term_1");
+    assert_eq!(
+        orca(Some("ABC-1"), None, Some("/w/o")).key(),
+        "ticket:ABC-1"
+    );
+    assert_eq!(orca(None, None, Some("/w/o")).key(), "dir:host-a:/w/o");
+    assert_eq!(orca(None, None, None).key(), "via:host-a:orca");
+    // Orca と hc は同じ端末名でも端末一致せず、同じチケットなら一致する
+    let orca_same_id = orca(None, Some("t8"), None);
+    assert!(!t.matches(&orca_same_id));
+    assert!(!orca_same_id.matches(&t));
+    assert!(t.matches(&orca(Some("ABC-1"), Some("term_2"), None)));
+    assert!(oh.matches(&CallerInfo {
+        via: "orca".to_owned(),
+        terminal: Some("term_1".to_owned()),
+        ..CallerInfo::default()
+    }));
 }
 
 #[test]

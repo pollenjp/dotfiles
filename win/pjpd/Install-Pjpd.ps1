@@ -59,7 +59,7 @@ zip 方式でスタートメニューショートカット (pJPD.lnk) を置く�
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '0.1.1',
+    [string]$Version = '',
     [switch]$Check,
     [switch]$IfMissing,
     [string]$InstallDir = '',
@@ -69,28 +69,40 @@ param(
     [string]$ShortcutDir = ''
 )
 
+$script:PjpdScriptRoot = $PSScriptRoot
+$winPinsHelper = @(
+    (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'pins') 'WinPins.ps1'),
+    (Join-Path $PSScriptRoot 'WinPins.ps1')
+) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $winPinsHelper) {
+    $missing = "固定版の読み込みヘルパー (WinPins.ps1) が $PSScriptRoot に無い。dotfiles apply で配り直す"
+    if ($MyInvocation.InvocationName -eq '.') { throw $missing }
+    Write-Host $missing -ForegroundColor Red
+    exit 2
+}
+. $winPinsHelper
+
 # ---------------------------------------------------------------------------
 # 副作用の無い関数 (Install-Pjpd.Tests.ps1 で確かめる)
 # ---------------------------------------------------------------------------
 
-# 版ごとの SHA-256 (小文字の 16 進)。
-#   Msi   Release に置いた pjpd-windows-x86_64.msi の SHA-256
-#   Zip   Release に置いた pjpd-windows-x86_64.zip の SHA-256
-#   Tree  zip を展開した pjpd-windows-x86_64 (および MSI で配置した中身) の値 (Get-PjpdTreeText の文字列の SHA-256)。入っている版を決めるのに使う
-# 版を上げるときは行を足して -Version の既定値を変える。古い版の行は、入っている版を名前で出すために残す
+function Get-PjpdDefaultVersion {
+    Get-WinPinVersion -Name 'pjpd' -ScriptRoot $script:PjpdScriptRoot
+}
+
+# 版ごとの SHA-256 (win/pins.json の tools.pjpd.releases から読む)。
 function Get-PjpdReleases {
-    [ordered]@{
-        '0.1.0' = @{
-            Msi  = '27e1df512ab8f492033beff08ab92d46934f77b6b6ae107d8335e81b550e80de'
-            Zip  = '7f1e90fe57461622e1c17010cf2b756548a82a547e82c2720092d80d0baf2b5c'
-            Tree = 'a0e3db333467c2363aabb5c2648e155438244bc9276fe2446963c4931d1192c5'
-        }
-        '0.1.1' = @{
-            Msi  = '7f114944704097adf76dc6568dbb88ad6093e8b1ed9f975fffbaa7252c2afb6e'
-            Zip  = '22a1a229f19229dcb448fa7cf74d920c13beac06b836fa2a89f485d7203de594'
-            Tree = 'c5eb775d2db2b7d53ce9c4ead0af57b1957988681ba5f667959e6bdd1587e66f'
-        }
+    $raw = Get-WinPinReleases -Name 'pjpd' -ScriptRoot $script:PjpdScriptRoot
+    $out = [ordered]@{}
+    foreach ($ver in $raw.Keys) {
+        $src = $raw[$ver]
+        $entry = @{}
+        if ($src.Contains('msi') -and $src['msi']) { $entry['Msi'] = [string]$src['msi'] }
+        if ($src.Contains('zip') -and $src['zip']) { $entry['Zip'] = [string]$src['zip'] }
+        if ($src.Contains('tree') -and $src['tree']) { $entry['Tree'] = [string]$src['tree'] }
+        $out[$ver] = $entry
     }
+    $out
 }
 
 # 版の Release の MSI または zip の URL (既定は msi)
@@ -1105,6 +1117,7 @@ function Invoke-InstallPjpd {
         [bool]$JsonDispatcher = $true,
         [string]$ShortcutDir = ''
     )
+    if (-not $Version) { $Version = Get-PjpdDefaultVersion }
     $releases = Get-PjpdReleases
     if (-not $releases.Contains($Version)) {
         Write-Host "版 $Version の SHA-256 が Install-Pjpd.ps1 の表 (Get-PjpdReleases) に無い。表にある版: $(@($releases.Keys) -join ', ')"

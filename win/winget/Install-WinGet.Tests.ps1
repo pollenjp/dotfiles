@@ -64,9 +64,8 @@ Test-Case '版の形でなければ空' '' { ConvertTo-WinGetVersion -Text 'v1.3
 
 # Get-WinGetRelease: 固定できる版の表
 Test-Case '固定した版は表にある' $true { $null -ne (Get-WinGetRelease -Version $V) }
-Test-Case 'param の既定値は上の固定した版と同じ (表にある版)' $V {
-    $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'Install-WinGet.ps1'), [ref]$null, [ref]$null)
-    ($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'Version' }).DefaultValue.Value
+Test-Case 'win/pins.json の固定版は上の固定した版と同じ (表にある版)' $V {
+    Get-WinGetDefaultVersion
 }
 Test-Case 'sha256 は 64 桁の小文字の 16 進' 'True True' { $r = Get-WinGetRelease -Version $V; "$($r.Bundle -cmatch '^[0-9a-f]{64}$') $($r.Dependencies -cmatch '^[0-9a-f]{64}$')" }
 Test-Case '表に無い版は空' $true { $null -eq (Get-WinGetRelease -Version '1.30.999') }

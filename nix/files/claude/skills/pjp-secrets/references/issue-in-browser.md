@@ -14,14 +14,9 @@
 - **ユーザーが発行のボタンを押した後は、そのタブを一切読まない** (screenshot・スナップショット・ページの文や DOM の取得・要素を探す操作など。
   発行された値が会話に写る)。値を器に貼ったと言われたら、画面を読まずにタブを閉じる (か、ユーザーに閉じてもらう)
 
-<!-- @agent: claude -->
 ## 開き方
 
-「Claude in Chrome で発行の直前まで開きましょうか」と聞く。よいと言われたら Claude in Chrome で管理画面を開き、上の守りで進める。hc のハブの
-会話では、Claude in Chrome を使う子 (`--chrome`) を立てて任せる (立て方は skill `pjp-hc-child` の `references/chrome.md`)。
-<!-- @elif-agent: agy -->
-## 開き方
-
+<!-- @agent: agy -->
 標準の `/browser` コマンド (`browser` subagent。同じマシンの Google Chrome に Chrome DevTools MCP でつなぐ) で進める。`/browser` はユーザー専用で
 エージェントからは起動できないので、管理画面の URL・入力する項目・止まる所をまとめた、そのまま打てる 1 文を渡す:
 
@@ -30,15 +25,19 @@
 - 前提: (1) 同じマシンで Google Chrome v144 以上が動いている (2) Chrome の `chrome://inspect/#remote-debugging` で「Allow remote debugging for
   this browser instance」が ON (3) `PATH` に Node.js (`npx`) がある (4) 初めてつなぐとき、Chrome の確認で 60 秒以内に「Allow」を押す
 - ローカルの Chrome にしかつながらないので、hc のハブの会話でも子を立てず、ローカルのハブ自身がユーザーの打つ `/browser` で進める
-  (エージェントごとの整理は skill `pjp-hc-child` の `references/chrome.md`)
 <!-- @else -->
-## 開き方
+<!-- @host: privateSkills -->
+「発行の直前までブラウザで開きましょうか」と聞く。よいと言われたら、skill `pjp-browser-playwright-cli` のとおり、ユーザーが今使っている Chrome
+(同じマシンのものだけ) に attach して管理画面を開き、上の守りで進める。hc のハブの会話でも子を立てず、ハブ自身が打つ。
 
+**ユーザーが発行のボタンを押した後に打ってよいのは `detach` だけ** (ほかのコマンドは、打つたびに画面の中身を出す)。タブはユーザーに閉じてもらう。
+<!-- @else -->
 組み込みのブラウザ操作が無いので、下の手で進める。
+<!-- @end -->
 <!-- @end -->
 
 ## 使えないとき
 
-前提が整っていない (拡張がつながらない・Chrome が古い・remote debugging が OFF・リモートのマシンでローカルの Chrome が無い・skill の一覧に
-`pjp-hc-child` が無いハブなど) か断られたら、管理画面の URL と手順 (メニューの名前・選ぶ値) を文で伝え、ユーザーに発行して器に貼ってもらう。
+前提が整っていない (拡張がつながらない・Chrome が古い・remote debugging が OFF・リモートのマシンでローカルの Chrome が無いなど) か断られたら、
+管理画面の URL と手順 (メニューの名前・選ぶ値) を文で伝え、ユーザーに発行して器に貼ってもらう。
 <!-- @end -->

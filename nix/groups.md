@@ -75,8 +75,9 @@ Nix の option を持たず、Windows の runner のホストの値 (dotfiles-pr
 | Windows の GitLab CLI (glab) | `windowsGlab` | off | on | on |  |
 | Windows の AWS CLI (aws) | `windowsAwsCli` | off | on | on |  |
 | Windows の Google Cloud CLI (gcloud) | `windowsGcloud` | off | on | on |  |
+| Windows の MuPDF (mutool) | `windowsMupdf` | off | on | on |  |
 | Windows の Codex CLI | `windowsCodex` | off | on | on |  |
-| Windows の Antigravity (agy) | `windowsAgy` | off | on | on | `windowsChrome`・`windowsNodejs` |
+| Windows の Antigravity (agy) | `windowsAgy` | off | on | on | `windowsChrome` |
 | Windows の OpenSSH (固定した版) | `windowsOpenssh` | off | on | on |  |
 | Windows の Tailscale | `windowsTailscale` | off | on | on |  |
 | Windows の sshd (Tailscale から鍵で入る) | `windowsSshd` | off | on | on |  |
@@ -102,7 +103,6 @@ Nix の option を持たず、Windows の runner のホストの値 (dotfiles-pr
 | Windows の Rufus | `windowsRufus` | off | on | on |  |
 | Windows の TreeSize Free | `windowsTreeSize` | off | on | on |  |
 | Windows の LINE | `windowsLine` | off | on | on |  |
-| Windows の Node.js (LTS) | `windowsNodejs` | off | on | on |  |
 | Windows の電源とスクリーンセーバー (ホストの値の [power]) | `windowsPower` | off | on | on |  |
 | Windows の日本語の入力方式を Google 日本語入力だけにする | `windowsGoogleImeOnly` | off | on | on |  |
 | Windows の既定の文字コードを UTF-8 にする (UAC・再起動) | `windowsUtf8Locale` | off | on | on |  |

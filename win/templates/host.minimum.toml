@@ -15,5 +15,5 @@ group = "minimum"
 # privateSkills・opReasonSshRelay は pjpPrivateRepos が要る (pjpPrivateRepos が off なのに足すと、runner が止める)。
 # privateSkills・herdrHub は 3 エージェント (windowsClaudeCode・windowsAgy・windowsCodex) のいずれかが要る。
 # windowsChrome (Google Chrome) は、入れる PC で true にする (入れるときに UAC の確認が出る。UAC の確認を通せない PC (会社の PC など) では書かない)。
-# windowsAgy は windowsNodejs と windowsChrome が要る (agy の /browser 用。3 つとも true で書く。足りなければ runner が止める)。
+# windowsAgy は windowsChrome が要る (agy の /browser 用。両方 true で書く。足りなければ runner が止める。Node.js は手順 mise-tools が常時入れる)。
 # windowsOpenssh を書かなければ、Windows に初めからある OpenSSH のまま使う (固定した版に入れ替えない。入れ替えると UAC の確認が出る)。

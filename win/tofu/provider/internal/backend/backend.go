@@ -35,7 +35,7 @@ type WingetEntry struct {
 
 // WingetClient abstracts winget CLI queries and install/uninstall actions.
 type WingetClient interface {
-	FindInstalled(ctx context.Context, packageID string) (WingetEntry, bool, error)
+	FindInstalled(ctx context.Context, packageID, source string) (WingetEntry, bool, error)
 	Install(ctx context.Context, packageID, version, source, scope string) error
 	Uninstall(ctx context.Context, packageID string) error
 	Invalidate()

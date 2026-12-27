@@ -36,25 +36,37 @@ exe を置くディレクトリ。既定は %LOCALAPPDATA%\Programs\type-clipboa
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '0.2.1',
+    [string]$Version = '',
     [switch]$Check,
     [switch]$IfMissing,
     [string]$InstallDir = '',
     [string]$ShortcutDir = ''
 )
 
+$script:TypeClipboardScriptRoot = $PSScriptRoot
+$winPinsHelper = @(
+    (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'pins') 'WinPins.ps1'),
+    (Join-Path $PSScriptRoot 'WinPins.ps1')
+) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $winPinsHelper) {
+    $missing = "固定版の読み込みヘルパー (WinPins.ps1) が $PSScriptRoot に無い。dotfiles apply で配り直す"
+    if ($MyInvocation.InvocationName -eq '.') { throw $missing }
+    Write-Host $missing -ForegroundColor Red
+    exit 2
+}
+. $winPinsHelper
+
 # ---------------------------------------------------------------------------
 # 副作用の無い関数 (Install-TypeClipboard.Tests.ps1 で確かめる)
 # ---------------------------------------------------------------------------
 
-# 版ごとの type-clipboard.exe の SHA-256 (Release に置いた type-clipboard.exe.sha256 の中身。小文字の 16 進)。
-# 版を上げるときは行を足して -Version の既定値を変える。古い版の行は、入っている版を名前で出すために残す
+function Get-TypeClipboardDefaultVersion {
+    Get-WinPinVersion -Name 'type-clipboard' -ScriptRoot $script:TypeClipboardScriptRoot
+}
+
+# 版ごとの type-clipboard.exe の SHA-256 (win/pins.json の tools.type-clipboard.releases から読む)。
 function Get-TypeClipboardReleases {
-    [ordered]@{
-        '0.1.0' = '6788930f8c18aa1c786297f7a40044ab94931449a84d51fabaa5a5c45457c840'
-        '0.2.0' = '5335259f39fc68163087307159eaa2c5ee283fd31f014dfa9b79c68aef3cac15'
-        '0.2.1' = 'a0c94c37a186d5f57c3c07a6ec2c3371c80fe2543ce6dfacda9027b559241be3'
-    }
+    Get-WinPinReleaseStringMap -Name 'type-clipboard' -Field 'exe' -ScriptRoot $script:TypeClipboardScriptRoot
 }
 
 # 版の Release の exe の URL
@@ -351,6 +363,7 @@ function Save-TypeClipboardExe {
 
 function Invoke-InstallTypeClipboard {
     param([string]$Version, [switch]$Check, [switch]$IfMissing, [string]$InstallDir, [string]$ShortcutDir)
+    if (-not $Version) { $Version = Get-TypeClipboardDefaultVersion }
     $releases = Get-TypeClipboardReleases
     if (-not $releases.Contains($Version)) {
         Write-Host "版 $Version の SHA-256 が Install-TypeClipboard.ps1 の表 (Get-TypeClipboardReleases) に無い。表にある版: $(@($releases.Keys) -join ', ')"

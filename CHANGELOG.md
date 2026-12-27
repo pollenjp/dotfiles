@@ -1,20 +1,152 @@
 # Changelog
 
-このリポジトリは [Semantic Versioning 2.0.0](https://semver.org/) に従って版番号 (`VERSION` と `nix/lib/version.nix`) を管理します。
-
-- **MAJOR** (`X.0.0`): 旧互換エイリアス・旧状態ファイルフォールバックの撤去、ホスト定義スキーマの破壊的変更など、後方互換性のない変更
-- **MINOR** (`x.Y.0`): 後方互換性を保った新機能・新しい道具やエージェント・新しい設定キー・配布バイナリの追加
-- **PATCH** (`x.y.Z`): バグ修正・ドキュメント更新・CI 改善・依存パッケージ更新
-
-版を切る時機と手順:
-
-- **機能・修正の PR では、原則この `CHANGELOG.md` を書き換えません。** 並行して開いている PR どうしが `## Unreleased` で競合するためです。反映の要る変更なら、その PR の本文に「反映のときにすること」(利用者が打つコマンド・手で直すもの) を書いておきます。
-- 利用者の手元で反映 (Linux・WSL・macOS の `~/dotfiles/setup --self-update --update`・Windows の `dotfiles --self-update apply`) が要る変更 (新機能・修正) が main に入ったら、その日のうちか作業の区切りで版を切ります。反映の要らない変更 (文書・CI など) だけなら、次の版まで待ってかまいません。
-- 版上げの PR は `VERSION`・`nix/lib/version.nix`・`CHANGELOG.md` だけを変えます。前の版のタグより後に merge した PR を全部読み (`git log --first-parent v<前の版>..origin/main` の PR と、その本文)、頭の空の `## Unreleased` のすぐ下に `## <版> — <YYYY-MM-DD>` の節を足して、「反映のときにすること」と「変わったこと」を PR をまたいで 1 つにまとめて書きます (反映の順や、重なる手順は 1 つにする)。`## Unreleased` に残っている項があれば、この節へ移します。
-- 版上げの PR が開いている間は、ほかの PR を merge しません (`CHANGELOG.md` と版の作り直しになるため)。複数の会話から merge・release を頼むときは、`pjp mq` が順番に進めます (`nix/README.md` の「PR の merge と release を 1 本ずつ進める (pjp mq)」)。
-- merge の後に、merge の commit へタグ `v<版>` を付けて push すると、`.github/workflows/release.yml` が公式 Release を作ります。
+このリポジトリは [Semantic Versioning 2.0.0](https://semver.org/) に従って版番号 (`VERSION` と `nix/lib/version.nix`) を管理します。版番号の基準・版を切る時機と手順・`migrations/` との連動ルールは [`migrations/README.md`](migrations/README.md) を参照してください。
 
 ## Unreleased
+
+## 1.33.0 — 2026-12-27
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+- Linux・WSL・macOS と Windows の双方で、`pjp-tools` (`pjp-hub` / `pjp-hub.exe`) が更新されます (#670)。追加の手動手順はありません。
+
+**変わったこと**
+
+- **切り離した会話 (handoff) の起動を待ち、フォルダの信頼確認だけを 1 回自動承認する `pjp hub handoff-wait` を追加しました (#670)。**
+  - `nix/pkgs/pjp-tools/crates/pjp-hc-hub` に `pjp hub handoff-wait --dir <worktree> --cli claude|agy|codex [--timeout 30] [--json]` を追加し、`nix/pkgs/pjp-tools/crates/pjp-core/src/hub_config.rs` に各 CLI が hc に名乗るエージェント名を返す `HubCli::app` を追加しました。
+  - 設定ファイル (`trustedWorkspaces` 等) は書き換えず、`hc read` で画面末尾の選択肢・問い・カーソルとエージェントの待機状態がすべて一致して確認できたときだけ `hc keys` でフォルダの信頼確認を 1 回だけ承認します (Claude Code の初期選択 `No, exit` では `down` でカーソルが Yes に移ったことを画面で確認してから Enter を送信)。ログイン・hook の見直し・道具の許可・bypass permissions の注意書きや読み切れない画面には答えず `other_prompt` を返し、結果 (`ready`・`other_prompt`・`timeout`・`exited`) を終了コード 0 (`hc` 未検出・失敗は 1、引数誤りは 2) で返します。
+  - 3 つの CLI の画面見本・改変テスト・結合テスト、および `nix/README.md`・`nix/pkgs/pjp-tools/README.md` の説明を追加しました (設計は dotfiles-private の `docs/adr/194_hub_handoff_wait_20261227T082140JST/README.md`)。
+
+## 1.32.0 — 2026-12-27
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+- Linux・WSL・macOS では、`pjp-tools` (`pjp-hc-child`・`pjp-hc-hub`)・`public-vocab-guard.sh`・共通指示 (`INSTRUCTIONS.md`)・公開 skill (`pjp-hc-child`・`pjp-orca-hub`・`pjp-secrets`・`pjp-public-vocab-check`) が更新されます (#659・#661)。
+- Windows では、`dotfiles-win.exe` (`public-vocab-guard` Rust 実装)・`pjp-tools` (`pjp-hc-child`・`pjp-hc-hub` 等)・手順 `orca-hub`・公開 skill (`claude-files`・`agy-files`・`codex-files`) が更新されます (#659・#661)。
+- **Orca のハブ `~/o` がある Linux・WSL・macOS ホスト**では、反映後に `pjp hub init --flavor orca` を実行して Antigravity・Codex CLI 向けの `Stop` hook 等を取り込んでください (`migrations/20261226-orca-hub-stop-hooks.md`、`auto`。Windows は手順 `orca-hub` が自動適用します) (#659)。Antigravity に追加された hook は、反映後に新しく切る Orca ハブの worktree から有効になります (#659)。
+- **Orca のハブ `~/o` (Windows は `%USERPROFILE%\o`) で Codex CLI を使うホスト (Linux・WSL・macOS・Windows 共通)** では、反映後に Orca ハブの会話で `codex` を起動し、`/hooks` を開いて `~/o/.codex/hooks.json` の `UserPromptSubmit` (`pjp mark hook prompt`) と `Stop` (`pjp mark hook stop`) を 1 回信頼 (trust) してください (`migrations/20261226-orca-hub-codex-trust.md`、`manual`) (#659)。
+- `pjp child new`・`pjp child restart` に `--chrome`・`--no-chrome` を渡している手順があれば外してください (引数が廃止されエラーで止まります) (#659)。
+- `public-vocab-guard` の新しい案内文は反映直後から効き、共通指示 (`INSTRUCTIONS.md`) の変更は反映後に始めた会話から有効になります (#661)。
+
+**変わったこと**
+
+- **Orca のハブの panel (cc-pages) と子の起動 (`pjp child new`) を Antigravity (`agy`)・Codex CLI に対応させ、`pjp child` の `--chrome`・`--no-chrome` 引数を廃止しました (#659)。**
+  - `pjp mark panel`・`pjp hub panel push` の session id を `--session` → `CLAUDE_CODE_SESSION_ID` → `CODEX_THREAD_ID` → 正本パスの `brain/<会話の id>/scratch/` → `ANTIGRAVITY_CONVERSATION_ID` → (`ORCA_TERMINAL_HANDLE` / `ORCA_WORKTREE_ID` 由来の鍵、Orca のみ) の順で解決し、使用可能文字を cc-pages に合わせて英数字と `-` のみに統一しました。`pjp mark hook stop` の Orca 経路が 3 つの CLI の入力を読んで panel を出し直し (`agy` へ `{"decision":"allow"}`、Codex CLI へ `{}`、subagent・中断・エラー時は抑止)、hc の会話でも `agy`・Codex CLI のターン終了時に cc-pages panel を出し直します。あわせて Orca ハブ雛形 (`.agents/hooks.json`・`.codex/hooks.json`) に `Stop` hook を追加し、既存ハブ向けの migration 2 件 (`migrations/20261226-orca-hub-stop-hooks.md`・`migrations/20261226-orca-hub-codex-trust.md`) を追加しました。
+  - Orca の `pjp child new` で `--cli claude|agy|codex` に対応し (省略時は `hub.toml` の `[child].default_cli` → 自端末の agent)、選んだ CLI の `[child.<cli>]` から model・effort の既定と上限を引くようにしました (Orca CLI の制限に合わせて `agy` の `xhigh` は `-xhigh` 末尾の model との組のみ通し、それ以外は `high` へ丸めて `note:` を出力)。起動時の CLI・model・effort と理由を出力・`--dry-run`・控え TSV に残し、`pjp child ls` にも CLI を表示します。
+  - `pjp child new`・`pjp child restart` から `--chrome`・`--no-chrome` を削除し (Claude の子は従来どおり Claude in Chrome 無効で起動、控え TSV の `chrome` 列は後方互換のため空位置を保持)、Orca の `pjp child new` では `--repo` を必須にしました。あわせて `pjp-hc-child`・`pjp-orca-hub`・`pjp-secrets` の skill 文書と `nix/README.md`・`win/README.md` を `pjp-browser-playwright-cli` と `agy` の `/browser` を使う形へ改めました (設計は dotfiles-private の `docs/superpowers/specs/2026-12-26-orca-multi-agent-design.md`)。
+
+- **`public-vocab-guard` による public 語彙の 2 段目検査を、ユーザー確認を挟まず既定で実行する案内へ変更しました (#661)。**
+  - bash 版 (`nix/files/claude/hooks/public-vocab-guard.sh`) と Windows Rust 版 (`win/runner/src/hooks/guard/vocab.rs`) の双方で、印の無い push・PR 等を止めた際に返す文を「検査するかユーザーに聞く」から「聞かずに `pjp-public-vocab-check` の手順で検査し、問題が無ければ印を付けて再実行する (`PJP_PUBLIC_VOCAB=skip` はユーザー明示時のみ)」へ変更しました。
+  - 印を付けられない操作 (repo の public 化・テンプレートからの public repo 作成) は確認を求める文に、glob・変数指定の asset や読めない印ファイルは事前修正を促す文に、公開範囲を引けない行き先は public とみなして検査する文にそれぞれ分け、bash 版も印ファイルを必要なときだけ読むよう Rust 版に揃えました (1 段目の禁止語一致時の文・CLI の出力と印形式・`skip`・`allow` の挙動は維持)。あわせて共通指示 (`nix/files/agents/INSTRUCTIONS.md`)・`pjp-public-vocab-check` skill・`pjp-hc-child/references/common.md`・`nix/README.md` を整合させ、`nix/tests/public-vocab-guard.test.sh` で bash 版と Rust 版のブロック文全文一致を検証するようにしました (設計は dotfiles-private の `docs/adr/192_public_vocab_check_by_default_20261226T204602JST/README.md`)。
+
+## 1.31.0 — 2026-12-27
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+- Linux・WSL・macOS では、`pjp-tools` (`pjp-hub`・`pjp-child`)・公開 skill (`pjp-hc-hub`)・3 エージェント (`agy`・Claude Code・Codex CLI) のグローバル `Stop` hook (`child-watch`) が更新・登録されます (#646・#649)。
+- Windows では、`dotfiles-win.exe` (手順 `mupdf` 追加・`pjp-tools` gate 拡張・3 エージェントのグローバル `Stop` hook 登録)・`pjp-tools` (`pjp-hub.exe`・`pjp-child.exe` 等)・手順 `mise-tools` (Go `1.27.5`) が更新されます (#646・#649・#665)。
+- **Codex CLI を使っているホスト (Linux・WSL・macOS・Windows 共通)** では、反映後に Codex CLI で `/hooks` を開き、追加された `Stop` hook (`pjp hub child-watch stop --agent codex`) を信頼 (trust) してください (#649)。
+- Windows で `windowsMupdf` が on のホスト (グループ `almost`・`all` の既定) には、手順 `mupdf` により MuPDF (`mutool.exe` `1.28.5`) が `%LOCALAPPDATA%\Programs\mupdf` へ入ります (UAC 不要・`--steps files,mupdf,mise-tools` で絞れます)。グループ `minimum` のホストで MuPDF を入れる場合はホストの値の `[tools]` に `windowsMupdf = true` を足してから反映してください (#665)。
+- `pjp child rm-worktree` の既存の Quick Commands 設定の変更は不要です (#646)。
+
+**変わったこと**
+
+- **`~/h` ハブ向けの 3 エージェント (`agy`・Claude Code・Codex CLI) 対応の子完了通知監視 `pjp hub child-watch` を追加しました (#649)。**
+  - `nix/pkgs/pjp-tools/crates/pjp-hc-hub` に `pjp hub child-watch stop|watch` を追加しました。`stop` サブコマンド (`[--agent agy|claude|codex]`) は各エージェントの `Stop` hook から同期実行され、常に終了コード 0 (fail-open。`agy` は `{"decision":"allow"}`、`claude` / `codex` は空 stdout) を返します。`HC_TERMINAL_ID` 未設定の非 herdr 会話ではファイル I/O・サブプロセス起動なしで即終了し、`~/h` 系ハブで未片付けの `live` な子がいるときだけハブ端末ごとのロックで重複排除した切り離し裏監視 (`pjp-hub child-watch watch`) を起動します。
+  - `watch` サブコマンドはハブホスト側から控え TSV と各子の `hc get` 状態を定期ポーリング (既定 20 秒間隔・上限 4 時間、環境変数・CLI オプションで上書き可) し、子の完了・停止遷移を検知するとハブ端末が idle かつ空プロンプトになるのを待ってローカル `hc send` で通知します。通知済み状態を原子的保存して二重通知を防ぎ (子が再び `working` に戻ると解除)、`live` 子 0 件・全子通知済みかつ稼働子なし・ハブ消滅・タイムアウト上限で自動終了します。あわせて `compact_guard::dispatch` に送信後の入力欄残存確認ヘルパ `prompt_holds_text` と Codex CLI の空プロンプトプレースホルダ・フッター判定を追加しました。
+  - 3 エージェントのグローバル設定 (`agy`: `~/.gemini/config/hooks.json` の `dotfiles-child-watch`、Claude Code: `~/.claude/settings.json` の `hooks.Stop`、Codex CLI: `~/.codex/hooks.json` の `hooks.Stop`) へ `child-watch` (`Stop`・timeout 10) を統一登録し (Linux `bootstrap-*-hooks.sh` / Windows `win/runner/src/steps/*_hooks.rs`)、Windows `win/runner/src/steps/pjp_tools.rs` の gate に `windowsClaudeCode`・`windowsCodex` を追加して 3 エージェントのいずれかが有効なホストへ `pjp-hub.exe` が配置されるようにしました。あわせて `agent-parity-matrix.toml`・`nix/README.md`・`win/README.md`・`pjp-hc-hub/references/hub-setup.md` と単体・結合テストを更新しました (設計は dotfiles-private の `docs/superpowers/specs/2026-12-26-agy-hub-child-watch-design.md`・`docs/adr/189_agy_hub_child_watch_20261226T132002JST/README.md`)。
+
+- **Windows 向け MuPDF (`mutool.exe` `1.28.5`) の配布手順を追加し、Windows の mise グローバル Go 固定版を `1.27.5` に更新しました (#665)。**
+  - `win/pins.json` に `mupdf` (`1.28.5`、`mupdf-1.28.5-windows.zip` の SHA-256 固定) を登録し、`win/mupdf/Install-MuPDF.ps1`・`Install-MuPDF.Tests.ps1` (`curl.exe` で取得・SHA-256 検証・Path Traversal / シンボリックリンク検査・`%LOCALAPPDATA%\Programs\mupdf` 展開・ユーザー PATH 追加、UAC 不要、Windows PowerShell 5.1 / PowerShell 7 両対応)、`win/manifest.toml` 配布定義、`win/powershell/dotfiles.ps1` の `Install-MuPDF` 関数、設定スイッチ `windowsMupdf` (`almost`・`all` 既定 on、`minimum` 既定 off) と Windows runner 手順 `mupdf` (order 97・`Policy::Sync`・`uac: false`) を追加しました。あわせて `nix/lib/groups.nix`・`win/runner/groups.json`・`nix/groups.md`・`win/README.md`・`.claude/skills/pjp-dotfiles-deps/` とテストを更新しました。
+  - `win/mise/dotfiles-tools.toml` の `go` 固定版を `1.27.4` から `1.27.5` へ更新しました。
+
+- **Windows の `pjp child rm-worktree` で PowerShell 7 (`pwsh.exe`) の `exit` が失敗し main 側端末が閉じずに残る不具合を修正しました (#646)。** `nix/pkgs/pjp-tools/crates/pjp-hc-child/src/orca/rm.rs` の `create_args` で Windows (`pwsh.exe`) 向けコマンド文字列を `&& exit` から `; if ($?) { exit }` へ分岐修正し (PowerShell 7 では `&&` の右辺に言語キーワード `exit` を直接置くとエラーになるため。non-Windows は従来の `&& exit` を維持)、`src/orca/tests.rs` の単体テストと `win/README.md` の手順表記を更新しました。
+
+## 1.30.0 — 2026-12-27
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+- Linux・WSL・macOS では、`pjp-tools` (`pjp-mq`・`pjp-hc-child`) と公開 skill (`pjp-hc-child`) が更新されます (#658・#660)。稼働中の `pjp mq work` 常駐はバイナリ更新を検知して自発終了し、次回依頼時に新しい版で起動します (#658)。
+- Windows では、`pjp-tools` (`pjp-mq.exe`・`pjp-hc-child` 等) と公開 skill (`pjp-hc-child`) が更新されます (#658・#660)。
+- `pjp mq` の `[merge].allowed_pr_authors`・`[release].allowed_pr_authors` は省略時無制限 (`schema = 1` 後方互換) のため既存設定のまま動作しますが、同一 repo 必須 (`isCrossRepository == false`) と bot release PR の `bot_pr_authors` 必須化は常時有効になります。許可リストで PR 作成者を制限する場合は、repo の `.pjp/mq.toml` または `~/.config/pjp/mq.toml` に設定を追加してください (#658)。
+
+**変わったこと**
+
+- **`pjp mq` に外部 fork PR 遮断 (`isCrossRepository == false` 必須化) と PR 作成者許可リスト (`allowed_pr_authors`) を追加しました (#658)。**
+  - 常時有効な fail-closed 防御として、`observe.rs` の GraphQL クエリ (`open`・`recentMerged`・`PR_FRAGMENT`) に `isCrossRepository` と `author` (`__typename`・`login`) を追加し、`is_cross_repository != Some(false)`（外部 fork PR または観測不能時）を版上げ PR・bot release PR・`recent_merged` 候補として認識しないようにしました。あわせて `is_bot_release_pr` / `is_merged_bot_release_pr` を `bot_pr_authors` 一致必須 (`bot_pr_labels` も非空なら両方一致、手元の積集合縮小で空になった場合は全拒否) へ安全化しました。
+  - `model.rs` の `[merge]`・`[release]` に `allowed_pr_authors: Option<Vec<String>>` (`schema = 1` 後方互換・省略時無制限・`[]` で全員拒否・ASCII 小文字正規化と重複排除、`[bot]` 付き可、空白・制御文字等の不正値はパースエラー) を追加し、`[[defaults]]` の広域 (`owner/*`)・完全一致 (`owner/repo`) および Stage 2 / Stage 3 の `tighten` (無制限 → 許可リスト採用、許可リスト同士は積集合縮小・追加無視を `unused_notes` へ記録) に対応しました。`decide.rs` / `observe.rs` では制限時に許可外・作成者不明の PR を版上げ PR・bot release PR から除外し、`[merge]` では `mode = "mechanical"` を `escalated` へ、`mode = "shadow"` を手確認つきの `merge-turn` へ落とします。
+  - `cli.rs` の `pjp mq doctor <repo>` に `PR 作成者の制限` 表示と項目由来・厳格化明細を追加し、`assets/mq.toml`・`assets/user-mq.toml`・`nix/README.md`・単体および結合テストを更新しました。
+
+- **`pjp-hc-child` に子の確認画面で出る `mise` trust プロンプトの検知・専用ヒントと事前審査・自動承認ルールを追加しました (#660)。** `nix/pkgs/pjp-tools/crates/pjp-hc-child/src/child/new.rs` の `confirm()` で起動待ち後の画面 (末尾 30 行) から `mise` trust 確認プロンプト (長いパスでの行折り返しを含む) を検知した際に、初期選択 `No` への注意・事前審査・`All` 承認・エスカレーションの専用ヒントを出すようにしました。あわせて公開 skill `nix/files/claude/skills/pjp-hc-child/references/common.md`・`references/delegate.md` に `mise trust --show` と関連設定ファイル全件閲覧による事前審査・安全確認時の `All` 承認・判断不能時のエスカレーション手順を追記し、`src/child/tests.rs` に検知・行折り返し・通常確認画面との見分け・`finished` 時抑止の単体テストを追加しました。
+
+## 1.29.0 — 2026-12-26
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+- Linux・WSL・macOS では、`pjp-tools` (`pjp-hc-child`・`pjp-hc-hub`・`pjp-mq`)・公開 skill (`pjp-hc-child`・`pjp-orca-hub`)・`bootstrap-child-rules`・新規の `bootstrap-mq-config` が更新されます (#650・#652・#654・#656)。稼働中の `pjp mq work` 常駐はバイナリ更新を検知して自発終了し、次回依頼時に新しい版で起動します (#652・#654・#656)。
+- Windows では、`dotfiles-win.exe` (手順 `mq-config` 追加)・`pjp-tools` (`pjp-hc-child`・`pjp-hc-hub`・`pjp-mq` 等)・手順 `child-rules` / `orca-hub`・公開 skill が更新されます (#650・#652・#654・#656)。Orca ハブ `~/o` に新しい雛形が反映され、以降に切る worktree から `pjp mark hook prompt` が有効になります (#652)。
+- ローカルで `~/.config/pjp/child-rules.md` を手動編集している PC では、反映時の `pjp child rules sync` が衝突 (終了コード 3) として差分を出すため、表示された `--force` または `--accept-local` で取り込んでください (#650)。
+- `~/.config/pjp/mq.toml` は、`dotfiles-private` に `pjp/mq.toml` があるホストでは symlink で張られ (手書き変更がある場合は警告し `--force` で `.dotfiles-bak-<日時>` に退避)、非 private ホストでは未配置時のみ既定テンプレート (`assets/user-mq.toml`) が初期配置されます (#656)。
+
+**変わったこと**
+
+- **`pjp-hc-child` の子の運用ルール既定 (`child-rules.md`) を 4 段階性能レベル × CLI 別 `(model, effort)` 対応表へ刷新し、`agy` の `max` 丸め先を `xhigh` に修正しました (#650)。** `nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md` の冒頭と `## CLI` に「子は既定で親と同じ CLI で立て、effort の名前や上限の違いを理由にハブが勝手に別 CLI へ切り替えない」最優先原則を明記し、CLI 非依存の 4 段階性能レベル (`L1 (light)`・`L2 (standard)` (既定)・`L3 (deep)`・`L4 (top)`) の作業分類表と CLI 別 (`claude` / `agy` / `codex`) の `(model, effort)` 対応表へ刷新しました。あわせて `pjp-hc-child` の `agy_effort` の `--effort max` 丸め先を `high` → `xhigh` へ修正し、`HUB_TOML_TEMPLATE` (`[child.agy].max_effort = "xhigh"`・`[child.codex].default_effort = "medium"`)・`USAGE`・テスト・公開 skill (`pjp-hc-child`・`pjp-orca-hub`)・`nix/README.md`・`.claude/skills/pjp-agent-models-check/SKILL.md` を整合しました (設計は dotfiles-private の `docs/adr/190_child_rules_4tier_agy_xhigh_20261226T134645JST/README.md`)。
+
+- **`pjp mq` に `.pjp/mq.toml` 未配置 repo 向けの global `[[defaults]]` と `~/.config/pjp/mq.toml` 配布を追加しました (#656)。** `observe.rs` で既存単一 GraphQL クエリに `visibility`・`isFork` を追加して `.pjp/mq.toml` の有無を `RepoConfigSource::{Absent, Present, InvalidObject}` に分離し、`model.rs` で `schema = 1` 後方互換の `[[defaults]]` (`owner/*` 広域ルールと `owner/repo` 完全一致ルールの 2 種類限定、`name`・`exclude`・`visibility`・`include_forks` フィルタ、安全上限、`release.worker.enabled = true` と `mirror.*` の禁止) と 3 段階解決 (`[[defaults]]` → トップレベル `tighten` → `[repos."..."]` `tighten`)、`submit` 既定 TTL 算出、`pjp mq doctor <repo>` の項目由来表示を実装しました。あわせて手元設定テンプレート `assets/user-mq.toml` と配布ステップ (Linux `nix/scripts/bootstrap-mq-config.sh`・Windows `win/runner/src/steps/mq_config.rs` の手順 `mq-config`)・テスト・README を追加しました (設計は dotfiles-private の `docs/superpowers/specs/2026-12-26-pjp-mq-global-defaults-design.md`・`docs/adr/191_pjp_mq_global_defaults_20261226T174246JST/README.md`)。
+
+- **`pjp mq` の Orca 対応 (識別・通知配送・未読 hook・cc-pages panel 表示・Orca 可視 worktree ワーカー起動) を追加しました (#652・#654)。**
+  - 基盤・通知・安全ガード (#652): `ORCA_WORKTREE_ID` / `ORCA_TERMINAL_HANDLE` による `orca:<machine>/<handle>` 宛先識別と `orca worktree current --json` からのチケット抽出、`parentWorktreeId` あり子 worktree の承認依頼拒否、`pjp.mq` ラベル同期からの Orca 除外、`orca orchestration send` による通知配送 (失敗時は `mqbox` 回収と占有札解放)、Orca ハブ雛形 (`.claude/settings.json`・`.agents/hooks.json`・`.codex/hooks.json`) への `pjp mark hook prompt` 登録と Orca 環境での未読差し込みを追加しました。
+  - cc-pages panel と release ワーカー (#654): `pjp-hc-child` の `push/mq.rs`・`orca/panel.rs` で cc-pages 互換の `type: "markdown"` (`id: "mq-auto"`) キュー状態節を自動注入できるようにし、`[release.worker]` に `backend` (`"auto"` 既定・`"hc"`・`"orca"`) を追加して Orca 由来では `orca worktree create` による独立した可視 worktree ワーカーを起動できるようにしました (日次上限・遮断器・write-ahead 占有札・非注入プロンプト等の安全弁は共通維持)。
+
+## 1.28.0 — 2026-12-26
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+- 反映が完走すると、各マシンの `~/.local/state/dotfiles/applied.json` (Windows は `%USERPROFILE%\.local\state\dotfiles\applied.json`) が自動作成・更新され、以後の `/pjp-dotfiles-apply-all`・`/pjp-dotfiles-apply-single` で差分・migration 管理が有効になります (#645)。
+- Linux・WSL・macOS では、`setup.sh` (`--self-update-only` 追加)・`pjp-mq` (`pjp-tools`)・`pjp-dotfiles-apply-all` / `pjp-dotfiles-apply-single` の skill が更新されます (#645・#655)。稼働中の `pjp mq work` 常駐はバイナリ更新を検知して自発終了し、次回依頼時に新しい版で起動します (#655)。
+- Windows では、`dotfiles-win.exe` (`applied.json` 記録対応) と `pjp-tools` (`pjp-mq.exe` 等) が更新されます (#645・#655)。
+
+**変わったこと**
+
+- **dotfiles アップグレード時の migration 自動化基盤と各マシンの適用済み状態記録を追加しました (#645)。** アップグレード時に追加作業・手動手順が要る変更を `migrations/<YYYYMMDD>-<slug>.md` に構造化記録し、各マシンの適用済み状態 (`~/.local/state/dotfiles/applied.json`、Windows は `%USERPROFILE%\.local\state\dotfiles\applied.json`) と `CHANGELOG.md` の差分を照合しながら `/pjp-dotfiles-apply-all`・`/pjp-dotfiles-apply-single` が 4 段階フロー (`--self-update-only` → `pre-apply` → 通常 apply (`--no-self-update`) → `post-apply`) で適用と migration を行う基盤を導入しました (設計は dotfiles-private の `docs/superpowers/specs/2026-12-26-dotfiles-upgrade-migrations-design.md`・`docs/adr/187_dotfiles_upgrade_migrations_20261226T105500JST/README.md`)。
+  - `migrations/README.md` に命名規則・YAML frontmatter スキーマ (`id`・`title`・`os`・`phase`・`mode`・`blocking`・`introduced_in`・`condition`)・自律度 (`auto` / `confirm` / `manual`)・版番号の基準と版を切る手順を集約し、`AGENTS.md`・`CHANGELOG.md` 冒頭を更新しました。
+  - Linux・WSL・macOS (`nix/scripts/setup.sh`) に `--self-update-only` と全完走時の `applied.json` 原子的更新 (`nix/tests/setup-applied-state.test.sh` 追加) を、Windows (`win/runner/src/applied_state.rs` 等) に全手順完走時の `applied.json` 原子的更新を追加しました。
+  - 標準ライブラリのみの純 Go CLI `tools/dotfiles-migrations` (`lint`・`plan`・`mark`。未作成マシン向けの初回ベースライン保護と基準不明時の `auto` → 実効 `confirm` 格上げ対応) を実装し、`.github/scripts/release-notes.sh`・`.github/workflows/nix.yml`・`.github/workflows/go.yml`・`nix/tests/semver-release.test.sh` に検証を連動しました。
+  - `pjp-dotfiles-apply-all` (`detached-apply.sh`・`target.sh` の `--no-self-update` と `references/migrations.md` 追加)・`pjp-dotfiles-apply-single`・`nix/README.md`・`win/README.md` を更新しました。
+
+- **`pjp mq` のファイル名ベースの版上げ PR 判定を全ファイル一致へ修正しました (#655)。** `nix/pkgs/pjp-tools/crates/pjp-mq/src/observe.rs` の `Observation::is_bump_pr_fields` に `files_truncated: bool` を追加し、`release/*`・`chore/release-*` 以外のブランチでは `files.iter().any(...)` ではなく `!files_truncated && !files.is_empty() && files.iter().all(...)` で判定するようにしました。`CHANGELOG.md` と通常コードを両方含む機能 PR を版上げ PR と誤認して機械 merge が止まる、あるいは `release` が想定外ファイル変更として `escalated` になる不具合を防ぎつつ、`release/*`・`chore/release-*` ブランチは従来どおり後段の安全検査で想定外ファイル混在・`files_truncated` を検知して `escalated` に落とせるよう維持しています。あわせて `observe.rs`・`execute.rs`・`decide.rs`・`model.rs`・`assets/mq.toml`・`nix/README.md` の記述とユニットテストを更新しました。
+
+## 1.27.0 — 2026-12-26
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+- Linux・WSL・macOS では、`nix/lib/host-summary` (`[tailscale] unattended` の既定値表示) が更新されます (#642)。`.pjp/mq.toml` は `main` 取り込み後から `pjp mq` が自動で読み込みます (#648)。
+- Windows では、`dotfiles-win.exe` と `%USERPROFILE%\.config\powershell\pins.json`・`WinPins.ps1` および更新済みの `Install-*.ps1` が配布されます (固定版・SHA-256 の値自体は変わらないため既存ツールの再インストールは起きません) (#640)。また全グループで手順 `mise-tools` により `bottom` (`btm`) `0.15.0` が入ります (新しく開いた端末で `btm --version` が `bottom 0.15.0` を返します。絞る場合は `dotfiles --self-update apply --steps files,mise-tools`) (#644)。
+- **Windows で `[tools] windowsTailscale = true` かつ `[tailscale] unattended` 未指定のホスト**では、反映の初回に手順 `tailscale-unattended` が `HKLM\SOFTWARE\Policies\Tailscale\UnattendedMode = always` を書くため、デスクトップ端末で UAC の確認が 1 回出ます (管理者でない SSH セッションでは書かずに ※ で案内されます)。無人運転にしたくないホストは `[tailscale] unattended = false` を明示してから `dotfiles apply` を実行してください (既存ホストの明示的な `unattended = true` を整理する場合は、対象ホストの runner を新版へ更新した後に行ってください) (#642)。
+- Windows の OpenTofu 層を使うホストでは、手順 `tofu-provider` が `win-tofu-provider-<key12>` Pre-release から Go Provider (`terraform-provider-windotfiles.exe`) を優先取得・配置し (Go 未導入のホストでも利用可能、取得不可時はローカル `go build` へフォールバック)、実機 E2E の不具合 4 件を修正した Go Provider と runner が反映されます (#639・#651)。既存の `host.toml` のみのホストでは OpenTofu 層は待機し、新規移管の 19 手順 (計 40 手順) も `pilot_steps` によるオプトインのため既存運用には影響しません (#643)。
+
+**変わったこと**
+
+- **Windows の固定版・SHA-256 の正本を `win/pins.json` (`schema_version: 1`) に統一しました (#640)。** 非 bootstrap かつ Nix と共有しない 26 ツール (winget 系 15・release 系 11) の固定版・`package_id`・SHA-256 を `win/pins.json` へ集約し (`win/cc-pages/release.json` は統合削除)、PowerShell 共通補助 `win/pins/WinPins.ps1` (`%USERPROFILE%\.config\powershell\` へ配布) を新設して対象 25 本の `Install-*.ps1` を参照に切り替えました (`Install-Bootstrap.ps1` と Linux 共有の `nix/pkgs/*/releases.json` は据え置き)。あわせて OpenTofu `win/tofu/modules/base/locals.tf` の `regex()` 抽出を `jsondecode` へ置換し、`.github/workflows/win-tofu.yml`・`win/runner/src/pins.rs`・Nix の pin 監視スクリプトと workflow・`win/README.md`・`pjp-dotfiles-deps` を `win/pins.json` 基準に統一しました。
+
+- **Windows OpenTofu の自前 Go Provider (`terraform-provider-windotfiles`) に `key12` Pre-release 配布と優先取得を追加しました (#639)。** `win/tofu/provider/release-key-paths.txt`・`.github/workflows/win-tofu-provider-release.yml`・`.github/scripts/win-tofu-provider-publish.sh` を新設し、VC++ ランタイム DLL 非依存・煙試験・SLSA attestation (`actions/attest`) 付きの `win-tofu-provider-<key12>` Pre-release 公開と、30 日超かつ最新 20 本外の自動 GC を実装しました (`main` push 時の自動公開はリポジトリ変数 `WIN_TOFU_PROVIDER_PUBLISH == 'true'` で制御)。`win/runner/src/steps/tofu_provider.rs` は `DOTFILES_TOFU_PROVIDER_BIN` → `win-tofu-provider-<key12>` Pre-release 優先取得＋SHA-256 検証＋アトミック配置 (SHA-256 不一致時は `go build` へ戻らず停止) → 404 や未 commit 変更時・`DOTFILES_TOFU_PROVIDER_LOCAL_BUILD=1` 指定時のローカル `CGO_ENABLED=0 go build` フォールバックの順に解決するようになり、Go 未導入の `minimum` ホストでも利用可能になりました。
+
+- **OpenTofu `module "base"` (`win/tofu/modules/base/`) に残存 Tier 1・Tier 2 の 19 手順を追加移管し (計 40 手順・全 10 リソース網羅)、実 OpenTofu `v1.13.12` 検証で見つかった 2 件を修正しました (#643)。** JSON 部分マージ (`terminal`・`herdr-app-keys`・`t3-code-settings`・`claude-env`)、自己更新許容 winget (`agy`・`t3-code`・`thorium`・`orca`)、per-user MSI (`ask-reason`・`link-picker`・`pjpd`)、HKCU レジストリ (`alt-tab`・`privacy-user`・`international`)、スケジュールタスク＋Release バイナリ (`cc-pages`)、ツール付属スキル・mod 配布 (`op-reason-skill`・`agy-op-reason-skill`・`codex-op-reason-skill`・`herdr-app-mods`) の 19 手順を `win/pins.json` 参照で追加し、`base.tftest.hcl` を 30 ケースへ拡充・`win/runner` の `SUPPORTED_PILOT_STEPS` と `win/README.md`・`win-tofu.yml` の `paths:` を更新しました。あわせて `main.tf.tmpl` の `module "base"` `source` を相対パス (`compute_module_source`・別ドライブ時は `file:///` フォールバック) にして Windows 絶対パスでの `tofu init` 失敗を修正し、Provider バイナリ更新時の `.terraform.lock.hcl` チェックサム不一致を `lock-sync.json` と `windotfiles` ブロック限定リセットで自動解消するようにしました。
+
+- **Windows 実機 E2E 検証で特定された OpenTofu Go Provider と Windows runner の不具合・性能課題 4 件を修正しました (#651)。** `windotfiles_scheduled_task` は Windows PowerShell 5.1 の stdin パイプ永久ハングを解消するため `-InputFormat None` と環境変数 `DOTFILES_TASK_REQ_JSON` (16 KiB 超は一時ファイル `DOTFILES_TASK_REQ_FILE`) 渡しへ変更し、`windotfiles_msi_package` は Uninstall レジストリ走査を `HKLM`・`WOW6432Node`・現ユーザー SID の `Installer\UserData\<SID>\Products\*\InstallProperties` へ拡張しました。`windotfiles_winget_package` は `--id <packageID> --exact [--source <source>]` の対象限定クエリ化、`(source, package_id)` 単位の `sync.Once` 並列重複排除 (同時実行上限 3) と変更後の対象キャッシュ失効、`check` / `dry-run` 時の `DOTFILES_WINGET_CACHE_FILE` 連携 (`Mode::Apply` では明示除去) により高速化しました。あわせて `opentofu.rs` の `CHECK_SECS` を 60 秒から 120 秒へ引き上げ、`tofu.rs` のタイムアウト診断メッセージに秒数を明示するようにしました。
+
+- **Windows の mise グローバルツールに `bottom` (`btm`) `0.15.0` を追加しました (#644)。** `win/mise/dotfiles-tools.toml` の `[tools]` に 9 日猶予経過済みの最新安定版 `bottom = "0.15.0"` を追加し、`minimum` を含む全グループで手順 `mise-tools` により常時導入されるようにしました。あわせて `win/runner/src/steps/mise_tools.rs` の複数ツール対応テストと `win/README.md`・`win/manifest.toml`・`.claude/skills/pjp-dotfiles-deps/SKILL.md` を更新しました。
+
+- **Windows runner の `[tailscale] unattended` の既定値を `false` (opt-in) から `true` (opt-out) に変更しました (#642)。** `win/runner/src/host.rs`・`steps/ensure.rs` および `nix/lib/host-summary/default.nix`・`nix/tests/host-summary.nix` の既定値を `true` に揃え、`unattended = false` を明示したホストのみ無効化する動作にしました (`win/manifest.toml`・`win/README.md`・`win/tailscale/Set-TailscaleUnattended.ps1` の説明も更新。設計は dotfiles-private の `docs/adr/186_win_tailscale_unattended_default_true_20261226T101421JST/README.md`)。
+
+- **このリポジトリ用の `pjp mq` 設定ファイル `.pjp/mq.toml` を追加しました (#648)。** 機械 merge (`merge.mode = "mechanical"`・外部 7 日版監視 4 件を `advisory_checks` に指定) と版上げ PR 後半機械化 (`release.strategy = "bump-pr"`・`bump_pr_auto_merge = true`・`skip_main_ci_on_same_tree = true`・`release_workflow = "release.yml"`、`[release.worker]` と `[mirror]` は既定 `enabled = false`) を設定しました。あわせて `pjp-mq` に `.pjp/mq.toml` の実ファイル整合テストを追加し、`.github/workflows/pjp-tools.yml` の `paths` を拡張しました。
 
 ## 1.26.0 — 2026-12-26
 

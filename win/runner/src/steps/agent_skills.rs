@@ -276,9 +276,9 @@ mod tests {
     use crate::manifest::Roots;
     use crate::testutil::{FakeSys, TempDir, fake_mklink};
 
-    /// windowsAgy は /browser の前提 (windowsChrome・windowsNodejs) も要る
-    const TOOLS: &str = "[tools]\nwindowsClaudeCode = true\nwindowsAgy = true\nwindowsChrome = true\nwindowsNodejs = true\nwindowsCodex = true\n";
-    const PRIVATE_TOOLS: &str = "[tools]\nwindowsClaudeCode = true\nwindowsAgy = true\nwindowsChrome = true\nwindowsNodejs = true\nwindowsCodex = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\n";
+    /// windowsAgy は /browser の前提 (windowsChrome) も要る
+    const TOOLS: &str = "[tools]\nwindowsClaudeCode = true\nwindowsAgy = true\nwindowsChrome = true\nwindowsCodex = true\n";
+    const PRIVATE_TOOLS: &str = "[tools]\nwindowsClaudeCode = true\nwindowsAgy = true\nwindowsChrome = true\nwindowsCodex = true\npjpPrivateRepos = true\nwindowsGh = true\nprivateSkills = true\n";
 
     struct Env {
         t: TempDir,

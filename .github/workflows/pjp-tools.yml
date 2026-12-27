@@ -7,20 +7,33 @@ name: pjp-tools
 #   hc・herdr-app の Windows の形の口を確かめる。toolchain は workspace の rust-toolchain.toml (runner の手順 pjp-tools が手元で作るときと同じ)
 # - pjp-hc-hub の試験は skill の図の雛形 (nix/files/claude/skills/pjp-hc-hub/assets/panel) と、雛形の細かさの倍率を書いた panel-figures.md も
 #   読むので、それを変えた PR でも流す
+# - pjp-mq の試験は repo 直下の .pjp/mq.toml と、そこで参照する workflow ファイルも読むので、それらを変えた PR でも流す
 on:
   push:
     branches: [main]
     paths:
+      - ".pjp/mq.toml"
       - "nix/pkgs/pjp-tools/**"
       - "nix/files/claude/skills/pjp-hc-hub/assets/panel/**"
       - "nix/files/claude/skills/pjp-hc-hub/references/panel-figures.md"
       - ".github/workflows/pjp-tools.yml"
+      - ".github/workflows/release.yml"
+      - ".github/workflows/herdr-app-installers.yml"
+      - ".github/workflows/claude-code-version.yml"
+      - ".github/workflows/codex-version.yml"
+      - ".github/workflows/gcloud-version.yml"
   pull_request:
     paths:
+      - ".pjp/mq.toml"
       - "nix/pkgs/pjp-tools/**"
       - "nix/files/claude/skills/pjp-hc-hub/assets/panel/**"
       - "nix/files/claude/skills/pjp-hc-hub/references/panel-figures.md"
       - ".github/workflows/pjp-tools.yml"
+      - ".github/workflows/release.yml"
+      - ".github/workflows/herdr-app-installers.yml"
+      - ".github/workflows/claude-code-version.yml"
+      - ".github/workflows/codex-version.yml"
+      - ".github/workflows/gcloud-version.yml"
   workflow_dispatch:
 
 concurrency:

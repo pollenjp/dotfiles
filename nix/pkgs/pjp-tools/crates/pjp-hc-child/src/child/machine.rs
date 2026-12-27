@@ -12,8 +12,7 @@
 //! 種類をまたいでは動かさない)。SSH 先には下限 (空きコア 1・空きメモリ 4 GiB・ディスクの空き 10%。`min_free_cores`・
 //! `min_free_mem_gib`・`min_free_disk_percent`) を効かせ、手元 (WSL・このマシン) は落ち先なので効かせない。ディスクは子の
 //! worktree を置く所 (`~/.herdr/worktrees`。無ければ `$HOME`) のファイルシステムを `df -Pk` で測り、測れなければ下限を見ずに使う
-//! (出力にそう出す)。種類に選べる machine が無ければ次の種類へ進み、どこにも無ければ止まる。`--chrome` の子は WSL だけから選ぶ
-//! (Claude in Chrome は WSL の子で確かめた。pjp-hc-child の `references/chrome.md`)。
+//! (出力にそう出す)。種類に選べる machine が無ければ次の種類へ進み、どこにも無ければ止まる。
 
 use std::path::Path;
 
@@ -580,13 +579,8 @@ pub(super) fn choose(
     repo: &str,
     cli: Cli,
     account: &Account,
-    chrome: bool,
 ) -> Result<Chosen> {
-    let order: Vec<Kind> = if chrome {
-        vec![Kind::Wsl]
-    } else {
-        auto.order.clone()
-    };
+    let order = &auto.order;
     let listed = hc.json(&strings(&["machine", "ls", "--json"]))?;
     let mut seen: Vec<Seen> = listed["machines"]
         .as_array()
@@ -619,7 +613,7 @@ pub(super) fn choose(
         let mut msg = format!(
             "子のマシンを自動で選べません (hc machine ls に {}ありません)。--on <machine> (local はこのマシン) で選ぶか、\
              {} に default_machine = \"<machine>\" のように書く",
-            all_of(&order),
+            all_of(order),
             auto.path
         );
         if order.contains(&Kind::Wsl) {
@@ -630,18 +624,17 @@ pub(super) fn choose(
         return Err(Error::config(msg));
     }
 
-    let why = why_line(auto, &order, chrome);
+    let why = why_line(auto);
     // order に無い種類の machine (見ない)
     let unlooked: Vec<String> = seen
         .iter()
         .filter(|s| !order.contains(&s.kind))
         .map(|s| {
-            let why = if chrome {
-                "--chrome の子は WSL から選ぶ"
-            } else {
-                "hub.toml の [auto] の order に無い"
-            };
-            format!("  - 見ていない {} ({}): {why}", s.name, s.kind.label())
+            format!(
+                "  - 見ていない {} ({}): hub.toml の [auto] の order に無い",
+                s.name,
+                s.kind.label()
+            )
         })
         .collect();
     // hc machine ls に無い exclude・last の名前 (綴りの誤りかもしれない。止めずに知らせる)
@@ -769,7 +762,7 @@ pub(super) fn choose(
 
     let mut msg = format!(
         "子のマシンを自動で選べません (使える {}ありません)\n{why}",
-        all_of(&order)
+        all_of(order)
     );
     for line in lines.iter().chain(&unlooked).chain(&unknown) {
         msg.push('\n');
@@ -801,17 +794,14 @@ pub(super) fn choose(
 }
 
 /// 「自動にしたわけ」の行 (見る順と、SSH 先を見るなら下限も)。
-fn why_line(auto: &Auto, order: &[Kind], chrome: bool) -> String {
-    let labels: Vec<&str> = order.iter().map(|k| k.label()).collect();
+fn why_line(auto: &Auto) -> String {
+    let labels: Vec<&str> = auto.order.iter().map(|k| k.label()).collect();
     let mut s = format!(
         "  自動にしたわけ: {}。見る順: {}",
         auto.why,
         labels.join(" → ")
     );
-    if chrome {
-        s.push_str(" (--chrome の子は WSL から選ぶ)");
-    }
-    if order.contains(&Kind::Ssh) {
+    if auto.order.contains(&Kind::Ssh) {
         s.push_str(&format!(
             "。SSH 先の下限: 空きコア {}・空きメモリ {} GiB・ディスクの空き {}%",
             fmt_min(auto.min_cores),

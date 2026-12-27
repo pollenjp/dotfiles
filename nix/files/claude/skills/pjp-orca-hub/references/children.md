@@ -42,7 +42,7 @@ pair したサーバーを使えない・ユーザーが SSH 先を選んだと�
 `ssh:<target-id>` を `--host` に渡して、CLI で立てる (`--repo` とは組めない)。立てた後は、下の「道具の外で立てた子」のとおり報告の宛先を送る:
 
 ```text
-orca worktree create --name <短い名前> --project <projectId か名前> --host <host> --parent-worktree active --agent claude --prompt '<依頼文>' --json
+orca worktree create --name <短い名前> --project <projectId か名前> --host <host> --parent-worktree active --agent <claude|antigravity|codex> --prompt '<依頼文>' --json
 ```
 
 SSH 先に無い repo は、clone してからユーザーに Orca の画面で project にしてもらう (画面の手が確認を兼ねるので、「pair したサーバー」の 3. の
@@ -62,21 +62,23 @@ SSH 先に無い repo は、clone してからユーザーに Orca の画面で 
 - 子も `pjp mark name`・`pjp mark asking`・`pjp mark answered` で、worktree の名前と状態を Orca の画面に出す
 - 子に `pjp child` は打たせない (孫を立てない)
 - 長く動かす子 (PR の後も動かし続ける子) には、worktree の名前を `常駐` を含む形 (`pjp mark name 'TKT-n 常駐 <一言>'`) にさせる (ハブはこの子の worktree を閉じない)
+- `agy`・`codex` の子には、hc の子に付く git の env (無署名・GitHub の HTTPS) が付かない。commit は `git -c commit.gpgsign=false commit …`、
+  GitHub へ出る git は pjp-hc-child の `references/delegate.md` の「子のマシンで GitHub へ出る git」の組を付けて打つ
 
 ## 3. 立てる
 
 立てる前に `pjp child rules` を読む (未確認の本文があると、`pjp child new` が全文を出して 1 回止める)。
 
 ```text
-pjp child new --label '<repo>: <一言>' --brief <依頼のファイル> --repo id:<repoId> [--model <id>] [--effort <level>] [--no-effort-cap]
-pjp child new --label … --brief … --repo id:<repoId> --environment <environment> [--model …] [--effort …] [--no-effort-cap]
-pjp child new --label … --brief … --chrome [--repo id:<repoId>]
+pjp child new --label '<repo>: <一言>' --brief <依頼のファイル> --repo id:<repoId> [--environment <environment>]
+              [--cli claude|agy|codex] [--model <id>] [--effort <level>] [--no-effort-cap]
 ```
 
-- 1 行目はこのマシン、2 行目は pair したサーバー、3 行目は Claude in Chrome を使う子 (このマシンだけ。ブラウザだけの子は `--repo` を省き、ハブの
-  repo から切る。起動の画面に信頼の確認が出たら、`pjp child read` で見て、ユーザーに子の画面で答えてもらう)
+- `--environment` を付けると pair したサーバーに、付けなければこのマシンに立つ。`--cli` を省くと `hub.toml` の `[child].default_cli`、無ければ
+  この会話と同じ CLI。`--pack`・`--account` は無い
 - 子の worktree はこの会話の worktree の子になり (サイドバーで下に並ぶ)、表示名は `<英字>: <label>`。`--name` を省くと `child-<英字>`、切る元は `--base`
-- `--effort` は `--model` (か `hub.toml` の model) と組む。決め方は pjp-hc-child の `references/common.md` の「effort を選ぶ」
+- `--effort` は `--model` (か `hub.toml` の `[child.<cli>].model`) と組む。決め方は pjp-hc-child の `references/common.md` の「effort を選ぶ」。
+  Orca が `agy` に受けるのは `high` まで (`xhigh` は、名前が `-xhigh` で終わる model と組めば通り、ほかは `high` に丸める)
 - 依頼文が子の最初の発言になる。立てた直後に、道具が報告の宛先の dispatch を子へ送り、その id を控える (`pjp child ls`)
 - 出力の `依頼: journaled` か `handed-to-terminal` なら、依頼文が届いた
 - worktree を作る前に止まった (`child-rules.md` の確認・依頼文が長い) なら、直してそのまま打ち直してよい。立てる途中で落ちたら

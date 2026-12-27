@@ -2,9 +2,8 @@
 name: pjp-public-vocab-check
 description: >-
   public な repo (GitHub・GitLab) へ出すもの (push する commit・PR や issue の文・release の notes と asset・gh api で書く値) に、業務や
-  private の語・画像が混ざっていないかを確かめる。hook public-vocab-guard が印の無いものを止め、ユーザー (か指揮役) が今回の検査をすると
-  答えたとき、禁止語の一覧の語が入っているとして止めたとき、private な repo の commit を public へ写す前・merge の前、public 語彙の検査・印
-  (check・mark) と言われたときに読む
+  private の語・画像が混ざっていないかを確かめる。hook public-vocab-guard が、印の無いものや禁止語の一覧の語が入ったものを止めたとき、
+  private な repo の commit を public へ写す前・merge の前、public 語彙の検査・印 (check・mark) と言われたときに読む
 ---
 
 # pjp-public-vocab-check
@@ -15,11 +14,10 @@ public な repo に一度出した語と画像は、force push しても古い c
 | 段 | 何をするか | いつ |
 | --- | --- | --- |
 | 1 段目 | 禁止語の一覧と、文字のまま突き合わせる | 毎回 (hook も CLI も流す) |
-| 2 段目 | subagent が差分・commit の message・画像・本文を読み、業務や private から来たと思える語・画像を探す | ユーザー (か指揮役) が今回するとき |
+| 2 段目 | subagent が差分・commit の message・画像・本文を読み、業務や private から来たと思える語・画像を探す | 印の無いものがあれば毎回 |
 
-検査するかを決めるのはユーザー。hook に止められて、まだ聞いていなければ、先に聞く (指揮役から任された子の会話なら、聞く文を書いて
-止まり、指揮役に知らせる)。しないと言われたら、この skill は使わず、hook の文のとおり `PJP_PUBLIC_VOCAB=skip` を付けて打ち直す
-(PowerShell では `$env:PJP_PUBLIC_VOCAB='skip';`)。
+hook に止められたら、検査するかを聞かずに、下の手順を 2 段目まで流す。飛ばすのは、ユーザーが今回はしないと言ったとき (指揮役から
+任された子の会話なら、指揮役からそう届いたとき) だけ。そのときは検査せず、hook の文のとおり skip を付けて打ち直す。
 
 ## CLI
 
@@ -62,9 +60,10 @@ check|mark [--dir <repo>] [--text <文>]… [--text-file <f>]… [--file <f>]…
 
 ## 手順
 
-1. **出すものを決める。** hook の止めた文の項目 (commit・タイトル・本文・asset・フィールド) が、確かめるものの全部。本文は
-   ファイルに書いて `--body-file` で出す (印はファイルの中身で付く。`--body "$(cat f)"` でも同じ鍵。`$(printf …)`・変数・`$'…'` で
-   組み立てた文は hook が解けず、印も合わない)
+1. **出すものを決める。** hook の止めた文の項目 (commit・タイトル・本文・asset・フィールド) が、確かめるものの全部 (「いつも聞く」の
+   項目は印を付けられない。hook の文のとおり聞く)。続けて出すもの (PR のタイトルと本文・レビューへの返事など) も先に書き、一緒に
+   確かめる (別々だと、そのたびに 2 段目が要る)。rebase・amend も先に済ませる。本文はファイルに書いて `--body-file` で出す (印は
+   ファイルの中身で付く。`--body "$(cat f)"` でも同じ鍵。`$(printf …)`・変数・`$'…'` で組み立てた文は hook が解けず、印も合わない)
 2. **1 段目を流す。** 出すものを全部 1 回の引数に並べる。例: PR を出す前の push (押す先は origin) と PR の文 (`<scratchpad>` は
    自分の一時置き場)
 
@@ -92,8 +91,8 @@ check|mark [--dir <repo>] [--text <文>]… [--text-file <f>]… [--file <f>]…
 <!-- @end -->
 
    文や `--file` だけを渡すと、commit は見ない。fork に押すなら、public な upstream の追跡 ref も外してよい
-   (`HEAD --not --remotes=origin --remotes=upstream`)。当たりがあれば、場所を開いて語を一般的な語・架空の語に替え (commit なら書き直す)、
-   1 段目から流し直す。当たった語を、返答・commit・PR・チケットに書き写さない
+   (`HEAD --not --remotes=origin --remotes=upstream`)。当たりがあれば、場所を開いて語を一般的な語・架空の語に替え (commit なら書き直す。
+   指揮役から任された子の会話なら、替える前に指揮役に聞く)、1 段目から流し直す。当たった語を、返答・commit・PR・チケットに書き写さない
 3. **2 段目の材料をそろえる。** `check` の `未` の行だけが対象 (`済` は前に確かめた)。その commit が画像を足した・変えたかも見る:
 
    ```bash
@@ -122,7 +121,7 @@ check|mark [--dir <repo>] [--text <文>]… [--text-file <f>]… [--file <f>]…
    人の名前、社内の host 名・domain・IP・URL (Notion・Slack・Jira・Backlog など)、クラウドのアカウント ID、private な repo の名前、
    業務の画面・構成図のスクショ。試験の見本や fixture の語が、一般的な架空の語 (example.com・Acme・foo) でないもの。
    語が public な既存の部分に出てくるかは `git -C <repo のパス> grep -n -i -F '<語>' <public な基の ref (origin/main など)> --` で
-   見てよい (基の ref が無ければ見ない。出ていても、業務の語なら挙げる)。
+   見てよい (基の ref が無ければ見ない。出ているものは、業務の語のときだけ挙げる)。
    答えの形: 見つけたものごとに「| 場所 | 語・写っているもの | なぜ怪しいか | 確からしさ (高・中・低) |」の表の行。読めなかったもの
    (開けない画像・長すぎて読み切れない差分) は「読めなかった: <場所>」の行。どちらも無ければ「見つからなかった」の 1 行だけ。
    ```
@@ -132,13 +131,17 @@ check|mark [--dir <repo>] [--text <文>]… [--text-file <f>]… [--file <f>]…
      渡す (範囲だと、check の後に積んだ commit にも印が付く)。付いたかは `check` の流し直しで見る (全部 `済` になる)
 
      ```bash
-     bash "$g" mark "${items[@]}" ${todo:+--no-walk ${todo}}
+     # 変数は、前に打ったコマンドから残らない。g・items も書き直す (何も渡さないと、確かめていない commit にも印が付く)
+     bash "$g" mark "${items[@]}" --no-walk <2 段目に渡した 40 桁>…   # commit が無ければ --no-walk から後ろは書かない
      ```
 
-   - 「読めなかった」がある → その所を自分で読むか、subagent に分けて渡し直す。読み終えるまで印を付けない
+   - 「読めなかった」がある → その所を自分で読むか、subagent に分けて渡し直す。読み終えるまで印を付けない。読めないままのもの
+     (実行ファイルなど) は、見つかったときと同じく聞く
    - 見つかった → 表をユーザー (指揮役から任された子の会話なら、聞く文を書いて止まり、指揮役) に見せ、直すか出してよいかを聞く。
      出してよいと言われたら、上と同じ形で `mark` を打つ。直したら 1. から流し直す
-6. **止められたコマンドを、そのまま打ち直す。**
+6. **止められたコマンドを、そのまま打ち直す。** また止められたら、hook の文の鍵・SHA を `check` の出力と比べる。違うもの (検査の後に
+   直した本文・範囲に無かった commit) は、その分だけ 2 段目を流す。同じなのに止まるなら、検査し直さずにわけ (hook が解けない文 (1.)・
+   読み書きできない印のファイル) を直す
 
 ## merge の前に呼ぶ (private な repo の commit を public へ写す形)
 
@@ -147,7 +150,8 @@ private な repo で積んだ commit を、merge のあとに public な repo �
 
 ## 気をつけること
 
-- 印は「確かめた」の印。2 段目を流していないのに `mark` を打たない (しないと決まったときは `PJP_PUBLIC_VOCAB=skip`)
+- 印は「確かめた」の印。2 段目を流していないのに `mark` を打たない。hook が解けない字のままの文 (`$BODY` など) にも付けない (次から、
+  中身を見ずに通る)
 - 確かめは push のたびに要り、rebase・amend で SHA が変わった commit も確かめ直しになる。push は PR を出すとき (と直しを出すとき) に
   まとめる
 - push・gh・glab は、commit を作る・branch や HEAD を動かす・本文や asset のファイルを書き換えるコマンドの後に、分けて打つ (並べると

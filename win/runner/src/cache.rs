@@ -114,7 +114,8 @@ fn get_or_init_guarded<T>(
     })
 }
 
-/// `.ps1` の `-Check` へ `winget` 一括キャッシュ JSON のパスを渡す環境変数名。
+// dotfiles-ref.LINT.IfChange(windotfiles-winget-cache)
+/// `winget` 一括キャッシュ JSON のパスを渡す環境変数名。
 pub const WINGET_CACHE_ENV: &str = "DOTFILES_WINGET_CACHE_FILE";
 
 /// `winget` を直接叩くステップ (`winget show --versions` 等) の同時実行上限。
@@ -122,6 +123,7 @@ pub const WINGET_MAX_CONCURRENCY: usize = 3;
 
 /// `winget list` で該当パッケージが 0 件のときの終了コード (`0x8A150014` = `APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND`)。
 pub const WINGET_NO_APP_FOUND: i32 = -1978335212;
+// dotfiles-ref.LINT.ThenChange(win/tofu/provider/internal/backend/winget.go:windotfiles-winget-cache)
 
 /// ユーザー環境変数を全件一括で読む PowerShell スクリプト (PS 5.1 / 7 両対応・ASCII のみ)。
 const READ_ALL_USER_ENV_SCRIPT: &str = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Stop'; try { $m = @{}; $e = [Environment]::GetEnvironmentVariables('User'); foreach ($k in $e.Keys) { $m[[string]$k] = [string]$e[$k] }; Write-Output ('json=' + ($m | ConvertTo-Json -Compress)) } catch { Write-Output ('error: ' + $_.Exception.Message); exit 1 }";
@@ -1434,6 +1436,21 @@ mod tests {
             assert!(
                 winget_code.contains(key),
                 "Install-WinGet.ps1 に {key} が無い"
+            );
+        }
+        let go_winget =
+            std::fs::read_to_string(repo.join("win/tofu/provider/internal/backend/winget.go"))
+                .unwrap();
+        for key in [
+            WINGET_CACHE_ENV,
+            "`json:\"list\"`",
+            "`json:\"tokens\"`",
+            "`json:\"truncated\"`",
+            "-1978335212",
+        ] {
+            assert!(
+                go_winget.contains(key),
+                "win/tofu/provider/internal/backend/winget.go に {key} が無い"
             );
         }
     }

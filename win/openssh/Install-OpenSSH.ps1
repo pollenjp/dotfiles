@@ -46,13 +46,29 @@ ssh.exe などが動いていても入れ替える (使用中のファイルは�
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '10.4.0.0',
+    [string]$Version = '',
     [switch]$Check,
     [switch]$IfMissing,
     [switch]$Force,
     [switch]$NoOnePassword,
     [string]$LogPath
 )
+
+$script:OpenSshScriptRoot = $PSScriptRoot
+$winPinsHelper = @(
+    (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'pins') 'WinPins.ps1'),
+    (Join-Path $PSScriptRoot 'WinPins.ps1')
+) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $winPinsHelper) {
+    $missing = "固定版の読み込みヘルパー (WinPins.ps1) が $PSScriptRoot に無い。dotfiles apply で配り直す"
+    if ($MyInvocation.InvocationName -eq '.') { throw $missing }
+    Write-Host $missing -ForegroundColor Red
+    exit 2
+}
+. $winPinsHelper
+
+function Get-OpenSshDefaultVersion { Get-WinPinVersion -Name 'openssh' -ScriptRoot $script:OpenSshScriptRoot }
+function Get-OpenSshPackageId { Get-WinPinPackageId -Name 'openssh' -ScriptRoot $script:OpenSshScriptRoot }
 
 # ---------------------------------------------------------------------------
 # 副作用の無い関数 (Install-OpenSSH.Tests.ps1 で確かめる)
@@ -484,7 +500,8 @@ function Get-AgentKeyCount {
 
 function Invoke-InstallOpenSsh {
     param([string]$Version, [switch]$Check, [switch]$IfMissing, [switch]$Force, [switch]$NoOnePassword, [string]$LogPath)
-    $packageId = 'Microsoft.OpenSSH.Preview'
+    if (-not $Version) { $Version = Get-OpenSshDefaultVersion }
+    $packageId = Get-OpenSshPackageId
     $installDir = Join-Path $env:ProgramFiles 'OpenSSH'
     $target = [version]$Version
     # Write-Step が読む。ログのファイルにも書くのは、管理者で起動し直した子 (-LogPath) だけ。本体は StrictMode で走り、代入していない変数を

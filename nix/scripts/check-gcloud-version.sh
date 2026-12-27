@@ -4,11 +4,11 @@
 # Windows の Google Cloud CLI (gcloud。GCS の google-cloud-sdk-<版>-windows-x86_64-bundled-python.zip) の、
 # dotfiles が固定した版を確かめ、上げられる新しい版を知らせる。
 #
-#   check-gcloud-version.sh [<Install-Gcloud.ps1> [<skipped-versions.txt>]]
-#   check-gcloud-version.sh --json [--dates] [<Install-Gcloud.ps1> [<skipped-versions.txt>]]
-#   check-gcloud-version.sh --json --offline [<Install-Gcloud.ps1> [<skipped-versions.txt>]]
+#   check-gcloud-version.sh [<pins.json> [<skipped-versions.txt>]]
+#   check-gcloud-version.sh --json [--dates] [<pins.json> [<skipped-versions.txt>]]
+#   check-gcloud-version.sh --json --offline [<pins.json> [<skipped-versions.txt>]]
 #
-# 固定した版と SHA-256 は win/gcloud/Install-Gcloud.ps1 の [string]$Version = '<版>' と Get-GcloudReleases に書く。
+# 固定した版と SHA-256 は win/pins.json の tools.gcloud に書く。
 # GCS JSON API (https://storage.googleapis.com/storage/v1/b/cloud-sdk-release/o) から
 # google-cloud-sdk-<X.Y.Z>-windows-x86_64-bundled-python.zip の一覧と公開日時 (timeCreated) を読む。
 #
@@ -49,11 +49,11 @@ usage() {
 Windows の Google Cloud CLI (gcloud) の、dotfiles が固定した版を確かめ、上げられる新しい版を知らせる。
 
 使い方:
-  check-gcloud-version.sh [<Install-Gcloud.ps1> [<skipped-versions.txt>]]
-  check-gcloud-version.sh --json [--dates] [<Install-Gcloud.ps1> [<skipped-versions.txt>]]
-  check-gcloud-version.sh --json --offline [<Install-Gcloud.ps1> [<skipped-versions.txt>]]
+  check-gcloud-version.sh [<pins.json> [<skipped-versions.txt>]]
+  check-gcloud-version.sh --json [--dates] [<pins.json> [<skipped-versions.txt>]]
+  check-gcloud-version.sh --json --offline [<pins.json> [<skipped-versions.txt>]]
 
-  Install-Gcloud.ps1 の既定は repo の win/gcloud/Install-Gcloud.ps1。
+  pins.json の既定は repo の win/pins.json (tools.gcloud.version)。
   見送りの一覧の既定は win/gcloud/skipped-versions.txt (1 行に「版 理由」)。
   --json:     固定した版より新しい版を 1 行の JSON で出す
   --offline:  --json で、ネットワークを使わずに固定した版だけを出す (newer は null)
@@ -93,9 +93,9 @@ if ((offline && ! json)); then
   exit 2
 fi
 
-ps1=${args[0]:-${repo_dir}/win/gcloud/Install-Gcloud.ps1}
-skipped_file=${args[1]:-$(dirname "${ps1}")/skipped-versions.txt}
-ps1_label=${ps1#"${repo_dir}/"}
+pin_file=${args[0]:-${repo_dir}/win/pins.json}
+skipped_file=${args[1]:-${repo_dir}/win/gcloud/skipped-versions.txt}
+pin_label=${pin_file#"${repo_dir}/"}
 skipped_label=${skipped_file#"${repo_dir}/"}
 
 annotate() {
@@ -136,30 +136,15 @@ for c in "${needed[@]}"; do
   fi
 done
 
-if [[ ! -r ${ps1} ]]; then
-  cannot_check "Install-Gcloud.ps1 が読めません: ${ps1_label}"
+if [[ ! -r ${pin_file} ]] || ! jq -e 'type == "object"' "${pin_file}" &>/dev/null; then
+  cannot_check "pins.json が読めません (無い・JSON でない): ${pin_label}"
 fi
-pinned=""
-pinned_line=0
-pinned_re="^[[:space:]]*\\[string\\][\$]Version[[:space:]]*=[[:space:]]*'([^']*)'"
-n=0
-while IFS= read -r line || [[ -n ${line} ]]; do
-  n=$((n + 1))
-  if ((n == 1)); then
-    line=${line#$'\xef\xbb\xbf'}
-  fi
-  line=${line%$'\r'}
-  if ((! pinned_line)) && [[ ${line} =~ ${pinned_re} ]]; then
-    pinned=${BASH_REMATCH[1]}
-    pinned_line=1
-    break
-  fi
-done <"${ps1}"
-if ((! pinned_line)); then
-  cannot_check "固定した版が読めません: ${ps1_label} に [string]\$Version = '<版>' の行がありません。"
+pinned=$(jq -r '.tools.gcloud.version | if type == "string" then . else "" end' "${pin_file}")
+if [[ -z ${pinned} ]]; then
+  cannot_check "固定した版が読めません: ${pin_label} の tools.gcloud.version がありません。"
 fi
 if [[ ! ${pinned} =~ ${version_re} ]]; then
-  cannot_check "固定した版が読めません: ${ps1_label} の -Version の既定値 '${pinned}' が ${title} の版の形ではありません (例: ${version_example})。"
+  cannot_check "固定した版が読めません: ${pin_label} の tools.gcloud.version の値 '${pinned}' が ${title} の版の形ではありません (例: ${version_example})。"
 fi
 
 skipped_versions=()
@@ -187,8 +172,8 @@ fi
 
 if ((offline)); then
   jq -cn --arg name gcloud --arg title "${title}" --arg pinned "${pinned}" \
-    --arg ps1 "${ps1_label}" --arg skipped "${skipped_label}" --arg section "${readme_section}" '{
-      name: $name, title: $title, packageId: null, pinned: $pinned, pinnedFile: $ps1, skippedFile: $skipped,
+    --arg pin "${pin_label}" --arg skipped "${skipped_label}" --arg section "${readme_section}" '{
+      name: $name, title: $title, packageId: null, pinned: $pinned, pinnedFile: $pin, skippedFile: $skipped,
       pinnedListed: null, readmeSection: $section, datesFrom: "gcs", datesChecked: false, datesProblem: null, newer: null
     }'
   exit 0
@@ -294,16 +279,16 @@ if ((json)); then
   done
   newer_json=$(jq -s '.' "${tmp}/newer.jsonl")
   jq -cn --arg name gcloud --arg title "${title}" --arg pinned "${pinned}" \
-    --arg ps1 "${ps1_label}" --arg skipped "${skipped_label}" --arg section "${readme_section}" \
+    --arg pin "${pin_label}" --arg skipped "${skipped_label}" --arg section "${readme_section}" \
     --argjson listed "${pinned_listed}" --argjson newer "${newer_json}" '{
-      name: $name, title: $title, packageId: null, pinned: $pinned, pinnedFile: $ps1, skippedFile: $skipped,
+      name: $name, title: $title, packageId: null, pinned: $pinned, pinnedFile: $pin, skippedFile: $skipped,
       pinnedListed: $listed, readmeSection: $section, datesFrom: "gcs", datesChecked: true, datesProblem: null, newer: $newer
     }'
   exit 0
 fi
 
 # 通常出力 (CI 向け)
-echo "${title}: 固定した版 ${pinned} (${ps1_label})"
+echo "${title}: 固定した版 ${pinned} (${pin_label})"
 changed=0
 if [[ ${pinned_listed} == false ]]; then
   echo "!! 固定した版 ${pinned} が GCS (cloud-sdk-release) に見つかりません"

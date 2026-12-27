@@ -12,16 +12,20 @@ use serde_json::{Value, json};
 
 use crate::decide::{EventDraft, numbers, plus, returned_event};
 use crate::execute::{
-    Tick, emit, look, look_pr, message, preview_with_observe, tick, tick_with_observe,
+    Tick, emit, look_pr, look_resolved, message, preview_with_observe, tick, tick_with_observe,
 };
 use crate::model::{
-    CallerInfo, EventKind, Intent, IntentRecord, Lease, LeasePurpose, Level, MergeMethod, MqConfig,
-    OutboxEvent, ReleaseMode, RepoKey, exit_code, iso, short,
+    BaseKind, CallerInfo, EventKind, Intent, IntentRecord, Lease, LeasePurpose, Level, MergeMethod,
+    OutboxEvent, ReleaseMode, RepoConfigSource, RepoKey, RepoVisibility, ResolvedConfig,
+    WORKER_MODEL_DEFAULT, WorkerBackend, WorkerCli, exit_code, iso, short,
 };
 use crate::observe::Contains;
+use crate::release_worker::{ResolvedBackend, inspect_hc_worker_with_rules, resolve_backend_for};
 use crate::store::{RepoStore, Store, new_id};
 use crate::who::{self, Me, OFF_ENV};
 use crate::worker::{self, WaitOptions, Worker, mark};
+
+mod status;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Release の exe に埋める key (入口 `pjp --version` と同じ値。手元と Nix の build は空)。
@@ -52,7 +56,8 @@ pjp mq — 同じ repo の PR の merge と release を、複数の会話から 
          待つものが無ければ、前に届いた知らせを言い直して、その番号で終わる。終了コード: 0 merge・release が済んだ /
          20 PR を直す / 21 承認の後に head が替わった / 22 GitHub の決まりで進めない / 23 人の判断が要る / 24 依頼が終わった
          (期限切れ・取り消し・閉じた) / 30 この会話が release する番 / 31 この会話が merge する番 / 124 時間切れ (続けて待つなら打ち直す)
-  pjp mq status [<R>] [--json]             待っている依頼・占有札・進めないわけ
+  pjp mq status [<R>] [--compact] [--all] [--json]
+         待っている依頼・占有札・進行中の作業を縦番号キューで表示 (--compact は従来の簡潔表示、--all は idle な repo も展開)
   pjp mq events [<R>] [--mine] [--ack] [--all] [--json]
          知らせの一覧。--mine はこの会話宛てで読んでいないもの (--all で読んだものも)、--ack は読んだことにする
   pjp mq flush [<R>]                       まとめの release を、続く依頼を待たずに出す
@@ -78,10 +83,21 @@ PJP_MQ=off を立てた端末では依頼を断る (前からの手順で進め�
 ";
 
 pub fn main(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
-    exit::report("pjp mq", run(r, args, out), err)
+    main_with_tty(r, args, false, out, err)
 }
 
-fn run(r: &dyn Runner, argv: &[String], out: &mut dyn Write) -> Result<u8> {
+/// 標準出力が端末 (`is_tty`) かを受け取って実行する (既定では非端末扱い)。
+pub fn main_with_tty(
+    r: &dyn Runner,
+    args: &[String],
+    is_tty: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    exit::report("pjp mq", run(r, args, is_tty, out), err)
+}
+
+fn run(r: &dyn Runner, argv: &[String], is_tty: bool, out: &mut dyn Write) -> Result<u8> {
     let Some((sub, rest)) = argv.split_first() else {
         let _ = write!(out, "{USAGE}");
         return Ok(exit::OK);
@@ -107,7 +123,7 @@ fn run(r: &dyn Runner, argv: &[String], out: &mut dyn Write) -> Result<u8> {
             )),
         },
         "wait" => wait(r, rest, out),
-        "status" => status(r, rest, out),
+        "status" => status::run(r, rest, is_tty, out),
         "events" => events(r, rest, out),
         "flush" => flush(r, rest, out),
         "cancel" => cancel(r, rest, out),
@@ -252,15 +268,9 @@ fn hm(t: Timestamp) -> String {
     iso(t).get(11..16).unwrap_or_default().to_owned()
 }
 
-/// 依頼の期限の既定 (手元の設定があればその期限。repo の設定の方が短ければ、決めるときにそちらが効く)。
-fn default_ttl(store: &Store) -> Result<i64> {
-    let any = RepoKey::parse("owner/repo")?;
-    Ok(store
-        .user_config()?
-        .apply(&any, MqConfig::default())
-        .0
-        .merge
-        .approval_ttl_seconds)
+/// 対象 repo に対する依頼の期限の既定 (手元の `[[defaults]]` と厳格化キャップを反映。repo の `.pjp/mq.toml` の方が短ければ、決めるときにそちらが効く)。
+fn default_ttl(store: &Store, repo: &RepoKey) -> Result<i64> {
+    Ok(store.user_config()?.submit_default_ttl(repo))
 }
 
 /// 依頼を書いた後に、進める者を用意する。常駐を起こせなければ、ここで 1 手だけ進める。返りは見せる行。依頼はもう控えてあるので、進められなくても
@@ -343,9 +353,11 @@ fn submit_merge(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<
     check_on(r)?;
     let me = approver(r, &p)?;
     let store = Store::open(r)?;
-    let ttl = match seconds(&p, "--ttl")? {
-        Some(n) => n,
-        None => default_ttl(&store)?,
+    let explicit_ttl = seconds(&p, "--ttl")?;
+    let user_cfg = if explicit_ttl.is_none() {
+        Some(store.user_config()?)
+    } else {
+        None
     };
     let as_json = p.flag("--json");
     // 全部を確かめてから控える (1 つでも断るなら、どれも受けない)
@@ -388,6 +400,12 @@ fn submit_merge(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<
     let (mut ids, mut notes) = (Vec::new(), Vec::new());
     let mut repos: Vec<RepoStore> = Vec::new();
     for (key, pr, now_head) in open {
+        let ttl = match explicit_ttl {
+            Some(n) => n,
+            None => user_cfg
+                .as_ref()
+                .map_or(21_600, |u| u.submit_default_ttl(&key)),
+        };
         let now = r.now()?;
         let rec = IntentRecord {
             id: new_id(now),
@@ -466,7 +484,7 @@ fn submit_release(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Resul
     };
     let ttl = match seconds(&p, "--ttl")? {
         Some(n) => n,
-        None => default_ttl(&store)?,
+        None => default_ttl(&store, &key)?,
     };
     let mut requires: Vec<u64> = prs.iter().map(|(_, n)| *n).collect();
     requires.sort_unstable();
@@ -578,178 +596,6 @@ fn wait(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
         json: p.flag("--json"),
     };
     worker::wait(r, out, &Me::look(r).caller, &opts)
-}
-
-fn status(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
-    let p = Line::read(rest, &["--json"], &[])?;
-    p.none_left()?;
-    let store = Store::open(r)?;
-    let now = r.now()?;
-    let mut all = Vec::new();
-    for repo in p.repos(&store) {
-        let (state, view) = match repo.load(&store, now).and_then(|s| Ok((s, repo.view()?))) {
-            Ok((s, v)) => (s, v.unwrap_or(Value::Null)),
-            // 名指しなら失敗。全部を見せるときは、読めない repo がほかを隠さない
-            Err(e) if p.repo.is_some() => return Err(e),
-            Err(e) => {
-                all.push(json!({"repo": repo.key.slug(), "error": e.message()}));
-                continue;
-            }
-        };
-        // 写しは前の回のもの。依頼と札は、今の手元のものを見せる
-        let states = |list: &str, key: &str, id: &Value| -> String {
-            view[list]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|v| v[key] == *id)
-                .and_then(|v| v["state"].as_str())
-                .unwrap_or("まだ見ていない")
-                .to_owned()
-        };
-        let merges: Vec<Value> = state
-            .pending_merges()
-            .iter()
-            .map(|m| {
-                json!({
-                    "pr": m.pr, "head": m.head, "approved_at": iso(m.approved_at), "expires_at": iso(m.expires_at),
-                    "intent_ids": m.intent_ids, "callers": m.callers.iter().map(CallerInfo::label).collect::<Vec<_>>(),
-                    "state": states("pending_merges", "pr", &json!(m.pr)),
-                })
-            })
-            .collect();
-        let releases: Vec<Value> = state
-            .pending_releases()
-            .iter()
-            .map(|q| {
-                json!({
-                    "intent_id": q.id, "mode": q.mode.name(), "requires": q.requires,
-                    "approved_at": iso(q.approved_at), "expires_at": iso(q.expires_at), "caller": q.caller.label(),
-                    "state": states("pending_releases", "intent_id", &json!(q.id)),
-                })
-            })
-            .collect();
-        let lease = state.lease.as_ref().filter(|l| l.alive(now));
-        let c = &state.circuit;
-        all.push(json!({
-            "repo": repo.key.slug(),
-            "paused": c.paused,
-            "pause_reason": c.pause_reason,
-            "merge_breaker": c.merge_breaker.open.then(|| c.merge_breaker.error.clone()),
-            "release_breaker": c.release_breaker.open.then(|| c.release_breaker.error.clone()),
-            "lease": lease.map(Lease::to_json),
-            "pending_merges": merges,
-            "pending_releases": releases,
-            "waiting_reason": view["waiting_reason"],
-            "next_eval_at": view["next_eval_at"],
-            "viewed_at": view["updated_at"],
-            "bad_lines": state.bad_lines,
-        }));
-    }
-    let alive = store.worker_alive()?;
-    if p.flag("--json") {
-        let _ = writeln!(out, "{}", json!({"worker": alive, "repos": all}));
-        return Ok(exit::OK);
-    }
-    let _ = writeln!(
-        out,
-        "常駐: {}",
-        if alive {
-            "動いている"
-        } else {
-            "動いていない (submit・wait が起こす)"
-        }
-    );
-    for v in &all {
-        show_status(out, v);
-    }
-    if all.is_empty() {
-        let _ = writeln!(out, "待っている依頼は無い");
-    }
-    Ok(exit::OK)
-}
-
-fn show_status(out: &mut dyn Write, v: &Value) {
-    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
-    let time = |v: &Value| text(v).get(11..16).unwrap_or("--:--").to_owned();
-    let list = |v: &Value| -> Vec<Value> { v.as_array().cloned().unwrap_or_default() };
-    let _ = writeln!(out, "{}", text(&v["repo"]));
-    if let Some(why) = v["error"].as_str() {
-        let _ = writeln!(out, "  !! 読めない: {why}");
-        return;
-    }
-    if v["paused"] == json!(true) {
-        let _ = writeln!(out, "  止めてある (pause): {}", text(&v["pause_reason"]));
-    }
-    for (k, name) in [("merge_breaker", "merge"), ("release_breaker", "release")] {
-        if !v[k].is_null() {
-            let _ = writeln!(
-                out,
-                "  {name} の遮断器が開いている: {} (直したら pjp mq resume)",
-                text(&v[k])
-            );
-        }
-    }
-    if !v["lease"].is_null() {
-        let l = &v["lease"];
-        let _ = writeln!(
-            out,
-            "  札: {} ({}・持ち主 {}・{} まで)",
-            text(&l["purpose"]),
-            text(&l["reason"]),
-            text(&l["owner"]),
-            time(&l["expires_at"])
-        );
-    }
-    let merges = list(&v["pending_merges"]);
-    for m in &merges {
-        let who: Vec<String> = list(&m["callers"]).iter().map(&text).collect();
-        let _ = writeln!(
-            out,
-            "  merge #{} (head {}): {} — {} に {} が承認",
-            m["pr"],
-            short(&text(&m["head"])),
-            text(&m["state"]),
-            time(&m["approved_at"]),
-            who.join("・")
-        );
-    }
-    let releases = list(&v["pending_releases"]);
-    for q in &releases {
-        let prs: Vec<u64> = list(&q["requires"])
-            .iter()
-            .filter_map(Value::as_u64)
-            .collect();
-        let mode = if q["mode"] == "now" {
-            "単独"
-        } else {
-            "まとめる"
-        };
-        let _ = writeln!(
-            out,
-            "  release {} ({mode}): {} — {} に {} が承認",
-            numbers(&prs),
-            text(&q["state"]),
-            time(&q["approved_at"]),
-            text(&q["caller"])
-        );
-    }
-    if merges.is_empty() && releases.is_empty() {
-        let _ = writeln!(out, "  待っている依頼は無い");
-    } else if let Some(why) = v["waiting_reason"].as_str() {
-        let _ = writeln!(
-            out,
-            "  進めないわけ: {why} ({} に見た)",
-            time(&v["viewed_at"])
-        );
-    }
-    if v["bad_lines"].as_u64().is_some_and(|n| n > 0) {
-        let _ = writeln!(
-            out,
-            "  !! 読めない行が {} 行ある (承認として扱わない)",
-            v["bad_lines"]
-        );
-    }
 }
 
 fn events(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
@@ -1320,6 +1166,8 @@ fn switch(r: &dyn Runner, rest: &[String], out: &mut dyn Write, pause: bool) -> 
                     repo: repo.key.slug(),
                     paused: pause,
                     lease: state.lease.filter(|l| l.alive(now)),
+                    lease_activity: None,
+                    release_activity: None,
                     pending_merges: Vec::new(),
                     pending_releases: Vec::new(),
                     waiting_reason: if pause {
@@ -1421,6 +1269,21 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
         Ok(_) => line(true, "手元の設定", "読めた (無ければ既定)"),
         Err(e) => line(false, "手元の設定", e.message()),
     }
+    let hub_rules = match pjp_hc_child::child::rules::load_hub_child(r) {
+        Ok((_, Some(_), rules)) => {
+            line(true, "hub.toml", "読めた");
+            Ok(rules)
+        }
+        Ok((_, None, rules)) => {
+            line(true, "hub.toml", "なし (未設定)");
+            Ok(rules)
+        }
+        Err(e) => {
+            let msg = e.message().to_owned();
+            line(false, "hub.toml", &msg);
+            Err(msg)
+        }
+    };
     for repo in store.repos() {
         match repo.load(&store, now) {
             Ok(s) => line(
@@ -1439,9 +1302,56 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
     if let Some(key) = &p.repo {
         let repo = store.repo(key);
         let state = repo.load(&store, now)?;
-        match look(r, &store, &repo.key, &state, &mut Contains::new()) {
+        match look_resolved(r, &store, &repo.key, &state, &mut Contains::new()) {
             Err(e) => line(false, "repo の設定", e.message()),
-            Ok((c, obs)) => {
+            Ok((resolved, obs)) => {
+                let c = &resolved.config;
+                let vis = obs.meta.visibility.map_or("不明", RepoVisibility::name);
+                let fork = match obs.meta.is_fork {
+                    Some(true) => "fork",
+                    Some(false) => "非 fork",
+                    None => "fork 不明",
+                };
+                let repo_file_desc = match &obs.config {
+                    RepoConfigSource::Present(_) => format!("あり (visibility={vis}・{fork})"),
+                    RepoConfigSource::Absent => format!("なし (visibility={vis}・{fork})"),
+                    RepoConfigSource::InvalidObject => {
+                        format!("不正なオブジェクト (visibility={vis}・{fork})")
+                    }
+                };
+                line(true, "repo の .pjp/mq.toml", &repo_file_desc);
+
+                let base_desc = match resolved.base_kind {
+                    BaseKind::RepoFile => {
+                        if resolved.skipped_defaults.is_empty() {
+                            "repo の .pjp/mq.toml ([[defaults]] は使わない)".to_owned()
+                        } else {
+                            let skipped: Vec<String> = resolved
+                                .skipped_defaults
+                                .iter()
+                                .map(|s| format!("{} [{}]", s.label, s.reason))
+                                .collect();
+                            format!("repo の .pjp/mq.toml (不適用: {})", skipped.join("・"))
+                        }
+                    }
+                    BaseKind::GlobalDefaults => {
+                        format!("組み込み既定 + {}", resolved.applied_defaults.join(" → "))
+                    }
+                    BaseKind::BuiltinDefault => {
+                        "組み込み既定 (一致する [[defaults]] なし)".to_owned()
+                    }
+                };
+                line(true, "設定の土台", &base_desc);
+                if resolved.base_kind != BaseKind::RepoFile {
+                    for s in &resolved.skipped_defaults {
+                        line(
+                            true,
+                            "除外した既定ルール",
+                            &format!("{}: {}", s.label, s.reason),
+                        );
+                    }
+                }
+
                 let mirror_desc = if c.mirror.enabled {
                     format!("on (prefix={})", c.mirror.label_prefix)
                 } else {
@@ -1461,14 +1371,124 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
                     }
                 );
                 line(true, "効いている設定", &what);
-                let base = crate::model::repo_config(obs.config.as_deref())?;
-                for why in store.user_config()?.apply(&repo.key, base).1 {
-                    line(true, "使わない手元の値", &why);
+                if c.merge.allowed_pr_authors.is_some() || c.release.allowed_pr_authors.is_some() {
+                    let fmt_authors = |opt: &Option<Vec<String>>| match opt {
+                        None => "制限なし".to_owned(),
+                        Some(list) if list.is_empty() => "全員拒否 ([])".to_owned(),
+                        Some(list) => list.join("・"),
+                    };
+                    line(
+                        true,
+                        "PR 作成者の制限",
+                        &format!(
+                            "merge={}・release={}",
+                            fmt_authors(&c.merge.allowed_pr_authors),
+                            fmt_authors(&c.release.allowed_pr_authors),
+                        ),
+                    );
+                }
+                let (worker_ok, worker_desc) = format_doctor_worker(r, &resolved, &hub_rules);
+                line(worker_ok, "release 専用ワーカー", &worker_desc);
+                line(true, "項目の由来", &resolved.origin_summary());
+                for t in &resolved.tightened {
+                    line(true, "手元での厳格化", t);
+                }
+                for why in &resolved.unused_notes {
+                    line(true, "使わない手元の値", why);
                 }
             }
         }
     }
     Ok(if bad { exit::FAILURE } else { exit::OK })
+}
+
+fn format_doctor_worker(
+    r: &dyn Runner,
+    resolved: &ResolvedConfig,
+    hub_rules: &std::result::Result<pjp_hc_child::child::rules::ChildRules, String>,
+) -> (bool, String) {
+    let w = &resolved.config.release.worker;
+    let enabled_str = if w.enabled { "on" } else { "off" };
+    let resolved_backend = resolve_backend_for(r, w.backend, &[]);
+    let backend_str = if w.backend == WorkerBackend::Auto {
+        format!("auto ({})", resolved_backend.name())
+    } else {
+        w.backend.name().to_owned()
+    };
+    let machine_part = w
+        .machine
+        .as_deref()
+        .map_or_else(String::new, |m| format!("・machine={m}"));
+
+    if resolved_backend == ResolvedBackend::Orca {
+        if let Some(cli) = w.cli
+            && cli != WorkerCli::Claude
+        {
+            return (
+                !w.enabled,
+                format!(
+                    "{enabled_str}・backend={backend_str}・cli={} (警告: Orca は claude のみ対応のため起動時は escalated)・daily_limit={}{machine_part}",
+                    cli.name(),
+                    w.daily_limit
+                ),
+            );
+        }
+        return (
+            true,
+            format!(
+                "{enabled_str}・backend={backend_str}・cli=claude (Orca 固定)・daily_limit={}{machine_part}",
+                w.daily_limit
+            ),
+        );
+    }
+
+    match hub_rules {
+        Err(err_msg) => (
+            !w.enabled,
+            format!(
+                "{enabled_str}・backend={backend_str}・hub.toml エラーのため解決不可 ({err_msg})・daily_limit={}{machine_part}",
+                w.daily_limit
+            ),
+        ),
+        Ok(rules) => {
+            let insp = inspect_hc_worker_with_rules(w, Some(&resolved.origins), rules);
+            let cli_desc = match &insp.cli {
+                Some((c, origin)) => format!("{} ({origin})", c.name()),
+                None => "未指定 (要設定: ~/.config/pjp/mq.toml の [release.worker].cli または ~/.config/pjp/hub.toml の [child].default_cli。未指定のままでは起動時は escalated)".to_owned(),
+            };
+            let model_desc = match &insp.model {
+                Some((m, origin)) if m == WORKER_MODEL_DEFAULT => {
+                    format!("{m} (CLI 既定モデル・{origin})")
+                }
+                Some((m, origin)) => format!("{m} ({origin})"),
+                None => match &insp.cli {
+                    Some((c, _)) => format!(
+                        "未指定 (要設定: ~/.config/pjp/mq.toml の [release.worker].model または ~/.config/pjp/hub.toml の [child.{}].model。CLI 既定モデルなら \"{WORKER_MODEL_DEFAULT}\" を明示。未指定のままでは起動時は escalated)",
+                        c.name()
+                    ),
+                    None => "未指定 (CLI 決定後に [release.worker].model または hub.toml の [child.<cli>].model で解決。未指定のままでは起動時は escalated)".to_owned(),
+                },
+            };
+            let effort_desc = if insp.effective_effort != insp.effort.name() {
+                format!(
+                    "{} ({} から CLI 制約で丸め・{})",
+                    insp.effective_effort,
+                    insp.effort.name(),
+                    insp.effort_origin
+                )
+            } else {
+                format!("{} ({})", insp.effective_effort, insp.effort_origin)
+            };
+            let ready = insp.cli.is_some() && insp.model.is_some();
+            (
+                !w.enabled || ready,
+                format!(
+                    "{enabled_str}・backend={backend_str}・cli={cli_desc}・model={model_desc}・effort={effort_desc}・daily_limit={}{machine_part}",
+                    w.daily_limit
+                ),
+            )
+        }
+    }
 }
 
 fn log(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {

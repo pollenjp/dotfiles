@@ -30,7 +30,7 @@
 #   - runner の groups.json (lib.windowsGroups) は、表の道具と runner だけの道具 (windowsCuaDriver・windowsPjpd・pjpPrivateRepos・windowsGh など) を持つ。
 #     minimum は全部 false、almost は windowsCuaDriver・windowsPjpd だけ false でほかは true、all は全部 true (group.json の tools には入らない)
 #   - groups.json は version 4 で、runner の止める条件 (requires) は privateSkills・opReasonSshRelay が pjpPrivateRepos、pjpPrivateRepos が
-#     windowsGh、herdrHub が windowsHerdr、devTracker が privateSkills、windowsAgy が windowsChrome・windowsNodejs (並びは名前の順)。わけ (requiresWhy) は同じ組を持ち、文が空でない。
+#     windowsGh、herdrHub が windowsHerdr、devTracker が privateSkills、windowsAgy が windowsChrome (並びは名前の順)。わけ (requiresWhy) は同じ組を持ち、文が空でない。
 #     pjpPrivateRepos に頼る道具に herdrHub は無い。止める条件の道具と要る道具は全部 runnerTools にある
 #   - herdrHub の runner の側の依存は Linux の既定を変えない: all の Linux のホストで herdr.hub.enable は on、minimum では off (Nix の
 #     requires は持たない)
@@ -391,7 +391,6 @@ let
             privateSkills = [ "pjpPrivateRepos" ];
             windowsAgy = [
               "windowsChrome"
-              "windowsNodejs"
             ];
           }
         && lib.mapAttrs (_: builtins.attrNames) windowsGroups.requiresWhy == windowsGroups.requires

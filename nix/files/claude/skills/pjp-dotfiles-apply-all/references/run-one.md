@@ -1,11 +1,11 @@
-# 1 台ぶんの手順 (OS の判定・適用・待つ・ログを拾う・状態と備考を決める)
+# 1 台ぶんの手順 (OS の判定・最新化・適用・待つ・ログを拾う・状態と備考を決める)
 
-1 台 (この PC (`local`) か、`hc machine ls` の machine 1 つ) に dotfiles の最新化と適用を流し、結果の表の 1 行
-(列は「マシン名」「OS」「状態」「進めた commit」「備考・要手動対応」の 5 つ) を作る。失敗・警告の台だけ、拾ったログ (`local_log`) のパスを
-表の下に添える。`/pjp-dotfiles-apply-all` (台ごとに並列に回す) と
-`/pjp-dotfiles-apply-single` が、この手順に従う。
+1 台 (この PC (`local`) か、`hc machine ls` の machine 1 つ) に dotfiles の最新化・migration 確認 (`references/migrations.md`)・適用を流し、
+結果の表の 1 行 (列は「マシン名」「OS」「状態」「進めた commit」「migration」「備考・要手動対応」の 6 つ) を作る。失敗・警告の台だけ、
+拾ったログ (`local_log`) のパスを表の下に添える。`/pjp-dotfiles-apply-all` (台ごとに並列に回す) と `/pjp-dotfiles-apply-single` が、
+この手順に従う。
 
-- どちらもユーザーが打ったときだけ動くので、事前に確認せずに流す
+- どちらもユーザーが打ったときだけ動くので、事前に確認せずに開始する（ただし `confirm` の migration は実行前に確認する）
 - ハブの通常のルール (「ハブから dotfiles runner は打たない」) の例外として、ローカルの Windows の runner も打ってよい
 - 線が切れた・script を使えない・タイムアウトした台のログを後で拾うときは、隣の `run-one-trouble.md` を読む
 
@@ -18,20 +18,50 @@
   - 通らなければ `hc exec --on <machine> -- pwsh -NoProfile -Command '$IsWindows'` を試し、`True` なら Windows
   - どちらも通らなければ、その台には流さない (状態は「スキップ」、備考に判定不能)
 
-## 2. 流す
+## 2. 最新化のみ流す (Stage 1)
+
+pull 前の `~/.local/state/dotfiles/applied.json`・`VERSION`・`HEAD` を読んだあと、clone 更新のみを実行する (`references/migrations.md`)。
+
+### Windows (ローカル / hc の接続先)
+
+`Invoke-DotfilesSelfUpdate.ps1` を**引数なし**で呼ぶ (clone 更新のみで終了):
+
+```sh
+# ローカル
+pwsh -NoProfile -Command '$p = Join-Path $HOME ghq\github.com\pollenjp\dotfiles\win\powershell\Invoke-DotfilesSelfUpdate.ps1; if (Test-Path -LiteralPath $p) { $env:NO_COLOR = 1; & $p; exit $LASTEXITCODE } else { Write-Output NO_DOTFILES_SETUP }'
+
+# hc の接続先
+hc exec --on <machine> --timeout 180 --env NO_COLOR=1 -- pwsh -NoProfile -Command '$p = Join-Path $HOME ghq\github.com\pollenjp\dotfiles\win\powershell\Invoke-DotfilesSelfUpdate.ps1; if (Test-Path -LiteralPath $p) { & $p; exit $LASTEXITCODE } else { Write-Output NO_DOTFILES_SETUP }'
+```
+
+### Linux / WSL / macOS (ローカル / hc の接続先)
+
+```sh
+# ローカル
+if [ -x ~/dotfiles/setup ]; then NO_COLOR=1 ~/dotfiles/setup --self-update-only; else echo "NO_DOTFILES_SETUP"; fi
+
+# hc の接続先
+hc exec --on <machine> --timeout 180 -- bash -lc 'if [ -x ~/dotfiles/setup ]; then NO_COLOR=1 ~/dotfiles/setup --self-update-only; else echo "NO_DOTFILES_SETUP"; fi'
+```
+
+- 古い `setup.sh` で `--self-update-only` が知らないオプションエラーになった台は、Stage 3 を `--no-self-update` なし (`--self-update --update`) で流す
+
+## 3. 通常 apply を流す (Stage 3)
+
+Stage 1 の最新化と Stage 2 の `pre-apply` migration が済み、`blocking: true` の未適用項目が無い台に対して流す。
 
 ### Windows (ローカル)
 
-`dotfiles --self-update apply` の本体を、PowerShell の profile を読まずに動く形で打つ:
+`Invoke-DotfilesRunner.ps1` で `apply` を直接呼ぶ (Stage 1 で最新化済みのため再 fetch しない。完走時に `%USERPROFILE%\.local\state\dotfiles\applied.json` が自動更新される):
 
 ```sh
-pwsh -NoProfile -Command '$p = Join-Path $HOME ghq\github.com\pollenjp\dotfiles\win\powershell\Invoke-DotfilesSelfUpdate.ps1; if (Test-Path -LiteralPath $p) { $env:NO_COLOR = 1; & $p apply; exit $LASTEXITCODE } else { Write-Output NO_DOTFILES_SETUP }'
+pwsh -NoProfile -Command '$c = Join-Path $HOME ghq\github.com\pollenjp\dotfiles; $l = Join-Path $c win\powershell\Invoke-DotfilesRunner.ps1; if (Test-Path -LiteralPath $l) { $env:NO_COLOR = 1; & $l $c apply; exit $LASTEXITCODE } else { Write-Output NO_DOTFILES_SETUP }'
 ```
 
 ### Windows (hc の接続先)
 
 ```sh
-hc exec --on <machine> --timeout 600 --env NO_COLOR=1 -- pwsh -NoProfile -Command '$p = Join-Path $HOME ghq\github.com\pollenjp\dotfiles\win\powershell\Invoke-DotfilesSelfUpdate.ps1; if (Test-Path -LiteralPath $p) { & $p apply; exit $LASTEXITCODE } else { Write-Output NO_DOTFILES_SETUP }'
+hc exec --on <machine> --timeout 600 --env NO_COLOR=1 -- pwsh -NoProfile -Command '$c = Join-Path $HOME ghq\github.com\pollenjp\dotfiles; $l = Join-Path $c win\powershell\Invoke-DotfilesRunner.ps1; if (Test-Path -LiteralPath $l) { & $l $c apply; exit $LASTEXITCODE } else { Write-Output NO_DOTFILES_SETUP }'
 ```
 
 出力が無く `lost the line to <machine> during the call` などが返ったら、向こうでは runner が動き続けているかもしれない。**すぐ流し直さず**、
@@ -39,10 +69,10 @@ hc exec --on <machine> --timeout 600 --env NO_COLOR=1 -- pwsh -NoProfile -Comman
 
 ### Linux / WSL / macOS (ローカル)
 
-回線をまたがないので、そのまま流す (数分かかるので、tool の timeout は 600 秒ほどにする):
+回線をまたがないので、そのまま流す (数分かかるので、tool の timeout は 600 秒ほどにする。完走時に `~/.local/state/dotfiles/applied.json` が自動更新される):
 
 ```sh
-if [ -x ~/dotfiles/setup ]; then NO_COLOR=1 ~/dotfiles/setup --self-update --update; else echo "NO_DOTFILES_SETUP"; fi
+if [ -x ~/dotfiles/setup ]; then NO_COLOR=1 ~/dotfiles/setup --update; else echo "NO_DOTFILES_SETUP"; fi
 ```
 
 ### Linux / WSL / macOS (hc の接続先): 回線から切り離して流す
@@ -52,9 +82,10 @@ if [ -x ~/dotfiles/setup ]; then NO_COLOR=1 ~/dotfiles/setup --self-update --upd
 (Bash tool の `run_in_background`) 流す (全体で 30 分まで待つ。複数の台は並べて起こす):
 
 ```sh
-bash "@SKILL_DIR@/scripts/detached-apply.sh" <machine> --out <scratchpad>/dotfiles-apply
+bash "@SKILL_DIR@/scripts/detached-apply.sh" <machine> --no-self-update --out <scratchpad>/dotfiles-apply
 ```
 
+- Stage 1 で `--self-update-only` が使えなかった古い clone の台だけ、`--no-self-update` を外して流す
 - 線が切れても script が待ち直す。向こうで setup がもう動いていれば二重に起こさない (前に切り離して起こしたものなら、それを待って結果を拾う。
   手で打ったものなら、終わるのを待ってから起こす)
 - 標準エラーに `needs_login` と出たら、人が手元の端末で `hc machine login <machine>` を打つ要がある (ユーザーに伝える)
@@ -75,7 +106,7 @@ bash "@SKILL_DIR@/scripts/detached-apply.sh" <machine> --out <scratchpad>/dotfil
 終了コードは `result: rc`・`skip` で 0、`timeout` で 3、`gone` で 4。
 <!-- dotfiles-ref.LINT.ThenChange(nix/files/claude/skills/pjp-dotfiles-apply-all/scripts/detached-apply.sh:apply-output) -->
 
-## 3. 状態と備考を決める
+## 4. 状態と備考を決める
 
 出力 (ローカルと Windows はコマンドの出力、hc の接続先の Linux / WSL / macOS は `local_log` のファイル) と終了コードで決める。
 
@@ -87,11 +118,15 @@ bash "@SKILL_DIR@/scripts/detached-apply.sh" <machine> --out <scratchpad>/dotfil
 - **✗ 失敗**: コマンドの失敗・例外での停止・runner を起こせない (Windows の終了コード 2 や手順の失敗、Linux / WSL / macOS の 0 でない
   終了コード)・`result: timeout` (備考に「タイムアウト (向こうで動いているかもしれない)」と `remote_log` のパス)・`result: gone` (備考に
   「向こうで終了コードを書かずに止まった」と `remote_log` のパス)
-- **スキップ**: `state` が `connected` でない・`hc` が無い・`NO_DOTFILES_SETUP` (`result: skip`)・OS を判定できない
+- **スキップ**: `state` が `connected` でない・`hc` が無い・`NO_DOTFILES_SETUP` (`result: skip`)・OS を判定できない・`blocking: true` の未適用 `pre-apply` migration があるため停止
 
 ### 進めた commit
 
-`--self-update` の出力から、repo (clone) ごとに進めた commit の数と SHA の範囲を拾う。進めていなければ「最新」。
+Stage 1 の `--self-update` 出力から、repo (clone) ごとに進めた commit の数と SHA の範囲を拾う。進めていなければ「最新」。
+
+### migration
+
+Stage 2・Stage 4 の結果を要約する (`auto 1 件適用`・`confirm 1 件適用`・`manual 1 件案内`・`blocking 停止`・`なし` 等)。
 
 ### 備考・要手動対応
 

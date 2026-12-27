@@ -1,0 +1,237 @@
+#!/usr/bin/env bash
+# shellcheck shell=bash
+#
+# nix/scripts/bootstrap-mq-config.sh (pjp mq の手元設定 ~/.config/pjp/mq.toml を配る手順) を、使い捨ての HOME で確かめる。
+#
+#   bash nix/tests/bootstrap-mq-config.test.sh [<nix のパス>]
+#
+# flake の checks (bootstrap-mq-config-test) が Nix のサンドボックスで流す。
+#
+# ## 確かめること
+#
+#   - dotfiles-private に pjp/mq.toml があるホストでは ~/.config/pjp/mq.toml へ symlink で張り、2 回目も冪等に通る
+#   - dotfiles-private にアクセスできない (clone または pjp/mq.toml が無い) ホストでは、同梱の user-mq.toml を通常のファイルとして置く
+#   - 非 private ホストで置いた既定テンプレートは、後から dotfiles-private/pjp/mq.toml が現れたときに衝突せず自動で symlink へ昇格する
+#   - 非 private ホストで未編集のまま repo 側の user-mq.toml が更新されたら新しい既定テンプレートへ追従し、手書き編集があれば警告なしで維持する
+#   - private ホストで手書き変更ファイルや別先 symlink があるときは上書きせず警告と DOTFILES_SETUP_WARNINGS に残し、--force で .dotfiles-bak-* に退避して張り替える
+#   - private の pjp/mq.toml を指す既存 symlink があるのに dotfiles-private が見つからないときは、消さずに警告して残す
+#   - --dry-run は何も書かず、知らない引数は exit 2 で落ちる
+#   - setup.sh --list の手順順で bootstrap-dotfiles-private の後に来る
+
+set -u -o pipefail
+
+here=$(
+  cd -- "$(dirname "$0")" &>/dev/null || exit
+  pwd -P
+)
+nix_dir=${1:-${here}/..}
+nix_dir=$(cd -- "${nix_dir}" && pwd -P)
+script="${nix_dir}/scripts/bootstrap-mq-config.sh"
+template_src="${nix_dir}/pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml"
+work=$(mktemp -d "${TMPDIR:-/tmp}/bootstrap-mq-config-test.XXXXXX")
+trap 'rm -rf "${work}"' EXIT
+work=$(cd -- "${work}" && pwd -P)
+
+pass=0
+fail=0
+ok() {
+  pass=$((pass + 1))
+  echo "  ok   $1"
+}
+ng() {
+  fail=$((fail + 1))
+  echo "  FAIL $1"
+  if [[ -n ${2:-} ]]; then
+    echo "       ${2//$'\n'/$'\n'       }"
+  fi
+}
+
+new_case() {
+  local c="${work}/$1"
+  mkdir -p "${c}/home" "${c}/private" "${c}/repo/nix/scripts" \
+    "${c}/repo/nix/pkgs/pjp-tools/crates/pjp-mq/assets"
+  cat -- "${script}" >"${c}/repo/nix/scripts/bootstrap-mq-config.sh"
+  chmod +x "${c}/repo/nix/scripts/bootstrap-mq-config.sh"
+  cat -- "${template_src}" >"${c}/repo/nix/pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml"
+  echo "${c}"
+}
+
+run_case() {
+  local c=$1
+  shift
+  : >"${c}/warnings"
+  env HOME="${c}/home" DOTFILES_PRIVATE_DIR="${c}/private" \
+    DOTFILES_SETUP_WARNINGS="${c}/warnings" \
+    "${BASH}" "${c}/repo/nix/scripts/bootstrap-mq-config.sh" "$@" >"${c}/out" 2>"${c}/err" \
+    </dev/null
+  echo $? >"${c}/rc"
+}
+
+dst_of() {
+  printf '%s' "$1/home/.config/pjp/mq.toml"
+}
+
+detail() {
+  printf 'rc=%s\nout=%s\nerr=%s\nwarnings=%s' \
+    "$(cat "$1/rc")" "$(cat "$1/out")" "$(cat "$1/err")" "$(cat "$1/warnings")"
+}
+
+warned() {
+  local c=$1 want
+  shift
+  [[ $(cat "${c}/rc") == 0 ]] || return 1
+  for want in "$@"; do
+    grep -qF -- "${want}" "${c}/err" && grep -qF -- "${want}" "${c}/warnings" || return 1
+  done
+}
+
+echo "== bootstrap-mq-config.sh: ${script}"
+
+# 0. 既定テンプレートが存在する
+if [[ -s ${template_src} ]]; then
+  ok "既定テンプレート (user-mq.toml) がある"
+else
+  ng "既定テンプレートが無い: ${template_src}"
+fi
+
+# 1. private あり: 初回 symlink 作成と 2 回目の冪等性
+c=$(new_case private-link)
+mkdir -p "${c}/private/pjp"
+printf 'schema = 1\n[worker]\nidle_seconds = 300\n' >"${c}/private/pjp/mq.toml"
+run_case "${c}"
+dst=$(dst_of "${c}")
+if [[ $(cat "${c}/rc") == 0 && -L ${dst} && $(readlink -- "${dst}") == "${c}/private/pjp/mq.toml" && ! -s ${c}/err ]]; then
+  ok "private に pjp/mq.toml があれば symlink を張る"
+else
+  ng "private 初回" "$(detail "${c}")"
+fi
+run_case "${c}"
+if [[ $(cat "${c}/rc") == 0 && -L ${dst} && $(readlink -- "${dst}") == "${c}/private/pjp/mq.toml" ]] \
+  && grep -qF '同じです' "${c}/out"; then
+  ok "private 2 回目も冪等に同じ結果になる"
+else
+  ng "private 2 回目" "$(detail "${c}")"
+fi
+
+# 2. private なし: 既定テンプレートを通常ファイルとして置き、後に private が現れたら symlink へ自動昇格
+c=$(new_case fallback-then-upgrade)
+dst=$(dst_of "${c}")
+run_case "${c}" --dry-run
+if [[ $(cat "${c}/rc") == 0 && ! -e ${dst} ]] && grep -qF '[dry-run]' "${c}/out"; then
+  ok "--dry-run は何も書かない"
+else
+  ng "--dry-run" "$(detail "${c}")"
+fi
+run_case "${c}"
+if [[ $(cat "${c}/rc") == 0 && -f ${dst} && ! -L ${dst} && ! -s ${c}/err ]] \
+  && cmp -s "${dst}" "${template_src}"; then
+  ok "private にアクセスできないホストでは既定テンプレートを通常ファイルで置く"
+else
+  ng "private なし初回" "$(detail "${c}")"
+fi
+
+# テンプレート側だけが更新されたら追従する
+printf '\n# updated comment\n' >>"${c}/repo/nix/pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml"
+run_case "${c}"
+if [[ $(cat "${c}/rc") == 0 && -f ${dst} && ! -L ${dst} ]] \
+  && cmp -s "${dst}" "${c}/repo/nix/pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml"; then
+  ok "未編集のまま既定テンプレートが更新されたら新しい版へ追従する"
+else
+  ng "テンプレート更新追従" "$(detail "${c}")"
+fi
+
+# 後から dotfiles-private/pjp/mq.toml が現れたら衝突にせず symlink へ切り替える
+mkdir -p "${c}/private/pjp"
+printf 'schema = 1\n[[defaults]]\nmatch = ["example-user/*"]\n' >"${c}/private/pjp/mq.toml"
+run_case "${c}"
+if [[ $(cat "${c}/rc") == 0 && -L ${dst} && $(readlink -- "${dst}") == "${c}/private/pjp/mq.toml" && ! -s ${c}/err ]]; then
+  ok "未編集の既定テンプレートは private 取得後に自動で symlink へ昇格する"
+else
+  ng "private 昇格" "$(detail "${c}")"
+fi
+
+# 3. 非 private ホストでの手書き編集は警告なしで維持し、--force で退避してテンプレートへ戻せる
+c=$(new_case non-private-local-edit)
+dst=$(dst_of "${c}")
+run_case "${c}"
+custom=$'schema = 1\n[[defaults]]\nmatch = ["example-org/app"]\n[defaults.merge]\nmode = "shadow"\n'
+printf '%s' "${custom}" >"${dst}"
+run_case "${c}"
+if [[ $(cat "${c}/rc") == 0 && ! -s ${c}/err && ! -s ${c}/warnings && $(cat "${dst}") == "${custom%$'\n'}" ]]; then
+  ok "非 private ホストの手書き変更は上書きせず警告も出さない"
+else
+  ng "非 private 手書き維持" "$(detail "${c}")"
+fi
+run_case "${c}" --force
+baks=("${dst}".dotfiles-bak-*)
+if [[ $(cat "${c}/rc") == 0 && -f ${baks[0]} && $(cat "${baks[0]}") == "${custom%$'\n'}" ]] \
+  && cmp -s "${dst}" "${template_src}"; then
+  ok "非 private ホストでも --force で退避して既定テンプレートへ戻せる"
+else
+  ng "非 private --force" "$(detail "${c}")"
+fi
+
+# 4. private ホストでの手書きファイル衝突は警告して保護し、--force で退避して張り替える
+c=$(new_case private-conflict)
+dst=$(dst_of "${c}")
+mkdir -p "${c}/private/pjp" "$(dirname "${dst}")"
+printf 'schema = 1\n[worker]\nidle_seconds = 120\n' >"${c}/private/pjp/mq.toml"
+printf 'schema = 1\n[merge]\nmode = "delegate"\n' >"${dst}"
+run_case "${c}"
+if warned "${c}" "手元で変更されたファイルがあるので張りません" "--force" \
+  && [[ -f ${dst} && ! -L ${dst} ]]; then
+  ok "private ホストの手書きファイルは上書きせず警告とまとめに残す"
+else
+  ng "private 衝突保護" "$(detail "${c}")"
+fi
+run_case "${c}" --force
+baks=("${dst}".dotfiles-bak-*)
+if [[ $(cat "${c}/rc") == 0 && -L ${dst} && $(readlink -- "${dst}") == "${c}/private/pjp/mq.toml" && -f ${baks[0]} ]]; then
+  ok "private ホストの衝突は --force で退避して symlink に張り替える"
+else
+  ng "private --force" "$(detail "${c}")"
+fi
+
+# 5. private の symlink が張られた後に dotfiles-private が見えないときは消さずに警告して残す
+c=$(new_case missing-private-keeps-link)
+dst=$(dst_of "${c}")
+mkdir -p "${c}/private/pjp"
+printf 'schema = 1\n' >"${c}/private/pjp/mq.toml"
+run_case "${c}"
+rm -rf "${c}/private/pjp"
+run_case "${c}"
+if warned "${c}" "dotfiles-private の pjp/mq.toml が見つかりません" \
+  && [[ -L ${dst} && $(readlink -- "${dst}") == "${c}/private/pjp/mq.toml" ]]; then
+  ok "private 取り損ね時は既存 symlink を消さずに警告して残す"
+else
+  ng "private 取り損ね" "$(detail "${c}")"
+fi
+
+# 6. 知らない引数は exit 2
+c=$(new_case bad-arg)
+run_case "${c}" --unknown
+if [[ $(cat "${c}/rc") == 2 ]]; then
+  ok "知らない引数は exit 2 で落ちる"
+else
+  ng "知らない引数" "$(detail "${c}")"
+fi
+
+# 7. setup.sh の手順順で bootstrap-dotfiles-private の後に来る
+o="${work}/order"
+mkdir -p "${o}/repo/nix/scripts" "${o}/repo/nix/hosts" "${o}/home"
+for f in setup.sh bootstrap-dotfiles-private.sh; do
+  cp -- "${nix_dir}/scripts/${f}" "${o}/repo/nix/scripts/${f}"
+done
+cat -- "${script}" >"${o}/repo/nix/scripts/bootstrap-mq-config.sh"
+chmod +x "${o}/repo/nix/scripts/bootstrap-mq-config.sh"
+printf '{ mkHome }:\n{\n  testhost = mkHome {\n    username = "test";\n  };\n}\n' >"${o}/repo/nix/hosts/default.nix"
+listed=$(env HOME="${o}/home" TMPDIR="${work}" "${BASH}" "${o}/repo/nix/scripts/setup.sh" --list 2>&1 </dev/null)
+ids=$(awk '$1 ~ /^bootstrap-/ { print $1 }' <<<"${listed}")
+if [[ ${ids} == $'bootstrap-dotfiles-private\nbootstrap-mq-config' ]]; then
+  ok "setup の手順の並びで、bootstrap-dotfiles-private の後に来る"
+else
+  ng "setup の手順の並び" "${listed}"
+fi
+
+echo "== ${pass} passed, ${fail} failed"
+[[ ${fail} == 0 ]]

@@ -7,6 +7,7 @@ use pjp_core::process::Cmd;
 use pjp_core::{Error, Result};
 use pjp_hc_child::hc::{Hc, Runner, label_of};
 use pjp_hc_child::mark::{LABEL_ROLE, LABEL_TICKET};
+use pjp_hc_child::orca::{self, Orca};
 
 use crate::model::{CallerInfo, RepoKey};
 
@@ -66,6 +67,14 @@ impl Me {
             }
         } else if r.env("ORCA_WORKTREE_ID").is_some() {
             "orca".clone_into(&mut caller.via);
+            caller.terminal = orca::terminal_handle(r);
+            match Orca::with_timeout(r, TIMEOUT).and_then(|o| o.current()) {
+                Ok(w) => {
+                    caller.ticket = orca::ticket_of_worktree(&w);
+                    role = Ok(orca::is_child_worktree(&w).then(|| "child".to_owned()));
+                }
+                Err(e) => role = Err(e.message().to_owned()),
+            }
         } else if r.env("T3CODE_THREAD_ID").is_some() {
             "t3".clone_into(&mut caller.via);
         }
@@ -75,12 +84,24 @@ impl Me {
     /// 依頼 (承認の届け出) を出してよい会話か。
     pub fn may_submit(&self) -> Result<()> {
         match &self.role {
-            Err(why) => Err(Error::failure(format!(
-                "この端末の役割を確かめられないので依頼しない ({why})。hc が答えるようになってから打ち直す"
-            ))),
+            Err(why) => {
+                let cli = if self.caller.via == "orca" {
+                    "orca"
+                } else {
+                    "hc"
+                };
+                Err(Error::failure(format!(
+                    "この端末の役割を確かめられないので依頼しない ({why})。{cli} が答えるようになってから打ち直す"
+                )))
+            }
             Ok(Some(role)) if NOT_APPROVERS.contains(&role.as_str()) => {
+                let who = if self.caller.via == "orca" {
+                    "Orca の子 worktree".to_owned()
+                } else {
+                    format!("{LABEL_ROLE}={role}")
+                };
                 Err(Error::config(format!(
-                    "この会話 ({LABEL_ROLE}={role}) からは依頼しない。merge と release の承認はユーザーと話している会話 (指揮役) が受けて打つ。子は PR を報告して待つ"
+                    "この会話 ({who}) からは依頼しない。merge と release の承認はユーザーと話している会話 (指揮役) が受けて打つ。子は PR を報告して待つ"
                 )))
             }
             Ok(_) => Ok(()),
@@ -169,7 +190,8 @@ mod tests {
     //! - PR は番号・owner/repo#番号・URL で渡せる
 
     use super::*;
-    use crate::testutil::{Fake, World, ok};
+    use crate::testutil::{Fake, World, fail, ok};
+    use serde_json::json;
 
     #[test]
     fn children_and_workers_do_not_approve() {
@@ -194,6 +216,110 @@ mod tests {
     }
 
     #[test]
+    fn orca_hub_identifies_handle_and_ticket_and_blocks_children_and_errors() {
+        let orca_fake = |wt: serde_json::Value| {
+            Fake::new(move |argv| {
+                let line = argv.join(" ");
+                if line.ends_with("config --get pjp.hub.skill") {
+                    ok("pjp-orca-hub\n")
+                } else if line.ends_with("rev-parse --show-toplevel") {
+                    ok("/w/o\n")
+                } else if line.contains("worktree current") {
+                    ok(&json!({"ok": true, "result": {"worktree": wt}}).to_string())
+                } else {
+                    panic!("{line}")
+                }
+            })
+            .env("ORCA_WORKTREE_ID", "r0::/w/o")
+        };
+
+        // 1. Orca ハブ (parentWorktreeId なし) + ORCA_TERMINAL_HANDLE あり
+        let f = orca_fake(json!({
+            "id": "r0::/w/o",
+            "displayName": "ABC-7 Orca ハブ",
+            "parentWorktreeId": null,
+        }))
+        .env("ORCA_TERMINAL_HANDLE", "term_hub");
+        let me = Me::look(&f);
+        assert_eq!(me.caller.via, "orca");
+        assert_eq!(me.caller.terminal.as_deref(), Some("term_hub"));
+        assert_eq!(me.caller.ticket.as_deref(), Some("ABC-7"));
+        assert_eq!(me.caller.key(), "orca:host-a/term_hub");
+        assert_eq!(me.role, Ok(None));
+        me.may_submit().unwrap();
+
+        // 2. ORCA_TERMINAL_HANDLE が未設定・空・空白のみ → terminal は None、ticket や worktree にフォールバック
+        for handle in [None, Some(""), Some("   ")] {
+            let f = orca_fake(json!({
+                "id": "r0::/w/o",
+                "displayName": "ABC-7 Orca ハブ",
+            }));
+            let f = match handle {
+                Some(h) => f.env("ORCA_TERMINAL_HANDLE", h),
+                None => f,
+            };
+            let me = Me::look(&f);
+            assert_eq!(me.caller.terminal, None, "{handle:?}");
+            assert_eq!(me.caller.key(), "ticket:ABC-7", "{handle:?}");
+            me.may_submit().unwrap();
+        }
+        // handle もチケットも無い Orca ハブは worktree パスの鍵になる
+        let f = orca_fake(json!({"id": "r0::/w/o", "displayName": "ハブ"}));
+        let me = Me::look(&f);
+        assert_eq!(me.caller.terminal, None);
+        assert_eq!(me.caller.ticket, None);
+        assert_eq!(me.caller.key(), "dir:host-a:/w/o");
+        me.may_submit().unwrap();
+
+        // 3. Orca の子 worktree (parentWorktreeId あり) → role = "child" で submit 拒否
+        let f = orca_fake(json!({
+            "id": "r1::/w/c",
+            "displayName": "ABC-8 子作業",
+            "parentWorktreeId": "r0::/w/o",
+        }))
+        .env("ORCA_TERMINAL_HANDLE", "term_child");
+        let child = Me::look(&f);
+        assert_eq!(child.caller.ticket.as_deref(), Some("ABC-8"));
+        assert_eq!(child.role, Ok(Some("child".to_owned())));
+        let e = child.may_submit().unwrap_err();
+        assert_eq!(e.code(), pjp_core::exit::CONFIG);
+        assert!(
+            e.message().contains("Orca の子 worktree") && e.message().contains("指揮役"),
+            "{e}"
+        );
+
+        // 4. orca CLI 取得失敗・orca 不在 → 役割不明として安全側で拒否
+        let err_fake = Fake::new(|argv| {
+            let line = argv.join(" ");
+            if line.contains("worktree current") {
+                fail(
+                    1,
+                    r#"{"ok":false,"error":{"code":"RUNTIME_OFFLINE","message":"orca down"}}"#,
+                )
+            } else {
+                fail(1, "")
+            }
+        })
+        .env("ORCA_WORKTREE_ID", "r0::/w/o")
+        .env("ORCA_TERMINAL_HANDLE", "term_hub");
+        let unknown = Me::look(&err_fake);
+        assert_eq!(unknown.caller.terminal.as_deref(), Some("term_hub"));
+        let e = unknown.may_submit().unwrap_err();
+        assert_eq!(e.code(), pjp_core::exit::FAILURE);
+        assert!(
+            e.message().contains("役割を確かめられない") && e.message().contains("orca が答える"),
+            "{e}"
+        );
+
+        let missing = Fake::new(|_| fail(1, ""))
+            .without("orca")
+            .env("ORCA_WORKTREE_ID", "r0::/w/o");
+        let e = Me::look(&missing).may_submit().unwrap_err();
+        assert_eq!(e.code(), pjp_core::exit::FAILURE);
+        assert!(e.message().contains("役割を確かめられない"), "{e}");
+    }
+
+    #[test]
     fn looks_at_the_hub_and_the_place() {
         let f = Fake::new(|argv| {
             let line = argv.join(" ");
@@ -201,16 +327,22 @@ mod tests {
                 ok("pjp-orca-hub\n")
             } else if line.ends_with("rev-parse --show-toplevel") {
                 ok("/w/o\n")
+            } else if line.contains("worktree current") {
+                ok(&json!({"ok": true, "result": {"worktree": {"id": "r0::/w/o", "displayName": "ハブ"}}})
+                    .to_string())
             } else {
                 panic!("{line}")
             }
         })
-        .env("ORCA_WORKTREE_ID", "x");
+        .env("ORCA_WORKTREE_ID", "x")
+        .env("ORCA_TERMINAL_HANDLE", "term_o");
         let me = Me::look(&f).caller;
         assert_eq!(me.via, "orca");
+        assert_eq!(me.terminal.as_deref(), Some("term_o"));
         assert_eq!(me.flavor.as_deref(), Some("orca"));
         assert_eq!(me.worktree.as_deref(), Some("/w/o"));
         assert_eq!(me.machine.as_deref(), Some("host-a"));
+        assert_eq!(me.key(), "orca:host-a/term_o");
         let t3 = Me::look(&World::default().fake().env("T3CODE_THREAD_ID", "x")).caller;
         assert_eq!((t3.via.as_str(), t3.flavor), ("t3", None));
         let cli = Me::look(&World::default().fake());

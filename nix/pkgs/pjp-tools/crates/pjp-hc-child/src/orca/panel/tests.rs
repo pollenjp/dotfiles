@@ -56,10 +56,14 @@ fn respond(a: &[String], cc_pages: &Output) -> Output {
     }
 }
 
+/// Orca の会話 (会話の id の env は無い)。
+fn orca_fake(cc_pages: Output) -> Fake {
+    Fake::new(move |a| respond(a, &cc_pages)).env("ORCA_WORKTREE_ID", "r0::/w/hub")
+}
+
+/// Orca の Claude Code の会話。
 fn fake(cc_pages: Output) -> Fake {
-    Fake::new(move |a| respond(a, &cc_pages))
-        .env("ORCA_WORKTREE_ID", "r0::/w/hub")
-        .env("CLAUDE_CODE_SESSION_ID", SESSION)
+    orca_fake(cc_pages).env("CLAUDE_CODE_SESSION_ID", SESSION)
 }
 
 fn published() -> Output {
@@ -77,23 +81,50 @@ fn mark(f: &Fake, args: &[&str]) -> (u8, String, String) {
     )
 }
 
+/// `pjp mark hook <event>` の (終了コード, stdout, stderr)。
+fn hook(f: &Fake, event: &str) -> (u8, String, String) {
+    mark(f, &["hook", event])
+}
+
+/// Claude Code の会話の stop (stdout は空)。
 fn hook_stop(f: &Fake) -> (u8, String) {
-    let args = vec!["hook".to_owned(), "stop".to_owned()];
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    let code = crate::mark::main(f, &args, &mut out, &mut err);
-    assert!(out.is_empty(), "hook は stdout に何も出さない");
-    (code, String::from_utf8_lossy(&err).into_owned())
+    let (code, out, err) = hook(f, "stop");
+    assert_eq!(out, "", "Claude Code の hook は stdout に何も出さない");
+    (code, err)
 }
 
 fn write_panel(f: &Fake, body: &str) -> PathBuf {
-    let p = f
-        .base()
-        .join("scratch")
+    write_panel_in(f, "scratch", body)
+}
+
+/// scratchpad `scratch` (砂場の中の `/` 区切り) に正本を書く。
+fn write_panel_in(f: &Fake, scratch: &str, body: &str) -> PathBuf {
+    let p = scratch
+        .split('/')
+        .fold(f.base().to_path_buf(), |p, c| p.join(c))
         .join("hub-panel")
         .join("panel.json");
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     std::fs::write(&p, body).unwrap();
     p
+}
+
+/// cc-pages panel に渡した `--session` の値 (打った順)。
+fn sessions(f: &Fake) -> Vec<String> {
+    f.calls()
+        .iter()
+        .filter(|c| c[0].ends_with("cc-pages"))
+        .map(|c| c[3].clone())
+        .collect()
+}
+
+/// session の控えに残る正本。
+fn remembered(f: &Fake, session: &str) -> Option<String> {
+    let p = f
+        .base()
+        .join(format!("state/pjp/orca-panel/{session}.json"));
+    let v: Value = serde_json::from_slice(&std::fs::read(p).ok()?).unwrap();
+    v["file"].as_str().map(str::to_owned)
 }
 
 const PANEL: &str = r#"{
@@ -279,14 +310,7 @@ fn mark_panel_rejects_broken_json_before_publishing() {
 }
 
 #[test]
-fn mark_panel_needs_an_absolute_path_and_skips_without_session() {
-    // session id が無い (Claude Code の会話でない): Orca の出し先は cc-pages だけなので、何も打たずに note で 0
-    let f = Fake::new(|a| respond(a, &published())).env("ORCA_WORKTREE_ID", "r0::/w/hub");
-    let file = write_panel(&f, PANEL);
-    let (code, _, err) = mark(&f, &["panel", file.to_str().unwrap()]);
-    assert_eq!(code, OK);
-    assert!(err.contains("session id が無い"), "{err}");
-    assert!(f.calls().is_empty());
+fn mark_panel_needs_an_absolute_path_and_a_usable_session() {
     let f = fake(published());
     assert_eq!(mark(&f, &["panel", "panel.json"]).0, CONFIG);
     assert_eq!(mark(&f, &["panel", "/a", "--session", "../x"]).0, CONFIG);
@@ -369,14 +393,153 @@ fn hook_stop_skips_cc_pages_known_to_lack_panel() {
     );
 }
 
+/// 会話の id (Antigravity・Codex CLI)。
+const CONV: &str = "0a1b2c3d-1111-2222-3333-444455556666";
+
+/// Antigravity の Stop の入力 (agy 1.6.4 で書き出した欄のうち、読むもの)。
+fn agy_stop(conversation: &str, root: &str, reason: &str) -> Vec<u8> {
+    json!({
+        "hookEventName": "Stop", "conversationId": conversation, "rootConversationId": root,
+        "continuationActive": false, "terminationReason": reason, "fullyIdle": true,
+    })
+    .to_string()
+    .into_bytes()
+}
+
+/// Codex CLI の Stop の入力。
+fn codex_stop(session: &str) -> Vec<u8> {
+    json!({
+        "hook_event_name": "Stop", "session_id": session, "turn_id": "turn-1", "model": "m1",
+        "permission_mode": "default", "stop_hook_active": false,
+    })
+    .to_string()
+    .into_bytes()
+}
+
+const ALLOW: &str = "{\"decision\":\"allow\"}\n";
+
+/// 正本のタイトルを変えて hook を打ち、出し直した先の session を返す (出し直さなければ None)。
+fn stop_after_edit(f: &Fake, scratch: &str, want_out: &str) -> Option<String> {
+    let before = sessions(f).len();
+    write_panel_in(f, scratch, &PANEL.replace("ハブ: 例", "ハブ: 例 2"));
+    let (code, out, err) = hook(f, "stop");
+    assert_eq!((code, out.as_str()), (OK, want_out), "{err}");
+    let all = sessions(f);
+    assert!(all.len() <= before + 1, "{all:?}");
+    all.get(before).cloned()
+}
+
 #[test]
-fn hook_prompt_does_nothing_in_orca() {
-    let f = fake(published()).stdin(br#"{"session_id": "sess-1", "prompt": "hi"}"#);
-    let args = vec!["hook".to_owned(), "prompt".to_owned()];
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    assert_eq!(crate::mark::main(&f, &args, &mut out, &mut err), OK);
-    assert!(out.is_empty());
-    assert!(f.calls().is_empty());
+fn agy_conversation_publishes_to_its_conversation_id() {
+    // Antigravity の scratchpad は会話の dir の中なので、env が無くても正本のパスから会話の id が決まる
+    let scratch = format!(".gemini/antigravity-cli/brain/{CONV}/scratch");
+    let f = orca_fake(published())
+        .env("ORCA_TERMINAL_HANDLE", "term_a1")
+        .stdin(&agy_stop(CONV, CONV, "NO_TOOL_CALL"));
+    let file = write_panel_in(&f, &scratch, PANEL);
+    let (code, out, err) = mark(&f, &["panel", file.to_str().unwrap()]);
+    assert_eq!(code, OK, "{err}");
+    assert_eq!(out.lines().last(), Some(URL), "{out}");
+    assert_eq!(sessions(&f), [CONV]);
+    assert_eq!(remembered(&f, CONV).as_deref(), file.to_str());
+    // ターンの終わりは、入力の conversationId で控えを引いて出し直す
+    assert_eq!(stop_after_edit(&f, &scratch, ALLOW).as_deref(), Some(CONV));
+}
+
+#[test]
+fn agy_subagents_and_stopped_turns_do_not_republish() {
+    // 控えが会話の id のものでも、端末の鍵のもの (subagent も同じ端末の env を持つ) でも同じ
+    for (scratch, session) in [
+        (format!("brain/{CONV}/scratch"), CONV),
+        ("scratch".to_owned(), "orca-term-a1"),
+    ] {
+        for input in [
+            agy_stop("sub-1", CONV, "NO_TOOL_CALL"),
+            agy_stop(CONV, CONV, "USER_CANCELED"),
+            agy_stop(CONV, CONV, "ERROR"),
+        ] {
+            let f = orca_fake(published())
+                .env("ORCA_TERMINAL_HANDLE", "term_a1")
+                .stdin(&input);
+            let file = write_panel_in(&f, &scratch, PANEL);
+            assert_eq!(mark(&f, &["panel", file.to_str().unwrap()]).0, OK);
+            assert_eq!(sessions(&f), [session]);
+            let calls = f.calls().len();
+            assert_eq!(stop_after_edit(&f, &scratch, ALLOW), None);
+            assert_eq!(f.calls().len(), calls, "{:?}", f.lines());
+        }
+    }
+}
+
+#[test]
+fn codex_conversation_publishes_to_its_thread_id() {
+    let f = orca_fake(published())
+        .env("CODEX_THREAD_ID", CONV)
+        .stdin(&codex_stop(CONV));
+    let file = write_panel(&f, PANEL);
+    assert_eq!(mark(&f, &["panel", file.to_str().unwrap()]).0, OK);
+    assert_eq!(sessions(&f), [CONV]);
+    assert_eq!(
+        stop_after_edit(&f, "scratch", "{}\n").as_deref(),
+        Some(CONV)
+    );
+}
+
+#[test]
+fn without_a_conversation_id_the_terminal_or_worktree_names_the_page() {
+    // worktree の id (r0::/w/hub) の SHA-256 の頭 16 桁
+    let worktree = "orca-wt-e2de53377c96804e";
+    for (handle, want) in [
+        // cc-pages は `_` を断るので `-` にする
+        (Some("term_a1-b2"), "orca-term-a1-b2"),
+        (None, worktree),
+    ] {
+        // hook の入力には会話の id があるが、その控えは無い: 出した時の鍵で引き、同じ会話のトップに出し直す
+        for (input, out) in [
+            (agy_stop(CONV, CONV, "NO_TOOL_CALL"), ALLOW),
+            (codex_stop(CONV), "{}\n"),
+            (br#"{"hook_event_name": "Stop"}"#.to_vec(), ""),
+        ] {
+            let f = orca_fake(published()).stdin(&input);
+            let f = match handle {
+                Some(h) => f.env("ORCA_TERMINAL_HANDLE", h),
+                None => f,
+            };
+            let file = write_panel(&f, PANEL);
+            let (code, _, err) = mark(&f, &["panel", file.to_str().unwrap()]);
+            assert_eq!((code, err.as_str()), (OK, ""));
+            assert_eq!(sessions(&f), [want]);
+            assert_eq!(stop_after_edit(&f, "scratch", out).as_deref(), Some(want));
+        }
+    }
+}
+
+#[test]
+fn hook_prefers_the_record_of_its_own_conversation() {
+    // 同じ端末で、前の会話が端末の鍵で出した控えがあっても、自分の会話の控えを先に見る
+    let f = orca_fake(published())
+        .env("ORCA_TERMINAL_HANDLE", "term_a1")
+        .stdin(&agy_stop(CONV, CONV, "NO_TOOL_CALL"));
+    let old = write_panel_in(&f, "old", PANEL);
+    assert_eq!(mark(&f, &["panel", old.to_str().unwrap()]).0, OK);
+    let scratch = format!("brain/{CONV}/scratch");
+    let file = write_panel_in(&f, &scratch, PANEL);
+    assert_eq!(mark(&f, &["panel", file.to_str().unwrap()]).0, OK);
+    assert_eq!(sessions(&f), ["orca-term-a1", CONV]);
+    assert_eq!(stop_after_edit(&f, &scratch, ALLOW).as_deref(), Some(CONV));
+}
+
+#[test]
+fn stop_answers_in_the_form_of_each_agent_without_a_panel() {
+    for (input, want) in [
+        (br#"{"session_id": "sess-1"}"#.to_vec(), ""),
+        (agy_stop(CONV, CONV, "NO_TOOL_CALL"), ALLOW),
+        (codex_stop(CONV), "{}\n"),
+    ] {
+        let f = fake(published()).stdin(&input);
+        assert_eq!(hook(&f, "stop"), (OK, want.to_owned(), String::new()));
+        assert!(f.calls().is_empty(), "{:?}", f.lines());
+    }
 }
 
 #[test]
@@ -416,4 +579,118 @@ fn a_child_without_letter_or_ticket_is_seen_by_its_who() {
     );
     let (_, out, _) = mark(&f, &["panel", file.to_str().unwrap()]);
     assert!(!out.contains("済んだ子"), "{out}");
+}
+
+#[test]
+fn orca_panel_injects_mq_auto_markdown_and_republishes_on_change_without_touching_comment() {
+    use crate::hc::Runner;
+
+    let f = fake(published())
+        .env("ORCA_TERMINAL_HANDLE", "term_hub")
+        .stdin(br#"{"session_id": "sess-1", "hook_event_name": "Stop"}"#);
+    let now = f.now().unwrap();
+    let future = pjp_core::time::Timestamp {
+        secs: now.secs + 600,
+        nanos: 0,
+    };
+    let view_path = f
+        .state_dir()
+        .unwrap()
+        .join("mq/repos/github.com/example/other/view.json");
+    std::fs::create_dir_all(view_path.parent().unwrap()).unwrap();
+    let write_view = |waiting: &str, paused: bool| {
+        std::fs::write(
+            &view_path,
+            json!({
+                "schema": 1,
+                "updated_at": crate::mqbox::iso(now),
+                "repo": "github.com/example/other",
+                "paused": paused,
+                "lease": {
+                    "schema": 1,
+                    "owner": "orca:host-a/term_hub",
+                    "purpose": "release",
+                    "acquired_at": crate::mqbox::iso(now),
+                    "expires_at": crate::mqbox::iso(future),
+                    "reason": "release",
+                    "intent_ids": ["r1"]
+                },
+                "pending_merges": [{
+                    "pr": 42,
+                    "url": "https://github.com/example/other/pull/42",
+                    "head": "a".repeat(40),
+                    "state": "CI 待ち",
+                    "approved_at": crate::mqbox::iso(now),
+                    "expires_at": crate::mqbox::iso(future),
+                    "intent_ids": ["m1"],
+                    "callers": ["TKT-9 (term_hub)"]
+                }],
+                "pending_releases": [],
+                "waiting_reason": waiting,
+                "next_eval_at": null
+            })
+            .to_string(),
+        )
+        .unwrap();
+    };
+    write_view("CI 待ち", false);
+
+    let file = write_panel(&f, PANEL_NO_TREE);
+    let (code, _, err) = mark(&f, &["panel", file.to_str().unwrap()]);
+    assert_eq!(code, OK, "{err}");
+
+    let first = &sent(&f)[0];
+    assert!(pjp_panel_schema::check(first).is_empty(), "{first:#}");
+    let secs = first["sections"].as_array().unwrap();
+    let ids: Vec<&str> = secs
+        .iter()
+        .map(|s| s["id"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(ids, ["now", "qa", "work", "mq-auto"]);
+    assert_eq!(secs[3]["type"], "markdown");
+    let text = secs[3]["text"].as_str().unwrap();
+    assert!(text.contains("example/other"), "{text}");
+    assert!(text.contains("`#42`: CI 待ち"), "{text}");
+    assert!(text.contains("release: release"), "{text}");
+    // Orca の worktree.comment は一切書き換えない (worktree set を打たない)
+    assert!(
+        f.calls().iter().all(|c| !(c[0].ends_with("orca")
+            && c.get(1..3) == Some(&["worktree".to_owned(), "set".to_owned()]))),
+        "worktree.comment を触らない: {:?}",
+        f.lines()
+    );
+    // 正本 panel.json は書き換えない
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), PANEL_NO_TREE);
+
+    // 変化が無ければ hook stop は再送しない
+    assert_eq!(hook_stop(&f).0, OK);
+    assert_eq!(sent(&f).len(), 1);
+
+    // view.json が変化すれば hook stop が指紋差分を検知して再送する
+    write_view("止めてある", true);
+    assert_eq!(hook_stop(&f).0, OK);
+    let sent_after = sent(&f);
+    assert_eq!(sent_after.len(), 2);
+    let second_text = sent_after[1]["sections"][3]["text"].as_str().unwrap();
+    assert!(second_text.contains("[paused]"), "{second_text}");
+    assert!(second_text.contains("止めてある"), "{second_text}");
+
+    // 正本に既に id: "mq-auto" がある場合は正本を優先し、二重注入しない
+    let custom = r#"{
+  "title": "ハブ: 例",
+  "sections": [
+    {"type": "markdown", "id": "mq-auto", "title": "独自キュー", "text": "- 自前"}
+  ]
+}"#;
+    write_panel(&f, custom);
+    assert_eq!(mark(&f, &["panel", file.to_str().unwrap()]).0, OK);
+    let last = sent(&f).pop().unwrap();
+    let mq_secs: Vec<&Value> = last["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["id"] == "mq-auto")
+        .collect();
+    assert_eq!(mq_secs.len(), 1, "{last:#}");
+    assert_eq!(mq_secs[0]["text"], "- 自前");
 }

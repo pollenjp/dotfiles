@@ -19,7 +19,7 @@
 //! 写し (`sshd_allow`。ホストの値の `[sshd] allowUsers`・`allowFrom`) と、tailnet から開けるポートの写し (`sshd_ports`。ホストの値の
 //! `[sshd.tailnetTcpPorts]`) を置く。
 //!
-//! Windows にしか無い手順 (winget・ask-reason・link-picker・t3-code・claude-desktop・ghq・fzf・starship・mise・codex・agy・thorium・orca・glab・aws-cli・gcloud・chrome・1password) は WSL の wrapper を持たなかったので、判断は同じ型の Policy で
+//! Windows にしか無い手順 (winget・ask-reason・link-picker・t3-code・claude-desktop・ghq・fzf・starship・mise・codex・agy・thorium・orca・glab・aws-cli・gcloud・mupdf・chrome・1password) は WSL の wrapper を持たなかったので、判断は同じ型の Policy で
 //! 決め、ps1 の締めの行の文言と出力の印は試験が ps1 の字と突き合わせる。winget の portable の道具 (ntn・ghq・fzf・starship・mise) の ps1 は、
 //! 締めの行と見張りの行を
 //! 共通の枠 (`win/winget/WingetPortable.ps1`) が組むので、試験は枠の字に道具の表の値を入れてから突き合わせる。枠は、昇格した会話 (winget 1.30 以降) では
@@ -1601,6 +1601,55 @@ pub const SPECS: &[Ps1Spec] = &[
         output_fixes: &[(
             "PATH で dotfiles の gcloud より先に別の gcloud が引かれる",
             "上の ※ の行の dir の gcloud (公式インストーラなど) を外すか、その dir を PATH から外す (win/README.md の「Google Cloud CLI (gcloud)」)",
+        )],
+        install_notice: None,
+        sync_notice: None,
+        check_hang: Some("-Check はネットワークを使わないので、pwsh が止まっているかもしれない"),
+        leftover: None,
+        notices: &[],
+        alerts: &[],
+    },
+    // MuPDF (mutool。Windows にしか無い手順。WSL の setup には無い)。道具の switch windowsMupdf で on/off (almost・all で on、minimum で off)。
+    // 公式 Windows 配布 zip (mupdf-<版>-windows.zip) を curl.exe で取得し、dotfiles 側の固定 SHA-256 と照合してから
+    // %LOCALAPPDATA%\Programs\mupdf へ展開・ユーザー PATH へ追加する (UAC・常駐プロセスなし)。常駐しない CLI ツールのため版のずれも揃える (Policy::Sync)
+    Ps1Spec {
+        id: "mupdf",
+        order: 97,
+        title: "MuPDF (mutool) を固定した版 (公式 Windows zip + 固定 SHA-256) に揃える",
+        gate: Gate::Tool("windowsMupdf"),
+        script: "win/mupdf/Install-MuPDF.ps1",
+        command: "Install-MuPDF",
+        subject: "Windows の MuPDF (mutool)",
+        package: "MuPDF (公式 Windows 配布 zip)",
+        header: Header::Contains("MuPDF (mutool、"),
+        check_secs: 60,
+        // 約 90 MB の zip ダウンロード + 展開
+        install_secs: 600,
+        policy: Policy::Sync,
+        uac: false,
+        ok_text: "Windows の MuPDF (mutool) は、dotfiles で固定した版に揃っています。",
+        installed: &[
+            "Windows に MuPDF (mutool) を入れました (%LOCALAPPDATA%\\Programs\\mupdf に展開し、ユーザーの PATH に足しました)。新しい PowerShell から mutool と打てます。",
+        ],
+        synced: &[
+            "Windows の MuPDF (mutool) を揃えました (固定した版とユーザーの PATH が揃っています)。",
+        ],
+        manual_fix: &[
+            "PATH のずれや非対応アーキテクチャは揃える手順では直らない。上の ※ の行の手順で直す (win/README.md の「MuPDF (mutool)」)",
+        ],
+        sync_fix: &[
+            "揃えるには PowerShell で Install-MuPDF を打つか、dotfiles apply --steps mupdf を流し直す (入れ替えるときは、動いている mutool / mupdf を先に終わらせる)",
+        ],
+        releases_file: None,
+        ssh_relay: false,
+        sshd_keys: false,
+        one_password: false,
+        link_picker: false,
+        pjpd: false,
+        missing_blocked: None,
+        output_fixes: &[(
+            "PATH で dotfiles の mutool より先に別の mutool が引かれる",
+            "上の ※ の行の dir の mutool を外すか、その dir を PATH から外す (win/README.md の「MuPDF (mutool)」)",
         )],
         install_notice: None,
         sync_notice: None,
@@ -3635,18 +3684,23 @@ mod tests {
 
     /// runner が読む字を探す ps1 の字 (コメントを除く)。winget の portable の道具の入口 (共通の枠 win/winget/WingetPortable.ps1 を
     /// `. $frame` で読む) は、締めの行・見張りの行・状態の表の見出しを枠が組むので、枠の字の `$($Tool.Name)`・`$($Tool.Command)`・
-    /// `$($Tool.PackageId)` を入口の表の値 (と `$packageId` の行) に替えて足す
-    fn script_text(repo: &Path, script: &str) -> (String, bool) {
+    /// `$($Tool.PackageId)` を入口の表の値と `win/pins.json` の `package_id` に替えて足す
+    fn script_text(repo: &Path, id: &str, script: &str) -> (String, bool) {
         let text = ps1_code(&std::fs::read_to_string(repo.join(script)).unwrap());
         if !text.lines().any(|l| l.trim() == ". $frame") {
             return (text, false);
         }
+        let pins = crate::pins::load_root(&repo.join(crate::pins::PINS_REL)).unwrap();
+        let pkg_id = crate::pins::tool_entry(&pins, id)
+            .and_then(|t| t.get("package_id"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_else(|| panic!("win/pins.json に tools.{id}.package_id が無い"));
         let frame =
             ps1_code(&std::fs::read_to_string(repo.join("win/winget/WingetPortable.ps1")).unwrap());
         let filled = frame
             .replace("$($Tool.Name)", &table_value(&text, "Name"))
             .replace("$($Tool.Command)", &table_value(&text, "Command"))
-            .replace("$($Tool.PackageId)", &table_value(&text, "$packageId"));
+            .replace("$($Tool.PackageId)", pkg_id);
         (format!("{text}{filled}"), true)
     }
 
@@ -3666,12 +3720,12 @@ mod tests {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
         let framed: Vec<&str> = SPECS
             .iter()
-            .filter(|s| script_text(&repo, s.script).1)
+            .filter(|s| script_text(&repo, s.id, s.script).1)
             .map(|s| s.id)
             .collect();
         assert_eq!(framed, vec!["ntn", "ghq", "fzf", "starship", "mise"]);
         for s in SPECS {
-            let (text, framed) = script_text(&repo, s.script);
+            let (text, framed) = script_text(&repo, s.id, s.script);
             if framed {
                 let header = match s.header {
                     Header::Contains(h) | Header::LineStartsWith(h) => h,

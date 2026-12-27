@@ -7,8 +7,8 @@
 #
 # ## 確かめること
 #
-#   - 新規作成で、キー dotfiles-hooks (入口 bash-hooks.sh を PreToolUse・PostToolUse・PreInvocation に 1 件ずつ) と compact-guard (PreInvocation と
-#     Stop) が ~/.gemini/config/hooks.json に登録される。timeout は入口が hook 1 本を切る時間より長い (入口が隣にあるときだけ)
+#   - 新規作成で、キー dotfiles-hooks (入口 bash-hooks.sh を PreToolUse・PostToolUse・PreInvocation に 1 件ずつ)・compact-guard (PreInvocation と
+#     Stop)・child-watch (Stop) が ~/.gemini/config/hooks.json に登録される。timeout は入口が hook 1 本を切る時間より長い (入口が隣にあるときだけ)
 #   - 1 本ずつ登録した前の版のキーは消え、入口の 1 件に置き換わる
 #   - 2 回目の実行は冪等で書き換えず、バックアップも増えない
 #   - 既存の他キー (ユーザー定義 hook) と順序を維持し、古い dotfiles-* キーを掃除し、変更時に退避ファイルを作る
@@ -66,8 +66,8 @@ rc=$?
 hooks1="${h1}/.gemini/config/hooks.json"
 keys=$(jq -r 'keys_unsorted | join(",")' "${hooks1}")
 if [[ ${rc} == 0 ]] \
-  && [[ ${keys} == "dotfiles-hooks,dotfiles-compact-guard" ]]; then
-  ok "新規作成で dotfiles-hooks と dotfiles-compact-guard が登録される"
+  && [[ ${keys} == "dotfiles-hooks,dotfiles-compact-guard,dotfiles-child-watch" ]]; then
+  ok "新規作成で dotfiles-hooks・dotfiles-compact-guard・dotfiles-child-watch が登録される"
 else
   ng "新規作成" "rc=${rc} keys=${keys}"
 fi
@@ -77,6 +77,13 @@ if [[ ${got_cg} == "${want_cg}" ]]; then
   ok "dotfiles-compact-guard に PreInvocation と Stop (timeout 10) が登録される"
 else
   ng "compact-guard の登録" "got=${got_cg}"
+fi
+want_cw='{"Stop":[{"type":"command","command":"pjp hub child-watch stop","timeout":10}]}'
+got_cw=$(jq -c '.["dotfiles-child-watch"]' "${hooks1}")
+if [[ ${got_cw} == "${want_cw}" ]]; then
+  ok "dotfiles-child-watch に Stop (timeout 10) が登録される"
+else
+  ng "child-watch の登録" "got=${got_cw}"
 fi
 hd="${h1}/.gemini/antigravity-cli/hooks"
 want_hooks=$(jq -cn --arg e "${hd}/bash-hooks.sh" '{
@@ -133,7 +140,7 @@ hooks2="${h2}/.gemini/config/hooks.json"
 first_two=$(jq -r 'keys_unsorted[0:2] | join(",")' "${hooks2}")
 dotfiles2=$(jq -r '[keys[] | select(startswith("dotfiles-"))] | join(",")' "${hooks2}")
 baks2=$(find "${h2}/.gemini/config" -maxdepth 1 -name 'hooks.json.bak.*' | wc -l)
-if [[ ${first_two} == "z-user-hook,a-user-hook" && ${dotfiles2} == "dotfiles-compact-guard,dotfiles-hooks" && ${baks2} -eq 1 ]] && ! grep -qF adapter "${hooks2}"; then
+if [[ ${first_two} == "z-user-hook,a-user-hook" && ${dotfiles2} == "dotfiles-child-watch,dotfiles-compact-guard,dotfiles-hooks" && ${baks2} -eq 1 ]] && ! grep -qF adapter "${hooks2}"; then
   ok "ユーザー定義キーと順序を維持し、古い dotfiles-* (1 本ずつの前の版の形も) を掃除して退避ファイルを作る"
 else
   ng "部分管理" "first_two=${first_two} dotfiles2=${dotfiles2} baks2=${baks2}"
@@ -183,7 +190,7 @@ hooks5="${h5}/.gemini/config/hooks.json"
 want=$(jq -cn --arg c "${op} --hook agy" '{PreToolUse: [{matcher: "run_command", hooks: [{type: "command", command: $c, timeout: 10}]}]}')
 if [[ ${rc} == 0 ]] && [[ $(jq -c '.["dotfiles-op-reason"]' "${hooks5}") == "${want}" ]] \
   && [[ $(jq -r 'keys_unsorted[0]' "${hooks5}") == z-user-hook ]] \
-  && [[ $(jq 'keys | length' "${hooks5}") == 4 ]]; then
+  && [[ $(jq 'keys | length' "${hooks5}") == 5 ]]; then
   ok "hook.enable が true なら、dotfiles-op-reason に run_command の <hook.command> --hook agy (timeout 10) を置き、ユーザーのキーを残す"
 else
   ng "op-reason の hook を置く" "rc=${rc} $(cat "${hooks5}")"
@@ -197,7 +204,7 @@ else
 fi
 op_state "${h5}" false ""
 HOME="${h5}" bash "${script}" >/dev/null 2>&1
-if [[ $(jq 'has("dotfiles-op-reason")' "${hooks5}") == false ]] && [[ $(jq 'keys | length' "${hooks5}") == 3 ]]; then
+if [[ $(jq 'has("dotfiles-op-reason")' "${hooks5}") == false ]] && [[ $(jq 'keys | length' "${hooks5}") == 4 ]]; then
   ok "hook.enable が false になれば dotfiles-op-reason を外す"
 else
   ng "op-reason の hook を外す" "$(cat "${hooks5}")"
@@ -242,7 +249,7 @@ want_ask=$(jq -cn --arg c "${ask} hook agy" '{
 first_dotfiles=$(jq -r '[keys[] | select(startswith("dotfiles-"))][0]' "${hooks7}")
 if [[ ${rc} == 0 ]] && [[ $(jq -c '.["dotfiles-ask-reason"]' "${hooks7}") == "${want_ask}" ]] \
   && [[ $(jq -r 'keys_unsorted[0]' "${hooks7}") == z-user-hook ]] \
-  && [[ $(jq 'keys | length' "${hooks7}") == 5 ]] \
+  && [[ $(jq 'keys | length' "${hooks7}") == 6 ]] \
   && [[ $(jq -c '.["ask-reason"].PreToolUse[0].hooks[0].command' "${hooks7}") == '"ask-reason hook agy"' ]] \
   && [[ ${first_dotfiles} == dotfiles-ask-reason ]]; then
   ok "hook.enable が true なら、dotfiles-ask-reason に run_command の <hook.command> hook agy を PreToolUse (timeout 90)・PostToolUse (timeout 30) で置き、ユーザーのキー (手で登録した ask-reason も) を残す (名前の順で dotfiles の hook の最初)"
@@ -264,7 +271,7 @@ chmod +x "${op}"
 op_state "${h7}" true "${op}"
 HOME="${h7}" bash "${script}" >/dev/null 2>&1
 if [[ $(jq -c '.["dotfiles-ask-reason"]' "${hooks7}") == "${want_ask}" ]] && [[ $(jq 'has("dotfiles-op-reason")' "${hooks7}") == true ]] \
-  && [[ $(jq -r '[keys[] | select(startswith("dotfiles-"))] | join(",")' "${hooks7}") == "dotfiles-ask-reason,dotfiles-compact-guard,dotfiles-hooks,dotfiles-op-reason" ]]; then
+  && [[ $(jq -r '[keys[] | select(startswith("dotfiles-"))] | join(",")' "${hooks7}") == "dotfiles-ask-reason,dotfiles-child-watch,dotfiles-compact-guard,dotfiles-hooks,dotfiles-op-reason" ]]; then
   ok "dotfiles-ask-reason と dotfiles-op-reason は並べて置け、名前の順で ask-reason → dotfiles-hooks (guard) → op-reason になる"
 else
   ng "ask-reason と op-reason を並べる" "$(cat "${hooks7}")"
@@ -272,7 +279,7 @@ fi
 op_state "${h7}" false ""
 ask_state "${h7}" false "${ask}"
 HOME="${h7}" bash "${script}" >/dev/null 2>&1
-if [[ $(jq 'has("dotfiles-ask-reason")' "${hooks7}") == false ]] && [[ $(jq 'keys | length' "${hooks7}") == 4 ]] \
+if [[ $(jq 'has("dotfiles-ask-reason")' "${hooks7}") == false ]] && [[ $(jq 'keys | length' "${hooks7}") == 5 ]] \
   && [[ $(jq 'has("ask-reason")' "${hooks7}") == true ]]; then
   ok "hook.enable が false になれば dotfiles-ask-reason を外す (手で登録した ask-reason のキーは残す)"
 else

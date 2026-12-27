@@ -4,7 +4,7 @@
 # hc の接続先 (Linux・WSL・macOS) 1 台に、dotfiles の setup を回線から切り離して流し、終わるまで待ってログを手元へ拾う。
 # 手元 (hc を打つ側。Windows なら Git Bash) で流す。向こうでは隣の target.sh を hc exec の標準入力で流す。
 #
-#   detached-apply.sh <machine> [--out <dir>]
+#   detached-apply.sh <machine> [--out <dir>] [--no-self-update]
 #
 # 1 回の hc exec を短く (60 秒ほど) して、線が切れても (手元の回線が変わった・hc の core が立て直った) 待ち直せるようにする。
 # setup そのものは向こうで切り離して動くので、線が切れても止まらない。
@@ -47,11 +47,12 @@ poll=${DOTFILES_APPLY_POLL:-10}
 limit=${DOTFILES_APPLY_LIMIT:-1800}
 
 usage() {
-  echo "使い方: $(basename "$0") <machine> [--out <dir>]"
+  echo "使い方: $(basename "$0") <machine> [--out <dir>] [--no-self-update]"
 }
 
 machine=""
 out_dir=""
+no_self_update=0
 while [[ $# -gt 0 ]]; do
   case $1 in
     --out)
@@ -61,6 +62,9 @@ while [[ $# -gt 0 ]]; do
       }
       out_dir=$2
       shift
+      ;;
+    --no-self-update)
+      no_self_update=1
       ;;
     -h | --help)
       usage
@@ -199,9 +203,13 @@ wait_idle() {
 }
 
 # 1. 起こす
+start_args=(start)
+if [[ ${no_self_update} == 1 ]]; then
+  start_args+=(--no-self-update)
+fi
 while :; do
   left || finish timeout
-  o=$(remote 120 start 2>&1)
+  o=$(remote 120 "${start_args[@]}" 2>&1)
   line=$(keyword_line "${o}")
   case ${line} in
     NO_DOTFILES_SETUP)

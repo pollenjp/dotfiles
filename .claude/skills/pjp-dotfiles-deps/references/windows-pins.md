@@ -48,7 +48,7 @@ vs-buildtools・rustup は「bootstrap の固定した版の新しい版が出�
   ユーザーに伝える (定期実行なら PR の本文に書く)
 - herdr-app を上げるときは、増えた・変わった既定のキーも同じ PR で `win/herdr-app/keys.json`・`keys.defaults.json` に写す (「固定した版を
   上げる」の 3。上げても既定のキーは足されないため)
-- winget の portable の道具 (`ntn`・`ghq`・`fzf`・`starship`・`mise`) は、`Install-*.ps1` の `$packageId` の行を残し、上げる版の manifest
+- winget の portable の道具 (`ntn`・`ghq`・`fzf`・`starship`・`mise`) は、`win/pins.json` の `tools.<名前>.package_id`・`version` を直し、上げる版の manifest
   (`microsoft/winget-pkgs` の `<ID>.installer.yaml`) の `Dependencies` が変わっていないかも見る。依存を入れる道具 (`--skip-dependencies` を
   付けない道具) に依存が増えたら、道具の表の `InstallerType` を `$null` にする (`win/README.md` の「道具を足す」の 3)
 - テスト (名前ごとの ps1 のテストと build) は `deps.toml` の `[[checks]]` にあり、依存の更新の skill が PR の前に流す
@@ -65,7 +65,7 @@ codex・herdr-core は `~/dotfiles/setup --self-update --update` で入る。PR 
 
 | 名前 | `dotfiles --self-update apply` のあと |
 | --- | --- |
-| `ntn`・`ghq`・`fzf`・`starship`・`mise`・`claude-code`・`codex`・`glab`・`aws-cli`・`gcloud`・`cua-driver` | runner が固定した版に揃える (UAC は出ない。昇格していない PowerShell で流す。昇格した会話では portable の道具が止まる)。その exe が動いていると ⚠ で止まるので、閉じてから `Install-<道具>` (名前は `Install-ClaudeCode`・`Install-CuaDriver` の形。claude-code は Claude Code の会話を全部閉じてから流す。mise は shims から起こした python などの間も動いている) |
+| `ntn`・`ghq`・`fzf`・`starship`・`mise`・`claude-code`・`codex`・`glab`・`aws-cli`・`gcloud`・`mupdf`・`cua-driver` | runner が固定した版に揃える (UAC は出ない。昇格していない PowerShell で流す。昇格した会話では portable の道具が止まる)。その exe が動いていると ⚠ で止まるので、閉じてから `Install-<道具>` (名前は `Install-ClaudeCode`・`Install-CuaDriver` の形。claude-code は Claude Code の会話を全部閉じてから流す。mise は shims から起こした python などの間も動いている) |
 | `agy`・`thorium`・`orca`・`tailscale` | 固定した版は、新しく入れるときの版。入っている版の方が新しければ揃っている扱い (下げない)。古ければ ⚠ が出るので、自動更新を待つ (agy・orca・tailscale) か、アプリを閉じてから、昇格していない PowerShell で `Install-<道具>` (`Install-Agy` の形。tailscale は UAC の確認が出て、上げる間は接続が切れる) |
 | `openssh` | ⚠ が出る (入れ替えるホスト (`windowsOpenssh`) だけ)。動いている `ssh.exe` を閉じてから `Install-OpenSSH` (UAC が 1 回出る)。sshd を入れたマシン (`windowsSshd`) では、続けて `Install-Sshd` で揃える (上げ直した MSI が 22 番の受信の許可を有効に戻す。SSH でつないだ会話は入れ直す間に切れる) |
 | `google-japanese-input` | ⚠ が出る。日本語入力を使っているアプリをできるだけ閉じてから `Install-GoogleJapaneseInput` (UAC の確認が出る) |

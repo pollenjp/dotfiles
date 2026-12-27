@@ -66,10 +66,8 @@ Test-Case '表の値はどれも 64 桁の小文字の 16 進' 0 { @((Get-TypeCl
 Test-Case '表の版はどれも X.Y.Z' 0 { @((Get-TypeClipboardReleases).Keys | Where-Object { "$_" -notmatch '^\d+\.\d+\.\d+$' }).Count }
 
 # -Version の既定値 (固定した版) が表にある。既定値は param の AST から読む (関数からは見えない)
-Test-Case '-Version の既定値は表にある' 'True' {
-    $ast = [Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$null)
-    $param = $ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'Version' }
-    (Get-TypeClipboardReleases).Contains($param.DefaultValue.Value)
+Test-Case 'win/pins.json の固定版は表にある' 'True' {
+    (Get-TypeClipboardReleases).Contains((Get-TypeClipboardDefaultVersion))
 }
 
 # Get-TypeClipboardDownloadUrl: 版ごとの Release の exe

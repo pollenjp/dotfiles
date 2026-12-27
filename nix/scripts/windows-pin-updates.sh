@@ -16,22 +16,21 @@
 # ## 対象
 #
 #   名前                    固定した版                                   新しい版を出す口
-#   openssh                 win/openssh/Install-OpenSSH.ps1              check-winget-version.sh --json
-#   google-japanese-input   win/google-japanese-input/Install-*.ps1      check-winget-version.sh --json
-#   ntn                     win/ntn/Install-Ntn.ps1                      check-winget-version.sh --json
+#   openssh                 win/pins.json (tools.openssh)                check-winget-version.sh --json
+#   google-japanese-input   win/pins.json (tools.google-japanese-input)  check-winget-version.sh --json
+#   ntn                     win/pins.json (tools.ntn)                    check-winget-version.sh --json
 #   claude-code             nix/pkgs/claude-code/releases.json           check-claude-code-version.sh --json
-#   tailscale               win/tailscale/Install-Tailscale.ps1          check-winget-version.sh --json
-#   ghq・fzf                win/ghq/Install-Ghq.ps1・win/fzf/Install-Fzf.ps1
-#                                                                        check-winget-version.sh --json
-#   starship                win/starship/Install-Starship.ps1            check-winget-version.sh --json
-#   mise                    win/mise/Install-Mise.ps1                    check-winget-version.sh --json
+#   tailscale               win/pins.json (tools.tailscale)              check-winget-version.sh --json
+#   ghq・fzf                win/pins.json (tools.ghq・tools.fzf)         check-winget-version.sh --json
+#   starship                win/pins.json (tools.starship)               check-winget-version.sh --json
+#   mise                    win/pins.json (tools.mise)                   check-winget-version.sh --json
 #   codex                   nix/pkgs/codex/releases.json                 check-codex-version.sh --json
-#   agy                     win/agy/Install-Agy.ps1                      check-winget-version.sh --json
-#   thorium                 win/thorium/Install-Thorium.ps1              check-winget-version.sh --json
-#   orca                    win/orca/Install-Orca.ps1                    check-winget-version.sh --json
-#   glab                    win/glab/Install-Glab.ps1                    check-winget-version.sh --json
-#   aws-cli                 win/aws-cli/Install-AwsCli.ps1               check-winget-version.sh --json
-#   gcloud                  win/gcloud/Install-Gcloud.ps1                check-gcloud-version.sh --json
+#   agy                     win/pins.json (tools.agy)                    check-winget-version.sh --json
+#   thorium                 win/pins.json (tools.thorium)                check-winget-version.sh --json
+#   orca                    win/pins.json (tools.orca)                   check-winget-version.sh --json
+#   glab                    win/pins.json (tools.glab)                   check-winget-version.sh --json
+#   aws-cli                 win/pins.json (tools.aws-cli)                check-winget-version.sh --json
+#   gcloud                  win/pins.json (tools.gcloud)                 check-gcloud-version.sh --json
 #   git・gh・pwsh・vs-buildtools・rustup
 #                           win/bootstrap/Install-Bootstrap.ps1          check-winget-version.sh --json
 #   herdr-app・herdr-core   nix/pkgs/herdr-core/releases.json            check-herdr-app-version.sh --json (1 回で 2 つ)
