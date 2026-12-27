@@ -1046,22 +1046,34 @@ impl WorkerCli {
     }
 }
 
+/// CLI 側の既定モデルを明示的に使うための `[release.worker].model` の特殊値 (`--model` 引数なしで起動)。
+pub const WORKER_MODEL_DEFAULT: &str = "default";
+
 /// release 専用ワーカーの effort (`[release.worker].effort`)。小さい順 (手元設定はより低い値への厳格化のみ可)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum WorkerEffort {
+    Low,
     Medium,
     High,
+    Xhigh,
     Max,
 }
 
 impl WorkerEffort {
-    pub const ALL: [WorkerEffort; 3] =
-        [WorkerEffort::Medium, WorkerEffort::High, WorkerEffort::Max];
+    pub const ALL: [WorkerEffort; 5] = [
+        WorkerEffort::Low,
+        WorkerEffort::Medium,
+        WorkerEffort::High,
+        WorkerEffort::Xhigh,
+        WorkerEffort::Max,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
+            WorkerEffort::Low => "low",
             WorkerEffort::Medium => "medium",
             WorkerEffort::High => "high",
+            WorkerEffort::Xhigh => "xhigh",
             WorkerEffort::Max => "max",
         }
     }
@@ -1112,10 +1124,14 @@ pub struct ReleaseWorkerConfig {
     pub enabled: bool,
     /// 1 日あたりの自動起動上限 (既定 3。0 なら起動不可)。
     pub daily_limit: u32,
-    /// 起動する CLI (省略時は既定/親に合わせる)。
+    /// 起動する CLI (省略時は `hub.toml` の `[child].default_cli` を参照し、未指定ならエスカレーション)。
     pub cli: Option<WorkerCli>,
-    /// 起動時の effort (既定 high)。
+    /// 起動する model (省略時は `hub.toml` の `[child.<cli>].model` を参照し、未指定ならエスカレーション。`"default"` で CLI 既定モデルを明示)。
+    pub model: Option<String>,
+    /// 起動時の effort (既定 high。未明示時は `hub.toml` の `default_effort` を参照)。
     pub effort: WorkerEffort,
+    /// 設定ファイル上で `effort` が明示指定されたか (`false` のときのみ `hub.toml` の `default_effort` が効く)。
+    pub effort_explicit: bool,
     /// 起動先の hc machine または Orca environment (省略時は自動/local)。
     pub machine: Option<String>,
     /// 起動バックエンド (`auto` 既定・`hc`・`orca`)。
@@ -1128,7 +1144,9 @@ impl Default for ReleaseWorkerConfig {
             enabled: false,
             daily_limit: DEFAULT_WORKER_DAILY_LIMIT,
             cli: None,
+            model: None,
             effort: WorkerEffort::High,
+            effort_explicit: false,
             machine: None,
             backend: WorkerBackend::Auto,
         }
@@ -1323,10 +1341,11 @@ const RELEASE_KEYS: [&str; 14] = [
     "allowed_pr_authors",
 ];
 /// `[release.worker]` に書けるキー。
-const RELEASE_WORKER_KEYS: [&str; 6] = [
+const RELEASE_WORKER_KEYS: [&str; 7] = [
     "enabled",
     "daily_limit",
     "cli",
+    "model",
     "effort",
     "machine",
     "backend",
@@ -1362,6 +1381,7 @@ struct Layer {
     worker_enabled: Option<bool>,
     worker_daily_limit: Option<u32>,
     worker_cli: Option<WorkerCli>,
+    worker_model: Option<String>,
     worker_effort: Option<WorkerEffort>,
     worker_machine: Option<String>,
     worker_backend: Option<WorkerBackend>,
@@ -1511,6 +1531,15 @@ fn machine_text(t: &toml::Table, at: &str, key: &str) -> Result<Option<String>> 
             } else {
                 Ok(s)
             }
+        })
+        .transpose()
+}
+
+fn worker_model_text(t: &toml::Table, at: &str, key: &str) -> Result<Option<String>> {
+    text(t, at, key)?
+        .map(|s| {
+            pjp_hc_child::child::rules::validate_model(s, &format!("{at} の {key}"))
+                .map(str::to_owned)
         })
         .transpose()
 }
@@ -1683,6 +1712,7 @@ impl Layer {
                     WorkerCli::from_name,
                     &WorkerCli::ALL.map(WorkerCli::name),
                 )?;
+                out.worker_model = worker_model_text(w, wat, "model")?;
                 out.worker_effort = named(
                     w,
                     wat,
@@ -1733,8 +1763,8 @@ pub const REPO_CONFIG: &str = ".pjp/mq.toml";
 /// 組み込み既定の由来名。
 pub const BUILTIN_ORIGIN: &str = "組み込み既定";
 
-/// 設定の全 28 キー (表示の順)。
-const ALL_CONFIG_KEYS: [&str; 28] = [
+/// 設定の全 29 キー (表示の順)。
+const ALL_CONFIG_KEYS: [&str; 29] = [
     "merge.mode",
     "merge.method",
     "merge.advisory_checks",
@@ -1757,6 +1787,7 @@ const ALL_CONFIG_KEYS: [&str; 28] = [
     "release.worker.enabled",
     "release.worker.daily_limit",
     "release.worker.cli",
+    "release.worker.model",
     "release.worker.effort",
     "release.worker.machine",
     "release.worker.backend",
@@ -1874,8 +1905,13 @@ fn overlay_layer(
         c.release.worker.cli = Some(v);
         mark("release.worker.cli");
     }
+    if let Some(v) = &l.worker_model {
+        c.release.worker.model = Some(v.clone());
+        mark("release.worker.model");
+    }
     if let Some(v) = l.worker_effort {
         c.release.worker.effort = v;
+        c.release.worker.effort_explicit = true;
         mark("release.worker.effort");
     }
     if let Some(v) = &l.worker_machine {
@@ -2264,7 +2300,7 @@ pub struct ResolvedConfig {
     pub applied_defaults: Vec<String>,
     /// `match` に一致したがフィルタまたは `.pjp/mq.toml` 存在により適用されなかったルール。
     pub skipped_defaults: Vec<SkippedDefaultRule>,
-    /// 全 28 設定キーの最終的な由来 (`key` -> 由来ラベル)。
+    /// 全 29 設定キーの最終的な由来 (`key` -> 由来ラベル)。
     pub origins: BTreeMap<&'static str, String>,
     /// 手元の全体設定・repo 別設定で実際に厳格化された変更の明細。
     pub tightened: Vec<String>,
@@ -2756,13 +2792,27 @@ fn tighten(
         }
         _ => {}
     }
+    match (&l.worker_model, &c.release.worker.model) {
+        (Some(m), None) => {
+            c.release.worker.model = Some(m.clone());
+            record_tight("release.worker.model", format!("未指定 → {m}"));
+        }
+        (Some(m), Some(r)) if m != r => {
+            loose("release.worker.model", "repo が model を決めている");
+        }
+        _ => {}
+    }
     if let Some(e) = l.worker_effort {
         if e > c.release.worker.effort {
             loose("release.worker.effort", "repo の effort より高い");
         } else if e < c.release.worker.effort {
             let prev = c.release.worker.effort.name();
             c.release.worker.effort = e;
+            c.release.worker.effort_explicit = true;
             record_tight("release.worker.effort", format!("{prev} → {}", e.name()));
+        } else if !c.release.worker.effort_explicit {
+            c.release.worker.effort_explicit = true;
+            record_tight("release.worker.effort", format!("未指定 → {}", e.name()));
         }
     }
     match (&l.worker_machine, &c.release.worker.machine) {
@@ -3733,17 +3783,23 @@ release_workflow = "other-pub.yml"
 
     #[test]
     fn release_worker_config_parsing_and_tighten_rules() {
+        assert_eq!(
+            WorkerEffort::ALL.map(WorkerEffort::name),
+            pjp_hc_child::child::rules::EFFORTS
+        );
         let repo = RepoKey::parse("owner/demo-repo").unwrap();
         // 省略時は安全な既定値
         let def = repo_config(Some("schema = 1\n[release]\nstrategy = \"bump-pr\"\n")).unwrap();
         assert!(!def.release.worker.enabled);
         assert_eq!(def.release.worker.daily_limit, 3);
         assert_eq!(def.release.worker.cli, None);
+        assert_eq!(def.release.worker.model, None);
         assert_eq!(def.release.worker.effort, WorkerEffort::High);
+        assert!(!def.release.worker.effort_explicit);
         assert_eq!(def.release.worker.machine, None);
         assert_eq!(def.release.worker.backend, WorkerBackend::Auto);
 
-        // 明示指定を全部読む
+        // 明示指定を全部読む (xhigh・model 含む)
         let c = repo_config(Some(
             r#"
 schema = 1
@@ -3753,7 +3809,8 @@ strategy = "bump-pr"
 enabled = true
 daily_limit = 5
 cli = "agy"
-effort = "max"
+model = "gemini-4-neon-xhigh"
+effort = "xhigh"
 machine = "box-a"
 backend = "orca"
 "#,
@@ -3762,9 +3819,31 @@ backend = "orca"
         assert!(c.release.worker.enabled);
         assert_eq!(c.release.worker.daily_limit, 5);
         assert_eq!(c.release.worker.cli, Some(WorkerCli::Agy));
-        assert_eq!(c.release.worker.effort, WorkerEffort::Max);
+        assert_eq!(
+            c.release.worker.model.as_deref(),
+            Some("gemini-4-neon-xhigh")
+        );
+        assert_eq!(c.release.worker.effort, WorkerEffort::Xhigh);
+        assert!(c.release.worker.effort_explicit);
         assert_eq!(c.release.worker.machine.as_deref(), Some("box-a"));
         assert_eq!(c.release.worker.backend, WorkerBackend::Orca);
+
+        // low・max・特殊な明示値 model = "default" も許可
+        let low_default = repo_config(Some(
+            "schema = 1\n[release.worker]\nmodel = \"default\"\neffort = \"low\"\n",
+        ))
+        .unwrap();
+        assert_eq!(
+            low_default.release.worker.model.as_deref(),
+            Some(WORKER_MODEL_DEFAULT)
+        );
+        assert_eq!(low_default.release.worker.effort, WorkerEffort::Low);
+        assert!(low_default.release.worker.effort_explicit);
+
+        let max_eff =
+            repo_config(Some("schema = 1\n[release.worker]\neffort = \"max\"\n")).unwrap();
+        assert_eq!(max_eff.release.worker.effort, WorkerEffort::Max);
+        assert!(max_eff.release.worker.effort_explicit);
 
         // daily_limit = 0 は許可 (起動不可として扱う)
         let zero = repo_config(Some(
@@ -3789,8 +3868,28 @@ backend = "orca"
                 "claude・agy・codex",
             ),
             (
-                "schema = 1\n[release.worker]\neffort = \"low\"\n",
-                "medium・high・max",
+                "schema = 1\n[release.worker]\nmodel = \"\"\n",
+                "空にできません",
+            ),
+            (
+                "schema = 1\n[release.worker]\nmodel = \"   \"\n",
+                "空にできません",
+            ),
+            (
+                "schema = 1\n[release.worker]\nmodel = \"-bad\"\n",
+                "- で始まる",
+            ),
+            (
+                "schema = 1\n[release.worker]\nmodel = \"model a\"\n",
+                "空白",
+            ),
+            (
+                "schema = 1\n[release.worker]\nmodel = \"model\\na\"\n",
+                "制御文字",
+            ),
+            (
+                "schema = 1\n[release.worker]\neffort = \"ultra\"\n",
+                "low・medium・high・xhigh・max",
             ),
             ("schema = 1\n[release.worker]\nmachine = \"a b\"\n", "空白"),
             (
@@ -3822,9 +3921,10 @@ effort = "medium"
         assert!(!got.release.worker.enabled);
         assert_eq!(got.release.worker.daily_limit, 2);
         assert_eq!(got.release.worker.effort, WorkerEffort::Medium);
+        assert!(got.release.worker.effort_explicit);
         assert!(notes.is_empty(), "{notes:?}");
 
-        // 手元設定の緩和は無視してわけを返す
+        // 手元設定の緩和は無視してわけを返す (model も repo 明示済みなら上書きしない)
         let looser = UserConfig::parse(
             r#"
 schema = 1
@@ -3832,6 +3932,7 @@ schema = 1
 enabled = true
 daily_limit = 10
 cli = "codex"
+model = "gpt-5-codex"
 effort = "max"
 machine = "box-b"
 backend = "hc"
@@ -3844,19 +3945,34 @@ backend = "hc"
         base.release.worker.effort = WorkerEffort::High;
         let (got, notes) = looser.apply(&repo, base.clone());
         assert_eq!(got, base);
-        assert_eq!(notes.len(), 6, "{notes:?}");
+        assert_eq!(notes.len(), 7, "{notes:?}");
 
-        // repo が cli / machine / backend 未指定 (auto) なら手元設定が効く
+        // repo が cli / model / machine / backend 未指定 (auto) なら手元設定が効く。
+        // effort 未明示の土台に手元で effort = "high" を明示すると effort_explicit = true になる。
         let fill = UserConfig::parse(
-            "schema = 1\n[release.worker]\ncli = \"codex\"\nmachine = \"box-c\"\nbackend = \"orca\"\n",
+            "schema = 1\n[release.worker]\ncli = \"codex\"\nmodel = \"gpt-5-codex\"\neffort = \"high\"\nmachine = \"box-c\"\nbackend = \"orca\"\n",
             "mq.toml",
         )
         .unwrap();
-        let (got, notes) = fill.apply(&repo, def);
+        let (got, notes) = fill.apply(&repo, def.clone());
         assert_eq!(got.release.worker.cli, Some(WorkerCli::Codex));
+        assert_eq!(got.release.worker.model.as_deref(), Some("gpt-5-codex"));
+        assert_eq!(got.release.worker.effort, WorkerEffort::High);
+        assert!(got.release.worker.effort_explicit);
         assert_eq!(got.release.worker.machine.as_deref(), Some("box-c"));
         assert_eq!(got.release.worker.backend, WorkerBackend::Orca);
         assert!(notes.is_empty(), "{notes:?}");
+
+        // effort 未明示の土台に手元で effort = "xhigh" (既定 high より高い) を書いても緩めず、effort_explicit も false のまま
+        let loose_eff = UserConfig::parse(
+            "schema = 1\n[release.worker]\neffort = \"xhigh\"\n",
+            "mq.toml",
+        )
+        .unwrap();
+        let (got, notes) = loose_eff.apply(&repo, def);
+        assert_eq!(got.release.worker.effort, WorkerEffort::High);
+        assert!(!got.release.worker.effort_explicit);
+        assert_eq!(notes.len(), 1, "{notes:?}");
     }
 
     #[test]
@@ -4331,7 +4447,8 @@ skip_main_ci_on_same_tree = false
 enabled = false
 daily_limit = 2
 cli = "agy"
-effort = "medium"
+model = "gemini-4-neon-high"
+effort = "xhigh"
 machine = "local"
 "#;
         let parsed = UserConfig::parse(ok_wide, "mq.toml").unwrap();
@@ -4491,6 +4608,7 @@ method = "squash"
 approval_ttl_seconds = 30000
 [defaults.release.worker]
 backend = "orca"
+model = "default"
 
 [[defaults]]
 name = "wide-override"
@@ -4537,6 +4655,15 @@ approval_ttl_seconds = 18000
         assert_eq!(r.config.release.strategy, ReleaseStrategy::Tag);
         assert_eq!(r.config.release.worker.backend, WorkerBackend::Orca);
         assert!(r.origins["release.worker.backend"].contains("wide-base"));
+        assert_eq!(
+            r.config.release.worker.model.as_deref(),
+            Some(WORKER_MODEL_DEFAULT)
+        );
+        assert!(r.origins["release.worker.model"].contains("wide-base"));
+        assert!(
+            r.origin_summary()
+                .contains("release.worker.model ← [[defaults]] #2 \"wide-base\"")
+        );
         assert_eq!(r.config.release.debounce_seconds, 120);
         assert_eq!(r.config.merge.approval_ttl_seconds, 18_000);
         assert_eq!(r.tightened.len(), 2, "{:?}", r.tightened);

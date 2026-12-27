@@ -1589,7 +1589,9 @@ fn strategy_bump_pr_release_worker_table() {
             enabled,
             daily_limit: 3,
             cli: Some(WorkerCli::Agy),
+            model: Some("gemini-4-neon-high".to_owned()),
             effort: WorkerEffort::High,
+            effort_explicit: true,
             machine: Some("box-a".to_owned()),
             backend: crate::model::WorkerBackend::Auto,
         };

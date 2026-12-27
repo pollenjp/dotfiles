@@ -10,7 +10,7 @@ mod grand;
 mod machine;
 mod misc;
 mod new;
-pub(crate) mod rules;
+pub mod rules;
 mod sync;
 
 use std::io::Write;
@@ -193,7 +193,7 @@ fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
 
 /// 子で動かす CLI (`--cli claude|agy|codex`)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Cli {
+pub enum Cli {
     Claude,
     Agy,
     Codex,
@@ -230,7 +230,7 @@ impl Cli {
     }
 
     /// コマンド名 (`claude`・`agy`・`codex`)。
-    pub(super) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Agy => "agy",

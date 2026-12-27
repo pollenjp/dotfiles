@@ -6342,9 +6342,14 @@ pjp child rules sync --accept-local   # 手元を残す・手でマージした�
 - **release 専用ワーカー（`[release.worker]`）**: `strategy = "bump-pr"` で版上げ PR がまだ無いとき、`enabled = true`（既定 `false`・明示オプトイン）かつ
   `release_breaker` が閉じていて日次上限（`daily_limit`・既定 `3`・日本時間の日付境界・`0` は起動不可）未満、かつ `major` 以外の通常範囲なら、
   可視 space（`hc`）または可視 worktree（`orca`）付きで release 専用ワーカーを自動起動する。`backend`（`auto` 既定・`hc`・`orca`）が `auto` のときは
-  依頼元・代表会話の `via`（`orca` / `hc`）と実行環境から自動選定し、`hc` では `pjp.role=mq-worker`・`pjp.mq.repo=<slug>`（`cli` は `claude`/`agy`/`codex`、
-  `effort` は `medium`/`high`/`max`（既定 `high`）、`machine` は任意）、`orca` では登録済み repo に可視 worktree を作成して `claude` で起動する（`machine` は
-  Orca の `--environment` に渡す）。
+  依頼元・代表会話の `via`（`orca` / `hc`）と実行環境から自動選定し、`hc` では `pjp.role=mq-worker`・`pjp.mq.repo=<slug>` を付けて起動する。
+  `hc` バックエンドの起動設定は `pjp child` と同じく `~/.config/pjp/hub.toml` の `[child]` / `[child.<cli>]` と連携して解決する:
+  `cli`（`claude`/`agy`/`codex`）は `mq.toml` → `hub.toml` の `[child].default_cli`（`"inherit"` 以外）、`model` は `mq.toml` → `hub.toml` の
+  `[child.<cli>].model`（`"default"` で `--model` なしの CLI 既定モデルを明示）、`effort`（`low`/`medium`/`high`/`xhigh`/`max`）は `mq.toml` 明示値 →
+  `hub.toml` の `[child.<cli>].default_effort` → `[child].default_effort` → 既定 `high` に `hub.toml` の `max_effort` 上限キャップと `agy`/`codex` の
+  `max → xhigh` 丸めを適用する（`machine` は任意）。`cli` または `model` がどこにも未指定のとき、および `hub.toml` が構文エラーのときは、
+  日次上限や占有札を消費せず fail-closed に `escalated` で元会話へ返して確認を促す。`orca` では登録済み repo に可視 worktree を作成して `claude` で起動する
+  （`machine` は Orca の `--environment` に渡す）。
   プロンプトには検証済みデータ（repo・既定 branch・PR 番号整数・`max_level`・基準 SemVer タグ・`bump_pr_patterns`）のみを渡し、PR タイトルや本文・`evidence` 生文字列は注入しない。
   ワーカーは版上げ PR 作成と push までを行い、以降の自動 merge・タグ作成は `bump-pr` 後半機械化が引き取る。起動上限超過や起動失敗時は `escalated` で元会話へ返し、自己修正 PR は自動起動しない
 <!-- dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml:mq-release-worker) -->
@@ -6367,7 +6372,7 @@ pjp child rules sync --accept-local   # 手元を残す・手でマージした�
   3. **repo 個別の上限（Stage 3）**: `[repos."owner/repo"]` でさらに安全側に絞る（緊急ブレーキ）
 - **`[[defaults]]` の 4 層安全弁**:
   1. **パターン制限**: `match` に書けるのは `owner/*`（または `host/owner/*`）と `owner/repo`（または `host/owner/repo`）の 2 種類のみ。`*`・`*/*`・部分ワイルドカード（`owner/app-*`）・空 `match`・1 ルール内での広域と完全一致の混在・空 `visibility = []` はパース時に拒否する
-  2. **安全上限**: 広域（`owner/*`）は `merge.mode`・`method`・`approval_ttl_seconds`・`allowed_pr_authors`、`release.strategy`（`"none"` / `"ai"` のみ）・`debounce_seconds`・`max_hold_seconds`・`bump_pr_auto_merge`・`skip_main_ci_on_same_tree`・`allowed_pr_authors`、`release.worker` の環境既定（`enabled = false` のままの `cli` / `effort` / `machine` / `daily_limit` / `backend`）だけを許可し、`allow_no_checks`・`advisory_checks`・機械 release は拒否する。完全一致（`owner/repo`）はそれに加えて `allow_no_checks`・`advisory_checks`・機械 `release.strategy` と付随キーまで許可する。`release.worker.enabled = true` と `mirror.*` は完全一致でも拒否し、repo 側の `.pjp/mq.toml` 明示必須を保つ
+  2. **安全上限**: 広域（`owner/*`）は `merge.mode`・`method`・`approval_ttl_seconds`・`allowed_pr_authors`、`release.strategy`（`"none"` / `"ai"` のみ）・`debounce_seconds`・`max_hold_seconds`・`bump_pr_auto_merge`・`skip_main_ci_on_same_tree`・`allowed_pr_authors`、`release.worker` の環境既定（`enabled = false` のままの `cli` / `model` / `effort` / `machine` / `daily_limit` / `backend`）だけを許可し、`allow_no_checks`・`advisory_checks`・機械 release は拒否する。完全一致（`owner/repo`）はそれに加えて `allow_no_checks`・`advisory_checks`・機械 `release.strategy` と付随キーまで許可する。`release.worker.enabled = true` と `mirror.*` は完全一致でも拒否し、repo 側の `.pjp/mq.toml` 明示必須を保つ
   3. **fork・公開範囲・除外フィルタ**: `include_forks` の既定は広域ルールが `false`・完全一致ルールが `true`（`is_fork` が観測できないときは安全側＝fork 扱い）。`visibility`（`"public"` / `"private"` / `"internal"`）を指定したルールは公開範囲が観測できないとき不一致に倒し、`exclude` で特定 repo を外せる
   4. **由来の可視化**: `pjp mq doctor <repo>` が `.pjp/mq.toml` の有無（`visibility`・`fork`）・適用/除外された `[[defaults]]`・各項目の由来・手元での厳格化を出す（`submit` の `--ttl` 省略時の既定値も対象 repo の `[[defaults]]` と厳格化上限を反映する）
 - **手元設定 `~/.config/pjp/mq.toml` の配布**: Linux の `bootstrap-mq-config.sh`（order 60）と Windows runner の手順 `mq-config`（order 60）が全ホストへ配る。

@@ -859,6 +859,103 @@ strategy = "bump-pr"
 }
 
 #[test]
+fn doctor_reports_release_worker_hub_toml_and_missing_warnings() {
+    let w = world();
+    let f = shell(&w, 1);
+    let mq_path = f.config().join("mq.toml");
+    let hub_path = f.config().join("hub.toml");
+    std::fs::create_dir_all(mq_path.parent().unwrap()).unwrap();
+
+    // 1. worker.enabled = true で cli・model どちらも未指定 → NG と設定案内を表示
+    w.with(|s| {
+        s.config = Some(
+            "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\n"
+                .to_owned(),
+        );
+    });
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 1, "{out}");
+    for want in [
+        "OK hub.toml: なし (未設定)",
+        "NG release 専用ワーカー: on・backend=auto (hc)・cli=未指定",
+        "[release.worker].cli",
+        "[child].default_cli",
+        "model=未指定",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+
+    // 2. Stage 2 mq.toml に cli = "agy" のみ設定、model 未指定 → NG と model 設定案内を表示
+    std::fs::write(&mq_path, "schema = 1\n[release.worker]\ncli = \"agy\"\n").unwrap();
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 1, "{out}");
+    for want in [
+        "NG release 専用ワーカー: on・backend=auto (hc)・cli=agy (手元の全体の設定 (厳格化))・model=未指定",
+        "[child.agy].model",
+        "\"default\"",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+
+    // 3. hub.toml に [child.agy] model・default_effort と [child].max_effort を設定 → OK で由来・キャップを表示
+    std::fs::write(
+        &hub_path,
+        r#"
+[child]
+max_effort = "high"
+
+[child.agy]
+model = "gemini-4-neon-xhigh"
+default_effort = "xhigh"
+"#,
+    )
+    .unwrap();
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    for want in [
+        "OK hub.toml: 読めた",
+        "OK release 専用ワーカー: on・backend=auto (hc)・cli=agy (手元の全体の設定 (厳格化))・model=gemini-4-neon-xhigh (hub.toml の [child.agy].model)・effort=high (hub.toml の [child].max_effort (high) で上限キャップ (元: xhigh))・daily_limit=3",
+        "release.worker.cli ← 手元の全体の設定 (厳格化)",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+
+    // 4. Stage 2 mq.toml で model = "default" + repo で effort = "max" (hub.toml なし) → agy の max→xhigh 丸めと origin_summary 表示
+    std::fs::remove_file(&hub_path).unwrap();
+    std::fs::write(
+        &mq_path,
+        "schema = 1\n[release.worker]\ncli = \"agy\"\nmodel = \"default\"\n",
+    )
+    .unwrap();
+    w.with(|s| {
+        s.config = Some(
+            "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\neffort = \"max\"\n"
+                .to_owned(),
+        );
+    });
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    for want in [
+        "OK release 専用ワーカー: on・backend=auto (hc)・cli=agy (手元の全体の設定 (厳格化))・model=default (CLI 既定モデル・手元の全体の設定 (厳格化))・effort=xhigh (max から CLI 制約で丸め・.pjp/mq.toml)・daily_limit=3",
+        "release.worker.model ← 手元の全体の設定 (厳格化)",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+
+    // 5. hub.toml 構文エラー時は NG
+    std::fs::write(&hub_path, "[child\nbroken").unwrap();
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("NG hub.toml:"), "{out}");
+    assert!(
+        out.contains(
+            "NG release 専用ワーカー: on・backend=auto (hc)・hub.toml エラーのため解決不可"
+        ),
+        "{out}"
+    );
+}
+
+#[test]
 fn help_names_every_command_and_code() {
     let f = Fake::quiet();
     for line in ["", "--help", "submit --help", "lease acquire -h"] {

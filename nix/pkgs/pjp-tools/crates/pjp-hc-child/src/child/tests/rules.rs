@@ -75,6 +75,8 @@ fn hub_toml_rejects_unknown_keys_and_bad_values() {
         ),
         ("[child.claude]\nunknown = \"x\"\n", "知らない鍵"),
         ("[child.agy]\nmodel = \"   \"\n", "空にできません"),
+        ("[child.agy]\nmodel = \"-bad\"\n", "- で始まる"),
+        ("[child.agy]\nmodel = \"gemini 4\"\n", "空白"),
         ("[child.codex]\nmodel = \"o3\\nmini\"\n", "制御文字"),
         ("[child.claude]\nmax_effort = \"bad\"\n", "max_effort"),
         ("handoff = \"x\"\n", "表 ([handoff])"),
@@ -99,7 +101,7 @@ fn hub_toml_rejects_unknown_keys_and_bad_values() {
 
 #[test]
 fn cli_model_flag_validation() {
-    for bad in ["", "   ", "foo\nbar"] {
+    for bad in ["", "   ", "-bad", "foo bar", "foo\nbar"] {
         let w = world(Sc::default());
         let r = run(&w, &new_args(&w, &["--model", bad]));
         assert_eq!(r.code, CONFIG, "{bad:?}: {}", r.err);

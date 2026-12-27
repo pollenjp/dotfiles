@@ -12,7 +12,8 @@
 #            allowed_pr_authors = 未指定 (無制限)
 #   release: strategy = "ai"・debounce_seconds = 60・max_hold_seconds = 900・bump_pr_auto_merge = true・
 #            bump_pr_patterns = ["VERSION"]・tag_prefix = "v"・skip_main_ci_on_same_tree = true・
-#            worker.enabled = false・worker.backend = "auto"・
+#            worker.enabled = false・worker.cli / worker.model = 未指定 (hub.toml の [child] と連携し未指定なら hc 起動時は escalated)・
+#            worker.effort = 未明示 (hub.toml の default_effort → 既定 high、max_effort で上限キャップ)・worker.backend = "auto"・
 #            allowed_pr_authors = 未指定 (無制限。版上げ PR・bot release PR は常に同一 repo の PR のみを対象とする)
 #   mirror:  enabled = false
 #   (注意: トップレベルの [merge] 等に既定値を書くと .pjp/mq.toml 配置済み repo もその値へ厳格化されるため、普段はコメントのままにする)
@@ -73,6 +74,11 @@ idle_seconds = 600
 #
 # [release]
 # allowed_pr_authors = ["example-user", "release-please[bot]"]
+#
+# [release.worker]
+# cli = "agy"              # repo 側が cli 未指定のときに補完する (省略時は hub.toml の [child].default_cli を参照)
+# model = "default"        # 具体的な model ID または CLI 既定モデルを明示する "default" (省略時は hub.toml の [child.<cli>].model を参照)
+# effort = "high"          # low・medium・high・xhigh・max (手元は低い値への厳格化のみ)
 #
 # [repos."example-org/managed-app".release]
 # strategy = "ai"
