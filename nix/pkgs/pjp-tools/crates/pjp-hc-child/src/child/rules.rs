@@ -28,7 +28,7 @@ pub const HUB_TOML: &str = "hub.toml";
 pub const CHILD_RULES_MD: &str = "child-rules.md";
 
 /// 受ける effort (強さ順: `low < medium < high < xhigh < max`)。
-pub(crate) const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// `[child]` に書ける鍵。
 const CHILD_KEYS: [&str; 7] = [
@@ -105,7 +105,7 @@ const HUB_TOML_TEMPLATE: &str = r#"# ハブ PC ローカルの子エージェン
 
 /// `[child].default_account` の値。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) enum AccountDefault {
+pub enum AccountDefault {
     /// 親の `CLAUDE_CONFIG_DIR` を引き継ぐ (既定)。
     #[default]
     Inherit,
@@ -127,33 +127,33 @@ impl AccountDefault {
 
 /// CLI 別の `[child.<cli>]` 設定。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct CliChildRules {
-    pub(crate) default_effort: Option<String>,
-    pub(crate) max_effort: Option<String>,
-    pub(crate) model: Option<String>,
+pub struct CliChildRules {
+    pub default_effort: Option<String>,
+    pub max_effort: Option<String>,
+    pub model: Option<String>,
 }
 
 impl CliChildRules {
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.default_effort.is_none() && self.max_effort.is_none() && self.model.is_none()
     }
 }
 
 /// `hub.toml` の `[child]` 設定。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct ChildRules {
+pub struct ChildRules {
     /// `None` は `"inherit"` または未設定 (親端末引き継ぎ)。
-    pub(crate) default_cli: Option<Cli>,
-    pub(crate) default_effort: Option<String>,
-    pub(crate) max_effort: Option<String>,
-    pub(crate) default_account: AccountDefault,
-    pub(crate) claude: CliChildRules,
-    pub(crate) agy: CliChildRules,
-    pub(crate) codex: CliChildRules,
+    pub default_cli: Option<Cli>,
+    pub default_effort: Option<String>,
+    pub max_effort: Option<String>,
+    pub default_account: AccountDefault,
+    pub claude: CliChildRules,
+    pub agy: CliChildRules,
+    pub codex: CliChildRules,
 }
 
 impl ChildRules {
-    pub(crate) fn for_cli(&self, cli: Cli) -> &CliChildRules {
+    pub fn for_cli(&self, cli: Cli) -> &CliChildRules {
         match cli {
             Cli::Claude => &self.claude,
             Cli::Agy => &self.agy,
@@ -162,7 +162,7 @@ impl ChildRules {
     }
 
     /// 希望 effort の既定値と由来 (`[child.<cli>].default_effort` > `[child].default_effort`)。
-    pub(crate) fn default_effort_for(&self, cli: Cli) -> Option<(&str, String)> {
+    pub fn default_effort_for(&self, cli: Cli) -> Option<(&str, String)> {
         if let Some(e) = self.for_cli(cli).default_effort.as_deref() {
             return Some((
                 e,
@@ -175,7 +175,7 @@ impl ChildRules {
     }
 
     /// 上限 effort (`max_effort`) と由来 (`[child.<cli>].max_effort` > `[child].max_effort`)。
-    pub(crate) fn max_effort_for(&self, cli: Cli) -> Option<(&str, String)> {
+    pub fn max_effort_for(&self, cli: Cli) -> Option<(&str, String)> {
         if let Some(e) = self.for_cli(cli).max_effort.as_deref() {
             return Some((e, format!("hub.toml の [child.{}].max_effort", cli.name())));
         }
@@ -185,15 +185,15 @@ impl ChildRules {
     }
 
     /// model と由来 (`[child.<cli>].model`)。
-    pub(crate) fn model_for(&self, cli: Cli) -> Option<(&str, String)> {
+    pub fn model_for(&self, cli: Cli) -> Option<(&str, String)> {
         self.for_cli(cli)
             .model
             .as_deref()
             .map(|m| (m, format!("hub.toml の [child.{}].model", cli.name())))
     }
 
-    /// `[child]` 設定の複数行要約 (空なら None)。
-    pub(crate) fn summary_lines(&self) -> Vec<String> {
+    /// `[child]` 設定の複数行要約 (空なら空 Vec)。
+    pub fn summary_lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
         if let Some(cli) = self.default_cli {
             lines.push(format!("default_cli = \"{}\"", cli.name()));
@@ -232,12 +232,12 @@ impl ChildRules {
 }
 
 /// effort の強さ順 (0 = low .. 4 = max)。
-pub(crate) fn effort_rank(effort: &str) -> Option<usize> {
+pub fn effort_rank(effort: &str) -> Option<usize> {
     EFFORTS.iter().position(|&e| e == effort)
 }
 
 /// effort が受け付ける値か確かめる。
-pub(crate) fn validate_effort<'a>(v: &'a str, where_: &str) -> Result<&'a str> {
+pub fn validate_effort<'a>(v: &'a str, where_: &str) -> Result<&'a str> {
     if effort_rank(v).is_some() {
         Ok(v)
     } else {
@@ -249,22 +249,30 @@ pub(crate) fn validate_effort<'a>(v: &'a str, where_: &str) -> Result<&'a str> {
 }
 
 /// `desired` を `cap` で上限キャップする。丸めたときは `(cap, true)`、そのままなら `(desired, false)`。
-pub(crate) fn cap_effort<'a>(desired: &'a str, cap: &'a str) -> (&'a str, bool) {
+pub fn cap_effort<'a>(desired: &'a str, cap: &'a str) -> (&'a str, bool) {
     match (effort_rank(desired), effort_rank(cap)) {
         (Some(d), Some(c)) if d > c => (cap, true),
         _ => (desired, false),
     }
 }
 
-/// model ID を検証する (非空かつ制御文字を含まない)。
-pub(crate) fn validate_model<'a>(v: &'a str, where_: &str) -> Result<&'a str> {
+/// model ID を検証する (非空・先頭の `-`・制御文字・空白を禁止)。
+pub fn validate_model<'a>(v: &'a str, where_: &str) -> Result<&'a str> {
     if v.trim().is_empty() {
         return Err(Error::config(format!("{where_} は空にできません")));
+    }
+    if v.starts_with('-') {
+        return Err(Error::config(format!(
+            "{where_} に - で始まる名前は使えません ({v})"
+        )));
     }
     if v.chars().any(char::is_control) {
         return Err(Error::config(format!(
             "{where_} に改行などの制御文字を入れない"
         )));
+    }
+    if v.chars().any(char::is_whitespace) {
+        return Err(Error::config(format!("{where_} に空白を入れない")));
     }
     Ok(v)
 }
@@ -275,12 +283,12 @@ pub(super) fn toml_text(v: &toml::Value) -> String {
 }
 
 /// `hub.toml` を読み込み、トップレベルの許可キー (`default_machine`・`auto`・`child`・`handoff`) を検証する。無ければ `Ok(None)`。
-pub(crate) fn read_hub_table(path: &Path) -> Result<Option<toml::Table>> {
+pub fn read_hub_table(path: &Path) -> Result<Option<toml::Table>> {
     hub_config::read_hub_table(path)
 }
 
 /// `hub.toml` の `[child]` を検証して読む (無ければ空の [`ChildRules`])。
-pub(crate) fn parse_child_rules(table: Option<&toml::Table>, path: &Path) -> Result<ChildRules> {
+pub fn parse_child_rules(table: Option<&toml::Table>, path: &Path) -> Result<ChildRules> {
     let mut rules = ChildRules::default();
     let Some(section) = table.and_then(|t| t.get("child")) else {
         return Ok(rules);
@@ -428,7 +436,7 @@ fn parse_cli_child_rules(v: &toml::Value, path: &Path, cli: &str) -> Result<CliC
 }
 
 /// `hub.toml` の `[child]` を読む (`[handoff]` がある場合はその構文も検証する)。ファイルが無ければ空の [`ChildRules`]。
-pub(crate) fn load_hub_child(r: &dyn Runner) -> Result<(PathBuf, Option<toml::Table>, ChildRules)> {
+pub fn load_hub_child(r: &dyn Runner) -> Result<(PathBuf, Option<toml::Table>, ChildRules)> {
     let path = r.config_dir()?.join(HUB_TOML);
     let table = read_hub_table(&path)?;
     let rules = parse_child_rules(table.as_ref(), &path)?;

@@ -866,6 +866,7 @@ bump_pr_patterns = ["VERSION", "CHANGELOG.md"]
 enabled = true
 daily_limit = 3
 cli = "agy"
+model = "gemini-4-neon-high"
 effort = "high"
 "#
             .to_owned(),
@@ -927,6 +928,23 @@ effort = "high"
         run_argv.iter().any(|a| a == "herdr.tab=tb99"),
         "{run_argv:?}"
     );
+    assert!(
+        run_argv
+            .windows(2)
+            .any(|p| p == ["--model", "gemini-4-neon-high"]),
+        "{run_argv:?}"
+    );
+    assert!(
+        run_argv.windows(2).any(|p| p == ["--effort", "high"]),
+        "{run_argv:?}"
+    );
+    let log = std::fs::read_to_string(b.store.log_file(None).unwrap()).unwrap();
+    assert!(
+        log.contains("\"cli\":\"agy\"")
+            && log.contains("\"model\":\"gemini-4-neon-high\"")
+            && log.contains("\"effort\":\"high\""),
+        "{log}"
+    );
     // 生成されたプロンプトに悪意ある生文字列が 1 文字も混入していないこと
     let prompt = run_argv.last().unwrap();
     for bad in [
@@ -976,13 +994,13 @@ effort = "high"
 
 #[test]
 fn bump_pr_release_worker_falls_back_without_space_and_escalates_on_hc_failure() {
-    // 1. herdr-app の space.new が落ちても space なしフォールバックで起動成功
+    // 1. herdr-app の space.new が落ちても space なしフォールバックで起動成功 (model = "default" は --model なし)
     let w = World::default();
     let f = w.fake();
     let b = bench(&f, &w);
     w.with(|s| {
         s.config = Some(
-            "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\n"
+            "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\ncli = \"agy\"\nmodel = \"default\"\n"
                 .to_owned(),
         );
         s.do_tag("v1.2.0");
@@ -1001,6 +1019,10 @@ fn bump_pr_release_worker_falls_back_without_space_and_escalates_on_hc_failure()
         !w.with(|s| s.runs[0].iter().any(|a| a.starts_with("herdr.space="))),
         "space 失敗時は herdr.space ラベルを付けない"
     );
+    assert!(
+        !w.with(|s| s.runs[0].iter().any(|a| a == "--model")),
+        "model = default 時は --model 引数を付けない"
+    );
     assert_eq!(b.repo.lease().unwrap().unwrap().owner, "mq-worker:t99");
 
     // 2. hc run がコマンドエラーで落ちた場合: space を閉じ・札を外し・escalated とログを残して二重起動を防ぐ
@@ -1009,7 +1031,7 @@ fn bump_pr_release_worker_falls_back_without_space_and_escalates_on_hc_failure()
     let b2 = bench(&f2, &w2);
     w2.with(|s| {
         s.config = Some(
-            "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\n"
+            "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\ncli = \"agy\"\nmodel = \"default\"\n"
                 .to_owned(),
         );
         s.do_tag("v1.2.0");
@@ -1040,7 +1062,7 @@ fn bump_pr_release_worker_falls_back_without_space_and_escalates_on_hc_failure()
     let b3 = bench(&f3, &w3);
     w3.with(|s| {
         s.config = Some(
-            "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\n"
+            "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\ncli = \"agy\"\nmodel = \"default\"\n"
                 .to_owned(),
         );
         s.do_tag("v1.2.0");
@@ -1056,6 +1078,142 @@ fn bump_pr_release_worker_falls_back_without_space_and_escalates_on_hc_failure()
     next.advance(15);
     b3.tick(&next);
     assert_eq!(w3.with(|s| s.runs.len()), 1, "クラッシュ後も二重起動しない");
+}
+
+#[test]
+fn bump_pr_release_worker_hub_toml_integration_and_missing_escalation() {
+    let write_cfg = |f: &Fake, name: &str, body: &str| {
+        let path = f.config().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    };
+    let setup = |repo_cfg: &str| {
+        let w = World::default();
+        let f = w.fake();
+        let b = bench(&f, &w);
+        w.with(|s| {
+            s.config = Some(repo_cfg.to_owned());
+            s.do_tag("v1.2.0");
+        });
+        w.put(12, 'a');
+        w.merge_by_hand(12, 10);
+        b.submit("r1", 10, 1, release(&[12], ReleaseMode::Now, DAY));
+        (w, f, b)
+    };
+    let minimal_repo =
+        "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\n";
+
+    // 1. CLI 未指定かつ hub.toml 無し → 札も日次上限も消費せず escalated
+    let (w1, f1, b1) = setup(minimal_repo);
+    b1.tick(&f1);
+    assert!(w1.with(|s| s.runs.is_empty()), "hc run を呼ばない");
+    assert!(
+        w1.with(|s| s.spaces_created.is_empty()),
+        "space.new を呼ばない"
+    );
+    assert_eq!(b1.repo.lease().unwrap(), None);
+    assert_eq!(b1.repo.circuit().unwrap().worker_daily_count(at(10)), 0);
+    assert_eq!(b1.kinds(), ["escalated"]);
+    let ev1 = b1.repo.files.events(None).unwrap().0;
+    assert!(
+        ev1[0].summary.contains("[release.worker].cli")
+            && ev1[0].summary.contains("[child].default_cli"),
+        "{:?}",
+        ev1[0]
+    );
+    f1.advance(15);
+    b1.tick(&f1);
+    assert!(w1.with(|s| s.runs.is_empty()), "escalated 後に再試行しない");
+
+    // 2. Stage 2 mq.toml で cli のみ指定し model 未指定 → 札も日次上限も消費せず escalated (model 確認案内)
+    let (w2, f2, b2) = setup(minimal_repo);
+    write_cfg(
+        &f2,
+        "mq.toml",
+        "schema = 1\n[release.worker]\ncli = \"agy\"\n",
+    );
+    b2.tick(&f2);
+    assert!(w2.with(|s| s.runs.is_empty()));
+    assert!(w2.with(|s| s.spaces_created.is_empty()));
+    assert_eq!(b2.repo.lease().unwrap(), None);
+    assert_eq!(b2.repo.circuit().unwrap().worker_daily_count(at(10)), 0);
+    assert_eq!(b2.kinds(), ["escalated"]);
+    let ev2 = b2.repo.files.events(None).unwrap().0;
+    assert!(
+        ev2[0].summary.contains("[release.worker].model")
+            && ev2[0].summary.contains("[child.agy].model")
+            && ev2[0].summary.contains("model = \"default\""),
+        "{:?}",
+        ev2[0]
+    );
+
+    // 3. hub.toml 構文エラー → mq.toml に cli・model があっても無視せず fail-closed (札・日次枠を消費しない)
+    let (w3, f3, b3) = setup(
+        "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\ncli = \"agy\"\nmodel = \"gemini-4-neon-high\"\n",
+    );
+    write_cfg(&f3, "hub.toml", "[child\nbroken");
+    b3.tick(&f3);
+    assert!(w3.with(|s| s.runs.is_empty()));
+    assert_eq!(b3.repo.lease().unwrap(), None);
+    assert_eq!(b3.repo.circuit().unwrap().worker_daily_count(at(10)), 0);
+    assert_eq!(b3.kinds(), ["escalated"]);
+    let ev3 = b3.repo.files.events(None).unwrap().0;
+    assert!(ev3[0].summary.contains("hub.toml"), "{:?}", ev3[0]);
+
+    // 4. hub.toml から default_cli・model・default_effort・max_effort キャップを解決して起動
+    let (w4, f4, b4) = setup(minimal_repo);
+    write_cfg(
+        &f4,
+        "hub.toml",
+        r#"
+[child]
+default_cli = "agy"
+max_effort = "xhigh"
+
+[child.agy]
+model = "gemini-4-neon-xhigh"
+default_effort = "max"
+"#,
+    );
+    b4.tick(&f4);
+    assert_eq!(w4.with(|s| s.runs.len()), 1);
+    let argv4 = w4.with(|s| s.runs[0].clone());
+    assert!(argv4.iter().any(|a| a == "agy"), "{argv4:?}");
+    assert!(
+        argv4
+            .windows(2)
+            .any(|p| p == ["--model", "gemini-4-neon-xhigh"]),
+        "{argv4:?}"
+    );
+    assert!(
+        argv4.windows(2).any(|p| p == ["--effort", "xhigh"]),
+        "{argv4:?}"
+    );
+    let log4 = std::fs::read_to_string(b4.store.log_file(None).unwrap()).unwrap();
+    assert!(
+        log4.contains("\"cli\":\"agy\"")
+            && log4.contains("\"model\":\"gemini-4-neon-xhigh\"")
+            && log4.contains("\"effort\":\"xhigh\""),
+        "{log4}"
+    );
+
+    // 5. Stage 2 mq.toml の cli・model="default" + hub.toml の [child.codex].default_effort="low"
+    let (w5, f5, b5) = setup(minimal_repo);
+    write_cfg(
+        &f5,
+        "mq.toml",
+        "schema = 1\n[release.worker]\ncli = \"codex\"\nmodel = \"default\"\n",
+    );
+    write_cfg(&f5, "hub.toml", "[child.codex]\ndefault_effort = \"low\"\n");
+    b5.tick(&f5);
+    assert_eq!(w5.with(|s| s.runs.len()), 1);
+    let argv5 = w5.with(|s| s.runs[0].clone());
+    assert!(argv5.iter().any(|a| a == "codex"), "{argv5:?}");
+    assert!(!argv5.iter().any(|a| a == "--model"), "{argv5:?}");
+    assert!(
+        argv5.iter().any(|a| a == "model_reasoning_effort=\"low\""),
+        "{argv5:?}"
+    );
 }
 
 #[test]
@@ -1619,7 +1777,7 @@ fn bump_pr_release_worker_orca_failures_timeouts_and_explicit_backend() {
     let b5 = bench(&f5, &w5);
     w5.with(|s| {
         s.config = Some(
-            "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\nbackend = \"hc\"\n"
+            "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\ncli = \"claude\"\nmodel = \"default\"\nbackend = \"hc\"\n"
                 .to_owned(),
         );
         s.do_tag("v1.2.0");

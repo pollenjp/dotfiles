@@ -16,9 +16,11 @@ use crate::execute::{
 };
 use crate::model::{
     BaseKind, CallerInfo, EventKind, Intent, IntentRecord, Lease, LeasePurpose, Level, MergeMethod,
-    OutboxEvent, ReleaseMode, RepoConfigSource, RepoKey, RepoVisibility, exit_code, iso, short,
+    OutboxEvent, ReleaseMode, RepoConfigSource, RepoKey, RepoVisibility, ResolvedConfig,
+    WORKER_MODEL_DEFAULT, WorkerBackend, WorkerCli, exit_code, iso, short,
 };
 use crate::observe::Contains;
+use crate::release_worker::{ResolvedBackend, inspect_hc_worker_with_rules, resolve_backend_for};
 use crate::store::{RepoStore, Store, new_id};
 use crate::who::{self, Me, OFF_ENV};
 use crate::worker::{self, WaitOptions, Worker, mark};
@@ -1423,6 +1425,21 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
         Ok(_) => line(true, "手元の設定", "読めた (無ければ既定)"),
         Err(e) => line(false, "手元の設定", e.message()),
     }
+    let hub_rules = match pjp_hc_child::child::rules::load_hub_child(r) {
+        Ok((_, Some(_), rules)) => {
+            line(true, "hub.toml", "読めた");
+            Ok(rules)
+        }
+        Ok((_, None, rules)) => {
+            line(true, "hub.toml", "なし (未設定)");
+            Ok(rules)
+        }
+        Err(e) => {
+            let msg = e.message().to_owned();
+            line(false, "hub.toml", &msg);
+            Err(msg)
+        }
+    };
     for repo in store.repos() {
         match repo.load(&store, now) {
             Ok(s) => line(
@@ -1526,6 +1543,8 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
                         ),
                     );
                 }
+                let (worker_ok, worker_desc) = format_doctor_worker(r, &resolved, &hub_rules);
+                line(worker_ok, "release 専用ワーカー", &worker_desc);
                 line(true, "項目の由来", &resolved.origin_summary());
                 for t in &resolved.tightened {
                     line(true, "手元での厳格化", t);
@@ -1537,6 +1556,95 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
         }
     }
     Ok(if bad { exit::FAILURE } else { exit::OK })
+}
+
+fn format_doctor_worker(
+    r: &dyn Runner,
+    resolved: &ResolvedConfig,
+    hub_rules: &std::result::Result<pjp_hc_child::child::rules::ChildRules, String>,
+) -> (bool, String) {
+    let w = &resolved.config.release.worker;
+    let enabled_str = if w.enabled { "on" } else { "off" };
+    let resolved_backend = resolve_backend_for(r, w.backend, &[]);
+    let backend_str = if w.backend == WorkerBackend::Auto {
+        format!("auto ({})", resolved_backend.name())
+    } else {
+        w.backend.name().to_owned()
+    };
+    let machine_part = w
+        .machine
+        .as_deref()
+        .map_or_else(String::new, |m| format!("・machine={m}"));
+
+    if resolved_backend == ResolvedBackend::Orca {
+        if let Some(cli) = w.cli
+            && cli != WorkerCli::Claude
+        {
+            return (
+                !w.enabled,
+                format!(
+                    "{enabled_str}・backend={backend_str}・cli={} (警告: Orca は claude のみ対応のため起動時は escalated)・daily_limit={}{machine_part}",
+                    cli.name(),
+                    w.daily_limit
+                ),
+            );
+        }
+        return (
+            true,
+            format!(
+                "{enabled_str}・backend={backend_str}・cli=claude (Orca 固定)・daily_limit={}{machine_part}",
+                w.daily_limit
+            ),
+        );
+    }
+
+    match hub_rules {
+        Err(err_msg) => (
+            !w.enabled,
+            format!(
+                "{enabled_str}・backend={backend_str}・hub.toml エラーのため解決不可 ({err_msg})・daily_limit={}{machine_part}",
+                w.daily_limit
+            ),
+        ),
+        Ok(rules) => {
+            let insp = inspect_hc_worker_with_rules(w, Some(&resolved.origins), rules);
+            let cli_desc = match &insp.cli {
+                Some((c, origin)) => format!("{} ({origin})", c.name()),
+                None => "未指定 (要設定: ~/.config/pjp/mq.toml の [release.worker].cli または ~/.config/pjp/hub.toml の [child].default_cli。未指定のままでは起動時は escalated)".to_owned(),
+            };
+            let model_desc = match &insp.model {
+                Some((m, origin)) if m == WORKER_MODEL_DEFAULT => {
+                    format!("{m} (CLI 既定モデル・{origin})")
+                }
+                Some((m, origin)) => format!("{m} ({origin})"),
+                None => match &insp.cli {
+                    Some((c, _)) => format!(
+                        "未指定 (要設定: ~/.config/pjp/mq.toml の [release.worker].model または ~/.config/pjp/hub.toml の [child.{}].model。CLI 既定モデルなら \"{WORKER_MODEL_DEFAULT}\" を明示。未指定のままでは起動時は escalated)",
+                        c.name()
+                    ),
+                    None => "未指定 (CLI 決定後に [release.worker].model または hub.toml の [child.<cli>].model で解決。未指定のままでは起動時は escalated)".to_owned(),
+                },
+            };
+            let effort_desc = if insp.effective_effort != insp.effort.name() {
+                format!(
+                    "{} ({} から CLI 制約で丸め・{})",
+                    insp.effective_effort,
+                    insp.effort.name(),
+                    insp.effort_origin
+                )
+            } else {
+                format!("{} ({})", insp.effective_effort, insp.effort_origin)
+            };
+            let ready = insp.cli.is_some() && insp.model.is_some();
+            (
+                !w.enabled || ready,
+                format!(
+                    "{enabled_str}・backend={backend_str}・cli={cli_desc}・model={model_desc}・effort={effort_desc}・daily_limit={}{machine_part}",
+                    w.daily_limit
+                ),
+            )
+        }
+    }
 }
 
 fn log(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {

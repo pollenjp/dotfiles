@@ -70,10 +70,12 @@ skip_main_ci_on_same_tree = true
 enabled = false
 # 1 日あたりの自動起動上限 (日本時間の日付境界。0 なら起動不可。手元は小さい値のみ)
 daily_limit = 3
-# ワーカーで起動する CLI (claude・agy・codex。省略時は既定に合わせる。Orca バックエンドは claude のみ)
+# ワーカーで起動する CLI (claude・agy・codex。省略時は ~/.config/pjp/mq.toml → ~/.config/pjp/hub.toml の [child].default_cli を参照し、どちらも未指定なら自動起動せず escalated で元会話へ返す。Orca バックエンドは claude のみ)
 # cli = "claude"
-# ワーカーの effort (medium・high・max。既定 high。手元は低い値のみ)
-effort = "high"
+# ワーカーで使うモデル名 (省略時は ~/.config/pjp/mq.toml → ~/.config/pjp/hub.toml の [child.<cli>].model を参照し、どちらも未指定なら自動起動せず escalated で元会話へ返す。CLI 側の既定モデルを使うときは "default" を明示する)
+# model = "default"
+# ワーカーの effort (low・medium・high・xhigh・max。省略時は ~/.config/pjp/hub.toml の [child.<cli>].default_effort → [child].default_effort → 既定 high。さらに hub.toml の max_effort で上限キャップ。手元は低い値のみ)
+# effort = "high"
 # ワーカーを起動する hc の machine 名または Orca の environment 名 (省略時は自動/local)
 # machine = "local"
 # ワーカーを起動するバックエンド (auto・hc・orca。既定 auto: 依頼元・代表会話の via と実行環境から自動選定)

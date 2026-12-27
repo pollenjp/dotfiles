@@ -7,11 +7,13 @@
 //!   日次上限突破を防ぐ
 //! - 予期せぬエラーは常に `escalated` で元会話へ返し、自己修正 PR は決して自動起動しない
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use pjp_core::time::Timestamp;
 use pjp_core::{Error, Result};
+use pjp_hc_child::child::Cli as ChildCli;
+use pjp_hc_child::child::rules::{ChildRules, cap_effort, load_hub_child};
 use pjp_hc_child::hc::{Hc, HerdrApp, Runner, app_id, local_id};
 use pjp_hc_child::mark::LABEL_ROLE;
 use pjp_hc_child::orca::{self, JsonError, Orca};
@@ -20,8 +22,9 @@ use serde_json::json;
 use crate::decide::{EventDraft, ReleaseWorkerPlan, plus};
 use crate::execute::{emit, fingerprint};
 use crate::model::{
-    EventKind, Lease, LeasePurpose, Level, RepoKey, WORKER_LEASE_PREFIX, WorkerBackend, WorkerCli,
-    WorkerEffort, WorkerLeaseRecord,
+    CallerInfo, EventKind, Lease, LeasePurpose, Level, ReleaseWorkerConfig, RepoKey,
+    WORKER_LEASE_PREFIX, WORKER_MODEL_DEFAULT, WorkerBackend, WorkerCli, WorkerEffort,
+    WorkerLeaseRecord,
 };
 use crate::observe::clean;
 use crate::store::{RepoStore, Store};
@@ -177,65 +180,281 @@ pub fn worker_space_name(repo: &RepoKey) -> String {
     }
 }
 
-/// 使う CLI を解決する (省略時は PATH 上の既定 `claude` → `agy` → `codex` の順、無ければ `claude`)。
-pub fn resolve_cli(r: &dyn Runner, configured: Option<WorkerCli>) -> WorkerCli {
-    configured.unwrap_or_else(|| {
-        if r.which("claude").is_some() {
-            WorkerCli::Claude
-        } else if r.which("agy").is_some() {
-            WorkerCli::Agy
-        } else if r.which("codex").is_some() {
-            WorkerCli::Codex
+fn worker_cli_from_child(cli: ChildCli) -> WorkerCli {
+    match cli {
+        ChildCli::Claude => WorkerCli::Claude,
+        ChildCli::Agy => WorkerCli::Agy,
+        ChildCli::Codex => WorkerCli::Codex,
+    }
+}
+
+fn child_cli_from_worker(cli: WorkerCli) -> ChildCli {
+    match cli {
+        WorkerCli::Claude => ChildCli::Claude,
+        WorkerCli::Agy => ChildCli::Agy,
+        WorkerCli::Codex => ChildCli::Codex,
+    }
+}
+
+/// CLI 固有制約 (`agy` / `codex` は `max → xhigh`) を適用した実効 effort 文字列。
+pub fn effective_effort_for_cli(cli: WorkerCli, effort: WorkerEffort) -> &'static str {
+    match cli {
+        WorkerCli::Claude => effort.name(),
+        WorkerCli::Agy | WorkerCli::Codex => match effort {
+            WorkerEffort::Max => "xhigh",
+            other => other.name(),
+        },
+    }
+}
+
+/// `hc` バックエンドの release 専用ワーカー起動設定の解決結果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedHcWorker {
+    pub cli: WorkerCli,
+    pub cli_origin: String,
+    /// `WORKER_MODEL_DEFAULT` (`"default"`) または具体的な model ID。
+    pub model: String,
+    pub model_origin: String,
+    /// `hub.toml` の `max_effort` キャップ適用後の effort (CLI 固有の `max → xhigh` 丸め前)。
+    pub effort: WorkerEffort,
+    pub effort_origin: String,
+    /// CLI 固有制約 (`agy` / `codex` の `max → xhigh`) 適用後の実効 effort 文字列。
+    pub effective_effort: &'static str,
+}
+
+impl ResolvedHcWorker {
+    /// CLI の `--model` 引数に渡す値 (`"default"` のときは `None` = 各 CLI 既定モデル)。
+    pub fn cli_model_arg(&self) -> Option<&str> {
+        (self.model != WORKER_MODEL_DEFAULT).then_some(self.model.as_str())
+    }
+}
+
+/// `hc` バックエンドの release 専用ワーカー設定の点検結果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HcWorkerInspection {
+    pub cli: Option<(WorkerCli, String)>,
+    pub model: Option<(String, String)>,
+    pub effort: WorkerEffort,
+    pub effort_origin: String,
+    pub effective_effort: &'static str,
+}
+
+/// `hc` ワーカー設定の解決に失敗した理由 (fail-closed で `escalated` に渡す)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HcWorkerResolveError {
+    pub cli: Option<WorkerCli>,
+    pub reason: String,
+}
+
+impl HcWorkerInspection {
+    /// 起動に必要な `cli`・`model` が揃っていれば [`ResolvedHcWorker`] を返し、不足していれば fail-closed の理由を返す。
+    pub fn into_resolved(self) -> std::result::Result<ResolvedHcWorker, HcWorkerResolveError> {
+        let Some((cli, cli_origin)) = self.cli else {
+            return Err(HcWorkerResolveError {
+                cli: None,
+                reason: "release 専用ワーカーの CLI が未指定のため自動起動できない (使う CLI を確認し、~/.config/pjp/mq.toml の [release.worker].cli または ~/.config/pjp/hub.toml の [child].default_cli に claude・agy・codex のいずれかを指定する)".to_owned(),
+            });
+        };
+        let Some((model, model_origin)) = self.model else {
+            return Err(HcWorkerResolveError {
+                cli: Some(cli),
+                reason: format!(
+                    "release 専用ワーカー (cli={}) の model が未指定のため自動起動できない (どの model を使ってよいか確認し、~/.config/pjp/mq.toml の [release.worker].model または ~/.config/pjp/hub.toml の [child.{}].model に設定する。CLI 既定モデルでよければ model = \"{WORKER_MODEL_DEFAULT}\" を明示する)",
+                    cli.name(),
+                    cli.name()
+                ),
+            });
+        };
+        Ok(ResolvedHcWorker {
+            cli,
+            cli_origin,
+            model,
+            model_origin,
+            effort: self.effort,
+            effort_origin: self.effort_origin,
+            effective_effort: self.effective_effort,
+        })
+    }
+}
+
+/// `MqConfig` の `[release.worker]` と `hub.toml` の `[child]` / `[child.<cli>]` を突き合わせて `hc` ワーカー設定を点検する。
+pub fn inspect_hc_worker_with_rules(
+    worker: &ReleaseWorkerConfig,
+    origins: Option<&BTreeMap<&'static str, String>>,
+    hub_rules: &ChildRules,
+) -> HcWorkerInspection {
+    let cli = if let Some(c) = worker.cli {
+        let origin = origins
+            .and_then(|o| o.get("release.worker.cli"))
+            .cloned()
+            .unwrap_or_else(|| "mq.toml の [release.worker].cli".to_owned());
+        Some((c, origin))
+    } else {
+        hub_rules.default_cli.map(|c| {
+            (
+                worker_cli_from_child(c),
+                "hub.toml の [child].default_cli".to_owned(),
+            )
+        })
+    };
+
+    let model = if let Some(m) = worker.model.as_deref().filter(|s| !s.trim().is_empty()) {
+        let origin = origins
+            .and_then(|o| o.get("release.worker.model"))
+            .cloned()
+            .unwrap_or_else(|| "mq.toml の [release.worker].model".to_owned());
+        Some((m.to_owned(), origin))
+    } else if let Some((c, _)) = &cli {
+        hub_rules
+            .model_for(child_cli_from_worker(*c))
+            .filter(|(m, _)| !m.trim().is_empty())
+            .map(|(m, why)| (m.to_owned(), why))
+    } else {
+        None
+    };
+
+    let (desired_effort, desired_origin) = if worker.effort_explicit {
+        let origin = origins
+            .and_then(|o| o.get("release.worker.effort"))
+            .cloned()
+            .unwrap_or_else(|| "mq.toml の [release.worker].effort".to_owned());
+        (worker.effort, origin)
+    } else if let Some((c, _)) = &cli
+        && let Some((e, why)) = hub_rules.default_effort_for(child_cli_from_worker(*c))
+    {
+        (
+            WorkerEffort::from_name(e).unwrap_or(WorkerEffort::High),
+            why,
+        )
+    } else if cli.is_none()
+        && let Some(e) = hub_rules.default_effort.as_deref()
+    {
+        (
+            WorkerEffort::from_name(e).unwrap_or(WorkerEffort::High),
+            "hub.toml の [child].default_effort".to_owned(),
+        )
+    } else {
+        (WorkerEffort::High, "組み込み既定".to_owned())
+    };
+
+    let cap_info = match &cli {
+        Some((c, _)) => hub_rules.max_effort_for(child_cli_from_worker(*c)),
+        None => hub_rules
+            .max_effort
+            .as_deref()
+            .map(|e| (e, "hub.toml の [child].max_effort".to_owned())),
+    };
+    let (effort, effort_origin) = if let Some((cap, cap_why)) = cap_info {
+        let (capped_str, was_capped) = cap_effort(desired_effort.name(), cap);
+        if was_capped {
+            (
+                WorkerEffort::from_name(capped_str).unwrap_or(desired_effort),
+                format!(
+                    "{cap_why} ({capped_str}) で上限キャップ (元: {})",
+                    desired_effort.name()
+                ),
+            )
         } else {
-            WorkerCli::Claude
+            (desired_effort, desired_origin)
         }
-    })
+    } else {
+        (desired_effort, desired_origin)
+    };
+
+    let effective_effort = match &cli {
+        Some((c, _)) => effective_effort_for_cli(*c, effort),
+        None => effort.name(),
+    };
+
+    HcWorkerInspection {
+        cli,
+        model,
+        effort,
+        effort_origin,
+        effective_effort,
+    }
+}
+
+/// `hub.toml` を読み込み、`hc` バックエンドの release 専用ワーカー起動設定を解決する (構文エラー・CLI 未指定・model 未指定はいずれも fail-closed)。
+pub fn resolve_hc_worker(
+    r: &dyn Runner,
+    worker: &ReleaseWorkerConfig,
+) -> std::result::Result<ResolvedHcWorker, HcWorkerResolveError> {
+    let (_hub_path, _table, hub_rules) = load_hub_child(r).map_err(|e| HcWorkerResolveError {
+        cli: worker.cli,
+        reason: format!(
+            "hub.toml を読めないため release 専用ワーカーを自動起動できない ({})",
+            clean(e.message(), 200)
+        ),
+    })?;
+    inspect_hc_worker_with_rules(worker, None, &hub_rules).into_resolved()
 }
 
 /// エージェント CLI の起動 argv を組み立てる (shell を通さない)。
-pub fn worker_cli_argv(cli: WorkerCli, effort: WorkerEffort, prompt: &str) -> Vec<String> {
+///
+/// `model` が `Some(m)` かつ `"default"` 以外のとき `--model <m>` を付与する (`"default"` または `None` は CLI 既定モデル)。
+pub fn worker_cli_argv(
+    cli: WorkerCli,
+    model: Option<&str>,
+    effort: WorkerEffort,
+    prompt: &str,
+) -> Vec<String> {
+    let model_arg = model
+        .map(str::trim)
+        .filter(|m| !m.is_empty() && *m != WORKER_MODEL_DEFAULT);
     let safe_prompt = if prompt.starts_with('-') {
         format!("\n{prompt}")
     } else {
         prompt.to_owned()
     };
+    let eff = effective_effort_for_cli(cli, effort);
     match cli {
-        WorkerCli::Claude => vec![
-            "claude".to_owned(),
-            "--dangerously-skip-permissions".to_owned(),
-            "--effort".to_owned(),
-            effort.name().to_owned(),
-            "--no-chrome".to_owned(),
-            safe_prompt,
-        ],
+        WorkerCli::Claude => {
+            let mut argv = vec![
+                "claude".to_owned(),
+                "--dangerously-skip-permissions".to_owned(),
+            ];
+            if let Some(m) = model_arg {
+                argv.extend(["--model".to_owned(), m.to_owned()]);
+            }
+            argv.extend([
+                "--effort".to_owned(),
+                eff.to_owned(),
+                "--no-chrome".to_owned(),
+                safe_prompt,
+            ]);
+            argv
+        }
         WorkerCli::Agy => {
-            // agy には effort max が無いため high に丸める
-            let eff = match effort {
-                WorkerEffort::Max => "high",
-                other => other.name(),
-            };
-            vec![
+            let mut argv = vec![
                 "agy".to_owned(),
                 "--dangerously-skip-permissions".to_owned(),
+            ];
+            if let Some(m) = model_arg {
+                argv.extend(["--model".to_owned(), m.to_owned()]);
+            }
+            argv.extend([
                 "--effort".to_owned(),
                 eff.to_owned(),
                 "-i".to_owned(),
                 prompt.to_owned(),
-            ]
+            ]);
+            argv
         }
         WorkerCli::Codex => {
-            // codex の model_reasoning_effort に max は無いため xhigh に丸める
-            let eff = match effort {
-                WorkerEffort::Max => "xhigh",
-                other => other.name(),
-            };
-            vec![
+            let mut argv = vec![
                 "codex".to_owned(),
                 "--dangerously-bypass-approvals-and-sandbox".to_owned(),
+            ];
+            if let Some(m) = model_arg {
+                argv.extend(["--model".to_owned(), m.to_owned()]);
+            }
+            argv.extend([
                 "-c".to_owned(),
                 format!("model_reasoning_effort=\"{eff}\""),
                 safe_prompt,
-            ]
+            ]);
+            argv
         }
     }
 }
@@ -294,13 +513,21 @@ impl ResolvedBackend {
 
 /// `[release.worker].backend` を解決する (`auto` のときは依頼元・代表会話の `via` と実行環境から選ぶ)。
 pub fn resolve_backend(r: &dyn Runner, plan: &ReleaseWorkerPlan) -> ResolvedBackend {
-    match plan.worker.backend {
+    resolve_backend_for(r, plan.worker.backend, &plan.targets)
+}
+
+/// `[release.worker].backend` を依頼元一覧 `targets` と実行環境から解決する。
+pub fn resolve_backend_for(
+    r: &dyn Runner,
+    configured: WorkerBackend,
+    targets: &[CallerInfo],
+) -> ResolvedBackend {
+    match configured {
         WorkerBackend::Hc => ResolvedBackend::Hc,
         WorkerBackend::Orca => ResolvedBackend::Orca,
         WorkerBackend::Auto => {
             // 代表会話 (最後に承認した会話) 側を優先して依頼元の via を見る
-            if let Some(via) = plan
-                .targets
+            if let Some(via) = targets
                 .iter()
                 .rev()
                 .map(|c| c.via.as_str())
@@ -413,23 +640,45 @@ pub fn spawn(
     };
 
     let backend = resolve_backend(r, plan);
-    if backend == ResolvedBackend::Orca
-        && let Some(cli) = plan.worker.cli
-        && cli != WorkerCli::Claude
-    {
-        let why = format!(
-            "Orca バックエンドの release 専用ワーカーは cli = claude のみ対応 (指定: {})",
-            cli.name()
-        );
-        store.audit(
-            now,
-            Some(&repo.key),
-            "spawn-release-worker",
-            json!({"ok": false, "backend": backend.name(), "cli": cli.name(), "error": why}),
-        )?;
-        emit_spawn_escalation(store, repo, plan, &why, now, lines)?;
-        return Ok(());
-    }
+    let hc_resolved = match backend {
+        ResolvedBackend::Orca => {
+            if let Some(cli) = plan.worker.cli
+                && cli != WorkerCli::Claude
+            {
+                let why = format!(
+                    "Orca バックエンドの release 専用ワーカーは cli = claude のみ対応 (指定: {})",
+                    cli.name()
+                );
+                store.audit(
+                    now,
+                    Some(&repo.key),
+                    "spawn-release-worker",
+                    json!({"ok": false, "backend": backend.name(), "cli": cli.name(), "error": why}),
+                )?;
+                emit_spawn_escalation(store, repo, plan, &why, now, lines)?;
+                return Ok(());
+            }
+            None
+        }
+        ResolvedBackend::Hc => match resolve_hc_worker(r, &plan.worker) {
+            Ok(resolved) => Some(resolved),
+            Err(err) => {
+                store.audit(
+                    now,
+                    Some(&repo.key),
+                    "spawn-release-worker",
+                    json!({
+                        "ok": false,
+                        "backend": backend.name(),
+                        "cli": err.cli.map(WorkerCli::name),
+                        "error": err.reason,
+                    }),
+                )?;
+                emit_spawn_escalation(store, repo, plan, &err.reason, now, lines)?;
+                return Ok(());
+            }
+        },
+    };
 
     let name = worker_terminal_name(&plan.repo, now);
     let expires_at = plus(now, LeasePurpose::Release.default_ttl());
@@ -462,8 +711,22 @@ pub fn spawn(
     // write-ahead: 起動直前に日次カウンタをインクリメント (クラッシュしても上限を超えない)
     let daily_count = repo.update_circuit(|c| c.record_worker_spawn(now))?;
 
-    match backend {
-        ResolvedBackend::Hc => spawn_hc(
+    match (backend, hc_resolved) {
+        (ResolvedBackend::Hc, Some(resolved)) => spawn_hc(
+            r,
+            store,
+            repo,
+            plan,
+            &resolved,
+            &name,
+            &prompt,
+            now,
+            expires_at,
+            daily_count,
+            limit,
+            lines,
+        ),
+        (ResolvedBackend::Orca, _) => spawn_orca(
             r,
             store,
             repo,
@@ -476,19 +739,7 @@ pub fn spawn(
             limit,
             lines,
         ),
-        ResolvedBackend::Orca => spawn_orca(
-            r,
-            store,
-            repo,
-            plan,
-            &name,
-            &prompt,
-            now,
-            expires_at,
-            daily_count,
-            limit,
-            lines,
-        ),
+        (ResolvedBackend::Hc, None) => unreachable!("hc バックエンドは解決済み"),
     }
 }
 
@@ -501,6 +752,7 @@ fn spawn_hc(
     store: &Store,
     repo: &RepoStore,
     plan: &ReleaseWorkerPlan,
+    resolved: &ResolvedHcWorker,
     name: &str,
     prompt: &str,
     now: Timestamp,
@@ -536,8 +788,12 @@ fn spawn_hc(
         (None, None)
     };
 
-    let cli = resolve_cli(r, plan.worker.cli);
-    let cli_argv = worker_cli_argv(cli, plan.worker.effort, prompt);
+    let cli_argv = worker_cli_argv(
+        resolved.cli,
+        resolved.cli_model_arg(),
+        resolved.effort,
+        prompt,
+    );
     let run_args = worker_hc_run_args(plan, name, space.as_deref(), tab.as_deref(), &cli_argv);
     let hc = Hc::new(r);
     let outcome = match hc.require() {
@@ -588,8 +844,9 @@ fn spawn_hc(
                     "name": name,
                     "terminal": addr,
                     "space": space,
-                    "cli": cli.name(),
-                    "effort": plan.worker.effort.name(),
+                    "cli": resolved.cli.name(),
+                    "model": resolved.model,
+                    "effort": resolved.effective_effort,
                     "machine": plan.worker.machine,
                     "prs": plan.prs,
                     "max_level": plan.max_level.name(),
@@ -599,10 +856,11 @@ fn spawn_hc(
                 }),
             )?;
             lines.push(format!(
-                "{}: release 専用ワーカー {addr} を起動した (cli={}・effort={}・日次 {daily_count}/{limit})",
+                "{}: release 専用ワーカー {addr} を起動した (cli={}・model={}・effort={}・日次 {daily_count}/{limit})",
                 repo.key,
-                cli.name(),
-                plan.worker.effort.name(),
+                resolved.cli.name(),
+                resolved.model,
+                resolved.effective_effort,
             ));
         }
         SpawnOutcome::TimedOut => {
@@ -617,7 +875,9 @@ fn spawn_hc(
                     "backend": ResolvedBackend::Hc.name(),
                     "name": name,
                     "space": space,
-                    "cli": cli.name(),
+                    "cli": resolved.cli.name(),
+                    "model": resolved.model,
+                    "effort": resolved.effective_effort,
                     "daily_count": daily_count,
                     "daily_limit": limit,
                 }),
@@ -646,7 +906,9 @@ fn spawn_hc(
                     "timed_out": false,
                     "backend": ResolvedBackend::Hc.name(),
                     "name": name,
-                    "cli": cli.name(),
+                    "cli": resolved.cli.name(),
+                    "model": resolved.model,
+                    "effort": resolved.effective_effort,
                     "error": err_msg,
                     "daily_count": daily_count,
                     "daily_limit": limit,
@@ -890,7 +1152,8 @@ mod tests {
     //! - プロンプトビルダーは検証済み・構造化済みデータのみを埋め込み、役割と禁止事項を明記する
     //! - 悪意ある PR タイトル・branch 名・evidence 文字列が観測・依頼に含まれていても、生成されたプロンプトに 1 文字も混入しない
     //! - 検証に通らない tag・branch・bump_pr_patterns・major 指定はプロンプト生成を拒否する
-    //! - 端末名と CLI 引数 (claude / agy / codex) が規約どおりに組まれる
+    //! - 端末名と CLI 引数 (claude / agy / codex の model・effort・"default"・max→xhigh 丸め) が規約どおりに組まれる
+    //! - `hc` ワーカー解決が `mq.toml` → `hub.toml` `[child]` / `[child.<cli>]` の順で解決し、CLI/model 未指定・`hub.toml` 構文エラーは fail-closed で拒否する
 
     use std::collections::BTreeSet;
 
@@ -917,7 +1180,9 @@ mod tests {
             enabled: true,
             daily_limit: 3,
             cli: Some(WorkerCli::Agy),
+            model: Some("gemini-4-neon-high".to_owned()),
             effort: WorkerEffort::High,
+            effort_explicit: true,
             machine: Some("box-a".to_owned()),
             backend: WorkerBackend::Auto,
         };
@@ -1043,22 +1308,195 @@ mod tests {
             "{name}"
         );
 
-        let claude = worker_cli_argv(WorkerCli::Claude, WorkerEffort::Max, "hello");
+        let claude = worker_cli_argv(
+            WorkerCli::Claude,
+            Some("claude-opus-5-6"),
+            WorkerEffort::Max,
+            "hello",
+        );
         assert_eq!(claude[0], "claude");
-        assert!(claude.contains(&"--effort".to_owned()));
-        assert!(claude.contains(&"max".to_owned()));
+        assert!(
+            claude
+                .windows(2)
+                .any(|p| p == ["--model", "claude-opus-5-6"])
+        );
+        assert!(claude.windows(2).any(|p| p == ["--effort", "max"]));
 
-        let agy = worker_cli_argv(WorkerCli::Agy, WorkerEffort::Max, "hello");
+        let agy = worker_cli_argv(
+            WorkerCli::Agy,
+            Some("gemini-4-neon-xhigh"),
+            WorkerEffort::Max,
+            "hello",
+        );
         assert_eq!(agy[0], "agy");
-        assert!(agy.contains(&"high".to_owned()), "agy は max → high");
+        assert!(
+            agy.windows(2)
+                .any(|p| p == ["--model", "gemini-4-neon-xhigh"])
+        );
+        assert!(
+            agy.windows(2).any(|p| p == ["--effort", "xhigh"]),
+            "agy は max → xhigh: {agy:?}"
+        );
         assert!(agy.contains(&"-i".to_owned()));
 
-        let codex = worker_cli_argv(WorkerCli::Codex, WorkerEffort::Max, "hello");
+        let codex = worker_cli_argv(
+            WorkerCli::Codex,
+            Some("gpt-6.3-astra"),
+            WorkerEffort::Max,
+            "hello",
+        );
         assert_eq!(codex[0], "codex");
+        assert!(codex.windows(2).any(|p| p == ["--model", "gpt-6.3-astra"]));
         assert!(
             codex.contains(&"model_reasoning_effort=\"xhigh\"".to_owned()),
             "codex は max → xhigh"
         );
+
+        // model = "default" または None のときは --model を付けない。low・xhigh もそのまま渡す
+        for (cli, model_opt, eff) in [
+            (
+                WorkerCli::Claude,
+                Some(WORKER_MODEL_DEFAULT),
+                WorkerEffort::Low,
+            ),
+            (WorkerCli::Agy, None, WorkerEffort::Xhigh),
+            (
+                WorkerCli::Codex,
+                Some(WORKER_MODEL_DEFAULT),
+                WorkerEffort::Low,
+            ),
+        ] {
+            let argv = worker_cli_argv(cli, model_opt, eff, "hello");
+            assert!(
+                !argv.iter().any(|a| a == "--model"),
+                "{cli:?} {model_opt:?} に --model が混入: {argv:?}"
+            );
+            assert!(
+                argv.iter().any(|a| a.contains(eff.name())),
+                "{cli:?} に effort {} が無い: {argv:?}",
+                eff.name()
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_hc_worker_integrates_hub_toml_and_fails_closed() {
+        use crate::testutil::Fake;
+
+        let write_hub = |f: &Fake, body: &str| {
+            let path = f.config().join("hub.toml");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, body).unwrap();
+        };
+
+        // 1. CLI 未指定かつ hub.toml 無し → fail-closed エラー
+        let f1 = Fake::quiet();
+        let err = resolve_hc_worker(&f1, &ReleaseWorkerConfig::default()).unwrap_err();
+        assert_eq!(err.cli, None);
+        assert!(
+            err.reason.contains("[release.worker].cli")
+                && err.reason.contains("[child].default_cli"),
+            "{err:?}"
+        );
+
+        // 2. hub.toml の default_cli = "inherit" は未指定扱いで fail-closed
+        let f2 = Fake::quiet();
+        write_hub(&f2, "[child]\ndefault_cli = \"inherit\"\n");
+        let err = resolve_hc_worker(&f2, &ReleaseWorkerConfig::default()).unwrap_err();
+        assert_eq!(err.cli, None);
+
+        // 3. CLI は mq.toml にあるが model がどこにも無い → fail-closed で確認手順を案内
+        let f3 = Fake::quiet();
+        let w_cli = ReleaseWorkerConfig {
+            cli: Some(WorkerCli::Agy),
+            ..ReleaseWorkerConfig::default()
+        };
+        let err = resolve_hc_worker(&f3, &w_cli).unwrap_err();
+        assert_eq!(err.cli, Some(WorkerCli::Agy));
+        assert!(
+            err.reason.contains("[release.worker].model")
+                && err.reason.contains("[child.agy].model")
+                && err.reason.contains("model = \"default\""),
+            "{err:?}"
+        );
+
+        // 4. hub.toml 構文エラー → mq.toml に全部あっても無視せず fail-closed
+        let f4 = Fake::quiet();
+        write_hub(&f4, "[child\nbroken");
+        let w_full = ReleaseWorkerConfig {
+            cli: Some(WorkerCli::Agy),
+            model: Some("gemini-4-neon-high".to_owned()),
+            ..ReleaseWorkerConfig::default()
+        };
+        let err = resolve_hc_worker(&f4, &w_full).unwrap_err();
+        assert!(err.reason.contains("hub.toml"), "{err:?}");
+
+        // 5. hub.toml から CLI・model・default_effort・max_effort を解決 (mq.toml 側 effort 未明示時)
+        let f5 = Fake::quiet();
+        write_hub(
+            &f5,
+            r#"
+[child]
+default_cli = "agy"
+default_effort = "low"
+max_effort = "high"
+
+[child.agy]
+model = "gemini-4-neon-xhigh"
+default_effort = "xhigh"
+"#,
+        );
+        let res = resolve_hc_worker(&f5, &ReleaseWorkerConfig::default()).unwrap();
+        assert_eq!(res.cli, WorkerCli::Agy);
+        assert_eq!(res.model, "gemini-4-neon-xhigh");
+        assert_eq!(res.cli_model_arg(), Some("gemini-4-neon-xhigh"));
+        assert_eq!(
+            res.effort,
+            WorkerEffort::High,
+            "default_effort=xhigh が max_effort=high で上限キャップされる"
+        );
+        assert_eq!(res.effective_effort, "high");
+        assert!(res.effort_origin.contains("上限キャップ"), "{res:?}");
+
+        // 6. mq.toml で effort 明示済みなら hub.toml の default_effort は効かず、max_effort キャップのみ効く
+        let f6 = Fake::quiet();
+        write_hub(
+            &f6,
+            r#"
+[child]
+default_cli = "claude"
+default_effort = "low"
+max_effort = "xhigh"
+
+[child.claude]
+model = "claude-opus-5-6"
+default_effort = "medium"
+"#,
+        );
+        let w_exp = ReleaseWorkerConfig {
+            effort: WorkerEffort::Max,
+            effort_explicit: true,
+            ..ReleaseWorkerConfig::default()
+        };
+        let res = resolve_hc_worker(&f6, &w_exp).unwrap();
+        assert_eq!(res.cli, WorkerCli::Claude);
+        assert_eq!(res.model, "claude-opus-5-6");
+        assert_eq!(res.effort, WorkerEffort::Xhigh);
+        assert_eq!(res.effective_effort, "xhigh");
+
+        // 7. mq.toml の cli・model は hub.toml より優先、model = "default" は --model なし
+        let w_ov = ReleaseWorkerConfig {
+            cli: Some(WorkerCli::Codex),
+            model: Some(WORKER_MODEL_DEFAULT.to_owned()),
+            ..ReleaseWorkerConfig::default()
+        };
+        let res = resolve_hc_worker(&f6, &w_ov).unwrap();
+        assert_eq!(res.cli, WorkerCli::Codex);
+        assert_eq!(res.model, WORKER_MODEL_DEFAULT);
+        assert_eq!(res.cli_model_arg(), None);
+        // [child.codex] に default_effort 無し → [child].default_effort = low
+        assert_eq!(res.effort, WorkerEffort::Low);
+        assert_eq!(res.effective_effort, "low");
     }
 
     #[test]
