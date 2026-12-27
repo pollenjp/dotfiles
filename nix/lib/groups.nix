@@ -181,7 +181,6 @@ let
     windowsRufus = "Win の Rufus";
     windowsTreeSize = "Win の TreeSize";
     windowsLine = "Win の LINE";
-    windowsNodejs = "Win の Node.js";
     windowsPower = "Win の電源";
     windowsGoogleImeOnly = "Win の IME (Google だけ)";
     windowsUtf8Locale = "Win の UTF-8";
@@ -239,7 +238,6 @@ let
     "windowsRufus"
     "windowsTreeSize"
     "windowsLine"
-    "windowsNodejs"
     "windowsPower"
     "windowsGoogleImeOnly"
     "windowsUtf8Locale"
@@ -346,9 +344,6 @@ let
     (winTool "windowsTreeSize" "Windows の TreeSize Free" { })
     # LINE のデスクトップ版。winget の source に無く、Microsoft Store の source (msstore) の XPFCC4CD725961 から入れる (このユーザーに入り、UAC は出ない)
     (winTool "windowsLine" "Windows の LINE" { })
-    (winTool "windowsNodejs" "Windows の Node.js (LTS)" {
-      requiredBy.windowsAgy = "Antigravity (agy) の /browser が npx (Node.js) 経由で Chrome DevTools MCP を起動する";
-    })
     # Windows の設定 (新しい PC の手順の手作業を移したもの)。all で on、minimum では off。Windows の runner の手順 power・google-ime-only・
     # utf8-locale・onedrive-removal だけが読む switch。電源の値はホストの値の [power]
     (winTool "windowsPower" "Windows の電源とスクリーンセーバー (ホストの値の [power])" { })
