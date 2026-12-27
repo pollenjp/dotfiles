@@ -4,6 +4,29 @@
 
 ## Unreleased
 
+## 1.32.0 — 2026-12-27
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+- Linux・WSL・macOS では、`pjp-tools` (`pjp-hc-child`・`pjp-hc-hub`)・`public-vocab-guard.sh`・共通指示 (`INSTRUCTIONS.md`)・公開 skill (`pjp-hc-child`・`pjp-orca-hub`・`pjp-secrets`・`pjp-public-vocab-check`) が更新されます (#659・#661)。
+- Windows では、`dotfiles-win.exe` (`public-vocab-guard` Rust 実装)・`pjp-tools` (`pjp-hc-child`・`pjp-hc-hub` 等)・手順 `orca-hub`・公開 skill (`claude-files`・`agy-files`・`codex-files`) が更新されます (#659・#661)。
+- **Orca のハブ `~/o` がある Linux・WSL・macOS ホスト**では、反映後に `pjp hub init --flavor orca` を実行して Antigravity・Codex CLI 向けの `Stop` hook 等を取り込んでください (`migrations/20261226-orca-hub-stop-hooks.md`、`auto`。Windows は手順 `orca-hub` が自動適用します) (#659)。Antigravity に追加された hook は、反映後に新しく切る Orca ハブの worktree から有効になります (#659)。
+- **Orca のハブ `~/o` (Windows は `%USERPROFILE%\o`) で Codex CLI を使うホスト (Linux・WSL・macOS・Windows 共通)** では、反映後に Orca ハブの会話で `codex` を起動し、`/hooks` を開いて `~/o/.codex/hooks.json` の `UserPromptSubmit` (`pjp mark hook prompt`) と `Stop` (`pjp mark hook stop`) を 1 回信頼 (trust) してください (`migrations/20261226-orca-hub-codex-trust.md`、`manual`) (#659)。
+- `pjp child new`・`pjp child restart` に `--chrome`・`--no-chrome` を渡している手順があれば外してください (引数が廃止されエラーで止まります) (#659)。
+- `public-vocab-guard` の新しい案内文は反映直後から効き、共通指示 (`INSTRUCTIONS.md`) の変更は反映後に始めた会話から有効になります (#661)。
+
+**変わったこと**
+
+- **Orca のハブの panel (cc-pages) と子の起動 (`pjp child new`) を Antigravity (`agy`)・Codex CLI に対応させ、`pjp child` の `--chrome`・`--no-chrome` 引数を廃止しました (#659)。**
+  - `pjp mark panel`・`pjp hub panel push` の session id を `--session` → `CLAUDE_CODE_SESSION_ID` → `CODEX_THREAD_ID` → 正本パスの `brain/<会話の id>/scratch/` → `ANTIGRAVITY_CONVERSATION_ID` → (`ORCA_TERMINAL_HANDLE` / `ORCA_WORKTREE_ID` 由来の鍵、Orca のみ) の順で解決し、使用可能文字を cc-pages に合わせて英数字と `-` のみに統一しました。`pjp mark hook stop` の Orca 経路が 3 つの CLI の入力を読んで panel を出し直し (`agy` へ `{"decision":"allow"}`、Codex CLI へ `{}`、subagent・中断・エラー時は抑止)、hc の会話でも `agy`・Codex CLI のターン終了時に cc-pages panel を出し直します。あわせて Orca ハブ雛形 (`.agents/hooks.json`・`.codex/hooks.json`) に `Stop` hook を追加し、既存ハブ向けの migration 2 件 (`migrations/20261226-orca-hub-stop-hooks.md`・`migrations/20261226-orca-hub-codex-trust.md`) を追加しました。
+  - Orca の `pjp child new` で `--cli claude|agy|codex` に対応し (省略時は `hub.toml` の `[child].default_cli` → 自端末の agent)、選んだ CLI の `[child.<cli>]` から model・effort の既定と上限を引くようにしました (Orca CLI の制限に合わせて `agy` の `xhigh` は `-xhigh` 末尾の model との組のみ通し、それ以外は `high` へ丸めて `note:` を出力)。起動時の CLI・model・effort と理由を出力・`--dry-run`・控え TSV に残し、`pjp child ls` にも CLI を表示します。
+  - `pjp child new`・`pjp child restart` から `--chrome`・`--no-chrome` を削除し (Claude の子は従来どおり Claude in Chrome 無効で起動、控え TSV の `chrome` 列は後方互換のため空位置を保持)、Orca の `pjp child new` では `--repo` を必須にしました。あわせて `pjp-hc-child`・`pjp-orca-hub`・`pjp-secrets` の skill 文書と `nix/README.md`・`win/README.md` を `pjp-browser-playwright-cli` と `agy` の `/browser` を使う形へ改めました (設計は dotfiles-private の `docs/superpowers/specs/2026-12-26-orca-multi-agent-design.md`)。
+
+- **`public-vocab-guard` による public 語彙の 2 段目検査を、ユーザー確認を挟まず既定で実行する案内へ変更しました (#661)。**
+  - bash 版 (`nix/files/claude/hooks/public-vocab-guard.sh`) と Windows Rust 版 (`win/runner/src/hooks/guard/vocab.rs`) の双方で、印の無い push・PR 等を止めた際に返す文を「検査するかユーザーに聞く」から「聞かずに `pjp-public-vocab-check` の手順で検査し、問題が無ければ印を付けて再実行する (`PJP_PUBLIC_VOCAB=skip` はユーザー明示時のみ)」へ変更しました。
+  - 印を付けられない操作 (repo の public 化・テンプレートからの public repo 作成) は確認を求める文に、glob・変数指定の asset や読めない印ファイルは事前修正を促す文に、公開範囲を引けない行き先は public とみなして検査する文にそれぞれ分け、bash 版も印ファイルを必要なときだけ読むよう Rust 版に揃えました (1 段目の禁止語一致時の文・CLI の出力と印形式・`skip`・`allow` の挙動は維持)。あわせて共通指示 (`nix/files/agents/INSTRUCTIONS.md`)・`pjp-public-vocab-check` skill・`pjp-hc-child/references/common.md`・`nix/README.md` を整合させ、`nix/tests/public-vocab-guard.test.sh` で bash 版と Rust 版のブロック文全文一致を検証するようにしました (設計は dotfiles-private の `docs/adr/192_public_vocab_check_by_default_20261226T204602JST/README.md`)。
+
 ## 1.31.0 — 2026-12-27
 
 **反映のときにすること**
