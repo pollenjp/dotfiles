@@ -4,6 +4,7 @@
 # Claude Code (anthropics/claude-code) の、dotfiles が固定した版を確かめ、上げられる新しい版を知らせる。
 #
 #   check-claude-code-version.sh [<releases.json> [<skipped-versions.txt>]]
+#   check-claude-code-version.sh --pinned-only [<releases.json> [<skipped-versions.txt>]]
 #   check-claude-code-version.sh --json [--dates] [<releases.json> [<skipped-versions.txt>]]
 #   check-claude-code-version.sh --json --offline [<releases.json> [<skipped-versions.txt>]]
 #
@@ -11,8 +12,8 @@
 # claude-<platform>.tar.gz (Windows は claude-<platform>.zip) の sha256 を、下の targets の 5 つの platform ごとに持つ。Windows の
 # win/claude-code/Install-ClaudeCode.ps1 と Linux・macOS の home-manager (nix/pkgs/claude-code) が、その版を入れる。
 #
-# GitHub Actions の claude-code-version (.github/workflows/claude-code-version.yml) が週 1 回と PR で流し、落ちることで知らせる。手元でも
-# 打てる (gh のログインが要る)。
+# 手元で打つ (gh のログインと gpg・gpgv が要る)。CI (.github/workflows/claude-code-version.yml) は --pinned-only を流す。書いた版が合わなければ
+# 落ち、新しい版があっても落ちない。
 #
 # ## 確かめること
 #
@@ -26,6 +27,9 @@
 #    (release の publishedAt) から猶予の 7 日がたった、見送っていないもの。あれば、いちばん新しいものを、その版の 5 つの platform の
 #    sha256 (その release の SHASUMS256.txt の値。署名を確かめられたときだけ出す) と release の URL を添えて知らせる (exit 1)。猶予の
 #    中の版だけなら、※ の行で知らせて exit 0 (GitHub Actions の中なら ::notice の行にも)
+#
+# --pinned-only は 1. と 2. だけを確かめる。release の一覧は問い合わせず、3. の版は何も出さない (見送りの一覧は、書き損じと、消してよい
+# 行を見るために読む)。
 #
 # release の一覧は、新しく作った順の 100 件 (GraphQL の 1 回ぶん) だけを読む。anthropics/claude-code はおよそ 1 日に 1 つ出すので、
 # 100 件はおよそ 3 か月ぶん。それより前に作った release の版は数えない (猶予の 7 日より長いので、知らせる版はふつうこの中にある)。
@@ -63,14 +67,15 @@
 # ものは newer が null、datesChecked が false。どちらかが読めなければ、何も出さずに exit 2。windows-pin-updates.sh --list --json
 # (固定した版の一覧) に使う。
 #
-# 終了コード: 0 = 知らせることは無い、1 = 知らせることがある、2 = 確かめられなかった (releases.json が読めない・API の失敗・
-# 落とせない・鍵が使えない)。1 と 2 が両方あれば 1。GitHub Actions の中では、落ちる理由を ::error の行にも出す。
+# 終了コード: 0 = 知らせることは無い、1 = 知らせることがある (--pinned-only なら、固定した版が合わない)、2 = 確かめられなかった
+# (releases.json が読めない・API の失敗・落とせない・鍵が使えない)。1 と 2 が両方あれば 1。GitHub Actions の中では、落ちる理由を
+# ::error の行にも出す。
 #
 # ## GitHub の問い合わせ (GraphQL)
 #
-# GitHub は gh api graphql で 1 回読む。release の一覧 (別名 releases) は、check-winget-version.sh の release の一覧と同じ形の
-# 問い合わせ (変数 owner・name・first)。2. の固定した版の release (別名 pinned) は同じ問い合わせに入れ、asset は名前で 1 つずつ
-# 引く (check-codex-version.sh と同じ形)。SHASUMS256.txt と SHASUMS256.txt.sig は curl で落とす。
+# GitHub は gh api graphql で 1 回読む。release の一覧 (別名 releases。--pinned-only では入れない) は、check-winget-version.sh の release の
+# 一覧と同じ形の問い合わせ (変数 owner・name・first)。2. の固定した版の release (別名 pinned) は同じ問い合わせに入れ、asset は名前で
+# 1 つずつ引く (check-codex-version.sh と同じ形)。SHASUMS256.txt と SHASUMS256.txt.sig は curl で落とす。
 #
 # ## 依存
 #
@@ -116,22 +121,25 @@ Claude Code の、dotfiles が固定した版を確かめ、上げられる新�
 
 使い方:
   check-claude-code-version.sh [<releases.json> [<skipped-versions.txt>]]
+  check-claude-code-version.sh --pinned-only [<releases.json> [<skipped-versions.txt>]]
   check-claude-code-version.sh --json [--dates] [<releases.json> [<skipped-versions.txt>]]
   check-claude-code-version.sh --json --offline [<releases.json> [<skipped-versions.txt>]]
 
   releases.json の既定は repo の nix/pkgs/claude-code/releases.json (固定した版と sha256 の 1 か所)。
   見送りの一覧の既定は releases.json の隣の skipped-versions.txt (1 行に「版 理由」)。
   SHASUMS256.txt の署名は releases.json の隣の release-key.asc (Anthropic の release の鍵) で確かめる。
+  --pinned-only: 固定した版が GitHub の release と合うか (署名も) だけを確かめる (新しい版は見ない)
   --json:     固定した版より新しい版を 1 行の JSON で出す (固定した版の release の照らし直しと署名の確かめはしない)
   --offline:  --json で、ネットワークを使わずに固定した版だけを出す (newer は null)
 
-終了コード: 0 = 知らせることは無い、1 = 知らせることがある、2 = 確かめられなかった
+終了コード: 0 = 知らせることは無い、1 = 知らせることがある (--pinned-only なら、固定した版が合わない)、2 = 確かめられなかった
 EOS
 }
 
 args=()
 json=0
 offline=0
+pinned_only=0
 for arg in "$@"; do
   case ${arg} in
     -h | --help)
@@ -140,6 +148,7 @@ for arg in "$@"; do
       ;;
     --json) json=1 ;;
     --offline) offline=1 ;;
+    --pinned-only) pinned_only=1 ;;
     # 出た日は release の一覧から読むので、いつも入れる (check-winget-version.sh と同じ引数で呼べるよう受けるだけ)
     --dates) ;;
     -*)
@@ -156,6 +165,11 @@ if ((${#args[@]} > 2)); then
 fi
 if ((offline && ! json)); then
   echo "--offline は --json と一緒に使います。" >&2
+  usage >&2
+  exit 2
+fi
+if ((pinned_only && json)); then
+  echo "--pinned-only は --json と一緒に使えません (--json は新しい版を出す口)。" >&2
   usage >&2
   exit 2
 fi
@@ -223,7 +237,12 @@ if ((! json)); then
 fi
 for c in "${needed[@]}"; do
   if ! command -v "${c}" &>/dev/null; then
-    cannot_check "${c} が見つかりません (CI なら GitHub の ubuntu のランナーに入っている。手元なら home-manager switch)。"
+    hint='home-manager switch'
+    # gnupg は home-manager が入れないので、nixpkgs から借りて流す
+    if [[ ${c} == gpg* ]]; then
+      hint='repo の root で nix shell --inputs-from ./nix nixpkgs#gnupg --command nix/scripts/check-claude-code-version.sh'
+    fi
+    cannot_check "${c} が見つかりません (CI なら GitHub の ubuntu のランナーに入っている。手元なら ${hint})。"
   fi
 done
 
@@ -366,12 +385,17 @@ why_failed() {
   printf '%s' "${why}"
 }
 
-# 問い合わせを打ち、応答を $1 に書く。release の一覧が releases、固定した版の release が pinned (--json の無いときだけ)。値は変数で渡す
-# (文に埋め込まない)。asset は名前で 1 つずつ引く (a<platform の番号> と、SHASUMS256.txt の sums・SHASUMS256.txt.sig の sig)
+# 問い合わせを打ち、応答を $1 に書く。release の一覧が releases (--pinned-only の無いときだけ)、固定した版の release が pinned (--json の
+# 無いときだけ)。値は変数で渡す (文に埋め込まない)。asset は名前で 1 つずつ引く (a<platform の番号> と、SHASUMS256.txt の sums・
+# SHASUMS256.txt.sig の sig)
 # shellcheck disable=SC2016 # 一重引用符の中の $ は GraphQL の変数の名前 (bash では展開しない)
 ask_github() {
-  local decls='$owner: String!, $name: String!, $first: Int!' fields='' i
-  local -a vars=(-f "owner=${repo_owner}" -f "name=${repo_name}" -F "first=${releases_first}")
+  local decls='$owner: String!, $name: String!' fields='' i
+  local -a vars=(-f "owner=${repo_owner}" -f "name=${repo_name}")
+  if ((! pinned_only)); then
+    decls+=', $first: Int!'
+    vars+=(-F "first=${releases_first}")
+  fi
   if ((! json)); then
     decls+=', $tag: String!, $sums: String!, $sig: String!'
     vars+=(-f "tag=${tag_prefix}${version}" -f "sums=${sums_name}" -f "sig=${sig_name}")
@@ -384,7 +408,9 @@ ask_github() {
     fields+=' sums: releaseAssets(first: 1, name: $sums) { nodes { name downloadUrl } }'
     fields+=' sig: releaseAssets(first: 1, name: $sig) { nodes { name downloadUrl } } } }'
   fi
-  fields+=' releases: repository(owner: $owner, name: $name) { releases(first: $first, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { tagName publishedAt isDraft isPrerelease url } } }'
+  if ((! pinned_only)); then
+    fields+=' releases: repository(owner: $owner, name: $name) { releases(first: $first, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { tagName publishedAt isDraft isPrerelease url } } }'
+  fi
   graphql "$1" -f "query=query(${decls}) {${fields} }" "${vars[@]}"
 }
 
@@ -469,7 +495,7 @@ if ((json)); then
 fi
 
 # ---------------------------------------------------------------------------
-# 1 回の確かめ (CI)
+# 1 回の確かめ (引数なしと --pinned-only)
 # ---------------------------------------------------------------------------
 
 # 署名の鍵: release-key.asc が、指紋がちょうど key_fpr の主鍵 1 つだけを持つかを見て、その鍵だけの keyring (gpgv が読む形) を作る。
@@ -529,7 +555,12 @@ verify_sig() {
 }
 
 # 2. 固定した版の release の asset の digest と SHASUMS256.txt (とその署名)
-case $(jq -r '.data.pinned | if . == null then "failed" elif .release == null then "absent" else "release" end' "${reply}") in
+pinned_state=$(jq -r '.data.pinned | if . == null then "failed" elif .release == null then "absent" else "release" end' "${reply}")
+# GitHub の一部だけの失敗は、release が null で、errors が付く (無い tag には付かない)。--pinned-only では、無いと言わずに確かめられないとする
+if ((pinned_only)) && [[ ${pinned_state} == absent && -n $(errors_at "${reply}" '["pinned"]') ]]; then
+  pinned_state=failed
+fi
+case ${pinned_state} in
   failed)
     why=$(why_failed "${reply}" '["pinned"]')
     trouble "GitHub の ${repo_owner}/${repo_name} の release ${tag_prefix}${version} を読めない (gh api graphql: ${why%%$'\n'*})"
@@ -592,8 +623,10 @@ case $(jq -r '.data.pinned | if . == null then "failed" elif .release == null th
     ;;
 esac
 
-# 3. 固定した版より新しい版のうち、猶予がたったもの
-if ! read_newer; then
+# 3. 固定した版より新しい版のうち、猶予がたったもの (--pinned-only では引いていない)
+if ((pinned_only)); then
+  :
+elif ! read_newer; then
   trouble "GitHub の ${repo_owner}/${repo_name} の release の一覧を読めない (gh api graphql: ${list_why%%$'\n'*})"
 else
   ripe=''
@@ -664,5 +697,9 @@ if ((changed)); then
 fi
 if ((broken)); then
   exit 2
+fi
+if ((pinned_only)); then
+  echo "固定した版の asset と SHASUMS256.txt (署名) は変わっていない (--pinned-only: 新しい版は見ていない)。"
+  exit 0
 fi
 echo "固定した版の asset と SHASUMS256.txt (署名) は変わっておらず、猶予のたった新しい版も無い。"

@@ -1,18 +1,20 @@
 name: gcloud-version
 
-# Windows の Google Cloud CLI (gcloud。win/pins.json の tools.gcloud) の固定した版を確かめ、
-# GCS (cloud-sdk-release) に公開から 7 日以上たった新しい版 (見送りの一覧に無いもの) が出たら落ちて知らせる。
-# 上げ方は win/README.md の「Google Cloud CLI (gcloud) の新しい版が出たとき」。
+# Windows の Google Cloud CLI (gcloud。win/pins.json の tools.gcloud) の固定した版を変える PR で、書いた版の zip が GCS (cloud-sdk-release) に
+# あるかを確かめる (nix/scripts/check-gcloud-version.sh --pinned-only)。無ければ落ちる。確かめられなかったときも落ちる。新しい版は見ない
+# (あっても落ちない)。新しい版は、Windows の runner の手順 pin-updates の知らせと、依存の更新の skill の候補
+# (nix/scripts/windows-pin-updates.sh) で知る (win/README.md の「固定した版より新しい版の知らせ」)。上げ方は win/README.md の
+# 「Google Cloud CLI (gcloud) の新しい版が出たとき」。
 
 on:
-  schedule:
-    - cron: "37 22 * * 0"
+  # 照合の結果を変えうるファイルだけに絞る: 固定した版・見送りの一覧・script・この workflow
   pull_request:
     paths:
       - "win/pins.json"
       - "win/gcloud/skipped-versions.txt"
       - "nix/scripts/check-gcloud-version.sh"
       - ".github/workflows/gcloud-version.yml"
+  # 手で流すと、同じ照合をする (固定した版が今も GCS にあるかを見直すとき)
   workflow_dispatch:
 
 concurrency:
@@ -32,7 +34,7 @@ jobs:
 
       - name: 比べる
         shell: bash
-        run: ./nix/scripts/check-gcloud-version.sh 2>&1 | tee report.txt
+        run: ./nix/scripts/check-gcloud-version.sh --pinned-only 2>&1 | tee report.txt
 
       - name: レポートを summary へ
         if: always()

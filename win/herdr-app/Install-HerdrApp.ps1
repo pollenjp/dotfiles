@@ -9,7 +9,7 @@ PowerShell では dotfiles.ps1 の Install-HerdrApp から呼ぶ (win/README.md 
 
 herdr-app は winget に無く、公式の入れ方は irm https://releases.herdr.dev/app/install.ps1 | iex だけ。遠くの script は流さず、
 公式の install.ps1 (app と、それが呼ぶ core の install.ps1) と同じ置き場所・手順で入れる (写した中身の sha256 は
-win/herdr-app/upstream-installers.txt。公式が変わると週 1 回の CI が知らせる)。
+win/herdr-app/upstream-installers.txt。公式が変わっていないかは、固定した版を上げるときに確かめる)。
 
 版は dotfiles が決める。版と sha256 は隣の herdr-releases.json (repo の nix/pkgs/herdr-core/releases.json を win/manifest.toml が
 配る。Linux の home-manager が入れる herdr-core と、CI の check-herdr-app-version.sh も同じファイルを読む)。公開から 7 日たった
@@ -29,7 +29,7 @@ win/herdr-app/upstream-installers.txt。公式が変わると週 1 回の CI が
   開き直すときに差し替える (変数も署名も見ない)。揃えるときは、固定した版で署名の合うもの、のほかは消す
 - HERDR_RELEASES_URL は、公式の install.ps1 が「(tests)」と書くテスト用の変数で、将来読まれなくなりうる。そうなると app は
   公式の最新へ上がるので、-Check が「入っている版が固定と違う」で知らせる。版を上げる前には、新しい版のソースがこの変数を
-  読むかを CI が確かめる
+  読むかを check-herdr-app-version.sh で確かめる
 
 管理者は要らず、アプリと機能 (ARP) には載らない。下げはしない (入っている版が固定より新しいか版が読めず、署名は合うなら、
 ⚠ で知らせるだけ)。
@@ -535,7 +535,7 @@ function Format-HerdrAppState {
     }
 
     if ($plan.App -eq 'newer') {
-        [pscustomobject]@{ Text = '※ 入っている app は固定した版より新しい (署名は herdr のもの)。取得元の変数を置く前に上がったか、変数が効いていない (公式から上がった)。dotfiles は下げない。固定した版が追いつくのを待つか (7 日たった版を CI が知らせる)、Install-HerdrApp -Uninstall の後に入れ直す'; Warn = $false }
+        [pscustomobject]@{ Text = '※ 入っている app は固定した版より新しい (署名は herdr のもの)。取得元の変数を置く前に上がったか、変数が効いていない (公式から上がった)。dotfiles は下げない。固定した版が追いつくのを待つか (7 日たった版は dotfiles check が知らせる)、Install-HerdrApp -Uninstall の後に入れ直す'; Warn = $false }
     }
     if (($plan.App -eq 'unknown') -or ($plan.Core -eq 'unknown')) {
         [pscustomobject]@{ Text = '※ 版が読めない exe は、新しい版かもしれないので入れ替えない (下げないため)。直すなら、app の窓を閉じて herdr-core.exe server stop を打ち、Install-HerdrApp -Uninstall の後に入れ直す'; Warn = $false }

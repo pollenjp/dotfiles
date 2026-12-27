@@ -432,7 +432,12 @@ if ((candidates)); then
           | "  猶予 \($g) 日 : "
             + (if $c == null then "無い (\($g) 日たった新しい版は無い)" else $c.version end) ),
         ( if $p.datesProblem != null then "  ※ 出た日を確かめられなかった: \($p.datesProblem)" else empty end ),
-        ( if $p.pinnedListed == false then "  ※ 固定した版が一覧に無い (CI の知らせを見る)" else empty end ),
+        ( if $p.pinnedListed == false then
+            "  ※ 固定した版が一覧に無い (新しいマシンに入れられないかもしれない)。確かめる: nix/scripts/"
+            + (if $p.packageId != null then "check-winget-version.sh --pinned-only \($name)"
+               elif ($name | startswith("herdr-")) then "check-herdr-app-version.sh --pinned-only"
+               else "check-\($name)-version.sh --pinned-only" end)
+          else empty end ),
         "  上げ方     : win/README.md の「\(.readmeSection)」。見送るなら \(.skippedFile) に足す (書き方はそのファイルの頭)",
         ""' "${tmp}/${name}.json"
   done

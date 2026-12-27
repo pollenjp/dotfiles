@@ -2795,7 +2795,7 @@ Install-WinGet -Force   # 固定した版と同じでも落として入れ直す
 - 固定した版より古い winget に、直したい不具合・脆弱性が見つかったとき
 
 上げる版は、GitHub の Release の版から、出てから日の経ったもの (依存の更新の猶予。7 日を目安。急ぐときはユーザーが決める) を選び、`-preview` の版は
-選ばない。新しい版の知らせ (`pin-updates`・`winget-versions`) には載せていない (追いかけないため)。
+選ばない。新しい版の知らせ (`pin-updates`) には載せていない (追いかけないため)。
 
 1. 上げる版の 2 つの物の SHA-256 を GitHub の API の digest で読む (Release の `<物>.txt` にも同じ値がある):
 
@@ -2931,8 +2931,8 @@ Windows の `op.exe` を起こすので)。
 | `line` | LINE (デスクトップ版。Store の名前は LINE Desktop) | `XPFCC4CD725961` (Microsoft Store の source。`-Source msstore`) | `windowsLine` | exe のインストーラー (このユーザーに入る。UAC は出ない)。入れた後は LINE が自分で上がる ([後述](#line-microsoft-store-の-source)) |
 | `op-cli` | 1Password CLI (`op`) | `AgileBits.1Password.CLI` | `onePassword` | zip の portable (このユーザーに入る。UAC は出ない) |
 
-- 版は固定しない (`winget pin` も足さない)。アプリが自分で上がるか、`winget upgrade` で上げる。`skipped-versions.txt`・新しい版の知らせ (`pin-updates`・
-  `winget-versions`) にも載せない ([PowerToys を入れる](#powertoys-を入れる-winget)と同じ形)
+- 版は固定しない (`winget pin` も足さない)。アプリが自分で上がるか、`winget upgrade` で上げる。`skipped-versions.txt`・新しい版の知らせ
+  (`pin-updates`) にも載せない ([PowerToys を入れる](#powertoys-を入れる-winget)と同じ形)
 - 入っているかは `winget list --id <ID> --exact --source <source>` (source は既定で `winget`、LINE は `msstore`。winget が「アプリと機能」の一覧と MSIX を
   manifest と突き合わせる。winget 以外で入れたアプリも、突き合わせられれば数える) と、`-Command` を渡したときは PATH のそのコマンド (1Password CLI の `op`・Rufus の `rufus`。手で置いたものも数える) で見る。
   どちらかで見つかれば何もしない (上げも入れ直しもしない)
@@ -3100,14 +3100,12 @@ winget で版を固定して入れるもの (OpenSSH・Google 日本語入力・
 winget で版を固定しているもの (OpenSSH・Google 日本語入力・ntn・Tailscale・ghq・fzf・starship・mise と、[bootstrap](#bootstrap-新しい-windows-で最初に流す) が
 入れる Git for Windows・GitHub CLI・Visual Studio Build Tools・rustup) は、新しい版が出て 7 日たつと runner の `pin-updates` が
 短く知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)。上げるかはコーディングエージェントに聞かれて決める)。
-それとは別に、流さない間も気付けるよう、GitHub Actions の
-`winget-versions` ([`.github/workflows/winget-versions.yml`](../.github/workflows/winget-versions.yml)) が
-週 1 回 (月曜の朝) と、固定した版や見送りの一覧を変える PR で確かめ、新しい版が出て 30 日たつと落ちて知らせる
-([TKT-110](https://app.notion.com/p/Windows-OpenSSH-Win32-OpenSSH-3f179149a66f81eaa691e12ef3e0b86c)、
-[TKT-156](https://app.notion.com/p/herdr-Google-windows-openssh-1-3fa79149a66f81ee8d2bd07a0769cab0))。
-名前ごとに別の job で、落ちた定期実行の通知は `nix.yml` の closure-scan と同じく GitHub から届く。Codex CLI と Claude Code は winget でなく GitHub の
-release から入れるので、ここでなく `codex-version`・`claude-code-version` が確かめる ([Codex CLI の新しい版が出たとき](#codex-cli-の新しい版が出たとき)・
-[Claude Code の新しい版が出たとき](#claude-code-の新しい版が出たとき))。
+手で詳しく見るときは、下の表の名前で `nix/scripts/check-winget-version.sh <名前>` を流す。
+
+GitHub Actions の `winget-versions` ([`.github/workflows/winget-versions.yml`](../.github/workflows/winget-versions.yml)) は、固定した版や見送りの一覧を
+変える PR で、書いた版が winget にあるかだけを確かめる (同じ script の `--pinned-only`。名前ごとに別の job)。新しい版があっても落ちず、定期には
+流れない。Codex CLI と Claude Code は winget でなく GitHub の release から入れるので、ここでなく `codex-version`・`claude-code-version` が確かめる
+([Codex CLI の新しい版が出たとき](#codex-cli-の新しい版が出たとき)・[Claude Code の新しい版が出たとき](#claude-code-の新しい版が出たとき))。
 
 | 名前 | 固定した版と見送りの一覧 | 出た日 (猶予を数える起点) | 手順 |
 | --- | --- | --- | --- |
@@ -3136,7 +3134,8 @@ release から入れるので、ここでなく `codex-version`・`claude-code-v
   Windows は要らない。手元で打つなら gh のログインが要る (GraphQL は匿名では打てない。CI は `GH_TOKEN`):
 
   ```sh
-  nix/scripts/check-winget-version.sh openssh   # 0 = 知らせることは無い、1 = 知らせることがある、2 = 確かめられなかった
+  nix/scripts/check-winget-version.sh openssh                 # 0 = 知らせることは無い、1 = 知らせることがある、2 = 確かめられなかった
+  nix/scripts/check-winget-version.sh --pinned-only openssh   # 固定した版だけ (CI と同じ)。0 = winget にある、1 = 無い、2 = 確かめられなかった
   ```
 
   問い合わせは、版の一覧 (と release で数える名前の release の一覧) の 1 回と、winget-pkgs に載った日を引く版があれば版ごとの history
@@ -3144,35 +3143,35 @@ release から入れるので、ここでなく `codex-version`・`claude-code-v
   script の `history_days`・`history_chunk`)。どう読むかは script の頭の「GitHub の問い合わせ」、決めたわけは
   [ADR 159](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/159_pin_scripts_graphql_20261212T152213JST/README.md)
 
-- 新しい版は、出てから 30 日 (猶予) は落とさずに待つ。待つ間は、実行の画面に notice (版・出た日・あと何日で
-  知らせるか) が出る。summary にも ※ の行で出る
+- 名前だけで流すと、新しい版は、出てから 30 日 (猶予) がたつまで ※ の行 (版・出た日・あと何日で知らせるか) に出すだけで、終了コードは 0 のまま
   - 追いついていない版がいくつかあるときは、いちばん早く出た版の日から数える。遅れ始めてから 30 日で知らせ、
     新しい版が続けて出ても先送りしない
-  - 見送った版は数えない。猶予の中に上げるか見送るかを決めておけば、落ちずに済む
+  - 見送った版は数えない
   - 30 日は script の先頭の `grace_days` の 1 か所で決める (どの名前でも同じ)
-- 猶予がたって落ちる (exit 1) のは:
+- 猶予がたって知らせる (exit 1) のは:
   - 固定した版より新しい版が winget にある (見送りの一覧に無いもの) → 名前ごとの手順で、上げるか見送るかを決める。
-    出た日が分からない (合う release や commit が無い) ときは、待たずに落ちる
+    出た日が分からない (合う release や commit が無い) ときは、待たずに知らせる
   - GitHub に出た版が winget のこのパッケージに無い (OpenSSH・git・gh だけ。パッケージ ID が移ると、古い ID には
-    新しい版が来ない) → 下の「パッケージ ID を確かめる」
-- 猶予を置かずに落ちる (exit 1) のは、新しい版の知らせではなく、壊れていることの知らせ:
-  - 固定した版が winget に無い (新しいマシンで入れられない) → winget にある版を選び直す
+    新しい版が来ない) → 下の「パッケージ ID を確かめる」。runner の `pin-updates` にも依存の更新の skill の候補にも出ないので、依存の更新の
+    ときに流して見る
+- 猶予を置かずに知らせる (exit 1) のは、新しい版の知らせではなく、壊れていることの知らせ:
+  - 固定した版が winget に無い (新しいマシンで入れられない) → winget にある版を選び直す。`--pinned-only` でも落ちる
   - パッケージが winget に無い (`Microsoft.OpenSSH.Beta` は 2025-04-09 に全部の版が外された)
-    → 下の「パッケージ ID を確かめる」
+    → 下の「パッケージ ID を確かめる」。`--pinned-only` でも落ちる
   - 版の形でないディレクトリがある・GitHub の最新の release から版が読めない・取った release に winget に載る側の
     ものが無い (版や名前の付け方、出し方が変わった) → script の読み方を直す
-- パッケージ ID を確かめる: job が出す `winget search …` (`OpenSSH`・`JapaneseIME`・`ntn`・`Tailscale`・`ghq`・`fzf`・`starship`・`mise`・`AntigravityCLI`・`Thorium`・`Orca`・`GLab`・`Git.Git`・`GitHub.cli`・
+- パッケージ ID を確かめる: script が出す `winget search …` (`OpenSSH`・`JapaneseIME`・`ntn`・`Tailscale`・`ghq`・`fzf`・`starship`・`mise`・`AntigravityCLI`・`Thorium`・`Orca`・`GLab`・`Git.Git`・`GitHub.cli`・
   `BuildTools`・`Rustup`) で今のパッケージ ID を
   確かめる。移るなら `git grep <今の ID>` で出る所 (ps1 の `$packageId` と状態の表・bootstrap の見分け・テスト) と
   固定した版を直す
-- 確かめられずに落ちる (exit 2) のは、GitHub API の失敗・ps1 から版か ID が読めない・見送りの一覧の書き損じ。
+- 確かめられない (exit 2) のは、GitHub API の失敗・ps1 から版か ID が読めない・見送りの一覧の書き損じ。
   出た日を引く一覧 (GitHub の release・winget-pkgs の commit) だけが取れないときも、新しい版が猶予の中かを
-  決められないので exit 2 になる。summary の `!!` の行を見て、一時的な失敗なら流し直し、書き損じなら直す
-- 見送るときは、その名前の `skipped-versions.txt` に「版 理由」を 1 行足して commit する。その版では落ちなくなり、
-  もっと新しい版が出ると、その版が出てから 30 日でまた落ちる。固定した版以下になった行は消してよい (job が
+  決められないので exit 2 になる (`--pinned-only` は出た日を引かない)。`!!` の行 (CI なら summary に出る) を見て、一時的な失敗なら流し直し、
+  書き損じなら直す
+- 見送るときは、その名前の `skipped-versions.txt` に「版 理由」を 1 行足して commit する。その版は runner の `pin-updates` も
+  script も知らせなくなり、もっと新しい版が出ると、その版の猶予がたってからまた知らせる。固定した版以下になった行は消してよい (PR の job も
   「消してよい」と出す)。このファイルは manifest に無いので Windows へは配らない
-- 猶予がたった新しい版がある間は、別の理由で ps1 や script を直す PR も赤くなる (merge は止まらない)。
-  どれか 1 つを変えた PR でも、全部の job が走る
+- CI は、どれか 1 つを変えた PR でも全部の名前の job が走る。固定した版が今も winget にあるかを後から見直すなら、Actions の画面から手で流す
 
 ## 固定した版より新しい版の知らせ
 
@@ -3210,11 +3209,15 @@ Windows に固定した版で入れているものに新しい版が出て、出
   JSON で読む (`--candidates --json`。固定した版だけなら、ネットワークを使わない `--list --json`。形は script の先頭)。どのマシンが入れるかによらず全部を出す。
   名前ごとの口 (`check-winget-version.sh --json --dates`・`check-herdr-app-version.sh --json`・`check-codex-version.sh --json`・`check-claude-code-version.sh --json`。どれも GitHub を GraphQL で読む) を並べて起こすので、
   全部の名前で数秒で返る (2026-12-12 に Linux で 7 秒ほど)
-- 見送ると、今出ている新しい版は次から runner も CI も知らせない (もっと新しい版が出たら、それぞれの猶予 (runner は 7 日) がたってから
-  また知らせる)
+- 見送ると、今出ている新しい版は次から runner が知らせず、上げ先の候補にもならない (もっと新しい版が出たら、出てから 7 日たって、また
+  知らせる)
 - 対象の外: type-clipboard と op-reason (どちらも自作のアプリで、公開からの猶予を置かない。版は Release を出す流れで上げる。
   [後述](#type-clipboard-の新しい版を出したとき)・[後述](#op-reason-の新しい版を出したとき)) と PowerToys (版を固定しない)
-- 週 1 回の CI (`winget-versions`・`herdr-app-installers`・`codex-version`・`claude-code-version`) は今までどおり、猶予 (30 日・7 日・7 日・7 日) がたつと落ちて知らせる
+- CI (`winget-versions`・`herdr-app-installers`・`codex-version`・`claude-code-version`・`gcloud-version`) は、新しい版を知らせない。固定した版や見送りの
+  一覧を変える PR で、書いた版が公式と合うかだけを確かめる (名前ごとの script の `--pinned-only`)。winget の名前と gcloud は、書いた版が取得元に
+  あるかだけを見る (gcloud の sha256 は、書く人が zip から測った値のまま。合わなければ入れるときに止まる)。herdr-app・Codex CLI・Claude Code は
+  sha256 (Claude Code は署名も) まで照らす。公開の後で差し替えられていないか・今も取得元にあるかを見直すなら、同じ script を手元で流すか、
+  Actions の画面から手で流す
 
 ### runner の pin-updates
 
@@ -3730,7 +3733,7 @@ Windows の starship (プロンプト) を、Linux と同じ形に揃える (dot
 | `Install-Starship -Check` (PowerShell) | 差を出すだけ。揃っていれば終了コード 0、差があれば 1、入っていなければ 3 (MSI の starship が入っている・昇格した PowerShell で winget を打てなければ 1) |
 | `Install-Starship` (PowerShell) | 揃える (入れる・入れ替える (上げる・下げる)・pin を足す) |
 | `dotfiles apply --steps starship` (PowerShell) | runner の手順で揃える (入っていなければ入れ、版か pin がずれていれば揃える。PATH のずれと MSI の starship は知らせるだけ) |
-| `nix/scripts/check-winget-version.sh starship` (WSL・CI) | 固定した版を winget の版の一覧と比べる。GitHub Actions の `winget-versions` が週 1 回流し、新しい版が winget に載って 30 日たつと落ちて知らせる ([後述](#starship-の新しい版が出たとき)) |
+| `nix/scripts/check-winget-version.sh starship` (WSL・CI) | 固定した版を winget の版の一覧と比べ、新しい版があれば知らせる ([後述](#starship-の新しい版が出たとき))。GitHub Actions の `winget-versions` は、PR で固定した版が winget にあるかだけを確かめる (`--pinned-only`) |
 
 揃えるときにすることは [ntn](#ntn) と同じ (取得を確かめてから外して入れ、pin を足し、読み直す)。違うところ:
 
@@ -3799,10 +3802,9 @@ starship の設定 `starship.toml` を、Linux と同じファイル (`nix/files
 
 ### starship の新しい版が出たとき
 
-固定した版より新しい版が winget に載って 30 日たつと、GitHub Actions の `winget-versions` の `Windows の starship` の job が落ちて知らせる。出た日は
-winget-pkgs に載った日 (GitHub にも release を出すが、winget に載らない版 (1.10.0・1.20.0 など) があるので、GitHub とは比べない)。固定した版より
-新しい版の知らせ (runner の `pin-updates`) にも出る。猶予・落ちる場合・
-見送りの一覧は [winget の新しい版を確かめる](#winget-の新しい版を確かめる)。
+固定した版より新しい版が winget に載って 7 日たつと、runner の `pin-updates` が知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ))。出た日は
+winget-pkgs に載った日 (GitHub にも release を出すが、winget に載らない版 (1.10.0・1.20.0 など) があるので、GitHub とは比べない)。手で確かめる
+script と見送りの一覧は [winget の新しい版を確かめる](#winget-の新しい版を確かめる)。
 
 上げるとき:
 
@@ -3910,7 +3912,7 @@ app と core は自分で新しい版に上がる。上がる先を dotfiles が
 | `Install-HerdrApp` (PowerShell) | 揃える: フィードと環境変数を固定どおりに書き、公式から受け取った更新を消し、入っていなければ入れ、固定より古いか署名が合わなければ入れ直し (下げはしない)、足りない `Herdr.lnk`・PATH の行を足す (`-IfMissing` を付けても同じ) |
 | `Install-HerdrApp -Uninstall` (PowerShell) | 外す ([後述](#herdr-app-を外す)) |
 | `dotfiles apply` (runner の手順 `herdr-app`) | 揃っていなければ `-IfMissing` で揃え、揃いきらなければ (固定より新しい版が入っている・入れられない) ⚠ で知らせる |
-| `nix/scripts/check-herdr-app-version.sh` (WSL・CI) | 固定した版の成果物 (core は Windows と Linux の 2 つ) が変わっていないかと、上げられる新しい版を確かめる ([後述](#固定した版を上げる)) |
+| `nix/scripts/check-herdr-app-version.sh` (WSL・CI) | 固定した版の成果物 (core は Windows と Linux の 2 つ) が変わっていないかと、上げられる新しい版を確かめる ([後述](#固定した版を上げる))。`--pinned-only` なら成果物だけ (CI はこれを流す) |
 | `nix/scripts/check-herdr-app-installers.sh` (WSL・CI) | 公式の install.ps1 が、写したときから変わっていないかを確かめる ([後述](#公式の-installps1-が変わったとき)) |
 
 固定した版は `nix/pkgs/herdr-core/releases.json` (今は app 0.1.20・core 0.1.23) の 1 か所で決める。app の版と windows-x86_64 の sha256、
@@ -3976,7 +3978,7 @@ app も core (`hc update`) も、取得元の manifest にある sha256 しか�
 - ユーザーが自分で `HERDR_RELEASES_URL` を置いていても、揃えるときにフィードの URL に替える (前の値は状態の表に出る。`-Uninstall` では戻らない)
 - `HERDR_RELEASES_URL` は、公式の install.ps1 が「(tests)」と書くテスト用の変数で、将来読まれなくなりうる。読まれなくなると app は公式の
   最新へ上がるので、次の `dotfiles check` (`-Check`) が「入っている版が固定より新しい」で知らせる。版を上げる前には、新しい版のソース
-  (app は `src/update.rs`、core は `crates/herdr-core/src/releases.rs`) がこの変数を読むかを CI が確かめる
+  (app は `src/update.rs`、core は `crates/herdr-core/src/releases.rs`) がこの変数を読むかを `nix/scripts/check-herdr-app-version.sh` で確かめる
 - 7 日の猶予の分だけ、直りが届くのも遅れる。急ぎの修正は、ユーザーが決めて猶予を外して上げる
 
 ### server 側の herdr-core (hc)
@@ -4033,21 +4035,25 @@ hc の core (`herdr-core serve`) は、起こしたプロセスの今のフォ�
 
 ### 固定した版を上げる
 
-GitHub Actions の `herdr-app-installers` ([`.github/workflows/herdr-app-installers.yml`](../.github/workflows/herdr-app-installers.yml)) の
-`version` の job が、週 1 回 (月曜の朝) と、`win/herdr-app/` などを変える PR で `check-herdr-app-version.sh` を流す。固定した版より新しい版
-(GitHub の tag で並べ、Windows の成果物が `releases.herdr.dev` にあるもの) のうち、公開 (成果物の Last-Modified) から 7 日たったものが
-あれば落ちて知らせる。7 日の間は落ちず、版と残りの日数を notice と summary に出す。新しい版の公開日を読めない (HEAD が 404 のほかで失敗する・
-Last-Modified が無い) ときは、飛ばさずに「確かめられなかった」で落ちる (404 の版は Windows の成果物が無い版として数えない)。
+新しい版が公開から 7 日たつと、runner の `pin-updates` が知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ))。上げる版の中身は
+`check-herdr-app-version.sh` で見る。固定した版より新しい版 (GitHub の tag で並べ、Windows の成果物が `releases.herdr.dev` にあるもの) のうち、公開
+(成果物の Last-Modified) から 7 日たったものを知らせ、7 日の間の版は残りの日数を ※ の行に出す。新しい版の公開日を読めない (HEAD が 404 のほかで
+失敗する・Last-Modified が無い) ときは、飛ばさずに「確かめられなかった」で終わる (404 の版は Windows の成果物が無い版として数えない)。
 
 ```sh
-nix/scripts/check-herdr-app-version.sh   # 0 = 知らせることは無い、1 = 知らせることがある、2 = 確かめられなかった (gh のログインが要る)
+nix/scripts/check-herdr-app-version.sh                 # 0 = 知らせることは無い、1 = 知らせることがある、2 = 確かめられなかった (gh のログインが要る)
+nix/scripts/check-herdr-app-version.sh --pinned-only   # 固定した版の成果物と manifest だけ (CI と同じ)。0 = 合う、1 = 合わない、2 = 確かめられなかった
 ```
+
+GitHub Actions の `herdr-app-installers` ([`.github/workflows/herdr-app-installers.yml`](../.github/workflows/herdr-app-installers.yml)) は、固定した版・
+見送りの一覧・`Install-HerdrApp.ps1`・公式の install.ps1 の記録を変える PR で流れる。`version` の job は `--pinned-only` で、書いた版の成果物と
+manifest が合わなければ落ちる (新しい版があっても落ちない)。
 
 上げるとき:
 
-1. 落ちた実行の summary で、新しい版と sha256 (app なら core_min、core なら generation) と、その版のソースが `HERDR_RELEASES_URL` を読むかを見る。
-   読まないと出たら上げない (取得元をフィードに替えられない)。CI は文字があるかしか見ないので、summary の差分の URL で、取得元を決めるソース
-   (app は `src/update.rs`、core は `crates/herdr-core/src/releases.rs`) の差分も読む (テストのときだけ読むように移っていないか)
+1. `check-herdr-app-version.sh` の出力で、新しい版と sha256 (app なら core_min、core なら generation) と、その版のソースが `HERDR_RELEASES_URL` を
+   読むかを見る。読まないと出たら上げない (取得元をフィードに替えられない)。script は文字があるかしか見ないので、出力の差分の URL で、取得元を
+   決めるソース (app は `src/update.rs`、core は `crates/herdr-core/src/releases.rs`) の差分も読む (テストのときだけ読むように移っていないか)
 2. CHANGELOG (`herdrdev/herdr-app`・`herdrdev/herdr-core` の `CHANGELOG.md`) で、設定・置き場所・更新の仕組みに触る変更が無いかを見る
 3. app を上げるときは、既定のキーが増えた・変わったかも、上げる版までの app の CHANGELOG で見る。dotfiles がキーを書き足した keys.json には、
    herdr-app を上げても新しい既定のキーが足されない ([herdr-app のキー](#herdr-app-のキー))。app の CHANGELOG は、herdr-app の更新ノート
@@ -4062,7 +4068,10 @@ nix/scripts/check-herdr-app-version.sh   # 0 = 知らせることは無い、1 =
      そのキーを衝突として ⚠ で残す。細かい section (`terminal` など) に dotfiles のキーと同じキーが増えたときは、端末に focus がある間は
      dotfiles のキーが効かなくなるので、PR の本文に書いて扱いを決める
    - 足さないと決めたキーと、Windows か Linux で効くキーが無かったことは、PR の本文に書く
-4. `nix/pkgs/herdr-core/releases.json` の版と sha256 (app も core も linux-aarch64・linux-x86_64・windows-x86_64 の 3 つ。core は
+4. 公式の install.ps1 が、写したときから変わっていないかを `nix/scripts/check-herdr-app-installers.sh` で見る。変わっていたら、同じ PR で
+   [公式の install.ps1 が変わったとき](#公式の-installps1-が変わったとき)の手順で合わせる (PR の `installers` の job も同じものを比べるので、
+   合わせないと落ちる)
+5. `nix/pkgs/herdr-core/releases.json` の版と sha256 (app も core も linux-aarch64・linux-x86_64・windows-x86_64 の 3 つ。core は
    generation も。app の Linux の 2 つは Linux の herdr-app (`nix/pkgs/herdr-app`) が読む) と、「[herdr-app を入れる](#herdr-app-を入れる)」の「今は」を新しい版にする。Windows と Linux は、この 1 つの PR で一緒に上がる。
    core は app の core_min 以上にする。core の generation が固定と違うと出たら、app を、その generation の core と話せる版と一緒に上げる
    (`update --from` は generation を見ないので、core だけを上げると app と話せない core が入る)。`Install-HerdrApp.Tests.ps1` と
@@ -4071,23 +4080,23 @@ nix/scripts/check-herdr-app-version.sh   # 0 = 知らせることは無い、1 =
    gitViaGh の包みのほうは、hc が login の環境を取り込むときの名前 `HC_LOGIN_CAPTURE` が本物の binary にあるかも見る。
    [`nix/README.md`「hc の core の env と hc の子の PATH」](../nix/README.md#hc-の-core-の-env-と-hc-の子の-path)) を流して PR を出す (CI の `version` の
    job が、書いた版の成果物と manifest が合うかを target ごとに確かめる)
-5. merge したら、Windows で `dotfiles --self-update apply` を流す。フィードが新しい版に書き換わり、`-IfMissing` が app と core を上げる (署名と
+6. merge したら、Windows で `dotfiles --self-update apply` を流す。フィードが新しい版に書き換わり、`-IfMissing` が app と core を上げる (署名と
    sha256 を確かめてから。動いている app は置き場所の rename で入れ替わり、再起動で新しい版になる)。開いている app も、1 時間以内にフィードの版へ
    上がる。Linux のホストでは、`~/dotfiles/setup --self-update --update` (home-manager の switch) が新しい版の herdr-core を入れる (動いている core は、次に起動したときから新しい版)。
    machine としてつなぐホストは続けて上げる (版が混ざると、つなぐときに写し直しを聞かれる)。3 で keys.json に足したキーは、
    同じ `dotfiles apply` の手順 `herdr-app-keys` が書き足す ([herdr-app のキー](#herdr-app-のキー))
-6. `-Check` が「揃っている」になり、app が起動することを確かめる。ハブのホスト (`herdrHub`) では、app を開き直した後にもう一度 `dotfiles apply`
+7. `-Check` が「揃っている」になり、app が起動することを確かめる。ハブのホスト (`herdrHub`) では、app を開き直した後にもう一度 `dotfiles apply`
    (`--steps herdr-app-pjp-spaces` で絞れる) を流す。新しい版が開くときに書き戻す同梱の main に合わせて、pjp-main を作り直す
    ([herdr-app の印 (pjp-spaces)](#herdr-app-の印-pjp-spaces))
 
 見送るとき (1・2 で上げないと決めたとき): `nix/pkgs/herdr-core/skipped-versions.txt` に「app か core・版・理由」を 1 行足して commit する
-(`app 0.1.14 core の generation 2 と組まないと話せない` など)。その版では `version` の job も runner の知らせも黙り、もっと新しい版が
-出るとまた知らせる。固定した版以下になった行は消してよい (job が知らせる)。
+(`app 0.1.14 core の generation 2 と組まないと話せない` など)。その版は runner も script も知らせなくなり、もっと新しい版が
+出るとまた知らせる。固定した版以下になった行は消してよい (PR の `version` の job が知らせる)。
 
 ### 固定した版の成果物が変わったとき
 
-`version` の job が「固定した版の成果物の sha256 が、固定した値と違う」で落ちたら、公開の後で `releases.herdr.dev` の成果物が差し替え
-られている (正しい直しでも、汚染でもありうる)。
+`check-herdr-app-version.sh` (PR なら `version` の job) が「成果物の sha256 が、固定した値と違う」で落ちたら、公開の後で `releases.herdr.dev` の
+成果物が差し替えられている (正しい直しでも、汚染でもありうる)。固定した版を上げる PR で落ちたなら、先に、書いた値の写し間違いを見る。
 
 - `Install-HerdrApp` は sha256 が合わない成果物を入れないので、新しいマシンにはその版を入れられなくなる。入っているマシンはそのまま
 - 固定した値を今の値に書き換えない (差し替えられた中身を受け入れることになる)。herdr の repo の issue・release notes で差し替えのわけを
@@ -4145,9 +4154,9 @@ herdr-app が winget に載ったら、dotfiles の管理を winget の形 (ntn�
 ### 公式の install.ps1 が変わったとき
 
 `Install-HerdrApp.ps1` は公式の install.ps1 を流さずに同じ置き場所・手順を踏むので、公式が置くもの・置き場所・手順を変えると、入れるもの・
-外すものが黙ってずれる。そこで `herdr-app/upstream-installers.txt` に、写した中身の sha256 を書いておく。`herdr-app-installers` の
-`installers` の job が、週 1 回 (月曜の朝) と、`win/herdr-app/` などを変える PR で公式の install.ps1 を落として比べ、変わっていれば落ちて
-知らせる (落とせなかったときも落ちる)。
+外すものが黙ってずれる。そこで `herdr-app/upstream-installers.txt` に、写した中身の sha256 を書いておき、herdr-app を上げるときに、公式の
+install.ps1 を落として比べる ([固定した版を上げる](#固定した版を上げる)の 4)。`herdr-app-installers` の `installers` の job も、固定した版・
+`Install-HerdrApp.ps1`・この記録などを変える PR で同じものを流し、変わっていれば落ちる (落とせなかったときも落ちる)。
 
 ```sh
 nix/scripts/check-herdr-app-installers.sh   # 0 = 変わっていない、1 = 変わった、2 = 確かめられなかった
@@ -4155,7 +4164,7 @@ nix/scripts/check-herdr-app-installers.sh   # 0 = 変わっていない、1 = �
 
 変わったら:
 
-1. 落ちた実行の summary で、変わった URL と差分を読む所を見る (`upstream-installers.txt` の 3 列目。app は `herdrdev/herdr-app`、core は
+1. script の出力 (PR なら job の summary) で、変わった URL と差分を読む所を見る (`upstream-installers.txt` の 3 列目。app は `herdrdev/herdr-app`、core は
    `herdrdev/herdr-core` の `distribution/install.ps1` の履歴。配る中身は、その repo の default branch のファイルと同じ)
 2. 置くもの・外すもの・置き場所・手順の変化を `Install-HerdrApp.ps1` に合わせ (`-Uninstall` が外すものと、この節の表も)、テストを流す。
    `HERDR_RELEASES_URL` の扱いが変わっていないかも見る
@@ -4202,7 +4211,7 @@ winget の `Microsoft.OpenSSH.Preview` で固定する。固定する版は
 | `Install-OpenSSH` (PowerShell) | 揃える。直すことがあるときだけ UAC が 1 回出る |
 | `-NoOnePassword` を足す (PowerShell) | 1Password の SSH agent を使わないホスト向け。入れた・揃えた後に `ssh-add -l` で 1Password の鍵を見ず、1Password の案内も出さない (引数なしの「揃った」も鍵で決めない)。runner の手順 `openssh` は、ホストの値の道具の switch `onePassword` が off なら `-Check` にも `-IfMissing` にも付け、直し方のコマンドにも添える |
 | `dotfiles apply` (runner の手順 `openssh`。order 96) | `-Check` を流し、入っていなければ `-IfMissing` で入れ (UAC が出る。待つのは 600 秒まで)、差があれば ⚠ で知らせる (揃えはしない) |
-| `nix/scripts/check-winget-version.sh openssh` (WSL・CI) | 固定した版を winget の版の一覧と比べる。GitHub Actions の `winget-versions` が週 1 回流し、新しい版が GitHub に出て 30 日たつと落ちて知らせる ([後述](#openssh-の新しい版が出たとき)) |
+| `nix/scripts/check-winget-version.sh openssh` (WSL・CI) | 固定した版を winget の版の一覧と比べ、新しい版があれば知らせる ([後述](#openssh-の新しい版が出たとき))。GitHub Actions の `winget-versions` は、PR で固定した版が winget にあるかだけを確かめる (`--pinned-only`) |
 
 - UAC で管理者に昇格し直すのは、今の pwsh (`Install-Sshd` も同じ)。ただし今の pwsh が MSIX なら MSI の pwsh で昇格し直し、MSI の pwsh も無く
   普段のアカウントが管理者でなければ、UAC を出さずに止めて bootstrap を流し直すよう ※ で出す (UAC の確認で別の管理者のアカウントの資格情報を
@@ -4236,25 +4245,23 @@ winget の `Microsoft.OpenSSH.Preview` で固定する。固定する版は
 
 ### OpenSSH の新しい版が出たとき
 
-固定した版より新しい版が GitHub に出て 30 日たつと、GitHub Actions の `winget-versions` の
-`Windows の OpenSSH` の job が落ちて知らせる
-([TKT-110](https://app.notion.com/p/Windows-OpenSSH-Win32-OpenSSH-3f179149a66f81eaa691e12ef3e0b86c))。
-猶予・落ちる場合・見送りの一覧は [winget の新しい版を確かめる](#winget-の新しい版を確かめる)。
+固定した版より新しい版が winget に載り、GitHub に出て 7 日たつと、runner の `pin-updates` が知らせる
+([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ))。手で確かめる script と見送りの一覧は
+[winget の新しい版を確かめる](#winget-の新しい版を確かめる)。
 
 - 出た日は、GitHub の release (prerelease を除く) から取る。tag の形は揃っていない
   (`v9.8.3.0p2-Preview` / `10.0.0.0p2-Preview`) ので、winget の版とは `OpenSSH-Win64-v<版>.msi` の名前で突き合わせる。
   GitHub の release から winget に載るまでは、これまで 5 時間〜4 日だった
-- GitHub に出た版が 30 日たっても winget に無いと落ちるのは、パッケージ ID の移動を捕まえるため
-  (2024-10 に Preview ができてから、Beta には新しい版が来なかった)。`winget search OpenSSH` で今のパッケージ ID を
+- `check-winget-version.sh openssh` は、GitHub に出た版が 30 日たっても winget に無いと知らせる。パッケージ ID の移動を捕まえるため
+  (2024-10 に Preview ができてから、Beta には新しい版が来なかった) で、runner の知らせには出ない。`winget search OpenSSH` で今のパッケージ ID を
   確かめ、移るなら `git grep Microsoft.OpenSSH.Preview` で出る所 (`Install-OpenSSH.ps1` の `$packageId` と状態の表の
   見出し・runner の見分け・テスト) と固定した版を直す
-- GitHub の最新の release に `OpenSSH-Win64-v<版>.msi` が無いと、猶予を置かずに落ちる (名前の付け方が変わると、
+- 同じ script は、GitHub の最新の release に `OpenSSH-Win64-v<版>.msi` が無いと、猶予を置かずに知らせる (名前の付け方が変わると、
   版も出た日も引けない)
 
 上げるとき:
 
-1. 落ちた実行の summary で、新しい版と release notes の URL を見る (猶予の中に上げるなら、notice に出た版を
-   GitHub の releases で探す)
+1. `nix/scripts/windows-pin-updates.sh --candidates openssh` で、新しい版と release notes の URL を見る
 2. release notes を読む。ssh-agent・named pipe・MSI (サービスの作り直し) に触る変更が無いかを見る
 3. 入れずに試す ([TKT-107](https://app.notion.com/p/Windows-ssh-exe-Win32-OpenSSH-3f079149a66f8153877df4a8e87ed0d7) で通した形)。
    release の `OpenSSH-Win64.zip` を使い捨ての場所に展開し、sha256 を release の digest
@@ -4274,8 +4281,8 @@ winget の `Microsoft.OpenSSH.Preview` で固定する。固定する版は
 
 見送るとき (2・3 で合わないと分かったとき):
 
-- `openssh/skipped-versions.txt` に「版 理由」を 1 行足して commit する。その版では落ちなくなり、
-  もっと新しい版が出ると、その版が GitHub に出てから 30 日でまた落ちる。固定した版以下になった行は消してよい
+- `openssh/skipped-versions.txt` に「版 理由」を 1 行足して commit する。その版は知らせなくなり、
+  もっと新しい版が出ると、その版が GitHub に出て 7 日たってからまた知らせる。固定した版以下になった行は消してよい
 - `-Check` の ※ の行は見送っても出続ける (winget に新しい版があるのは事実なので)
 
 ### Install-OpenSSH.ps1 を書くときの注意
@@ -4957,7 +4964,7 @@ UAC の確認が出る) で入れ、版を `win/pins.json` の `tools.google-jap
 | `Install-GoogleJapaneseInput -Check` (PowerShell) | 差を出すだけ。揃っていれば終了コード 0、差があれば 1、入っていなければ 3 |
 | `Install-GoogleJapaneseInput` (PowerShell) | 揃える (入れる・上げる・pin を足す)。入れる・上げるときは UAC の確認が出る |
 | `dotfiles apply` (runner の手順 `google-ime-install`。order 95) | 入っていなければ入れ (UAC の確認が出る)、差があれば ⚠ で知らせる (上げはしない) |
-| `nix/scripts/check-winget-version.sh google-japanese-input` (WSL・CI) | 固定した版を winget の版の一覧と比べる。GitHub Actions の `winget-versions` が週 1 回流し、新しい版が winget に載って 30 日たつと落ちて知らせる ([後述](#google-日本語入力の新しい版が出たとき)) |
+| `nix/scripts/check-winget-version.sh google-japanese-input` (WSL・CI) | 固定した版を winget の版の一覧と比べ、新しい版があれば知らせる ([後述](#google-日本語入力の新しい版が出たとき))。GitHub Actions の `winget-versions` は、PR で固定した版が winget にあるかだけを確かめる (`--pinned-only`) |
 
 - 版は `GoogleIMEJaConverter.exe` の ProductVersion で読む。`C:\Program Files\` と `C:\Program Files (x86)\` の
   `Google\Google Japanese Input\` の両方を見る (版によって、入る先が違うため)
@@ -5006,13 +5013,13 @@ PowerToys の割り当ては、これとは別に、91 が Keyboard Manager と�
 
 ### Google 日本語入力の新しい版が出たとき
 
-固定した版より新しい版が winget に載って 30 日たつと、GitHub Actions の `winget-versions` の
-`Google 日本語入力` の job が落ちて知らせる ([TKT-156](https://app.notion.com/p/herdr-Google-windows-openssh-1-3fa79149a66f81ee8d2bd07a0769cab0))。
-猶予・落ちる場合・見送りの一覧は [winget の新しい版を確かめる](#winget-の新しい版を確かめる)。
+固定した版より新しい版が winget に載って 7 日たつと、runner の `pin-updates` が知らせる
+([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ))。手で確かめる script と見送りの一覧は
+[winget の新しい版を確かめる](#winget-の新しい版を確かめる)。
 
 - GitHub の release が無いので、出た日は、その版のディレクトリを winget-pkgs に足した commit の日から取る
   (manifest の `ReleaseDate` は版によって無い)。上流で出てから winget に載るまでは数日 (3.34.6260.0 は 3 日)
-- 落ちた実行の summary には、新しい版の manifest (winget-pkgs のディレクトリ) の URL が出る
+- `nix/scripts/windows-pin-updates.sh --candidates google-japanese-input` に、新しい版の manifest (winget-pkgs のディレクトリ) の URL が出る
 - 比べる相手が無いので、パッケージ ID が移って winget に新しい版が来なくなっても気付けない
 
 上げるとき: 上の「版を上げる」の 1〜5。commit を PR にすると、`winget-versions` が、書いた版が winget にあるかを確かめる
@@ -6602,7 +6609,7 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
 | `Install-Ntn -Check` (PowerShell) | 差を出すだけ。揃っていれば終了コード 0、差があれば 1、入っていなければ 3 (昇格した PowerShell で winget を打てなければ 1) |
 | `Install-Ntn` (PowerShell) | 揃える (入れる・入れ替える (上げる・下げる)・pin を足す) |
 | `dotfiles apply` (runner の手順 `ntn`。order 97) | 入っていなければ入れ、版か pin がずれていれば揃える。揃わなければ ⚠ で知らせる (runner は止めない) |
-| `nix/scripts/check-winget-version.sh ntn` (WSL・CI) | 固定した版を winget の版の一覧と比べる。GitHub Actions の `winget-versions` が週 1 回流し、新しい版が winget に載って 30 日たつと落ちて知らせる ([後述](#ntn-の新しい版が出たとき)) |
+| `nix/scripts/check-winget-version.sh ntn` (WSL・CI) | 固定した版を winget の版の一覧と比べ、新しい版があれば知らせる ([後述](#ntn-の新しい版が出たとき))。GitHub Actions の `winget-versions` は、PR で固定した版が winget にあるかだけを確かめる (`--pinned-only`) |
 
 揃えるときにすること ([winget の portable の道具](#winget-の-portable-の道具) の共通の枠。ghq・fzf・starship・mise も同じ):
 
@@ -6626,8 +6633,8 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
 
 ### ntn の新しい版が出たとき
 
-固定した版より新しい版が winget に載って 30 日たつと、GitHub Actions の `winget-versions` の `Windows の ntn` の job が落ちて
-知らせる。出た日は winget-pkgs に載った日 (ntn は GitHub の release を出さない)。猶予・落ちる場合・見送りの一覧は
+固定した版より新しい版が winget に載って 7 日たつと、runner の `pin-updates` が知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ))。
+出た日は winget-pkgs に載った日 (ntn は GitHub の release を出さない)。手で確かめる script と見送りの一覧は
 [winget の新しい版を確かめる](#winget-の新しい版を確かめる)。
 
 上げるとき:
@@ -6689,7 +6696,7 @@ Linux の home-manager が同じ版で入れる別のもの。
 | `Install-ClaudeCode` (PowerShell。昇格していないもの) | 揃える (入れる・入れ替える (上げる・下げる)・署名の合わないものを入れ直す・ユーザーの PATH に置き場所を足す・前に winget で入れたものを外す) |
 | `Install-ClaudeCode -InstallDir <一時ディレクトリ>` (PowerShell) | 置き場所だけを替えて本番と同じく入れる (試すとき。ユーザーの PATH・前の winget のもの・自動更新の設定には触らず、見ない) |
 | `dotfiles apply --steps claude-env,claude-code` (PowerShell) | runner の手順で揃える (`windowsClaudeCode` が on のホストだけ。`claude-env` が自動更新を止める env を書き、`claude-code` は入っていなければ入れ、版・ユーザーの PATH・前の winget のものがずれていれば揃える。PATH で別の claude が先に引かれる・昇格した会話で前の winget のものを外せない・winget の記録の無い残り・自動更新が止まっていないは知らせるだけ) |
-| `nix/scripts/check-claude-code-version.sh` (WSL・CI) | 固定した版の release の asset の digest と、Anthropic の鍵で署名した `SHASUMS256.txt` の行が `releases.json` の sha256 と同じかを確かめ、新しい版を知らせる。GitHub Actions の `claude-code-version` が週 1 回流す ([後述](#claude-code-の新しい版が出たとき)) |
+| `nix/scripts/check-claude-code-version.sh` (WSL・CI) | 固定した版の release の asset の digest と、Anthropic の鍵で署名した `SHASUMS256.txt` の行が `releases.json` の sha256 と同じかを確かめ、新しい版を知らせる ([後述](#claude-code-の新しい版が出たとき))。GitHub Actions の `claude-code-version` は、固定した版を変える PR と merge の後の main で、新しい版を見ない形 (`--pinned-only`) で流す |
 
 ### 置き場所と自動更新
 
@@ -6734,12 +6741,15 @@ Linux の home-manager が同じ版で入れる別のもの。
 
 ### Claude Code の新しい版が出たとき
 
-固定した版より新しい版が出て 7 日たつと、GitHub Actions の `claude-code-version` が落ちて知らせる (`nix/scripts/check-claude-code-version.sh`。出た日は
-GitHub の release が出た日で、tag が `v<X.Y.Z>` (後ろの付かない形) の release だけを、新しく作った順の 100 件から数える)。固定した版より新しい版の
-知らせ (runner の `pin-updates`) と、依存の更新の skill の候補 (`nix/scripts/windows-pin-updates.sh`) にも出る。Claude Code はほぼ毎日版を出すので、
-知らせはよく出る。同じ job は、固定した版の release の asset の digest と、`SHASUMS256.txt` の署名 (`SHASUMS256.txt.sig` を、`nix/pkgs/claude-code/release-key.asc`
-の鍵 (Anthropic Claude Code Release Signing。指紋 `31DD DE24 DDFA B679 F42D 7BD2 BAA9 29FF 1A7E CACE`) で `gpgv` が確かめる) と行が `releases.json` の
-sha256 と同じかも毎回確かめる (公開の後で asset が差し替えられる・署名が合わないと落ちる)。
+固定した版より新しい版が出て 7 日たつと、runner の `pin-updates` が知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)。出た日は
+GitHub の release が出た日で、tag が `v<X.Y.Z>` (後ろの付かない形) の release だけを、新しく作った順の 100 件から数える)。依存の更新の skill の候補
+(`nix/scripts/windows-pin-updates.sh`) にも出る。Claude Code はほぼ毎日版を出すので、知らせはよく出る。
+
+GitHub Actions の `claude-code-version` は、固定した版を変える PR と merge の後の main で、書いた版の release の asset の digest と、`SHASUMS256.txt` の
+署名 (`SHASUMS256.txt.sig` を、`nix/pkgs/claude-code/release-key.asc` の鍵 (Anthropic Claude Code Release Signing。指紋
+`31DD DE24 DDFA B679 F42D 7BD2 BAA9 29FF 1A7E CACE`) で `gpgv` が確かめる) と行が `releases.json` の sha256 と同じかを確かめる
+(`nix/scripts/check-claude-code-version.sh --pinned-only`。違う・署名が合わないと落ちる。新しい版があっても落ちない)。上げる PR で「違う」と落ちたら、
+先に、書いた値の写し間違いを見る。写し間違いでなければ、公開の後で差し替えられているかもしれないので、固定した値を今の値に書き換えずにわけを確かめる。
 
 - 2.1.354 は、出てから 7 日たつ前 (2026-12-21 公開) に固定した。Opus 5.6 (`claude-opus-5-6`) を使うために、ユーザーが決めた 1 回だけの例外。次の版からは、
   ほかと同じく出て 7 日たってから上げる (2026-12-22 に出た 2.1.355 は、7 日たつと知らせが出る)
@@ -6748,8 +6758,9 @@ sha256 と同じかも毎回確かめる (公開の後で asset が差し替え�
 
 1. release notes (GitHub の release か、Claude Code の CHANGELOG) で、Windows・PowerShell tool・設定・自動更新・インストールの置き場所に触る変更が無いかを見る
 2. `nix/pkgs/claude-code/releases.json` の `version` と 5 つの target (`darwin-arm64`・`linux-arm64`・`linux-x64`・`win32-arm64`・`win32-x64`) の
-   `sha256` を新しい版 (公開から 7 日たったもの) にする。sha256 は `claude-code-version` の job が知らせる版の値 (その版の `SHASUMS256.txt` の署名を
-   確かめたときだけ出す) か、手元で `nix/scripts/check-claude-code-version.sh` が出す値を写す (手で落とした `SHASUMS256.txt` から写すときは、
+   `sha256` を新しい版 (公開から 7 日たったもの) にする。sha256 は、手元で `nix/scripts/check-claude-code-version.sh` を流し、7 日たったいちばん新しい版に
+   ついて出る値を写す (その版の `SHASUMS256.txt` の署名を確かめたときだけ出す。gpg と gpgv が無ければ
+   `nix shell --inputs-from ./nix nixpkgs#gnupg --command nix/scripts/check-claude-code-version.sh`。手で落とした `SHASUMS256.txt` から写すときは、
    `gpgv --keyring <release-key.asc を gpg --dearmor したもの> SHASUMS256.txt.sig SHASUMS256.txt` の `VALIDSIG` の指紋が上と同じかを確かめる)
 3. 上の道具の表の版を直し、`claude-code/Install-ClaudeCode.Tests.ps1` を流して PR を出す (`claude-code-version` が書いた sha256 と署名を確かめ、nix の CI が
    Linux と macOS の package を作って `claude --version` と (Linux では) 自動更新が止まることを照らす。手元なら `nix build --no-link ./nix#checks.x86_64-linux.claude-code-test`)
@@ -6816,7 +6827,7 @@ WSL・Linux の ghq と fzf は別に home-manager (`nix/home/modules/packages.n
 | `Install-Ghq -Check`・`Install-Fzf -Check` (PowerShell) | 差を出すだけ。揃っていれば終了コード 0、差があれば 1、入っていなければ 3 (fzf は、MSI の fzf が入っていれば 1。どちらも、昇格した PowerShell で winget を打てなければ 1) |
 | `Install-Ghq`・`Install-Fzf` (PowerShell) | 揃える (入れる・入れ替える (上げる・下げる)・pin を足す) |
 | `dotfiles apply --steps ghq,fzf` (PowerShell) | runner の手順で揃える (入っていなければ入れ、版か pin がずれていれば揃える。PATH のずれと MSI の fzf は知らせるだけ) |
-| `nix/scripts/check-winget-version.sh ghq`・`fzf` (WSL・CI) | 固定した版を winget の版の一覧と比べる。GitHub Actions の `winget-versions` が週 1 回流し、新しい版が winget に載って 30 日たつと落ちて知らせる ([後述](#ghqfzf-の新しい版が出たとき)) |
+| `nix/scripts/check-winget-version.sh ghq`・`fzf` (WSL・CI) | 固定した版を winget の版の一覧と比べ、新しい版があれば知らせる ([後述](#ghqfzf-の新しい版が出たとき))。GitHub Actions の `winget-versions` は、PR で固定した版が winget にあるかだけを確かめる (`--pinned-only`) |
 
 揃えるときにすることは [ntn](#ntn) と同じ (取得を確かめてから外して入れ、pin を足し、読み直す)。違うところ:
 
@@ -6837,10 +6848,9 @@ WSL・Linux の ghq と fzf は別に home-manager (`nix/home/modules/packages.n
 
 ### ghq・fzf の新しい版が出たとき
 
-固定した版より新しい版が winget に載って 30 日たつと、GitHub Actions の `winget-versions` の `Windows の ghq`・`Windows の fzf` の job が落ちて
-知らせる。出た日は winget-pkgs に載った日 (どちらも GitHub に release を出すが、winget に載らない版がある (ghq は 1.9.x・1.10.0・1.11.x、fzf は
-0.65.2・0.66.1) ので、GitHub とは比べない)。固定した版より新しい版の知らせ (runner の `pin-updates`)
-にも出る。猶予・落ちる場合・見送りの一覧は [winget の新しい版を確かめる](#winget-の新しい版を確かめる)。
+固定した版より新しい版が winget に載って 7 日たつと、runner の `pin-updates` が知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ))。
+出た日は winget-pkgs に載った日 (どちらも GitHub に release を出すが、winget に載らない版がある (ghq は 1.9.x・1.10.0・1.11.x、fzf は
+0.65.2・0.66.1) ので、GitHub とは比べない)。手で確かめる script と見送りの一覧は [winget の新しい版を確かめる](#winget-の新しい版を確かめる)。
 
 上げるとき:
 
@@ -6896,7 +6906,7 @@ ADR 001 の決定 6)。Windows には Nix が無いので、repo や script に�
 | `Install-Mise -Check` (PowerShell) | 差を出すだけ。揃っていれば終了コード 0、差があれば 1、入っていなければ 3 (昇格した PowerShell で winget を打てなければ 1) |
 | `Install-Mise` (PowerShell。昇格していないもの) | 揃える (入れる・入れ替える (上げる・下げる)・pin を足す) |
 | `dotfiles apply --steps mise,mise-shims-path,mise-tools` (PowerShell) | runner の手順で揃える (入っていなければ入れ、版か pin がずれていれば揃え、shims の置き場をユーザーの PATH の頭に置き、[mise で入れる道具](#mise-で入れる道具) を入れる。PATH の mise のずれは知らせるだけ) |
-| `nix/scripts/check-winget-version.sh mise` (WSL・CI) | 固定した版を winget の版の一覧と比べる。GitHub Actions の `winget-versions` が週 1 回流し、新しい版が winget に載って 30 日たつと落ちて知らせる ([後述](#mise-の新しい版が出たとき)) |
+| `nix/scripts/check-winget-version.sh mise` (WSL・CI) | 固定した版を winget の版の一覧と比べ、新しい版があれば知らせる ([後述](#mise-の新しい版が出たとき))。GitHub Actions の `winget-versions` は、PR で固定した版が winget にあるかだけを確かめる (`--pinned-only`) |
 
 揃えるときにすることは [ntn](#ntn) と同じ (取得を確かめてから外して入れ、pin を足し、読み直す)。入れ替えるときに置き場所の `mise.exe` が動いている
 (`mise install`・`mise exec` と、shims から起こした python などの下で動く `mise x`) と、置き換えられないので何も変えずに止まり、PID とコマンドラインを
@@ -7003,10 +7013,9 @@ uv venv              # uv も mise.toml の版。uv は mise の python を見�
 
 ### mise の新しい版が出たとき
 
-固定した版より新しい版が winget に載って 30 日たつと、GitHub Actions の `winget-versions` の `Windows の mise` の job が落ちて知らせる。出た日は
+固定した版より新しい版が winget に載って 7 日たつと、runner の `pin-updates` が知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ))。出た日は
 winget-pkgs に載った日 (GitHub (`jdx/mise`) の release には winget に載らない版 (2026.11.16 など) と、数日遅れて載る版があるので、GitHub とは
-比べない)。固定した版より新しい版の知らせ (runner の `pin-updates`) にも出る。猶予・落ちる場合・見送りの一覧は
-[winget の新しい版を確かめる](#winget-の新しい版を確かめる)。
+比べない)。手で確かめる script と見送りの一覧は [winget の新しい版を確かめる](#winget-の新しい版を確かめる)。
 
 上げるとき:
 
@@ -7068,7 +7077,7 @@ Tailscale の自動更新に任せる ([Tailscale を入れる](#tailscale-を�
 | `Install-Tailscale -Check` (PowerShell) | 差を出すだけ。揃っていれば (入っている版の方が新しいときも) 終了コード 0、差があれば 1、入っていなければ 3 |
 | `Install-Tailscale` (PowerShell) | 揃える (入れる・古ければ上げる・pin を足す)。入っている版の方が新しければ下げない。入れる・上げるときは UAC の確認が出る |
 | `dotfiles apply` (runner の手順 `tailscale`。order 96。`windowsTailscale` のマシンだけ) | 入っていなければ入れ (UAC の確認が出る)、古ければ ⚠ で知らせる (上げはしない) |
-| `nix/scripts/check-winget-version.sh tailscale` (WSL・CI) | 固定した版を winget の版の一覧と比べる。GitHub Actions の `winget-versions` が週 1 回流し、新しい版が winget に載って 30 日たつと落ちて知らせる ([後述](#tailscale-の新しい版が出たとき)) |
+| `nix/scripts/check-winget-version.sh tailscale` (WSL・CI) | 固定した版を winget の版の一覧と比べ、新しい版があれば知らせる ([後述](#tailscale-の新しい版が出たとき))。GitHub Actions の `winget-versions` は、PR で固定した版が winget にあるかだけを確かめる (`--pinned-only`) |
 
 - winget の manifest は burn (exe の束) と wix (MSI) の 2 つの installer を並べるので、入れるときは `--installer-type wix` で MSI を名指しする
   (Tailscale の自動更新も MSI で上げる)
@@ -7164,9 +7173,9 @@ ps1 を書くときの注意:
 
 ### Tailscale の新しい版が出たとき
 
-固定した版より新しい版が winget に載って 30 日たつと、GitHub Actions の `winget-versions` の `Windows の Tailscale` の job が落ちて知らせる。
+固定した版より新しい版が winget に載って 7 日たつと、runner の `pin-updates` が知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ))。
 出た日は winget-pkgs に載った日 (Tailscale は GitHub (`tailscale/tailscale`) に release を出すが、Windows の MSI を出さない版 (1.98.5・1.102.5) は
-winget に載らないので、GitHub とは比べない)。猶予・落ちる場合・見送りの一覧は [winget の新しい版を確かめる](#winget-の新しい版を確かめる)。
+winget に載らないので、GitHub とは比べない)。手で確かめる script と見送りの一覧は [winget の新しい版を確かめる](#winget-の新しい版を確かめる)。
 
 固定した版は新しく入れるときの版なので、上げ遅れて困るのは新しいマシンだけ (入っている Tailscale は自動更新で上がる)。
 
@@ -7231,7 +7240,7 @@ winget に載らないので、GitHub とは比べない)。猶予・落ちる�
 
 ### Antigravity (agy) の新しい版が出たとき
 
-新しい版は `pin-updates`・`winget-versions`・`nix/scripts/check-winget-version.sh --dates agy` で確認できる (`Google.AntigravityCLI` の `winget-pkgs` 掲載から 7 日以上経った最新の版を選ぶ)。上げるときは `win/pins.json` の `tools.agy.version` と上の「今は」を更新し、`Install-Agy.Tests.ps1` を流す:
+新しい版は `pin-updates`・`nix/scripts/check-winget-version.sh --json --dates agy` で確認できる (`Google.AntigravityCLI` の `winget-pkgs` 掲載から 7 日以上経った最新の版を選ぶ)。上げるときは `win/pins.json` の `tools.agy.version` と上の「今は」を更新し、`Install-Agy.Tests.ps1` を流す:
 
 ```sh
 nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/agy/Install-Agy.Tests.ps1
@@ -7325,7 +7334,7 @@ worktree を切る。会話は skill `pjp-t3-hub` の手順で動き、repo を�
 
 ### T3 Code の新しい版が出たとき
 
-新しい版の知らせ (`pin-updates`・`winget-versions`) にはまだ載せていない。上げるときは、winget に載った版を `winget show --id T3Tools.T3Code --versions`
+新しい版の知らせ (`pin-updates`) にはまだ載せていない。上げるときは、winget に載った版を `winget show --id T3Tools.T3Code --versions`
 で見て、`win/pins.json` の `tools.t3-code.version` と、Linux の `nix/pkgs/t3-code` の `version` と sha256 (GitHub の release の asset の digest) を同じ PR で
 変える。`Install-T3Code.Tests.ps1` を流す:
 
@@ -7363,7 +7372,7 @@ nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/t3-code/Install-T3Code
 
 ### Thorium Reader の新しい版が出たとき
 
-新しい版は `pin-updates`・`winget-versions`・`nix/scripts/check-winget-version.sh --json --dates thorium` で確認できる (`EDRLab.Thorium` の
+新しい版は `pin-updates`・`nix/scripts/check-winget-version.sh --json --dates thorium` で確認できる (`EDRLab.Thorium` の
 `winget-pkgs` 掲載から 7 日以上経った最新の版を選ぶ)。上げるときは `win/pins.json` の `tools.thorium.version` と上の「今は」を更新し、
 `Install-Thorium.Tests.ps1` を流す:
 
@@ -7582,7 +7591,7 @@ Orca の会話の集約ハブ `%USERPROFILE%\o` (`~/o`) は、herdr-app と hc �
 
 ### Orca の新しい版が出たとき
 
-新しい版は `pin-updates`・`winget-versions`・`nix/scripts/check-winget-version.sh --json --dates orca` で確認できる。上げるときは、`StablyAI.Orca` の
+新しい版は `pin-updates`・`nix/scripts/check-winget-version.sh --json --dates orca` で確認できる。上げるときは、`StablyAI.Orca` の
 `winget-pkgs` 掲載から 7 日以上たった最新の版を選ぶ (Orca はほぼ毎日版が出るので、`--dates` の `age` が 7 以上のもののうち最新のもの)。
 `win/pins.json` の `tools.orca.version` と上の「今は」を更新し、`Install-Orca.Tests.ps1` を流す:
 
@@ -7627,7 +7636,7 @@ pin 無しも揃える (`Policy::Sync`。dotfiles-private の ADR 169 (`docs/adr
 
 ### GitLab CLI (glab) の新しい版が出たとき
 
-新しい版は `pin-updates`・`winget-versions`・`nix/scripts/check-winget-version.sh --json --dates glab` で確認できる (`GLab.GLab` の
+新しい版は `pin-updates`・`nix/scripts/check-winget-version.sh --json --dates glab` で確認できる (`GLab.GLab` の
 `winget-pkgs` 掲載から 7 日以上たった最新の版を選ぶ)。上げるときは `win/pins.json` の `tools.glab.version` と上の「今は」を更新し、
 `Install-Glab.Tests.ps1` を流す:
 
@@ -7680,7 +7689,7 @@ UAC の確認は出ない。常駐しない CLI ツールなので、runner は�
 
 ### AWS CLI の新しい版が出たとき
 
-新しい版は `pin-updates`・`winget-versions`・`nix/scripts/check-winget-version.sh --json --dates aws-cli` で確認できる (`Amazon.AWSCLI` の
+新しい版は `pin-updates`・`nix/scripts/check-winget-version.sh --json --dates aws-cli` で確認できる (`Amazon.AWSCLI` の
 `winget-pkgs` 掲載から 7 日以上たった最新の版を選ぶ)。上げるときは `win/pins.json` の `tools.aws-cli.version` と上の「今は」を更新し、
 `Install-AwsCli.Tests.ps1` を流す:
 
@@ -7728,7 +7737,7 @@ nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -NonI
 
 ### Google Cloud CLI (gcloud) の新しい版が出たとき
 
-新しい版は `pin-updates`・`gcloud-version`・`nix/scripts/check-gcloud-version.sh --json --dates` で確認できる (GCS の `cloud-sdk-release` に
+新しい版は `pin-updates`・`nix/scripts/check-gcloud-version.sh --json --dates` で確認できる (GCS の `cloud-sdk-release` に
 公開されて 7 日以上たった版を選ぶ)。GCS 上に公式 `.sha256` ファイルは存在しないため、対象 zip をダウンロードして SHA-256 を実測し、
 `win/pins.json` の `tools.gcloud` (`version` と `releases.<版>.zip`)・上の「今は」を更新して `Install-Gcloud.Tests.ps1` を流す:
 
@@ -7796,7 +7805,7 @@ nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -NonI
 
 `chrome/Install-Chrome.ps1` は、Google Chrome が入っていなければ winget の `Google.Chrome` (machine スコープの wix。Google の enterprise の MSI) で
 入れる。版は固定しない (`winget pin` も足さない)。Chrome は自分で上がる (Google の自動更新) うえ、winget の `Google.Chrome` は Google の「最新版」の
-URL の MSI を指すので、winget には新しい版しか残らない。そのため `skipped-versions.txt`・新しい版の知らせ (`pin-updates`・`winget-versions`) にも
+URL の MSI を指すので、winget には新しい版しか残らない。そのため `skipped-versions.txt`・新しい版の知らせ (`pin-updates`) にも
 載せない ([PowerToys を入れる](#powertoys-を入れる-winget)と同じ形)。
 
 - 入っているかは、`chrome.exe` が `%ProgramFiles%\Google\Chrome\Application\`・`%ProgramFiles(x86)%\Google\Chrome\Application\`・
@@ -7832,7 +7841,7 @@ URL の MSI を指すので、winget には新しい版しか残らない。そ�
 
 `1password/Install-1Password.ps1` は、1Password のデスクトップアプリが入っていなければ winget の `AgileBits.1Password` の MSIX
 (`--installer-type msix`。manifest は MSIX と machine スコープの MSI を並べる) で入れる。版は固定しない (`winget pin` も足さない。1Password は
-自分で上がる)。`skipped-versions.txt`・新しい版の知らせ (`pin-updates`・`winget-versions`) にも載せない。
+自分で上がる)。`skipped-versions.txt`・新しい版の知らせ (`pin-updates`) にも載せない。
 
 - 入っているかは 2 つの形で見て、どちらかがあれば何もしない (winget 以外で入れた 1Password も数える):
   - MSIX: `Get-AppxPackage -Name Agilebits.1Password` の `PackageFamilyName` が `Agilebits.1Password_amwd9z03whsfe` のもの (置き場所は
@@ -7961,7 +7970,7 @@ Claude の設定 > デスクトップアプリ の「システムトレイ」(Cl
 
 ### Claude Desktop の新しい版が出たとき
 
-新しい版の知らせ (`pin-updates`・`winget-versions`) には載せていない (T3 Code と同じ)。Claude Desktop は入れた後に自分で上がり (約 4 時間ごと)、
+新しい版の知らせ (`pin-updates`) には載せていない (T3 Code と同じ)。Claude Desktop は入れた後に自分で上がり (約 4 時間ごと)、
 版がよく出る (公開 (winget の manifest の `ReleaseDate`) が 2026-10-23〜11-20 の版が 13) ので、固定した版が上げ遅れて困るのは新しく入れるマシンだけで、
 それも入れた後すぐ自動更新で上がる。上げるときは、`winget show --id Anthropic.Claude --versions` に載った版のうち、公開から 7 日を過ぎた版を選び
 (公開日は `winget show --id Anthropic.Claude --version <版>` の `Release Date`)、
@@ -8029,7 +8038,7 @@ home-manager が入れる codex (`nix/pkgs/codex`。`dotfiles.codex.enable`) と
 | `Install-Codex` (PowerShell。昇格していないもの) | 揃える (入れる・入れ替える (上げる・下げる)・署名や package の形の合わないものを入れ直す・ユーザーの PATH に `bin` を足す・前に winget で入れたものを外す・前の `Install-Codex` が足した `codex-path` の行を抜く) |
 | `Install-Codex -InstallDir <一時ディレクトリ>` (PowerShell) | 置き場所だけを替えて本番と同じく入れる (試すとき。ユーザーの PATH と前の winget のものには触らない) |
 | `dotfiles apply --steps codex` (PowerShell) | runner の手順で揃える (`windowsCodex` が on のホストだけ。入っていなければ入れ、版・ユーザーの PATH・前の winget のものがずれていれば揃える。PATH で別の codex が先に引かれる・昇格した会話で前の winget のものを外せない・winget の記録の無い残りは知らせるだけ) |
-| `nix/scripts/check-codex-version.sh` (WSL・CI) | 固定した版の release の asset の digest と `codex-package_SHA256SUMS` が `releases.json` の sha256 と同じかを確かめ、新しい版を知らせる。GitHub Actions の `codex-version` が週 1 回流す ([後述](#codex-cli-の新しい版が出たとき)) |
+| `nix/scripts/check-codex-version.sh` (WSL・CI) | 固定した版の release の asset の digest と `codex-package_SHA256SUMS` が `releases.json` の sha256 と同じかを確かめ、新しい版を知らせる ([後述](#codex-cli-の新しい版が出たとき))。GitHub Actions の `codex-version` は、固定した版を変える PR と merge の後の main で、新しい版を見ない形 (`--pinned-only`) で流す |
 
 ### package の形と置き場所
 
@@ -8077,17 +8086,21 @@ home-manager が入れる codex (`nix/pkgs/codex`。`dotfiles.codex.enable`) と
 
 ### Codex CLI の新しい版が出たとき
 
-固定した版より新しい版が出て 7 日たつと、GitHub Actions の `codex-version` が落ちて知らせる (`nix/scripts/check-codex-version.sh`。出た日は GitHub の
-release が出た日で、tag が `rust-v<X.Y.Z>` (alpha などの後ろの付かない形) の release だけを数える)。固定した版より新しい版の知らせ (runner の
-`pin-updates`) と、依存の更新の skill の候補 (`nix/scripts/windows-pin-updates.sh`) にも出る。codex は数日おきに版を出すので、知らせはよく出る。
-同じ job は、固定した版の release の asset の digest と `codex-package_SHA256SUMS` が `releases.json` の sha256 と同じかも毎回確かめる (公開の後で
-asset が差し替えられると落ちる)。
+固定した版より新しい版が出て 7 日たつと、runner の `pin-updates` が知らせる ([固定した版より新しい版の知らせ](#固定した版より新しい版の知らせ)。出た日は GitHub の
+release が出た日で、tag が `rust-v<X.Y.Z>` (alpha などの後ろの付かない形) の release だけを数える)。依存の更新の skill の候補
+(`nix/scripts/windows-pin-updates.sh`) にも出る。codex は数日おきに版を出すので、知らせはよく出る。
+
+GitHub Actions の `codex-version` は、固定した版を変える PR と merge の後の main で、書いた版の release の asset の digest と
+`codex-package_SHA256SUMS` が `releases.json` の sha256 と同じかを確かめる (`nix/scripts/check-codex-version.sh --pinned-only`。違えば落ちる。新しい版が
+あっても落ちない)。上げる PR で「違う」と落ちたら、先に、書いた値の写し間違いを見る。写し間違いでなければ、公開の後で差し替えられているかも
+しれないので、固定した値を今の値に書き換えずにわけを確かめる。
 
 上げるとき:
 
 1. release notes で、package の形 (`codex-package.json`・`bin`・`codex-path`・`codex-resources`)・sandbox・helper に触る変更が無いかを見る
 2. `nix/pkgs/codex/releases.json` の `version` と 5 つの target の `sha256` を新しい版 (公開から 7 日たったもの) にする。sha256 は、その release の
-   `codex-package_SHA256SUMS` の `codex-package-<target>.tar.gz` の行の値 (`codex-version` の job も、知らせる版の値を出す)。Linux の package は
+   `codex-package_SHA256SUMS` の `codex-package-<target>.tar.gz` の行の値 (手元で `nix/scripts/check-codex-version.sh` を流しても、7 日たったいちばん
+   新しい版の値が出る)。Linux の package は
    cosign の署名 (`.sigstore`) でも確かめられる:
 
    ```sh
