@@ -4094,13 +4094,14 @@ allowed_actors = ["charlie"]
         assert!(cfg.release.skip_main_ci_on_same_tree);
         assert_eq!(cfg.release.release_workflow.as_deref(), Some("release.yml"));
 
-        assert!(!cfg.release.worker.enabled);
+        assert!(cfg.release.worker.enabled);
         assert_eq!(cfg.release.worker.daily_limit, 3);
         assert_eq!(cfg.release.worker.cli, None);
         assert_eq!(cfg.release.worker.effort, WorkerEffort::High);
         assert_eq!(cfg.release.worker.machine, None);
+        assert_eq!(cfg.release.worker.backend, WorkerBackend::Auto);
 
-        assert!(!cfg.mirror.enabled);
+        assert!(cfg.mirror.enabled);
         assert_eq!(cfg.mirror.label_prefix, DEFAULT_MIRROR_LABEL_PREFIX);
         assert!(cfg.mirror.allowed_actors.is_empty());
 

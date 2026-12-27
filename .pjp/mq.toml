@@ -17,7 +17,7 @@ allow_no_checks = false
 approval_ttl_seconds = 21600
 
 [release]
-# 版上げ PR の自動 merge と merge 後のタグ作成を機械で行う (未作成なら代表の会話へ番を渡す)
+# 版上げ PR の自動 merge と merge 後のタグ作成を機械で行う (未作成時は下の [release.worker] で専用ワーカーを自動起動)
 strategy = "bump-pr"
 debounce_seconds = 60
 max_hold_seconds = 900
@@ -28,13 +28,13 @@ skip_main_ci_on_same_tree = true
 release_workflow = "release.yml"
 
 [release.worker]
-# 段階導入のためまず OFF
-enabled = false
+# 版上げ PR が未作成のとき release 専用ワーカーを自動起動する (backend・cli・machine は既定のまま)
+enabled = true
 daily_limit = 3
 effort = "high"
 
 [mirror]
-# 段階導入のためまず OFF
-enabled = false
+# GitHub PR ラベル経由の承認ミラーリングを有効にする (allowed_actors = [] で viewer.login 本人のみ許可)
+enabled = true
 label_prefix = "pjp-mq:"
 allowed_actors = []
