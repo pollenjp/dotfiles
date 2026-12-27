@@ -5167,8 +5167,10 @@ enabled = true
             deployed: true,
         };
         assert_eq!(got, want);
-        // 配ったものの行末が CRLF になっていても、配ったものと分かる
-        let crlf = HOST_CONFIG_SAMPLE.replace('\n', "\r\n");
+        // 配ったものの行末が CRLF になっていても、配ったものと分かる (見本も、git が CRLF で取り出した Windows では CRLF)
+        let lf = HOST_CONFIG_SAMPLE.replace("\r\n", "\n");
+        assert_eq!(HostWorker::parse(&lf, "mq.host.toml").unwrap(), want);
+        let crlf = lf.replace('\n', "\r\n");
         assert_eq!(HostWorker::parse(&crlf, "mq.host.toml").unwrap(), want);
         // 頭のコメントの無いものは、手で書いたもの
         let by_hand = "schema = 1\r\n[release.worker]\r\ncli = \"claude\"\r\nmodel = \"claude-opus-5-6\"\r\neffort = \"high\"\r\n";
