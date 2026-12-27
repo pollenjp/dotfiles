@@ -6745,7 +6745,7 @@ dotfiles.herdrApp = {
 `.github/workflows/nix.yml` が、main への push と PR で走る（`nix/**`・`win/**`・workflow 自身が変わったときだけ）。
 通常 PR では軽量ゲート（`lint`・`win-ps-tests`・`lock-age`・`head-diff`）だけを並列実行し、重いチェック
 （`eval-all-systems`・`check`・`closure-scan`）は `push` (main) の事後チェックと `workflow_dispatch` で実行する
-（PR でも `ci:full` ラベルを付けるか `nix/flake.lock` を変更する PR はフル実行する）。
+（PR でも PR 作成時に `ci:full` ラベルを付与するかラベル付与後に push した PR、または `nix/flake.lock` を変更する PR はフル実行する。ラベル付与のみでは再起動しない）。
 また `push` (main) で直前親 commit との差分が版上げ 3 ファイル（`VERSION`・`nix/lib/version.nix`・`CHANGELOG.md`）のみ、かつ
 直前親で重い 3 ジョブがすべて成功済みのときは重いチェックを省略する（`lint` の整合チェック等は毎回実行）。
 毎朝 6:00 (JST) の定期実行では `closure-scan` だけが回る。Actions の画面から手で流すこともできる

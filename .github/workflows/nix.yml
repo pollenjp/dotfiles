@@ -18,10 +18,10 @@ on:
       - ".github/scripts/**"
       - ".github/workflows/nix.yml"
       - ".github/workflows/release.yml"
+  # pull_request は既定のトリガ (opened / synchronize / reopened) のみとし、labeled は入れない。
+  # pjp-mq:merge 等のラベル付与で再発火して実行中の CI が cancel-in-progress で取り消されるのを防ぐため。
+  # PR でフル実行する ci:full ラベルは PR 作成時に付与するか、ラベル付与後の push で起動する。
   pull_request:
-    # labeled を含めるのは、既存 PR へ ci:full ラベルを後から付与したときにも
-    # 重いチェック (eval-all-systems / check / closure-scan) を起動できるようにするため。
-    types: [opened, synchronize, reopened, labeled]
     paths:
       - "VERSION"
       - "CHANGELOG.md"
