@@ -4,6 +4,32 @@
 
 ## Unreleased
 
+## 2.3.0 — 2026-12-28
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+  - Linux・WSL・macOS では、`pjp-tools` (`pjp-mq`・`pjp-hc-child` クレートを利用する `pjp-child` / `pjp-mark` / `pjp-pack`) と `nix/scripts/check-{herdr-app,codex,claude-code,gcloud,winget}-version.sh`・`nix/scripts/windows-pin-updates.sh` が更新されます (#680・#686)。
+  - Windows では、`pjp-tools` (`pjp-mq.exe`・`pjp-child.exe`・`pjp-mark.exe`・`pjp-pack.exe`) と `win/herdr-app/Install-HerdrApp.ps1` (注釈と案内の文のみ) が更新されます (#680・#686)。
+- `.pjp/mq.toml` の `advisory_checks` の削除は `main` 反映時点で自動適用されます (#686)。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません。
+
+**変わったこと**
+
+- **版を見張る 5 つの workflow (`herdr-app-installers`・`codex-version`・`claude-code-version`・`gcloud-version`・`winget-versions`) を、PR での固定した版の照合だけにしました (#686)。**
+  - `nix/scripts/check-{herdr-app,codex,claude-code,gcloud,winget}-version.sh` に、固定した版だけを照合する引数 `--pinned-only` を追加しました。新しい版は問い合わせず、新しい版が存在しても失敗しません (終了コード: `0` = 一致、`1` = 不一致または取得元に無い版、`2` = 確かめられなかった)。引数なしの動きと `--json` 出力は従来どおりです。
+  - 5 つの workflow から `schedule` を外し、どの起動 (`pull_request` / `workflow_dispatch`) でも `--pinned-only` で実行するよう変更しました。job 名「固定した版と新しい版」を「固定した版の照合」へ変更し、PR の `paths` を照合結果に影響するファイルだけに絞りました (`herdr-app-installers` は `win/herdr-app/**` を外したため、mod だけの変更では走りません)。
+  - 新しい版だけでは落ちなくなったため、`.pjp/mq.toml` の `advisory_checks` を空にし、照合失敗時は merge を止める構成へ変更しました。`nix/pkgs/pjp-tools/crates/pjp-mq/src/model.rs` の試験と `.github/workflows/pjp-tools.yml` の `paths` も合わせて更新しました。
+  - `nix/scripts/windows-pin-updates.sh --candidates` で固定した版が一覧に無いときの案内を、対象の `check-*-version.sh --pinned-only` コマンドへ変更しました。
+  - あわせて `win/README.md`・`nix/README.md`・`.claude/skills/pjp-dotfiles-deps/`・`win/herdr-app/Install-HerdrApp.ps1`・`win/herdr-app/upstream-installers.txt`・`nix/scripts/check-herdr-app-installers.sh`・各 `skipped-versions` ファイルの注釈と手順を更新しました (herdr-app を上げる手順に公式 `install.ps1` の変更確認を追記)。
+
+- **`pjp mq` の Orca 端末への push 通知を、事前状態チェック + `orca terminal send` へ切り替えました (#680)。**
+  - `nix/pkgs/pjp-tools/crates/pjp-mq/src/execute.rs` の `deliver()` / `push_orca()` から `orca orchestration send --type notification` を廃止し、`ORCA_TERMINAL_HANDLE` を持たない hc 常駐 (`pjp mq work`) からも直接配送できる `orca terminal send` へ切り替えました。
+  - 事前状態チェック (`orca_terminal_of`) を追加し、`orca terminal show` で接続・書き込み可否・孤立・終了状態を確認、`orca worktree ps` で `working` / `blocked` / `waiting` (および `agentWait` あり) の間は `MID_TURN_SECS` (120 秒) まで送信を見送り、チケット ID 不一致や裸のシェルへの誤送信を拒否します。
+  - 複数行になり得る通知本文を改行 ` / ` で 1 行に畳んで制御文字を除いたうえで `orca terminal send --terminal <handle> --text <text> --enter --wait-submit 5 --json` で配送し、`agent_prompt_blocked` や `accepted: false` による拒否時は確認画面を壊さず `AckState::Failed` (未読維持・番の通知は `drop_turn` で占有札解放) として扱います。
+  - `nix/pkgs/pjp-tools/crates/pjp-hc-child/src/orca.rs` の `Orca::try_json` が `ok: true` かつ `result.send.accepted: false` (終了コード 1) の拒否理由 (`refusedReason`) をエラーへ含めるよう修正しました。
+  - あわせて `nix/pkgs/pjp-tools/crates/pjp-mq/src/testutil.rs`・`src/execute/tests.rs` (Windows で `orca.exe` を識別するテストフィルタ修正を含む)・`nix/pkgs/pjp-tools/crates/pjp-hc-child/src/orca/tests.rs`・`nix/README.md` を更新しました。
+
 ## 2.2.0 — 2026-12-27
 
 **反映のときにすること**
