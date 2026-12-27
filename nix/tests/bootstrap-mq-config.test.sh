@@ -17,6 +17,9 @@
 #   - private の pjp/mq.toml を指す既存 symlink があるのに dotfiles-private が見つからないときは、消さずに警告して残す
 #   - --dry-run は何も書かず、知らない引数は exit 2 で落ちる
 #   - release 専用ワーカーディレクトリ (~/.local/state/pjp/mq/worker。XDG_STATE_HOME が絶対パスならその下、相対パスなら既定へフォールバック) を冪等に作成し、--dry-run では作らず、ファイル衝突・親ファイル衝突時は壊さず警告する
+#   - このホストだけの値 (~/.local/state/dotfiles/mq.host.toml。home-manager が宣言のあるホストに置く) があれば ~/.config/pjp/mq.host.toml へ
+#     symlink で張り、宣言が無くなれば張ったリンクだけを外す。手で書いたファイル・別先 symlink は、宣言があれば警告して残し (--force で退避して
+#     張る)、宣言が無ければ --force でも触らず警告もしない
 #   - setup.sh --list の手順順で bootstrap-dotfiles-private の後に来る
 
 set -u -o pipefail
@@ -85,6 +88,24 @@ worker_dir_of() {
 
 dst_of() {
   printf '%s' "$1/home/.config/pjp/mq.toml"
+}
+
+# このホストだけの値: home-manager が置くファイルと、配る先
+host_src_of() {
+  printf '%s' "$1/home/.local/state/dotfiles/mq.host.toml"
+}
+
+host_dst_of() {
+  printf '%s' "$1/home/.config/pjp/mq.host.toml"
+}
+
+declare_host() {
+  mkdir -p "$1/home/.local/state/dotfiles"
+  printf 'schema = 1\n[release.worker]\ncli = "claude"\n' >"$(host_src_of "$1")"
+}
+
+links_to() {
+  [[ -L $1 && $(readlink -- "$1") == "$2" ]]
 }
 
 detail() {
@@ -272,6 +293,88 @@ if warned "${c}" "親パスにディレクトリでないものがあるため�
   ok "専用ワーカーディレクトリの親パスが通常ファイルのときは壊さず警告する"
 else
   ng "親パス衝突" "$(detail "${c}")"
+fi
+
+# 6c. このホストだけの値 (mq.host.toml)
+c=$(new_case host-declared)
+src=$(host_src_of "${c}")
+dst=$(host_dst_of "${c}")
+run_case "${c}"
+if [[ $(cat "${c}/rc") == 0 && ! -e ${dst} && ! -L ${dst} && ! -s ${c}/err ]] && ! grep -qF 'mq.host.toml' "${c}/out"; then
+  ok "宣言の無いホストには mq.host.toml を置かず、何も言わない"
+else
+  ng "host 宣言なし" "$(detail "${c}")"
+fi
+declare_host "${c}"
+run_case "${c}" --dry-run
+if [[ $(cat "${c}/rc") == 0 && ! -L ${dst} ]] && grep -qF "[dry-run] 張ります: ${dst}" "${c}/out"; then
+  ok "--dry-run は mq.host.toml を張らない"
+else
+  ng "host --dry-run" "$(detail "${c}")"
+fi
+run_case "${c}"
+if [[ $(cat "${c}/rc") == 0 && ! -s ${c}/err ]] && links_to "${dst}" "${src}"; then
+  ok "宣言のあるホストでは mq.host.toml を symlink で張る"
+else
+  ng "host 初回" "$(detail "${c}")"
+fi
+run_case "${c}"
+if [[ $(cat "${c}/rc") == 0 && ! -s ${c}/err ]] && links_to "${dst}" "${src}" && grep -qF "同じです: ${dst}" "${c}/out"; then
+  ok "mq.host.toml の 2 回目も冪等"
+else
+  ng "host 2 回目" "$(detail "${c}")"
+fi
+rm -f -- "${src}"
+run_case "${c}" --dry-run
+if [[ $(cat "${c}/rc") == 0 ]] && links_to "${dst}" "${src}"; then
+  ok "宣言が無くなっても --dry-run はリンクを外さない"
+else
+  ng "host 宣言なしへ --dry-run" "$(detail "${c}")"
+fi
+run_case "${c}"
+if [[ $(cat "${c}/rc") == 0 && ! -L ${dst} && ! -e ${dst} && ! -s ${c}/err ]] && grep -qF "外します" "${c}/out"; then
+  ok "宣言が無くなったら、張ったリンクを外す"
+else
+  ng "host 宣言なしへ" "$(detail "${c}")"
+fi
+
+c=$(new_case host-hand-written)
+src=$(host_src_of "${c}")
+dst=$(host_dst_of "${c}")
+custom=$'schema = 1\n[release.worker]\ncli = "agy"\n'
+mkdir -p "$(dirname "${dst}")"
+printf '%s' "${custom}" >"${dst}"
+run_case "${c}" --force
+if [[ $(cat "${c}/rc") == 0 && ! -s ${c}/err && $(cat "${dst}") == "${custom%$'\n'}" ]]; then
+  ok "宣言の無いホストの手書きの mq.host.toml は、--force でも触らず警告もしない"
+else
+  ng "host 手書き・宣言なし" "$(detail "${c}")"
+fi
+declare_host "${c}"
+run_case "${c}"
+if warned "${c}" "${dst}" "--force" && [[ ! -L ${dst} && $(cat "${dst}") == "${custom%$'\n'}" ]]; then
+  ok "宣言のあるホストの手書きの mq.host.toml は、上書きせず警告する"
+else
+  ng "host 手書き・宣言あり" "$(detail "${c}")"
+fi
+run_case "${c}" --force
+baks=("${dst}".dotfiles-bak-*)
+if [[ $(cat "${c}/rc") == 0 && $(cat "${baks[0]}") == "${custom%$'\n'}" ]] && links_to "${dst}" "${src}"; then
+  ok "手書きの mq.host.toml は --force で退避して張る"
+else
+  ng "host --force" "$(detail "${c}")"
+fi
+
+c=$(new_case host-other-link)
+dst=$(host_dst_of "${c}")
+declare_host "${c}"
+mkdir -p "$(dirname "${dst}")"
+ln -s "${c}/elsewhere.toml" "${dst}"
+run_case "${c}"
+if warned "${c}" "${dst}" "--force" && links_to "${dst}" "${c}/elsewhere.toml"; then
+  ok "ほかを指す mq.host.toml の symlink (切れていても) は、上書きせず警告する"
+else
+  ng "host 別先 symlink" "$(detail "${c}")"
 fi
 
 # 7. setup.sh の手順順で bootstrap-dotfiles-private の後に来る

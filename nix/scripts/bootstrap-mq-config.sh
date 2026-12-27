@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# pjp mq の手元設定 (~/.config/pjp/mq.toml) を配り、release 専用ワーカーの既定起動ディレクトリ (~/.local/state/pjp/mq/worker) を事前作成する。
+# pjp mq の手元設定 (~/.config/pjp/mq.toml と、このホストだけの値の mq.host.toml) を配り、release 専用ワーカーの既定起動ディレクトリ
+# (~/.local/state/pjp/mq/worker) を事前作成する。
 #
 # order: 60
 #
@@ -17,11 +18,14 @@
 #    (nix/pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml) を通常のファイルとして ~/.config/pjp/mq.toml に置く。
 #    置いた後にそのホスト向けに手で書き換えた内容は上書きせずそのまま残し、未編集のままテンプレート側だけ更新されたときは追従する。
 #    dotfiles-private を指す既存の symlink があるときは、一時的な取り損ねで消さないよう警告して残す。
-# 3. release 専用ワーカーの既定起動ディレクトリ (~/.local/state/pjp/mq/worker。XDG_STATE_HOME が絶対パスなら
+# 3. release 専用ワーカーの値 (dotfiles.mq.worker) を宣言したホストでは、home-manager が置いた ~/.local/state/dotfiles/mq.host.toml を
+#    ~/.config/pjp/mq.host.toml から symlink で張る。宣言が無くなったら、張ったリンクだけを外す。手で書いたファイルやほかを指す symlink は、
+#    宣言があれば上書きせずに警告し (--force なら .dotfiles-bak-<日時> に退避して張る)、宣言が無ければ --force でも触らない。
+# 4. release 専用ワーカーの既定起動ディレクトリ (~/.local/state/pjp/mq/worker。XDG_STATE_HOME が絶対パスなら
 #    <XDG_STATE_HOME>/pjp/mq/worker、空または相対パスなら既定へフォールバック) を冪等に mkdir -p する。
 #    置き先や親パスに通常ファイル等の非ディレクトリがあるときは壊さず警告する。
 #
-# Windows 側 (%USERPROFILE%\.config\pjp\mq.toml と専用ワーカーディレクトリ) は Windows の runner の手順 mq-config が扱う。
+# Windows 側 (%USERPROFILE%\.config\pjp\mq.toml・mq.host.toml と専用ワーカーディレクトリ) は Windows の runner の手順 mq-config が扱う。
 
 set -eu -o pipefail
 
@@ -29,6 +33,7 @@ usage() {
   cat <<'EOS'
 pjp mq の手元設定 (~/.config/pjp/mq.toml) を配り、専用ワーカーディレクトリ (~/.local/state/pjp/mq/worker) を事前作成する (冪等)。
 dotfiles-private に pjp/mq.toml があれば symlink で張り、無ければ既定テンプレートを通常のファイルとして置く。
+このホストだけの値 (dotfiles.mq.worker) を宣言していれば ~/.config/pjp/mq.host.toml も張り、宣言が無くなれば外す。
 
 使い方:
   bootstrap-mq-config.sh              配る (手書きの変更があれば残す) + 専用ディレクトリを作る
@@ -220,6 +225,9 @@ dst_file="${config_home}/pjp/mq.toml"
 state_file="${state_home}/dotfiles/mq-config.template-sha256"
 template_file="${repo_dir}/nix/pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml"
 private_file="$(private_dir)/pjp/mq.toml"
+# このホストだけの値: home-manager が、宣言のあるホストにだけ置くファイル (nix/home/modules/pjp-tools.nix) と、張る先
+host_src="${HOME}/.local/state/dotfiles/mq.host.toml"
+host_dst="${config_home}/pjp/mq.host.toml"
 # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/mq_config.rs:mq-config-sync)
 
 ours_private_link() {
@@ -392,5 +400,51 @@ sync_mq_toml() {
   fi
 }
 
+sync_host_toml() {
+  # 相対パスの XDG_CONFIG_HOME は sync_mq_toml が警告した
+  [[ ${config_home} == /* ]] || return 0
+
+  local cur_link="" bak
+  if [[ -L ${host_dst} ]]; then
+    cur_link=$(readlink -- "${host_dst}")
+  fi
+
+  # 宣言の無いホスト: 前に張ったリンクだけを外す
+  if [[ ! -e ${host_src} ]]; then
+    if [[ ${cur_link} == "${host_src}" ]]; then
+      echo "${prefix}外します (このホストの宣言が無くなった): ${host_dst}"
+      if ((! dry_run)); then
+        unlink "${host_dst}"
+      fi
+    fi
+    return 0
+  fi
+
+  if [[ ${cur_link} == "${host_src}" ]]; then
+    echo "${prefix}同じです: ${host_dst} -> ${host_src}"
+    return 0
+  fi
+  if [[ -e ${host_dst} || -L ${host_dst} ]]; then
+    if ((! force)); then
+      warn "手で置いたものがあるので、このホストの値を張りません: ${host_dst}" \
+        "中身を見て、ホストの値 (dotfiles.mq.worker) へ移してから消すか、退避して張り替えてください: $0 --force"
+      return 0
+    fi
+    bak=$(backup_path_for "${host_dst}")
+    echo "${prefix}退避して張り替えます: ${host_dst} -> ${host_src} (退避: ${bak})"
+    if ((! dry_run)); then
+      mv -- "${host_dst}" "${bak}"
+      ln -s "${host_src}" "${host_dst}"
+    fi
+    return 0
+  fi
+  echo "${prefix}張ります: ${host_dst} -> ${host_src}"
+  if ((! dry_run)); then
+    mkdir -p "$(dirname -- "${host_dst}")"
+    ln -s "${host_src}" "${host_dst}"
+  fi
+}
+
 sync_mq_toml
+sync_host_toml
 ensure_worker_dir

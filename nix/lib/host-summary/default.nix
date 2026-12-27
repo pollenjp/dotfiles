@@ -1100,6 +1100,21 @@ let
           k = "PR 作成時の既定 Assignee ([agents] prAssignee)";
           v = toml.agents.prAssignee;
         }
+        ++ lib.optional ((toml.mq or { }) ? worker) {
+          k = "pjp mq の release 専用ワーカーの CLI・model・effort ([mq.worker])";
+          v =
+            lib.concatMapStringsSep "・"
+              (
+                k:
+                toml.mq.worker.${k}
+                  or (throw "host-summary: ${name} の [mq.worker] に ${k} がありません (cli・model・effort は 3 つとも書く)")
+              )
+              [
+                "cli"
+                "model"
+                "effort"
+              ];
+        }
         ++ lib.optional (((toml.github or { }).tokens or { }) != { }) {
           k = "GitHub の token の宣言 ([github.tokens])";
           v = lib.concatStringsSep "・" (builtins.attrNames toml.github.tokens);

@@ -1042,6 +1042,14 @@
               system
               ;
           };
+          mq-worker-state = import ./tests/mq-worker.nix {
+            inherit
+              lib
+              pkgs
+              mkHome
+              system
+              ;
+          };
           pr-assignee-state = import ./tests/pr-assignee.nix {
             inherit
               lib
