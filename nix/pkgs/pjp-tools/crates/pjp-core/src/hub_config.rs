@@ -69,19 +69,28 @@ impl HubCli {
         }
     }
 
+    /// この CLI が hc に名乗るエージェントの名前 (`hc get` の `status.app`・`hc ls` の `agent`)。
+    pub fn app(self) -> &'static str {
+        match self {
+            Self::Claude => "claude-code",
+            Self::Agy => "antigravity",
+            Self::Codex => "codex",
+        }
+    }
+
     /// `hc get <id> --json` の欄 (`status.app`・`foreground.name`・`foreground.argv[0]`) から親端末の CLI を判定する。
     pub fn detect_from_term_fields(
         status_app: Option<&str>,
         fg_name: Option<&str>,
         fg_argv0: Option<&str>,
     ) -> Self {
-        if status_app == Some("antigravity")
+        if status_app == Some(Self::Agy.app())
             || fg_name.is_some_and(|n| stem_of(n) == "agy")
             || fg_argv0.is_some_and(|a| stem_of(a) == "agy")
         {
             return Self::Agy;
         }
-        if status_app == Some("codex")
+        if status_app == Some(Self::Codex.app())
             || fg_name.is_some_and(|n| is_codex_stem(&stem_of(n)))
             || fg_argv0.is_some_and(|a| is_codex_stem(&stem_of(a)))
         {
@@ -634,4 +643,23 @@ fn parse_cli_handoff_rules(v: &toml::Value, path: &Path, cli: HubCli) -> Result<
         out.permission = Some(s.to_owned());
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// hc に名乗る名前から、同じ CLI に戻る (片方だけを変えると、親の端末の CLI や handoff の端末を取り違える)。
+    #[test]
+    fn the_name_reported_to_hc_leads_back_to_the_same_cli() {
+        for (cli, app) in [
+            (HubCli::Claude, "claude-code"),
+            (HubCli::Agy, "antigravity"),
+            (HubCli::Codex, "codex"),
+        ] {
+            assert_eq!(cli.app(), app);
+            assert_eq!(HubCli::detect_from_term_fields(Some(app), None, None), cli);
+            assert_eq!(HubCli::parse(cli.name()), Some(cli));
+        }
+    }
 }

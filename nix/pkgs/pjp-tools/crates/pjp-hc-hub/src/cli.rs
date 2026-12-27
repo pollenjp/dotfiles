@@ -3,6 +3,7 @@
 use std::ffi::OsString;
 use std::io::{IsTerminal, Read, Write};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use pjp_core::exit;
 
@@ -10,7 +11,10 @@ use crate::child_watch;
 use crate::compact_guard::{self, dispatch};
 use crate::flavor::Flavor;
 use crate::guard::{self, Decision};
-use crate::{bake, handoff, hello, init, panel, panel_check, panel_edit, panel_marks, panel_push};
+use crate::{
+    bake, handoff, handoff_wait, hello, init, panel, panel_check, panel_edit, panel_marks,
+    panel_push,
+};
 
 const USAGE: &str = "\
 pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-hub)・T3 Code のハブ (pjp-t3-hub) の道具
@@ -32,6 +36,13 @@ pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-h
                                        ハブから新しい集約会話へ話題を切り離す (handoff) ときの agent-selector 起動引数を、
                                        明示引数 > ~/.config/pjp/hub.toml の [handoff.<cli>] > [handoff] > 親ハブ環境の順で解決し、
                                        1 行の JSON ({\"mode\":\"auto\"|\"selector\",\"cli\":...,\"argv\":[...]}) で出す
+  pjp hub handoff-wait --dir WORKTREE --cli claude|agy|codex [--timeout SECONDS] [--json]
+                                       切り離した会話の端末 (cwd が WORKTREE。handoff のために切った worktree の絶対パス) が現れて
+                                       動き出すのを、SECONDS 秒 (既定 30) まで待つ。エージェントが最初に出すフォルダの信頼の確認だけは
+                                       1 回だけ自動で承認し、ほかの確認の画面には答えない。--json は 1 行の JSON
+                                       ({\"status\":\"ready\"|\"other_prompt\"|\"timeout\"|\"exited\",\"address\":...,\"cli\":...,
+                                       \"trust_approved\":...,\"agent\":...,\"agent_state\":...,\"screen\":...}) で出す。status の 4 つは
+                                       どれも終了コード 0、hc が無い・落ちたら 1、引数の誤りは 2
   pjp hub bake PANEL ID... --out DIR [--home HOME]
                                        panel.json (PANEL) の image の節 ID の図に marks の動きを焼いた写しを DIR に書き、
                                        図のキャプションを出す (panel の外にも図を上げる・見せるため)。ID にミニ絵の
@@ -133,6 +144,7 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
         Some("guard") => guard_command(&rest),
         Some("hello") => hello_command(&rest),
         Some("handoff-argv") => handoff_argv_command(&rest),
+        Some("handoff-wait") => handoff_wait_command(&rest),
         Some("bake") => bake_command(&rest),
         Some("panel") => panel_command(&rest),
         Some("compact-guard") => compact_guard_command(&rest),
@@ -721,6 +733,85 @@ fn handoff_argv_command(args: &[OsString]) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(message) => usage_error("pjp hub handoff-argv", &message),
+    }
+}
+
+/// `handoff-wait` の引数を読む。`None` は `-h` / `--help` を出したとき。
+fn parse_handoff_wait(args: &[OsString]) -> Result<Option<handoff_wait::Options>, String> {
+    use pjp_core::hub_config::HubCli;
+
+    let mut dir: Option<String> = None;
+    let mut cli: Option<HubCli> = None;
+    let mut timeout: Option<u64> = None;
+    let mut json = false;
+    let mut args = args.iter();
+    while let Some(a) = args.next() {
+        let raw = a
+            .to_str()
+            .ok_or_else(|| format!("有効な UTF-8 でない引数です: {}", a.to_string_lossy()))?;
+        let (flag, inline) = match raw.split_once('=') {
+            Some((f, v)) if f.starts_with("--") => (f, Some(v)),
+            _ => (raw, None),
+        };
+        let mut value = |what: &str| -> Result<String, String> {
+            match inline {
+                Some(v) => Some(v),
+                None => args.next().and_then(|v| v.to_str()),
+            }
+            .map(str::to_owned)
+            .ok_or_else(|| format!("{flag} に{what}を渡す"))
+        };
+        let twice = match flag {
+            "-h" | "--help" => return Ok(None),
+            "--dir" => {
+                let v = value(" handoff の worktree の絶対パス")?;
+                if !handoff_wait::is_absolute(&v) {
+                    return Err(format!(
+                        "--dir に handoff の worktree の絶対パスを渡す (渡したのは {v:?})"
+                    ));
+                }
+                dir.replace(v).is_some()
+            }
+            "--cli" => {
+                let v = value(" claude・agy・codex のどれか")?;
+                let parsed = HubCli::parse(&v).ok_or_else(|| {
+                    format!("--cli は claude・agy・codex のどれかにする ({v:?} は受けない)")
+                })?;
+                cli.replace(parsed).is_some()
+            }
+            "--timeout" => {
+                let v = value("待つ秒数")?;
+                let secs = v.parse().ok().filter(|s| *s >= 1).ok_or_else(|| {
+                    format!("--timeout は 1 以上の整数 (秒) にする ({v:?} は受けない)")
+                })?;
+                timeout.replace(secs).is_some()
+            }
+            "--json" if inline.is_none() => {
+                json = true;
+                false
+            }
+            _ => return Err(format!("知らない引数: {raw}")),
+        };
+        if twice {
+            return Err(format!("{flag} が 2 つあります"));
+        }
+    }
+    Ok(Some(handoff_wait::Options {
+        dir: dir.ok_or("--dir に handoff の worktree の絶対パスを渡す")?,
+        cli: cli.ok_or("--cli に claude・agy・codex のどれかを渡す")?,
+        timeout: timeout.map_or(handoff_wait::DEFAULT_TIMEOUT, Duration::from_secs),
+        json,
+    }))
+}
+
+fn handoff_wait_command(args: &[OsString]) -> ExitCode {
+    match parse_handoff_wait(args) {
+        Ok(Some(opts)) => exit::finish("pjp hub handoff-wait", handoff_wait::run(&opts)),
+        Ok(None) => {
+            print!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        Err(message) => usage_error("pjp hub handoff-wait", &message),
     }
 }
 
@@ -1607,5 +1698,102 @@ mod tests {
         ] {
             assert!(parse_child_watch_stop(&argv(bad)).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn parse_handoff_wait_options_and_errors() {
+        use pjp_core::hub_config::HubCli;
+
+        let opts = |dir: &str, cli, secs, json| {
+            Some(handoff_wait::Options {
+                dir: dir.to_owned(),
+                cli,
+                timeout: Duration::from_secs(secs),
+                json,
+            })
+        };
+        // 省けるのは --timeout (30 秒) と --json だけ
+        assert_eq!(
+            parse_handoff_wait(&argv(&["--dir", "/w/hc-x", "--cli", "agy"])).unwrap(),
+            opts("/w/hc-x", HubCli::Agy, 30, false)
+        );
+        assert_eq!(
+            parse_handoff_wait(&argv(&[
+                "--json",
+                "--timeout=90",
+                "--cli=claude",
+                r"--dir=C:\w\hc-x",
+            ]))
+            .unwrap(),
+            opts(r"C:\w\hc-x", HubCli::Claude, 90, true)
+        );
+        assert_eq!(
+            parse_handoff_wait(&argv(&[
+                "--dir",
+                "C:/w/hc-x",
+                "--cli",
+                "codex",
+                "--timeout",
+                "1"
+            ]))
+            .unwrap(),
+            opts("C:/w/hc-x", HubCli::Codex, 1, false)
+        );
+        for help in [&["--help"][..], &["--dir", "/w", "-h"]] {
+            assert_eq!(parse_handoff_wait(&argv(help)).unwrap(), None, "{help:?}");
+        }
+
+        for (bad, why) in [
+            (&[][..], "--dir"),
+            (&["--cli", "agy"], "--dir"),
+            (&["--dir", "/w"], "--cli"),
+            (&["--dir"], "--dir"),
+            (&["--dir", "", "--cli", "agy"], "--dir"),
+            (&["--dir=", "--cli", "agy"], "--dir"),
+            // 端末の cwd は絶対パスなので、相対のパスや開かれなかった ~ は、待っても合わない
+            (&["--dir", "hc-x", "--cli", "agy"], "絶対パス"),
+            (&["--dir", "~/hc-x", "--cli", "agy"], "絶対パス"),
+            (&["--dir", "C:hc-x", "--cli", "agy"], "絶対パス"),
+            (&["--dir", "/a", "--dir", "/b", "--cli", "agy"], "2 つ"),
+            (&["--dir", "/w", "--cli"], "--cli"),
+            (&["--dir", "/w", "--cli", "cursor"], "claude・agy・codex"),
+            (&["--dir", "/w", "--cli", ""], "claude・agy・codex"),
+            (&["--dir", "/w", "--cli", "agy", "--cli", "agy"], "2 つ"),
+            (&["--dir", "/w", "--cli", "agy", "--timeout"], "--timeout"),
+            (&["--dir", "/w", "--cli", "agy", "--timeout", "0"], "1 以上"),
+            (
+                &["--dir", "/w", "--cli", "agy", "--timeout", "-1"],
+                "1 以上",
+            ),
+            (
+                &["--dir", "/w", "--cli", "agy", "--timeout", "1.5"],
+                "1 以上",
+            ),
+            (
+                &["--dir", "/w", "--cli", "agy", "--timeout", "30s"],
+                "1 以上",
+            ),
+            (&["--dir", "/w", "--cli", "agy", "--timeout="], "1 以上"),
+            (
+                &[
+                    "--dir",
+                    "/w",
+                    "--cli",
+                    "agy",
+                    "--timeout",
+                    "1",
+                    "--timeout",
+                    "2",
+                ],
+                "2 つ",
+            ),
+            (&["--dir", "/w", "--cli", "agy", "--json=yes"], "--json"),
+            (&["--dir", "/w", "--cli", "agy", "extra"], "extra"),
+            (&["--dir", "/w", "--cli", "agy", "--force"], "--force"),
+        ] {
+            let e = parse_handoff_wait(&argv(bad)).unwrap_err();
+            assert!(e.contains(why), "{bad:?}: {e}");
+        }
+        assert!(USAGE.contains("pjp hub handoff-wait --dir WORKTREE --cli claude|agy|codex"));
     }
 }
