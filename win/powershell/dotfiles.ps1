@@ -836,6 +836,10 @@ function Install-AwsCli { & "$HOME\.config\powershell\Install-AwsCli.ps1" @args 
 # Install-Gcloud.ps1 (win/README.md の「Google Cloud CLI (gcloud)」)。-Check なら確かめるだけ。UAC の確認は出ない。
 function Install-Gcloud { & "$HOME\.config\powershell\Install-Gcloud.ps1" @args }
 
+# Windows の MuPDF (mutool。公式 Windows 配布 zip) を固定した版 (SHA-256 固定) に揃える。中身は同じ場所へ配る
+# Install-MuPDF.ps1 (win/README.md の「MuPDF (mutool)」)。-Check なら確かめるだけ。UAC の確認は出ない。
+function Install-MuPDF { & "$HOME\.config\powershell\Install-MuPDF.ps1" @args }
+
 # Windows の Google Chrome (winget の Google.Chrome) が入っていなければ入れる。中身は同じ場所へ配る Install-Chrome.ps1 (win/README.md の
 # 「Google Chrome」)。-Check なら確かめるだけ。版は固定しない (Chrome が自分で上げる)。入れるときは Windows に UAC の確認が 1 回出る。
 function Install-Chrome { & "$HOME\.config\powershell\Install-Chrome.ps1" @args }

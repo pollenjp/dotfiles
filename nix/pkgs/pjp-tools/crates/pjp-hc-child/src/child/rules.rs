@@ -71,11 +71,11 @@ const HUB_TOML_TEMPLATE: &str = r#"# ハブ PC ローカルの子エージェン
 
 # [child.agy]
 # default_effort = "high"
-# max_effort = "high"
+# max_effort = "xhigh"
 # model = ""
 
 # [child.codex]
-# default_effort = "high"
+# default_effort = "medium"
 # max_effort = "xhigh"
 # model = ""
 

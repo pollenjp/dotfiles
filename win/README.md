@@ -89,6 +89,7 @@ PowerShell の `Install-*`。
 | `glab/Install-Glab.ps1` | `%USERPROFILE%\.config\powershell\Install-Glab.ps1` | GitLab CLI (`glab`) を winget の `GLab.GLab` (user スコープの Inno Setup) で固定した版に揃える (UAC は出ない。machine スコープが入っていれば手を出さず外し方を出す)。PowerShell の `Install-Glab` から呼ぶ。入れて揃えるのは runner の `glab` で、ホストの値の `[tools] windowsGlab` が on (既定は almost・all で on、minimum で off) のマシンだけ ([後述](#gitlab-cli-glab)) |
 | `aws-cli/Install-AwsCli.ps1` | `%USERPROFILE%\.config\powershell\Install-AwsCli.ps1` | AWS CLI (`aws`) を winget の `Amazon.AWSCLI` (user スコープの WiX MSI) で固定した版に揃える (UAC は出ない。machine スコープが入っていれば手を出さず外し方を出す)。PowerShell の `Install-AwsCli` から呼ぶ。入れて揃えるのは runner の `aws-cli` で、ホストの値の `[tools] windowsAwsCli` が on (既定は almost・all で on、minimum で off) のマシンだけ ([後述](#aws-cli)) |
 | `gcloud/Install-Gcloud.ps1` | `%USERPROFILE%\.config\powershell\Install-Gcloud.ps1` | Google Cloud CLI (`gcloud`) を GCS の bundled-python 同梱版 zip から固定した版 (SHA-256 固定) で `%LOCALAPPDATA%\Programs\google-cloud-sdk` に展開して揃え、その `bin` をユーザーの PATH に足す (UAC は出ない)。PowerShell の `Install-Gcloud` から呼ぶ。入れて揃えるのは runner の `gcloud` で、ホストの値の `[tools] windowsGcloud` が on (既定は almost・all で on、minimum で off) のマシンだけ ([後述](#google-cloud-cli-gcloud)) |
+| `mupdf/Install-MuPDF.ps1` | `%USERPROFILE%\.config\powershell\Install-MuPDF.ps1` | MuPDF (`mutool`) を公式 Windows 配布 zip から固定した版 (SHA-256 固定) で `%LOCALAPPDATA%\Programs\mupdf` に展開して揃え、そのディレクトリをユーザーの PATH に足す (UAC・常駐プロセスなし)。PowerShell の `Install-MuPDF` から呼ぶ。入れて揃えるのは runner の `mupdf` で、ホストの値の `[tools] windowsMupdf` が on (既定は almost・all で on、minimum で off) のマシンだけ ([後述](#mupdf-mutool)) |
 | `chrome/Install-Chrome.ps1` | `%USERPROFILE%\.config\powershell\Install-Chrome.ps1` | Google Chrome を winget の `Google.Chrome` (machine スコープの MSI) で、入っていなければ入れる (版は固定しない。Chrome が自分で上げる。入れるときだけ UAC の確認が出る)。PowerShell の `Install-Chrome` から呼ぶ。入れるのは runner の `chrome` (ホストの値の `[tools]` の `windowsChrome`。all で on、minimum では off。[後述](#google-chrome)) |
 | `1password/Install-1Password.ps1` | `%USERPROFILE%\.config\powershell\Install-1Password.ps1` | 1Password のデスクトップアプリを winget の `AgileBits.1Password` の MSIX で、入っていなければ入れる (版は固定しない。1Password が自分で上げる。UAC は出ない)。PowerShell の `Install-1Password` から呼ぶ。入れるのは runner の `1password` (ホストの値の `[tools]` の `windowsOnePassword`。all で on。[後述](#1password)) |
 | `claude-desktop/Install-ClaudeDesktop.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeDesktop.ps1` | Claude Desktop (Claude のデスクトップ版) を winget の `Anthropic.Claude` の MSIX (`--installer-type msix`) で、固定した版で入れる (入っていないときだけ。管理者の権限で入れるので UAC の確認が 1 回出る。入れた後は Claude Desktop の自動更新に任せる)。PowerShell の `Install-ClaudeDesktop` から呼ぶ。入れるのは runner の `claude-desktop` で、ホストの値の `[tools] windowsClaudeDesktop` が on (既定はグループ all だけ) のマシンだけ ([後述](#claude-desktop)) |
@@ -684,7 +685,7 @@ HEAD の runner に合う exe を落として起こす。minimum の PC に Visu
 
 ハブと子の道具 (入口 `pjp` と、`pjp hub`・`pjp child`・`pjp mark`・`pjp pack`・`pjp render`・`pjp mq` が起こす `pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`・`pjp-mq`) は、public な
 dotfiles の workspace `nix/pkgs/pjp-tools` にある。Windows には、CI ([`.github/workflows/pjp-tools-release.yml`](../.github/workflows/pjp-tools-release.yml)) が作って
-GitHub の Release に置いた exe を、runner の手順 `pjp-tools` (order 54。`herdrHub`・`privateSkills`・`windowsAgy` のいずれかのホスト) が確かめて置く。形は [runner の exe (Release)](#runner-の-exe-release) と同じで、cargo の無い PC (Build Tools と
+GitHub の Release に置いた exe を、runner の手順 `pjp-tools` (order 54。`herdrHub`・`privateSkills`・`windowsAgy`・`windowsClaudeCode`・`windowsCodex` のいずれかのホスト) が確かめて置く。形は [runner の exe (Release)](#runner-の-exe-release) と同じで、cargo の無い PC (Build Tools と
 rustup を入れない minimum の PC) でも入る。Linux は Nix の package (`nix/pkgs/pjp-tools/default.nix`)。経緯は dotfiles-private の ADR 124 (`docs/adr/124_*`)。
 
 ```powershell
@@ -763,6 +764,21 @@ pjp child rules sync --accept-local           # PC の側を残す・手でマ�
 - ほかの手順と違い、PC の側だけを変えたファイルは衝突にしない (書き換えて使うファイルなので)。ただし `--force` はそれも既定に戻す。
   ほかの手順の衝突を解くときは `--steps` で絞る
 - `pjp-child.exe` が無い・前の版なら、ほかの手順は止めずに ⚠ で知らせる
+
+### pjp mq の手元設定 (mq.toml)
+
+`pjp mq` の手元設定 `%USERPROFILE%\.config\pjp\mq.toml` (`XDG_CONFIG_HOME` があればその下) を、runner の手順 `mq-config` (order 60。全ホスト) が配る。
+`[[defaults]]` の書き方と安全弁は Linux と同じ ([`nix/README.md`「PR の merge と release を 1 本ずつ進める (pjp mq)」](../nix/README.md#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq))。
+
+```powershell
+dotfiles check --steps mq-config            # 配った版から変わったかを見る (何も書かない)
+dotfiles apply --steps mq-config            # 配る
+dotfiles apply --steps mq-config --force    # 正本または既定テンプレートを取り込む (PC の側は退避する)
+```
+
+- `dotfiles-private` の clone に `pjp/mq.toml` があるホストでは、それを正本として配る。前に配った未編集の既定テンプレートがあれば自動で切り替え、PC の側に手書きの変更があれば衝突 (`⚠`) として diff と解決方法を出す (`--force` は `mq.toml.dotfiles-bak-<日時>` に退避して上書き)
+- `dotfiles-private` にアクセスできないホストでは、clone の既定テンプレート (`nix/pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml`) を初期配置する。置いた後にそのホスト向けに手で書き換えたファイルは衝突にせずそのまま残し (`--force` は退避して既定テンプレートに戻す)、未編集のままテンプレートだけ更新されたときは追従する
+- 配った記録 (`mq.toml` の SHA-256 と `source` = `private` / `template`) は `%LOCALAPPDATA%\dotfiles\state\mq-config.deployed.json` に置く
 
 ### Semantic Versioning・2 層 Release・新規バイナリ配布の追加
 
@@ -884,7 +900,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 ```
 
 - 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[linkPicker]` (`installMethod`・`desktopShortcut`・`userPath`)・`[pjpd]` (`installMethod`・`jsonDispatcher`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`・`tailnetTcpPorts`)・`[t3Code] clearClaudeEntrypoint`・`[tailscale] unattended`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`)・`[agents]` (`prAssignee`・`gitViaGh`)・`[github.tokens]` (`account`・`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
-  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsGlab`・`windowsAwsCli`・`windowsGcloud`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsAskReason`・`windowsLinkPicker`・`windowsPjpd`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsGoogleDrive`・`windowsGeminiDesktop`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsTreeSize`・`windowsLine`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy`・画面自動操作の `windowsCuaDriver` と、
+  (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsGlab`・`windowsAwsCli`・`windowsGcloud`・`windowsMupdf`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsAskReason`・`windowsLinkPicker`・`windowsPjpd`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsGoogleDrive`・`windowsGeminiDesktop`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsTreeSize`・`windowsLine`・`windowsNodejs`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy`・画面自動操作の `windowsCuaDriver` と、
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`[linkPicker]` の知らない値 (zip で `desktopShortcut`・`userPath` を true にしたものも)・`[pjpd]` の知らない値・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値・`[sshd.tailnetTcpPorts]` の書けないポートと送り元は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は全部 false、
@@ -963,6 +979,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 - `windowsGlab` は、GitLab CLI (`glab`) を入れるホストが `[tools]` に `windowsGlab = true` を書く (almost・all では既定で on、minimum では書かなければ `glab` の行は off。user スコープの Inno Setup で UAC の確認は出ず、版のずれも揃える。[後述](#gitlab-cli-glab))
 - `windowsAwsCli` は、AWS CLI (`aws`) を入れるホストが `[tools]` に `windowsAwsCli = true` を書く (almost・all では既定で on、minimum では書かなければ `aws-cli` の行は off。user スコープの WiX MSI で UAC の確認は出ず、版のずれも揃える。[後述](#aws-cli))
 - `windowsGcloud` は、Google Cloud CLI (`gcloud`) を入れるホストが `[tools]` に `windowsGcloud = true` を書く (almost・all では既定で on、minimum では書かなければ `gcloud` の行は off。GCS の bundled-python zip を固定 SHA-256 で展開し、UAC の確認は出ず、版のずれも揃える。[後述](#google-cloud-cli-gcloud))
+- `windowsMupdf` は、MuPDF (`mutool`) を入れるホストが `[tools]` に `windowsMupdf = true` を書く (almost・all では既定で on、minimum では書かなければ `mupdf` の行は off。公式 Windows 配布 zip を固定 SHA-256 で展開し、UAC の確認は出ず、版のずれも揃える。[後述](#mupdf-mutool))
 - `windowsChrome` は、Google Chrome を入れるホストが `[tools]` に `windowsChrome = true` を書く (all では on。書かなければ `chrome` の行は off。
   入れるときだけ UAC の確認が出るので、minimum には入れず、UAC の確認を通せない PC (会社の PC など) では書かない。`windowsAgy` を使うホストは要る。
   [後述](#google-chrome))
@@ -1038,14 +1055,14 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 49 | `ask-reason` | `Install-AskReason.ps1`: Windows の ask-reason (per-user の MSI。UAC は出ない) を、入っていなければ入れ、版・PATH の Feature のずれや MSI の登録の無い中身も揃える (ps1 は `-IfMissing` を持たない)。同じ版で揃っていれば何も打たない。動いている `ask-reason.exe` (開いている窓・hook の途中) があれば、ps1 が何も変えずに止まる。hook の手順 (50) より先に流す ([ask-reason](#ask-reason)) | `windowsAskReason` | 有る |
 | 50 | `agy-browser` | `%LOCALAPPDATA%\Google\Chrome\User Data\Local State` の `devtools.remote_debugging.user-enabled` が `true` かを確認する (ファイルは一切書き換えず、check・dry-run・apply とも同じ)。無効・未設定・ファイル不在・読込失敗なら ⚠ と `[段 3: 人]` の ※ で、Google Chrome から `chrome://inspect/#remote-debugging` にアクセスしてリモートデバッグを ON にする手順を案内する ([後述](#antigravity-agy)) | `windowsAgy` | 有る |
 | 50 | `agy-files` | dotfiles の `AGENTS.md` (冒頭を `win/agy/AGENTS.windows.md` に差し替え・3 択タスク管理節・24,000 bytes 上限検査)・公開 skill (`%USERPROFILE%\.gemini\config\skills\` へ実体展開。`skip-skills.txt`・`pjp-t3-hub`・`!devTracker` 時の `pjp-dev-tracker`・`!(!devTracker && windowsCcPages)` 時の `pjp-cc-pages-tracker` は除外)・`windowsCuaDriver = true` 時の隔離 subagent (`config\agents\pjp-gui-setup\agent.md`。off 時は掃除)・hook の口 (`config\hooks\dotfiles-agy.exe`)・git 環境変数ラッパー (`%LOCALAPPDATA%\dotfiles\bin\agy-git.exe` とユーザー PATH 追加) を置く ([後述](#antigravity-agy)) | `windowsAgy` | 有る |
-| 50 | `agy-hooks` | `%USERPROFILE%\.gemini\config\hooks.json` の `dotfiles-*` トップレベルキー (guard と念押しをまとめた `dotfiles-hooks`・`dotfiles-compact-guard`) を部分管理する (ユーザー定義キーと順は残し、変更時は退避。[後述](#antigravity-agy))。`windowsAskReason` のホストでは、キー `dotfiles-ask-reason` に ask-reason の hook も置く ([ask-reason の hook](#ask-reason-の-hook)) | `windowsAgy` | 有る |
+| 50 | `agy-hooks` | `%USERPROFILE%\.gemini\config\hooks.json` の `dotfiles-*` トップレベルキー (guard と念押しをまとめた `dotfiles-hooks`・`dotfiles-compact-guard`・`dotfiles-child-watch`) を部分管理する (ユーザー定義キーと順は残し、変更時は退避。[後述](#antigravity-agy))。`windowsAskReason` のホストでは、キー `dotfiles-ask-reason` に ask-reason の hook も置く ([ask-reason の hook](#ask-reason-の-hook)) | `windowsAgy` | 有る |
 | 50 | `agy-keybindings` | `%USERPROFILE%\.gemini\antigravity-cli\keybindings.json` の `prompt.submit_alternate` を `["ctrl+enter", "alt+m"]` で部分管理する (他キーと順は残し、変更時は退避。[後述](#antigravity-agy)) | `windowsAgy` | 有る |
 | 50 | `agy-settings` | `%USERPROFILE%\.gemini\antigravity-cli\settings.json` の `statusLine` のみを `dotfiles-agy.exe agy-statusline` で部分管理する (他キーと順は残し、変更時は退避。[後述](#antigravity-agy)) | `windowsAgy` | 有る |
 | 50 | `agy-skills` | agent-skills-private (旧 claude-skills) の `skills/` を `%USERPROFILE%\.gemini\config\skills\` へ実体ビルド展開し (無効 skill 除外。話題ごとの skill は[一覧から外す](../nix/README.md#agy-antigravity-の一覧))、`rules/*.md` を Antigravity 形式 (`trigger: glob` + クォート付き `globs:` / `trigger: always_on`) へ変換して `%USERPROFILE%\.gemini\config\rules\` へ記録つき配置・削除分掃除する。clone の場所を `%USERPROFILE%\.local\state\dotfiles\agent-skills-private-dir` に書き、残存する旧 `*-skills-dir` を削除する ([後述](#antigravity-agy)) | `windowsAgy` と `privateSkills` | 有る |
 | 50 | `claude-env` | Claude Code の `%USERPROFILE%\.claude\settings.json` の `env` に、Claude の git を無署名・GitHub は gh の資格情報 (HTTPS) で通す設定と、feedback の送信を止める印と、自動更新を止める印と、PowerShell の tool を有効にする印を足す ([後述](#claude-skills-と-windows-のハブ-w0-2)) | `windowsClaudeCode` | 有る |
 | 50 | `claude-files` | dotfiles の `CLAUDE.md` (冒頭を Windows のものに)・skill・agent・command を `%USERPROFILE%\.claude\` へ置き (ディレクトリは junction、ファイルはコピー。ハブと子の土台の skill は `herdrHub` のホストにだけ置き、`windowsCuaDriver = true` のホストには `agents\pjp-gui-setup.md` を生成配置・off 時は掃除)、hook の口 (runner の exe の写し `hooks\dotfiles-claude.exe`) を写す ([後述](#claude-code-の設定)) | `windowsClaudeCode` | 有る |
 | 50 | `claude-footer-links` | `settings.json` の `footerLinksRegexes` を `nix/files/claude/footer-links.json` にする | `windowsClaudeCode` | 有る |
-| 50 | `claude-hook` | `settings.json` の `hooks` に、hook の口を exec form で登録する。`windowsAskReason` のホストでは ask-reason の hook も置く ([ask-reason の hook](#ask-reason-の-hook)) | `windowsClaudeCode` | 有る |
+| 50 | `claude-hook` | `settings.json` の `hooks` に、hook の口と `Stop` の `child-watch` (`pjp-hub.exe child-watch stop --agent claude`) を exec form で登録する。`windowsAskReason` のホストでは ask-reason の hook も置く ([ask-reason の hook](#ask-reason-の-hook)) | `windowsClaudeCode` | 有る |
 | 50 | `claude-model-settings` | `settings.json` の `modelSettings` に `nix/files/claude/model-settings.json` の値 (auto-compact の窓を 1M に固定する `autoCompactWindow`) を書く ([後述](#claude-code-の設定)) | `windowsClaudeCode` | 有る |
 | 50 | `claude-skills` | agent-skills-private (旧 claude-skills) の clone の `skills/`・`agents/`・`commands/`・`rules/` の中身を `%USERPROFILE%\.claude\` へ (ディレクトリは実体ビルド展開または junction、ファイルはコピー)。clone の場所を `%USERPROFILE%\.local\state\dotfiles\agent-skills-private-dir` に書き、残存する旧 `*-skills-dir` を削除する | `windowsClaudeCode` と `privateSkills` | 有る |
 | 50 | `claude-statusline` | `settings.json` の `statusLine` を hook の口の status line へ向ける | `windowsClaudeCode` | 有る |
@@ -1061,12 +1078,13 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 51 | `codex-agent-skills` | 同じく `%USERPROFILE%\.codex\skills\` へ (codex 向け。無効 skill は `codex-skills` と同じく除く) ([後述](#公開の-skill-置き場-agent-skills)) | `windowsCodex` | 有る |
 | 52 | `agy-superpowers` | superpowers の skill (版は `nix/pkgs/superpowers/release.json`) を `%USERPROFILE%\.gemini\config\skills\` へ中身を変えずに写す。写しが無ければ apply で tag の zip を落とし、SHA-256 と skill の名前を照らして `%LOCALAPPDATA%\dotfiles\superpowers\` に置く ([後述](#superpowers-の-skill-agycodex)) | `windowsAgy` | 有る |
 | 52 | `codex-superpowers` | 同じく `%USERPROFILE%\.codex\skills\` へ ([後述](#superpowers-の-skill-agycodex)) | `windowsCodex` | 有る |
-| 54 | `pjp-tools` | ハブと子の道具 (`pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`・`pjp-mq`) の exe を、clone の HEAD の `nix/pkgs/pjp-tools` に合う key の Release から落とし (sha256 と `pjp.exe --version` の key を確かめ、`%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に写しと印を置く)、`%LOCALAPPDATA%\dotfiles\bin\` に置いて (入口の `pjp.exe` は最後に) ユーザーの PATH に足す。Release が無く cargo があれば手元で作る。sha256・key が合わない Release・写しの `pjp.exe` を起こせないときは止まる (cargo に戻らない。[後述](#ハブと子の道具-pjp-tools)) | `herdrHub`・`privateSkills`・`windowsAgy` のいずれか | 有る |
+| 54 | `pjp-tools` | ハブと子の道具 (`pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`・`pjp-mq`) の exe を、clone の HEAD の `nix/pkgs/pjp-tools` に合う key の Release から落とし (sha256 と `pjp.exe --version` の key を確かめ、`%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に写しと印を置く)、`%LOCALAPPDATA%\dotfiles\bin\` に置いて (入口の `pjp.exe` は最後に) ユーザーの PATH に足す。Release が無く cargo があれば手元で作る。sha256・key が合わない Release・写しの `pjp.exe` を起こせないときは止まる (cargo に戻らない。[後述](#ハブと子の道具-pjp-tools)) | `herdrHub`・`privateSkills`・`windowsAgy`・`windowsClaudeCode`・`windowsCodex` のいずれか | 有る |
 | 55 | `notion-tokens` | ホストの値の `[notion.tokens]` (旧 `[claude.notion.tokens]`) から `%USERPROFILE%\.local\state\dotfiles\notion-tokens.json` を書き、宣言したプロファイルごとに `~/.config/pjp/env` の変数の行と、env の ACL を値を出さずに確かめて知らせる (Linux の home-manager と `bootstrap-notion-tokens` を 1 つにしたもの。env と ACL は書き換えない。[後述](#notion-の-api-キーの宣言-notiontokens)) | `windowsClaudeCode`・`windowsAgy`・`windowsCodex`・`privateSkills` のいずれか | 有る |
 | 55 | `pjp` | agent-skills-private (旧 claude-skills) の shim を (要れば) `cargo install` して `<CARGO_HOME>\bin\pjp-skills.exe` に置き、`pjp-skills --build` で道具を作る。前の手順が入れた `<CARGO_HOME>\bin\pjp.exe` (cargo の記録で pjp-shim のもの) は、公開の入口 `pjp` を覆うので外す。外すのは、公開の入口 (手順 `pjp-tools` が置く `pjp.exe` と `pjp-hub.exe`) が置かれていて、新しい shim を作れてから ([後述](#claude-skills-と-windows-のハブ-w0-2)) | `privateSkills` | 有る |
 | 60 | `child-rules` | 子の運用ルールの既定 (`nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md`) を、手順 `pjp-tools` が置いた `pjp-child.exe rules sync` で `%USERPROFILE%\.config\pjp\child-rules.md` に配る。手で直していなければ既定で書き換え、PC の側だけが変わっていれば残し、両方が変わっていれば書かずに差分と取り込み方を出す (衝突)。`--force` は元を `child-rules.md.dotfiles-bak-<日時>` に退避して既定に戻す ([後述](#子の運用ルールの既定-child-rulesmd)) | `herdrHub` | 有る |
 | 60 | `claude-skill-overrides` | `settings.json` の `skillOverrides` (pjp-cc-pages-tracker・pjp-dev-tracker の on/off・pjp-t3-hub の off・pack の skill を名前だけ・同期された skill を隠す) を書く | `windowsClaudeCode` | 有る |
 | 60 | `hc-hub` | ハブ `%USERPROFILE%\h` を、手順 `pjp-tools` が置いた公開の `%LOCALAPPDATA%\dotfiles\bin\pjp-hub.exe init` で作る (作り済みなら雛形との差だけ直す。claude-skills の shim は使わない。[後述](#claude-skills-と-windows-のハブ-w0-2)) | `herdrHub` | 有る |
+| 60 | `mq-config` | `pjp mq` の手元設定を `%USERPROFILE%\.config\pjp\mq.toml` に配る。dotfiles-private に `pjp/mq.toml` があれば正本として配り (未編集の既定テンプレートからは自動で切り替え、手書き変更があれば衝突)、アクセスできないホストでは既定テンプレート (`nix/pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml`) を初期配置して PC 側の手書き変更を残す。`--force` は元を `mq.toml.dotfiles-bak-<日時>` に退避して上書き。記録は `%LOCALAPPDATA%\dotfiles\state\mq-config.deployed.json` ([後述](#pjp-mq-の手元設定-mqtoml)) | いつも | 有る |
 | 87 | `opentofu` | `Install-OpenTofu.ps1`: ホスト別 `main.tf` があるマシン (または `--steps opentofu`) で OpenTofu (`tofu.exe` v1.13.12) を SHA-256 検証付きで `%LOCALAPPDATA%\Programs\opentofu` に揃えてユーザー PATH に足す。未移行ホストでは待機 (`·`) ([OpenTofu](#opentofu)) | いつも (main.tf 未配置時は待機) | 有る |
 | 88 | `tofu-provider` | 自前 Go Provider (`win/tofu/provider`、`terraform-provider-windotfiles`) をソースハッシュ比較のうえ `%LOCALAPPDATA%\dotfiles\tofu\mirror\` へ純 Go (`CGO_ENABLED=0`) ビルド・配置する (`DOTFILES_TOFU_PROVIDER_BIN` で事前ビルド済み exe も可)。未移行ホストでは待機 (`·`) ([OpenTofu](#opentofu)) | いつも (main.tf 未配置時は待機) | 有る |
 | 89 | `tofu` | ホスト別 `main.tf` をローカル配線 (`%LOCALAPPDATA%\dotfiles\tofu\` の `tofurc`・`TF_DATA_DIR`・`terraform.tfstate`) で `tofu init` / `plan` / `show -json` / `apply` する。純粋な削除予定 (`actions == ["delete"]`) があるときは撤去前提ガード (`DestroyGuard`。例: `link-picker` 削除時の既定ブラウザ検査) を実行し、前提未解除なら `--force` を含めて `⚠` (`[段 2: 画面]`) で安全停止する。3-way 衝突 (`[DOTFILES_CONFLICT_3WAY]`) 時は `⚠` で diff と解決 3 択を案内する。`pilot_steps` で移管済みの旧手順は自動スキップ (`·`) し二重管理を防ぐ ([OpenTofu](#opentofu)) | いつも (main.tf 未配置時は待機) | 有る |
@@ -1119,6 +1137,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 97 | `glab` | `Install-Glab.ps1`: 入れる・揃える (user スコープの Inno Setup。UAC は出ない。machine スコープが入っていれば入れずに外し方を知らせる。[GitLab CLI (glab)](#gitlab-cli-glab)) | `windowsGlab` | 有る |
 | 97 | `aws-cli` | `Install-AwsCli.ps1`: 入れる・揃える (user スコープの WiX MSI。UAC は出ない。machine スコープが入っていれば入れずに外し方を知らせる。[AWS CLI](#aws-cli)) | `windowsAwsCli` | 有る |
 | 97 | `gcloud` | `Install-Gcloud.ps1`: 入れる・揃える (GCS の bundled-python zip を固定 SHA-256 で展開し、`bin` をユーザー PATH に追加。UAC は出ない。[Google Cloud CLI (gcloud)](#google-cloud-cli-gcloud)) | `windowsGcloud` | 有る |
+| 97 | `mupdf` | `Install-MuPDF.ps1`: 入れる・揃える (公式 Windows 配布 zip を固定 SHA-256 で展開し、`%LOCALAPPDATA%\Programs\mupdf` をユーザー PATH に追加。UAC・常駐プロセスなし。[MuPDF (mutool)](#mupdf-mutool)) | `windowsMupdf` | 有る |
 | 97 | `treesize` | `Install-WingetApp.ps1 -Id JAMSoftware.TreeSize.Free`: TreeSize Free が入っていなければ入れる (user スコープ。UAC は出ない)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsTreeSize` | 有る |
 | 97 | `type-clipboard` | `Install-TypeClipboard.ps1`: 入っていなければ入れる。ずれは知らせるだけ | `windowsTypeClipboard` | 有る |
 | 97 | `voicemeeter` | `Install-WingetApp.ps1 -Id VB-Audio.Voicemeeter.Banana`: Voicemeeter Banana が入っていなければ入れる (machine スコープ。UAC の確認が出る)。仮想の音声の機器を入れるので、入れた後に「再起動で効く」の ⚠ を出す (runner は再起動しない)。版は固定しない ([winget のアプリ](#winget-のアプリ)) | `windowsVoicemeeter` | 有る |
@@ -2686,7 +2705,7 @@ dotfiles apply --steps files --force
 書式が違えばバイト列は揃わない ([PowerToys](#powertoys) など)。diff を見て、違いがそれだけなら
 `--force` で上書きしてよい。
 
-書き換えて使うファイル (子の運用ルール) は決め方が違う ([子の運用ルールの既定](#子の運用ルールの既定-child-rulesmd))。
+書き換えて使うファイル (子の運用ルール、dotfiles-private の無いホストの `mq.toml`) は決め方が違う ([子の運用ルールの既定](#子の運用ルールの既定-child-rulesmd)・[pjp mq の手元設定](#pjp-mq-の手元設定-mqtoml))。
 
 ## winget
 
@@ -3254,7 +3273,7 @@ Quick Commands のメニューを開いて「この worktree を消す」を選�
 2. 未 commit の変更・git に無いファイルがあれば (消すと失われる)、並べて消さずに止まる。Orca の画面の Delete (中身を並べて確かめる
    小窓) で消すか、commit・stash してから打ち直す。どの remote にも無い commit は数を出すだけ (branch に残る)
 3. `yes` と打って Enter のときだけ進む (`y` や Enter だけでは止める。押し違いの守り)
-4. 同じ repo の main の worktree に pwsh の端末を作って見せ (`--focus`)、`orca worktree rm --worktree 'id:…' --delete-branch && exit` を
+4. 同じ repo の main の worktree に pwsh の端末を作って見せ (`--focus`)、`orca worktree rm --worktree 'id:…' --delete-branch; if ($?) { exit }` を
    打たせる。Orca は worktree の端末と agent を止めてから worktree と branch を消し (merge 済みと確かめられない branch は残す。Orca の
    Delete と同じ)、成功したらその端末も閉じる。落ちたら、その端末に答えが残る
 
@@ -7150,7 +7169,7 @@ winget に載らないので、GitHub とは比べない)。猶予・落ちる�
   - `agy-skills` (50、`windowsAgy` と `privateSkills`): `agent-skills-private` (旧 `claude-skills`) の `skills/` の実体ビルド展開 (話題ごとの skill は[一覧から外す](../nix/README.md#agy-antigravity-の一覧)) と、`rules/*.md` の条件展開＋Antigravity frontmatter 変換 (`paths:` → `trigger: glob` + クォート付き `globs:` + `description:`、`paths:` 無し → `trigger: always_on`)・削除分掃除。clone の場所を `.local/state/dotfiles/agent-skills-private-dir` に書き、残存する旧 `*-skills-dir` を削除する
   - `agy-agent-skills` (51、`windowsAgy`): public な agent-skills の `skills/` を `agy` 向けに `~/.gemini/config/skills/` へ実体ビルド展開する (無効 skill は除く。[公開の skill 置き場 (agent-skills)](#公開の-skill-置き場-agent-skills))
   - `agy-superpowers` (52、`windowsAgy`): superpowers の skill を `~/.gemini/config/skills/` へ中身を変えずに写す ([superpowers の skill (agy・Codex)](#superpowers-の-skill-agycodex))
-  - `agy-hooks` (50): `%USERPROFILE%\.gemini\config\hooks.json` の `dotfiles-*` キー (`dotfiles-hooks` (PreToolUse の guard 7 つ (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`・`op-guard`・`public-vocab-guard`・`ref-review-gate`)・PostToolUse の念押し 4 つ (`pr-assignee-nudge`・`video-offer-nudge`・`lang-nudge`・`run-through-nudge`)・PreInvocation の `nudge-inject`。[Claude Code の設定](#claude-code-の設定) の念押しの表。1 回の tool で exe が 1 回だけ起きる形にまとめ、`hooks\dotfiles-agy.exe` が runner と違う間は 1 本ずつの前の形で登録して知らせる)・長大コンテキスト対策の `dotfiles-compact-guard` (`pjp-hub.exe compact-guard pre-invocation` / `stop`、timeout 10。全会話の残量 `<= 25%` / 未取得時 `>= 300k` tokens の早期警告と反復崩壊ブレーキ、およびハブ `~/o`・`~/h` 向けの `Stop` 後自動 `/compact` 送信)) を部分管理 (他キーと順序を維持、変更時のみバックアップ)。Go 製 `agy` の `cmd /c` 呼び出しで二重引用符が `\"` にエスケープされるのを避けるため引用符なしで出力する (空白・cmd 特殊文字入りパスは 8.3 短縮パス、取得不可時は `hooks\dotfiles-agy.exe` 相対パス、`pjp-hub.exe` は PATH 参照へフォールバック)
+  - `agy-hooks` (50): `%USERPROFILE%\.gemini\config\hooks.json` の `dotfiles-*` キー (`dotfiles-hooks` (PreToolUse の guard 7 つ (`docs-guard`・`xref-guard`・`gist-guard`・`install-iac-guard`・`op-guard`・`public-vocab-guard`・`ref-review-gate`)・PostToolUse の念押し 4 つ (`pr-assignee-nudge`・`video-offer-nudge`・`lang-nudge`・`run-through-nudge`)・PreInvocation の `nudge-inject`。[Claude Code の設定](#claude-code-の設定) の念押しの表。1 回の tool で exe が 1 回だけ起きる形にまとめ、`hooks\dotfiles-agy.exe` が runner と違う間は 1 本ずつの前の形で登録して知らせる)・長大コンテキスト対策の `dotfiles-compact-guard` (`pjp-hub.exe compact-guard pre-invocation` / `stop`、timeout 10。全会話の残量 `<= 25%` / 未取得時 `>= 300k` tokens の早期警告と反復崩壊ブレーキ、およびハブ `~/o`・`~/h` 向けの `Stop` 後自動 `/compact` 送信)・子完了通知取りこぼし防止の `dotfiles-child-watch` (`pjp-hub.exe child-watch stop`、timeout 10。`~/h` ハブに未片付けの `live` な子がいるときだけハブ端末ごとに 1 本の切り離し裏監視を起動し、順向き `hc get` で完了・停止遷移を検知してローカル `hc send` で起こす。dotfiles-private の ADR 189)) を部分管理 (他キーと順序を維持、変更時のみバックアップ)。Go 製 `agy` の `cmd /c` 呼び出しで二重引用符が `\"` にエスケープされるのを避けるため引用符なしで出力する (空白・cmd 特殊文字入りパスは 8.3 短縮パス、取得不可時は `hooks\dotfiles-agy.exe` 相対パス、`pjp-hub.exe` は PATH 参照へフォールバック)
   - `agy-keybindings` (50): `%USERPROFILE%\.gemini\antigravity-cli\keybindings.json` の `prompt.submit_alternate = ["ctrl+enter", "alt+m"]` のみを部分管理 (他キーと順序を維持、変更時のみバックアップ)
   - `agy-settings` (50): `%USERPROFILE%\.gemini\antigravity-cli\settings.json` の `statusLine` のみを部分管理 (他キーと順序を維持、変更時のみバックアップ)。`agy-statusline` は描画に加えて残量 % を `%USERPROFILE%\.local\state\pjp\agy-context\<session_id>.json` (`XDG_STATE_HOME` があればそちら) へ原子的に控え、`dotfiles-compact-guard` と連携する。`agy-hooks` と同様に引用符なしで出力する (空白・cmd 特殊文字入りパスは 8.3 短縮パスへ解決し、解決不可時は失敗として壊れた設定を書かない)
   - `agy` (97): `Install-Agy.ps1 -IfMissing` で入っていないときだけ導入
@@ -7676,6 +7695,52 @@ nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -NonI
 - runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し (`Google Cloud CLI (gcloud、`)、締めの行 (`→ Install-Gcloud で入れる`・
   `→ Install-Gcloud で揃える`・`→ ※ の手順で直す`)、印 (`PATH で dotfiles の gcloud より先に別の gcloud が引かれる`) で分かれる。変えるときは向こうも直す
 
+## MuPDF (mutool)
+
+`mupdf/Install-MuPDF.ps1` は、MuPDF の公式 Windows 配布アーカイブ
+(`https://mupdf.com/downloads/archive/mupdf-<版>-windows.zip`) を `curl.exe` で取得し、dotfiles 側の固定 SHA-256 と厳格に照合したうえで
+Path Traversal とシンボリックリンクを検査してから、zip 内の `mupdf-<版>-windows/` 配下を `%LOCALAPPDATA%\Programs\mupdf` に展開し、
+そのディレクトリをユーザーの PATH の末尾に追加する。版と SHA-256 は `win/pins.json` の `tools.mupdf` (`version` と `releases.<版>.zip`、今は
+`1.28.5`。2026-09-25 に公開された版) で固定する。ユーザー領域への配置のため管理者の権限は要らず、UAC の確認も常駐プロセスも出ない (`Policy::Sync`)。
+
+- 入れるのは Windows の runner (手順 `mupdf`)。道具の switch `windowsMupdf` は `almost`・`all` で既定 on、`minimum` で既定 off。minimum のホストで入れるなら、
+  dotfiles-private のホストの値 (`win/hosts/<ユーザー>@<PC>.toml`) の `[tools]` に書く:
+
+  ```toml
+  [tools]
+  windowsMupdf = true
+  ```
+
+- 置き場所配下のプロセス (`mutool.exe`・`mupdf.exe`・`mupdf-gl.exe`) が動いているときは入れ替えずに止まって知らせる。また PATH 上で dotfiles 以外の
+  `mutool` が先に引かれるときは ⚠ と ※ で案内する
+
+### MuPDF (mutool) を入れる
+
+| コマンド | すること |
+| --- | --- |
+| `dotfiles apply --steps mupdf` | 固定した版の zip を SHA-256 検証して展開し、ユーザーの PATH に `%LOCALAPPDATA%\Programs\mupdf` を足す (UAC は出ない)。版のずれや欠損も揃える |
+| `Install-MuPDF -Check` (PowerShell) | 固定した版・展開ファイル・ユーザー PATH との差を出すだけ (ネットワーク不使用) |
+| `Install-MuPDF` (PowerShell) | 固定した版に揃える (入れ替えるときは動いている `mutool` / `mupdf` を終わらせてから) |
+| `Install-MuPDF -InstallDir <一時dir>` | 一時ディレクトリに展開して動作を確かめる (ユーザーの PATH には触らない) |
+
+### MuPDF (mutool) の新しい版が出たとき
+
+公式のリリース一覧 (`https://mupdf.com/releases/`) で Windows 配布 zip (`mupdf-<版>-windows.zip`) の公開日を確認し、公開から 7 日以上たった安定版を選ぶ
+(GitHub タグだけで Windows zip が未配布の版は選ばない)。対象 zip をダウンロードして SHA-256 を実測し、`win/pins.json` の `tools.mupdf`
+(`version` と `releases.<版>.zip`)・上の「今は」を更新して `Install-MuPDF.Tests.ps1` を流す:
+
+```sh
+curl -fsSL -o /tmp/mupdf.zip "https://mupdf.com/downloads/archive/mupdf-<版>-windows.zip"
+sha256sum /tmp/mupdf.zip
+nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -NonInteractive -File win/mupdf/Install-MuPDF.Tests.ps1
+```
+
+- `Install-MuPDF.ps1` は副作用の無い関数と一時ディレクトリでの擬似 zip 検証・展開を `Install-MuPDF.Tests.ps1` で確かめる
+- 版を上げる PR では、Windows で `win/mupdf/Install-MuPDF.ps1 -InstallDir <一時dir>` を流し、「揃った」で終わることと、置いた `mutool.exe -v` が
+  期待する版を出すことを確かめる
+- runner の `runner/src/steps/ps1.rs` は、終了コードと、状態の表の見出し (`MuPDF (mutool、`)、締めの行 (`→ Install-MuPDF で入れる`・
+  `→ Install-MuPDF で揃える`・`→ ※ の手順で直す`)、印 (`PATH で dotfiles の mutool より先に別の mutool が引かれる`) で分かれる。変えるときは向こうも直す
+
 ## Google Chrome
 
 `chrome/Install-Chrome.ps1` は、Google Chrome が入っていなければ winget の `Google.Chrome` (machine スコープの wix。Google の enterprise の MSI) で
@@ -7898,7 +7963,7 @@ home-manager が入れる codex (`nix/pkgs/codex`。`dotfiles.codex.enable`) と
   - `codex-agent-skills` (51、`windowsCodex`): public な agent-skills の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体ビルド展開する (無効 skill は除く。[公開の skill 置き場 (agent-skills)](#公開の-skill-置き場-agent-skills))
   - `codex-superpowers` (52、`windowsCodex`): superpowers の skill を `~/.codex/skills/` へ中身を変えずに写す ([superpowers の skill (agy・Codex)](#superpowers-の-skill-agycodex))
   - `codex-config` (50): `%USERPROFILE%\.codex\config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "tab"`, `submit = "enter"`) を部分管理 (他設定とコメントを保持、変更時のみバックアップ)。`windowsCuaDriver = true` のホストではあわせて `[mcp_servers.cua_driver_dotfiles]` (`enabled = false`) と `[mcp_servers.cua_driver_dotfiles.env]` を配置・更新し、off 時は安全に削除する。hc send (herdr の space 間のやり取り・`pjp child send`) は貼り付けて Enter で送るので、Enter は作業中でもすぐ送る submit にしておく (Enter を queue にすると、作業中の Codex には積まれるだけでターンが終わるまで届かない)。Ctrl+Enter は submit に入れない (herdr-app の上の `codex.exe` では、改行を含む文 (メモ帳の CRLF の文など) を貼ると行の区切りが ConPTY を通って Ctrl+Enter として届き、submit に Ctrl+Enter があると 1 行ごとに送ってしまうため)。前の値 (`queue = "enter"`, `submit = "ctrl-enter"`・`submit = ["enter", "ctrl-enter"]`) は apply で書き換わる
-  - `codex-hooks` (50): `%USERPROFILE%\.codex\hooks.json` の `PreToolUse` の `dotfiles-codex.exe` の登録 (guard の `docs-guard` (matcher に `apply_patch` も)・`xref-guard`・`gist-guard`・`install-iac-guard`・`op-guard`・`public-vocab-guard`・`ref-review-gate` と念押しの `lang-nudge`) と `PostToolUse` の念押し (`pr-assignee-nudge`・`video-offer-nudge`・`run-through-nudge`。Claude Code の設定の念押しの表) を、1 回の tool で exe が 1 回だけ起きる形にまとめて (`hooks\dotfiles-codex.exe` が runner と違う間は 1 本ずつの前の形で登録して知らせる) 部分管理 (他設定を保持、変更時のみバックアップ。足した・中身を変えた hook は Codex の `/hooks` で信頼すると動く)。コマンドは `& '<exe>' 'codex-hook' '<名前>' …; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1` の形で、前半を crate `winquote` の `powershell::join` で組む (Codex は hook の command をユーザーの shell (pwsh。無ければ Windows PowerShell 5.1) に `-NoProfile -Command` で渡す。呼び出し演算子と一重引用符なので、プロファイルのパスの空白・`$ % & ( ) ^ @ !`・バッククォートを PowerShell が展開せず、`'` は `''` に、ASCII でない字は `$('…'+[char]0x…)` になる。パスに ``[ ] ` * ?`` があると、PowerShell の `&` がワイルドカードとして読むので、exe の部分は版で分けた `$(if ($PSVersionTable.PSVersion.Major -lt 6) {'<それらをバッククォートで escape したパス>'} else {Microsoft.PowerShell.Management\Get-Item -LiteralPath '<パス>'})` になる (winquote 0.1.1 から)。後ろの行は Codex が `-Command` の後ろに足すのと同じ形で、`-Command` が exe の 0 以外の終了コードを 1 に潰すのを防ぎ、exe が起きないとき (パスが無いなど) は 1 で返す。`exit $LASTEXITCODE` だけだと、起きないときに 0 (hook が通った) になる)。winquote が組めないパス (UTF-8 でない・NUL を含む) なら、手順は誤りで止まり、hooks.json を書かない。前の 2 つの形 (`"<exe>" codex-hook <guard>`・`cmd.exe /d /c "<exe>" codex-hook <guard>`) の登録は apply で今の形に置き換わる。本物の pwsh と 5.1 に渡して exe に届く argv と終了コード・exe が無いときの終了コードを、`[ ]` を含むプロファイルのパス (名前の合う別の exe を隣に置いたものも) で見る試験は `runner/tests/codex_hook_powershell.rs` (Windows の CI)。`windowsAskReason` のホストでは、ask-reason の hook (`& '<ask-reason.exe>' 'hook' 'codex'`) も `PreToolUse` と `PostToolUse` の末尾に置く ([ask-reason の hook](#ask-reason-の-hook))
+  - `codex-hooks` (50): `%USERPROFILE%\.codex\hooks.json` の `PreToolUse` の `dotfiles-codex.exe` の登録 (guard の `docs-guard` (matcher に `apply_patch` も)・`xref-guard`・`gist-guard`・`install-iac-guard`・`op-guard`・`public-vocab-guard`・`ref-review-gate` と念押しの `lang-nudge`) と `PostToolUse` の念押し (`pr-assignee-nudge`・`video-offer-nudge`・`run-through-nudge`。Claude Code の設定の念押しの表) と `Stop` の `child-watch` (`& '<pjp-hub.exe>' 'child-watch' 'stop' '--agent' 'codex'`、timeout 10。dotfiles-private の ADR 189) を、1 回の tool で exe が 1 回だけ起きる形にまとめて (`hooks\dotfiles-codex.exe` が runner と違う間は 1 本ずつの前の形で登録して知らせる) 部分管理 (他設定を保持、変更時のみバックアップ。足した・中身を変えた hook は Codex の `/hooks` で信頼すると動く)。コマンドは `& '<exe>' 'codex-hook' '<名前>' …; if ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1` の形で、前半を crate `winquote` の `powershell::join` で組む (Codex は hook の command をユーザーの shell (pwsh。無ければ Windows PowerShell 5.1) に `-NoProfile -Command` で渡す。呼び出し演算子と一重引用符なので、プロファイルのパスの空白・`$ % & ( ) ^ @ !`・バッククォートを PowerShell が展開せず、`'` は `''` に、ASCII でない字は `$('…'+[char]0x…)` になる。パスに ``[ ] ` * ?`` があると、PowerShell の `&` がワイルドカードとして読むので、exe の部分は版で分けた `$(if ($PSVersionTable.PSVersion.Major -lt 6) {'<それらをバッククォートで escape したパス>'} else {Microsoft.PowerShell.Management\Get-Item -LiteralPath '<パス>'})` になる (winquote 0.1.1 から)。後ろの行は Codex が `-Command` の後ろに足すのと同じ形で、`-Command` が exe の 0 以外の終了コードを 1 に潰すのを防ぎ、exe が起きないとき (パスが無いなど) は 1 で返す。`exit $LASTEXITCODE` だけだと、起きないときに 0 (hook が通った) になる)。winquote が組めないパス (UTF-8 でない・NUL を含む) なら、手順は誤りで止まり、hooks.json を書かない。前の 2 つの形 (`"<exe>" codex-hook <guard>`・`cmd.exe /d /c "<exe>" codex-hook <guard>`) の登録は apply で今の形に置き換わる。本物の pwsh と 5.1 に渡して exe に届く argv と終了コード・exe が無いときの終了コードを、`[ ]` を含むプロファイルのパス (名前の合う別の exe を隣に置いたものも) で見る試験は `runner/tests/codex_hook_powershell.rs` (Windows の CI)。`windowsAskReason` のホストでは、ask-reason の hook (`& '<ask-reason.exe>' 'hook' 'codex'`) も `PreToolUse` と `PostToolUse` の末尾に置く ([ask-reason の hook](#ask-reason-の-hook))
   - `codex-hc-skill`・`codex-herdr-app-skill` (98、`windowsCodex` と `windowsHerdr`): `hc --skill`・`herdr-app --skill` から `%USERPROFILE%\.codex\skills\{hc,herdr-app}\SKILL.md` を生成
   - `codex-op-reason-skill` (98、`onePassword` と `windowsCodex`): 入れた op-reason の `SKILL.md` を `%USERPROFILE%\.codex\skills\op-reason\SKILL.md` に置く ([op-reason の手引き (skill)](#op-reason-の手引き-skill))
 - 起動略語/関数 `x` (`win/powershell/dotfiles.ps1`) は `agent-selector codex` を呼び、打ってすぐ Enter で `codex-git -c 'model_reasoning_effort="high"' -m gpt-6.3-astra --dangerously-bypass-approvals-and-sandbox --no-daemon` を起こす (`codex-git.exe` が `GIT_CONFIG_*` 5 組と `GCM_INTERACTIVE=never` を付けて `codex.exe` を起動する)

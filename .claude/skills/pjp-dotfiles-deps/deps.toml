@@ -186,6 +186,11 @@ run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--comman
 when = ["win/gcloud/", "win/pins.json", "win/pins/"]
 
 [[checks]]
+name = "win-mupdf"
+run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/mupdf/Install-MuPDF.Tests.ps1"]
+when = ["win/mupdf/", "win/pins.json", "win/pins/"]
+
+[[checks]]
 name = "win-opentofu"
 run = ["nix", "shell", "--inputs-from", "./nix", "nixpkgs#powershell", "--command", "pwsh", "-NoProfile", "-NonInteractive", "-File", "win/opentofu/Install-OpenTofu.Tests.ps1"]
 when = ["win/opentofu/", "win/pins.json", "win/pins/"]

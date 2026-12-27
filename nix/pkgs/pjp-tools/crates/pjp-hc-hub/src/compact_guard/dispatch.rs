@@ -416,16 +416,58 @@ pub fn prompt_holds_compact(screen: &str) -> bool {
     tail.contains("/compact")
 }
 
+/// 画面の最後のプロンプト入力欄に、送った文 `text` の末尾 (空白と罫線を除いた末尾 16 字) または
+/// 長文の貼り付け置き字 (`[Pasted`) が残っているか判定する。
+pub fn prompt_holds_text(screen: &str, text: &str) -> bool {
+    const TAIL_CHARS: usize = 16;
+    const LONG_CHARS: usize = 200;
+
+    let lines: Vec<&str> = screen.lines().collect();
+    let Some((_, composer)) = locate_composer(&lines) else {
+        return false;
+    };
+    let field: String = composer
+        .iter()
+        .flat_map(|l| l.chars())
+        .filter(|c| !c.is_whitespace() && !is_box_frame(*c))
+        .collect();
+
+    let text_lines: Vec<&str> = text.lines().collect();
+    let from = text_lines
+        .iter()
+        .rposition(|l| is_prompt_line(l))
+        .unwrap_or(0);
+    let body: Vec<char> = text_lines[from..]
+        .iter()
+        .flat_map(|l| l.chars())
+        .filter(|c| !c.is_whitespace() && !is_box_frame(*c))
+        .collect();
+    let tail: String = body[body.len().saturating_sub(TAIL_CHARS)..]
+        .iter()
+        .collect();
+    let long = text.chars().count() >= LONG_CHARS || text.trim().lines().count() >= 2;
+    (!tail.is_empty() && field.contains(&tail)) || (long && field.contains("[Pasted"))
+}
+
 /// 最後のプロンプト行の行番号と、入力欄に属する行スライスを返す。
 ///
-/// プロンプト行の次行以降は、区切り線またはフッター行 (タイマー・ステータスバー) が
-/// 現れた時点で入力欄の終わりとみなす。
+/// プロンプト行の次行以降は、区切り線またはフッター行 (タイマー・ステータスバー・
+/// Codex CLI の空行後のステータス行) が現れた時点で入力欄の終わりとみなす。
 fn locate_composer<'a>(lines: &'a [&'a str]) -> Option<(usize, &'a [&'a str])> {
     let start = lines.iter().rposition(|l| is_prompt_line(l))?;
     let mut end = start + 1;
     while end < lines.len() {
         let line = lines[end];
         if is_divider_line(line) || is_footer_line(line) {
+            break;
+        }
+        // Codex CLI は区切り線を持たず、入力欄の直後に空行を挟んで `  <model> · <path>` 等のフッター行が出る。
+        if line.trim().is_empty()
+            && lines[end + 1..]
+                .iter()
+                .find(|l| !l.trim().is_empty())
+                .is_some_and(|next| is_codex_footer_line(next))
+        {
             break;
         }
         end += 1;
@@ -459,20 +501,22 @@ fn composer_is_empty(composer: &[&str]) -> bool {
     if bodies.is_empty() {
         return true;
     }
-    is_mode_placeholder(&bodies.join(" "))
+    is_idle_placeholder(&bodies.join(" "))
 }
 
-/// 空の入力欄に表示される `agy` のモード切替プレースホルダかを判定する。
+/// 空の入力欄に表示される既知のプレースホルダかを判定する。
 ///
-/// 例: `Auto mode: edits & safe commands auto-approved (shift+tab to cycle)`。
-/// 狭い端末で折り返されて複数行になっても判定できるよう、空白を除いた小文字形で
-/// 先頭の `<word>mode:` と末尾の `(shift+tabtocycle)` の両方を確かめる。
-fn is_mode_placeholder(text: &str) -> bool {
+/// - `agy`: `<word> mode: ... (shift+tab to cycle)` (狭い端末で折り返された複数行も許容)
+/// - `Codex CLI`: `Ask Codex to do anything`
+fn is_idle_placeholder(text: &str) -> bool {
     let compact: String = text
         .chars()
         .filter(|c| !c.is_whitespace())
         .map(|c| c.to_ascii_lowercase())
         .collect();
+    if compact == "askcodextodoanything" {
+        return true;
+    }
     if !compact.ends_with("(shift+tabtocycle)") {
         return false;
     }
@@ -540,6 +584,11 @@ fn is_footer_line(line: &str) -> bool {
     trimmed.starts_with('●')
         || trimmed.starts_with('📄')
         || (trimmed.contains(" · ") && trimmed.contains("% left"))
+}
+
+fn is_codex_footer_line(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    line.starts_with("  ") && (trimmed.contains(" · ") || trimmed.contains("? for shortcuts"))
 }
 
 fn is_box_frame(c: char) -> bool {

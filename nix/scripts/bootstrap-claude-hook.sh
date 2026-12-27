@@ -40,6 +40,10 @@
 #   Stop         (matcher なし・async)             footer-links-archive.sh
 #                会話に出たリンク (footer のバッジと同じ規則で拾う PR・チケット・cc-page) を、cc-pages の会話のトップページに全部残す
 #                (footer は 5 個まで)。turn の終わりを遅らせないよう async で走らせる (Claude を止める答えは返さない hook)
+#   Stop         (matcher なし)                   pjp hub child-watch stop --agent claude (exec form・timeout 10)
+#                ~/h ハブで未片付けの live な子がいるときだけハブ端末ごとに 1 本の切り離し裏監視 (pjp hub child-watch watch) を起こし、
+#                リモート子からの逆向き hc 送信切断による完了通知取りこぼしを防ぐ (dotfiles-private の ADR 189)。HC_TERMINAL_ID が無い
+#                非 herdr 会話ではファイル I/O・サブプロセス起動なしで即 0 終了 (空 stdout) する
 #   PreToolUse          Bash                     op-reason --hook claude (exec form・timeout 10)
 #                op-reason (0.10.0 から) の SSH の理由の hook。理由の無いコマンドの頭に Bash の説明を理由として付け、ssh が見える
 #                コマンドに理由が無ければ止め、hc exec に --env で理由を渡す (~/.config/op-reason/hook.json の forward)。SSH の
@@ -212,6 +216,60 @@ register PostToolUse "Skill" "" "${run_through}"
 register PostToolUse "Bash" "Bash(gh pr create *)" "${assignee_nudge}"
 register PostToolUseFailure "Bash" "Bash(gh pr create *)" "${assignee_nudge}"
 register Stop "" "" "${links_archive}" async
+
+# dotfiles-ref.LINT.IfChange(claude-child-watch)
+child_watch_timeout=10
+# dotfiles-ref.LINT.ThenChange(win/runner/src/steps/claude_hook.rs:claude-child-watch)
+
+# sync_child_watch_hook: ~/h ハブ向けの子完了通知監視の Stop hook を exec form
+# ({type: command, command: "pjp", args: ["hub", "child-watch", "stop", "--agent", "claude"], timeout: 10}) で 1 件だけ置く。
+# 前に置いた child-watch の登録 (別のパス・別の timeout・引数の形違い) があれば今の形に差し替え、ほかの Stop hook は残す
+sync_child_watch_hook() {
+  local tmp
+  # shellcheck disable=SC2016 # jq の式の $ は jq の変数
+  local filter='
+    def wanted: {type: "command", command: "pjp", args: ["hub", "child-watch", "stop", "--agent", "claude"], timeout: $timeout};
+    def is_cw: ((.command // "") | type) == "string"
+      and (
+        ((((.command // "") | split("/") | last) == "pjp") and ((.args // [])[0:2] == ["hub", "child-watch"]))
+        or ((((.command // "") | split("/") | last) == "pjp-hub") and ((.args // [])[0:1] == ["child-watch"]))
+        or ((.command // "") | startswith("pjp hub child-watch stop"))
+      );
+    def is_wanted($m): $m == "" and . == wanted;
+    .hooks //= {}
+    | .hooks.Stop //= []
+    | .hooks.Stop |= [
+        .[]
+        | (.matcher // "") as $m
+        | if (.hooks | type) == "array" and any(.hooks[]; is_cw and (is_wanted($m) | not)) then
+            .hooks |= map(select((is_cw | not) or is_wanted($m)))
+            | select((.hooks | length) > 0)
+          else
+            .
+          end
+      ]
+    | if any(.hooks.Stop[]; (.matcher // "") as $m | (.hooks // []) | any(.[]; is_wanted($m))) then
+        .
+      else
+        .hooks.Stop += [{hooks: [wanted]}]
+      end
+  '
+  tmp=$(mktemp "${settings}.XXXXXX")
+  if ! jq --argjson timeout "${child_watch_timeout}" "${filter}" "${settings}" >"${tmp}"; then
+    rm -f "${tmp}"
+    echo "${settings} の hooks.Stop の形が不正で、child-watch の hook を登録できません。手で直してください。" >&2
+    exit 1
+  fi
+  if [[ $(jq -S . "${settings}") == "$(jq -S . "${tmp}")" ]]; then
+    rm -f "${tmp}"
+    echo "登録済みです: Stop -> pjp hub child-watch stop --agent claude"
+    return 0
+  fi
+  mv "${tmp}" "${settings}"
+  echo "登録しました: Stop -> pjp hub child-watch stop --agent claude (exec form・timeout ${child_watch_timeout})"
+  changed=1
+}
+sync_child_watch_hook
 
 # sync_op_reason_hook <command (空なら外すだけ)>: op-reason の SSH の理由の hook を、PreToolUse の matcher Bash に exec form
 # ({type: command, command: <command>, args: ["--hook", "claude"], timeout: 10}) で 1 件だけ置く。前に登録した op-reason の hook

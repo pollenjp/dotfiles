@@ -47,13 +47,13 @@ pub const HERDR_ENV_NAMES: [&str; 6] = [
     "HERDR_BIN_PATH",
 ];
 
-/// 受ける effort (Claude Code の `--effort` が受ける値の全部)。どれを選ぶかは child-rules.md の「effort」の決まりで、道具は絞らない。
+/// 受ける effort (Claude Code の `--effort` が受ける値の全部)。どれを選ぶかは child-rules.md の性能レベル表の決まりで、道具は絞らない。
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// 立てた子の状態の報告を待つ秒数 (spec §7.4 の 7)。
 const REPORT_WAIT_SECS: u32 = 30;
 
-/// `--effort` を渡さないときの effort (new と、控えに前の値の無い restart)。既定の child-rules.md の「effort」の既定と同じ値。
+/// `--effort` を渡さないときの effort (new と、控えに前の値の無い restart)。既定の child-rules.md の `L2 (standard)` (claude・agy) と同じ値。
 pub(super) const DEFAULT_EFFORT: &str = "high";
 
 /// 子のマシンで、`worktree/<名前>` の worktree と branch が既にある番号 (1 は数字なし、2 は `-2`) を出す `sh` の script。
@@ -106,15 +106,16 @@ pub(crate) fn codex_config_args() -> Result<Vec<String>> {
     parse_config_args(CODEX_ARGS, "assets/codex-args.toml")
 }
 
-/// `cli == agy` の effort を整える。実機の `agy models` に `max` を持つモデルが存在しないため、`max` は `high` に丸めて
-/// `note:` を 1 行出す (`low|medium|high|xhigh` はそのまま)。
+// dotfiles-ref.LINT.IfChange(agy-codex-effort-clamp)
+/// `cli == agy` の effort を整える。実機の `agy models` に `max` を持つモデルが存在せず `xhigh` が最上位のため、
+/// `max` は `xhigh` に丸めて `note:` を 1 行出す (`low|medium|high|xhigh` はそのまま)。
 fn agy_effort<'a>(effort: &'a str, err: &mut dyn Write) -> &'a str {
     if effort == "max" {
         let _ = writeln!(
             err,
-            "note: --cli agy には effort max を持つモデルが無いため high で起動します"
+            "note: --cli agy には effort max を持つモデルが無いため xhigh で起動します"
         );
-        "high"
+        "xhigh"
     } else {
         effort
     }
@@ -133,6 +134,7 @@ fn codex_effort<'a>(effort: &'a str, err: &mut dyn Write) -> &'a str {
         effort
     }
 }
+// dotfiles-ref.LINT.ThenChange(nix/files/claude/skills/pjp-hc-child/references/delegate.md:agy-codex-effort-clamp)
 
 /// `cli` の受ける effort に整える ([`agy_effort`]・[`codex_effort`]。`claude` はそのまま)。
 pub(crate) fn cli_effort<'a>(cli: Cli, effort: &'a str, err: &mut dyn Write) -> &'a str {
@@ -148,8 +150,8 @@ pub(crate) fn cli_effort<'a>(cli: Cli, effort: &'a str, err: &mut dyn Write) -> 
 ///
 /// - `Cli::Claude`: Unix は `env -u HERDR_* -u CLAUDE_CONFIG_DIR … <claude> <args> --effort <e> --no-chrome [--settings <JSON>] [--continue|--resume <ID>] [<依頼>]`、Windows は `pjp child env … -- <claude> …`
 /// - `Cli::Agy`・`Cli::Codex` は、子のマシンの PR の既定の Assignee があれば `GIT_CONFIG_*` の後ろに `PJP_PR_ASSIGNEE=<値>` も足す
-/// - `Cli::Agy`: Unix は `env -u HERDR_* GIT_CONFIG_COUNT=5 … <agy> --dangerously-skip-permissions --effort <e> [--add-dir <入口の dir>]… [--continue|--resume <ID>] [-i <依頼>]`、Windows は `pjp child env -u HERDR_* GIT_CONFIG_COUNT=5 … GCM_INTERACTIVE=never -- <agy> …`
-/// - `Cli::Codex`: Unix は `env -u HERDR_* GIT_CONFIG_COUNT=5 … <codex> --dangerously-bypass-approvals-and-sandbox -c model_reasoning_effort="<e>" [resume --last|resume <ID>] [<依頼>]`、Windows は `pjp child env … -- <codex> …`
+/// - `Cli::Agy`: Unix は `env -u HERDR_* GIT_CONFIG_COUNT=5 … <agy> --dangerously-skip-permissions [--model <m>] --effort <e> [--add-dir <入口の dir>]… [--continue|--resume <ID>] [-i <依頼>]`、Windows は `pjp child env -u HERDR_* GIT_CONFIG_COUNT=5 … GCM_INTERACTIVE=never -- <agy> …`
+/// - `Cli::Codex`: Unix は `env -u HERDR_* GIT_CONFIG_COUNT=5 … <codex> --dangerously-bypass-approvals-and-sandbox [--model <m>] -c model_reasoning_effort="<e>" [resume --last|resume <ID>] [<依頼>]`、Windows は `pjp child env … -- <codex> …`
 #[allow(clippy::too_many_arguments)]
 fn child_argv(
     cli: Cli,
@@ -1459,6 +1461,36 @@ fn check_parent(term: &Value, addr: &str, me: &str, m: Option<&str>, out: &mut d
     false
 }
 
+// dotfiles-ref.LINT.IfChange(mise-trust-confirm)
+/// 画面の末尾行に `mise` の trust 確認プロンプト (`mise config files in <dir> are not trusted. Trust them?` 等) が出ているか。
+/// 長いパスで折り返されていても拾えるよう、空白を 1 つに潰した文字列と改行を除いた文字列の両方で確かめる。
+pub(super) fn is_mise_trust_prompt(lines: &[&str]) -> bool {
+    let compact_ws = lines
+        .iter()
+        .flat_map(|l| l.split_whitespace())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let joined = lines.concat();
+    compact_ws.contains("not trusted. Trust")
+        || joined.contains("not trusted. Trust")
+        || ((compact_ws.contains("mise") || joined.contains("mise"))
+            && (compact_ws.contains("not trusted") || joined.contains("not trusted"))
+            && (compact_ws.contains("Trust ")
+                || compact_ws.contains("Trust?")
+                || joined.contains("Trustthem?")
+                || joined.contains("Trustit?")))
+}
+
+fn mise_trust_hint(addr: &str) -> String {
+    format!(
+        "  !! mise の trust 確認画面です。初期選択が No なので、そのまま enter を送らない (恒久的に ignore される)。\
+         pjp-hc-child の手順 (references/common.md の「mise の trust 確認画面」) に従い、別経路から関連ファイルを全件確認し、\
+         問題なければ画面で並びを確かめて All (hc keys {addr} a または hc keys {addr} right enter) で承認する。\
+         判断がつかなければキーを送らず、理由を添えてユーザーに聞く"
+    )
+}
+// dotfiles-ref.LINT.ThenChange(nix/files/claude/skills/pjp-hc-child/references/common.md:mise-trust-confirm)
+
 /// 立てた子が状態を報告するのを、最長 30 秒待って確かめる (spec §7.4 の 7)。確認の画面で止まっていれば画面を出す。
 /// 子の親がこの会話の端末 (`me`) かも確かめ、違えば false を返す。
 fn confirm(
@@ -1514,11 +1546,14 @@ fn confirm(
             "30 秒たっても状態の報告がありません".to_owned()
         };
         let _ = writeln!(out, "  !! {why}。画面:");
+        let mut mise_trust = false;
         match hc.read(addr, 0) {
             Ok(text) => {
                 let lines: Vec<&str> = text.lines().collect();
                 let start = lines.len().saturating_sub(30);
-                for l in &lines[start..] {
+                let tail = &lines[start..];
+                mise_trust = is_mise_trust_prompt(tail);
+                for l in tail {
                     let _ = writeln!(out, "     | {l}");
                 }
             }
@@ -1527,16 +1562,20 @@ fn confirm(
             }
         }
         if !finished(&term) {
-            let hint = match cli {
-                Cli::Claude => format!(
-                    "  !! 今作った worktree の信頼の確認なら、hc keys {addr} <キー>… で答える (並びは画面で確かめる)。ほかの画面はユーザーに聞く"
-                ),
-                Cli::Agy => format!(
-                    "  !! 今作った worktree の信頼の確認 (Do you trust the contents of this project?) なら hc keys {addr} enter で承認できる。ほかの画面はユーザーに聞く"
-                ),
-                Cli::Codex => format!(
-                    "  !! 今作った worktree の信頼の確認・承認画面なら hc keys {addr} <キー>… で答える (並びは画面で確かめる)。ほかの画面はユーザーに聞く"
-                ),
+            let hint = if mise_trust {
+                mise_trust_hint(addr)
+            } else {
+                match cli {
+                    Cli::Claude => format!(
+                        "  !! 今作った worktree の信頼の確認なら、hc keys {addr} <キー>… で答える (並びは画面で確かめる)。ほかの画面はユーザーに聞く"
+                    ),
+                    Cli::Agy => format!(
+                        "  !! 今作った worktree の信頼の確認 (Do you trust the contents of this project?) なら hc keys {addr} enter で承認できる。ほかの画面はユーザーに聞く"
+                    ),
+                    Cli::Codex => format!(
+                        "  !! 今作った worktree の信頼の確認・承認画面なら hc keys {addr} <キー>… で答える (並びは画面で確かめる)。ほかの画面はユーザーに聞く"
+                    ),
+                }
             };
             let _ = writeln!(out, "{hint}");
         }

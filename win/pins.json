@@ -115,6 +115,15 @@
       "package_id": "jdx.mise",
       "version": "2026.12.0"
     },
+    "mupdf": {
+      "kind": "release",
+      "version": "1.28.5",
+      "releases": {
+        "1.28.5": {
+          "zip": "13476a53e84f5527983158acb6442c7853b3cdc022f3b24880780dcfba1fcc99"
+        }
+      }
+    },
     "nerd-font": {
       "kind": "release",
       "version": "3.5.1",

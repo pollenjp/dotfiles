@@ -172,6 +172,8 @@ enum Health {
     Broken(String),
     /// GitHub の決まりで進めない (draft・レビュー・保護)。
     Held(String),
+    /// PR の作成者が `merge.allowed_pr_authors` の許可外または不明 (`mode = "mechanical"` 時は機械 merge せず元会話へ返す)。
+    UnauthorizedAuthor(String),
     /// 待てば進みうる (わけと、見直す時刻)。
     Waiting(String, Option<Timestamp>),
     /// 進められる。
@@ -605,6 +607,11 @@ fn health(
         PrState::Closed => return Health::Closed,
         PrState::Open => {}
     }
+    if config.merge.mode == MergeMode::Mechanical
+        && !config.merge.is_pr_author_allowed(pr.author.as_deref())
+    {
+        return Health::UnauthorizedAuthor(disallowed_merge_author_reason(pr.author.as_deref()));
+    }
     if pr.head_oid != m.head {
         return Health::Stale(pr.head_oid.clone());
     }
@@ -670,7 +677,22 @@ fn health(
             Health::ReadyByHand("check が 1 つも無い".to_owned())
         };
     }
+    if config.merge.mode == MergeMode::Shadow
+        && !config.merge.is_pr_author_allowed(pr.author.as_deref())
+    {
+        return Health::ReadyByHand(disallowed_merge_author_reason(pr.author.as_deref()));
+    }
     Health::Ready
+}
+
+fn disallowed_merge_author_reason(author: Option<&str>) -> String {
+    match author {
+        Some(a) => format!(
+            "PR の作成者 {} が merge.allowed_pr_authors に含まれない",
+            clean(a, 60)
+        ),
+        None => "PR の作成者を確認できない (merge.allowed_pr_authors の制限あり)".to_owned(),
+    }
 }
 
 /// 組み立てている途中の判断。
@@ -1146,6 +1168,14 @@ impl<'a> Deciding<'a> {
                     "妨げを外してから {} を打つ (ほかの PR は待たずに進む)",
                     submit_merge(repo, m.pr)
                 ));
+            }
+            Health::UnauthorizedAuthor(why) => {
+                e.kind = EventKind::Escalated;
+                e.summary = format!("{name} は機械 merge できない: {why}");
+                e.detail = Some(
+                    "PR の作成者が設定の merge.allowed_pr_authors の許可外のため自動で merge しない。内容を確認して手で merge するか、設定を見直す"
+                        .to_owned(),
+                );
             }
             _ => return None,
         }
@@ -2502,7 +2532,9 @@ impl<'a> Deciding<'a> {
                     why.clone()
                 }
                 // 札の番に当たる依頼は、直すことがあっても残っている
-                Health::Broken(why) | Health::Held(why) => why.clone(),
+                Health::Broken(why) | Health::Held(why) | Health::UnauthorizedAuthor(why) => {
+                    why.clone()
+                }
                 Health::Stale(h) => format!("head が {} に替わった", short(h)),
                 _ => String::new(),
             };
@@ -3050,9 +3082,15 @@ fn checks_all_passed(checks: &[CheckObs], truncated: bool, config: &MqConfig) ->
         && (sum.total > 0 || config.merge.allow_no_checks)
 }
 
-/// 直近の merged 版上げ PR (既定 branch 宛て・次版が読める・まだタグが無い) を探す。
+/// 直近の merged 版上げ PR (同一 repo・許可 author・既定 branch 宛て・次版が読める・まだタグが無い) を探す。
 fn find_untagged_merged_bump_pr<'a>(r: &'a Round<'_>) -> Option<(&'a MergedPr, ExtractedVersion)> {
     r.obs.recent_merged.iter().find_map(|p| {
+        if p.is_cross_repository != Some(false) {
+            return None;
+        }
+        if !r.config.release.is_pr_author_allowed(p.author.as_deref()) {
+            return None;
+        }
         if !p.base_ref.is_empty() && p.base_ref != r.obs.default_branch {
             return None;
         }
