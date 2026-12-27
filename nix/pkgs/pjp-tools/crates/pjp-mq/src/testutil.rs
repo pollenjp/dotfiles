@@ -543,11 +543,22 @@ pub struct State {
     pub sent: Vec<(String, String)>,
     /// `hc send` の途中で、道具の process が落ちる。
     pub crash_on_send: bool,
-    /// `orca orchestration send` の (to, subject, body)。
-    pub orca_sent: Vec<(String, String, String)>,
-    /// `orca orchestration send` が断るエラー (None なら成功)。
-    pub orca_send_error: Option<String>,
-    /// `orca orchestration send` の途中で、道具の process が落ちる。
+    /// `orca terminal show` の答え (`handle -> result.terminal`)。
+    pub orca_terminals: BTreeMap<String, Value>,
+    /// `orca worktree ps` の `result.worktrees` 配列。
+    pub orca_worktrees_ps: Vec<Value>,
+    /// `orca terminal show` が断るエラー `(code, message)` (None なら `orca_terminals` を参照)。
+    pub orca_show_error: Option<(String, String)>,
+    /// `orca worktree ps` が断るエラー `(code, message)` (None なら成功)。
+    pub orca_ps_error: Option<(String, String)>,
+    /// `orca terminal send` の (handle, text)。
+    pub orca_sent: Vec<(String, String)>,
+    /// `orca terminal send` が断るエラー `(code, message)` (None なら成功)。
+    pub orca_send_error: Option<(String, String)>,
+    /// `orca terminal send` の `result` 上書き (None なら既定の `turn_started` 成功応答)。
+    /// `send.accepted == false` のときは実 CLI と同じく終了コード 1 で返す。
+    pub orca_send_result: Option<Value>,
+    /// `orca terminal send` の途中で、道具の process が落ちる。
     pub crash_on_orca_send: bool,
     /// `orca repo list` の登録 repo (`(id, canonicalKey)`。空なら既定で `("repo-1", "github.com/owner/demo-repo")`)。
     pub orca_repos: Option<Vec<(String, String)>>,
@@ -684,9 +695,65 @@ impl World {
         self.with(|s| s.sent.clone())
     }
 
-    /// Orca へ送った通知の (to, subject, body)。
-    pub fn orca_sent(&self) -> Vec<(String, String, String)> {
+    /// Orca へ `orca terminal send` で送った通知の `(handle, text)`。
+    pub fn orca_sent(&self) -> Vec<(String, String)> {
         self.with(|s| s.orca_sent.clone())
+    }
+
+    /// エージェントの動いている Orca の端末 (`terminal show` と `worktree ps`) を置く。
+    pub fn orca_terminal(&self, handle: &str, ticket: &str, state: &str) {
+        let tab_id = format!("tab_{handle}");
+        let leaf_id = format!("leaf_{handle}");
+        let pane_key = format!("{tab_id}:{leaf_id}");
+        let wt_id = format!("r0::/w/{handle}");
+        self.with(|s| {
+            s.orca_terminals.insert(
+                handle.to_owned(),
+                json!({
+                    "handle": handle,
+                    "worktreeId": wt_id,
+                    "worktreePath": format!("/w/{handle}"),
+                    "branch": "main",
+                    "tabId": tab_id,
+                    "leafId": leaf_id,
+                    "connected": true,
+                    "writable": true,
+                    "orphaned": false,
+                    "agentIdentity": "claude",
+                    "verdict": "live",
+                }),
+            );
+            s.orca_worktrees_ps
+                .retain(|w| w["worktreeId"].as_str() != Some(wt_id.as_str()));
+            s.orca_worktrees_ps.push(json!({
+                "worktreeId": wt_id,
+                "displayName": format!("{ticket} Orca ハブ"),
+                "path": format!("/w/{handle}"),
+                "agents": [{
+                    "paneKey": pane_key,
+                    "address": handle,
+                    "state": state,
+                    "agentType": "claude",
+                }],
+            }));
+        });
+    }
+
+    /// Orca 端末のエージェント状態 (`worktree ps` の `agents[].state`) を替える。
+    pub fn orca_agent(&self, handle: &str, state: &str) {
+        self.with(|s| {
+            for wt in &mut s.orca_worktrees_ps {
+                if let Some(agents) = wt["agents"].as_array_mut() {
+                    for ag in agents {
+                        if ag["address"].as_str() == Some(handle) {
+                            ag["state"] = json!(state);
+                            return;
+                        }
+                    }
+                }
+            }
+            panic!("無い Orca 端末: {handle}");
+        });
     }
 
     /// エージェントの動いている hc の端末を置く。
@@ -1534,9 +1601,48 @@ impl State {
                 s.orca_worktrees_set.push(argv.to_vec());
                 ok(&json!({"ok": true, "result": {}}).to_string())
             }
-            [bin, "orchestration", "send", ..]
-                if bin.ends_with("orca") || bin.ends_with("orca.exe") =>
-            {
+            [bin, "terminal", "show", ..] if bin.ends_with("orca") || bin.ends_with("orca.exe") => {
+                let handle = a
+                    .iter()
+                    .position(|x| *x == "--terminal")
+                    .and_then(|i| a.get(i + 1))
+                    .copied()
+                    .unwrap_or_default();
+                if let Some((code, msg)) = &s.orca_show_error {
+                    let mut out = fail(1, "");
+                    out.stdout = json!({
+                        "ok": false,
+                        "error": {"code": code, "message": msg}
+                    })
+                    .to_string();
+                    return out;
+                }
+                match s.orca_terminals.get(handle) {
+                    Some(t) => ok(&json!({"ok": true, "result": {"terminal": t}}).to_string()),
+                    None => {
+                        let mut out = fail(1, "");
+                        out.stdout = json!({
+                            "ok": false,
+                            "error": {"code": "terminal_not_found", "message": "terminal not found"}
+                        })
+                        .to_string();
+                        out
+                    }
+                }
+            }
+            [bin, "worktree", "ps", ..] if bin.ends_with("orca") || bin.ends_with("orca.exe") => {
+                if let Some((code, msg)) = &s.orca_ps_error {
+                    let mut out = fail(1, "");
+                    out.stdout = json!({
+                        "ok": false,
+                        "error": {"code": code, "message": msg}
+                    })
+                    .to_string();
+                    return out;
+                }
+                ok(&json!({"ok": true, "result": {"worktrees": s.orca_worktrees_ps}}).to_string())
+            }
+            [bin, "terminal", "send", ..] if bin.ends_with("orca") || bin.ends_with("orca.exe") => {
                 let arg = |flag: &str| {
                     a.iter()
                         .position(|x| *x == flag)
@@ -1545,23 +1651,46 @@ impl State {
                         .unwrap_or_default()
                         .to_owned()
                 };
-                if let Some(e) = &s.orca_send_error {
+                if let Some((code, msg)) = &s.orca_send_error {
                     let mut out = fail(1, "");
                     out.stdout = json!({
                         "ok": false,
-                        "error": {"code": "SEND_FAILED", "message": e}
+                        "error": {"code": code, "message": msg}
                     })
                     .to_string();
                     return out;
                 }
-                s.orca_sent
-                    .push((arg("--to"), arg("--subject"), arg("--body")));
+                let handle = arg("--terminal");
+                let text = arg("--text");
+                if let Some(res) = &s.orca_send_result
+                    && res["send"]["accepted"] == Value::Bool(false)
+                {
+                    let mut out = fail(1, "");
+                    out.stdout = json!({"ok": true, "result": res}).to_string();
+                    return out;
+                }
+                s.orca_sent.push((handle.clone(), text.clone()));
                 if s.crash_on_orca_send {
                     s.crash_on_orca_send = false;
                     drop(s);
                     panic!("偽の落下: Orca 送信の途中");
                 }
-                ok(&json!({"ok": true, "result": {"messageId": "msg_1"}}).to_string())
+                let result = s.orca_send_result.clone().unwrap_or_else(|| {
+                    json!({
+                        "send": {
+                            "handle": handle,
+                            "accepted": true,
+                            "bytesWritten": text.len(),
+                            "prompt": {
+                                "requestId": "req_1",
+                                "stages": ["input_accepted", "turn_started"],
+                                "provider": "claude",
+                                "observation": "supported"
+                            }
+                        }
+                    })
+                });
+                ok(&json!({"ok": true, "result": result}).to_string())
             }
             ["git", ..] => fail(1, ""),
             _ => fail(127, &format!("偽物が知らないコマンド: {}", a.join(" "))),

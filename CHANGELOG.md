@@ -4,6 +4,32 @@
 
 ## Unreleased
 
+## 2.2.0 — 2026-12-27
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+  - Windows では、`herdr-app` の mod (`pjp-attention-tray`・`pjp-sidebar-tabs`) と OpenTofu Go Provider (`terraform-provider-windotfiles.exe`) が更新されます (#682・#684)。
+  - Linux・WSL・macOS 向けの変更はありません (#682・#684 は Windows 側の変更のみ)。
+- Windows で `tofu-provider` と `tofu` だけ先に反映する場合は、`dotfiles apply --steps tofu-provider,tofu` を実行してください (`win-tofu-provider-<key12>` Pre-release 公開前・オフライン時はローカルの `CGO_ENABLED=0 go build` へフォールバックし、`.terraform.lock.hcl` とキャッシュが自動整合更新されます) (#682)。
+- 反映後、Windows では `herdr-app check $env:USERPROFILE\.config\herdr-app\mods\pjp-attention-tray | Out-String` と `herdr-app check $env:USERPROFILE\.config\herdr-app\mods\pjp-sidebar-tabs | Out-String` でエラーが無いことを確認してください (#684)。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません。
+
+**変わったこと**
+
+- **herdr-app の全サイドバー共通「要判断」トレイ (`pjp-attention-tray`・`pjp-sidebar-tabs`) を MQ 要判断 / 会話の要判断の 2 ブロック独立スクロールに分離し、起動中のドラッグによるトレイ高さ・占有率変更に対応しました (#684)。**
+  - `win/herdr-app/mods/pjp-attention-tray/attention.js`・`win/herdr-app/mods/pjp-sidebar-tabs/attention.js` で各項目に `isMq` / `group` を付与し、`partitionAttention()` で上段「MQ 要判断」(`pjp.role=mq-worker` 端末から出た全種別、他端末の `pjp.mq state="action"`、`pjp mq status --json` 由来の repo 異常 `mq-repo`) と下段「会話の要判断」(通常会話の `asking` / `error` / `blocked`) に分離しました。
+  - `win/herdr-app/mods/pjp-attention-tray/main.js` で 2 つの独立した `ScrollHandle` (`scrollMq`・`scrollOther`) を用いて個別スクロール可能にし、両方 0 件時は `layout.hide` (0px 非表示)、片方のみ 1 件以上時は該当ブロックだけを表示します (単一ブロック上限 184px、2 ブロック同時表示時は上限 282px)。rail 幅 (160px 未満) では高さ 36px の `!N` コンパクトバッジを維持し、ホバーツールチップを MQ → 会話の順にグループ化、クリック時は MQ 項目があればその最優先項目へ優先ジャンプします。
+  - トレイ上端ハンドル (`attention-top-handle`) の上下ドラッグで全体高さを変更して `shared("pjp.attention.height")` へ永続化し、`pjp-sidebar-tabs` の `trayLayoutPlan` が手動高さを尊重する順序で協調することで自動高さ引き戻し競合を防ぎます (0 件非表示と rail 36px は常に優先、ダブルクリックで自動高さへ復帰)。
+  - 2 ブロック同時表示時の境界ハンドル (`attention-split-handle`) の上下ドラッグで MQ / 会話の占有率を変更して `shared("pjp.attention.mqRatio")` へ永続化します (両ブロックとも最低 1 行分をクランプ保証、ダブルクリックで既定比率へ復帰)。`on_window_mouse_move` / `on_window_mouse_up` / `on_size_change` は `settings()?.zoom || 1` で論理 px へ補正し、ウィンドウ外でのボタン離上も `pressed_button !== "left"` で安全に終了します。
+  - あわせて `win/herdr-app/pjp-attention-tray.test.mjs` と `win/README.md` を更新しました。
+
+- **Windows の OpenTofu Go Provider (`win/tofu/provider`) で `winget.exe` 実行を直列化し、読み取り専用の `winget list` に一時エラーのリトライを追加しました (#682)。**
+  - `win/tofu/provider/internal/backend/winget.go` の `ExecWingetClient` で `wingetMaxConcurrency` を `3` から `1` に下げ、同一プロセス内から複数の `winget.exe` (`list` / `install` / `uninstall`) を並列起動しないようにしてローカル SQLite / COM 競合による `0x8A150001` を防ぎます。
+  - 読み取り専用の `winget list` (`FindInstalled`) に、`0x8A150001` (`-1978335231`: `APPINSTALLER_CLI_ERROR_INTERNAL_ERROR`) と `0x8A15007E` (`-1978335106`: `APPINSTALLER_CLI_ERROR_SQLITE_CONNECTION_TERMINATED`) に対するコンテキストキャンセル対応の限定バックオフ付きリトライ (最大 3 回、250ms / 750ms / 1500ms、テスト向けに待機関数注入 `WithSleep` を用意) を追加しました。
+  - `0x8A150014` (`-1978335212`: `APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND`) はリトライせず即座に未導入扱いとし、非空エラー出力を伴う非ゼロ終了が未導入として誤判定されないよう修正しました。`acquireSem` / `releaseSem` も `defer` で確実に解放する形に整理しています。
+  - `win/tofu/provider/internal/backend/backend_test.go` に直列化・リトライ・上限超過・キャッシュ非汚染・即時未導入・非一時エラー即時失敗・`context` キャンセルの単体テストを追加しました。
+
 ## 2.1.0 — 2026-12-27
 
 **反映のときにすること**

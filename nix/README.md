@@ -6448,8 +6448,10 @@ pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|a
   知らせる（`--force` で `.dotfiles-bak-<日時>` に退避して置き換える）。中身と由来は `pjp mq doctor` の「ホスト別の設定」に出る
 - **専用ワーカーディレクトリの事前 trust**: 初回起動時のディレクトリ信頼確認を省くため、この専用ワーカーディレクトリ 1 件のみを対象に 3 CLI へ事前 trust を追記する（Antigravity は `bootstrap-agy-settings.sh` / `agy-settings` で `trustedWorkspaces`、Codex CLI は `bootstrap-codex-config.sh` / `codex-config` で `[projects."<path>"]` `trust_level = "trusted"`、Claude Code は `bootstrap-claude-mq-trust.sh` / `claude-mq-trust` で既存通常ファイルの `.claude.json` のみへ `projects["<path>"].hasTrustDialogAccepted = true`）
 - **知らせ**: `pjp mq wait` で待っている会話が読む。待っていなければ、hc の端末の会話には 1 件 1 回だけ文を送る（頭は
-  `<hc from="pjp-mq">`。ターンの途中なら、終わるのをしばらく待ってから）。送れなかったものは、次に発言が届いたときに hook
-  （`pjp mark hook prompt`）が差し込む
+  `<hc from="pjp-mq">`。ターンの途中なら、終わるのをしばらく待ってから）。Orca の端末の会話には `orca terminal show`・`orca worktree ps` で
+  接続・書き込み可否・チケット一致・稼働状態を確認し（ターン中・確認待ちはしばらく待ってから）、`orca terminal send --enter --wait-submit 5` で
+  1 行に畳んだ文を送る（確認画面表示中で `agent_prompt_blocked` となった場合は画面を壊さず失敗とする）。送れなかったものは、次に発言が届いたときに
+  hook（`pjp mark hook prompt`）が差し込む
 - **常駐**: 依頼があるときだけ hc の裏の端末 `pjp-mq` で動き、することが無くなってしばらくすると終わる。hc の無いホストでは、待っている会話が
   1 手ずつ進める。常駐の `gh` は、ログインの環境の認証を使う（会話の端末だけに立てた `GH_TOKEN`・`GH_CONFIG_DIR` は渡らない）
 - **承認を出せる会話**: ユーザーから答えを受けた会話だけ。子の会話（label `pjp.role=child`）からの `submit` は断る

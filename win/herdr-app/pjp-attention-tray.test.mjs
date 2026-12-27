@@ -45,7 +45,7 @@ export const panes = () => S().panes ?? [];
 export const terminals = () => S().terminals ?? [];
 export const agents = () => S().agents ?? [];
 export const focused = () => S().focused ?? null;
-export const run = (name, args) => { S().ran.push([name, args]); return null; };
+export const run = (name, args) => { S().events?.push(["run", name, args]); S().ran.push([name, args]); return null; };
 export const exec = async (cmd, args, opts) => {
   S().execCalls.push([cmd, args, opts]);
   if (S().execImpl) return S().execImpl(cmd, args, opts);
@@ -54,6 +54,7 @@ export const exec = async (cmd, args, opts) => {
 export const theme = () => new Proxy({}, { get: (_t, k) => (typeof k === "string" ? "#334455" : undefined) });
 export const shared = (k) => (S().shared ?? {})[k];
 export const setShared = (k, v) => {
+  S().events?.push(["setShared", k, v]);
   S().shared = S().shared ?? {};
   S().shared[k] = v;
   S().sharedWrites.push([k, v]);
@@ -61,6 +62,7 @@ export const setShared = (k, v) => {
 export const setAgentOrder = (list) => { S().order = list; return null; };
 export const layout = () => S().layout;
 export const props = () => S().props ?? {};
+export const settings = () => S().settings ?? { zoom: 1 };
 export const checking = () => Boolean(S().checking);
 export const nextCommand = () => S().commands?.shift() ?? new Promise(() => {});
 `;
@@ -554,30 +556,30 @@ test("pjp-sidebar-tabs: 要判断件数の増減に応じて layout.show/resize/
   assert.equal(globalThis.__herdr.shared[tray.MQ_SNAPSHOT_KEY].repos.length, 1);
   assert.equal(globalThis.__herdr.shared["pjp.mq.attention"], 1);
 
-  // 1 件 (mq-repo) あり → render で layout.show が 1 回だけ発行される
+  // 1 件 (mq-repo のみ → 単一ブロック 68px) あり → render で layout.show が 1 回だけ発行される
   view.render();
   assert.deepEqual(globalThis.__herdr.ran, [["layout.show", { id: "sidebar-attention" }]]);
   // layout 反映前の再 render では同じ目標コマンドを二重発行しない
   view.render();
   assert.equal(globalThis.__herdr.ran.length, 1, "反映前の連続 render で重複発行しない");
 
-  // layout 反映後 + pjp.asking 追加で 2 件 → layout.resize(104) のみ発行
+  // layout 反映後 + 通常会話 pjp.asking 追加 (MQ 1 + 会話 1 → 2 ブロック 138px) → layout.resize(138) のみ発行
   globalThis.__herdr.layout = makeLayout({ attentionHidden: false, attentionPx: 68 });
   globalThis.__herdr.terminals[0].labels["pjp.asking"] = "方針を確認してください";
   view.render();
-  assert.deepEqual(globalThis.__herdr.ran.slice(1), [["layout.resize", { id: "sidebar-attention", px: 104 }]]);
+  assert.deepEqual(globalThis.__herdr.ran.slice(1), [["layout.resize", { id: "sidebar-attention", px: 138 }]]);
 
   // 0 件に戻ると layout.hide が 1 回だけ発行される
-  globalThis.__herdr.layout = makeLayout({ attentionHidden: false, attentionPx: 104 });
+  globalThis.__herdr.layout = makeLayout({ attentionHidden: false, attentionPx: 138 });
   delete globalThis.__herdr.terminals[0].labels["pjp.asking"];
   globalThis.__herdr.shared[tray.MQ_SNAPSHOT_KEY] = { repos: [] };
   view.render();
   assert.deepEqual(globalThis.__herdr.ran.slice(2), [["layout.hide", { id: "sidebar-attention" }]]);
 });
 
-// ---- pjp-attention-tray 描画 (展開・rail・クリックジャンプ) --------------------------------------------------------
+// ---- pjp-attention-tray 描画 (2 ブロック分離・独立スクロール・rail 優先ジャンプ) -----------------------------------
 
-test("pjp-attention-tray render(): 展開表示・クリックジャンプ・rail バッジ表示が破綻しない", () => {
+test("pjp-attention-tray render(): 2 ブロック独立スクロール描画・クリックジャンプ・rail の MQ 優先ジャンプとグループ化ツールチップ", () => {
   const sps = [space("s1", "ABC-1 ハブ")];
   const ps = [pane("p1", "s1-tab1", { terminal: "t1", status: "idle", program: CLAUDE })];
   const ts = [term("t1", { space: "s1", role: "hub", asking: "デプロイ先を選んでください", status: "idle", program: CLAUDE })];
@@ -591,17 +593,29 @@ test("pjp-attention-tray render(): 展開表示・クリックジャンプ・rai
     agents: [],
     shared: { [tray.MQ_SNAPSHOT_KEY]: snap },
     sharedWrites: [],
+    events: [],
     ran: [],
     execCalls: [],
     checking: true,
-    layout: makeLayout({ sidebarPx: 268, attentionHidden: false, attentionPx: 104 }),
+    layout: makeLayout({ sidebarPx: 268, attentionHidden: false, attentionPx: 138 }),
     props: { stack: "sidebar-lists" },
   };
   const view = new tray.default();
   view.init({}, { timer: { every() {} } });
 
   const wide = view.render();
-  assert.ok(texts(findId(wide, "attention-header")).includes("要判断 (2)"));
+  // 2 ブロック + 仕切りハンドル + 上端ハンドルが描画され、別々の ScrollHandle を持つ
+  assert.ok(findId(wide, "attention-top-handle"));
+  assert.ok(findId(wide, "attention-split-handle"));
+  assert.ok(texts(findId(wide, "attention-header-mq")).includes("MQ 要判断 (1)"));
+  assert.ok(texts(findId(wide, "attention-header-other")).includes("会話の要判断 (1)"));
+  const mqList = findId(wide, "attention-list-mq");
+  const otherList = findId(wide, "attention-list-other");
+  assert.ok(mqList && otherList);
+  assert.notEqual(mqList.props.track_scroll, otherList.props.track_scroll, "MQ と会話で独立した ScrollHandle を使う");
+  assert.equal(mqList.props.track_scroll, view.scrollMq);
+  assert.equal(otherList.props.track_scroll, view.scrollOther);
+
   const askRow = findId(wide, "attention-item-term:t1");
   assert.ok(askRow);
   assert.ok(texts(askRow).includes("ABC-1 ハブ"));
@@ -617,20 +631,410 @@ test("pjp-attention-tray render(): 展開表示・クリックジャンプ・rai
   mqRow.props.on_click();
   assert.deepEqual(globalThis.__herdr.ran.slice(2), [["layout.select", { stack: "sidebar-lists", child: "mq" }]]);
 
-  // rail 表示 (44px): コンパクトバッジ (!2) を出し、クリックで最優先項目 (t1) へジャンプ
+  // rail 表示 (44px): コンパクトバッジ (!2) を出し、ツールチップは MQ 先頭→会話、クリックは MQ 最優先項目へジャンプ
   globalThis.__herdr.ran = [];
   globalThis.__herdr.layout = makeLayout({ sidebarPx: 44, attentionHidden: false, attentionPx: 36 });
   const rail = view.render();
-  assert.equal(findId(rail, "attention-header"), undefined);
+  assert.equal(findId(rail, "attention-header-mq"), undefined);
+  assert.equal(findId(rail, "attention-header-other"), undefined);
   const badge = findId(rail, "attention-rail-badge");
   assert.ok(badge);
   assert.deepEqual(texts(badge), ["!2"]);
-  assert.match(badge.props.tooltip, /要判断 \(2\)/);
+  const tip = badge.props.tooltip;
+  assert.match(tip, /要判断 \(2\)/);
+  assert.ok(tip.indexOf("MQ 要判断 (1)") > 0);
+  assert.ok(tip.indexOf("会話の要判断 (1)") > tip.indexOf("MQ 要判断 (1)"), "MQ 要判断が先・会話の要判断が後");
   badge.props.on_click();
+  assert.deepEqual(globalThis.__herdr.ran, [["layout.select", { stack: "sidebar-lists", child: "mq" }]]);
+
+  // MQ が 0 件 (会話のみ) の rail では、ツールチップから MQ を省き、クリックで会話の最優先項目へジャンプ
+  globalThis.__herdr.ran = [];
+  globalThis.__herdr.shared[tray.MQ_SNAPSHOT_KEY] = { repos: [] };
+  const railOtherOnly = view.render();
+  const badgeOther = findId(railOtherOnly, "attention-rail-badge");
+  assert.ok(badgeOther);
+  assert.deepEqual(texts(badgeOther), ["!1"]);
+  assert.doesNotMatch(badgeOther.props.tooltip, /MQ 要判断/);
+  assert.match(badgeOther.props.tooltip, /会話の要判断 \(1\)/);
+  badgeOther.props.on_click();
   assert.deepEqual(globalThis.__herdr.ran, [
     ["space.select", { id: "s1" }],
     ["pane.focus", { pane: "p1" }],
   ]);
+
+  // 片方のみ (会話のみ) の展開表示: MQ ヘッダーと仕切りハンドルを出さない
+  globalThis.__herdr.layout = makeLayout({ sidebarPx: 268, attentionHidden: false, attentionPx: 68 });
+  const otherOnly = view.render();
+  assert.ok(findId(otherOnly, "attention-top-handle"));
+  assert.equal(findId(otherOnly, "attention-header-mq"), undefined);
+  assert.equal(findId(otherOnly, "attention-split-handle"), undefined);
+  assert.ok(findId(otherOnly, "attention-header-other"));
+
+  // 片方のみ (MQ のみ) の展開表示: 会話ヘッダーと仕切りハンドルを出さない
+  globalThis.__herdr.terminals = [];
+  globalThis.__herdr.shared[tray.MQ_SNAPSHOT_KEY] = snap;
+  const mqOnly = view.render();
+  assert.ok(findId(mqOnly, "attention-top-handle"));
+  assert.ok(findId(mqOnly, "attention-header-mq"));
+  assert.equal(findId(mqOnly, "attention-split-handle"), undefined);
+  assert.equal(findId(mqOnly, "attention-header-other"), undefined);
+});
+
+// ---- MQ / 会話分類・分割高さ計算・ドラッグ・競合防止 ----------------------------------------------------------------
+
+test("partitionAttention / isMq: mq-worker 全種別・mq-action・mq-repo を MQ 側、通常会話 asking/error/blocked を会話側へ分類する", () => {
+  const now = 1_700_000_100_000;
+  const sps = [
+    space("s-hub", "ABC-1 ハブ"),
+    space("s-child", "A dotfiles: 子", { machine: "box1" }),
+    space("s-plain", "一般作業"),
+    space("s-mq-ask", "mq release: app-a", { machine: "box1" }),
+    space("s-mq-err", "mq release: app-b", { machine: "box1" }),
+    space("s-mq-blk", "mq release: app-c", { machine: "box1" }),
+    space("s-mq-act", "mq release: app-d", { machine: "box1" }),
+    space("s-mq-stl", "mq release: app-e", { machine: "box1" }),
+  ];
+  const ts = [
+    // 通常会話 (asking + pjp.mq 併発でも通常会話側)
+    term("t-hub", { space: "s-hub", role: "hub", asking: "案 A/B 選択", mq: { state: "action", count: 1, text: "x" }, status: "idle" }),
+    // 通常会話 error / blocked
+    term("box1/t-child", { space: "s-child", role: "child", status: "error" }),
+    term("t-plain", { space: "s-plain", status: "blocked" }),
+    // 他端末の mq-action → MQ 側
+    term("t-hub-mq", { role: "hub", mq: { state: "action", count: 1, text: "merge conflict" }, status: "idle" }),
+    // mq-worker の全種別 → すべて MQ 側
+    term("box1/t-mq-ask", { space: "s-mq-ask", role: "mq-worker", repo: "github.com/example-org/app-a", asking: "major 確認", status: "done" }),
+    term("box1/t-mq-err", { space: "s-mq-err", role: "mq-worker", repo: "github.com/example-org/app-b", status: "error" }),
+    term("box1/t-mq-blk", { space: "s-mq-blk", role: "mq-worker", repo: "github.com/example-org/app-c", status: "blocked" }),
+    term("box1/t-mq-act", { space: "s-mq-act", role: "mq-worker", repo: "github.com/example-org/app-d", mq: { state: "action", count: 1, text: "手動介入" }, status: "idle" }),
+    term("box1/t-mq-stl", { space: "s-mq-stl", role: "mq-worker", repo: "github.com/example-org/app-e", status: "done" }),
+  ];
+  const ps = [
+    pane("p-hub", "s-hub-tab1", { terminal: "t-hub", status: "idle" }),
+    pane("box1/p-child", "box1/s-child-tab1", { terminal: "box1/t-child", status: "error" }),
+    pane("p-plain", "s-plain-tab1", { terminal: "t-plain", status: "blocked" }),
+    pane("box1/p-mq-ask", "box1/s-mq-ask-tab1", { terminal: "box1/t-mq-ask", status: "done" }),
+    pane("box1/p-mq-err", "box1/s-mq-err-tab1", { terminal: "box1/t-mq-err", status: "error" }),
+    pane("box1/p-mq-blk", "box1/s-mq-blk-tab1", { terminal: "box1/t-mq-blk", status: "blocked" }),
+    pane("box1/p-mq-act", "box1/s-mq-act-tab1", { terminal: "box1/t-mq-act", status: "idle" }),
+    pane("box1/p-mq-stl", "box1/s-mq-stl-tab1", { terminal: "box1/t-mq-stl", status: "done" }),
+  ];
+  const ags = [
+    { address: "box1/t-mq-stl", pane: "box1/p-mq-stl", space: "box1/s-mq-stl", status: "done", since: now - 60_000, program: AGY },
+  ];
+  const snap = tray.extractMqSnapshot({
+    repos: [
+      { repo: "github.com/example-org/app-e", lease: { owner: "mq-worker:box1/t-mq-stl", purpose: "release", worker: { terminal: "box1/t-mq-stl" } }, lease_activity: { kind: "creating_bump_pr" } },
+      { repo: "github.com/example-org/app-f", release_breaker: "bump failed" },
+    ],
+  });
+
+  const items = tray.collectAttention({ terminals: ts, spaces: sps, panes: ps, agents: ags, mqSnapshot: snap, now });
+  const { mq: mqItems, other: otherItems } = tray.partitionAttention(items);
+
+  assert.deepEqual(
+    mqItems.map((it) => [it.key, it.kind, it.isMq, it.group]),
+    [
+      ["term:box1/t-mq-ask", "asking", true, "mq"],
+      ["term:box1/t-mq-err", "error", true, "mq"],
+      ["term:box1/t-mq-blk", "blocked", true, "mq"],
+      ["term:t-hub-mq", "mq-action", true, "mq"],
+      ["term:box1/t-mq-act", "mq-action", true, "mq"],
+      ["mq-repo:github.com/example-org/app-f", "mq-repo", true, "mq"],
+      ["term:box1/t-mq-stl", "mq-stalled", true, "mq"],
+    ],
+  );
+  assert.deepEqual(
+    otherItems.map((it) => [it.key, it.kind, it.isMq, it.group]),
+    [
+      ["term:t-hub", "asking", false, "other"],
+      ["term:box1/t-child", "error", false, "other"],
+      ["term:t-plain", "blocked", false, "other"],
+    ],
+  );
+  // railTopItem は MQ 側の最優先 (mq-worker の asking) を選ぶ
+  assert.equal(tray.railTopItem(items).key, "term:box1/t-mq-ask");
+});
+
+test("trayHeightPx / trayLayoutPlan: 2 ブロック自動高さ・ユーザー手動高さ優先・クランプ・リセット復帰・0 件と rail 優先", () => {
+  // 片方のみ: 現行と同じ単一ブロック高さ (68..184)
+  assert.equal(tray.trayHeightPx({ mqCount: 0, otherCount: 0 }, false), 0);
+  assert.equal(tray.trayHeightPx({ mqCount: 1, otherCount: 0 }, false), 68);
+  assert.equal(tray.trayHeightPx({ mqCount: 0, otherCount: 3 }, false), 140);
+  assert.equal(tray.trayHeightPx({ mqCount: 6, otherCount: 0 }, false), 184);
+
+  // 両方あり: 2 ブロック自動高さ (138..282)
+  assert.equal(tray.trayHeightPx({ mqCount: 1, otherCount: 1 }, false), 138);
+  assert.equal(tray.trayHeightPx({ mqCount: 1, otherCount: 2 }, false), 174);
+  assert.equal(tray.trayHeightPx({ mqCount: 2, otherCount: 1 }, false), 174);
+  assert.equal(tray.trayHeightPx({ mqCount: 2, otherCount: 2 }, false), 210);
+  assert.equal(tray.trayHeightPx({ mqCount: 2, otherCount: 3 }, false), 246);
+  assert.equal(tray.trayHeightPx({ mqCount: 3, otherCount: 3 }, false), 282);
+  assert.equal(tray.trayHeightPx({ mqCount: 8, otherCount: 8 }, false), 282);
+
+  // ユーザー手動高さ: 適用と安全クランプ (単一最小 68 / 2 ブロック最小 138 / 最大 640)
+  assert.equal(tray.trayHeightPx({ mqCount: 1, otherCount: 1 }, false, { userHeight: 320 }), 320);
+  assert.equal(tray.trayHeightPx({ mqCount: 1, otherCount: 1 }, false, { userHeight: 90 }), 138, "2 ブロック時は両ブロック 1 行分 (138px) を下回らない");
+  assert.equal(tray.trayHeightPx({ mqCount: 1, otherCount: 0 }, false, { userHeight: 90 }), 90, "単一ブロック時は 68px 以上ならそのまま維持");
+  assert.equal(tray.trayHeightPx({ mqCount: 1, otherCount: 0 }, false, { userHeight: 20 }), 68, "単一ブロック最小 68px クランプ");
+  assert.equal(tray.trayHeightPx({ mqCount: 2, otherCount: 2 }, false, { userHeight: 2000 }), 640, "手動高さ上限 640px クランプ");
+
+  // 0 件非表示と rail (36px) はユーザー手動高さより常に優先
+  assert.equal(tray.trayHeightPx({ mqCount: 0, otherCount: 0 }, false, { userHeight: 320 }), 0);
+  assert.equal(tray.trayHeightPx({ mqCount: 2, otherCount: 2 }, true, { userHeight: 320 }), 36);
+
+  // trayLayoutPlan: 手動高さ一致時はコマンド不要、ダブルクリックリセット (userHeight: null) で自動高さへ戻る
+  assert.deepEqual(
+    tray.trayLayoutPlan(makeLayout({ attentionHidden: false, attentionPx: 320 }), { mqCount: 1, otherCount: 1 }, false, { userHeight: 320 }).commands,
+    [],
+  );
+  assert.deepEqual(
+    tray.trayLayoutPlan(makeLayout({ attentionHidden: false, attentionPx: 320 }), { mqCount: 1, otherCount: 1 }, false, { userHeight: null }).commands,
+    [["layout.resize", { id: "sidebar-attention", px: 138 }]],
+  );
+  assert.deepEqual(
+    tray.trayLayoutPlan(makeLayout({ attentionHidden: false, attentionPx: 320 }), { mqCount: 0, otherCount: 0 }, false, { userHeight: 320 }).commands,
+    [["layout.hide", { id: "sidebar-attention" }]],
+  );
+  assert.deepEqual(
+    tray.trayLayoutPlan(makeLayout({ sidebarPx: 44, attentionHidden: false, attentionPx: 320 }), { mqCount: 1, otherCount: 1 }, true, { userHeight: 320 }).commands,
+    [["layout.resize", { id: "sidebar-attention", px: 36 }]],
+  );
+});
+
+test("computeSplitHeights / computeDraggedMqRatio / computeDraggedTrayHeight: 比率算出・最低 1 行保証・zoom 補正・上側余白保護", () => {
+  // 既定比率 (mqRatio=null): 件数比で無駄な余白を作らず 3+3 は均等 50/50
+  const s12 = tray.computeSplitHeights(174, null, { mqCount: 1, otherCount: 2 });
+  assert.equal(s12.availListPx, 112);
+  assert.equal(s12.mqListPx, 38);
+  assert.equal(s12.otherListPx, 74);
+
+  const s33 = tray.computeSplitHeights(282, null, { mqCount: 3, otherCount: 3 });
+  assert.equal(s33.availListPx, 220);
+  assert.equal(s33.mqListPx, 110);
+  assert.equal(s33.otherListPx, 110);
+  assert.equal(s33.effectiveRatio, 0.5);
+
+  // 極端な比率指定でも両ブロック最低 1 行分 (38px) を必ず保証する
+  const hi = tray.computeSplitHeights(282, 0.99);
+  assert.equal(hi.mqListPx, 220 - 38);
+  assert.equal(hi.otherListPx, 38);
+  const lo = tray.computeSplitHeights(282, 0.01);
+  assert.equal(lo.mqListPx, 38);
+  assert.equal(lo.otherListPx, 220 - 38);
+
+  // トレイ高が 2 行分未満に縮められた異常ケースでも負値・オーバーフローしない
+  const tiny = tray.computeSplitHeights(100, 0.5);
+  assert.equal(tiny.availListPx, 38);
+  assert.equal(tiny.mqListPx + tiny.otherListPx, 38);
+  assert.ok(tiny.mqListPx >= 0 && tiny.otherListPx >= 0);
+
+  // ドラッグ差分からの新比率計算と zoom 補正
+  // zoom=1.5 で 45 window px 下へドラッグ → +30 論理 px → (100 + 30) / 200 = 0.65
+  assert.equal(
+    tray.computeDraggedMqRatio({ startMqListPx: 100, availListPx: 200, startY: 500, currentY: 545, zoom: 1.5 }),
+    0.65,
+  );
+  // 下端を超えてドラッグしても他ブロック最低 1 行 (38px) 分を残してクランプ: (200 - 38) / 200 = 0.81
+  assert.equal(
+    tray.computeDraggedMqRatio({ startMqListPx: 100, availListPx: 200, startY: 500, currentY: 999, zoom: 1 }),
+    0.81,
+  );
+  // 上端を超えてドラッグしても MQ 最低 1 行 (38px) 分を残してクランプ: 38 / 200 = 0.19
+  assert.equal(
+    tray.computeDraggedMqRatio({ startMqListPx: 100, availListPx: 200, startY: 500, currentY: 0, zoom: 1 }),
+    0.19,
+  );
+
+  // 上端ドラッグの新高さ計算と zoom 補正
+  // zoom=1.25 で 50 window px 上へドラッグ → dy = -40 論理 px → 140 - (-40) = 180
+  assert.equal(
+    tray.computeDraggedTrayHeight({ startHeight: 140, startY: 600, currentY: 550, zoom: 1.25, split: true, maxPx: 500 }),
+    180,
+  );
+  // 2 ブロック時に下へドラッグしても 138px で下限クランプ
+  assert.equal(
+    tray.computeDraggedTrayHeight({ startHeight: 180, startY: 600, currentY: 900, zoom: 1, split: true, maxPx: 500 }),
+    138,
+  );
+  // dragMaxTrayHeight: 上側に TRAY_MIN_ABOVE_PX (160) を残す
+  assert.equal(tray.dragMaxTrayHeight(400, 140, { split: true }), 380);
+  assert.equal(tray.dragMaxTrayHeight(900, 200, { split: true }), tray.TRAY_MANUAL_MAX_PX);
+  // 不正 zoom は 1 へフォールバック
+  assert.equal(tray.normalizeZoom(0), 1);
+  assert.equal(tray.normalizeZoom(NaN), 1);
+});
+
+test("pjp-attention-tray ドラッグ操作と pjp-sidebar-tabs 非競合協調: 高さドラッグ・比率ドラッグ・zoom・ウィンドウ外離し・ダブルクリックリセット", () => {
+  const sps = [space("s1", "ABC-1 ハブ")];
+  const ps = [pane("p1", "s1-tab1", { terminal: "t1", status: "idle", program: CLAUDE })];
+  const ts = [term("t1", { space: "s1", role: "hub", asking: "確認してください", status: "idle", program: CLAUDE })];
+  const snap = tray.extractMqSnapshot({
+    repos: [{ repo: "github.com/example-org/app-beta", release_breaker: "CI failed" }],
+  });
+  globalThis.__herdr = {
+    spaces: sps,
+    panes: ps,
+    terminals: ts,
+    agents: [],
+    shared: { [tray.MQ_SNAPSHOT_KEY]: snap },
+    sharedWrites: [],
+    events: [],
+    ran: [],
+    execCalls: [],
+    checking: false,
+    settings: { zoom: 1.5 },
+    layout: makeLayout({ sidebarPx: 268, attentionHidden: false, attentionPx: 138 }),
+    props: { stack: "sidebar-lists" },
+    commands: [],
+  };
+  let notified = 0;
+  const cx = {
+    timer: { every() {} },
+    spawn() {},
+    stop_propagation() {},
+    notify() {
+      notified += 1;
+    },
+  };
+
+  const trayView = new tray.default();
+  trayView.init({}, cx);
+  const tabsView = new tabs.default();
+
+  // 1. on_size_change で window px (423 = 282 * 1.5) を受けると zoom=1.5 で割って論理 px 282 を保持する
+  const initialTree = trayView.render();
+  const rootNode = nodeOf(initialTree);
+  rootNode.props.on_size_change({ width: 402, height: 423 }, cx);
+  assert.equal(trayView.measuredHeight, 282);
+
+  // 2. 上端ハンドルをドラッグして高さを変更 (zoom=1.5: 90 window px 上へ = +60 論理 px → 282 + 60 = 342px)
+  const tree2 = trayView.render();
+  const topHandle = findId(tree2, "attention-top-handle");
+  assert.ok(topHandle.calls.some(([m]) => m === "cursor_row_resize"), "上端ハンドルに cursor_row_resize が付く");
+
+  globalThis.__herdr.events = [];
+  topHandle.props.on_mouse_down[1]({ position: { y: 900 }, click_count: 1 }, cx);
+  // 同じ y では発行しない
+  nodeOf(tree2).props.on_window_mouse_move({ position: { y: 900 }, pressed_button: "left" }, cx);
+  assert.equal(globalThis.__herdr.ran.length, 0);
+
+  // 上へ 90 window px 移動 → 論理 +60px → 342px
+  nodeOf(tree2).props.on_window_mouse_move({ position: { y: 810 }, pressed_button: "left" }, cx);
+  assert.equal(globalThis.__herdr.shared[tray.TRAY_HEIGHT_KEY], 342);
+  assert.deepEqual(globalThis.__herdr.ran, [["layout.resize", { id: "sidebar-attention", px: 342 }]]);
+  assert.deepEqual(
+    globalThis.__herdr.events,
+    [
+      ["setShared", tray.TRAY_HEIGHT_KEY, 342],
+      ["run", "layout.resize", { id: "sidebar-attention", px: 342 }],
+    ],
+    "競合防止のため必ず setShared を layout.resize より先に発行する",
+  );
+
+  // layout 更新後に pjp-sidebar-tabs が即座に再描画されても、自動高さ (138) へ引き戻さない (競合防止!)
+  globalThis.__herdr.ran = [];
+  globalThis.__herdr.layout = makeLayout({ sidebarPx: 268, attentionHidden: false, attentionPx: 342 });
+  tabsView.render();
+  assert.deepEqual(globalThis.__herdr.ran, [], "pjp-sidebar-tabs がユーザー手動高さを自動高さへ戻さない");
+
+  // ウィンドウ外でボタンが離された場合: 次の move (pressed_button !== "left") でドラッグを終了する
+  nodeOf(tree2).props.on_window_mouse_move({ position: { y: 750 }, pressed_button: null }, cx);
+  assert.equal(trayView.drag, null);
+  assert.equal(globalThis.__herdr.shared[tray.TRAY_HEIGHT_KEY], 342, "キャンセル・確定後に余分な移動を適用しない");
+
+  // 3. ブロック間ハンドルをドラッグして MQ / 会話比率を変更し、mouse_up で shared へ永続化する
+  // 現在の measuredHeight を 342 に更新 (window px 513 = 342 * 1.5 → availListPx = 342 - 62 = 280)
+  nodeOf(tree2).props.on_size_change({ width: 402, height: 513 }, cx);
+  const tree3 = trayView.render();
+  const splitHandle = findId(tree3, "attention-split-handle");
+  assert.ok(splitHandle.calls.some(([m]) => m === "cursor_row_resize"), "ブロック間ハンドルに cursor_row_resize が付く");
+
+  // 開始時: mq=1, other=1 → 既定比率 0.5 → mqListPx = 140, availListPx = 280
+  assert.equal(findId(tree3, "attention-block-mq").props.h, 24 + 140);
+  const writesBeforeRatio = globalThis.__herdr.sharedWrites.length;
+  splitHandle.props.on_mouse_down[1]({ position: { y: 600 }, click_count: 1 }, cx);
+  // zoom=1.5 で 105 window px 下へドラッグ → +70 論理 px → mqListPx = 210 / 280 = 0.75
+  nodeOf(tree3).props.on_window_mouse_move({ position: { y: 705 }, pressed_button: "left" }, cx);
+  assert.equal(trayView.draftMqRatio, 0.75);
+  // ドラッグ中は draft のみで shared 書込を連打しない
+  assert.equal(globalThis.__herdr.sharedWrites.length, writesBeforeRatio);
+  const treeMid = trayView.render();
+  assert.equal(findId(treeMid, "attention-block-mq").props.h, 24 + 210, "ドラッグ中に MQ ブロック高さが即時反映される");
+
+  // mouse_up で shared("pjp.attention.mqRatio") へ永続化
+  nodeOf(treeMid).props.on_window_mouse_up[1]({}, cx);
+  assert.equal(trayView.drag, null);
+  assert.equal(trayView.draftMqRatio, null);
+  assert.equal(globalThis.__herdr.shared[tray.TRAY_MQ_RATIO_KEY], 0.75);
+
+  // 新しいインスタンス (タブ切替・再起動相当) でも shared の比率が維持され、トレイ高さ変更後も 75% を維持する
+  const reopened = new tray.default();
+  reopened.init({}, cx);
+  globalThis.__herdr.layout = makeLayout({ sidebarPx: 268, attentionHidden: false, attentionPx: 262 }); // avail = 200
+  const treeReopened = reopened.render();
+  assert.equal(findId(treeReopened, "attention-block-mq").props.h, 24 + 150, "再表示・リサイズ後も 75% 占有率を維持");
+
+  // 4. ブロック間ハンドルのダブルクリックで既定比率へ戻す
+  findId(treeReopened, "attention-split-handle").props.on_mouse_down[1]({ position: { y: 600 }, click_count: 2 }, cx);
+  assert.equal(globalThis.__herdr.shared[tray.TRAY_MQ_RATIO_KEY], null);
+  const treeRatioReset = reopened.render();
+  assert.equal(findId(treeRatioReset, "attention-block-mq").props.h, 24 + 100, "ダブルクリックで既定比率 50% へ復帰");
+
+  // 5. 上端ハンドルのダブルクリックで手動高さを解除し自動高さ (138px) へ戻す
+  globalThis.__herdr.ran = [];
+  findId(treeRatioReset, "attention-top-handle").props.on_mouse_down[1]({ position: { y: 500 }, click_count: 2 }, cx);
+  assert.equal(globalThis.__herdr.shared[tray.TRAY_HEIGHT_KEY], null);
+  assert.deepEqual(globalThis.__herdr.ran, [["layout.resize", { id: "sidebar-attention", px: 138 }]]);
+  // pjp-sidebar-tabs も同じ 138px を目標とする
+  globalThis.__herdr.ran = [];
+  globalThis.__herdr.layout = makeLayout({ sidebarPx: 268, attentionHidden: false, attentionPx: 138 });
+  tabsView.render();
+  assert.deepEqual(globalThis.__herdr.ran, []);
+
+  // 6. 連続高速ドラッグの間引きと mouse_up 時の最終 px フラッシュ、および hide→show / rail→展開をまたぐ手動高さ維持
+  globalThis.__herdr.ran = [];
+  globalThis.__herdr.events = [];
+  const treeFast = reopened.render();
+  findId(treeFast, "attention-top-handle").props.on_mouse_down[1]({ position: { y: 800 }, click_count: 1 }, cx);
+  // 1 回目の move は即発行 (zoom=1.5: -30px → +20 論理 px → 138+20=158)
+  nodeOf(treeFast).props.on_window_mouse_move({ position: { y: 770 }, pressed_button: "left" }, cx);
+  assert.equal(globalThis.__herdr.shared[tray.TRAY_HEIGHT_KEY], 158);
+  // 直後 (同一 ms) の連続 move は間引かれ、mouse_up で最終値 (zoom=1.5: -90px → +60 論理 px → 198) がフラッシュされる
+  nodeOf(treeFast).props.on_window_mouse_move({ position: { y: 710 }, pressed_button: "left" }, cx);
+  nodeOf(treeFast).props.on_window_mouse_up[1]({}, cx);
+  assert.equal(globalThis.__herdr.shared[tray.TRAY_HEIGHT_KEY], 198);
+  assert.deepEqual(globalThis.__herdr.ran.at(-1), ["layout.resize", { id: "sidebar-attention", px: 198 }]);
+
+  // 0 件非表示 → 再出現、および rail (36px) → 展開後も手動高さ 198px が復元される
+  globalThis.__herdr.ran = [];
+  globalThis.__herdr.layout = makeLayout({ sidebarPx: 268, attentionHidden: false, attentionPx: 198 });
+  globalThis.__herdr.terminals = [];
+  globalThis.__herdr.shared[tray.MQ_SNAPSHOT_KEY] = { repos: [] };
+  tabsView.render();
+  assert.deepEqual(globalThis.__herdr.ran, [["layout.hide", { id: "sidebar-attention" }]]);
+  assert.equal(globalThis.__herdr.shared[tray.TRAY_HEIGHT_KEY], 198, "0 件非表示でも手動高さ設定は消さない");
+
+  globalThis.__herdr.ran = [];
+  globalThis.__herdr.layout = makeLayout({ sidebarPx: 268, attentionHidden: true, attentionPx: 138 });
+  globalThis.__herdr.terminals = ts;
+  globalThis.__herdr.shared[tray.MQ_SNAPSHOT_KEY] = snap;
+  tabsView.render();
+  assert.deepEqual(globalThis.__herdr.ran, [
+    ["layout.show", { id: "sidebar-attention" }],
+    ["layout.resize", { id: "sidebar-attention", px: 198 }],
+  ]);
+
+  globalThis.__herdr.ran = [];
+  globalThis.__herdr.layout = makeLayout({ sidebarPx: 44, attentionHidden: false, attentionPx: 198 });
+  tabsView.render();
+  assert.deepEqual(globalThis.__herdr.ran, [["layout.resize", { id: "sidebar-attention", px: 36 }]]);
+
+  globalThis.__herdr.ran = [];
+  globalThis.__herdr.layout = makeLayout({ sidebarPx: 268, attentionHidden: false, attentionPx: 36 });
+  tabsView.render();
+  assert.deepEqual(globalThis.__herdr.ran, [["layout.resize", { id: "sidebar-attention", px: 198 }]]);
+  assert.ok(notified > 0);
 });
 
 test("pjp-sidebar-tabs mqBadgeCount: mq-worker の pjp.asking と滞留ワーカーを重複なしで数える", () => {

@@ -19,7 +19,7 @@ use pjp_hc_child::deliver::{self as typing, After};
 use pjp_hc_child::hc::{Hc, Runner, first_line, label_of};
 use pjp_hc_child::mark::LABEL_TICKET;
 use pjp_hc_child::mqbox::{AckState, tagged, turn_is_live};
-use pjp_hc_child::orca::{self, Orca};
+use pjp_hc_child::orca::{self, JsonError, Orca};
 use serde_json::{Value, json};
 
 use crate::decide::{
@@ -44,8 +44,10 @@ const API_TIMEOUT: Duration = Duration::from_secs(60);
 pub const DISPATCH_LEASE_OWNER: &str = "pjp-mq:workflow-dispatch";
 /// 知らせを送る前に hc へ聞く待ち。
 const HC_TIMEOUT: Duration = Duration::from_secs(20);
-/// Orca へ知らせを送る待ち。
+/// Orca へ知らせを送る待ち (`--wait-submit 5` の 5 秒 + Orca 内部 RPC 10 秒に余裕を持たせた値)。
 const ORCA_TIMEOUT: Duration = Duration::from_secs(20);
+/// `orca terminal send --wait-submit` でターン開始を観測する秒数。
+const ORCA_WAIT_SUBMIT_SECS: &str = "5";
 /// 端末へ送る知らせの古さの上限 (秒)。これより古いものは、読む側だけが見せる。
 const PUSH_SECS: i64 = 86_400;
 /// ターンの途中の会話へ、送るのを控える長さ (出来事からの秒)。依頼した会話は続けて `pjp mq wait` を打つので、その前に送ると、同じ知らせが
@@ -1334,9 +1336,9 @@ fn recent(ev: &OutboxEvent, now: Timestamp) -> bool {
     now.secs - ev.at.secs <= PUSH_SECS
 }
 
-/// 届けていない知らせを、宛先ごとに 1 回だけ届ける。`pjp mq wait` で待っている宛先には送らない (待っている方が読む)。hc の端末の
-/// 宛先には、その端末でエージェントが動いているときだけ文を送る (ターンの途中なら [`MID_TURN_SECS`] まで控え、次の回に見直す)。送れなければ
-/// 控えて、読む側に任せる。
+/// 届けていない知らせを、宛先ごとに 1 回だけ届ける。`pjp mq wait` で待っている宛先には送らない (待っている方が読む)。hc・Orca の
+/// 端末の宛先には、その端末でエージェントが動いているときだけ文を送る (ターンの途中・確認待ちなら [`MID_TURN_SECS`] まで控え、次の回に
+/// 見直す)。送れなければ控えて、読む側に任せる。
 pub fn deliver(r: &dyn Runner, store: &Store, repo: &RepoStore) -> Result<Vec<String>> {
     let now = r.now()?;
     let mut lines = Vec::new();
@@ -1362,21 +1364,28 @@ pub fn deliver(r: &dyn Runner, store: &Store, repo: &RepoStore) -> Result<Vec<St
                 }
                 continue;
             }
-            let hc_term = if target.via == "orca" {
-                None
+            let ready = if target.via == "orca" {
+                let checked = orca_terminal_of(r, target);
+                if now.secs - ev.at.secs < MID_TURN_SECS
+                    && checked.as_ref().is_ok_and(|o| o.mid_turn)
+                {
+                    continue;
+                }
+                checked.map(TargetReady::Orca)
             } else {
                 let term = terminal_of(r, target);
                 if now.secs - ev.at.secs < MID_TURN_SECS && term.as_ref().is_ok_and(mid_turn) {
                     continue;
                 }
-                Some(term)
+                term.map(|_| TargetReady::Hc)
             };
             if !settle(repo, &dest, &ev.id, AckState::Sending, "push", now)? {
                 continue;
             }
-            let pushed = match hc_term {
-                None => push_orca(r, target, ev),
-                Some(term) => term.and_then(|_| push(r, target, ev)),
+            let pushed = match ready {
+                Ok(TargetReady::Orca(orca_target)) => push_orca(r, &orca_target.handle, ev),
+                Ok(TargetReady::Hc) => push(r, target, ev),
+                Err(why) => Err(why),
             };
             let (state, note) = match pushed {
                 Ok(note) => (AckState::Pushed, note),
@@ -1401,6 +1410,19 @@ pub fn deliver(r: &dyn Runner, store: &Store, repo: &RepoStore) -> Result<Vec<St
         }
     }
     Ok(lines)
+}
+
+/// 事前状態チェックを通過した送信先の種別。
+enum TargetReady {
+    Hc,
+    Orca(OrcaTarget),
+}
+
+/// 事前状態チェックを通過した Orca 送信先端末。
+struct OrcaTarget {
+    handle: String,
+    /// エージェントがターン中・確認待ちか (`working`・`blocked`・`waiting` または `agentWait` あり)。
+    mid_turn: bool,
 }
 
 /// 番 `ev` の札がまだあれば外す。
@@ -1491,42 +1513,241 @@ fn is_self_target(r: &dyn Runner, target: &CallerInfo) -> bool {
     }
 }
 
-/// Orca の宛先端末 (`ORCA_TERMINAL_HANDLE`) へ `orca orchestration send --type notification` で送る。
-fn push_orca(
+/// Orca の `orca terminal send --text ... --enter` へ渡す 1 行の通知文。
+///
+/// 複数行 (`detail`・`Released` の `facts`) に含まれる改行を `" / "` で 1 行に畳み、制御文字を除いて 1 回の送信で確実に受理される
+/// 形にする (Windows Codex の ConPTY 改行展開・`agy` の複数行貼り付け遅延・旧ホストでの生 PTY 途中送信・`orca.cmd` フォールバック時の
+/// 改行切れをまとめて防ぐ)。hc 用の `<hc from="pjp-mq">` 札は付けない。
+fn orca_notice_text(ev: &OutboxEvent) -> String {
+    notice_body(ev)
+        .lines()
+        .map(|line| {
+            line.chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect::<String>()
+        })
+        .map(|line| line.trim().to_owned())
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
+/// Orca の宛先端末を事前状態チェックする (`orca terminal show` + `orca worktree ps`)。
+///
+/// - `terminal show`: `connected == true`・`writable == true`・`orphaned != true`・`verdict != "exited"` を確認する
+/// - `worktree ps`: `agents[]` で `address == handle` (旧ホスト等で省略時は `paneKey == "<tabId>:<leafId>"`) を照合し、
+///   `working` / `blocked` / `waiting` (または `agentWait` あり) を `mid_turn = true` として返す
+/// - チケット一致: `target.ticket` が分かっていて、対応 worktree の `displayName` から別チケット ID が読めるなら誤送信を防ぐ
+/// - `worktree ps` に該当エージェントが無い場合: `terminal show` の `agentIdentity` も無ければ裸のシェルとみて拒否 (fail-closed) し、
+///   `agentIdentity` があれば認識済みエージェント (初回状態報告前・旧ホスト等) とみて `worktreeId` でチケット一致を確認したうえで送る
+fn orca_terminal_of(
     r: &dyn Runner,
     target: &CallerInfo,
-    ev: &OutboxEvent,
-) -> std::result::Result<String, String> {
-    let Some(handle) = target.terminal.as_deref() else {
+) -> std::result::Result<OrcaTarget, String> {
+    let Some(handle) = target
+        .terminal
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
         return Err("Orca の端末 handle の無い会話なので送らない".to_owned());
     };
     let orca = Orca::with_timeout(r, ORCA_TIMEOUT).map_err(|e| e.message().to_owned())?;
-    let subject = format!("[pjp mq] {}", first_line(&ev.summary));
-    let body = notice_body(ev);
-    let res = orca
-        .json(&[
-            "orchestration",
-            "send",
-            "--to",
-            handle,
-            "--type",
-            "notification",
-            "--subject",
-            &subject,
-            "--body",
-            &body,
-        ])
+    let show = orca
+        .json(&["terminal", "show", "--terminal", handle])
         .map_err(|e| e.message().to_owned())?;
-    let msg_id = res["messageId"]
+    let term = &show["terminal"];
+    if !term.is_object() {
+        return Err("orca terminal show の答えに terminal がありません".to_owned());
+    }
+    if term["connected"].as_bool() != Some(true) {
+        return Err("Orca の端末が未接続のため送らない".to_owned());
+    }
+    if term["writable"].as_bool() != Some(true) {
+        return Err("Orca の端末が書き込み不可のため送らない".to_owned());
+    }
+    if term["orphaned"].as_bool() == Some(true) {
+        return Err("Orca の端末が孤立 (orphaned) しているため送らない".to_owned());
+    }
+    if term["verdict"].as_str() == Some("exited") {
+        return Err("Orca の端末は終了しているため送らない".to_owned());
+    }
+    let tab_id = term["tabId"]
         .as_str()
-        .or_else(|| res["message"]["id"].as_str())
-        .or_else(|| res["id"].as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    Ok(match msg_id {
-        Some(id) => format!("Orca で送った ({id})"),
-        None => "Orca で送った".to_owned(),
+    let leaf_id = term["leafId"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let pane_key = tab_id.zip(leaf_id).map(|(t, l)| format!("{t}:{l}"));
+    let worktree_id = term["worktreeId"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let has_agent_identity = term["agentIdentity"]
+        .as_str()
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    let has_agent_wait = term.get("agentWait").is_some_and(Value::is_object);
+
+    let ps = orca
+        .json(&["worktree", "ps"])
+        .map_err(|e| e.message().to_owned())?;
+    let worktrees = ps["worktrees"]
+        .as_array()
+        .ok_or_else(|| "orca worktree ps の答えに worktrees がありません".to_owned())?;
+
+    let matched_agent = find_orca_agent(worktrees, handle, pane_key.as_deref());
+    let matched_wt = matched_agent.map(|(wt, _)| wt).or_else(|| {
+        let wid = worktree_id?;
+        worktrees
+            .iter()
+            .find(|wt| wt["worktreeId"].as_str().or_else(|| wt["id"].as_str()) == Some(wid))
+    });
+    if let (Some(want), Some(wt)) = (&target.ticket, matched_wt)
+        && let Some(has) = orca::ticket_of_worktree(wt)
+        && want != &has
+    {
+        return Err(format!("Orca の端末の会話が替わっている ({has})"));
+    }
+
+    let mid_turn = match matched_agent {
+        Some((_, ag)) => orca_agent_mid_turn(ag) || has_agent_wait,
+        None if has_agent_identity => has_agent_wait,
+        None => {
+            return Err(
+                "Orca の端末でエージェントが動いていない (agentIdentity・worktree ps のどちらにも該当なし)"
+                    .to_owned(),
+            );
+        }
+    };
+
+    Ok(OrcaTarget {
+        handle: handle.to_owned(),
+        mid_turn,
     })
+}
+
+/// `orca worktree ps --json` の `worktrees[]` から対象端末の `(worktree, agent)` を引く。
+/// `address` (端末 handle) 一致を優先し、`address` が省略されている場合のみ `paneKey` (`<tabId>:<leafId>`) で照合する。
+fn find_orca_agent<'a>(
+    worktrees: &'a [Value],
+    handle: &str,
+    pane_key: Option<&str>,
+) -> Option<(&'a Value, &'a Value)> {
+    let mut by_pane: Option<(&'a Value, &'a Value)> = None;
+    for wt in worktrees {
+        for ag in wt["agents"].as_array().into_iter().flatten() {
+            let addr = ag["address"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if addr == Some(handle) {
+                return Some((wt, ag));
+            }
+            if by_pane.is_none()
+                && addr.is_none()
+                && let Some(pk) = pane_key
+                && ag["paneKey"].as_str() == Some(pk)
+            {
+                by_pane = Some((wt, ag));
+            }
+        }
+    }
+    by_pane
+}
+
+/// `orca worktree ps` のエージェント行がターン中・確認待ちか (`working`・`blocked`・`waiting` または `agentWait` あり)。
+fn orca_agent_mid_turn(ag: &Value) -> bool {
+    matches!(
+        ag["state"].as_str(),
+        Some("working" | "blocked" | "waiting")
+    ) || ag.get("agentWait").is_some_and(Value::is_object)
+}
+
+/// Orca の宛先端末 (`ORCA_TERMINAL_HANDLE`、`orca_terminal_of` で確かめたもの) へ
+/// `orca terminal send --terminal <handle> --text <text> --enter --wait-submit 5 --json` で送る。
+/// `ORCA_TERMINAL_HANDLE` を持たない hc 常駐 (`pjp mq work`) からも直接呼べる。
+fn push_orca(
+    r: &dyn Runner,
+    handle: &str,
+    ev: &OutboxEvent,
+) -> std::result::Result<String, String> {
+    let orca = Orca::with_timeout(r, ORCA_TIMEOUT).map_err(|e| e.message().to_owned())?;
+    let text = orca_notice_text(ev);
+    let res = orca
+        .try_json(&[
+            "terminal",
+            "send",
+            "--terminal",
+            handle,
+            "--text",
+            &text,
+            "--enter",
+            "--wait-submit",
+            ORCA_WAIT_SUBMIT_SECS,
+        ])
+        .map_err(|e| format_orca_send_error(&e))?;
+    if res["send"]["accepted"].as_bool() == Some(false) {
+        let reason = res["send"]["refusedReason"]
+            .as_str()
+            .unwrap_or("not_accepted");
+        return Err(format_orca_refused(reason));
+    }
+    let prompt = &res["send"]["prompt"];
+    let stages = prompt["stages"].as_array();
+    let turn_started = stages.is_some_and(|s| s.iter().any(|v| v.as_str() == Some("turn_started")));
+    let input_accepted =
+        stages.is_some_and(|s| s.iter().any(|v| v.as_str() == Some("input_accepted")));
+    let obs = prompt["observation"].as_str();
+    let note = if turn_started {
+        "Orca で送った (ターン開始を確認)"
+    } else if obs == Some("permission") {
+        "Orca で送った (確認画面のため開始は未確認)"
+    } else if input_accepted {
+        "Orca で送った (入力受付済み・開始は未確認)"
+    } else {
+        "Orca で送った"
+    };
+    Ok(note.to_owned())
+}
+
+fn format_orca_refused(reason: &str) -> String {
+    match reason {
+        "permission" | "approval-unseen" => {
+            format!("確認画面 (permission / trust menu) 表示中のため送らなかった ({reason})")
+        }
+        "no-agent" => {
+            "Orca の端末でエージェントが動いていないため送らなかった (no-agent)".to_owned()
+        }
+        other => format!("orca terminal send が断った ({other})"),
+    }
+}
+
+fn format_orca_send_error(err: &JsonError) -> String {
+    match err {
+        JsonError::TimedOut(_) => format!(
+            "orca terminal send が {} 秒で返りません",
+            ORCA_TIMEOUT.as_secs()
+        ),
+        JsonError::Failed(msg) => {
+            let detail = msg
+                .split_once(" が断った (")
+                .and_then(|(_, rest)| rest.strip_suffix(')'));
+            if let Some(why) = detail {
+                if why.contains("agent_prompt_blocked") {
+                    format!("確認画面 (permission / trust menu) 表示中のため送らなかった ({why})")
+                } else if matches!(why, "permission" | "approval-unseen" | "no-agent") {
+                    format_orca_refused(why)
+                } else {
+                    format!("orca terminal send が断った ({why})")
+                }
+            } else {
+                msg.clone()
+            }
+        }
+    }
 }
 
 /// 宛先の端末の今 (`hc get --json` の答え)。送ってよい端末でなければ、わけ。
