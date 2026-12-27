@@ -4,6 +4,38 @@
 
 ## Unreleased
 
+## 2.1.0 — 2026-12-27
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+  - Linux・WSL・macOS では、`pjp-tools` (`pjp-mq`・`pjp-hc-child`)・`nix/scripts/bootstrap-{mq-config,agy-settings,codex-config,herdr-app}.sh`・新規手順 `nix/scripts/bootstrap-claude-mq-trust.sh` (`order: 60`) が更新されます (#677・#679・#681)。
+  - Windows では、`dotfiles-win.exe` (`mq-config`・`agy-settings`・`codex-config`・新規手順 `claude-mq-trust`・`herdr-app` の `sidebar-attention` レイアウト移行)・`pjp-tools` (`pjp-mq.exe`・`pjp-hc-child.exe`)・`herdr-app` の mod (`pjp-attention-tray` 追加・`pjp-sidebar-tabs`・`pjp-mq-sidebar`) が更新されます (#677・#679・#681)。
+- 反映後、Windows では `herdr-app status | Out-String` と `herdr-app check $env:USERPROFILE\.config\herdr-app\mods\pjp-attention-tray | Out-String` でエラーが無いことを確認してください (#679)。
+- `.pjp/mq.toml` の `daily_limit = 10` は `main` 反映時点で自動適用されます (#681)。Windows での `pjp mq` バイナリ変更は `pjp-tools` Release 公開後の `dotfiles --self-update apply` で反映されます (#681)。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません。
+
+**変わったこと**
+
+- **`pjp mq` の release 専用ワーカー起動ディレクトリの事前作成と 3 CLI (`agy`・`codex`・`claude`) の事前 trust 追記に対応しました (#677)。**
+  - 既定 `~/.local/state/pjp/mq/worker` (`XDG_STATE_HOME` が絶対パスなら `<XDG_STATE_HOME>/pjp/mq/worker`、空・相対パスなら既定へフォールバック) を Windows (`win/runner/src/steps/mq_config.rs`) と Linux (`nix/scripts/bootstrap-mq-config.sh`) の双方で冪等に事前作成するようにしました (非ディレクトリ衝突時は壊さず失敗/`warn`)。
+  - Antigravity (`agy`): `win/runner/src/steps/agy_settings.rs` と `nix/scripts/bootstrap-agy-settings.sh` で `~/.gemini/antigravity-cli/settings.json` の `trustedWorkspaces` 末尾へ専用ディレクトリを未登録時のみ追記します (既存キー・順序・Linux の `0600` 維持)。
+  - Codex CLI (`codex`): `win/runner/src/steps/codex_config.rs` と `nix/scripts/bootstrap-codex-config.sh` で `~/.codex/config.toml` に `[projects."<path>"]` と `trust_level = "trusted"` を部分管理で追記します (TOML 基本文字列ヘッダのアンエスケープ・CRLF/LF 保持・再パース検証)。
+  - Claude Code (`claude`): Windows に新規手順 `claude-mq-trust` (`win/runner/src/steps/claude_mq_trust.rs`、`order: 60`、`Gate::Tool("windowsClaudeCode")`)、Linux に新規スクリプト `nix/scripts/bootstrap-claude-mq-trust.sh` (`order: 60`、`tool: claude`) を追加しました。既存の通常ファイル (`~/.claude.json` および `~/.claude-<名前>/.claude.json`) のみ `projects["<path>"].hasTrustDialogAccepted = true` (Windows は `/` 区切り) を原子的置換と並行書き込みリトライ 3 回で追記し、未作成・symlink・破損 JSON は壊さずスキップします。
+  - あわせて `win/runner/src/ojson.rs` (`OValue::get_mut`)・単体テスト・`nix/flake.nix` (`bootstrap-claude-mq-trust-test`)・`win/README.md`・`nix/README.md` を更新しました。
+
+- **全サイドバー共通「要判断」トレイ (`pjp-attention-tray`) と release 専用ワーカーの `pjp.asking` 印付けを追加しました (#679)。**
+  - `win/herdr-app/mods/pjp-attention-tray/` を追加し、`layout:pjp-main` の `sidebar-lists` 直下・`sidebar-footer` 直上に `sidebar-attention` ブロック (初期 `hidden: true`) を配置しました。
+  - `pjp.asking` が付いた生きている端末・`error` / `blocked` なエージェント端末・`pjp.mq` 要対応・`mq-worker` 滞留フォールバック (45 秒以上) を優先度順に統合表示し、1 クリックで対象端末または `MQ` タブへジャンプします。常時マウントの `pjp-sidebar-tabs` が件数変化に応じて表示/非表示・高さを制御し、`pjp.mq.snapshot` を `pjp-mq-sidebar` と共有して `mq-worker` 行に `pjp.asking` 要旨と `❓ 判断待ち` バッジを表示します。
+  - `nix/pkgs/pjp-tools/crates/pjp-mq/src/release_worker.rs` の `build_prompt` に、人の判断を求めて停止する直前に `pjp mark asking` を実行し、再開時に `pjp mark answered` で解除する手順を追加しました。
+  - `win/runner/src/steps/herdr_app_pjp_spaces.rs` と `nix/scripts/bootstrap-herdr-app.sh` に `sidebar-attention` 挿入・移行・検証ロジックを同期実装し、`win/tofu/modules/base/tests/base.tftest.hcl` (mod 数 6 → 7)・`.github/workflows/pjp-spaces.yml`・`nix/home/options.nix`・`nix/README.md`・`win/README.md`・各テストを更新しました。
+
+- **`pjp mq` の `dotfiles` 向け `daily_limit` を `10` に引き上げ、`pjp mq resume` での日次カウンタリセットと使用回数の可視化を追加しました (#681)。**
+  - `.pjp/mq.toml` の `[release.worker].daily_limit` を `3` から `10` に引き上げました (`nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml` と `DEFAULT_WORKER_DAILY_LIMIT` の既定値 `3` は維持)。
+  - `CircuitState::reset_worker_daily` を追加し、`pjp mq resume [<R> | --all]` 実行時に `worker_daily` をクリア (当日カウント `0` へリセット) するようにしました。当日 (JST) で 1 回以上リセットした場合は監査ログ (`detail.worker_daily_reset`) と標準出力に記録・表示し、`view.json` を即時更新します。
+  - `WorkerDailyView` (`{date, count, limit}`) を `view.json` (`schema = 1` 後方互換拡張) と `pjp mq status --json` へ追加し、`pjp mq status` (通常・`--compact`・`--json`)・`pjp mq doctor <R>`・`pjp-hc-child/src/push/mq.rs` (`pjp-hub-panel` の `resume` アクションボタン)・上限到達時の `escalated` メッセージで本日の起動回数 `N/M` と解除手順 (`pjp mq resume <R>`) を表示するよう改善しました。
+  - あわせて `cli.rs` のヘルプ・`assets/mq.toml`・`nix/README.md`・単体および結合テストを更新しました。
+
 ## 2.0.0 — 2026-12-27
 
 **反映のときにすること**
