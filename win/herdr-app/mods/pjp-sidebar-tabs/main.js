@@ -5,7 +5,8 @@
 //
 // あわせて、全サイドバー共通の「要判断」トレイ (layout の `sidebar-attention` ブロック・mod `pjp-attention-tray`) の表示・非表示と
 // 高さを制御する: herdr-app は `hidden: true` の mod を初回表示までマウントしないため、サイドバー表示中に常時マウントされているこの mod が
-// 全会話横断の要判断件数と `pjp mq status --json` の軽量ポーリング結果を見て `layout.hide` / `layout.show` / `layout.resize` を差分時のみ発行する。
+// 全会話横断の要判断件数 (MQ / 会話の 2 ブロック別件数)・ユーザー手動高さ (`shared("pjp.attention.height")`)・`pjp mq status --json` の
+// 軽量ポーリング結果を見て `layout.hide` / `layout.show` / `layout.resize` を差分時のみ発行する。
 //
 // layout (dotfiles の runner の herdr-app-pjp-spaces が、同梱の main の column sidebar-lists をこの形にして layout pjp-main に書く):
 //
@@ -58,12 +59,15 @@ import { agents, checking, exec, layout, nextCommand, panes, props, run, setAgen
 import {
   MQ_SNAPSHOT_KEY,
   STALL_GRACE_MS,
+  TRAY_HEIGHT_KEY,
   cleanOneLine,
   collectAttention,
   countSnapshotProblems,
   extractMqSnapshot,
   findNode,
   parseMqStatusJson,
+  parseUserTrayHeight,
+  partitionAttention,
   syncIdleTracker,
   trayLayoutPlan,
 } from "./attention.js";
@@ -309,9 +313,9 @@ export default class SidebarTabs extends View {
     });
   }
 
-  syncTrayLayout(root, count, isRail) {
+  syncTrayLayout(root, counts, isRail, userHeight = null) {
     if (checking()) return;
-    const plan = trayLayoutPlan(root, count, isRail);
+    const plan = trayLayoutPlan(root, counts, isRail, { userHeight });
     if (!plan.targetKey) return;
     if (plan.commands.length === 0) {
       this.lastTrayTarget = null;
@@ -358,10 +362,17 @@ export default class SidebarTabs extends View {
       now,
       stallGraceMs: STALL_GRACE_MS,
     });
+    const { mq: mqAttention, other: otherAttention } = partitionAttention(attentionItems);
     const stalledWorkers = attentionItems.filter((it) => it.kind === "mq-stalled").length;
+    const userTrayHeight = parseUserTrayHeight(shared(TRAY_HEIGHT_KEY));
 
     const rail = narrow(root) ? railSpec(kids.length) : null;
-    this.syncTrayLayout(root, attentionItems.length, Boolean(rail));
+    this.syncTrayLayout(
+      root,
+      { mqCount: mqAttention.length, otherCount: otherAttention.length },
+      Boolean(rail),
+      userTrayHeight,
+    );
 
     const blocked = list.filter((a) => a.status === "blocked").length;
     const mqCount = mqBadgeCount(ts, shared(MQ_ATTENTION_KEY), { stalledWorkers });
