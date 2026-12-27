@@ -20,7 +20,10 @@ use crate::model::{
     WORKER_MODEL_DEFAULT, WorkerBackend, WorkerCli, exit_code, iso, short,
 };
 use crate::observe::Contains;
-use crate::release_worker::{ResolvedBackend, inspect_hc_worker_with_rules, resolve_backend_for};
+use crate::release_worker::{
+    REMOTE_DEFAULT_WORKER_DIR_DISPLAY, ResolvedBackend, inspect_hc_worker_with_rules,
+    resolve_backend_for, resolve_local_worker_dir,
+};
 use crate::store::{RepoStore, Store, new_id};
 use crate::who::{self, Me, OFF_ENV};
 use crate::worker::{self, WaitOptions, Worker, mark};
@@ -1387,7 +1390,8 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
                         ),
                     );
                 }
-                let (worker_ok, worker_desc) = format_doctor_worker(r, &resolved, &hub_rules);
+                let (worker_ok, worker_desc) =
+                    format_doctor_worker(r, &store, &resolved, &hub_rules);
                 line(worker_ok, "release 専用ワーカー", &worker_desc);
                 line(true, "項目の由来", &resolved.origin_summary());
                 for t in &resolved.tightened {
@@ -1404,6 +1408,7 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
 
 fn format_doctor_worker(
     r: &dyn Runner,
+    store: &Store,
     resolved: &ResolvedConfig,
     hub_rules: &std::result::Result<pjp_hc_child::child::rules::ChildRules, String>,
 ) -> (bool, String) {
@@ -1442,11 +1447,31 @@ fn format_doctor_worker(
         );
     }
 
+    let dir_origin = resolved
+        .origins
+        .get("release.worker.dir")
+        .map(String::as_str);
+    let dir_desc = match (&w.machine, &w.dir) {
+        (None, None) => format!("{} (既定)", store.worker_dir().display()),
+        (None, Some(raw)) => {
+            let origin = dir_origin.unwrap_or("mq.toml の [release.worker].dir");
+            match resolve_local_worker_dir(r, store, Some(raw)) {
+                Ok(p) => format!("{} ({origin})", p.display()),
+                Err(_) => format!("{raw} ({origin})"),
+            }
+        }
+        (Some(_), None) => format!("{REMOTE_DEFAULT_WORKER_DIR_DISPLAY} (既定・リモート側で展開)"),
+        (Some(_), Some(raw)) => {
+            let origin = dir_origin.unwrap_or("mq.toml の [release.worker].dir");
+            format!("{raw} ({origin}・リモート側で展開)")
+        }
+    };
+
     match hub_rules {
         Err(err_msg) => (
             !w.enabled,
             format!(
-                "{enabled_str}・backend={backend_str}・hub.toml エラーのため解決不可 ({err_msg})・daily_limit={}{machine_part}",
+                "{enabled_str}・backend={backend_str}・hub.toml エラーのため解決不可 ({err_msg})・daily_limit={}{machine_part}・dir={dir_desc}",
                 w.daily_limit
             ),
         ),
@@ -1483,7 +1508,7 @@ fn format_doctor_worker(
             (
                 !w.enabled || ready,
                 format!(
-                    "{enabled_str}・backend={backend_str}・cli={cli_desc}・model={model_desc}・effort={effort_desc}・daily_limit={}{machine_part}",
+                    "{enabled_str}・backend={backend_str}・cli={cli_desc}・model={model_desc}・effort={effort_desc}・daily_limit={}{machine_part}・dir={dir_desc}",
                     w.daily_limit
                 ),
             )

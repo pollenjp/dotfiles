@@ -9,14 +9,14 @@ herdr-app の同梱の spaces mod を写し、会話の端末がいる space の
 | もの | 置き場所 (dotfiles) |
 | --- | --- |
 | mod (`main.js`・`marks.js`・`mod.json`。herdr-app が読むファイルだけを置く) | `win/herdr-app/mods/pjp-spaces/` |
-| 印の計算 (`marks.js`) の写し | `win/herdr-app/mods/pjp-convo-tree/marks.js` (会話の木のタブの mod。mod のフォルダの外は import できないので同じ中身を置く) |
+| 印の計算 (`marks.js`) の写し | `win/herdr-app/mods/pjp-convo-tree/marks.js` (ConvTree のタブの mod。mod のフォルダの外は import できないので同じ中身を置く) |
 | 写した元 (同梱の spaces。今は herdr-app 0.1.18 の版。改行は LF) | `win/herdr-app/upstream/spaces/` |
 | test | `win/herdr-app/pjp-spaces.test.mjs` (CI の workflow pjp-spaces も流す) |
 
 - 配るのは Windows の runner の手順 `herdr-app-pjp-spaces` (Linux は setup の `bootstrap-herdr-app`)。home の `mods\pjp-spaces\` へ写し、
   layout の sidebar の spaces の block を `"pjp-spaces"` に替える (`win/README.md` の「herdr-app の印 (pjp-spaces)」)。手で写さず、dotfiles の PR を
   merge した後の `dotfiles --self-update apply` で配る
-- 印の計算は `marks.js`、描くのは `main.js`。`marks.js` を直したら、会話の木の mod へ写す
+- 印の計算は `marks.js`、描くのは `main.js`。`marks.js` を直したら、ConvTree の mod へ写す
   (`cp win/herdr-app/mods/pjp-spaces/marks.js win/herdr-app/mods/pjp-convo-tree/marks.js`。同じかは試験が見る)
 - pjp-spaces の無い herdr-app では、親子・子の数・動いている子を Agents 欄 (hc の親子の木) で見る
 
@@ -204,7 +204,7 @@ tr -d '\r' <"$new/mod.json" >win/herdr-app/upstream/spaces/mod.json
 ## 直したら
 
 - `node --test win/herdr-app/pjp-spaces.test.mjs win/herdr-app/pjp-convo-tree.test.mjs` (dotfiles の root で。CI の workflow pjp-spaces も
-  流す): 印の計算 (`spaceMarks`) と、偽の要素で `render` を通した行の形 (高さ・2 行目と動画の行の文字・ホバー・rail・props) と、会話の木の
+  流す): 印の計算 (`spaceMarks`) と、偽の要素で `render` を通した行の形 (高さ・2 行目と動画の行の文字・ホバー・rail・props) と、ConvTree の
   `marks.js` が写しと同じかを見る
 - 型 (herdr-app の型が手元にあるとき): herdr-app が mod のフォルダに書く `gpui-kit.d.ts` (herdr の型も入る) を `main.js` と同じ
   一時ディレクトリに写し、次の tsconfig で `tsc -p <dir>/tsconfig.json` (tsc は dotfiles の devShell に無い。手元に無ければこの確かめを

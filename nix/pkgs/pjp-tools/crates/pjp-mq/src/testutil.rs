@@ -550,6 +550,12 @@ pub struct State {
     pub crash_after_orca_create: bool,
     /// `hc run` の argv。
     pub runs: Vec<Vec<String>>,
+    /// `hc exec` の argv。
+    pub hc_exec_calls: Vec<Vec<String>>,
+    /// `hc exec` が返す stdout (None なら既定の `"/remote/home/.local/state/pjp/mq/worker\n"`)。
+    pub hc_exec_stdout: Option<String>,
+    /// `hc exec` のコマンド失敗 stderr (Some なら code=1 で失敗を返す)。
+    pub hc_exec_error: Option<String>,
     /// `hc run` が落ちる文 (None なら通る)。
     pub hc_run_error: Option<String>,
     /// `hc label` が落ちる文 (None なら通る)。
@@ -1268,6 +1274,25 @@ impl State {
             }
             ["hc", "read", _, "--lines", "0", "--json"] => ok(r#"{"text":"❯ ","complete":true}"#),
             ["hc", "server", "status", "--json"] => ok(r#"{"pid":1,"version":"0.1.23"}"#),
+            ["hc", "exec", "--json", ..] => {
+                s.hc_exec_calls.push(argv.to_vec());
+                if let Some(e) = &s.hc_exec_error {
+                    let b64_err = b64_encode(e.as_bytes());
+                    return ok(
+                        &json!({"code": 1, "stdout": "", "stderr": b64_err, "timed_out": false})
+                            .to_string(),
+                    );
+                }
+                let stdout = s
+                    .hc_exec_stdout
+                    .as_deref()
+                    .unwrap_or("/remote/home/.local/state/pjp/mq/worker\n");
+                let b64_out = b64_encode(stdout.as_bytes());
+                ok(
+                    &json!({"code": 0, "stdout": b64_out, "stderr": "", "timed_out": false})
+                        .to_string(),
+                )
+            }
             ["hc", "run", ..] => {
                 s.runs.push(argv.to_vec());
                 if s.hc_run_timeout {
@@ -1414,4 +1439,29 @@ impl State {
             _ => fail(127, &format!("偽物が知らないコマンド: {}", a.join(" "))),
         }
     }
+}
+
+/// テスト用の最小 RFC 4648 base64 エンコーダ (`hc exec --json` 模擬用)。
+fn b64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
+        let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(char::from(TABLE[((n >> 18) & 0x3f) as usize]));
+        out.push(char::from(TABLE[((n >> 12) & 0x3f) as usize]));
+        if chunk.len() > 1 {
+            out.push(char::from(TABLE[((n >> 6) & 0x3f) as usize]));
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(char::from(TABLE[(n & 0x3f) as usize]));
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }

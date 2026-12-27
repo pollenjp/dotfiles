@@ -989,6 +989,50 @@ default_effort = "xhigh"
         ),
         "{out}"
     );
+    // 既定のワーカー起動ディレクトリも doctor に表示される
+    let expected_default_dir = f.state().join("mq").join("worker").display().to_string();
+    assert!(
+        out.contains(&format!("dir={expected_default_dir} (既定)")),
+        "{out}"
+    );
+
+    // 6. 手元 mq.toml で [release.worker].dir を上書きすると解決済み dir と由来が doctor に表示される
+    std::fs::remove_file(&hub_path).unwrap();
+    let custom_dir = f.state().parent().unwrap().join("custom-mq-worker");
+    std::fs::write(
+        &mq_path,
+        format!(
+            "schema = 1\n[release.worker]\ncli = \"agy\"\nmodel = \"default\"\ndir = {:?}\n",
+            custom_dir.display().to_string()
+        ),
+    )
+    .unwrap();
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains(&format!(
+            "dir={} (手元の全体の設定 (厳格化))",
+            custom_dir.display()
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains("release.worker.dir ← 手元の全体の設定 (厳格化)"),
+        "{out}"
+    );
+
+    // 7. リモート machine 指定時はリモート側展開の案内を doctor に表示する
+    std::fs::write(
+        &mq_path,
+        "schema = 1\n[release.worker]\ncli = \"agy\"\nmodel = \"default\"\nmachine = \"box-a\"\ndir = \"~/remote-mq\"\n",
+    )
+    .unwrap();
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("dir=~/remote-mq (手元の全体の設定 (厳格化)・リモート側で展開)"),
+        "{out}"
+    );
 }
 
 #[test]

@@ -20,10 +20,10 @@
 #     --dry-run は何も書かない
 #   - ハブ: pjp-spaces を置き、表示が main なら herdr-app do layout.clone を 1 回打って layouts/pjp-main.json を作る。sheet-side の spaces の
 #     部分は pjp-spaces にして props.part を外し、sidebar-lists は stack (active は convo・header は pjp-sidebar-tabs) にして、一番左に spaces の
-#     大きさを写した会話の木 (pjp-convo-tree) を足す。clone が書いた cloned_from は残し、数の書き方 (90.0) が違っても同じ形とみる。2 回目は
+#     大きさを写した ConvTree (pjp-convo-tree) と MQ (pjp-mq-sidebar) を足す。clone が書いた cloned_from は残し、数の書き方 (90.0) が違っても同じ形とみる。2 回目は
 #     clone を打たず同じ形。main が変わったら変わった node を出して書き直し、手で直したら警告して残す (--force で上書き)。前に作って今は
 #     無ければ、mod も layout も置き直さない。表示が main でなければ作らない。clone が落ちたら警告。0.1.18 までの main (mod spaces) は名前
-#     だけ替える。タブの mod が無ければ column のまま、会話の木の mod の place が none でなければ会話の木を足さずに警告する。同梱の main が
+#     だけ替える。タブの mod が無ければ column のまま、ConvTree・MQ の mod の place が none でなければ足さずに警告する。同梱の main が
 #     無ければ mod も置かない。--dry-run は clone を打たない
 #   - キー: repo のキーを section の末尾に repo の順で足し、無い section は末尾に作り、ほかのキー・section の順と制御文字の値を残す。
 #     keys.defaults.json の既定の値は書き換える。書く前の中身を控えに写し、記録 ({"version":1,"files":{…}}) を書く。2 回目は書かない。
@@ -79,6 +79,8 @@ put "${src}/mods/pjp-sidebar-tabs/mod.json" '{"place":"none"}'
 put "${src}/mods/pjp-sidebar-tabs/main.js" $'// tabs\n'
 put "${src}/mods/pjp-convo-tree/mod.json" '{"place":"none"}'
 put "${src}/mods/pjp-convo-tree/main.js" $'// tree\n'
+put "${src}/mods/pjp-mq-sidebar/mod.json" '{"place":"none"}'
+put "${src}/mods/pjp-mq-sidebar/main.js" $'// mq\n'
 put "${src}/mods/pjp-spaces/mod.json" '{"place":"none"}'
 put "${src}/mods/pjp-spaces/main.js" $'// spaces v1\n'
 put "${src}/mods/pjp-spaces/marks.js" $'// marks\n'
@@ -263,7 +265,7 @@ printf '%s' "${default_keys}" >"${app}/keys.json"
 run
 rec="${state}/herdr-app-mods.deployed.json"
 deployed=$(cd "${app}/mods" && find . -type f | sed 's|^\./||' | sort | tr '\n' ' ')
-want_deployed="alpha/lib/util.js alpha/main.js alpha/mod.json pjp-convo-tree/main.js pjp-convo-tree/mod.json pjp-sidebar-tabs/main.js pjp-sidebar-tabs/mod.json "
+want_deployed="alpha/lib/util.js alpha/main.js alpha/mod.json pjp-convo-tree/main.js pjp-convo-tree/mod.json pjp-mq-sidebar/main.js pjp-mq-sidebar/mod.json pjp-sidebar-tabs/main.js pjp-sidebar-tabs/mod.json "
 if [[ ${rc} == 0 && ${deployed} == "${want_deployed}" ]] && cmp -s "${src}/mods/alpha/lib/util.js" "${app}/mods/alpha/lib/util.js"; then
   ok "mod のファイルを同じパスへ置く (pjp-spaces・. で始まる名前・gpui-kit.d.ts・jsconfig.json は置かない)"
 else
@@ -276,7 +278,7 @@ else
   ng "置く順" "${order}"
 fi
 if [[ $(jq -r --arg k "${app}/mods/alpha/main.js" '.[$k]' "${rec}") == "$(sha "${src}/mods/alpha/main.js")" ]] \
-  && [[ $(jq 'length' "${rec}") == 7 ]] && [[ $(jq -S . "${rec}") == "$(cat "${rec}")" ]]; then
+  && [[ $(jq 'length' "${rec}") == 9 ]] && [[ $(jq -S . "${rec}") == "$(cat "${rec}")" ]]; then
   ok "記録は置き先のパスと sha256 (キーの順に並べた 2 字下げ)"
 else
   ng "mod の記録" "$(cat "${rec}")"
@@ -286,7 +288,7 @@ fi
 printf 'generated\n' >"${app}/mods/alpha/gpui-kit.d.ts"
 printf '{"user": true}\n' >"${app}/mods/alpha/jsconfig.json"
 run
-if [[ ${out} == *"mod: 追加 0 / 更新 0 / 削除 0 / 同じ 7 / 飛ばした 0"* && $(cat "${app}/mods/alpha/gpui-kit.d.ts") == generated && $(cat "${app}/mods/alpha/jsconfig.json") == '{"user": true}' ]]; then
+if [[ ${out} == *"mod: 追加 0 / 更新 0 / 削除 0 / 同じ 9 / 飛ばした 0"* && $(cat "${app}/mods/alpha/gpui-kit.d.ts") == generated && $(cat "${app}/mods/alpha/jsconfig.json") == '{"user": true}' ]]; then
   ok "2 回目は全部同じで、herdr-app が書いた gpui-kit.d.ts・jsconfig.json に触らない"
 else
   ng "mod の 2 回目" "${out}"
@@ -321,7 +323,7 @@ fi
 # 同じ中身で記録が無ければ記録だけ作る
 rm -f "${rec}"
 run
-if [[ ${out} == *"mod: 追加 0 / 更新 0 / 削除 0 / 同じ 7 / 飛ばした 0"* && $(jq 'length' "${rec}") == 7 ]]; then
+if [[ ${out} == *"mod: 追加 0 / 更新 0 / 削除 0 / 同じ 9 / 飛ばした 0"* && $(jq 'length' "${rec}") == 9 ]]; then
   ok "同じ中身で記録が無ければ、記録だけ作る (手で置いた同じ中身を引き取る)"
 else
   ng "記録だけ作る" "out=${out} rec=$(cat "${rec}" 2>/dev/null)"
@@ -385,9 +387,9 @@ hub_case hub "${main_v1}"
 run
 layout="${app}/layouts/pjp-main.json"
 lists=$(jq -c '.. | objects | select(.id? == "sidebar-lists")' "${layout}" 2>/dev/null)
-want_lists='{"id":"sidebar-lists","type":"stack","active":"convo","header":{"content":{"mod":"pjp-sidebar-tabs","props":{"stack":"sidebar-lists"}},"height":36},"divider":{"width":1,"color":"border"},"children":[{"id":"convo","type":"block","size":{"weight":1},"min":90,"content":{"mod":"pjp-convo-tree"}},{"id":"spaces","type":"block","size":{"weight":1},"min":90,"content":{"mod":"pjp-spaces"}},{"id":"agents","type":"block","size":{"weight":1},"min":90,"content":{"mod":"sheet-side","props":{"part":"agents"}}}]}'
+want_lists='{"id":"sidebar-lists","type":"stack","active":"convo","header":{"content":{"mod":"pjp-sidebar-tabs","props":{"stack":"sidebar-lists"}},"height":36},"divider":{"width":1,"color":"border"},"children":[{"id":"convo","type":"block","size":{"weight":1},"min":90,"content":{"mod":"pjp-convo-tree"}},{"id":"mq","type":"block","size":{"weight":1},"min":90,"content":{"mod":"pjp-mq-sidebar"}},{"id":"spaces","type":"block","size":{"weight":1},"min":90,"content":{"mod":"pjp-spaces"}},{"id":"agents","type":"block","size":{"weight":1},"min":90,"content":{"mod":"sheet-side","props":{"part":"agents"}}}]}'
 if [[ ${rc} == 0 && ${lists} == "${want_lists}" ]]; then
-  ok "sidebar-lists をタブの stack にし、一番左に会話の木、spaces は pjp-spaces (props.part を外す)"
+  ok "sidebar-lists をタブの stack にし、左から ConvTree・MQ、spaces は pjp-spaces (props.part を外す)"
 else
   ng "pjp-main の sidebar-lists" "rc=${rc} lists=${lists} err=${err}"
 fi
@@ -476,7 +478,7 @@ else
   ng "0.1.18 の main" "spaces=${spaces_block} err=${err}"
 fi
 
-# タブの mod が無ければ column のまま、会話の木の place が none でなければ会話の木を足さない
+# タブの mod が無ければ column のまま、ConvTree・MQ の place が none でなければ足さない
 hub_case hub-notabs "${main_v1}"
 printf '%s\n' '{"hub":true,"mods":false,"version":1}' >"${state}/herdr-app.json"
 run
@@ -494,11 +496,22 @@ cp "${src}/mods/pjp-convo-tree/mod.json" "${case_dir}/tree-mod.json"
 printf '{"place":"left"}' >"${src}/mods/pjp-convo-tree/mod.json"
 run
 cp "${case_dir}/tree-mod.json" "${src}/mods/pjp-convo-tree/mod.json"
-if [[ $(jq -c '[.. | objects | select(.id? == "sidebar-lists") | .active, ([.children[].id] | join(","))]' "${app}/layouts/pjp-main.json") == '["spaces","spaces,agents"]' ]] \
-  && grep -q 'sidebar-lists に会話の木のタブを足さない (置いた pjp-convo-tree の mod.json の place が none でない (left)' "${warnings}"; then
-  ok "会話の木の mod の place が none でなければ、タブは Spaces と Agents だけにして警告する"
+if [[ $(jq -c '[.. | objects | select(.id? == "sidebar-lists") | .active, ([.children[].id] | join(","))]' "${app}/layouts/pjp-main.json") == '["spaces","mq,spaces,agents"]' ]] \
+  && grep -q 'sidebar-lists に ConvTree のタブを足さない (置いた pjp-convo-tree の mod.json の place が none でない (left)' "${warnings}"; then
+  ok "ConvTree の mod の place が none でなければ、active は spaces にして ConvTree を足さずに警告する"
 else
-  ng "会話の木の place" "warnings=$(cat "${warnings}")"
+  ng "ConvTree の place" "warnings=$(cat "${warnings}")"
+fi
+hub_case hub-nomq "${main_v1}"
+cp "${src}/mods/pjp-mq-sidebar/mod.json" "${case_dir}/mq-mod.json"
+printf '{"place":"left"}' >"${src}/mods/pjp-mq-sidebar/mod.json"
+run
+cp "${case_dir}/mq-mod.json" "${src}/mods/pjp-mq-sidebar/mod.json"
+if [[ $(jq -c '[.. | objects | select(.id? == "sidebar-lists") | .active, ([.children[].id] | join(","))]' "${app}/layouts/pjp-main.json") == '["convo","convo,spaces,agents"]' ]] \
+  && grep -q 'sidebar-lists に MQ のタブを足さない (置いた pjp-mq-sidebar の mod.json の place が none でない (left)' "${warnings}"; then
+  ok "MQ の mod の place が none でなければ、MQ を足さずに警告する"
+else
+  ng "MQ の place" "warnings=$(cat "${warnings}")"
 fi
 
 # 同梱の main が無ければ mod も置かない。--dry-run は clone を打たない

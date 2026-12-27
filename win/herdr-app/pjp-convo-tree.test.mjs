@@ -4,7 +4,7 @@
 //   node --test win/herdr-app/pjp-convo-tree.test.mjs
 //
 // CI の workflow pjp-spaces が流す。pjp-spaces.test.mjs と同じく、一時ディレクトリの node_modules に gpui-kit・gpui-base・herdr の偽物を置き、
-// mod のファイルを写して読む。見た目 (並び・色・線) は herdr-app で確かめる (win/README.md の「会話の木 (pjp-convo-tree)」)。
+// mod のファイルを写して読む。見た目 (並び・色・線) は herdr-app で確かめる (win/README.md の「ConvTree (pjp-convo-tree)」)。
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -939,61 +939,128 @@ test("ConvoTree は初回描画で既定 ~/.herdr/worktrees を同期的に効�
   assert.equal(findId(after, "space-scust").props.bg, "#raised");
 });
 
+test("pjp.role=mq-worker のみ (と space.new 既定の空 shell) の space は ConvTree の「その他」とチケット寄せから除外する (別コマンド同居時は残す)", () => {
+  const w = world();
+  const NVIM = { key: "nvim", name: "Neovim", icon: "icons/nvim.svg", tint: false, shell: false, agent: false };
+  // 純粋な mq-worker のみ
+  w.spaces.push(space("smq1", "TKT-1 mq-release-1", { machine: "wsl1" }));
+  w.terminals.push(term("wsl1/tmq1", { space: "smq1", role: "mq-worker", program: CLAUDE, status: "working" }));
+  w.panes.push(pane("wsl1/pmq1", "wsl1/smq1-tab1", { terminal: "wsl1/tmq1", program: CLAUDE, status: "working" }));
+  // mq-worker + space.new 既定の空 shell (pwsh)
+  w.spaces.push(space("smq2", "mq-release-2", { machine: "wsl1" }));
+  w.terminals.push(
+    term("wsl1/tmq2s", { space: "smq2", program: PWSH }),
+    term("wsl1/tmq2", { space: "smq2", role: "mq-worker", program: CLAUDE, status: "working" }),
+  );
+  w.panes.push(
+    pane("wsl1/pmq2s", "wsl1/smq2-tab1", { terminal: "wsl1/tmq2s", program: PWSH }),
+    pane("wsl1/pmq2", "wsl1/smq2-tab1", { terminal: "wsl1/tmq2", program: CLAUDE, status: "working" }),
+  );
+  // mq-worker + ユーザーが開いた非 shell コマンド (nvim): MQ 専用ではないので「その他」に残す
+  w.spaces.push(space("smq3", "mq-mixed", { machine: "wsl1" }));
+  w.terminals.push(
+    term("wsl1/tmq3", { space: "smq3", role: "mq-worker", program: CLAUDE, status: "working" }),
+    term("wsl1/tmq3u", { space: "smq3", program: NVIM }),
+  );
+  w.panes.push(
+    pane("wsl1/pmq3", "wsl1/smq3-tab1", { terminal: "wsl1/tmq3", program: CLAUDE, status: "working" }),
+    pane("wsl1/pmq3u", "wsl1/smq3-tab1", { terminal: "wsl1/tmq3u", program: NVIM }),
+  );
+  const t = build(w);
+  const allSpaces = [...outline(t.groups[0].children), ...outline(t.other.children)];
+  assert.ok(!allSpaces.some((l) => l.includes("wsl1/smq1")), "チケット ID 付きの mq-worker 専用 space も寄せず除外する");
+  assert.ok(!allSpaces.some((l) => l.includes("wsl1/smq2")), "mq-worker + 空 shell の space は除外する");
+  assert.deepEqual(
+    t.other.children.map((n) => n.space.id),
+    ["sx", "wsl1/smq3"],
+    "非 shell コマンドが同居する space はその他に残す",
+  );
+});
+
 // ---- pjp-sidebar-tabs のキーの命令 --------------------------------------------------------------------------------
 
-test("pjp-sidebar-tabs: prev・next は出ている子の 1 つ左・右 (端で回らない。隠れた子は飛ばす)", () => {
-  const node = { id: "sidebar-lists", active: "spaces", children: [{ id: "convo" }, { id: "spaces" }, { id: "agents" }] };
-  assert.equal(tabs.stepTo(node, "prev"), "convo");
+test("pjp-sidebar-tabs: prev・next は出ている子の 1 つ左・右 (4 タブでも端で回らない。隠れた子は飛ばす)", () => {
+  const node = { id: "sidebar-lists", active: "spaces", children: [{ id: "convo" }, { id: "mq" }, { id: "spaces" }, { id: "agents" }] };
+  assert.equal(tabs.stepTo(node, "prev"), "mq");
   assert.equal(tabs.stepTo(node, "next"), "agents");
   assert.equal(tabs.stepTo({ ...node, active: "convo" }, "prev"), null);
+  assert.equal(tabs.stepTo({ ...node, active: "convo" }, "next"), "mq");
   assert.equal(tabs.stepTo({ ...node, active: "agents" }, "next"), null);
-  assert.equal(tabs.stepTo({ ...node, children: [{ id: "convo" }, { id: "spaces", hidden: true }, { id: "agents" }], active: "convo" }, "next"), "agents");
+  assert.equal(tabs.stepTo({ ...node, children: [{ id: "convo" }, { id: "mq", hidden: true }, { id: "spaces" }, { id: "agents" }], active: "convo" }, "next"), "spaces");
   assert.equal(tabs.stepTo(node, "other"), null);
   // active が無ければ最初の子 (herdr-app の active_child と同じ) から
-  assert.equal(tabs.stepTo({ ...node, active: undefined }, "next"), "spaces");
+  assert.equal(tabs.stepTo({ ...node, active: undefined }, "next"), "mq");
 });
 
 test("pjp-sidebar-tabs: 命令を受けると layout.select を打つ", async () => {
-  const layout = { id: "root", children: [{ id: "sidebar", size: { px: 268 }, children: [{ id: "sidebar-lists", active: "convo", children: [{ id: "convo" }, { id: "spaces" }, { id: "agents" }] }] }] };
+  const layout = { id: "root", children: [{ id: "sidebar", size: { px: 268 }, children: [{ id: "sidebar-lists", active: "convo", children: [{ id: "convo" }, { id: "mq" }, { id: "spaces" }, { id: "agents" }] }] }] };
   globalThis.__herdr = { spaces: [], shared: {}, ran: [], hc: [], layout, props: { stack: "sidebar-lists" }, commands: [Promise.resolve("next")] };
   let loop;
   new tabs.default().init({}, { spawn: (f) => (loop = f({ notify() {} })) });
   await new Promise((r) => setImmediate(r));
-  assert.deepEqual(globalThis.__herdr.ran, [["layout.select", { stack: "sidebar-lists", child: "spaces" }]]);
+  assert.deepEqual(globalThis.__herdr.ran, [["layout.select", { stack: "sidebar-lists", child: "mq" }]]);
   assert.ok(loop);
 });
 
-test("pjp-sidebar-tabs: 会話の木のタブは名前とアイコン、rail で 3 つのタブは小さくする", () => {
-  const layout = (px) => ({
+test("pjp-sidebar-tabs: ConvTree と MQ のタブは名前とアイコン、rail は 3 タブ 13px / 4 タブ 10px で収まり MQ 赤バッジが出る", () => {
+  const layout = (px, children) => ({
     id: "root",
-    children: [{ id: "sidebar", size: { px }, children: [{ id: "sidebar-lists", active: "convo", children: [{ id: "convo" }, { id: "spaces" }, { id: "agents" }] }] }],
+    children: [{ id: "sidebar", size: { px }, children: [{ id: "sidebar-lists", active: "convo", children }] }],
   });
-  globalThis.__herdr = { spaces: [], shared: {}, ran: [], hc: [], agents: [], layout: layout(268), props: { stack: "sidebar-lists" } };
+  const three = [{ id: "convo" }, { id: "spaces" }, { id: "agents" }];
+  const four = [{ id: "convo" }, { id: "mq" }, { id: "spaces" }, { id: "agents" }];
+  globalThis.__herdr = {
+    spaces: [],
+    terminals: [
+      term("t-w1", { role: "mq-worker", program: CLAUDE, status: "blocked" }),
+      term("t-h1", { role: "hub", labels: { "pjp.mq": JSON.stringify({ state: "action", count: 1, text: "conflict" }) } }),
+    ],
+    shared: { "pjp.mq.attention": 2 },
+    ran: [],
+    hc: [],
+    agents: [],
+    layout: layout(268, four),
+    props: { stack: "sidebar-lists" },
+  };
   const view = new tabs.default();
   const wide = view.render();
-  assert.ok(texts(findId(wide, "tab-convo")).includes("会話の木"));
+  assert.ok(texts(findId(wide, "tab-convo")).includes("ConvTree"));
   assert.ok([...walk(wide)].some((n) => n.kind === "svg" && n.arg === "mods/pjp-sidebar-tabs/tree.svg"));
-  globalThis.__herdr.layout = layout(44);
-  const rail = view.render();
-  assert.equal(findId(rail, "tab-convo").props.size, 13);
+  assert.ok([...walk(wide)].some((n) => n.kind === "svg" && n.arg === "mods/pjp-sidebar-tabs/mq.svg"));
+  // mqBadgeCount: blocked worker 1 + max(action terminal 1, shared 2) = 3
+  assert.equal(tabs.mqBadgeCount(globalThis.__herdr.terminals, 2), 3);
+  assert.equal(tabs.mqBadgeCount(globalThis.__herdr.terminals, undefined), 2, "MQ タブ未展開でも terminals() から拾う");
+  assert.equal(findId(wide, "tab-mq").props.tooltip, "MQ · 要対応 3");
+  assert.ok(texts(findId(wide, "tab-mq")).includes("3"));
+
+  // rail 幅: 3 タブは 13px (41px)、4 タブは 10px (43px <= 44px)
+  assert.deepEqual(tabs.railSpec(2), { cell: 20, icon: 14, gap: 2 });
+  assert.deepEqual(tabs.railSpec(3), { cell: 13, icon: 10, gap: 1 });
+  assert.deepEqual(tabs.railSpec(4), { cell: 10, icon: 8, gap: 1 });
+  globalThis.__herdr.layout = layout(44, three);
+  assert.equal(findId(view.render(), "tab-convo").props.size, 13);
+  globalThis.__herdr.layout = layout(44, four);
+  assert.equal(findId(view.render(), "tab-convo").props.size, 10);
+  assert.equal(findId(view.render(), "tab-mq").props.size, 10);
 });
 
 // ---- pjp-sidebar-tabs の上下移動ディスパッチ -----------------------------------------------------------------------
 
-test("pjp-sidebar-tabs: routeNav は会話の木表示中のみ pjp-convo-tree へ委譲し、他タブ・stack 不在時は既存の space/agent 移動へ回す", () => {
-  const mk = (active, children = [{ id: "convo" }, { id: "spaces" }, { id: "agents" }]) => ({ id: "sidebar-lists", active, children });
-  // 会話の木表示中 (明示 active / active 省略で先頭が convo)
+test("pjp-sidebar-tabs: routeNav は ConvTree 表示中のみ pjp-convo-tree へ委譲し、MQ 含む他タブ・stack 不在時は既存の space/agent 移動へ回す", () => {
+  const mk = (active, children = [{ id: "convo" }, { id: "mq" }, { id: "spaces" }, { id: "agents" }]) => ({ id: "sidebar-lists", active, children });
+  // ConvTree 表示中 (明示 active / active 省略で先頭が convo)
   for (const node of [mk("convo"), mk(undefined)]) {
     assert.equal(tabs.routeNav(node, "root-prev"), "pjp-convo-tree.root-prev");
     assert.equal(tabs.routeNav(node, "root-next"), "pjp-convo-tree.root-next");
     assert.equal(tabs.routeNav(node, "item-prev"), "pjp-convo-tree.item-prev");
     assert.equal(tabs.routeNav(node, "item-next"), "pjp-convo-tree.item-next");
   }
-  // 別タブ表示中・convo 非表示・convo 不在・stack 不在
+  // 別タブ (mq・spaces・agents) 表示中・convo 非表示・convo 不在・stack 不在
   for (const node of [
+    mk("mq"),
     mk("spaces"),
     mk("agents"),
-    mk("convo", [{ id: "convo", hidden: true }, { id: "spaces" }, { id: "agents" }]),
+    mk("convo", [{ id: "convo", hidden: true }, { id: "mq" }, { id: "spaces" }, { id: "agents" }]),
     mk("spaces", [{ id: "spaces" }, { id: "agents" }]),
     null,
   ]) {

@@ -1241,6 +1241,8 @@ pub struct ReleaseWorkerConfig {
     pub machine: Option<String>,
     /// 起動バックエンド (`auto` 既定・`hc`・`orca`)。
     pub backend: WorkerBackend,
+    /// `hc` ワーカーの起動ディレクトリ (手元の `~/.config/pjp/mq.toml` のみで指定可。省略時は `<state>/pjp/mq/worker`)。
+    pub dir: Option<String>,
 }
 
 impl Default for ReleaseWorkerConfig {
@@ -1254,6 +1256,7 @@ impl Default for ReleaseWorkerConfig {
             effort_explicit: false,
             machine: None,
             backend: WorkerBackend::Auto,
+            dir: None,
         }
     }
 }
@@ -1445,8 +1448,8 @@ const RELEASE_KEYS: [&str; 14] = [
     "worker",
     "allowed_pr_authors",
 ];
-/// `[release.worker]` に書けるキー。
-const RELEASE_WORKER_KEYS: [&str; 7] = [
+/// `[release.worker]` に書けるキー (`dir` は手元の `~/.config/pjp/mq.toml` のみ許可し、repo 側 `.pjp/mq.toml` では拒否する)。
+const RELEASE_WORKER_KEYS: [&str; 8] = [
     "enabled",
     "daily_limit",
     "cli",
@@ -1454,6 +1457,7 @@ const RELEASE_WORKER_KEYS: [&str; 7] = [
     "effort",
     "machine",
     "backend",
+    "dir",
 ];
 /// `[mirror]` に書けるキー。
 const MIRROR_KEYS: [&str; 3] = ["enabled", "label_prefix", "allowed_actors"];
@@ -1490,6 +1494,7 @@ struct Layer {
     worker_effort: Option<WorkerEffort>,
     worker_machine: Option<String>,
     worker_backend: Option<WorkerBackend>,
+    worker_dir: Option<String>,
     mirror_enabled: Option<bool>,
     mirror_label_prefix: Option<String>,
     mirror_allowed_actors: Option<Vec<String>>,
@@ -1645,6 +1650,40 @@ fn worker_model_text(t: &toml::Table, at: &str, key: &str) -> Result<Option<Stri
         .map(|s| {
             pjp_hc_child::child::rules::validate_model(s, &format!("{at} の {key}"))
                 .map(str::to_owned)
+        })
+        .transpose()
+}
+
+/// `[release.worker].dir` のパス検証 (絶対パスまたは `~` / `~/` / `~\` のみ許可。空・512 文字超・先頭 `-`・`..`・制御文字・相対パス・`~user` は拒否)。
+fn worker_dir_text(t: &toml::Table, at: &str, key: &str) -> Result<Option<String>> {
+    text(t, at, key)?
+        .map(|s| {
+            let s = s.trim();
+            let has_dotdot = s.split(['/', '\\']).any(|part| part == "..");
+            let is_tilde = s == "~" || s.starts_with("~/") || s.starts_with("~\\");
+            let is_abs_unix = s.starts_with('/');
+            let is_abs_win = {
+                let b = s.as_bytes();
+                b.len() >= 3
+                    && b[0].is_ascii_alphabetic()
+                    && b[1] == b':'
+                    && matches!(b[2], b'/' | b'\\')
+            } || s.starts_with("\\\\");
+            let bad = s.is_empty()
+                || s.chars().count() > 512
+                || s.starts_with('-')
+                || has_dotdot
+                || s.chars().any(char::is_control)
+                || !(is_tilde || is_abs_unix || is_abs_win);
+            if bad {
+                Err(bad_value(
+                    at,
+                    key,
+                    "絶対パスまたは ~/... の形式 (空・制御文字・先頭 -・..・相対パスは不可) にする",
+                ))
+            } else {
+                Ok(s.to_owned())
+            }
         })
         .transpose()
 }
@@ -1833,6 +1872,7 @@ impl Layer {
                     WorkerBackend::from_name,
                     &WorkerBackend::ALL.map(WorkerBackend::name),
                 )?;
+                out.worker_dir = worker_dir_text(w, wat, "dir")?;
             }
         }
         if let Some(mir) = sub(t, at, "mirror")? {
@@ -1868,8 +1908,8 @@ pub const REPO_CONFIG: &str = ".pjp/mq.toml";
 /// 組み込み既定の由来名。
 pub const BUILTIN_ORIGIN: &str = "組み込み既定";
 
-/// 設定の全 29 キー (表示の順)。
-const ALL_CONFIG_KEYS: [&str; 29] = [
+/// 設定の全 30 キー (表示の順)。
+const ALL_CONFIG_KEYS: [&str; 30] = [
     "merge.mode",
     "merge.method",
     "merge.advisory_checks",
@@ -1896,6 +1936,7 @@ const ALL_CONFIG_KEYS: [&str; 29] = [
     "release.worker.effort",
     "release.worker.machine",
     "release.worker.backend",
+    "release.worker.dir",
     "mirror.enabled",
     "mirror.label_prefix",
     "mirror.allowed_actors",
@@ -2027,6 +2068,10 @@ fn overlay_layer(
         c.release.worker.backend = v;
         mark("release.worker.backend");
     }
+    if let Some(v) = &l.worker_dir {
+        c.release.worker.dir = Some(v.clone());
+        mark("release.worker.dir");
+    }
     if let Some(v) = l.mirror_enabled {
         c.mirror.enabled = v;
         mark("mirror.enabled");
@@ -2044,7 +2089,13 @@ fn overlay_layer(
 fn parse_repo_layer(content: &str) -> Result<Layer> {
     let t = read_toml(content, REPO_CONFIG)?;
     only_keys(&t, REPO_CONFIG, &["schema", "merge", "release", "mirror"])?;
-    Layer::read(&t, REPO_CONFIG)
+    let l = Layer::read(&t, REPO_CONFIG)?;
+    if l.worker_dir.is_some() {
+        return Err(Error::config(format!(
+            "{REPO_CONFIG} の [release.worker].dir は指定できません (ワーカーの起動ディレクトリは手元の ~/.config/pjp/mq.toml でのみ指定する)"
+        )));
+    }
+    Ok(l)
 }
 
 /// repo の `.pjp/mq.toml` の中身 (無ければ None) を、既定の値に重ねる。
@@ -2942,6 +2993,20 @@ fn tighten(
         }
         _ => {}
     }
+    if let Some(d) = &l.worker_dir {
+        match &c.release.worker.dir {
+            None => {
+                c.release.worker.dir = Some(d.clone());
+                record_tight("release.worker.dir", format!("既定 → {d}"));
+            }
+            Some(prev) if prev != d => {
+                let prev = prev.clone();
+                c.release.worker.dir = Some(d.clone());
+                record_tight("release.worker.dir", format!("{prev} → {d}"));
+            }
+            Some(_) => {}
+        }
+    }
     match l.mirror_enabled {
         Some(true) if !c.mirror.enabled => loose(
             "mirror.enabled = true",
@@ -3514,10 +3579,19 @@ mod tests {
             .into_iter()
             .filter(|k| *k != "worker")
             .collect();
+        // `release.worker.dir` は手元 (~/.config/pjp/mq.toml) 専用で repo の .pjp/mq.toml では拒否するため、repo 見本には書かない
+        let repo_worker_keys: Vec<&str> = RELEASE_WORKER_KEYS
+            .into_iter()
+            .filter(|k| *k != "dir")
+            .collect();
+        assert!(
+            !keys.contains("dir"),
+            "repo 見本に dir を書かない: {keys:?}"
+        );
         for k in MERGE_KEYS
             .iter()
             .chain(&scalar_release_keys)
-            .chain(&RELEASE_WORKER_KEYS)
+            .chain(&repo_worker_keys)
             .chain(&MIRROR_KEYS)
             .chain(&["schema"])
         {
@@ -3527,7 +3601,7 @@ mod tests {
         let expected: BTreeSet<&str> = MERGE_KEYS
             .iter()
             .chain(&scalar_release_keys)
-            .chain(&RELEASE_WORKER_KEYS)
+            .chain(&repo_worker_keys)
             .chain(&MIRROR_KEYS)
             .chain(&["schema"])
             .copied()
@@ -4081,6 +4155,131 @@ backend = "hc"
     }
 
     #[test]
+    fn release_worker_dir_is_user_only_and_validated() {
+        let repo = RepoKey::parse("owner/demo-repo").unwrap();
+
+        // repo 側の .pjp/mq.toml で [release.worker].dir を指定すると設定エラー (安全境界)
+        let repo_err = repo_config(Some(
+            "schema = 1\n[release.worker]\ndir = \"~/.local/state/pjp/mq/worker\"\n",
+        ))
+        .unwrap_err();
+        assert!(
+            repo_err.message().contains("[release.worker].dir")
+                && repo_err.message().contains("指定できません"),
+            "{repo_err}"
+        );
+
+        // 3 段階解決 (UserConfig::resolve) でも repo 側 .pjp/mq.toml の dir は拒否される
+        let empty_user = UserConfig::default();
+        let resolve_err = empty_user
+            .resolve(
+                &repo,
+                &RepoConfigSource::Present(
+                    "schema = 1\n[release.worker]\ndir = \"/tmp/evil\"\n".to_owned(),
+                ),
+                &RepoMeta::default(),
+            )
+            .unwrap_err();
+        assert!(
+            resolve_err.message().contains("[release.worker].dir"),
+            "{resolve_err}"
+        );
+
+        // 不正値 (空・空白・相対パス・先頭 -・..・制御文字・~user・512 文字超) は手元設定でも拒否
+        let too_long = format!("/{}", "a".repeat(520));
+        for bad in [
+            "",
+            "   ",
+            "relative/worker",
+            "./worker",
+            "../worker",
+            "/tmp/../etc",
+            "~/../etc",
+            "-bad",
+            "/tmp/a\nb",
+            "~other/worker",
+            &too_long,
+        ] {
+            let toml = format!("schema = 1\n[release.worker]\ndir = {bad:?}\n");
+            let e = UserConfig::parse(&toml, "mq.toml").unwrap_err();
+            assert!(e.message().contains("dir"), "{bad:?}: {e}");
+        }
+
+        // 有効なパス形式 (~ / ~/... / ~\... / Unix 絶対パス / Windows 絶対パス / UNC) を受理
+        for ok_path in [
+            "~",
+            "~/.local/state/pjp/mq/worker",
+            r"~\.local\state\pjp\mq\worker",
+            "/srv/pjp-mq/worker",
+            r"C:\Users\alice\mq-worker",
+            "C:/Users/alice/mq-worker",
+            r"\\server\share\worker",
+        ] {
+            let toml = format!("schema = 1\n[release.worker]\ndir = {ok_path:?}\n");
+            let u = UserConfig::parse(&toml, "mq.toml").unwrap();
+            let resolved = u
+                .resolve(&repo, &RepoConfigSource::Absent, &RepoMeta::default())
+                .unwrap();
+            assert_eq!(resolved.config.release.worker.dir.as_deref(), Some(ok_path));
+        }
+
+        // 手元設定の階層優先順: [[defaults]] < トップレベル [release.worker] < [repos."...".release.worker]
+        let layered = UserConfig::parse(
+            r#"
+schema = 1
+[[defaults]]
+match = ["owner/*"]
+[defaults.release.worker]
+dir = "~/mq-defaults"
+
+[release.worker]
+dir = "~/mq-global"
+
+[repos."owner/demo-repo".release.worker]
+dir = "~/mq-repo"
+"#,
+            "mq.toml",
+        )
+        .unwrap();
+        let meta = RepoMeta {
+            visibility: Some(RepoVisibility::Private),
+            is_fork: Some(false),
+        };
+        let res_demo = layered
+            .resolve(&repo, &RepoConfigSource::Absent, &meta)
+            .unwrap();
+        assert_eq!(
+            res_demo.config.release.worker.dir.as_deref(),
+            Some("~/mq-repo")
+        );
+        assert!(
+            res_demo
+                .origins
+                .get("release.worker.dir")
+                .is_some_and(|o| o.contains("手元のこの repo の設定")),
+            "{:?}",
+            res_demo.origins
+        );
+
+        let other = RepoKey::parse("owner/other-repo").unwrap();
+        let res_other = layered
+            .resolve(&other, &RepoConfigSource::Absent, &meta)
+            .unwrap();
+        assert_eq!(
+            res_other.config.release.worker.dir.as_deref(),
+            Some("~/mq-global")
+        );
+        assert!(
+            res_other
+                .origins
+                .get("release.worker.dir")
+                .is_some_and(|o| o.contains("手元の全体の設定")),
+            "{:?}",
+            res_other.origins
+        );
+    }
+
+    #[test]
     fn worker_daily_and_worker_lease_round_trip() {
         // 旧形式 (worker_daily なし) の circuit.json も後方互換で読める
         let old = json!({
@@ -4450,6 +4649,10 @@ allowed_actors = ["charlie"]
     #[test]
     fn user_mq_template_parses_and_does_not_clobber_configured_repos() {
         let tpl = include_str!("../assets/user-mq.toml");
+        assert!(
+            tpl.contains("# dir = "),
+            "手元見本に [release.worker].dir の例がある"
+        );
         let u = UserConfig::parse(tpl, "user-mq.toml").unwrap();
         assert!(u.defaults.is_empty());
         assert_eq!(u.idle_seconds, Some(crate::worker::IDLE_SECS));

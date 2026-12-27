@@ -2,8 +2,9 @@ name: pjp-spaces
 
 # ハブの herdr-app の mod pjp-spaces (win/herdr-app/mods/pjp-spaces/。runner の手順 herdr-app-pjp-spaces が herdrHub のホストに置く) の印の
 # 計算と描き方を、herdr-app の外 (node) で確かめる (win/herdr-app/pjp-spaces.test.mjs。dotfiles-private の docs/adr/124_*)。印の計算
-# (marks.js) を分け合う会話の木の mod pjp-convo-tree と、そのタブを切り替える pjp-sidebar-tabs のキーの命令も確かめる
-# (win/herdr-app/pjp-convo-tree.test.mjs。dotfiles-private の docs/adr/144_*)。worktree 削除の mod pjp-worktree-remove の
+# (marks.js) を分け合う ConvTree の mod pjp-convo-tree と、そのタブを切り替える pjp-sidebar-tabs のキーの命令・MQ バッジも確かめる
+# (win/herdr-app/pjp-convo-tree.test.mjs。dotfiles-private の docs/adr/144_*)。MQ 専用サイドバータブ pjp-mq-sidebar のモデル構築・安全操作・
+# ポーリングも確かめる (win/herdr-app/pjp-mq-sidebar.test.mjs。dotfiles-private の docs/adr/195_*)。worktree 削除の mod pjp-worktree-remove の
 # PowerShell UTF-8 化・Claude Code 裏セッション停止・CWD 保持プロセス案内と、hc の core の一族が握る空のフォルダの警告・控え・片付けも確かめる
 # (win/herdr-app/pjp-worktree-remove.test.mjs。dotfiles-private の docs/adr/149_*・156_*)。ハブの panel の mod pjp-hub-panel の、まとめのペインの
 # 「問いを開く」ボタンの決まり (questions-pane.js) と押したときに打つ command、図の marks が herdr-app に渡す値 (period・色・字)、
@@ -26,12 +27,14 @@ on:
     paths:
       - "win/herdr-app/mods/pjp-spaces/**"
       - "win/herdr-app/mods/pjp-convo-tree/**"
+      - "win/herdr-app/mods/pjp-mq-sidebar/**"
       - "win/herdr-app/mods/pjp-sidebar-tabs/**"
       - "win/herdr-app/mods/pjp-worktree-remove/**"
       - "win/herdr-app/mods/pjp-hub-panel/**"
       - "win/herdr-app/upstream/**"
       - "win/herdr-app/pjp-spaces.test.mjs"
       - "win/herdr-app/pjp-convo-tree.test.mjs"
+      - "win/herdr-app/pjp-mq-sidebar.test.mjs"
       - "win/herdr-app/pjp-worktree-remove.test.mjs"
       - "win/herdr-app/pjp-hub-panel.test.mjs"
       - "nix/pkgs/pjp-tools/crates/pjp-hc-child/src/deliver/composer.json"
@@ -46,12 +49,14 @@ on:
     paths:
       - "win/herdr-app/mods/pjp-spaces/**"
       - "win/herdr-app/mods/pjp-convo-tree/**"
+      - "win/herdr-app/mods/pjp-mq-sidebar/**"
       - "win/herdr-app/mods/pjp-sidebar-tabs/**"
       - "win/herdr-app/mods/pjp-worktree-remove/**"
       - "win/herdr-app/mods/pjp-hub-panel/**"
       - "win/herdr-app/upstream/**"
       - "win/herdr-app/pjp-spaces.test.mjs"
       - "win/herdr-app/pjp-convo-tree.test.mjs"
+      - "win/herdr-app/pjp-mq-sidebar.test.mjs"
       - "win/herdr-app/pjp-worktree-remove.test.mjs"
       - "win/herdr-app/pjp-hub-panel.test.mjs"
       - "nix/pkgs/pjp-tools/crates/pjp-hc-child/src/deliver/composer.json"
@@ -73,7 +78,7 @@ permissions:
 
 jobs:
   test:
-    name: node --test (pjp-spaces・pjp-convo-tree・pjp-worktree-remove)
+    name: node --test (pjp-spaces・pjp-convo-tree・pjp-mq-sidebar・pjp-worktree-remove)
     runs-on: ubuntu-latest
     # 固まったジョブが分を食いつぶさないようにする (既定は 360 分)
     timeout-minutes: 5
@@ -86,4 +91,4 @@ jobs:
         run: node --version
 
       - name: test
-        run: node --test win/herdr-app/pjp-spaces.test.mjs win/herdr-app/pjp-convo-tree.test.mjs win/herdr-app/pjp-worktree-remove.test.mjs win/herdr-app/pjp-hub-panel.test.mjs
+        run: node --test win/herdr-app/pjp-spaces.test.mjs win/herdr-app/pjp-convo-tree.test.mjs win/herdr-app/pjp-mq-sidebar.test.mjs win/herdr-app/pjp-worktree-remove.test.mjs win/herdr-app/pjp-hub-panel.test.mjs

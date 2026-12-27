@@ -1157,7 +1157,7 @@ in
     example = true;
     description = ''
       dotfiles のキー (win/herdr-app/keys.json) と自作の mod (win/herdr-app/mods/ の pjp-prefix・pjp-worktree-remove・pjp-convo-tree・
-      pjp-sidebar-tabs・pjp-hub-panel) を、この Linux の herdr-app の home (~/.config/herdr-app) に配るか。配るのは setup の手順
+      pjp-mq-sidebar・pjp-sidebar-tabs・pjp-hub-panel) を、この Linux の herdr-app の home (~/.config/herdr-app) に配るか。配るのは setup の手順
       bootstrap-herdr-app (Windows の runner の herdr-app-keys・herdr-app-mods と同じ決まり。nix/README.md の
       「herdr-app (Linux) のキーと mod」)。GNOME のワークスペースを左右へ移るキーも `Ctrl+Alt+←→` から `Ctrl+Super+←→` に替える
       (layout pjp-main の `Ctrl+Alt+←→` を herdr-app に届けるため。home-manager の dconf.settings)。
@@ -1175,7 +1175,7 @@ in
     description = ''
       この Linux の herdr-app をハブ (pjp-hc-hub) の画面にするか。true なら、`herdrApp.mods.enable` のキーと mod に加えて、ハブの mod
       pjp-spaces (space の行の 2 行目の会話の印) を置き、同梱の layout main を写した layout pjp-main の sidebar の Spaces を pjp-spaces に
-      替え、会話の木・Spaces・Agents をタブで切り替える形にする (setup の手順 bootstrap-herdr-app。Windows の runner の
+      替え、ConvTree・MQ・Spaces・Agents をタブで切り替える形にする (setup の手順 bootstrap-herdr-app。Windows の runner の
       herdr-app-pjp-spaces と同じ決まり)。初めて作るときは、開いている窓の表示を pjp-main に替える。
 
       グループでは on にならない (既定 false)。ハブを持つ desktop のホストで、ホストのファイルに明示して true にする。

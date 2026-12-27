@@ -1,4 +1,4 @@
-// pjp-convo-tree: 左のサイドパネルの「会話の木」のタブ。Spaces (space の一覧) と Agents (agent と sub-agent の木) を合わせ、ハブの会話の space から、
+// pjp-convo-tree: 左のサイドパネルの「ConvTree」タブ。Spaces (space の一覧) と Agents (agent と sub-agent の木) を合わせ、ハブの会話の space から、
 // その space のペイン、agent の端末が立てた子の space とそのペイン (孫も同じ) を、1 本の木に描く。layout pjp-main の stack `sidebar-lists` の
 // 一番左の子 (既定で開くタブ)。layout に置くのは dotfiles の runner の herdr-app-pjp-spaces、mod を配るのは herdr-app-mods。
 //
@@ -11,7 +11,7 @@
 //         │   └ [agent のアイコン] …       ○
 //         └ ▸ (C) <子の space の名前>          ← 畳んだ行
 //     └ ▭ 問い                                 ← 問いのペインの行 (mod pjp-hub-panel のペイン。panel (まとめ) のペインは出さない)
-//   ▸ その他 5                                 ← どの会話の木にも入らない space (既定で畳む)
+//   ▸ その他 5                                 ← どの ConvTree にも入らない space (既定で畳む。MQ 専用ワーカーの space は除く)
 //
 // 木の決まり (herdr-app 0.1.16 の herdr.d.ts と、同梱の agents・spaces の mod で確かめた):
 // - 根 (会話) は、生きている親のいない生きている端末のうち、label pjp.role が hub のもの (pjp mark name が付ける) と、pjp.role の無い親の無い
@@ -45,19 +45,21 @@
 //     行) の子の末尾に子の space として足す (spaces() の順)。0 個・2 個以上・その会話自身の space なら寄せない
 //   - 寄せた space の行は、中が空の端末だけで子の行が無くても出し、名前のホバー (rail では印のホバーの末尾) に寄せ方と寄せた先の端末を出す
 //     (adoptedTip)。2 行目の印 (marks.js。pjp-spaces と同じ計算) は hc の parent だけを見るので、pjp.parent で寄せた子に 🌱・↑ は付かない
-// - どの会話の木にも入らない space は、木の下の 1 つの節「その他 N」(既定で畳む) に spaces() の順で出す (その中でも子の space は入れ子)
+// - どの ConvTree にも入らない space は、木の下の 1 つの節「その他 N」(既定で畳む) に spaces() の順で出す (その中でも子の space は入れ子)。
+//   ただし生きている端末が pjp.role=mq-worker のみ (と space.new 既定の空 shell) の MQ 専用ワーカー space は MQ タブ (pjp-mq-sidebar) 専任とし、
+//   「その他」とチケット ID 寄せの対象から除外する (pjp-spaces の全 space 一覧にはそのまま残る)
 // - 押すと: space の行は space.select、ペインの行は pane.focus、ペインの無い端末の行は terminal.peek。行の頭の ▾ / ▸ で畳む (畳んだ行は
 //   この mod の localStorage に残す。消えた行の分は、次に畳むときに捨てる)
 // - sidebar が 160px 未満 (rail。同梱の spaces・agents と同じ見分け方) では、木の線と字を出さず、space を色の印、agent のペインを状態の印で
 //   縦に並べる (名前と会話の印はホバー)。群の見出しは出さず、その他の節も畳まずに並べる (rail では開け閉めできないため。行の畳みは効く)
 //
-// - 見出し「会話の木」の右端の「− <今の %> +」で、見る人ごとに木の字・アイコン・状態の印・行の高さを 10% ずつ (50%〜200%) 上げ下げし、% で
+// - 見出し「ConvTree」の右端の「− <今の %> +」で、見る人ごとに木の字・アイコン・状態の印・行の高さを 10% ずつ (50%〜200%) 上げ下げし、% で
 //   100% に戻す (SCALE の top・below・lead にまとめて掛ける。localStorage の zoom に残す。壊れた値・範囲の外は 100%)。rail では出さない
 // - 空の端末 (前面が shell だけで、agent も最後の agent の控えも木に出す子も無い端末。emptyTerm) の行は出さない。hc run --bg の常駐の端末
 //   (program が shell でない)・shell の中で shell でないコマンドが前面にいる端末・program の分からない端末は出す
 // - 選び (今の space・キーボードのあるペイン) が替わったら、その行 (ペインの行、無ければ space の行) が見える所まで木をスクロールする
 //   (ScrollHandle.scroll_to_item。見えていれば動かさず、外れていれば最小だけ)。選びが替わらない間は動かさない (手のスクロールを引き戻さない)
-// - キーボード上下移動: layout:pjp-main の Ctrl+Alt+↑↓ / Alt+↑↓ は pjp-sidebar-tabs が受け、会話の木タブ表示中だけこの mod の nextCommand() へ
+// - キーボード上下移動: layout:pjp-main の Ctrl+Alt+↑↓ / Alt+↑↓ は pjp-sidebar-tabs が受け、ConvTree タブ表示中だけこの mod の nextCommand() へ
 //   "root-prev" / "root-next" / "item-prev" / "item-next" を委譲する。root 移動は開いている群 (rail 時は全群、「その他」は開いているときのみ) の
 //   最上位 space の間を上下端ループで移り (子孫 space にいるときは上=親 root、下=次の root)、space.select を打つ。item 移動は表示中のペイン行
 //   (rail 時は agent のみ) と配下に表示対象ペイン子行が無い space 行 (畳み・空・sub のみ) の間を上下端ループで移り、pane.focus / space.select を打つ
@@ -68,15 +70,15 @@
 // 戻った端末 (hc ls の agent が shell に戻り、何の agent だったかが hc に残らない) のペインの行には、控えた agent のアイコンと名前を半透明で出し、
 // 後ろに今のプログラムを「今は <名前>」で添える。控えるのは 2 秒ごとの timer で (描き直しの外)、同じ端末に同じ値を 30 秒のうちに 2 度打たない。
 // `herdr-app check` の間 (checking()) は打たない。herdr-app は mod の copy を、その slot を初めて出したときに起こし、layout に置かれている間は
-// 出していなくても生かす (AGENTS.md)。なので控えるのは、herdr-app を起こしてから (layout を替えてから) 会話の木のタブを一度出した後だけ。
-// 一度も出さない間に agent を抜けた端末には控えが無い (会話の木のタブは既定で開くので、選び替えて上げ直したときだけ当たる)。
+// 出していなくても生かす (AGENTS.md)。なので控えるのは、herdr-app を起こしてから (layout を替えてから) ConvTree のタブを一度出した後だけ。
+// 一度も出さない間に agent を抜けた端末には控えが無い (ConvTree のタブは既定で開くので、選び替えて上げ直したときだけ当たる)。
 //
 // space の行の 2 行目 (会話の端末の address と ❓・🌱・🌳[N]・🔄・👀・🗑️・↑ 親の名札) と 3 行目からの解説動画の行は、mod pjp-spaces と同じ計算
 // (隣の marks.js。pjp-spaces の marks.js の写しで、同じ中身かは win/herdr-app/pjp-convo-tree.test.mjs が確かめる)。2 行目の右の branch は
 // spaces() の branch (space が最初に出す端末の branch) を、pjp-spaces と同じく main・master と名前と同じものを除いて出す (ahead/behind と repo の
 // 名前は出さない。pjp-spaces のように space ごとに git を打たない)。
 //
-// 経緯は dotfiles-private の ADR 144 (docs/adr/144_win_herdr_app_convo_tree_*)。win/README.md の「会話の木 (pjp-convo-tree)」。
+// 経緯は dotfiles-private の ADR 144 (docs/adr/144_win_herdr_app_convo_tree_*)。win/README.md の「ConvTree (pjp-convo-tree)」。
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
@@ -309,6 +311,8 @@ export function isHubWorktreeFolder(folder, opts) {
 
 // 端末の明示の親の label (hc の parent が無い端末だけに効く。値は hc の parent と同じ形の住所: このマシンの端末は t42、ほかは u24/t10)
 export const PARENT_LABEL = "pjp.parent";
+// MQ release 専用ワーカーの role (pjp mq が起動する。MQ タブ専任とし、ConvTree の「その他」には出さない)
+export const MQ_WORKER_ROLE = "mq-worker";
 // space の名前の頭のチケット ID (pjp mark name の ticket_of・marks.js の TICKET と同じ形: TKT-n・WRK-TKT-n)
 const TICKET_HEAD = /^([A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)*-[0-9]+)(?:\s|$)/;
 
@@ -330,12 +334,12 @@ export function ticketOfSpace(s, inside) {
 }
 
 /**
- * 会話の木。
+ * ConvTree。
  * @param {any[]} ts terminals()
  * @param {any[]} sp spaces()
  * @param {any[]} ps panes()
  * @param {{ worktreeDir?: string | null, home?: string | null }} [opts]
- * @returns {{ groups: Group[], other: Group }} groups は根の群 (マシンごと)、other はどの会話の木にも入らない space の節
+ * @returns {{ groups: Group[], other: Group }} groups は根の群 (マシンごと)、other はどの ConvTree にも入らない space の節
  *
  * @typedef {{ kind: "group", key: string, label: string, machine: string | null, children: Space[] }} Group
  * @typedef {{ kind: "space", key: string, space: any, children: (Pane | Sub)[],
@@ -509,6 +513,26 @@ export function convoTree(ts, sp, ps, opts) {
     if (!hubsOf.has(id)) hubsOf.set(id, []);
     hubsOf.get(id).push(x);
   }
+  // MQ release 専用ワーカー (pjp.role=mq-worker) のみ (と space.new 既定の空 shell) がいる space か。
+  // ユーザーが開いた非 shell コマンド・別 role・別 agent・子を持つ shell が同居する space は ConvTree に残す。
+  const isMqWorkerOnlySpace = (spaceId) => {
+    const inside = live.filter((x) => spaceOf(x) === spaceId);
+    if (inside.length === 0) return false;
+    let hasWorker = false;
+    for (const x of inside) {
+      const r = role(x);
+      if (r === MQ_WORKER_ROLE) {
+        hasWorker = true;
+        continue;
+      }
+      if (r) return false;
+      const p = paneOf.get(x.address);
+      const prog = p?.program ?? x.program ?? null;
+      const isEmptyShell = prog?.shell === true && !prog.agent && !parseLast(labelsOf(x)[LAST]) && kids(x).length === 0;
+      if (!isEmptyShell) return false;
+    }
+    return hasWorker;
+  };
   const placed = new Map(); // 端末の address → 木の中のその端末の行 (ペインの行か端末の行)
   const walk = (n) => {
     if ((n.kind === "pane" || n.kind === "sub") && n.term && !placed.has(n.term.address)) placed.set(n.term.address, n);
@@ -516,7 +540,7 @@ export function convoTree(ts, sp, ps, opts) {
   };
   groups.forEach(walk);
   for (const s of spaceList) {
-    if (!s || used.has(s.id) || !liveSpaces.has(s.id)) continue;
+    if (!s || used.has(s.id) || !liveSpaces.has(s.id) || isMqWorkerOnlySpace(s.id)) continue;
     const id = ticketOfSpace(s, live.filter((x) => spaceOf(x) === s.id));
     const hubs = id ? (hubsOf.get(id) ?? []) : [];
     if (hubs.length !== 1 || spaceOf(hubs[0]) === s.id) continue;
@@ -532,7 +556,16 @@ export function convoTree(ts, sp, ps, opts) {
     g.children.sort((a, b) => (spaceIndex.get(a.space.id) ?? Number.MAX_SAFE_INTEGER) - (spaceIndex.get(b.space.id) ?? Number.MAX_SAFE_INTEGER));
   }
   groups.sort((a, b) => (a.machine === null ? -1 : b.machine === null ? 1 : a.machine < b.machine ? -1 : a.machine > b.machine ? 1 : 0));
-  const other = { kind: "group", key: OTHER, label: "その他", machine: null, children: spaceList.map((s) => spaceNode(s.id)).filter(Boolean) };
+  const other = {
+    kind: "group",
+    key: OTHER,
+    label: "その他",
+    machine: null,
+    children: spaceList
+      .filter((s) => !isMqWorkerOnlySpace(s.id))
+      .map((s) => spaceNode(s.id))
+      .filter(Boolean),
+  };
   return { groups: groups.filter((g) => g.children.length > 0), other };
 }
 
@@ -881,7 +914,7 @@ export default class ConvoTree extends View {
             .justify_between()
             .text_size(11)
             .text_color(t.dim)
-            .child("会話の木")
+            .child("ConvTree")
             .child(this.zoomControls(t)),
         ),
       )
@@ -1254,7 +1287,7 @@ export default class ConvoTree extends View {
     return div().size(7 * f).mx(3 * f).flex_none().rounded(4 * f).bg(word === "done" ? color : t.dim + "00");
   }
 
-  // キーの命令 ("root-prev" / "root-next" / "item-prev" / "item-next")。pjp-sidebar-tabs が会話の木タブ表示中だけ委譲してくる
+  // キーの命令 ("root-prev" / "root-next" / "item-prev" / "item-next")。pjp-sidebar-tabs が ConvTree タブ表示中だけ委譲してくる
   handleCommand(command) {
     const dir = command === "root-prev" || command === "item-prev" ? -1 : command === "root-next" || command === "item-next" ? 1 : 0;
     if (!dir) return;
