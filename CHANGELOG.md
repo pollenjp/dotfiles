@@ -4,6 +4,20 @@
 
 ## Unreleased
 
+## 1.33.0 — 2026-12-27
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です。
+- Linux・WSL・macOS と Windows の双方で、`pjp-tools` (`pjp-hub` / `pjp-hub.exe`) が更新されます (#670)。追加の手動手順はありません。
+
+**変わったこと**
+
+- **切り離した会話 (handoff) の起動を待ち、フォルダの信頼確認だけを 1 回自動承認する `pjp hub handoff-wait` を追加しました (#670)。**
+  - `nix/pkgs/pjp-tools/crates/pjp-hc-hub` に `pjp hub handoff-wait --dir <worktree> --cli claude|agy|codex [--timeout 30] [--json]` を追加し、`nix/pkgs/pjp-tools/crates/pjp-core/src/hub_config.rs` に各 CLI が hc に名乗るエージェント名を返す `HubCli::app` を追加しました。
+  - 設定ファイル (`trustedWorkspaces` 等) は書き換えず、`hc read` で画面末尾の選択肢・問い・カーソルとエージェントの待機状態がすべて一致して確認できたときだけ `hc keys` でフォルダの信頼確認を 1 回だけ承認します (Claude Code の初期選択 `No, exit` では `down` でカーソルが Yes に移ったことを画面で確認してから Enter を送信)。ログイン・hook の見直し・道具の許可・bypass permissions の注意書きや読み切れない画面には答えず `other_prompt` を返し、結果 (`ready`・`other_prompt`・`timeout`・`exited`) を終了コード 0 (`hc` 未検出・失敗は 1、引数誤りは 2) で返します。
+  - 3 つの CLI の画面見本・改変テスト・結合テスト、および `nix/README.md`・`nix/pkgs/pjp-tools/README.md` の説明を追加しました (設計は dotfiles-private の `docs/adr/194_hub_handoff_wait_20261227T082140JST/README.md`)。
+
 ## 1.32.0 — 2026-12-27
 
 **反映のときにすること**
