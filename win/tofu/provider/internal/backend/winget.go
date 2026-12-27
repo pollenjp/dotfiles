@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 )
 
 // dotfiles-ref.LINT.IfChange(windotfiles-winget-cache)
@@ -32,10 +34,33 @@ type wingetExternalCacheEntry struct {
 
 // dotfiles-ref.LINT.ThenChange(win/runner/src/cache.rs:windotfiles-winget-cache)
 
-const wingetMaxConcurrency = 3
+const (
+	// Serialize winget.exe invocations within the provider process to prevent
+	// Windows Package Manager local SQLite/COM server contention (0x8A150001).
+	wingetMaxConcurrency = 1
+
+	// Known transient winget CLI HRESULT exit codes eligible for bounded read-only retries.
+	wingetInternalErrorCode    int32 = -1978335231 // 0x8A150001 = APPINSTALLER_CLI_ERROR_INTERNAL_ERROR
+	wingetSQLiteTerminatedCode int32 = -1978335106 // 0x8A15007E = APPINSTALLER_CLI_ERROR_SQLITE_CONNECTION_TERMINATED
+)
+
+// defaultWingetRetryBackoffs defines the wait duration before each retry attempt on transient
+// `winget list` errors (1 initial attempt + 3 retries = 4 attempts total).
+var defaultWingetRetryBackoffs = []time.Duration{
+	250 * time.Millisecond,
+	750 * time.Millisecond,
+	1500 * time.Millisecond,
+}
 
 // WingetRunner executes winget CLI commands and returns combined stdout/stderr output.
 type WingetRunner func(ctx context.Context, args ...string) (string, error)
+
+// WingetSleep waits for d or returns early with ctx.Err() if ctx is canceled.
+type WingetSleep func(ctx context.Context, d time.Duration) error
+
+type wingetExitCoder interface {
+	ExitCode() int
+}
 
 type wingetLookupSlot struct {
 	once  sync.Once
@@ -45,10 +70,15 @@ type wingetLookupSlot struct {
 }
 
 // ExecWingetClient queries winget using targeted per-package exact lookups (`--id <id> --exact --source <src>`)
-// with per-package sync.Once deduplication, bounded concurrency, per-package invalidation on mutation,
-// and optional fast negative-hit lookups against DOTFILES_WINGET_CACHE_FILE.
+// with per-package sync.Once deduplication, serialized CLI execution (max concurrency 1),
+// bounded backoff retries for transient internal errors on read-only list queries,
+// per-package invalidation on mutation, and optional fast negative-hit lookups against DOTFILES_WINGET_CACHE_FILE.
+//
+// Lock ordering: slot.once -> sem (or extCacheOnce). mu is always a leaf lock and is never held across
+// sem acquisition, slot.once, runner execution, or backoff sleep.
 type ExecWingetClient struct {
 	runner WingetRunner
+	sleep  WingetSleep
 	sem    chan struct{}
 
 	extCacheOnce sync.Once
@@ -67,10 +97,20 @@ func NewExecWingetClient(runner WingetRunner) *ExecWingetClient {
 	}
 	return &ExecWingetClient{
 		runner:  runner,
+		sleep:   defaultWingetSleep,
 		sem:     make(chan struct{}, wingetMaxConcurrency),
 		slots:   make(map[string]*wingetLookupSlot),
 		mutated: make(map[string]bool),
 	}
+}
+
+// WithSleep overrides the backoff wait function used between retries (primarily for fast unit tests).
+// It must be called before concurrent use of the client.
+func (c *ExecWingetClient) WithSleep(fn WingetSleep) *ExecWingetClient {
+	if fn != nil {
+		c.sleep = fn
+	}
+	return c
 }
 
 func defaultWingetRunner(ctx context.Context, args ...string) (string, error) {
@@ -80,6 +120,20 @@ func defaultWingetRunner(ctx context.Context, args ...string) (string, error) {
 	cmd.Stderr = &buf
 	err := cmd.Run()
 	return buf.String(), err
+}
+
+func defaultWingetSleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (c *ExecWingetClient) acquireSem(ctx context.Context) error {
@@ -93,6 +147,15 @@ func (c *ExecWingetClient) acquireSem(ctx context.Context) error {
 
 func (c *ExecWingetClient) releaseSem() {
 	<-c.sem
+}
+
+func (c *ExecWingetClient) runSerialized(ctx context.Context, args ...string) (string, bool, error) {
+	if err := c.acquireSem(ctx); err != nil {
+		return "", false, err
+	}
+	defer c.releaseSem()
+	out, err := c.runner(ctx, args...)
+	return out, true, err
 }
 
 func (c *ExecWingetClient) loadExternalCache() *wingetExternalCache {
@@ -151,13 +214,114 @@ func wingetSlotKey(packageID, source string) string {
 	return strings.ToLower(strings.TrimSpace(source)) + "|" + strings.ToLower(strings.TrimSpace(packageID))
 }
 
+// wingetExitCode normalizes signed (int32) and unsigned (uint32) Windows HRESULT exit codes
+// reported by *exec.ExitError (or test implementations of ExitCode() int) to int32.
+func wingetExitCode(err error) (int32, bool) {
+	var ec wingetExitCoder
+	if !errors.As(err, &ec) {
+		return 0, false
+	}
+	code := ec.ExitCode()
+	if code == -1 {
+		return 0, false
+	}
+	c64 := int64(code)
+	if c64 < math.MinInt32 || c64 > math.MaxUint32 {
+		return 0, false
+	}
+	return int32(uint32(c64)), true
+}
+
 func isWingetNoAppFound(err error) bool {
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) {
+	code, ok := wingetExitCode(err)
+	if !ok {
 		return false
 	}
-	code := exitErr.ExitCode()
-	return code == wingetNoAppFoundCode || uint32(code) == uint32(0x8A150014)
+	return code == wingetNoAppFoundCode
+}
+
+func isWingetTransientError(err error) bool {
+	code, ok := wingetExitCode(err)
+	if !ok {
+		return false
+	}
+	switch code {
+	case wingetInternalErrorCode, wingetSQLiteTerminatedCode:
+		return true
+	default:
+		return false
+	}
+}
+
+func formatWingetError(action, packageID, out string, err error) error {
+	trimmed := strings.TrimSpace(out)
+	if trimmed != "" {
+		return fmt.Errorf("winget %s %s failed: %w\n%s", action, packageID, err, trimmed)
+	}
+	return fmt.Errorf("winget %s %s failed: %w", action, packageID, err)
+}
+
+func (c *ExecWingetClient) runListWithRetry(ctx context.Context, pkgID, src string) (WingetEntry, bool, error) {
+	if err := c.acquireSem(ctx); err != nil {
+		return WingetEntry{}, false, err
+	}
+	defer c.releaseSem()
+
+	args := []string{
+		"list",
+		"--id", pkgID,
+		"--exact",
+		"--accept-source-agreements",
+		"--disable-interactivity",
+	}
+	if src != "" {
+		args = append(args, "--source", src)
+	}
+
+	sleepFn := c.sleep
+	if sleepFn == nil {
+		sleepFn = defaultWingetSleep
+	}
+
+	maxRetries := len(defaultWingetRetryBackoffs)
+	var lastOut string
+	var lastErr error
+
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return WingetEntry{}, false, err
+		}
+
+		out, err := c.runner(ctx, args...)
+		if err == nil {
+			entry, found := ParseWingetListForPackage(out, pkgID)
+			if found && entry.Source == "" && src != "" {
+				entry.Source = src
+			}
+			return entry, found, nil
+		}
+
+		if isWingetNoAppFound(err) {
+			return WingetEntry{}, false, nil
+		}
+
+		lastOut = out
+		lastErr = err
+
+		if !isWingetTransientError(err) || attempt == maxRetries {
+			break
+		}
+
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return WingetEntry{}, false, formatWingetError("list", pkgID, lastOut, ctxErr)
+		}
+
+		if sleepErr := sleepFn(ctx, defaultWingetRetryBackoffs[attempt]); sleepErr != nil {
+			return WingetEntry{}, false, fmt.Errorf("winget list %s canceled during retry backoff: %w", pkgID, sleepErr)
+		}
+	}
+
+	return WingetEntry{}, false, formatWingetError("list", pkgID, lastOut, lastErr)
 }
 
 // FindInstalled looks up packageID (scoped to source when non-empty) using a per-package cache
@@ -190,43 +354,10 @@ func (c *ExecWingetClient) FindInstalled(ctx context.Context, packageID, source 
 			return
 		}
 
-		if err := c.acquireSem(ctx); err != nil {
-			slot.err = err
-			return
-		}
-		args := []string{
-			"list",
-			"--id", pkgID,
-			"--exact",
-			"--accept-source-agreements",
-			"--disable-interactivity",
-		}
-		if src != "" {
-			args = append(args, "--source", src)
-		}
-		out, err := c.runner(ctx, args...)
-		c.releaseSem()
-
-		if err != nil {
-			if isWingetNoAppFound(err) {
-				slot.entry = WingetEntry{}
-				slot.found = false
-				slot.err = nil
-				return
-			}
-			if strings.TrimSpace(out) == "" {
-				slot.err = fmt.Errorf("winget list %s failed: %w", pkgID, err)
-				return
-			}
-		}
-
-		entry, found := ParseWingetListForPackage(out, pkgID)
-		if found && entry.Source == "" && src != "" {
-			entry.Source = src
-		}
+		entry, found, err := c.runListWithRetry(ctx, pkgID, src)
 		slot.entry = entry
 		slot.found = found
-		slot.err = nil
+		slot.err = err
 	})
 
 	if slot.err != nil {
@@ -261,14 +392,15 @@ func (c *ExecWingetClient) Install(ctx context.Context, packageID, version, sour
 	if version != "" {
 		args = append(args, "--version", version)
 	}
-	if err := c.acquireSem(ctx); err != nil {
-		return err
+	out, ran, err := c.runSerialized(ctx, args...)
+	if ran {
+		c.invalidatePackage(packageID)
 	}
-	out, err := c.runner(ctx, args...)
-	c.releaseSem()
-	c.invalidatePackage(packageID)
 	if err != nil {
-		return fmt.Errorf("winget install %s failed: %w\n%s", packageID, err, strings.TrimSpace(out))
+		if !ran {
+			return err
+		}
+		return formatWingetError("install", packageID, out, err)
 	}
 	return nil
 }
@@ -283,14 +415,15 @@ func (c *ExecWingetClient) Uninstall(ctx context.Context, packageID string) erro
 		"--accept-source-agreements",
 		"--disable-interactivity",
 	}
-	if err := c.acquireSem(ctx); err != nil {
-		return err
+	out, ran, err := c.runSerialized(ctx, args...)
+	if ran {
+		c.invalidatePackage(packageID)
 	}
-	out, err := c.runner(ctx, args...)
-	c.releaseSem()
-	c.invalidatePackage(packageID)
 	if err != nil {
-		return fmt.Errorf("winget uninstall %s failed: %w\n%s", packageID, err, strings.TrimSpace(out))
+		if !ran {
+			return err
+		}
+		return formatWingetError("uninstall", packageID, out, err)
 	}
 	return nil
 }
