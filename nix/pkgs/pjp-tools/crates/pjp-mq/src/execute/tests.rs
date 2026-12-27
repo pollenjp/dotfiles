@@ -11,14 +11,18 @@
 //! - 待っている会話には端末へ送らず、エージェントのいない端末・替わった端末には送らない。届かない番は別の会話に回す
 //! - release 専用ワーカーの cli がどこにも無ければ、使える CLI を探して起こす。どれも使えなければ、何も消費せずに、わけを添えて元の会話が
 //!   自分で進めるよう返す
+//! - 起こしたワーカーのログインが切れていたら、端末を片付けてから次の CLI を起こす。落ちても・終えられなくても、2 つ同時に動かさず、日次の数も
+//!   増やさない。ほかの端末には触らない
 //! - ターンの途中の会話には、ターンが終わるまで (長くても 120 秒) 送らずに残す
 //! - 端末へ送る文は `<hc from="pjp-mq">` で包む
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::*;
-use crate::model::{Intent, IntentRecord, Level, ReleaseMode};
-use crate::testutil::{Fake, World, at, caller, merge as merge_intent, record, release, sha};
+use crate::model::{Intent, IntentRecord, Level, ReleaseMode, WorkerCli};
+use crate::testutil::{
+    Fake, World, at, caller, merge as merge_intent, record, release, sha, worker_program,
+};
 
 const DAY: i64 = 86_400;
 
@@ -257,6 +261,28 @@ fn a_push_between_reading_and_merging_is_caught_by_github() {
     assert!(w.with(|s| s.merges.is_empty()));
 }
 
+/// GitHub を読んでいる間に、人が repo を止める (`pause`) か、依頼 `id` を取り消す。
+fn stop_during_the_read(w: &World, b: &Bench, pause: bool, id: &str) {
+    let (repo, id) = (b.repo.clone(), id.to_owned());
+    let stop = move || {
+        if pause {
+            repo.update_circuit(|c| c.paused = true).unwrap();
+        } else {
+            repo.append_intent(&IntentRecord {
+                id: "x".to_owned(),
+                at: at(0),
+                caller: who(1),
+                evidence: None,
+                intent: Intent::Cancel {
+                    intent_ids: vec![id],
+                },
+            })
+            .unwrap();
+        }
+    };
+    w.with(|s| s.during_read = Some(Box::new(stop)));
+}
+
 #[test]
 fn a_cancel_or_pause_during_the_read_stops_the_merge() {
     // 機械の merge でも、会話に渡す番でも
@@ -269,25 +295,7 @@ fn a_cancel_or_pause_during_the_read_stops_the_merge() {
         }
         w.put(12, 'a');
         b.submit("a1", 0, 1, merge_intent(12, 'a', DAY));
-        let repo = b.repo.clone();
-        w.with(|s| {
-            s.during_read = Some(Box::new(move || {
-                if pause {
-                    repo.update_circuit(|c| c.paused = true).unwrap();
-                } else {
-                    repo.append_intent(&IntentRecord {
-                        id: "x".to_owned(),
-                        at: at(0),
-                        caller: who(1),
-                        evidence: None,
-                        intent: Intent::Cancel {
-                            intent_ids: vec!["a1".to_owned()],
-                        },
-                    })
-                    .unwrap();
-                }
-            }));
-        });
+        stop_during_the_read(&w, &b, pause, "a1");
         let rep = b.tick(&f);
         let want = if by_turn {
             "渡さない"
@@ -1440,6 +1448,235 @@ fn release_worker_finds_a_signed_in_cli() {
     ] {
         assert!(detail.contains(want), "{want}: {detail}");
     }
+}
+
+/// ワーカーの端末にしたことを、打った順に (`run claude`・`kill t99`・`rm t99`・`close`)。
+fn worker_steps(f: &Fake) -> Vec<String> {
+    let step = |c: &Vec<String>| {
+        let a: Vec<&str> = c.iter().map(String::as_str).collect();
+        match a.as_slice() {
+            ["hc", "run", ..] => Some(format!("run {}", worker_program(c))),
+            ["hc", what @ ("kill" | "rm"), t, ..] => Some(format!("{what} {t}")),
+            ["herdr-app", "do", "space.close", ..] => Some("close".to_owned()),
+            _ => None,
+        }
+    };
+    f.calls().iter().filter_map(step).collect()
+}
+
+/// 札のワーカーの控え。
+fn worker_record(b: &Bench) -> crate::model::WorkerLeaseRecord {
+    b.repo.lease().unwrap().unwrap().worker.unwrap()
+}
+
+/// claude と agy にログインの印があり、起こしてみると claude のログインは切れている所で、claude のワーカーを起こしたところ。
+fn started_with_a_stale_login() -> (World, Fake, Bench) {
+    let (w, f, b) = release_without_cli();
+    w.clis(Some(true), Some(true), None);
+    w.with(|s| s.signed_out.insert("claude", u32::MAX));
+    b.tick(&f);
+    assert_eq!(worker_steps(&f), ["run claude"]);
+    f.advance(15);
+    (w, f, b)
+}
+
+#[test]
+fn signed_out_worker_hands_over_to_the_next_cli() {
+    let (w, f, b) = started_with_a_stale_login();
+    let before = b.repo.lease().unwrap().unwrap();
+    b.tick(&f);
+    // 前の端末を終えて消し、space も閉じてから、次の CLI を起こす。札は持ったまま、期限は取り直す
+    assert_eq!(
+        worker_steps(&f),
+        ["run claude", "kill t99", "rm t99", "close", "run agy"]
+    );
+    let lease = b.repo.lease().unwrap().unwrap();
+    assert_eq!(lease.owner, "mq-worker:t100");
+    assert!(lease.expires_at > before.expires_at, "{lease:?}");
+    assert_eq!(lease.intent_ids, before.intent_ids);
+    let rec = worker_record(&b);
+    assert_eq!(
+        (rec.cli, rec.signed_out),
+        (Some(WorkerCli::Agy), vec![WorkerCli::Claude])
+    );
+    assert_ne!(rec.name, before.worker.unwrap().name);
+    // 日次の数は 1 回の release に 1 つ。まだ知らせない
+    let daily = || b.repo.circuit().unwrap().worker_daily_count(at(10));
+    assert_eq!(daily(), 1);
+    assert_eq!(b.kinds(), Vec::<&str>::new());
+
+    // agy も切れていて、codex は無い → 片付けて、わけを添えて返す
+    w.with(|s| s.signed_out.insert("agy", u32::MAX));
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(worker_steps(&f)[5..], ["kill t100", "rm t100", "close"]);
+    assert_eq!(b.repo.lease().unwrap(), None);
+    assert_eq!(daily(), 1);
+    let told = b.repo.files.events(None).unwrap().0;
+    assert_eq!(b.kinds(), ["escalated"]);
+    assert!(
+        told[0].summary.contains(
+            "使える CLI が無い (claude: 起動後にログイン切れ・agy: 起動後にログイン切れ・codex: 無い)"
+        ),
+        "{:?}",
+        told[0]
+    );
+    let detail = told[0].detail.as_deref().unwrap();
+    assert!(
+        detail.contains("この会話で自分で merge・release を進める"),
+        "{detail}"
+    );
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(w.with(|s| s.runs.len()), 2, "返した後は起こさない");
+}
+
+#[test]
+fn signed_out_worker_of_a_given_cli_goes_back() {
+    let (w, f, b) = release_without_cli();
+    w.with(|s| {
+        s.config = Some(
+            "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\ncli = \"claude\"\nmodel = \"default\"\n"
+                .to_owned(),
+        );
+        s.signed_out.insert("claude", u32::MAX);
+    });
+    w.clis(Some(true), Some(true), Some(true));
+    b.tick(&f);
+    assert_eq!(
+        started(&w, 0)[0],
+        "claude",
+        "指定した CLI は名前のまま起こす"
+    );
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(
+        worker_steps(&f),
+        ["run claude", "kill t99", "rm t99", "close"]
+    );
+    assert_eq!(b.repo.lease().unwrap(), None);
+    assert_eq!(b.kinds(), ["escalated"]);
+    let told = b.repo.files.events(None).unwrap().0;
+    assert!(
+        told[0].summary.contains("指定した CLI (claude)"),
+        "{:?}",
+        told[0]
+    );
+    assert!(
+        w.with(|s| s.hc_exec_calls.is_empty()),
+        "ほかの CLI を探らない"
+    );
+}
+
+#[test]
+fn a_flash_of_auth_or_a_pause_keeps_the_worker() {
+    // 起動の途中に一瞬だけ出た表示では替えない
+    let (w, f, b) = started_with_a_stale_login();
+    w.with(|s| s.signed_out.insert("claude", 1));
+    b.tick(&f);
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(worker_steps(&f), ["run claude"]);
+    assert_eq!(worker_record(&b).signed_out, []);
+
+    // 止めてある間は触らず、動かしたら替える
+    let (_w, f, b) = started_with_a_stale_login();
+    b.repo.update_circuit(|c| c.paused = true).unwrap();
+    b.tick(&f);
+    assert_eq!(worker_steps(&f), ["run claude"]);
+    b.repo.update_circuit(|c| c.paused = false).unwrap();
+    b.tick(&f);
+    assert_eq!(worker_steps(&f).last().unwrap(), "run agy");
+
+    // 決めてから替えるまでの間に、止められた・取り消された
+    for pause in [true, false] {
+        let (w, f, b) = started_with_a_stale_login();
+        stop_during_the_read(&w, &b, pause, "r1");
+        let rep = b.tick(&f);
+        assert!(rep.lines[0].contains("替えない"), "{rep:?}");
+        assert_eq!(worker_steps(&f), ["run claude"], "pause={pause}");
+        assert_eq!(worker_record(&b).signed_out, []);
+    }
+}
+
+#[test]
+fn replacement_survives_a_crash_and_a_failed_kill() {
+    // 前の端末を終えられない → 札は残り、2 つ目は起きない。次の回に、様子の表示によらず続きから
+    let (w, f, b) = started_with_a_stale_login();
+    w.with(|s| s.hc_kill_error = Some("still busy".to_owned()));
+    b.tick(&f);
+    assert_eq!(worker_steps(&f), ["run claude", "kill t99"]);
+    assert_eq!(b.repo.lease().unwrap().unwrap().owner, "mq-worker:t99");
+    assert_eq!(worker_record(&b).signed_out, [WorkerCli::Claude]);
+    w.with(|s| {
+        s.hc_kill_error = None;
+        s.signed_out.clear();
+    });
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(
+        worker_steps(&f)[2..],
+        ["kill t99", "rm t99", "close", "run agy"]
+    );
+
+    // 端末を消した直後に道具が落ちる → 次の process が、次の CLI を 1 回だけ起こす
+    let (w, f, b) = started_with_a_stale_login();
+    w.with(|s| s.crash_after_hc_rm = true);
+    assert!(catch_unwind(AssertUnwindSafe(|| b.tick(&f))).is_err());
+    let g = w.fake_after(&f);
+    for _ in 0..2 {
+        g.advance(15);
+        b.tick(&g);
+    }
+    assert_eq!(worker_steps(&g), ["close", "run agy"]);
+    assert_eq!(b.repo.circuit().unwrap().worker_daily_count(at(10)), 1);
+    assert_eq!(worker_record(&b).signed_out, [WorkerCli::Claude]);
+}
+
+#[test]
+fn replacement_does_not_touch_other_terminals() {
+    let someone = |w: &World, addr: &str, space: &str| {
+        let term = json!({
+            "address": addr, "name": "someone-else", "state": "live", "program": "claude",
+            "labels": {"herdr.space": space},
+        });
+        w.with(|s| s.terminals.insert(addr.to_owned(), term));
+    };
+    // 同じ住所に別の端末がいる (core を立て直したなど) → その端末の様子では替えない
+    let (w, f, b) = started_with_a_stale_login();
+    someone(&w, "t99", "sp7");
+    b.tick(&f);
+    assert_eq!(worker_steps(&f), ["run claude"]);
+
+    // 片付けの途中で住所の主が替わっていれば、終えずに次へ
+    let (w, f, b) = started_with_a_stale_login();
+    w.with(|s| s.hc_kill_error = Some("still busy".to_owned()));
+    b.tick(&f);
+    w.with(|s| s.hc_kill_error = None);
+    someone(&w, "t99", "sp7");
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(worker_steps(&f)[2..], ["close", "run agy"]);
+
+    // ワーカーの space にユーザーが端末を開いていれば、space は閉じない (中の端末も終わるため)
+    let (w, f, b) = started_with_a_stale_login();
+    someone(&w, "t7", "sp99");
+    b.tick(&f);
+    assert_eq!(
+        worker_steps(&f),
+        ["run claude", "kill t99", "rm t99", "run agy"]
+    );
+}
+
+#[test]
+fn old_leases_without_a_cli_wait_as_before() {
+    let (_w, f, b) = started_with_a_stale_login();
+    let mut lease = b.repo.lease().unwrap().unwrap();
+    lease.worker.as_mut().unwrap().cli = None;
+    b.repo.replace_lease(lease).unwrap();
+    b.tick(&f);
+    assert_eq!(worker_steps(&f), ["run claude"]);
+    assert_eq!(f.lines("hc get t99"), Vec::<String>::new(), "端末を見ない");
 }
 
 #[test]

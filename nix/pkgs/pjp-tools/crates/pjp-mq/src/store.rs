@@ -350,6 +350,7 @@ impl RepoStore {
             unreachable: BTreeSet::new(),
             bad_lines: bad,
             mirror_has_work: mirror_state.has_work,
+            worker_signed_out: false,
         };
         let live = store.live_waiters();
         for c in s.pending_callers() {
@@ -483,6 +484,9 @@ pub struct LocalState {
     pub bad_lines: usize,
     /// 前回観測で未完了のミラー承認または要クリーンアップラベルが残っていたか。
     pub mirror_has_work: bool,
+    /// release 専用ワーカーの端末が、ログインを求めて止まっているか。置き場からは分からないので [`RepoStore::load`] では false で、端末を見る側
+    /// ([`crate::release_worker::signed_out`]) が入れる。
+    pub worker_signed_out: bool,
 }
 
 /// 同じ PR の待っている merge の依頼を 1 つにまとめたもの。
@@ -706,6 +710,7 @@ mod tests {
             unreachable: BTreeSet::new(),
             bad_lines: 0,
             mirror_has_work: false,
+            worker_signed_out: false,
         }
     }
 

@@ -528,10 +528,19 @@ pub struct WorkerLeaseRecord {
     pub worktree: Option<String>,
     /// 起動バックエンド (`"hc"`・`"orca"`。省略可)。
     pub backend: Option<String>,
+    /// 起こした CLI (hc のワーカーだけ。Orca のワーカーと、この欄の無い版が書いた控えでは None)。
+    pub cli: Option<WorkerCli>,
+    /// この release で起こしてみて、ログインが切れていると分かった CLI (もう選ばない)。
+    pub signed_out: Vec<WorkerCli>,
     pub spawned_at: Timestamp,
 }
 
 impl WorkerLeaseRecord {
+    /// 今の CLI のログインが切れていると分かり、端末を片付けて次へ移る途中か。
+    pub fn retiring(&self) -> bool {
+        self.cli.is_some_and(|c| self.signed_out.contains(&c))
+    }
+
     pub fn to_json(&self) -> Value {
         let mut v = json!({
             "name": self.name,
@@ -549,6 +558,13 @@ impl WorkerLeaseRecord {
         if let Some(b) = &self.backend {
             v["backend"] = json!(b);
         }
+        if let Some(c) = self.cli {
+            v["cli"] = json!(c.name());
+        }
+        if !self.signed_out.is_empty() {
+            let names: Vec<&str> = self.signed_out.iter().map(|c| c.name()).collect();
+            v["signed_out"] = json!(names);
+        }
         v
     }
 
@@ -564,6 +580,11 @@ impl WorkerLeaseRecord {
             space: opt("space"),
             worktree: opt("worktree"),
             backend: opt("backend"),
+            cli: v["cli"].as_str().and_then(WorkerCli::from_name),
+            signed_out: str_list(&v["signed_out"])
+                .iter()
+                .filter_map(|c| WorkerCli::from_name(c))
+                .collect(),
             spawned_at: parse_time(v["spawned_at"].as_str()?).ok()?,
         })
     }
@@ -4716,10 +4737,14 @@ dir = "~/mq-repo"
                 space: Some("sp99".to_owned()),
                 worktree: None,
                 backend: Some("hc".to_owned()),
+                cli: Some(WorkerCli::Agy),
+                signed_out: vec![WorkerCli::Claude],
                 spawned_at: at(0),
             }),
         };
         assert!(l.is_worker() && !l.is_turn() && !l.is_dispatch());
+        assert_eq!(l.to_json()["worker"]["cli"], "agy");
+        assert_eq!(l.to_json()["worker"]["signed_out"], json!(["claude"]));
         assert_eq!(Lease::from_json(&l.to_json()), Some(l));
 
         // 旧形式 (worktree / backend なし) と Orca 形式の WorkerLeaseRecord も読める
@@ -4732,6 +4757,7 @@ dir = "~/mq-repo"
         let parsed = WorkerLeaseRecord::from_json(&old_worker).unwrap();
         assert_eq!(parsed.worktree, None);
         assert_eq!(parsed.backend, None);
+        assert_eq!((parsed.cli, parsed.signed_out.len()), (None, 0));
 
         let orca_worker = WorkerLeaseRecord {
             name: "pjp-mq-rel-demo-0002".to_owned(),
@@ -4739,6 +4765,8 @@ dir = "~/mq-repo"
             space: None,
             worktree: Some("repo-1::/w/rel".to_owned()),
             backend: Some("orca".to_owned()),
+            cli: None,
+            signed_out: Vec::new(),
             spawned_at: at(10),
         };
         assert_eq!(

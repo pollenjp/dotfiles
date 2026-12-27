@@ -33,6 +33,7 @@ fn state(intents: Vec<IntentRecord>) -> LocalState {
         unreachable: BTreeSet::new(),
         bad_lines: 0,
         mirror_has_work: false,
+        worker_signed_out: false,
     }
 }
 
@@ -77,6 +78,17 @@ fn lease(purpose: LeasePurpose, until: i64, ids: &[&str]) -> Lease {
     }
 }
 
+fn show_plan(p: &ReleaseWorkerPlan) -> String {
+    let prs: Vec<String> = p.prs.iter().map(|n| format!("#{n}")).collect();
+    format!(
+        "{} {} {} {}",
+        p.repo,
+        prs.join(","),
+        p.max_level.name(),
+        p.base_tag
+    )
+}
+
 /// すること 1 つを短い字にする。
 fn brief(a: &Action) -> String {
     match a {
@@ -118,16 +130,9 @@ fn brief(a: &Action) -> String {
         } => {
             format!("dispatch {workflow} {git_ref}")
         }
-        Action::SpawnReleaseWorker(p) => {
-            let prs: Vec<String> = p.prs.iter().map(|n| format!("#{n}")).collect();
-            format!(
-                "spawn-worker {} {} {} {}",
-                p.repo,
-                prs.join(","),
-                p.max_level.name(),
-                p.base_tag
-            )
-        }
+        Action::SpawnReleaseWorker(p) => format!("spawn-worker {}", show_plan(p)),
+        Action::ReplaceReleaseWorker(Some(p)) => format!("replace-worker {}", show_plan(p)),
+        Action::ReplaceReleaseWorker(None) => "retire-worker".to_owned(),
         Action::LogShadowMerge { pr, method, .. } => format!("shadow #{pr} {}", method.name()),
         Action::AcquireMergeLease(l) => {
             format!("take merge {} {}", l.owner, l.intent_ids.join(","))
@@ -1575,6 +1580,32 @@ fn release_workflow_delays_released_until_workflow_succeeds() {
     assert_eq!(run(30, &c, &s, &obs).0, ["escalated r1 → ABC-1"]);
 }
 
+/// r1 の release の番を持つワーカー (t99) が、ログインを求めて止まっている。
+fn worker_asks_login(st: &mut LocalState, expires: i64) {
+    use crate::model::{WorkerCli, WorkerLeaseRecord};
+
+    st.lease = Some(Lease {
+        owner: "mq-worker:t99".to_owned(),
+        purpose: LeasePurpose::Release,
+        acquired_at: at(10),
+        expires_at: at(expires),
+        reason: "release 専用ワーカーが版上げ PR を作成中".to_owned(),
+        intent_ids: vec!["r1".to_owned()],
+        dispatch: None,
+        worker: Some(WorkerLeaseRecord {
+            name: "pjp-mq-rel-demo-0001".to_owned(),
+            terminal: Some("t99".to_owned()),
+            space: Some("sp99".to_owned()),
+            worktree: None,
+            backend: Some("hc".to_owned()),
+            cli: Some(WorkerCli::Claude),
+            signed_out: Vec::new(),
+            spawned_at: at(10),
+        }),
+    });
+    st.worker_signed_out = true;
+}
+
 #[test]
 fn strategy_bump_pr_release_worker_table() {
     use crate::model::{
@@ -1699,6 +1730,8 @@ fn strategy_bump_pr_release_worker_table() {
                         space: Some("sp99".to_owned()),
                         worktree: None,
                         backend: Some("hc".to_owned()),
+                        cli: None,
+                        signed_out: Vec::new(),
                         spawned_at: at(10),
                     }),
                 });
@@ -1722,12 +1755,53 @@ fn strategy_bump_pr_release_worker_table() {
                         space: None,
                         worktree: None,
                         backend: Some("hc".to_owned()),
+                        cli: None,
+                        signed_out: Vec::new(),
                         spawned_at: at(10),
                     }),
                 });
                 *secs = 200;
             },
             "drop-lease 期限が切れた;spawn-worker owner/demo-repo #12 minor v1.2.0",
+        ),
+        (
+            "生きた mq-worker がログイン切れ → 札を持ったまま、残りの CLI で起こし直す",
+            |_, st, _, _| worker_asks_login(st, 3610),
+            "replace-worker owner/demo-repo #12 minor v1.2.0",
+        ),
+        (
+            "ログイン切れの間に設定でワーカーを止めた → 片付けるだけ (次の回が今の設定で決め直す)",
+            |cfg, st, _, _| {
+                worker_asks_login(st, 3610);
+                cfg.release.worker.enabled = false;
+            },
+            "retire-worker",
+        ),
+        (
+            "ログイン切れの間に条件を満たさなくなった → 片付けるだけ",
+            |_, st, obs, _| {
+                worker_asks_login(st, 3610);
+                obs.tags.clear();
+            },
+            "retire-worker",
+        ),
+        (
+            "ログイン切れでも、期限が切れていれば今までどおり",
+            |_, st, _, secs| {
+                worker_asks_login(st, 100);
+                *secs = 200;
+            },
+            "drop-lease 期限が切れた;spawn-worker owner/demo-repo #12 minor v1.2.0",
+        ),
+        (
+            "ログイン切れでも、版上げ PR が開いていれば今までどおり引き継ぐ",
+            |_, st, obs, _| {
+                worker_asks_login(st, 3610);
+                let mut bp = other_pr(30, "chore/release-v1-3-0", &["VERSION", "CHANGELOG.md"]);
+                bp.title = "chore: release v1.3.0".to_owned();
+                obs.open_prs = vec![bp];
+            },
+            "drop-lease release 専用ワーカーが版上げ PR を作成した;release-merge bump-pr #30 e squash",
         ),
         (
             "open な版上げ PR が既に存在 → SpawnReleaseWorker を出さず Stack 1/4 後半機械化へ",
@@ -1755,6 +1829,8 @@ fn strategy_bump_pr_release_worker_table() {
                         space: Some("sp99".to_owned()),
                         worktree: None,
                         backend: Some("hc".to_owned()),
+                        cli: None,
+                        signed_out: Vec::new(),
                         spawned_at: at(10),
                     }),
                 });
@@ -2404,6 +2480,8 @@ fn view_captures_lease_activity_and_pr_details() {
             space: None,
             worktree: None,
             backend: Some("hc".to_owned()),
+            cli: None,
+            signed_out: Vec::new(),
             spawned_at: at(15),
         }),
     });

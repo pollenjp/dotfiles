@@ -26,6 +26,7 @@ use crate::ledger::{Ledger, Row};
 pub use agent::not_typeable;
 pub use machine::WSL_ADD;
 pub(crate) use new::cli_effort;
+pub use new::end_terminal;
 
 const USAGE: &str = "\
 pjp child — hc と herdr-app で子のエージェント (Claude Code・Antigravity agy・Codex CLI codex) を立てる・読む・送る・片付ける (ハブの会話から打つ)

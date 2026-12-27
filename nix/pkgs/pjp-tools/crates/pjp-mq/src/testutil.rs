@@ -573,6 +573,12 @@ pub struct State {
     pub probe: String,
     /// `hc run` が落ちる文 (None なら通る)。
     pub hc_run_error: Option<String>,
+    /// 起こすとログインを求める CLI と、`hc get` がその様子を見せる残りの回数。
+    pub signed_out: BTreeMap<&'static str, u32>,
+    /// `hc kill` が落ちる文 (None なら通る)。
+    pub hc_kill_error: Option<String>,
+    /// `hc rm` の直後に、道具の process が落ちる。
+    pub crash_after_hc_rm: bool,
     /// `hc label` が落ちる文 (None なら通る)。
     pub hc_label_error: Option<String>,
     /// `hc run` が時間切れになる。
@@ -594,6 +600,24 @@ pub struct State {
     /// REST で作成した注釈つきタグ object (tag_sha -> commit_sha)。
     tag_objects: HashMap<String, String>,
     commits: u32,
+    /// `hc run` で立った端末の数 (住所は t99 から順に)。
+    started: u32,
+}
+
+/// `hc run` の argv が起こすエージェントの CLI (`env` などを挟んでいても。無ければ空)。
+pub fn worker_program(argv: &[String]) -> &str {
+    argv.iter()
+        .skip_while(|a| *a != "--")
+        .filter_map(|a| a.rsplit('/').next())
+        .find(|a| matches!(*a, "claude" | "agy" | "codex"))
+        .unwrap_or_default()
+}
+
+fn no_such_terminal() -> Output {
+    fail(
+        3,
+        r#"{"error":{"kind":"not_found","message":"no such terminal"}}"#,
+    )
 }
 
 /// 後で起きること。
@@ -1265,13 +1289,61 @@ impl State {
                     .to_string()),
                 }
             }
-            ["hc", "get", addr, "--json"] => match s.terminals.get(*addr) {
-                Some(t) => ok(&t.to_string()),
-                None => fail(
-                    3,
-                    r#"{"error":{"kind":"not_found","message":"no such terminal"}}"#,
-                ),
+            ["hc", "get", addr, "--json"] => match s.terminals.get(*addr).cloned() {
+                Some(mut t) => {
+                    let program = t["program"].as_str().unwrap_or_default();
+                    if let Some(left) = s.signed_out.get_mut(program)
+                        && *left > 0
+                        && t["state"] == "live"
+                    {
+                        *left -= 1;
+                        t["status"] = json!({"state": "blocked", "kind": "auth"});
+                    }
+                    ok(&t.to_string())
+                }
+                None => no_such_terminal(),
             },
+            ["hc", "kill", addr, "--json"] => {
+                if let Some(e) = &s.hc_kill_error {
+                    let e = json!({"error": {"kind": "failed", "message": e}});
+                    return fail(1, &e.to_string());
+                }
+                let Some(t) = s.terminals.get_mut(*addr) else {
+                    return no_such_terminal();
+                };
+                t["state"] = json!("finished");
+                t["status"] = Value::Null;
+                ok("{}")
+            }
+            ["hc", "wait", _, "--timeout", _, "--json"] => ok("{}"),
+            ["hc", "rm", addr, "--json"] => {
+                match s.terminals.get(*addr).map(|t| t["state"] == "live") {
+                    None => return no_such_terminal(),
+                    Some(true) => {
+                        return fail(1, r#"{"error":{"kind":"live","message":"still running"}}"#);
+                    }
+                    Some(false) => s.terminals.remove(*addr),
+                };
+                if s.crash_after_hc_rm {
+                    s.crash_after_hc_rm = false;
+                    drop(s);
+                    panic!("偽の落下: hc rm の直後");
+                }
+                ok("{}")
+            }
+            // core の doc herdr-app (space と、その中の端末)
+            ["hc", "connect", request] if request.contains("\"doc.get\"") => {
+                let panes: Vec<Value> = s
+                    .terminals
+                    .iter()
+                    .filter(|(_, t)| t["labels"]["herdr.space"] == "sp99")
+                    .map(|(addr, _)| json!({"type": "block", "content": {"terminal": addr}}))
+                    .collect();
+                let spaces =
+                    json!([{"id": "sp99", "tabs": [{"id": "tb99", "root": {"children": panes}}]}]);
+                let doc = json!({"value": {"spaces": spaces}, "version": 3});
+                ok(&json!({"jsonrpc": "2.0", "id": 1, "result": doc}).to_string())
+            }
             ["hc", "label", addr, pairs @ .., "--json"] => {
                 if let Some(e) = &s.hc_label_error {
                     return fail(
@@ -1347,7 +1419,8 @@ impl State {
                         &json!({"error": {"kind": "failed", "message": e}}).to_string(),
                     );
                 }
-                let name = a.iter().position(|x| *x == "--name").map(|i| a[i + 1]);
+                let after = |key: &str| a.iter().position(|x| *x == key).map(|i| a[i + 1]);
+                let name = after("--name");
                 if name.is_some_and(|n| s.names.iter().any(|x| x == n)) {
                     return fail(
                         1,
@@ -1359,7 +1432,24 @@ impl State {
                     drop(s);
                     panic!("偽の落下: hc run の直後");
                 }
-                ok(r#"{"address":"t99"}"#)
+                let labels: serde_json::Map<String, Value> = a
+                    .windows(2)
+                    .filter(|p| p[0] == "--label")
+                    .filter_map(|p| p[1].split_once('='))
+                    .map(|(k, v)| (k.to_owned(), json!(v)))
+                    .collect();
+                let address = format!("t{}", 99 + s.started);
+                s.started += 1;
+                let term = json!({
+                    "address": address,
+                    "name": name,
+                    "state": "live",
+                    "program": worker_program(argv),
+                    "status": {"state": "working"},
+                    "labels": labels,
+                });
+                s.terminals.insert(address.clone(), term);
+                ok(&json!({"address": address}).to_string())
             }
             ["herdr-app", "commands"] => ok(
                 r#"[{"name":"space.new","args":[{"name":"name","required":false},{"name":"folder","required":false},{"name":"machine","required":false},{"name":"focus","required":false}]}]"#,

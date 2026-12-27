@@ -6,6 +6,8 @@
 //! - 起動直前 (write-ahead) に `lease.json` と `circuit.json` の日次カウンタ (`worker_daily`) を更新し、落下・時間切れでも二重起動と
 //!   日次上限突破を防ぐ
 //! - 予期せぬエラーは常に `escalated` で元会話へ返し、自己修正 PR は決して自動起動しない
+//! - 起こす CLI がどこにも書いていなければ、使える CLI を順に探す ([`choose_hc_worker`])。起こした後にログインが切れていると分かったら、
+//!   端末を片付けて次の CLI に替える ([`replace`])
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -15,13 +17,14 @@ use std::time::Duration;
 
 use pjp_core::time::Timestamp;
 use pjp_core::{Error, Result};
-use pjp_hc_child::child::Cli as ChildCli;
+use pjp_hc_child::appdoc;
 use pjp_hc_child::child::login::{self, Login};
 use pjp_hc_child::child::rules::{ChildRules, cap_effort, load_hub_child};
-use pjp_hc_child::hc::{Hc, HerdrApp, Runner, app_id, local_id};
+use pjp_hc_child::child::{Cli as ChildCli, end_terminal};
+use pjp_hc_child::hc::{Hc, HerdrApp, Runner, app_id, local_id, split_addr};
 use pjp_hc_child::mark::LABEL_ROLE;
 use pjp_hc_child::orca::{self, JsonError, Orca};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::decide::{EventDraft, ReleaseWorkerPlan, plus};
 use crate::execute::{emit, fingerprint};
@@ -896,10 +899,7 @@ pub fn spawn(
     let prompt = match build_prompt(plan) {
         Ok(p) => p,
         Err(e) => {
-            let why = format!(
-                "release 専用ワーカーの依頼文を組み立てられない ({})",
-                clean(e.message(), 200)
-            );
+            let why = prompt_error(&e);
             store.audit(
                 now,
                 Some(&repo.key),
@@ -934,47 +934,22 @@ pub fn spawn(
         }
         ResolvedBackend::Hc => match choose_hc_worker(r, &plan.worker, &[]) {
             Ok(resolved) => Some(resolved),
-            Err(err) => {
-                store.audit(
-                    now,
-                    Some(&repo.key),
-                    "spawn-release-worker",
-                    json!({
-                        "ok": false,
-                        "backend": backend.name(),
-                        "cli": err.cli.map(WorkerCli::name),
-                        "error": err.reason,
-                    }),
-                )?;
-                if err.by_hand {
-                    emit_by_hand(store, repo, plan, &err.reason, now, lines)?;
-                } else {
-                    emit_spawn_escalation(store, repo, plan, &err.reason, now, lines)?;
-                }
-                return Ok(());
-            }
+            Err(err) => return tell_unresolved(store, repo, plan, &err, now, lines),
         },
     };
 
-    let name = worker_terminal_name(&plan.repo, now);
-    let expires_at = plus(now, LeasePurpose::Release.default_ttl());
-    let pending_lease = Lease {
-        owner: format!("{WORKER_LEASE_PREFIX}spawning"),
-        purpose: LeasePurpose::Release,
-        acquired_at: now,
-        expires_at,
-        reason: format!("release 専用ワーカー ({name}) を起動中"),
-        intent_ids: plan.intent_ids.clone(),
-        dispatch: None,
-        worker: Some(WorkerLeaseRecord {
-            name: name.clone(),
-            terminal: None,
-            space: None,
-            worktree: None,
-            backend: Some(backend.name().to_owned()),
-            spawned_at: now,
-        }),
+    let record = WorkerLeaseRecord {
+        name: worker_terminal_name(&plan.repo, now),
+        terminal: None,
+        space: None,
+        worktree: None,
+        backend: Some(backend.name().to_owned()),
+        cli: hc_resolved.as_ref().map(|c| c.cli),
+        signed_out: Vec::new(),
+        spawned_at: now,
     };
+    let pending_lease = starting_lease(plan, &record, now);
+    let expires_at = pending_lease.expires_at;
     match repo.take_lease(pending_lease, now)? {
         Ok(l) => {
             store.audit(now, Some(&repo.key), "lease-take", l.to_json())?;
@@ -994,7 +969,7 @@ pub fn spawn(
             repo,
             plan,
             &resolved,
-            &name,
+            record,
             &prompt,
             now,
             expires_at,
@@ -1007,7 +982,7 @@ pub fn spawn(
             store,
             repo,
             plan,
-            &name,
+            &record.name,
             &prompt,
             now,
             expires_at,
@@ -1019,9 +994,57 @@ pub fn spawn(
     }
 }
 
+fn prompt_error(e: &Error) -> String {
+    format!(
+        "release 専用ワーカーの依頼文を組み立てられない ({})",
+        clean(e.message(), 200)
+    )
+}
+
+/// 起こす前に書く札 (端末の住所は、起きてから足す)。
+fn starting_lease(plan: &ReleaseWorkerPlan, record: &WorkerLeaseRecord, now: Timestamp) -> Lease {
+    Lease {
+        owner: format!("{WORKER_LEASE_PREFIX}spawning"),
+        purpose: LeasePurpose::Release,
+        acquired_at: now,
+        expires_at: plus(now, LeasePurpose::Release.default_ttl()),
+        reason: format!("release 専用ワーカー ({}) を起動中", record.name),
+        intent_ids: plan.intent_ids.clone(),
+        dispatch: None,
+        worker: Some(record.clone()),
+    }
+}
+
+/// 起こす CLI を決められなかったことを控え、元会話へ返す。
+fn tell_unresolved(
+    store: &Store,
+    repo: &RepoStore,
+    plan: &ReleaseWorkerPlan,
+    err: &HcWorkerResolveError,
+    now: Timestamp,
+    lines: &mut Vec<String>,
+) -> Result<()> {
+    store.audit(
+        now,
+        Some(&repo.key),
+        "spawn-release-worker",
+        json!({
+            "ok": false,
+            "backend": ResolvedBackend::Hc.name(),
+            "cli": err.cli.map(WorkerCli::name),
+            "error": err.reason,
+        }),
+    )?;
+    if err.by_hand {
+        emit_by_hand(store, repo, plan, &err.reason, now, lines)
+    } else {
+        emit_spawn_escalation(store, repo, plan, &err.reason, now, lines)
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
-    reason = "spawn から hc バックエンドへ起動文脈をそのまま渡す"
+    reason = "spawn と replace から hc バックエンドへ起動文脈をそのまま渡す"
 )]
 fn spawn_hc(
     r: &dyn Runner,
@@ -1029,7 +1052,7 @@ fn spawn_hc(
     repo: &RepoStore,
     plan: &ReleaseWorkerPlan,
     resolved: &ResolvedHcWorker,
-    name: &str,
+    record: WorkerLeaseRecord,
     prompt: &str,
     now: Timestamp,
     expires_at: Timestamp,
@@ -1039,6 +1062,7 @@ fn spawn_hc(
 ) -> Result<()> {
     let app = HerdrApp::new(r);
     let machine = plan.worker.machine.as_deref();
+    let name = record.name.as_str();
     let worker_dir = match prepare_worker_dir(r, store, machine, plan.worker.dir.as_deref()) {
         Ok(dir) => dir,
         Err(e) => {
@@ -1120,12 +1144,9 @@ fn spawn_hc(
                 intent_ids: plan.intent_ids.clone(),
                 dispatch: None,
                 worker: Some(WorkerLeaseRecord {
-                    name: name.to_owned(),
                     terminal: Some(addr.clone()),
                     space: space.clone(),
-                    worktree: None,
-                    backend: Some(ResolvedBackend::Hc.name().to_owned()),
-                    spawned_at: now,
+                    ..record.clone()
                 }),
             };
             repo.replace_lease(final_lease)?;
@@ -1226,8 +1247,7 @@ fn finish_hc_failure(
     lines: &mut Vec<String>,
 ) -> Result<()> {
     if let Some(sp) = space {
-        let id = app_id(sp, plan.worker.machine.as_deref());
-        let _ = app.run("space.close", &json!({ "id": id, "confirmed": true }));
+        close_space(app, sp, plan.worker.machine.as_deref());
     }
     repo.drop_lease()?;
     repo.update_circuit(|c| {
@@ -1341,6 +1361,8 @@ fn spawn_orca(
                     space: None,
                     worktree: worktree_id.clone(),
                     backend: Some(ResolvedBackend::Orca.name().to_owned()),
+                    cli: None,
+                    signed_out: Vec::new(),
                     spawned_at: now,
                 }),
             };
@@ -1452,6 +1474,178 @@ enum SpawnOutcome {
     Started(String),
     TimedOut,
     Failed(String),
+}
+
+/// ログインを求める表示を見てから、もう一度見るまでの間。起動の途中に一瞬だけ出る表示では替えない。
+const LOGIN_RECHECK: Duration = Duration::from_secs(3);
+
+/// 札のワーカーが、ログインを求める画面で止まっているか (もう分かっていて、片付けの途中のものも)。端末を見られない・どの CLI か控えていない札は
+/// false で、今までどおり期限まで待つ。
+pub fn signed_out(r: &dyn Runner, lease: Option<&Lease>, now: Timestamp) -> bool {
+    lease
+        .filter(|l| l.alive(now))
+        .and_then(|l| l.worker.as_ref())
+        .is_some_and(|w| w.retiring() || asks_login(r, w))
+}
+
+/// ワーカーの端末が、いまログインを求めているか (hc は、エージェントがログインを求める画面で止まると `status.kind` を `auth` にする)。
+fn asks_login(r: &dyn Runner, w: &WorkerLeaseRecord) -> bool {
+    let (Some(_), Some(addr)) = (w.cli, &w.terminal) else {
+        return false;
+    };
+    matches!(
+        Hc::new(r).get(addr),
+        Ok(Some(t)) if is_terminal_of(&t, w) && t["status"]["kind"] == "auth"
+    )
+}
+
+/// `hc get` の答えが、控えのワーカーの端末か (core を立て直すと、同じ住所に別の端末がいることがある)。
+fn is_terminal_of(term: &Value, w: &WorkerLeaseRecord) -> bool {
+    term["name"] == w.name.as_str()
+}
+
+/// ログインの切れていたワーカーを片付け、残りの CLI で起こし直す。`plan` が無ければ (もう起こせない)、片付けて札を外すだけ。
+///
+/// 札は交代の間も持ち続け、前の端末を終えたのを確かめてから次を起こす。切れていた CLI は先に札へ控えるので、途中で落ちても・終えられなくても、
+/// 次の回が続きからやる。日次の数は増やさない (1 回の release で起こすのは、CLI の数まで)。
+pub fn replace(
+    r: &dyn Runner,
+    store: &Store,
+    repo: &RepoStore,
+    plan: Option<&ReleaseWorkerPlan>,
+    lines: &mut Vec<String>,
+) -> Result<()> {
+    let Some(seen) = repo.lease()?.and_then(|l| l.worker) else {
+        return Ok(());
+    };
+    let (Some(cli), Some(addr)) = (seen.cli, seen.terminal.clone()) else {
+        return Ok(());
+    };
+    if !seen.retiring() {
+        r.sleep(LOGIN_RECHECK);
+        if !asks_login(r, &seen) {
+            return Ok(());
+        }
+    }
+    // 待っている間に、止められた・取り消された・札が替わったなら、次の回に決め直す
+    let now = r.now()?;
+    let fresh = repo.load(store, now)?;
+    let pending: BTreeSet<String> = fresh.pending_releases().into_iter().map(|q| q.id).collect();
+    let Some(mut lease) = fresh.lease.filter(|l| {
+        !fresh.circuit.paused
+            && l.alive(now)
+            && l.worker.as_ref() == Some(&seen)
+            && l.intent_ids.iter().any(|id| pending.contains(id))
+    }) else {
+        lines.push(format!(
+            "{}: release 専用ワーカーを替える直前に止められたか取り消されたので、替えない",
+            repo.key
+        ));
+        return Ok(());
+    };
+    let mut old = seen;
+    if !old.retiring() {
+        old.signed_out.push(cli);
+        lease.worker = Some(old.clone());
+        repo.replace_lease(lease)?;
+    }
+    let ended = end_worker(r, &old, &addr);
+    let error = ended.as_ref().err().map(|e| clean(e.message(), 200));
+    store.audit(
+        now,
+        Some(&repo.key),
+        "retire-release-worker",
+        json!({
+            "ok": ended.is_ok(),
+            "name": old.name,
+            "terminal": addr,
+            "cli": cli.name(),
+            "why": "signed-out",
+            "error": error,
+        }),
+    )?;
+    if let Some(e) = error {
+        lines.push(format!(
+            "{}: ログインの切れた release 専用ワーカー {addr} を終えられない ({e})。札を残し、次の回にやり直す",
+            repo.key
+        ));
+        return Ok(());
+    }
+    lines.push(format!(
+        "{}: release 専用ワーカー {addr} ({}) はログインが切れていたので、端末を片付けた",
+        repo.key,
+        cli.name()
+    ));
+    let Some(plan) = plan else {
+        repo.drop_lease()?;
+        let why = "ログインの切れた release 専用ワーカーを片付けた (今の設定では起こし直せない)";
+        return store.audit(now, Some(&repo.key), "lease-drop", json!({"why": why}));
+    };
+    let next = choose_hc_worker(r, &plan.worker, &old.signed_out).and_then(|resolved| {
+        let prompt = build_prompt(plan).map_err(|e| HcWorkerResolveError {
+            cli: Some(resolved.cli),
+            by_hand: false,
+            reason: prompt_error(&e),
+        })?;
+        Ok((resolved, prompt))
+    });
+    let (resolved, prompt) = match next {
+        Ok(next) => next,
+        Err(err) => {
+            tell_unresolved(store, repo, plan, &err, now, lines)?;
+            return repo.drop_lease();
+        }
+    };
+    let now = r.now()?;
+    let record = WorkerLeaseRecord {
+        name: worker_terminal_name(&plan.repo, now),
+        terminal: None,
+        space: None,
+        worktree: None,
+        backend: old.backend,
+        cli: Some(resolved.cli),
+        signed_out: old.signed_out,
+        spawned_at: now,
+    };
+    let lease = repo.replace_lease(starting_lease(plan, &record, now))?;
+    store.audit(now, Some(&repo.key), "lease-take", lease.to_json())?;
+    let daily_count = repo.circuit()?.worker_daily_count(now);
+    spawn_hc(
+        r,
+        store,
+        repo,
+        plan,
+        &resolved,
+        record,
+        &prompt,
+        now,
+        lease.expires_at,
+        daily_count,
+        plan.worker.daily_limit,
+        lines,
+    )
+}
+
+/// 前のワーカーの端末 `addr` を終えて消し、作った space を閉じる。Err は、端末を終えたのを確かめられなかった。
+fn end_worker(r: &dyn Runner, old: &WorkerLeaseRecord, addr: &str) -> Result<()> {
+    let hc = Hc::new(r);
+    if hc.get(addr)?.is_some_and(|t| is_terminal_of(&t, old)) {
+        end_terminal(r, &hc, addr)?;
+    }
+    // space.close は中の端末も終わらせるので、ほかの端末 (ユーザーが開いた shell など) がいないと確かめられたときだけ閉じる
+    let (machine, ended) = split_addr(addr);
+    if let Some(space) = &old.space
+        && appdoc::others(&hc, machine, space, Some(ended)).is_ok_and(|o| o.is_empty())
+    {
+        close_space(&HerdrApp::new(r), space, machine);
+    }
+    Ok(())
+}
+
+/// ワーカーのために作った space を閉じる (もう無ければ何もしない)。
+fn close_space(app: &HerdrApp<'_>, space: &str, machine: Option<&str>) {
+    let body = json!({ "id": app_id(space, machine), "confirmed": true });
+    let _ = app.run("space.close", &body);
 }
 
 /// 起動できなかったわけを元会話へ返す (設定か環境を直せば、任せ直せるもの)。
@@ -1580,6 +1774,7 @@ mod tests {
             unreachable: BTreeSet::new(),
             bad_lines: 0,
             mirror_has_work: false,
+            worker_signed_out: false,
         };
 
         let decision = decide(at(20), &cfg, &state, &obs);
