@@ -513,6 +513,9 @@ fn apply(
     repo.update_mirror_state(|ms| ms.has_work = decision.mirror_has_work)?;
     let mut view = decision.view;
     view.lease = repo.lease()?.filter(|l| l.alive(now));
+    if view.lease.is_none() {
+        view.lease_activity = None;
+    }
     view.paused = state.circuit.paused;
     repo.write_view(&view)
 }
