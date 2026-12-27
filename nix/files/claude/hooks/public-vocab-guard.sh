@@ -8,10 +8,11 @@
 # 編集の履歴で引ける (消しきれない)。出す前に 2 段で確かめる。
 #
 #   1 段目 (毎回・AI を使わない): private な禁止語の一覧 (下の「禁止語の一覧」) に当たる語が無いか
-#   2 段目 (聞いてから・AI): skill pjp-public-vocab-check が subagent に差分・commit の message・画像・本文を見せ、確かめたものに印を付ける
+#   2 段目 (既定で流す・AI): skill pjp-public-vocab-check が subagent に差分・commit の message・画像・本文を見せ、確かめたものに印を付ける
 #
-# 止めた文は、1 段目の当たりなら場所 (語そのものは書かない。会話のログに残すと広がる) と直し方を、2 段目の印が無ければ、ユーザー
-# (指揮役から任された子の会話なら指揮役) に今回の検査をするかを聞くよう返す (permissionDecision の deny)。
+# 止めた文は、1 段目の当たりなら場所 (語そのものは書かない。会話のログに残すと広がる) と直し方を、2 段目の印が無ければ、聞かずに検査を流し、
+# 印を付けて打ち直すよう返す (permissionDecision の deny)。2 段目でユーザー (指揮役から任された子の会話なら指揮役) に聞かせるのは、怪しい
+# ものが見つかったときと、印を付けられない操作 (下の「いつも聞く」) だけ。検査を飛ばすのは、ユーザーがそう言ったときだけ (下の「通す口」)。
 #
 # ## 止めるもの (PreToolUse・matcher Bash)
 #
@@ -77,7 +78,7 @@
 # ## 通す口
 #
 # 単純コマンドの頭の PJP_PUBLIC_VOCAB=skip (2 段目を飛ばす。1 段目は流す) と PJP_PUBLIC_VOCAB=allow (両方を飛ばす)。env の引数・bash -c
-# などの中にも効く。ほかの値は通さない。どちらも、ユーザーが検査をしない・その語を出してよいと言ったときだけ使う (止めた文にも書く)。
+# などの中にも効く。ほかの値は通さない。どちらも、ユーザーが検査をしない・それを出してよいと言ったときだけ使う (止めた文にも書く)。
 # 押す commit が 1000 個を超える・コマンドが長すぎて読めない・同じコマンドの前の方のコマンドで確かめられないときは allow でだけ通す。
 #
 # ## 読み方
@@ -1140,6 +1141,12 @@ load_marks() {
   done <"${f}"
 }
 
+# is_marked <種類と鍵>: 印があるか。印のファイルは、初めて引くときに読む (引かないコマンドで、読めないことを知らせない)
+is_marked() {
+  load_marks
+  [[ -n ${marked["$1"]+x} ]]
+}
+
 # --- 1 段目
 
 # stage1_text <名前> <文>: 文の当たりを出す (場所 \t 一覧の行)
@@ -1258,16 +1265,18 @@ commit_subjects() {
   printf '%s\n' "$@" | git -C "${dir}" log --stdin --no-walk=unsorted --format='%H %s' 2>/dev/null
 }
 
-# need_lines: 印の無い出すものを「- …」の行で need_out に入れる (commit は 10 個まで)
+# need_lines: 印の無い出すものを「- …」の行で need_out に入れる (commit は 10 個まで)。検査して印を付けられるものがあれば check、
+# 読めないファイルがあれば nofile、印を付けられない操作 (job_special) があれば ask を fixes に足す (止める文のどうするかを、emit が
+# これで選ぶ)
 need_lines() {
   local i n=0 sha subj line
   local -a todo=()
   need_out=""
-  load_marks
   for sha in "${job_commits[@]}"; do
-    [[ -n ${marked["commit ${sha}"]+x} ]] || todo+=("${sha}")
+    is_marked "commit ${sha}" || todo+=("${sha}")
   done
   if ((${#todo[@]} > 0)); then
+    add_fix check
     while IFS= read -r line; do
       [[ -n ${line} ]] || continue
       n=$((n + 1))
@@ -1281,22 +1290,28 @@ need_lines() {
   for ((i = 0; i < ${#job_texts[@]}; i++)); do
     if ! text_key "${job_texts[i]}" || [[ -z ${key_out} ]]; then
       need_out+="- ${job_tlabels[i]} (SHA-256 を出す道具 (sha256sum・shasum) が無く、印を確かめられない)"$'\n'
-    elif [[ -z ${marked["text ${key_out}"]+x} ]]; then
+      add_fix check
+    elif ! is_marked "text ${key_out}"; then
       need_out+="- ${job_tlabels[i]} (印の鍵 text:${key_out:0:12})"$'\n'
+      add_fix check
       add_fix text
     fi
   done
   for ((i = 0; i < ${#job_files[@]}; i++)); do
     if [[ ! -f ${job_files[i]} || ! -r ${job_files[i]} ]]; then
       need_out+="- ${job_flabels[i]} (ファイルを読めない)"$'\n'
+      add_fix nofile
     elif ! file_key "${job_files[i]}" || [[ -z ${key_out} ]]; then
       need_out+="- ${job_flabels[i]} (SHA-256 を出す道具 (sha256sum・shasum) が無く、印を確かめられない)"$'\n'
-    elif [[ -z ${marked["file ${key_out}"]+x} ]]; then
+      add_fix check
+    elif ! is_marked "file ${key_out}"; then
       need_out+="- ${job_flabels[i]} (印の鍵 file:${key_out:0:12})"$'\n'
+      add_fix check
     fi
   done
   for line in "${job_special[@]}"; do
     need_out+="- ${line}"$'\n'
+    add_fix ask
   done
   need_out=${need_out%$'\n'}
 }
@@ -1353,7 +1368,9 @@ check_job() {
   fi
   [[ ${mode} != skip ]] || return 0
   need_lines
-  [[ -z ${need_out} ]] || need_sections+=("${head}"$'\n'"${need_out}")
+  [[ -n ${need_out} ]] || return 0
+  need_sections+=("${head}"$'\n'"${need_out}")
+  [[ ${vis} == PUBLIC ]] || add_fix vis
 }
 
 # --- gh
@@ -1746,6 +1763,8 @@ gh_api() {
   fi
   for ((k = 0; k < fields; k++)); do
     v=${vals[k]}
+    # repo を public にする欄は job_special が伝える (値に、検査する語は無い)
+    [[ ${#job_special[@]} == 0 || (${v} != visibility=public && ${v} != private=false) ]] || continue
     x=${v%%=*}
     v=${v#*=}
     if [[ ${kinds[k]} == -F || ${kinds[k]} == --field ]] && [[ ${v} == @* ]]; then
@@ -2764,6 +2783,7 @@ long_command() {
 
 emit() {
   local msg s skip_env=PJP_PUBLIC_VOCAB=skip allow_env=PJP_PUBLIC_VOCAB=allow
+  local who="指揮役から任された子の会話なら、聞く文を書いて止まり、指揮役に"
   if ((${#hit_sections[@]} + ${#block_sections[@]} > 0)); then
     msg="[public-vocab-guard] "
     if ((${#hit_sections[@]} > 0)); then
@@ -2803,22 +2823,34 @@ emit() {
       msg+=$'\n\n'"${s}"
     done
     msg+=$'\n\n'"どうするか:"
-    msg+=$'\n'"- ユーザーに (指揮役から任された子の会話なら、聞く文を書いて止まり、指揮役に)、今回 public 語彙の検査をするかを聞く。検査は"
-    msg+=" skill pjp-public-vocab-check の手順で、subagent が差分・commit の message・画像・本文を読むので、時間と費用がかかる"
-    msg+=$'\n'"- する → skill の手順で検査し、通ったものに印を付けて、同じコマンドを打ち直す"
-    msg+=$'\n'"- しない → ユーザーがしないと言ったときだけ、コマンドの頭に ${skip_env} を付けて打ち直す (自分の判断では付けない。"
-    msg+="禁止語の一覧との突き合わせは skip でも流す)"
-    if [[ " ${fixes[*]} " == *" text "* ]]; then
-      msg+=$'\n'"- 本文はファイルに書いて --body-file で渡すと、skill がそのファイルを確かめて印を付けられる"
+    if [[ " ${fixes[*]} " == *" nofile "* ]]; then
+      msg+=$'\n'"- 読めないファイルは検査できない。検査の前に、パスを直すか、glob や変数を使わずに 1 つずつ名前を書いて打ち直す"
     fi
-    msg+=$'\n'"- public な repo への push は、不要な細かい push を避け、commit を手元に積んで PR を出すとき (と CI やレビューの直しを出すとき) にまとめて押す"
-    msg+=" (印の無い push のたびに聞くことになる。重い自動テストは CI に同じテストがあれば任せてよいが、語彙・秘密の確かめは各 push の前に毎回行う)"
+    if [[ " ${fixes[*]} " == *" vis "* ]]; then
+      msg+=$'\n'"- 公開範囲を確かめられない行き先は、public とみて検査する。わけ (上の見出し) が時間切れや通信の失敗なら、検査の前に打ち直す (private と分かれば、検査なしで通る)"
+    fi
+    if [[ " ${fixes[*]} " == *" check "* ]]; then
+      msg+=$'\n'"- 検査するかを聞かずに、skill pjp-public-vocab-check の手順で検査する (subagent が差分・commit の message・画像・本文を読む)。"
+      msg+="怪しい語や画像が無ければ、印を付けて、同じコマンドを打ち直す"
+      msg+=$'\n'"- 怪しい語や画像が見つかったら (読み切れないものも)、ユーザーに (${who}) 見せて、直すか出してよいかを聞く"
+      msg+=$'\n'"- 検査を飛ばすのは、ユーザーが今回はしないと言ったときだけ。コマンドの頭に ${skip_env} を付けて打ち直す (自分の判断では付けない。"
+      msg+="禁止語の一覧との突き合わせは skip でも流す)"
+      if [[ " ${fixes[*]} " == *" text "* ]]; then
+        msg+=$'\n'"- 本文はファイルに書いて --body-file で渡すと、skill がそのファイルを確かめて印を付けられる"
+      fi
+      msg+=$'\n'"- public な repo への push は、不要な細かい push を避け、commit を手元に積んで PR を出すとき (と CI やレビューの直しを出すとき) にまとめて押す"
+      msg+=" (印の無い push のたびに、検査の時間と費用がかかる。重い自動テストは CI に同じテストがあれば任せてよいが、語彙・秘密の確かめは各 push の前に毎回行う)"
+    fi
+    if [[ " ${fixes[*]} " == *" ask "* ]]; then
+      msg+=$'\n'"- 「いつも聞く」の項目は、検査しても印を付けられない。ユーザーに (${who}) 出してよいかを聞き、よいと言われたときだけ、"
+      msg+="コマンドの頭に ${skip_env} を付けて打ち直す (自分の判断では付けない。skip は検査も飛ばすので、ほかの項目の検査は先に済ませる)"
+    fi
   fi
   if ((s1_skipped)); then
     msg+=$'\n\n'"禁止語の一覧が無いので、1 段目 (決まった語の突き合わせ) は飛ばした (探した所: $(tried_text))。"
   fi
   if [[ ${marks_state} == bad ]]; then
-    msg+=$'\n\n'"印のファイル ($(marks_file)) を読めないので、印は無いものとして扱った。"
+    msg+=$'\n\n'"印のファイル ($(marks_file)) を読めないので、印は無いものとして扱った。このままでは検査しても通らないので、先に読み書きできるように直す。"
   fi
   jq -cn --arg r "${msg}" \
     '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}' || true
