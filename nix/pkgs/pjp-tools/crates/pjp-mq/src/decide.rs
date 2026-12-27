@@ -262,6 +262,10 @@ pub fn decide(
     // 2. 済んだこと・直すこと
     let left = d.tell(&round, lease.as_ref());
     if let Some(why) = d.blocked_by_lease() {
+        // ワーカーを替えるのはこの回のうちに済むので、待つわけに残さない (次の回が来なくても、写しに古いわけが残らないように)
+        if state.worker_signed_out {
+            d.view.waiting_reason = None;
+        }
         d.sync_mirror_labels(&round, &left);
         d.describe(&round, &left, &why);
         return d.finish();

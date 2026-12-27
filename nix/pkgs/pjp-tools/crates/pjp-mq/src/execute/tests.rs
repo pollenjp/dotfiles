@@ -1484,7 +1484,7 @@ fn started_with_a_stale_login() -> (World, Fake, Bench) {
 fn signed_out_worker_hands_over_to_the_next_cli() {
     let (w, f, b) = started_with_a_stale_login();
     let before = b.repo.lease().unwrap().unwrap();
-    b.tick(&f);
+    assert_eq!(b.tick(&f).waiting, None, "この回のうちに進む");
     // 前の端末を終えて消し、space も閉じてから、次の CLI を起こす。札は持ったまま、期限は取り直す
     assert_eq!(
         worker_steps(&f),
@@ -1509,6 +1509,12 @@ fn signed_out_worker_hands_over_to_the_next_cli() {
     w.with(|s| s.signed_out.insert("agy", u32::MAX));
     f.advance(15);
     b.tick(&f);
+    let view = b.repo.view().unwrap().unwrap();
+    assert_eq!(
+        view["waiting_reason"],
+        Value::Null,
+        "返した後に、待つわけを残さない"
+    );
     assert_eq!(worker_steps(&f)[5..], ["kill t100", "rm t100", "close"]);
     assert_eq!(b.repo.lease().unwrap(), None);
     assert_eq!(daily(), 1);

@@ -1516,7 +1516,13 @@ fn search_text(found: &Search) -> (bool, String) {
         Err(why) => return (false, format!("探せない ({why})")),
     };
     match first_usable(found) {
-        Some(cli) => (true, format!("{list} → {} で起こす", cli.name())),
+        Some(cli) => (
+            true,
+            format!(
+                "{list} → {} で起こす (ログインの印で見た。切れていたら、起こした後に次の CLI へ替える)",
+                cli.name()
+            ),
+        ),
         None => (
             false,
             format!("{list} → どれも使えない (release の依頼は、元の会話へ返す)"),
