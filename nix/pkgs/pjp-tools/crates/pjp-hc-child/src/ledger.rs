@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 
 use pjp_core::{Error, Result};
 
-/// 控えの列 (この順で tab 区切り)。列を足すときは末尾に足す (前の控えの行は、足りない列を空で読む)。
+/// 控えの列 (この順で tab 区切り)。列を足すときは末尾に足す (前の控えの行は、足りない列を空で読む)。列は位置で読むので、使わなくなった
+/// 列も抜かない (`chrome` は、読み飛ばして空で書く)。
 const COLUMNS: [&str; 22] = [
     "letter",
     "state",
@@ -77,8 +78,6 @@ pub struct Row {
     pub effort: String,
     /// 最後に立てたときの pack (空白区切り。同期された skill は `synced:<名前>`)。
     pub packs: String,
-    /// 最後に立てたときに `--chrome` を付けたか (`1` か空)。
-    pub chrome: String,
     /// 最後に立てたときの Claude のアカウント (`claude-<名前>` の名前。既定 (素の claude) は空。`restart` が引き継ぐ)。
     pub account: String,
     /// space に付けた名前 (`<英字> <label>`)。herdr-app の無いマシンの `restart` が、herdr-app の作り直した space に付け直す
@@ -114,7 +113,7 @@ impl Row {
             &self.updated,
             &self.effort,
             &self.packs,
-            &self.chrome,
+            "", // chrome
             &self.account,
             &self.space_name,
             &self.cli,
@@ -142,7 +141,6 @@ impl Row {
             updated: get(13),
             effort: get(14),
             packs: get(15),
-            chrome: get(16),
             account: get(17),
             space_name: get(18),
             cli: get(19),
@@ -503,6 +501,20 @@ mod tests {
         // 列の無い前の控えの行は、空 (既定のアカウント) で読む
         let old = Row::from_fields(&COLUMNS[..17]);
         assert_eq!(old.account, "");
+    }
+
+    /// 使わなくなった列 chrome は読み飛ばして空で書き、前後の列はずれない (列は位置で読む)。
+    #[test]
+    fn the_unused_chrome_column_keeps_its_place() {
+        let mut fields = COLUMNS;
+        fields[16] = "1";
+        let row = Row::from_fields(&fields);
+        fields[16] = "";
+        assert_eq!(row.fields(), fields);
+        assert_eq!(
+            (row.packs.as_str(), row.account.as_str()),
+            ("packs", "account")
+        );
     }
 
     #[test]

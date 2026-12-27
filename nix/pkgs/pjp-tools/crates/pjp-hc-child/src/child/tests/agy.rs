@@ -251,7 +251,7 @@ fn new_agy_passes_model_and_effort_pairs() {
 }
 
 #[test]
-fn new_agy_adds_pack_dirs_and_rejects_account_and_chrome() {
+fn new_agy_adds_pack_dirs_and_rejects_account() {
     let w = world(Sc {
         child: vec![agy_child_term("working")],
         agy_packs: "diagram docs notion",
@@ -292,15 +292,6 @@ fn new_agy_adds_pack_dirs_and_rejects_account_and_chrome() {
         r2.err.contains("--account は --cli agy では使えません"),
         "{}",
         r2.err
-    );
-
-    let w3 = world(Sc::default());
-    let r3 = run(&w3, &new_args(&w3, &["--cli", "agy", "--chrome"]));
-    assert_eq!(r3.code, CONFIG, "{}\n{}", r3.out, r3.err);
-    assert!(
-        r3.err.contains("--chrome は --cli agy では使えません"),
-        "{}",
-        r3.err
     );
 }
 

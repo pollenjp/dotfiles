@@ -31,7 +31,7 @@ skill の一覧に `pjp-hc-child-private` があれば、この skill の後に�
 | 手で `hc exec`・`hc run` を打つ (GitHub へ出る git も)・`agy` か `codex` の子を立てる・子の Remote Control の話が出た | `references/delegate.md` の「子のマシンで GitHub へ出る git」「罠」 |
 | 子を立てずに、今の会話で別の repo を直す | `references/delegate.md` の「自分でやるときの決まり」 |
 | space の行の印 (❓・🗑️・🎬 など) や label を付け外しする・意味を確かめる | `references/delegate.md` の「印 (label) と表示」 |
-| ブラウザの操作 (Claude in Chrome・`agy` の `/browser`) が要る | `references/chrome.md` |
+| ブラウザの操作が要る | `references/chrome.md` |
 
 ## 使えないとき
 

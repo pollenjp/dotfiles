@@ -71,7 +71,7 @@ pjp mark — 会話の端末の label の印と、会話の space の名前 (旧
                                                             panel を使えるハブで panel のまとめを開いていなければ (pjp.panel が無い)、最初の
                                                             発言で開くコマンド (pjp hub panel open) を文脈で知らせる。pjp mq の知らせの
                                                             うち、この端末 (かチケット) に届いていないものがあれば 1〜3 行で差し込む
-  pjp mark hook stop                                        Claude Code / Antigravity の Stop の hook。panel の木に無い子・子の
+  pjp mark hook stop                                        Claude Code / Antigravity / Codex CLI の Stop の hook。panel の木に無い子・子の
                                                             チケット・控えた PR があれば、同じ漏れでは 1 回だけターンを続けさせる。
                                                             panel のまとめを開いていなければ、その会話で 1 回だけ続けさせて開かせる。
                                                             pjp.panel の正本が前に出した時から変わっていれば、出し直す (誤りのある
@@ -100,8 +100,10 @@ panel を出す (panel '<正本>'。hc の端末でも Orca の会話でも同�
 出た子と PR は、外されても足し直さない)、出し先ごとに出す:
 - herdr-app の panel (hc の端末で herdr-app の panel を使えるとき): 写し <正本のフォルダ>/herdr-app/panel.json を書く (mod は写しを読む)。
   正本のフォルダの図 (fig/x.svg) は herdr-app の home の pjp-hub-panel-media/push/<正本の鍵>/<中身の指紋>-<名前> へ写して指し直す
-- cc-pages (session id があるとき。既定は CLAUDE_CODE_SESSION_ID): cc-pages panel --session <id> --stdin --base-dir <正本のフォルダ>。
-  最後の行に会話のトップの URL。cc-pages が無い・panel のサブコマンドが無い・session id が無いときは note を出して飛ばす
+- cc-pages (session id があるとき): cc-pages panel --session <id> --stdin --base-dir <正本のフォルダ>。最後の行に会話のトップの URL。
+  session id は --session、無ければ会話の id: CLAUDE_CODE_SESSION_ID (Claude Code)・CODEX_THREAD_ID (Codex CLI)・正本のパスの
+  brain/<会話の id>/scratch か ANTIGRAVITY_CONVERSATION_ID (Antigravity)。cc-pages が無い・panel のサブコマンドが無い・session id が
+  無いときは note を出して飛ばす
 - チケット Q&A 同期 (pjp.ticket と pjp-skills があり、Q&A 節に 1 件以上あり前回同期から差分があるとき): pjp-skills ticket panel-qa で
   チケットの Q&A 節へ追記する (panel 上で × で消して空になっても削除はしない。未対応や失敗でも写し更新や終了コードを失敗にしない)
 足した木の行は「木に足した: …」、写せない図は「図: …」の行で出す。出し先が落ちたら終了コード 1。
@@ -111,8 +113,10 @@ asking → --comment '答え待ち: <要旨>'、answered → --comment ''、fini
 unfinished → --workspace-status in-progress、show は Orca の worktree の名前・状態・コメント。--checkout <パス> は、orca worktree list の
 path が同じ worktree に効く (repo の本体の checkout には済んだ印を付けない)。--terminal・video は使わない (video は何もしない)。
 panel '<panel.json の絶対パス>' [--session <id>] は label を付けず、上の「panel を出す」の cc-pages だけに出し、正本のパスを session ごとに
-控える。panel --clear は控えを消して cc-pages panel --clear を打つ。hook stop は、控えのある会話の正本を、木を引き直して出し直す (前に
-出した中身と同じなら出さない。失敗しても黙って 0。Orca のハブの雛形が 'pjp mark hook stop; exit 0' で登録する)。hook prompt は pjp mq の知らせの読み残しがあれば 1〜3 行差し込んで既読化する (答え待ちのコメントは触らない)。
+控える。会話の id を引けない agent では、端末 (ORCA_TERMINAL_HANDLE) か worktree (ORCA_WORKTREE_ID) から作った鍵を session id にする。
+panel --clear は控えを消して cc-pages panel --clear を打つ。hook stop は、控えのある会話の正本を、木を引き直して出し直す (前に出した中身と
+同じなら出さない。失敗しても黙って 0)。hook prompt は pjp mq の知らせの読み残しがあれば 1〜3 行差し込んで既読化する (答え待ちのコメントは
+触らない)。どちらも Orca のハブの雛形が Claude Code・Antigravity・Codex CLI に登録する。
 ";
 
 /// 名前の頭に置かない印 (pjp-spaces の印。旧 herdr の印を継いだもの。名前と見分けがつかなくなる)。

@@ -717,6 +717,71 @@ fn clear_takes_the_label_off_and_clears_cc_pages() {
     );
 }
 
+/// Claude Code でない会話も、自分の会話の id のトップに出し、ターンの終わりに同じ先へ出し直す。
+#[test]
+fn agy_and_codex_conversations_publish_to_their_own_page() {
+    const CONV: &str = "0a1b2c3d-1111-2222-3333-444455556666";
+    for (env, scratch, input, want_out) in [
+        (
+            ("CODEX_THREAD_ID", CONV),
+            "codex".to_owned(),
+            json!({"hook_event_name": "Stop", "session_id": CONV, "turn_id": "turn-1", "stop_hook_active": false}),
+            "{}\n",
+        ),
+        // Antigravity は、env が無くても正本のパスから会話の id が決まる
+        (
+            ("ANTIGRAVITY_CONVERSATION_ID", ""),
+            format!("brain/{CONV}/scratch"),
+            json!({"hookEventName": "Stop", "conversationId": CONV, "rootConversationId": CONV}),
+            "{\"decision\":\"allow\"}\n",
+        ),
+    ] {
+        let mut t = T::new(false);
+        t.f =
+            t.f.env("CLAUDE_CODE_SESSION_ID", "")
+                .env(env.0, env.1)
+                .stdin(input.to_string().as_bytes());
+        t.source = scratch
+            .split('/')
+            .fold(t.f.base().to_path_buf(), |p, c| p.join(c))
+            .join("hub-panel")
+            .join("panel.json");
+        std::fs::create_dir_all(t.source.parent().unwrap()).unwrap();
+        let panel =
+            |text: &str| panel_with(json!([{"type": "markdown", "id": "now", "text": text}]));
+        t.write_panel(&panel("- 1 回目"));
+        let (code, out, err) = t.mark(&[]);
+        assert_eq!(code, OK, "{out}\n{err}");
+        t.write_panel(&panel("- 2 回目"));
+        let args = ["hook".to_owned(), "stop".to_owned()];
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        assert_eq!(crate::mark::main(&t.f, &args, &mut out, &mut err), OK);
+        assert_eq!(
+            String::from_utf8_lossy(&out),
+            want_out,
+            "{}",
+            String::from_utf8_lossy(&err)
+        );
+        let sent: Vec<(String, String)> =
+            t.f.calls()
+                .iter()
+                .filter(|c| c[0].ends_with("cc-pages"))
+                .map(|c| {
+                    let v: Value = serde_json::from_str(c.last().unwrap()).unwrap();
+                    let text = v["sections"][0]["text"].as_str().unwrap().to_owned();
+                    (c[3].clone(), text)
+                })
+                .collect();
+        assert_eq!(
+            sent,
+            [
+                (CONV.to_owned(), "- 1 回目".to_owned()),
+                (CONV.to_owned(), "- 2 回目".to_owned())
+            ]
+        );
+    }
+}
+
 // ---- 木を足す (graft) ----
 
 fn child(letter: &str, ticket: Option<&str>, prs: &[&str]) -> Child {

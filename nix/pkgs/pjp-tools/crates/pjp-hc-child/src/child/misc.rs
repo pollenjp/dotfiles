@@ -144,11 +144,7 @@ pub fn ls(r: &dyn Runner, args: &[String], out: &mut dyn Write) -> Result<u8> {
         } else {
             &row.repo
         };
-        let cli_suffix = match cli {
-            Cli::Claude => "",
-            Cli::Agy => "  cli agy",
-            Cli::Codex => "  cli codex",
-        };
+        let cli_suffix = cli.ls_suffix();
         let account = super::account::ls_suffix(&row.account);
         let _ = writeln!(
             out,

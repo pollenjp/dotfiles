@@ -11,13 +11,11 @@
 //!   `%USERPROFILE%\t3-hub`。[`windows_mark`]) を、Windows では
 //!   ハブの場所 ([`Context::windows_hub`]) にする (ほかの OS ではそのまま)
 //! - `CLAUDE.md`: Claude Code が `AGENTS.md` を読むための参照 (`@AGENTS.md`。種類によらない)
-//! - `.claude/settings.json`: hook だけを持つ (herdr-app と hc のハブは guard と答え待ちの印・mq 未読差し込みの 2 つ、Orca のハブは guard・
-//!   mq 未読差し込みの `pjp mark hook prompt` と、ターンの終わりに cc-pages の panel を出し直す Stop の `pjp mark hook stop`、T3 Code のハブは guard だけ。
-//!   答え待ちの印の `pjp mark` は hc の端末にだけ効く)。`skillOverrides` は持たない (話題ごとの skill は、ハブでも入口から名前で呼ぶ)
-//! - `.agents/hooks.json`: Antigravity の hook 設定 (`pjp hub guard`・`pjp mark hook prompt`・`pjp mark hook stop`。Orca のハブは guard と
-//!   `pjp mark hook prompt`、T3 Code のハブは guard だけ)
-//! - `.codex/hooks.json`: Codex CLI の hook 設定 (`pjp hub guard`・`pjp mark hook prompt`・`pjp mark hook stop`。Orca のハブは guard と
-//!   `pjp mark hook prompt`、T3 Code のハブは guard だけ)
+//! - `.claude/settings.json`: hook だけを持つ (herdr-app と hc のハブ・Orca のハブは guard と、発言が届いたときの `pjp mark hook prompt`・
+//!   ターンの終わりの `pjp mark hook stop`、T3 Code のハブは guard だけ。Orca の会話の prompt は `pjp mq` の未読の差し込み、stop は cc-pages の
+//!   panel の出し直しだけで、答え待ちの印は hc の端末にだけ効く)。`skillOverrides` は持たない (話題ごとの skill は、ハブでも入口から名前で呼ぶ)
+//! - `.agents/hooks.json`: Antigravity の hook 設定 (種類ごとの組は `.claude/settings.json` と同じ)
+//! - `.codex/hooks.json`: Codex CLI の hook 設定 (同じ)
 //! - `.gitignore`: そのまま (種類ごと。違うのは、書いた skill を名乗る頭の文だけ。規則の行は種類によらない)
 
 use std::path::{Path, PathBuf};
@@ -126,7 +124,7 @@ const ORCA: [Raw; 6] = [
 ];
 
 /// T3 Code のハブの決まりのファイル (ハブの中のパスと並びは [`HC`] と同じ。hook は guard だけ: 答え待ちの印の `pjp mark` は hc の
-/// 端末にだけ効き、T3 Code の会話は hc の端末の外。[`ORCA`] の Claude Code の Stop (cc-pages の panel) も持たない)。
+/// 端末にだけ効き、T3 Code の会話は hc の端末の外。[`ORCA`] の prompt (`pjp mq` の未読) と Stop (cc-pages の panel) も持たない)。
 const T3: [Raw; 6] = [
     Raw {
         rel: "AGENTS.md",
@@ -312,8 +310,8 @@ mod tests {
     //! - 埋めた雛形 (どの種類も) は assets/hub のファイルと同じ中身で、CR を持たない。どの種類のハブも、中のパスと並びは同じ
     //! - AGENTS.md の `%USERPROFILE%\h` (Orca のハブは `%USERPROFILE%\o`) は、Windows ではハブの場所 (既定はホームの下の h・o、
     //!   `--dir` を渡せばその場所) になり、ほかの OS ではそのまま
-    //! - Orca のハブの hook は guard と発言時の `pjp mark hook prompt` (Claude Code だけ cc-pages の panel を出し直す Stop も)、
-    //!   T3 Code のハブの hook は guard だけ
+    //! - Orca のハブの hook は guard と、発言時の `pjp mark hook prompt`・ターンの終わりの `pjp mark hook stop`、T3 Code のハブの hook は
+    //!   guard だけ。どのエージェントの hook も同じ組
     //! - Orca・T3 Code のハブの雛形は、書いた skill として pjp-orca-hub・pjp-t3-hub を名乗る (pjp-hc-hub は雛形の置き場の crate の
     //!   パスにだけ出る)。.gitignore の規則の行はどの種類でも同じ
     //! - herdr-app と hc のハブの AGENTS.md は T3 Code の会話を受けず (pjp-t3-hub の入口と T3 の worktree を書かない)、T3 Code の
@@ -479,10 +477,10 @@ mod tests {
         );
     }
 
-    /// Orca・T3 Code のハブは AGENTS.md の入口でその skill を読ませ、hook は guard (と、Orca のハブの Claude Code だけ panel の Stop)。
-    /// 答え待ちの印の pjp mark は hc の端末にだけ効く
+    /// Orca・T3 Code のハブは AGENTS.md の入口でその skill を読ませ、hook は guard (と、Orca のハブだけ発言時とターンの終わりの
+    /// pjp mark hook)
     #[test]
-    fn guard_only_hubs_have_their_entry_and_only_the_guard() {
+    fn hubs_without_hc_have_their_entry_and_their_hooks() {
         for (flavor, env) in [
             (Flavor::Orca, "ORCA_WORKTREE_ID"),
             (Flavor::T3, "T3CODE_THREAD_ID"),
@@ -533,67 +531,50 @@ mod tests {
                 "matcher": "Write|Edit|MultiEdit|NotebookEdit",
                 "hooks": [{"type": "command", "command": "pjp hub guard"}]
             }]);
-            // Orca のハブは発言時に pjp mq 未読を差し込む UserPromptSubmit と、Claude Code だけ cc-pages の panel を出し直す Stop を持つ
-            let want = if flavor == Flavor::Orca {
-                json!({"hooks": {
-                    "PreToolUse": guard,
-                    "UserPromptSubmit": [{
-                        "hooks": [{"type": "command", "command": "pjp mark hook prompt; exit 0"}]
-                    }],
-                    "Stop": [{
-                        "hooks": [{"type": "command", "command": "pjp mark hook stop; exit 0"}]
-                    }]
-                }})
-            } else {
-                json!({"hooks": {"PreToolUse": guard}})
-            };
+            // Orca のハブは、発言時に pjp mq の未読を差し込み、ターンの終わりに cc-pages の panel を出し直す (pjp mark hook の Orca の形。
+            // 知らせも控えも無い会話では何もせず、いつも 0 で終える)
+            let orca = flavor == Flavor::Orca;
+            let mut want = json!({"hooks": {"PreToolUse": guard}});
+            if orca {
+                want["hooks"]["UserPromptSubmit"] = json!([{
+                    "hooks": [{"type": "command", "command": "pjp mark hook prompt; exit 0"}]
+                }]);
+                want["hooks"]["Stop"] = json!([{
+                    "hooks": [{"type": "command", "command": "pjp mark hook stop; exit 0"}]
+                }]);
+            }
             assert_eq!(v, want, "{flavor:?}");
             let mut again = serde_json::to_string_pretty(&v).unwrap();
             again.push('\n');
             assert_eq!(settings.content(), again);
 
-            let agy = json(&at(&c, ".agents/hooks.json"));
-            let want_agy = if flavor == Flavor::Orca {
-                json!({flavor.skill(): {
-                    "PreToolUse": [{
-                        "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
-                        "hooks": [{"type": "command", "command": "pjp hub guard"}]
-                    }],
-                    "PreInvocation": [{
-                        "type": "command",
-                        "command": "pjp mark hook prompt"
-                    }]
-                }})
-            } else {
-                json!({flavor.skill(): {"PreToolUse": [{
-                    "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
-                    "hooks": [{"type": "command", "command": "pjp hub guard"}]
-                }]}})
-            };
-            assert_eq!(agy, want_agy, "{flavor:?}");
-            let codex = json(&at(&c, ".codex/hooks.json"));
-            let want_codex = if flavor == Flavor::Orca {
-                json!({"hooks": {
-                    "PreToolUse": [{
-                        "matcher": ".*",
-                        "hooks": [{"type": "command", "command": "pjp hub guard"}]
-                    }],
-                    "UserPromptSubmit": [{
-                        "hooks": [{"type": "command", "command": "pjp mark hook prompt"}]
-                    }]
-                }})
-            } else {
-                json!({"hooks": {"PreToolUse": [{
-                    "matcher": ".*",
-                    "hooks": [{"type": "command", "command": "pjp hub guard"}]
-                }]}})
-            };
-            assert_eq!(codex, want_codex, "{flavor:?}");
+            // Antigravity の PreInvocation・Stop は flat (matcher も hooks も無い)、Codex CLI の UserPromptSubmit・Stop は hooks の組。どちらも
+            // `; exit 0` を付けない (cmd.exe でも sh でも動く素のコマンド)
+            let prompt = json!({"type": "command", "command": "pjp mark hook prompt"});
+            let stop = json!({"type": "command", "command": "pjp mark hook stop"});
+            let mut want = json!({flavor.skill(): {"PreToolUse": [{
+                "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+                "hooks": [{"type": "command", "command": "pjp hub guard"}]
+            }]}});
+            if orca {
+                want[flavor.skill()]["PreInvocation"] = json!([prompt]);
+                want[flavor.skill()]["Stop"] = json!([stop]);
+            }
+            assert_eq!(json(&at(&c, ".agents/hooks.json")), want, "{flavor:?}");
+            let mut want = json!({"hooks": {"PreToolUse": [{
+                "matcher": ".*",
+                "hooks": [{"type": "command", "command": "pjp hub guard"}]
+            }]}});
+            if orca {
+                want["hooks"]["UserPromptSubmit"] = json!([{"hooks": [prompt]}]);
+                want["hooks"]["Stop"] = json!([{"hooks": [stop]}]);
+            }
+            assert_eq!(json(&at(&c, ".codex/hooks.json")), want, "{flavor:?}");
         }
     }
 
     #[test]
-    fn guard_only_hub_templates_name_only_their_skill() {
+    fn hub_templates_without_hc_name_only_their_skill() {
         // Orca・T3 Code のハブの雛形は、書いた skill としてその skill を名乗り、pjp-hc-hub は雛形の置き場 (crate) のパスにだけ出る
         for flavor in [Flavor::Orca, Flavor::T3] {
             for t in files(&ctx_of(flavor)) {
