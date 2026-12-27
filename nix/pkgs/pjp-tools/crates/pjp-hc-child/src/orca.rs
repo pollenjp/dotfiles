@@ -145,6 +145,13 @@ impl<'a> Orca<'a> {
                 v["error"]["code"].as_str().unwrap_or("?"),
                 first_line(v["error"]["message"].as_str().unwrap_or_default())
             ))),
+            // `orca terminal send --json` は accepted: false のとき ok: true のまま終了コード 1 で返す
+            Some(v) if !out.success() && v["result"]["send"]["accepted"] == Value::Bool(false) => {
+                let reason = v["result"]["send"]["refusedReason"]
+                    .as_str()
+                    .unwrap_or("not_accepted");
+                Err(JsonError::Failed(format!("{shown} が断った ({reason})")))
+            }
             _ if !out.success() => Err(JsonError::Failed(format!(
                 "{shown} が落ちました: {}",
                 first_line(&out.stderr)
