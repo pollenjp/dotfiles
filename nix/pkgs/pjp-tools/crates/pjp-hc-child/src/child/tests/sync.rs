@@ -684,11 +684,21 @@ fn a_linked_target_is_written_through() {
 
 // ---- --init と鮮度ガード
 
-/// 表の「既定」と、`--effort` を省いたときに道具が使う値が同じ
+/// 既定レベル (`L2 (standard)`) の claude・agy の effort と、`--effort` を省いたときに道具が使う値が同じ
 #[test]
 fn the_tables_default_is_the_tools_default() {
-    let want = format!("| `{}` (既定) |", super::super::new::DEFAULT_EFFORT);
-    assert_eq!(default_text().matches(&want).count(), 1, "{want}");
+    let text = default_text();
+    assert_eq!(
+        text.matches("| `L2 (standard)` (既定) |").count(),
+        2,
+        "作業分類表と CLI 別対応表の 2 表に L2 (standard) (既定) がある"
+    );
+    let row = text
+        .lines()
+        .find(|l| l.starts_with("| `L2 (standard)` (既定) |") && l.contains("claude-opus-5-6"))
+        .expect("CLI 別対応表の L2 (standard) (既定) 行がある");
+    let want = format!("/ `{}` |", super::super::new::DEFAULT_EFFORT);
+    assert_eq!(row.matches(&want).count(), 2, "{row}");
 }
 
 #[test]

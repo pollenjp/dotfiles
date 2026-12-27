@@ -114,11 +114,11 @@ Test-Case '本物の win/pins.json を解決できる' $realPins { Resolve-WinPi
 $doc = Get-WinPinsDocument -ScriptRoot $PSScriptRoot
 $requiredTools = @(
     'agy', 'ask-reason', 'aws-cli', 'cc-pages', 'claude-desktop', 'cua-driver', 'fzf', 'gcloud',
-    'ghq', 'glab', 'google-japanese-input', 'link-picker', 'mise', 'nerd-font', 'ntn', 'op-reason',
-    'openssh', 'opentofu', 'orca', 'pjpd', 'starship', 't3-code', 'tailscale', 'thorium',
-    'type-clipboard', 'winget'
+    'ghq', 'glab', 'google-japanese-input', 'link-picker', 'mise', 'mupdf', 'nerd-font', 'ntn',
+    'op-reason', 'openssh', 'opentofu', 'orca', 'pjpd', 'starship', 't3-code', 'tailscale',
+    'thorium', 'type-clipboard', 'winget'
 )
-Test-Case '本物の win/pins.json に全 26 ツールが揃っている' 0 {
+Test-Case '本物の win/pins.json に全 27 ツールが揃っている' 0 {
     @($requiredTools | Where-Object { $null -eq $doc.tools.PSObject.Properties[$_] }).Count
 }
 Test-Case 'winget ツールはすべて package_id と version を持つ' 0 {

@@ -1245,6 +1245,98 @@ fn new_reports_blocked_screen() {
 }
 
 #[test]
+fn new_hints_mise_trust_prompt_when_stuck() {
+    let mise_screen = "mise config files in /home/u/.herdr/worktrees/example-app/w22 are not trusted. Trust them?\n\n   Yes     No     All\n\n←/→ toggle • y/n/a/enter submit\n";
+
+    // 1. 起動前の mise shim で止まり、30 秒たっても状態の報告が無い (--cli agy でも enter 承認ヒントを出さず mise 専用ヒントを出す)
+    let w = world(Sc {
+        child: vec![child_term("", false)],
+        screen: mise_screen.to_owned(),
+        ..Sc::default()
+    });
+    let r = run(&w, &new_args(&w, &["--cli", "agy"]));
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    assert!(
+        r.out.contains("30 秒たっても状態の報告がありません"),
+        "{}",
+        r.out
+    );
+    assert!(r.out.contains("are not trusted. Trust them?"), "{}", r.out);
+    for want in [
+        "mise の trust 確認画面です",
+        "初期選択が No",
+        "そのまま enter を送らない",
+        "pjp-hc-child の手順",
+        "別経路から関連ファイルを全件確認",
+        "All (hc keys wsl1/t13 a または hc keys wsl1/t13 right enter)",
+        "判断がつかなければキーを送らず、理由を添えてユーザーに聞く",
+    ] {
+        assert!(r.out.contains(want), "missing {want:?} in:\n{}", r.out);
+    }
+    assert!(
+        !r.out.contains("enter で承認できる"),
+        "agy の通常 enter ヒントが出てはいけない:\n{}",
+        r.out
+    );
+
+    // 2. 長いパスでプロンプト行が折り返された blocked 状態 (--cli claude) でも専用ヒントが出る
+    let wrapped_screen = "mise config files in /home/u/.herdr/worktrees/example-long-repository/feature-br\nanch are not trus\nted. Trust them?\n   Yes     No     All\n";
+    let w_wrapped = world(Sc {
+        child: vec![child_term("blocked", true)],
+        screen: wrapped_screen.to_owned(),
+        ..Sc::default()
+    });
+    let r_wrapped = run(&w_wrapped, &new_args(&w_wrapped, &[]));
+    assert_eq!(r_wrapped.code, OK, "{}\n{}", r_wrapped.out, r_wrapped.err);
+    assert!(
+        r_wrapped.out.contains("mise の trust 確認画面です"),
+        "{}",
+        r_wrapped.out
+    );
+    assert!(
+        !r_wrapped.out.contains("今作った worktree の信頼の確認"),
+        "{}",
+        r_wrapped.out
+    );
+
+    // 3. 判定ヘルパ: 通常の信頼確認や非対話エラー文言には反応しない
+    assert!(super::new::is_mise_trust_prompt(
+        &mise_screen.lines().collect::<Vec<_>>()
+    ));
+    assert!(super::new::is_mise_trust_prompt(&[
+        "mise: /home/u/app is not trusted — Trust? [Yes/No/All]"
+    ]));
+    assert!(!super::new::is_mise_trust_prompt(&[
+        "Do you trust the files in this folder?",
+        "> 1. Yes, proceed",
+    ]));
+    assert!(!super::new::is_mise_trust_prompt(&[
+        "Do you trust the contents of this project?",
+    ]));
+    assert!(!super::new::is_mise_trust_prompt(&[
+        "mise ERROR Config files in /home/u/app are not trusted.",
+        "Run `mise trust` to trust them.",
+    ]));
+
+    // 4. すでに finished の端末では hc keys ヒントを出さない
+    let mut finished_term = child_term("", false);
+    finished_term["state"] = json!("finished");
+    let w_fin = world(Sc {
+        child: vec![finished_term],
+        screen: mise_screen.to_owned(),
+        ..Sc::default()
+    });
+    let r_fin = run(&w_fin, &new_args(&w_fin, &[]));
+    assert_eq!(r_fin.code, OK, "{}\n{}", r_fin.out, r_fin.err);
+    assert!(
+        r_fin.out.contains("子の claude が終わっています"),
+        "{}",
+        r_fin.out
+    );
+    assert!(!r_fin.out.contains("hc keys"), "{}", r_fin.out);
+}
+
+#[test]
 fn new_waits_for_report() {
     let w = world(Sc {
         child: vec![

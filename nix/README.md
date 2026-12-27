@@ -909,6 +909,7 @@ DOTFILES_BACKUP_EXT=bak ~/dotfiles/setup --update
 | `bootstrap-child-rules.sh` | 60 | `pjp child rules sync` を打つ。前の shim の `~/.cargo/bin/pjp` が残っていると home-manager の `pjp` を覆うので、それを外す `bootstrap-pjp.sh`（55）の後（[後述](#子の運用ルールの既定-child-rulesmd)） |
 | `bootstrap-claude-accounts.sh` | 60 | `bootstrap-claude-skills.sh`（50）・`bootstrap-agent-skills.sh`（56）が `~/.claude/skills` へ置いた skill を写す |
 | `bootstrap-claude-skill-overrides.sh` | 60 | `bootstrap-claude-skills.sh`（50）・`bootstrap-agent-skills.sh`（56）が置いた skill の `SKILL.md`（pack の割り当て）と入口の skill（`pjp-pack-<pack>`）を読む（[後述](#skill-の一覧を枠に収める-pack-と同期された-skill)） |
+| `bootstrap-mq-config.sh` | 60 | dotfiles-private（50）に `pjp/mq.toml` があれば `~/.config/pjp/mq.toml` へ張り、無ければ既定テンプレートを手元の変更を残して置く（[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
 | `bootstrap-ssh-config.sh` | 60 | dotfiles-private（50）の `ssh/*.ssh_config` を `~/.ssh/config.d/` へ張る（[後述](#ssh-について)） |
 | `bootstrap-t3-code.sh` | 70 | `bootstrap-claude-accounts.sh`（60）が claude のアカウント `t3`（`~/.claude-t3`）を用意した後に、T3 Code の settings.json の決めたキーを合わせ、状態（service・nix-ld・linger・claude-t3 のログイン・T3 Connect）を出す（`dotfiles.t3Code.enable = true` のマシンだけ（`# tool: t3Code`。minimum では既定で false）。[後述](#t3-code)） |
 
@@ -1017,6 +1018,7 @@ clone がまだ無かったので stub を指している。setup はこれを�
 | 6.5.2 | `./nix/scripts/bootstrap-pjp.sh` | `bootstrap-pjp` | claude-skills の Rust の道具の shim を `pjp-skills` として入れ、道具を作る (`pjp-skills --build`)。6.5 の後に走る（[後述](#claude-skills-の-rust-の道具-shim-の-pjp)） |
 | 6.5.3 | `./nix/scripts/bootstrap-agent-skills.sh` | `bootstrap-agent-skills` | public な skill 置き場 agent-skills の取得と、Claude Code・Antigravity・Codex CLI への配置（`claude.enable`・`agy.enable`・`codex.enable` のいずれかのマシンだけ。`privateSkills.enable` によらない。[後述](#公開の-skill-置き場-agent-skills)） |
 | 6.5.4 | `./nix/scripts/bootstrap-child-rules.sh` | `bootstrap-child-rules` | 子の運用ルールの既定を、手元の変更を残して `~/.config/pjp/child-rules.md` に配る（`dotfiles.herdrCore.enable` のマシンだけ。[後述](#子の運用ルールの既定-child-rulesmd)） |
+| 6.5.5 | `./nix/scripts/bootstrap-mq-config.sh` | `bootstrap-mq-config` | `pjp mq` の手元設定を `~/.config/pjp/mq.toml` に配る（dotfiles-private に `pjp/mq.toml` があれば張り、アクセスできないホストでは既定テンプレートを手元の変更を残して置く。[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
 | 6.6 | `./nix/scripts/bootstrap-local-env.sh` | `bootstrap-local-env` | `~/.config/pjp/env` を置き、頭の「dotfiles が書く欄」を書き直す（[後述](#マシンローカルの環境変数-configpjpenv)） |
 | 6.6.1 | `./nix/scripts/bootstrap-notion-tokens.sh` | `bootstrap-notion-tokens` | Notion の API キーを宣言したプロファイル（`dotfiles.notion.tokens`）ごとに、`~/.config/pjp/env` に変数の行があるかと権限を、値を出さずに確かめて知らせる（書き換えない。`claude.enable`・`agy.enable`・`codex.enable`・`privateSkills.enable` のいずれかのマシンだけ。[後述](#notion-の-api-キーの種類を宣言する)） |
 | 6.7 | `./nix/scripts/bootstrap-claude-accounts.sh` | `bootstrap-claude-accounts` | `claude-personal` / `claude-work` が使う `~/.claude-<名前>/` を用意（[後述](#claude-code-のアカウントを分ける-claude-personal--claude-work)） |
@@ -1909,6 +1911,7 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | `~/.claude/skills/hc/SKILL.md` | `nix/pkgs/herdr-core/claude-skill.nix` (生成。同じ package の `hc --skill` に `claude-skill-head.md` の frontmatter を足したもの。`dotfiles.herdrCore.enable` のマシン。[後述](#hc-の-skill-claudeskillshc)) |
 | `pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`・`pjp-mq` (PATH) | `nix/pkgs/pjp-tools/` (`dotfiles.herdrCore.enable`・`dotfiles.privateSkills.enable`・`claude.enable`・`agy.enable`・`codex.enable` のどれかが on のマシン。Rust。ハブと子の道具・merge と release の中央調停・skill と共通指示の render と入口。[後述](#ハブと子の道具-pjp-tools)) |
 | `~/.config/pjp/child-rules.md`・`~/.local/state/pjp/child-rules-sync/` | `nix/scripts/bootstrap-child-rules.sh` (`nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md` を `pjp child rules sync` で配ったもの。手で書き換えてよいファイルで、Nix 管理ではない。`dotfiles.herdrCore.enable` のマシン。[後述](#子の運用ルールの既定-child-rulesmd)) |
+| `~/.config/pjp/mq.toml`・`~/.local/state/dotfiles/mq-config.template-sha256` | `nix/scripts/bootstrap-mq-config.sh` (dotfiles-private に `pjp/mq.toml` があれば symlink で張り、アクセスできないホストでは `nix/pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml` を手元の変更を残して置く。Nix 管理ではない。全ホスト。[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)) |
 | `~/.claude/skills/pjp-hc-hub` などハブと子の土台の skill・`~/.local/state/dotfiles/claude-base-skills.tsv` | `nix/files/claude/skills/` と `nix/home/modules/claude.nix` (`nix/lib/groups.nix` の `skills` の表の道具のマシン。claude-skills を使うマシンは張らずに tsv に書き、`bootstrap-claude-skills.sh` が張る。[後述](#ハブと子の土台の-skillclaude-skills-に同じ名前がある間は譲る)) |
 | `~/.claude/skills/<名前>/`・`~/.gemini/config/skills/<名前>/`・`~/.codex/skills/<名前>/` のうち agent-skills の skill（`pjp-drawio` など）・`~/.local/state/dotfiles/agent-skills-dir`・`<エージェント>-agent-skills.deployed.json` | `nix/scripts/bootstrap-agent-skills.sh` (public な agent-skills の clone から実体展開したもの。Nix 管理ではない。`claude.enable`・`agy.enable`・`codex.enable` のマシン。[後述](#公開の-skill-置き場-agent-skills)) |
 | `~/.cargo/bin/pjp-skills` | `nix/scripts/bootstrap-pjp.sh` (agent-skills-private の `crates/pjp-shim` を使い捨ての root に `cargo install` して、`pjp-skills` の名前で置いたもの。Nix 管理ではない。`dotfiles.privateSkills.enable` のマシン。前の手順が入れた `~/.cargo/bin/pjp` は外す。[後述](#claude-skills-の-rust-の道具-shim-の-pjp)) |
@@ -4140,6 +4143,14 @@ claude-skills の `docs/superpowers/specs/2026-11-13-lang-prefs-pack-design.md` 
 [溢れたリンクを会話のトップページに残す](#溢れたリンクを会話のトップページに残す)。登録は上と同じ
 `./nix/scripts/bootstrap-claude-hook.sh` が `hooks.Stop` に 1 件（matcher なし・`async: true`）足す。
 
+#### `~/h` ハブ向けの子完了通知監視フック (`child-watch`)
+
+`./nix/scripts/bootstrap-claude-hook.sh` が `hooks.Stop` に exec form の `pjp hub child-watch stop --agent claude`（matcher なし・timeout 10）を
+1 件登録する（dotfiles-private の ADR 189）。`HC_TERMINAL_ID` 未設定の非 herdr 会話ではファイル I/O・サブプロセス起動なしで即 0 終了（空 stdout）し、
+`~/h` ハブで未片付けの `live` な子がいるときだけハブ端末ごとに 1 本の切り離し裏監視 (`pjp hub child-watch watch`) を起こしてリモート子の完了・停止遷移を
+順向き `hc get` で検知し、ハブの idle 後にローカル `hc send` で起こす。同じ仕組みを Antigravity (`bootstrap-agy-hooks.sh` の `dotfiles-child-watch`)・
+Codex CLI (`bootstrap-codex-hooks.sh` の `hooks.Stop`) にもグローバル登録している。
+
 ### statusLine
 
 Claude Code の下端に出る 1 行（`nix/files/claude/statusline-command.sh`）。
@@ -5975,7 +5986,7 @@ Google の Antigravity CLI（`agy`）は、リリースの頻度が `flake.lock`
   - `agy-git`: `GIT_CONFIG_*` を渡して `agy` を起動するラッパー。fish の abbr / bash の alias の `a`・`agy-selector` は `agent-selector agy` を呼ぶ（既定で `agy-git --model gemini-4-neon-high --dangerously-skip-permissions`）
 - 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
   - `bootstrap-agy-skills.sh` (order 55): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `agy` 向けに実体展開（無効 skill・非対象除外、旧 symlink の安全な移行・掃除）と `rules/*.md` の条件展開＋Antigravity 形式変換 (`trigger: glob` + クォート付き `globs:` / `trigger: always_on`)・削除分掃除
-  - `bootstrap-agy-hooks.sh` (order 50): `~/.gemini/config/hooks.json` の `dotfiles-*` キーのみ部分管理（他キーと順序を維持、変更時のみ退避）。guard と念押しはキー `dotfiles-hooks` 1 つに、`PreToolUse`・`PostToolUse`・`PreInvocation` の入口（`bash-hooks.sh <event> agy`）を 1 件ずつ登録する。agy は合う hook を 1 本ずつ順に起こすので、1 本ずつ登録すると hook の数だけ待つ（dotfiles-private の ADR 176）。agy はキーの名前の順に流すので、`dotfiles-ask-reason` の後ろ、`dotfiles-op-reason` の前に流れる。`dotfiles-compact-guard` は `pjp hub compact-guard pre-invocation` / `stop`（timeout 10）を登録し、全会話の早期警告（残量 `<= 25%` または未取得時 `>= 300k` tokens、`metadata.user_markdown` 付き）・反復崩壊ブレーキ（同一行 3 連続で強制停止）と、ハブ（`~/o`・`~/h` かつ `ORCA_TERMINAL_HANDLE` / `HC_TERMINAL_ID`）での `Stop` 後自動 `/compact` 送信を行う。`statusline-command.sh` が残量 % を `${XDG_STATE_HOME:-~/.local/state}/pjp/agy-context/<session_id>.json` へ控えて連携する
+  - `bootstrap-agy-hooks.sh` (order 50): `~/.gemini/config/hooks.json` の `dotfiles-*` キーのみ部分管理（他キーと順序を維持、変更時のみ退避）。guard と念押しはキー `dotfiles-hooks` 1 つに、`PreToolUse`・`PostToolUse`・`PreInvocation` の入口（`bash-hooks.sh <event> agy`）を 1 件ずつ登録する。agy は合う hook を 1 本ずつ順に起こすので、1 本ずつ登録すると hook の数だけ待つ（dotfiles-private の ADR 176）。agy はキーの名前の順に流すので、`dotfiles-ask-reason` の後ろ、`dotfiles-op-reason` の前に流れる。`dotfiles-compact-guard` は `pjp hub compact-guard pre-invocation` / `stop`（timeout 10）を登録し、全会話の早期警告（残量 `<= 25%` または未取得時 `>= 300k` tokens、`metadata.user_markdown` 付き）・反復崩壊ブレーキ（同一行 3 連続で強制停止）と、ハブ（`~/o`・`~/h` かつ `ORCA_TERMINAL_HANDLE` / `HC_TERMINAL_ID`）での `Stop` 後自動 `/compact` 送信を行う。`statusline-command.sh` が残量 % を `${XDG_STATE_HOME:-~/.local/state}/pjp/agy-context/<session_id>.json` へ控えて連携する。`dotfiles-child-watch` は `pjp hub child-watch stop`（timeout 10）を登録し、`~/h` ハブで未片付けの `live` な子がいるときだけハブ端末ごとに 1 本の切り離し裏監視 (`pjp hub child-watch watch`) を起こして子の完了・停止遷移を順向き `hc get` で検知し、ハブの idle 後にローカル `hc send` で起こす（dotfiles-private の ADR 189）
 - guard は、Claude Code の guard の判定をそのまま使い、入口が入力の形（`run_command` の `CommandLine`・書き込みの道具のパス）を直して流し、最初に止めた guard のわけを返す（[フックの登録](#フックの登録冪等更新時も毎回走る)の入口と同じく、1 本が落ちても・遅くても、ほかの guard の「止める」は返る）。`run_command` の `Cwd`（コマンドが走る dir）が在る dir なら、それを guard の cwd にする（`git push` の押す先を読む guard が、その dir の repo を見る）。[public 語彙の関門](#public-な-repo-へ出す前に業務や-private-の語を確かめるフック)（`public-vocab-guard.sh`）も `run_command` で流す
 - 念押しの hook（nudge）は、Claude Code の念押し（[解説動画](#解説動画を作る場面を知らせるフック)・[assignee](#pr-に-gh-の認証ユーザーを-assignee-で付けさせるフック)・[言語の skill](#作り始め依存を足すコマンドで読む-skill-を知らせるフック)・[走り切り](#方針を承認したら-pr-まで走り切らせるフック)・[Notion の認証](#素の-ntn-と-ntn-の認証の失敗で-notion-の認証の決まりを知らせるフック)）の判定をそのまま使い、入口が入力の形を直して流す（判定は二重に持たない）。
   agy の PostToolUse には、Claude Code の `additionalContext` に当たる、文脈に文を差し込む口が無い（出力は道具の結果を差し替える `overwriteResult` だけ）。
@@ -6016,7 +6027,7 @@ OpenAI の Codex CLI（`codex`）は `home/modules/packages.nix` が `nix/pkgs/c
 - 実行時に書き換わる領域と private 配布は setup の bootstrap スクリプトが部分管理する:
   - `bootstrap-codex-skills.sh` (order 55): `agent-skills-private` (旧 `claude-skills`) の `skills/` を `codex` 向けに `~/.codex/skills/` へ実体展開
   - `bootstrap-codex-config.sh` (order 50): `~/.codex/config.toml` に `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "tab"`, `submit = "enter"`) を部分管理（他設定とコメントを保持、変更時のみ退避）。hc send (herdr の space 間のやり取り・`pjp child send`) は貼り付けて Enter で送るので、Enter は作業中でもすぐ送る submit にしておく (Enter を queue にすると、作業中の Codex には積まれるだけでターンが終わるまで届かない)。Ctrl+Enter は submit に入れない (Windows の herdr-app の上では、改行を含む文を貼ると行の区切りが Ctrl+Enter として届き、1 行ごとに送ってしまうため。Linux も Windows と同じ値にする)。前の値 (`queue = "enter"`, `submit = "ctrl-enter"`・`submit = ["enter", "ctrl-enter"]`) は `--update` で書き換わる
-  - `bootstrap-codex-hooks.sh` (order 50): `~/.codex/hooks.json` の `PreToolUse`・`PostToolUse` の dotfiles のコマンド登録のみを部分管理（他設定を保持、変更時のみ退避）。guard と念押しは、event ごとに入口（`bash-hooks.sh <event> codex`）を 1 件だけ登録する（[フックの登録](#フックの登録冪等更新時も毎回走る)の入口と同じ。道具を 1 回使うたびに起きるプログラムが、hook の数だけ増えない）
+  - `bootstrap-codex-hooks.sh` (order 50): `~/.codex/hooks.json` の `PreToolUse`・`PostToolUse`・`Stop` の dotfiles のコマンド登録のみを部分管理（他設定を保持、変更時のみ退避）。guard と念押しは、event ごとに入口（`bash-hooks.sh <event> codex`）を 1 件だけ登録する（[フックの登録](#フックの登録冪等更新時も毎回走る)の入口と同じ。道具を 1 回使うたびに起きるプログラムが、hook の数だけ増えない）。`Stop` には `~/h` ハブ向け子完了通知監視の `pjp hub child-watch stop --agent codex`（timeout 10・dotfiles-private の ADR 189）を登録する
 - guard は、Claude Code の guard の判定をそのまま使い、入口がツール名と引数を直して流す。シェル（`Bash`。古い版の `shell`・`exec_command`・`shell_command` も）は `tool_input.command` を、`tool_input.workdir` が在る dir ならそれを cwd にする。
   ファイルの編集の `apply_patch` は、patch の文（`tool_input.command`。版によって `input`・`patch`・`raw_input`）の `*** Add File:`・`*** Move to:` を Write、`*** Update File:`・`*** Delete File:` を Edit に直し、ファイルごとに guard を流す（どれかが止めれば止める）。
   Codex の matcher は `apply_patch` を `Write`・`Edit` の名でも当てるので、その名で patch が来ても同じに読む。書き先を見る guard（`docs-guard.sh`・`nix-managed-guard.sh`）も `apply_patch` で流し、
@@ -6274,7 +6285,7 @@ cd nix/pkgs/pjp-tools && nix develop ../..#pjp-tools --command cargo test --work
 
 ### 子の運用ルールの既定 (child-rules.md)
 
-ハブの会話が子を立てる前に読むルール（effort の選定表・CLI・アカウント・マシンの既定）は、PC ごとに書き換えてよい
+ハブの会話が子を立てる前に読むルール（性能レベルと CLI 別 `(model, effort)` の選定表・CLI・アカウント・マシンの既定）は、PC ごとに書き換えてよい
 `~/.config/pjp/child-rules.md` にある。その既定を repo の 1 ファイル
 （[`child-rules.md`](pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md)）に置き、setup の `bootstrap-child-rules` と Windows の runner の
 手順 `child-rules` が `pjp child rules sync` で配る。前に配った版・repo の既定・手元の 3 つを比べて決める。
@@ -6298,7 +6309,7 @@ pjp child rules sync --accept-local   # 手元を残す・手でマージした�
 - `--force` は、手元だけを変えたファイルも既定に戻す。ルールを使わないなら、消さずに空にする（消すと、次の setup がまた置く）
 - 既定を変えるのは repo のファイルを直す PR で。`pjp` にも同じファイルを埋めているので、直すと `pjp-tools` の Release も作り直しになる
 - 配った記録（前の版の SHA-256 と本文）は `~/.local/state/pjp/child-rules-sync/`。`hub.toml` はマシンごとの設定なので配らない
-- わけは dotfiles-private の ADR 171（`docs/adr/171_*`）
+- わけは dotfiles-private の ADR 171（`docs/adr/171_*`）・ADR 190（`docs/adr/190_*`）
 
 ### PR の merge と release を 1 本ずつ進める (pjp mq)
 
@@ -6320,11 +6331,18 @@ pjp child rules sync --accept-local   # 手元を残す・手でマージした�
   すぐ出し、済むまで後から承認された PR を merge しない。出たかは、版のタグ（既定の接頭辞 `v`、`v1.2.3` の形）が依頼の PR を全部含むかで見る
   （`release_workflow` の指定があればその完了も確かめる）
 - **release の途中と機械化**: 版上げ PR（branch が `release/…`・`chore/release-…` か、変更ファイルすべてが `bump_pr_patterns`（既定 `VERSION`）に一致する PR）が
-  開いている間は、ほかの merge を止める。`strategy` に応じて、`tag`（注釈つきタグ作成）・`release-pr-bot`（`bot_pr_authors` / `bot_pr_labels` に
-  合う bot PR の自動 merge）・`workflow-dispatch`（`workflow` / `workflow_ref` の 1 回起動）・`bump-pr` の後半（`bump_pr_auto_merge = true` で
-  変更ファイルが `bump_pr_patterns` のみなら自動 merge し、merge commit と版上げ PR head の tree が一致し第 1 親の CI も通っていれば
-  `skip_main_ci_on_same_tree` で main CI 二重待ちを省いてタグ作成）を機械で実行する。初回 release・major 上げ・pre-release・`--max-level` 超過・
-  想定外ファイル変更は元会話へ返す（`escalated`）。番によらず手で release するときも、`pjp mq lease acquire <R> --purpose release` で同じく止められる
+  開いている間は、ほかの merge を止める。**防御 1（常時有効・fail-closed）**として、版上げ PR・bot release PR の判定は同一 repo からの PR
+  （`isCrossRepository == false`）のみを対象とし、外部 fork PR や観測不能な PR は無視する（外部 fork PR による乗っ取り merge・不正タグ打刻・
+  `gate_bump_pr` DoS を遮断）。`strategy` に応じて、`tag`（注釈つきタグ作成）・`release-pr-bot`（`bot_pr_authors` 一致を必須とし、
+  `bot_pr_labels` も非空なら両方一致する同一 repo の bot PR の自動 merge）・`workflow-dispatch`（`workflow` / `workflow_ref` の 1 回起動）・
+  `bump-pr` の後半（`bump_pr_auto_merge = true` で変更ファイルが `bump_pr_patterns` のみなら自動 merge し、merge commit と版上げ PR head の
+  tree が一致し第 1 親の CI も通っていれば `skip_main_ci_on_same_tree` で main CI 二重待ちを省いてタグ作成）を機械で実行する。
+  **防御 2（ゼロトラスト許可リスト）**として、`[merge].allowed_pr_authors`・`[release].allowed_pr_authors`（省略＝無制限、`[]`＝全員拒否、
+  ASCII 小文字正規化、`[bot]` 付き可。`[[defaults]]` の広域・完全一致と手元キャップの両方で指定でき、手元では無制限→制限と積集合の厳格化のみ）で
+  反応する PR 作成者を限定できる（`[merge].allowed_pr_authors` 外または作成者不明の PR は `mode = "mechanical"` で機械 merge せず `escalated` で
+  元会話へ返し、`[release].allowed_pr_authors` 外の PR は版上げ PR・bot release PR として認識しない）。初回 release・major 上げ・pre-release・
+  `--max-level` 超過・想定外ファイル変更は元会話へ返す（`escalated`）。番によらず手で release するときも、
+  `pjp mq lease acquire <R> --purpose release` で同じく止められる
 <!-- dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml:mq-release-rules, nix/pkgs/pjp-tools/crates/pjp-mq/src/observe.rs:mq-release-rules) -->
 <!-- dotfiles-ref.LINT.IfChange(mq-release-worker) -->
 - **release 専用ワーカー（`[release.worker]`）**: `strategy = "bump-pr"` で版上げ PR がまだ無いとき、`enabled = true`（既定 `false`・明示オプトイン）かつ
@@ -6346,8 +6364,21 @@ pjp child rules sync --accept-local   # 手元を残す・手でマージした�
 <!-- dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml:mq-mirror) -->
 - **手を動かす会話**: 既定では、道具は merge も release もせず、番の回ってきた会話に占有札つきで知らせる。repo の
   `.pjp/mq.toml` で `merge.mode = "mechanical"` や `release.strategy`（`tag`・`bump-pr`・`release-pr-bot`・`workflow-dispatch`）を指定すると、
-  道具が機械で進める。設定の見本と既定は
+  道具が機械で進める。repo 側の設定の見本と既定は
   [`crates/pjp-mq/assets/mq.toml`](pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml)
+- **`.pjp/mq.toml` 未配置 repo 向けの既定ルール（`[[defaults]]`）と 3 段階解決**: 手元の `~/.config/pjp/mq.toml`（`schema = 1`）に `[[defaults]]` を書くと、
+  `.pjp/mq.toml` を置いていない repo にだけ既定の設定を当てられる（`example-user/*` や `example-org/managed-app` など）。解決は 3 段階で行う:
+  1. **土台（Stage 1）**: repo に `.pjp/mq.toml` があるときはその値だけを使い、省略キーを含め `[[defaults]]` は一切混ぜない（空ファイルや非 Blob は設定エラーとして fail-closed に止め、未配置扱いしない）。`.pjp/mq.toml` が無いときだけ、一致した `[[defaults]]` を広域（`owner/*`・`host/owner/*`）→ 完全一致（`owner/repo`・`host/owner/repo`）の具体度順（同じ具体度なら記述順）に組み込み既定へ重ねる
+  2. **手元全体の上限（Stage 2）**: トップレベルの `[merge]`・`[release]`・`[mirror]` で安全側に絞る（`tighten` 専用）
+  3. **repo 個別の上限（Stage 3）**: `[repos."owner/repo"]` でさらに安全側に絞る（緊急ブレーキ）
+- **`[[defaults]]` の 4 層安全弁**:
+  1. **パターン制限**: `match` に書けるのは `owner/*`（または `host/owner/*`）と `owner/repo`（または `host/owner/repo`）の 2 種類のみ。`*`・`*/*`・部分ワイルドカード（`owner/app-*`）・空 `match`・1 ルール内での広域と完全一致の混在・空 `visibility = []` はパース時に拒否する
+  2. **安全上限**: 広域（`owner/*`）は `merge.mode`・`method`・`approval_ttl_seconds`・`allowed_pr_authors`、`release.strategy`（`"none"` / `"ai"` のみ）・`debounce_seconds`・`max_hold_seconds`・`bump_pr_auto_merge`・`skip_main_ci_on_same_tree`・`allowed_pr_authors`、`release.worker` の環境既定（`enabled = false` のままの `cli` / `effort` / `machine` / `daily_limit` / `backend`）だけを許可し、`allow_no_checks`・`advisory_checks`・機械 release は拒否する。完全一致（`owner/repo`）はそれに加えて `allow_no_checks`・`advisory_checks`・機械 `release.strategy` と付随キーまで許可する。`release.worker.enabled = true` と `mirror.*` は完全一致でも拒否し、repo 側の `.pjp/mq.toml` 明示必須を保つ
+  3. **fork・公開範囲・除外フィルタ**: `include_forks` の既定は広域ルールが `false`・完全一致ルールが `true`（`is_fork` が観測できないときは安全側＝fork 扱い）。`visibility`（`"public"` / `"private"` / `"internal"`）を指定したルールは公開範囲が観測できないとき不一致に倒し、`exclude` で特定 repo を外せる
+  4. **由来の可視化**: `pjp mq doctor <repo>` が `.pjp/mq.toml` の有無（`visibility`・`fork`）・適用/除外された `[[defaults]]`・各項目の由来・手元での厳格化を出す（`submit` の `--ttl` 省略時の既定値も対象 repo の `[[defaults]]` と厳格化上限を反映する）
+- **手元設定 `~/.config/pjp/mq.toml` の配布**: Linux の `bootstrap-mq-config.sh`（order 60）と Windows runner の手順 `mq-config`（order 60）が全ホストへ配る。
+  `dotfiles-private` の clone に `pjp/mq.toml` があるホストではそれを正本として配り（Linux は symlink、Windows は記録つきコピー。未編集の既定テンプレートがあれば自動で切り替え、手書き変更があれば上書きせず警告し `--force` で `.dotfiles-bak-<日時>` に退避）、
+  `dotfiles-private` にアクセスできないホストでは同梱の既定テンプレート（[`crates/pjp-mq/assets/user-mq.toml`](pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml)）を初期配置して、その後の手元編集を残す
 - **知らせ**: `pjp mq wait` で待っている会話が読む。待っていなければ、hc の端末の会話には 1 件 1 回だけ文を送る（頭は
   `<hc from="pjp-mq">`。ターンの途中なら、終わるのをしばらく待ってから）。送れなかったものは、次に発言が届いたときに hook
   （`pjp mark hook prompt`）が差し込む
@@ -6372,7 +6403,7 @@ pjp mq doctor owner/repo                     # gh・hc・設定を確かめ、�
 - 会話の側の手順は、agent-skills の skill `pjp-merge-pr`・`pjp-release` が持つ（打つ形は `crates/pjp-mq` の試験が見る）。使わないときは、
   端末に `PJP_MQ=off` を立てると依頼を断る（前からの手順で進める）
 - 同じ失敗が 2 回続くと止まって知らせる。直したら `pjp mq resume`
-- 設計は dotfiles-private の ADR 180（`docs/adr/180_*`）
+- 設計は dotfiles-private の ADR 183（`docs/adr/183_*`）・ADR 191（`docs/adr/191_*`）
 
 ## claude-skills の Rust の道具 (shim の pjp)
 

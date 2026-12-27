@@ -722,6 +722,143 @@ fn doctor_reports_what_is_broken() {
 }
 
 #[test]
+fn global_defaults_apply_to_unconfigured_repo_and_doctor_shows_origins() {
+    let w = world();
+    w.put(12, 'a');
+    let f = shell(&w, 1).env("PJP_MQ_WORKER", "off");
+    let path = f.config().join("mq.toml");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        r#"
+schema = 1
+
+[[defaults]]
+name = "owner-wide"
+match = ["owner/*"]
+[defaults.merge]
+mode = "mechanical"
+approval_ttl_seconds = 43200
+
+[[defaults]]
+name = "private-only"
+match = ["owner/*"]
+visibility = ["private"]
+[defaults.release]
+debounce_seconds = 180
+
+[release]
+max_hold_seconds = 1200
+"#,
+    )
+    .unwrap();
+
+    // doctor が .pjp/mq.toml 有無 (visibility・非 fork)・土台・除外ルール・由来・手元での厳格化をすべて表示する
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    for want in [
+        "OK repo の .pjp/mq.toml: なし (visibility=public・非 fork)",
+        "OK 設定の土台: 組み込み既定 + [[defaults]] #1 \"owner-wide\" (owner/*)",
+        "OK 除外した既定ルール: [[defaults]] #2 \"private-only\" (owner/*): visibility=public が許可 (private) 外",
+        "OK 効いている設定: merge.mode=mechanical・release.strategy=ai・まとめる待ち 60 秒 (上限 1200 秒)・承認の期限 43200 秒",
+        "OK 項目の由来:",
+        "merge.mode ← [[defaults]] #1 \"owner-wide\" (owner/*)",
+        "release.max_hold_seconds ← 手元の全体の設定 (厳格化)",
+        "OK 手元での厳格化: 手元の全体の設定: release.max_hold_seconds (900 → 1200)",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+
+    // submit merge で --ttl 省略時に [[defaults]] の 43200 秒が使われ、未配置 repo でも機械 merge がそのまま通る
+    let (code, out, err) = pjp(&f, &format!("submit merge 12 {R}"));
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("owner/demo-repo #12 を merge した"), "{out}");
+    let rec = &state(&f).intents[0];
+    match &rec.intent {
+        Intent::Merge { expires_at, .. } => assert_eq!(*expires_at, at(43_200)),
+        other => panic!("unexpected intent: {other:?}"),
+    }
+
+    // 空の .pjp/mq.toml や非 Blob は未配置にフォールバックせず NG になる
+    w.with(|s| s.config = Some(String::new()));
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("NG repo の設定: .pjp/mq.toml の頭に schema = 1"),
+        "{out}"
+    );
+
+    w.with(|s| {
+        s.config = None;
+        s.raw_config_json = Some(json!({"__typename": "Tree"}));
+    });
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("NG repo の設定: .pjp/mq.toml が通常のファイル (Blob)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn doctor_displays_allowed_pr_authors_and_tightening() {
+    let w = world();
+    let f = shell(&w, 1);
+    let path = f.config().join("mq.toml");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        r#"
+schema = 1
+[merge]
+allowed_pr_authors = ["example-user", "extra-user"]
+[release]
+allowed_pr_authors = ["example-user"]
+"#,
+    )
+    .unwrap();
+    w.with(|s| {
+        s.config = Some(
+            r#"
+schema = 1
+[merge]
+mode = "mechanical"
+allowed_pr_authors = ["example-user", "other-user"]
+[release]
+strategy = "bump-pr"
+"#
+            .to_owned(),
+        );
+    });
+
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    for want in [
+        "OK PR 作成者の制限: merge=example-user・release=example-user",
+        "merge.allowed_pr_authors ← 手元の全体の設定 (厳格化)",
+        "release.allowed_pr_authors ← 手元の全体の設定 (厳格化)",
+        "OK 手元での厳格化: 手元の全体の設定: merge.allowed_pr_authors (2 件 → 1 件)",
+        "OK 手元での厳格化: 手元の全体の設定: release.allowed_pr_authors (無制限 → 1 件 (example-user))",
+        "OK 使わない手元の値: 手元の全体の設定の merge.allowed_pr_authors は使わない",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+
+    // 積集合が空になった場合は「全員拒否 ([])」と表示される
+    std::fs::write(
+        &path,
+        "schema = 1\n[merge]\nallowed_pr_authors = [\"outsider\"]\n",
+    )
+    .unwrap();
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("OK PR 作成者の制限: merge=全員拒否 ([])・release=制限なし"),
+        "{out}"
+    );
+}
+
+#[test]
 fn help_names_every_command_and_code() {
     let f = Fake::quiet();
     for line in ["", "--help", "submit --help", "lease acquire -h"] {

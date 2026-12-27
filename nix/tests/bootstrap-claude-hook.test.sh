@@ -10,12 +10,13 @@
 #
 # ## 確かめること
 #
-#   - 12 件を登録する: 入口 bash-hooks.sh を PreToolUse・PostToolUse・PostToolUseFailure の Bash に exec form (args は event の名前・timeout
+#   - 13 件を登録する: 入口 bash-hooks.sh を PreToolUse・PostToolUse・PostToolUseFailure の Bash に exec form (args は event の名前・timeout
 #     付き) で 1 件ずつ、nix-managed-guard (Edit|Write|NotebookEdit)、docs-guard、gist-guard (MCP)、video-offer-nudge の 2 件 (Bash + if・
-#     Write)、run-through-nudge (Skill)、pr-assignee-nudge の 2 件 (Bash + if)、Stop の footer-links-archive (matcher なし・async)
+#     Write)、run-through-nudge (Skill)、pr-assignee-nudge の 2 件 (Bash + if)、Stop の footer-links-archive (matcher なし・async)・
+#     child-watch (matcher なし・exec form・timeout 10)
 #   - 2 回目は何も変えない (setup --update のたびに流れる)
 #   - 他の道具の hook (matcher Skill のもの・Stop のものも) と settings.json の他のキーを残す
-#   - 前の版が Bash に 1 本ずつ登録した hook は、23 件のどの途中の形からでも外れ、登録は新しい HOME と同じ 12 件になる。同じ組に
+#   - 前の版が Bash に 1 本ずつ登録した hook は、23 件のどの途中の形からでも外れ、登録は新しい HOME と同じ 13 件になる。同じ組に
 #     手で足した hook と、手で if や別の matcher を付けて足した同じ script の登録は残す
 #   - 入口が今の形でない (timeout が違う・if が付いた・別の matcher にある・2 件ある) なら、今の形の 1 件に置き直す。同じ組のほかの hook は残す
 #   - hook が配置されていない (前の世代で入口 bash-hooks.sh だけが無いときも)・settings.json が壊れているときは止まり、ファイルを変えない
@@ -106,17 +107,18 @@ PostToolUse | Skill | - | .claude/hooks/run-through-nudge.sh | - | -
 PostToolUse | Bash | Bash(gh pr create *) | .claude/hooks/pr-assignee-nudge.sh | - | -
 PostToolUseFailure | Bash | Bash(gh pr create *) | .claude/hooks/pr-assignee-nudge.sh | - | -
 Stop | - | - | .claude/hooks/footer-links-archive.sh | - | true
+Stop | - | - | pjp hub child-watch stop --agent claude | 10 | -
 EOF
 )
 
-# 1. 空の settings.json → 12 件
+# 1. 空の settings.json → 13 件
 h=$(new_home t1 '{}' yes)
 run "${h}"
 got=$(entries "${h}")
 if [[ $(cat "${h}/rc") == 0 && ${got} == "${want}" ]]; then
-  ok "空の settings.json に 12 件を登録する"
+  ok "空の settings.json に 13 件を登録する"
 else
-  ng "空の settings.json に 12 件を登録する" "rc=$(cat "${h}/rc") $(diff <(echo "${want}") <(echo "${got}")) $(cat "${h}/err")"
+  ng "空の settings.json に 13 件を登録する" "rc=$(cat "${h}/rc") $(diff <(echo "${want}") <(echo "${got}")) $(cat "${h}/err")"
 fi
 
 # 2. 2 回目は何も変えない
@@ -142,7 +144,7 @@ else
   ng "他の道具の hook (matcher Skill のもの・Stop のものも) と他のキーを残す" "$(cat "${h}/.claude/settings.json")"
 fi
 
-# 4. 前の版の登録 (1 本ずつ。足した順) の途中のどの形からでも、同じ 12 件になる
+# 4. 前の版の登録 (1 本ずつ。足した順) の途中のどの形からでも、同じ 13 件になる
 old_rows=(
   'PreToolUse|Edit,Write,NotebookEdit,Bash||nix-managed-guard' 'PostToolUse|Bash|Bash(gh pr create *)|video-offer-nudge' 'PostToolUse|Write||video-offer-nudge'
   'PostToolUse|Skill||run-through-nudge' 'PreToolUse|Bash||ssh-agent-notice' 'PostToolUse|Bash||ssh-agent-notice' 'PostToolUseFailure|Bash||ssh-agent-notice'
@@ -171,9 +173,9 @@ for n in 1 3 7 11 16 "${#old_rows[@]}"; do
   jq -e 'all(.hooks[][]; (.hooks | length) > 0)' "${h}/.claude/settings.json" >/dev/null || bad+=" ${n} 件: 空の組が残る"
 done
 if [[ -z ${bad} ]]; then
-  ok "前の版の登録 (1 本ずつ) の途中のどの形からでも、同じ 12 件になる"
+  ok "前の版の登録 (1 本ずつ) の途中のどの形からでも、同じ 13 件になる"
 else
-  ng "前の版の登録 (1 本ずつ) の途中のどの形からでも、同じ 12 件になる" "${bad}"
+  ng "前の版の登録 (1 本ずつ) の途中のどの形からでも、同じ 13 件になる" "${bad}"
 fi
 if grep -qF '外しました: 前の版が Bash に 1 本ずつ登録した hook' "${h}/out"; then ok "外したことを知らせる"; else ng "外したことを知らせる" "$(cat "${h}/out")"; fi
 
@@ -262,7 +264,7 @@ run "${h}"
 s="${h}/.claude/settings.json"
 want=$(jq -cn --arg c "${op}" '[{m: "Bash", h: {type: "command", command: $c, args: ["--hook", "claude"], timeout: 10}}]')
 if [[ $(cat "${h}/rc") == 0 && $(op_hooks "${s}") == "${want}" ]] \
-  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 13 ]]; then
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 14 ]]; then
   ok "hook.enable が true なら、PreToolUse の Bash に op-reason --hook claude を exec form (timeout 10) で 1 件足す"
 else
   ng "op-reason の hook を足す" "rc=$(cat "${h}/rc") $(op_hooks "${s}") err=$(cat "${h}/err")"
@@ -290,7 +292,7 @@ fi
 op_state "${h}" false ""
 run "${h}"
 if [[ $(cat "${h}/rc") == 0 && $(op_hooks "${s}") == '[]' ]] \
-  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 13 ]] \
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 14 ]] \
   && [[ $(jq '[.hooks.PreToolUse[] | select((.hooks | length) == 0)] | length' "${s}") == 0 ]] \
   && grep -qF '外しました' "${h}/out"; then
   ok "hook.enable が false になれば op-reason の hook を外し、空になった組を消す (ほかの登録は残る)"
@@ -298,12 +300,12 @@ else
   ng "op-reason の hook を外す" "rc=$(cat "${h}/rc") $(op_hooks "${s}") $(jq -c '.hooks.PreToolUse' "${s}")"
 fi
 
-# op-reason.json が無いマシン (op-reason を入れないマシン) と hook.enable が false のマシンでは足さない (12 件のまま)
+# op-reason.json が無いマシン (op-reason を入れないマシン) と hook.enable が false のマシンでは足さない (13 件のまま)
 h=$(new_home t7b '{}' yes)
 op_state "${h}" false ""
 run "${h}"
 if [[ $(cat "${h}/rc") == 0 && $(op_hooks "${h}/.claude/settings.json") == '[]' ]] \
-  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${h}/.claude/settings.json") == 12 ]]; then
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${h}/.claude/settings.json") == 13 ]]; then
   ok "hook.enable が false なら op-reason の hook を足さない"
 else
   ng "hook.enable が false" "rc=$(cat "${h}/rc") $(op_hooks "${h}/.claude/settings.json")"
@@ -347,7 +349,7 @@ ask_want=$(jq -cn --arg c "${ask}" '[
   {ev: "PostToolUseFailure", m: "Bash", h: {type: "command", command: $c, args: ["hook", "claude"], timeout: 30}}
 ]')
 if [[ $(cat "${h}/rc") == 0 && $(ask_hooks "${s}") == "${ask_want}" ]] \
-  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 15 ]] \
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 16 ]] \
   && [[ $(jq -c '[.hooks.PreToolUse[-1], .hooks.PostToolUse[-1], .hooks.PostToolUseFailure[-1]] | map(.hooks | length)' "${s}") == '[1,1,1]' ]]; then
   ok "hook.enable が true なら、ask-reason hook claude を PreToolUse (timeout 90・onFailure block)・PostToolUse・PostToolUseFailure (timeout 30) の Bash に 1 件ずつ、event の末尾の組として足す"
 else
@@ -386,7 +388,7 @@ op_state "${h}" true "${op}"
 run "${h}"
 if [[ $(cat "${h}/rc") == 0 && $(ask_hooks "${s}") == "${ask_want}" ]] \
   && [[ $(op_hooks "${s}") == "$(jq -cn --arg c "${op}" '[{m: "Bash", h: {type: "command", command: $c, args: ["--hook", "claude"], timeout: 10}}]')" ]] \
-  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 17 ]]; then
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 18 ]]; then
   ok "op-reason の hook と ask-reason の hook は並べて置ける (互いに外さない)"
 else
   ng "op-reason と ask-reason を並べる" "$(op_hooks "${s}") $(ask_hooks "${s}")"
@@ -403,7 +405,7 @@ ask_state "${h}" false "${ask}"
 run "${h}"
 manual_want='[{"ev":"PreToolUse","m":"Bash","h":{"type":"command","command":"ask-reason","args":["hook","claude"],"timeout":90,"onFailure":"block"}},{"ev":"PostToolUse","m":"Bash","h":{"type":"command","command":"/usr/local/bin/ask-reason","args":["hook","claude"],"timeout":30}}]'
 if [[ $(cat "${h}/rc") == 0 && $(ask_hooks "${s}") == "${manual_want}" ]] \
-  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 15 ]] \
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${s}") == 16 ]] \
   && [[ $(jq '[.hooks[] | .[] | select((.hooks | length) == 0)] | length' "${s}") == 0 ]] \
   && grep -qF '外しました: ask-reason の hook' "${h}/out"; then
   ok "hook.enable が false になれば dotfiles が置いた ask-reason の hook (command が hook.command) を 3 件とも外し、空になった組を消す (手で登録した ask-reason の hook とほかの登録は残る)"
@@ -411,7 +413,7 @@ else
   ng "ask-reason の hook を外す" "rc=$(cat "${h}/rc") $(ask_hooks "${s}") $(jq -c '.hooks.PostToolUse' "${s}")"
 fi
 
-# ask-reason.json が無いマシンと hook.enable が false のマシンでは足さない (12 件のまま)
+# ask-reason.json が無いマシンと hook.enable が false のマシンでは足さない (13 件のまま)
 h=$(new_home t8b '{}' yes)
 run "${h}"
 nofile=$(ask_hooks "${h}/.claude/settings.json")
@@ -419,7 +421,7 @@ h2=$(new_home t8c '{}' yes)
 ask_state "${h2}" false "${h2}/.local/share/dotfiles/hooks/ask-reason"
 run "${h2}"
 if [[ $(cat "${h}/rc") == 0 && ${nofile} == '[]' && $(cat "${h2}/rc") == 0 && $(ask_hooks "${h2}/.claude/settings.json") == '[]' ]] \
-  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${h2}/.claude/settings.json") == 12 ]]; then
+  && [[ $(jq '[.hooks[] | .[] | .hooks[]] | length' "${h2}/.claude/settings.json") == 13 ]]; then
   ok "ask-reason.json が無い・hook.enable が false なら ask-reason の hook を足さない"
 else
   ng "ask-reason を入れないマシン" "rc=$(cat "${h}/rc") ${nofile} $(ask_hooks "${h2}/.claude/settings.json")"

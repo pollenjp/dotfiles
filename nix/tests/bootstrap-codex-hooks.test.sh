@@ -8,7 +8,7 @@
 # ## 確かめること
 #
 #   - ~/.codex/hooks/ に入口と hook が揃っているとき、~/.codex/hooks.json の PreToolUse と PostToolUse へ入口 bash-hooks.sh を 1 件ずつ
-#     (timeout 600) 登録する
+#     (timeout 600)、Stop へ child-watch (timeout 10) を登録する
 #   - 1 本ずつ登録した前の版のエントリ (codex-pretool-adapter.sh・codex-nudge-adapter.sh で始まるもの) は PreToolUse・PostToolUse のどちらでも
 #     入口の 1 件に置き換わり、ユーザーの PostToolUse は残る
 #   - ユーザー定義の PreToolUse エントリや他イベントを壊さずに dotfiles 分だけを差し替える
@@ -69,10 +69,11 @@ hd="${h1}/.codex/hooks"
 want=$(jq -cn --arg e "${hd}/bash-hooks.sh" '{
   PreToolUse: [{matcher: "Bash|shell|exec_command|shell_command|apply_patch|Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|mcp__.*[Gg]ist.*|mcp_.*[Gg]ist.*|.*gist.*",
     hooks: [{type: "command", command: ($e + " PreToolUse codex"), timeout: 600}]}],
-  PostToolUse: [{matcher: "Bash|shell|exec_command|shell_command|apply_patch|Write|Edit", hooks: [{type: "command", command: ($e + " PostToolUse codex"), timeout: 600}]}]
+  PostToolUse: [{matcher: "Bash|shell|exec_command|shell_command|apply_patch|Write|Edit", hooks: [{type: "command", command: ($e + " PostToolUse codex"), timeout: 600}]}],
+  Stop: [{hooks: [{type: "command", command: "pjp hub child-watch stop --agent codex", timeout: 10}]}]
 }')
 if [[ ${rc} == 0 && $(jq -c '.hooks' "${h1}/.codex/hooks.json") == "${want}" ]]; then
-  ok "hooks.json が無いとき、PreToolUse と PostToolUse に入口を 1 件ずつ (timeout 600) 登録する"
+  ok "hooks.json が無いとき、PreToolUse・PostToolUse に入口 (timeout 600) と Stop に child-watch (timeout 10) を登録する"
 else
   ng "新規登録" "rc=${rc} $(cat "${h1}/.codex/hooks.json")"
 fi
@@ -106,7 +107,10 @@ jq -n --arg old "${h2}/.codex/hooks/codex-pretool-adapter.sh ${h2}/.codex/hooks/
       {matcher: "Bash", hooks: [{type: "command", command: "my-post-hook"}]},
       {matcher: "Bash", hooks: [{type: "command", command: $nudge_old}]}
     ],
-    Stop: [{matcher: "", hooks: [{type: "command", command: "my-stop-hook"}]}]
+    Stop: [
+      {matcher: "", hooks: [{type: "command", command: "my-stop-hook"}]},
+      {hooks: [{type: "command", command: "pjp hub child-watch stop --agent codex", timeout: 5}]}
+    ]
   }
 }' >"${h2}/.codex/hooks.json"
 HOME="${h2}" bash "${script}" >/dev/null 2>&1
@@ -115,7 +119,8 @@ bak_cnt=$(find "${h2}/.codex" -name 'hooks.json.bak.*' | wc -l)
 if [[ ${rc} == 0 && ${bak_cnt} == 1 ]] \
   && [[ $(jq '.hooks.PreToolUse | length' "${h2}/.codex/hooks.json") == 2 ]] \
   && [[ $(jq -r '.hooks.PreToolUse[0].hooks[0].command' "${h2}/.codex/hooks.json") == "my-custom-hook" ]] \
-  && [[ $(jq -r '.hooks.Stop[0].hooks[0].command' "${h2}/.codex/hooks.json") == "my-stop-hook" ]] \
+  && [[ $(jq -c '[.hooks.Stop[].hooks[0].command]' "${h2}/.codex/hooks.json") == '["my-stop-hook","pjp hub child-watch stop --agent codex"]' ]] \
+  && [[ $(jq '.hooks.Stop[1].hooks[0].timeout' "${h2}/.codex/hooks.json") == 10 ]] \
   && [[ $(jq -c '[.hooks.PostToolUse[].hooks[0].command | sub(".*/"; "")]' "${h2}/.codex/hooks.json") == '["my-post-hook","bash-hooks.sh PostToolUse codex"]' ]] \
   && ! grep -qF 'obsolete.sh' "${h2}/.codex/hooks.json" && ! grep -qF 'obsolete-nudge.sh' "${h2}/.codex/hooks.json"; then
   ok "ユーザー定義・他イベントを保持し、古い管理エントリを掃除して退避ファイルを作る"

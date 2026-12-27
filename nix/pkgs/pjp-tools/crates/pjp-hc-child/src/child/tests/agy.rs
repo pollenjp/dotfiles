@@ -195,7 +195,7 @@ fn new_defaults_to_agy_when_parent_is_antigravity() {
 }
 
 #[test]
-fn new_agy_clamps_effort_max_to_high_and_keeps_xhigh() {
+fn new_agy_clamps_effort_max_to_xhigh_and_keeps_xhigh() {
     let w = world(Sc {
         child: vec![agy_child_term("working")],
         ..Sc::default()
@@ -204,12 +204,12 @@ fn new_agy_clamps_effort_max_to_high_and_keeps_xhigh() {
     assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
     assert!(
         r.err
-            .contains("note: --cli agy には effort max を持つモデルが無いため high で起動します"),
+            .contains("note: --cli agy には effort max を持つモデルが無いため xhigh で起動します"),
         "{}",
         r.err
     );
-    assert_eq!(value_after(&run_call(&w), "--effort"), Some("high"));
-    assert_eq!(ledger_rows(&w, "ABC-681")[0].effort, "high");
+    assert_eq!(value_after(&run_call(&w), "--effort"), Some("xhigh"));
+    assert_eq!(ledger_rows(&w, "ABC-681")[0].effort, "xhigh");
 
     let w2 = world(Sc {
         child: vec![agy_child_term("working")],
@@ -220,6 +220,34 @@ fn new_agy_clamps_effort_max_to_high_and_keeps_xhigh() {
     assert!(!r2.err.contains("effort max"), "{}", r2.err);
     assert_eq!(value_after(&run_call(&w2), "--effort"), Some("xhigh"));
     assert_eq!(ledger_rows(&w2, "ABC-681")[0].effort, "xhigh");
+}
+
+#[test]
+fn new_agy_passes_model_and_effort_pairs() {
+    // child-rules.md の 4 段階性能レベルの (model, effort) ペアが丸められずにそのまま argv と控えに渡る
+    for (model, effort) in [
+        ("gemini-4-neon-medium", "medium"),
+        ("gemini-4-neon-high", "high"),
+        ("gemini-4-neon-xhigh", "xhigh"),
+        ("gemini-4-carbon-high", "high"),
+    ] {
+        let w = world(Sc {
+            child: vec![agy_child_term("working")],
+            ..Sc::default()
+        });
+        let r = run(
+            &w,
+            &new_args(&w, &["--cli", "agy", "--model", model, "--effort", effort]),
+        );
+        assert_eq!(r.code, OK, "{model}/{effort}: {}\n{}", r.out, r.err);
+        assert!(!r.err.contains("note:"), "{model}/{effort}: {}", r.err);
+        let call = run_call(&w);
+        assert_eq!(value_after(&call, "--model"), Some(model));
+        assert_eq!(value_after(&call, "--effort"), Some(effort));
+        let row = &ledger_rows(&w, "ABC-681")[0];
+        assert_eq!(row.model, model);
+        assert_eq!(row.effort, effort);
+    }
 }
 
 #[test]
@@ -410,7 +438,7 @@ fn restart_inherits_agy_cli_and_supports_continue_resume_fresh_and_switch() {
     assert!(run_call(&w4).iter().any(|a| a == CLAUDE));
     assert_eq!(ledger_rows(&w4, "ABC-681")[0].cli, "claude");
 
-    // 5. --cli agy で claude の子を agy に切り替えられる
+    // 5. --cli agy で claude の子を agy に切り替えられる (effort max → xhigh)
     let w5 = world(Sc {
         child: vec![child_term("idle", true), agy_child_term("working")],
         run_addr: "wsl1/t24".into(),
@@ -420,7 +448,7 @@ fn restart_inherits_agy_cli_and_supports_continue_resume_fresh_and_switch() {
     let r5 = run(&w5, &["restart", "A", "--cli", "agy", "--effort", "max"]);
     assert_eq!(r5.code, OK, "{}\n{}", r5.out, r5.err);
     assert!(run_call(&w5).iter().any(|a| a == AGY));
-    assert_eq!(value_after(&run_call(&w5), "--effort"), Some("high"));
+    assert_eq!(value_after(&run_call(&w5), "--effort"), Some("xhigh"));
     assert_eq!(ledger_rows(&w5, "ABC-681")[0].cli, "agy");
 }
 

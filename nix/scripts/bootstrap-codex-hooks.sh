@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# Codex CLI の guard フック・念押しの hook (nudge)・op-reason の SSH の理由の hook・ask-reason の hook を ~/.codex/hooks.json の
-# hooks.PreToolUse・hooks.PostToolUse へ部分管理で登録する。
+# Codex CLI の guard フック・念押しの hook (nudge)・child-watch の Stop hook・op-reason の SSH の理由の hook・ask-reason の hook を
+# ~/.codex/hooks.json の hooks.PreToolUse・hooks.PostToolUse・hooks.Stop へ部分管理で登録する。
 #
 # tool: codex (dotfiles.codex.enable)
 # order: 50
@@ -27,6 +27,7 @@
 #   PreToolUse   7 つの guard (docs・xref・gist・install-iac・nix-managed・op-reason・public-vocab) と、念押しの lang・ntn-auth
 #   PostToolUse  念押し (pr-assignee・video-offer・run-through・ntn-auth)。Codex は 0 以外で終わったコマンドも PostToolUse に渡すので、
 #                Claude Code の PostToolUseFailure に当たる event は要らない
+#   Stop         ~/h ハブ向けの子完了通知監視 (`pjp hub child-watch stop --agent codex`・timeout 10。dotfiles-private の ADR 189)
 #
 # Codex のシェルの道具は Bash の名で来る (古い版の shell・exec_command・shell_command も並べる)。ファイルの編集は apply_patch で来る。Codex は
 # PreToolUse・PostToolUse の additionalContext を文脈に足すので、念押しは Claude Code と同じ時に届く。
@@ -172,6 +173,10 @@ ask_matcher=Bash
 ask_pre_timeout=90
 ask_post_timeout=30
 # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/ask_reason_hook.rs:timeouts)
+# dotfiles-ref.LINT.IfChange(codex-child-watch)
+child_watch_timeout=10
+# dotfiles-ref.LINT.ThenChange(win/runner/src/steps/codex_hooks.rs:codex-child-watch)
+cmd_child_watch_stop="pjp hub child-watch stop --agent codex"
 # 入口が流す道具 (codex-hooks.sh の表と同じ) と、登録の timeout (秒。scripts/bootstrap-claude-hook.sh の entry_timeout と同じ)
 shell_matcher='Bash|shell|exec_command|shell_command'
 pre_matcher="${shell_matcher}|apply_patch|Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|mcp__.*[Gg]ist.*|mcp_.*[Gg]ist.*|.*gist.*"
@@ -195,6 +200,8 @@ managed_post_entries=$({
   entry_group PostToolUse "${post_matcher}"
   other_group "${ask_matcher}" "${cmd_ask_hook}" "${ask_post_timeout}"
 } | jq -sc .)
+managed_stop_entries=$(jq -cn --arg c "${cmd_child_watch_stop}" --argjson t "${child_watch_timeout}" \
+  '[{hooks: [{type: "command", command: $c, timeout: $t}]}]')
 
 tmp=$(mktemp "${hooks_json}.XXXXXX")
 trap 'rm -f "${tmp}"' EXIT
@@ -207,6 +214,7 @@ merge_filter='
   def is_mine: ((.command // "") | (startswith($entry_prefix + " ")
     or . == $prefix or startswith($prefix + " ")
     or . == $nudge_prefix or startswith($nudge_prefix + " ") or test($op_hook_re)
+    or startswith("pjp hub child-watch stop")
     or ($cmd_ask_mine != "" and . == $cmd_ask_mine)));
   def kept($groups): [
     ($groups // [])[]
@@ -216,14 +224,15 @@ merge_filter='
   .hooks = ((.hooks // {}) | if type == "object" then . else error("hooks must be object") end)
   | .hooks.PreToolUse = (kept(.hooks.PreToolUse) + $managed)
   | .hooks.PostToolUse = (kept(.hooks.PostToolUse) + $managed_post)
+  | .hooks.Stop = (kept(.hooks.Stop) + $managed_stop)
 '
 
 if [[ ${had_file} == 1 ]]; then
   if ! jq --arg entry_prefix "${entry_prefix}" --arg prefix "${adapter_prefix}" --arg nudge_prefix "${nudge_prefix}" --arg op_hook_re "${op_hook_re}" \
     --arg cmd_ask_mine "${cmd_ask_mine}" \
-    --argjson managed "${managed_entries}" --argjson managed_post "${managed_post_entries}" \
+    --argjson managed "${managed_entries}" --argjson managed_post "${managed_post_entries}" --argjson managed_stop "${managed_stop_entries}" \
     "${merge_filter}" "${hooks_json}" >"${tmp}" 2>/dev/null; then
-    echo "${hooks_json} の hooks.PreToolUse・hooks.PostToolUse の形が不正です。手で直してください。" >&2
+    echo "${hooks_json} の hooks.PreToolUse・hooks.PostToolUse・hooks.Stop の形が不正です。手で直してください。" >&2
     exit 1
   fi
 
@@ -236,10 +245,10 @@ if [[ ${had_file} == 1 ]]; then
   cp -p "${hooks_json}" "${bak}"
   echo "既存のフック定義を退避しました: ${bak}"
 else
-  jq -n --argjson managed "${managed_entries}" --argjson managed_post "${managed_post_entries}" \
-    '{hooks: {PreToolUse: $managed, PostToolUse: $managed_post}}' >"${tmp}"
+  jq -n --argjson managed "${managed_entries}" --argjson managed_post "${managed_post_entries}" --argjson managed_stop "${managed_stop_entries}" \
+    '{hooks: {PreToolUse: $managed, PostToolUse: $managed_post, Stop: $managed_stop}}' >"${tmp}"
 fi
 
 mv -f "${tmp}" "${hooks_json}"
-echo "登録しました: ${hooks_json} の dotfiles フック ($(($(jq length <<<"${managed_entries}") + $(jq length <<<"${managed_post_entries}"))) 件)"
+echo "登録しました: ${hooks_json} の dotfiles フック ($(($(jq length <<<"${managed_entries}") + $(jq length <<<"${managed_post_entries}") + $(jq length <<<"${managed_stop_entries}"))) 件)"
 echo "足した・中身を変えた hook は、Codex の /hooks で信頼すると動きます。"

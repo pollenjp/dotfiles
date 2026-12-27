@@ -250,13 +250,21 @@ fn effort_priority_max_cap_and_no_effort_cap() {
     assert_eq!(value_after(&run_call(&w), "--effort"), Some("max"));
     assert!(!r.err.contains("丸めて起動"), "{}", r.err);
 
-    // 4. agy: max_effort (medium) が CLI 固有制約 (max->high) より先に効く
+    // 4. agy: max_effort (medium) が CLI 固有制約 (max->xhigh) より先に効く
     let w = world(Sc::default());
     write_cfg(&w, "hub.toml", "[child.agy]\nmax_effort = \"medium\"\n");
     let r = run(&w, &new_args(&w, &["--cli", "agy", "--effort", "max"]));
     assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
     assert_eq!(value_after(&run_call(&w), "--effort"), Some("medium"));
-    assert!(!r.err.contains("high で起動"), "{}", r.err);
+    assert!(!r.err.contains("xhigh で起動"), "{}", r.err);
+
+    // 4b. agy: max_effort が max なら agy 固有制約 (max->xhigh) が効く
+    let w = world(Sc::default());
+    write_cfg(&w, "hub.toml", "[child.agy]\nmax_effort = \"max\"\n");
+    let r = run(&w, &new_args(&w, &["--cli", "agy", "--effort", "max"]));
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    assert_eq!(value_after(&run_call(&w), "--effort"), Some("xhigh"));
+    assert!(r.err.contains("xhigh で起動"), "{}", r.err);
 
     // 5. codex: max_effort が xhigh 以上なら codex 固有制約 (max->xhigh) が効く
     let w = world(Sc::default());

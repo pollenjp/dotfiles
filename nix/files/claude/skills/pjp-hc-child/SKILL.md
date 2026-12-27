@@ -2,7 +2,7 @@
 name: pjp-hc-child
 description: >-
   hc の端末の中の会話 (HC_TERMINAL_ID がある。herdr-app のハブと、その子) で、今の会話の repo とは別の repo に手を入れる
-  (ファイルを直す・branch・commit・PR) とき、その repo を触る前に読む。作業を子の Claude Code に任せる・並行に回す (pjp child new)、
+  (ファイルを直す・branch・commit・PR) とき、その repo を触る前に読む。作業を子のエージェントに任せる・並行に回す (pjp child new)、
   子の報告 (<hc from=…> の文) が届いた、子が質問や確認の画面で止まった、前の作業の子に次を頼む、子の effort を上げる・立て直す、
   子を片付ける、space の名前や印 (pjp mark。❓・🗑️ など) を付ける・意味を確かめる、pack の割り当てを確かめる (pjp pack) ときも読む。
   ユーザーが hc や herdr-app を名指ししていなくても使う (ユーザーの常設の指示)。別の repo を読むだけなら要らない。
