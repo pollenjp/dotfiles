@@ -24,6 +24,7 @@ pub mod claude_files;
 pub mod claude_footer_links;
 pub mod claude_hook;
 pub mod claude_model_settings;
+pub mod claude_mq_trust;
 pub mod claude_settings;
 pub mod claude_skill_overrides;
 pub mod claude_skills;
@@ -486,6 +487,7 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         Box::new(claude_statusline::ClaudeStatusline),
         Box::new(claude_footer_links::ClaudeFooterLinks),
         Box::new(claude_model_settings::ClaudeModelSettings),
+        Box::new(claude_mq_trust::ClaudeMqTrust),
         Box::new(claude_skill_overrides::ClaudeSkillOverrides),
         // T3 Code の会話だけの Claude の設定 (T3 の Launch arguments が読むファイル) を ~/.claude/t3/ へ置く (Windows にしか無い手順。
         // dotfiles-private の docs/adr/090_win_claude_t3_launch_args_*)
@@ -669,6 +671,7 @@ mod tests {
                 (55, "notion-tokens"),
                 (55, "pjp"),
                 (60, "child-rules"),
+                (60, "claude-mq-trust"),
                 (60, "claude-skill-overrides"),
                 (60, "hc-hub"),
                 (60, "mq-config"),
@@ -993,6 +996,7 @@ mod tests {
             "utf8-locale",
             "t3-hub",
             "mise-tools",
+            "claude-mq-trust",
         ] {
             let s = step_of(id);
             for force in [false, true] {
@@ -1415,6 +1419,7 @@ mod tests {
             "pjp-tools",
             "t3-hub",
             "mise-tools",
+            "claude-mq-trust",
         ] {
             let s = step_of(id);
             assert!(

@@ -1,6 +1,6 @@
 //! codex-config (order 50): Windows の Codex CLI の `%USERPROFILE%\.codex\config.toml` に
-//! `project_doc_fallback_filenames = ["CLAUDE.md"]` と `[tui.keymap.composer]` (`queue = "tab"` /
-//! `submit = "enter"`) を部分管理する。
+//! `project_doc_fallback_filenames = ["CLAUDE.md"]`、`[tui.keymap.composer]` (`queue = "tab"` /
+//! `submit = "enter"`)、および `pjp mq` 専用ワーカーディレクトリの `[projects."<path>"]` (`trust_level = "trusted"`) を部分管理する。
 //! Linux の `nix/scripts/bootstrap-codex-config.sh` に当たる。
 //!
 //! composer のキーは、Enter を「すぐ送る」(submit) にしておく。hc send は文を貼り付けて Enter で送るため、
@@ -15,6 +15,7 @@
 //! へ退避してから原子的に書き換える。TOML として壊れているときは上書きせず Failed を返す。
 
 use super::cua_driver;
+use super::mq_config::mq_worker_dir_native_string;
 use super::{ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, skip_if_no_action};
 use crate::context::Ctx;
 use crate::fsutil;
@@ -27,6 +28,8 @@ const WANT_COMPOSER_HEADER: &str = "[tui.keymap.composer]";
 /// キーごとの値。1 つなら TOML の文字列、2 つ以上なら文字列の配列 (別のキーの並び) で書き、読むときも同じ形だけを
 /// 期待値とみなす。
 const WANT_COMPOSER_ITEMS: [(&str, &[&str]); 2] = [("queue", &["tab"]), ("submit", &["enter"])];
+const WANT_TRUST_KEY: &str = "trust_level";
+const WANT_TRUST_VALUE: &str = "trusted";
 
 pub fn path(ctx: &Ctx) -> PathBuf {
     ctx.roots.user_profile.join(".codex").join("config.toml")
@@ -38,6 +41,7 @@ enum HeaderKind {
     TargetComposer,
     TargetCuaMcp,
     TargetCuaMcpEnv,
+    TargetProject,
     Other,
 }
 
@@ -121,24 +125,22 @@ fn split_table_segments(inner: &str) -> Option<Vec<String>> {
         return None;
     }
     segments.push(seg.to_string());
-    Some(
-        segments
-            .into_iter()
-            .map(|s| {
-                if s.len() >= 2
-                    && ((s.starts_with('"') && s.ends_with('"'))
-                        || (s.starts_with('\'') && s.ends_with('\'')))
-                {
-                    s[1..s.len() - 1].to_string()
-                } else {
-                    s
-                }
-            })
-            .collect(),
-    )
+    let mut unquoted = Vec::with_capacity(segments.len());
+    for s in segments {
+        if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') {
+            // TOML 基本文字列のエスケープ (Windows パスの \\ 等) を正確に展開する
+            let parsed: toml::Table = toml::from_str(&format!("k = {s}")).ok()?;
+            unquoted.push(parsed.get("k")?.as_str()?.to_string());
+        } else if s.len() >= 2 && s.starts_with('\'') && s.ends_with('\'') {
+            unquoted.push(s[1..s.len() - 1].to_string());
+        } else {
+            unquoted.push(s);
+        }
+    }
+    Some(unquoted)
 }
 
-fn parse_table_header(line: &str) -> HeaderKind {
+fn parse_table_header(line: &str, trust_project: Option<&str>) -> HeaderKind {
     let s = strip_toml_comment(line);
     if !s.starts_with('[') {
         return HeaderKind::None;
@@ -165,6 +167,13 @@ fn parse_table_header(line: &str) -> HeaderKind {
             && segs[2] == "env"
         {
             return HeaderKind::TargetCuaMcpEnv;
+        }
+        if let Some(proj) = trust_project
+            && segs.len() == 2
+            && segs[0] == "projects"
+            && segs[1] == proj
+        {
+            return HeaderKind::TargetProject;
         }
         return HeaderKind::Other;
     }
@@ -229,11 +238,28 @@ fn toml_basic_string(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 || c == '\x7f' => {
+                out.push_str(&format!("\\u{:04X}", c as u32));
+            }
             c => out.push(c),
         }
     }
     out.push('"');
     out
+}
+
+fn is_project_trust_ok(parsed: &toml::Value, trust_project: Option<&str>) -> bool {
+    let Some(proj) = trust_project else {
+        return true;
+    };
+    parsed
+        .get("projects")
+        .and_then(toml::Value::as_table)
+        .and_then(|t| t.get(proj))
+        .and_then(toml::Value::as_table)
+        .and_then(|t| t.get(WANT_TRUST_KEY))
+        .and_then(toml::Value::as_str)
+        == Some(WANT_TRUST_VALUE)
 }
 
 fn is_cua_mcp_ok(parsed: &toml::Value, want: Option<&cua_driver::McpConfig>) -> bool {
@@ -303,7 +329,7 @@ fn remove_cua_mcp_sections(lines: &mut Vec<String>) {
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
     let mut skipping = false;
     for line in lines.drain(..) {
-        match parse_table_header(&line) {
+        match parse_table_header(&line, None) {
             HeaderKind::TargetCuaMcp | HeaderKind::TargetCuaMcpEnv => {
                 // セクション直前の余分な空行を 1 つ落とす (連続空行を作らない)
                 if out.last().is_some_and(|l| l.trim().is_empty()) {
@@ -311,7 +337,7 @@ fn remove_cua_mcp_sections(lines: &mut Vec<String>) {
                 }
                 skipping = true;
             }
-            HeaderKind::TargetComposer | HeaderKind::Other => {
+            HeaderKind::TargetComposer | HeaderKind::TargetProject | HeaderKind::Other => {
                 skipping = false;
                 out.push(line);
             }
@@ -395,7 +421,7 @@ fn find_key_range(lines: &[String], start: usize, end: usize, key: &str) -> Opti
 /// 既存の `config.toml` 本文を受け取り、変更が必要なら更新後の本文 (`Some(new_text)`)、
 /// 既に期待どおりなら `None`、TOML 構文エラーや型衝突なら `Err` を返す。
 pub fn merge_config_toml(raw: Option<&str>) -> Result<Option<String>, String> {
-    merge_config_toml_with_cua(raw, None)
+    merge_config_toml_with_options(raw, None, None)
 }
 
 /// `merge_config_toml` に加えて、`cua_mcp` が `Some` のときは `[mcp_servers.cua_driver_dotfiles]` (`enabled = false`) を配置・更新し、
@@ -403,6 +429,16 @@ pub fn merge_config_toml(raw: Option<&str>) -> Result<Option<String>, String> {
 pub fn merge_config_toml_with_cua(
     raw: Option<&str>,
     cua_mcp: Option<&cua_driver::McpConfig>,
+) -> Result<Option<String>, String> {
+    merge_config_toml_with_options(raw, cua_mcp, None)
+}
+
+/// `merge_config_toml_with_cua` に加えて、`trust_project` が `Some(path)` のときは
+/// `[projects."<path>"]` に `trust_level = "trusted"` を部分管理で追記・更新する。
+pub fn merge_config_toml_with_options(
+    raw: Option<&str>,
+    cua_mcp: Option<&cua_driver::McpConfig>,
+    trust_project: Option<&str>,
 ) -> Result<Option<String>, String> {
     let Some(raw) = raw else {
         let mut body = format!("{WANT_FALLBACK_LINE}\n\n{WANT_COMPOSER_HEADER}\n");
@@ -413,6 +449,22 @@ pub fn merge_config_toml_with_cua(
             body.push('\n');
             body.push_str(&render_cua_mcp_sections(cfg, "\n"));
         }
+        if let Some(proj) = trust_project {
+            body.push('\n');
+            body.push_str(&format!(
+                "[projects.{}]\n{WANT_TRUST_KEY} = \"{WANT_TRUST_VALUE}\"\n",
+                toml_basic_string(proj)
+            ));
+        }
+        let check: toml::Value =
+            toml::from_str(&body).map_err(|e| format!("生成した TOML の検証に失敗 ({e})"))?;
+        if !(is_fallback_ok(&check)
+            && is_composer_ok(&check)
+            && is_cua_mcp_ok(&check, cua_mcp)
+            && is_project_trust_ok(&check, trust_project))
+        {
+            return Err("生成した TOML の検証に失敗".to_string());
+        }
         return Ok(Some(body));
     };
     let parsed: toml::Value =
@@ -420,7 +472,8 @@ pub fn merge_config_toml_with_cua(
     let fallback_ok = is_fallback_ok(&parsed);
     let composer_ok = is_composer_ok(&parsed);
     let cua_ok = is_cua_mcp_ok(&parsed, cua_mcp);
-    if fallback_ok && composer_ok && cua_ok {
+    let trust_ok = is_project_trust_ok(&parsed, trust_project);
+    if fallback_ok && composer_ok && cua_ok && trust_ok {
         return Ok(None);
     }
 
@@ -431,7 +484,7 @@ pub fn merge_config_toml_with_cua(
     if !fallback_ok {
         let first_table_idx = lines
             .iter()
-            .position(|l| parse_table_header(l) != HeaderKind::None)
+            .position(|l| parse_table_header(l, trust_project) != HeaderKind::None)
             .unwrap_or(lines.len());
         if let Some((start, end)) =
             find_key_range(&lines, 0, first_table_idx, "project_doc_fallback_filenames")
@@ -481,14 +534,16 @@ pub fn merge_config_toml_with_cua(
 
         let sec_start = lines
             .iter()
-            .position(|l| parse_table_header(l) == HeaderKind::TargetComposer);
+            .position(|l| parse_table_header(l, trust_project) == HeaderKind::TargetComposer);
 
         if let Some(sec_start) = sec_start {
             let mut sec_end = lines
                 .iter()
                 .enumerate()
                 .skip(sec_start + 1)
-                .find_map(|(i, l)| (parse_table_header(l) != HeaderKind::None).then_some(i))
+                .find_map(|(i, l)| {
+                    (parse_table_header(l, trust_project) != HeaderKind::None).then_some(i)
+                })
                 .unwrap_or(lines.len());
 
             for (k, v) in WANT_COMPOSER_ITEMS {
@@ -568,12 +623,83 @@ pub fn merge_config_toml_with_cua(
         }
     }
 
+    // 4. [projects."<trust_project>"] の trust_level = "trusted"
+    if !trust_ok && let Some(proj) = trust_project {
+        let projects = parsed.get("projects");
+        if projects.is_some_and(|v| !v.is_table()) {
+            return Err("projects がテーブルではないため更新できない".to_string());
+        }
+        let proj_val = projects
+            .and_then(toml::Value::as_table)
+            .and_then(|t| t.get(proj));
+        if proj_val.is_some_and(|v| !v.is_table()) {
+            return Err(format!(
+                "projects.{} がテーブルではないため更新できない",
+                toml_basic_string(proj)
+            ));
+        }
+        let proj_tbl = proj_val.and_then(toml::Value::as_table);
+
+        let sec_start = lines
+            .iter()
+            .position(|l| parse_table_header(l, trust_project) == HeaderKind::TargetProject);
+
+        let want_kv_line = format!("{WANT_TRUST_KEY} = \"{WANT_TRUST_VALUE}\"{newline}");
+        if let Some(sec_start) = sec_start {
+            let sec_end = lines
+                .iter()
+                .enumerate()
+                .skip(sec_start + 1)
+                .find_map(|(i, l)| {
+                    (parse_table_header(l, trust_project) != HeaderKind::None).then_some(i)
+                })
+                .unwrap_or(lines.len());
+
+            if let Some((k_start, k_end)) =
+                find_key_range(&lines, sec_start + 1, sec_end, WANT_TRUST_KEY)
+            {
+                lines.splice(k_start..k_end, std::iter::once(want_kv_line));
+            } else {
+                let mut ins_idx = sec_end;
+                while ins_idx > sec_start + 1 && lines[ins_idx - 1].trim().is_empty() {
+                    ins_idx -= 1;
+                }
+                if ins_idx > 0 && !lines[ins_idx - 1].ends_with('\n') {
+                    lines[ins_idx - 1].push_str(newline);
+                }
+                lines.insert(ins_idx, want_kv_line);
+            }
+        } else {
+            if proj_tbl.is_some() {
+                return Err(format!(
+                    "projects.{} が [projects.{}] 以外の形式 (インラインテーブルまたはドットキー) で既に定義されているため自動更新できない → 手で直す",
+                    toml_basic_string(proj),
+                    toml_basic_string(proj)
+                ));
+            }
+            if let Some(last) = lines.last_mut()
+                && !last.ends_with('\n')
+            {
+                last.push_str(newline);
+            }
+            if lines.last().is_some_and(|l| !l.trim().is_empty()) {
+                lines.push(newline.to_string());
+            }
+            lines.push(format!("[projects.{}]{newline}", toml_basic_string(proj)));
+            lines.push(want_kv_line);
+        }
+    }
+
     let new_text = lines.concat();
     let check: toml::Value =
         toml::from_str(&new_text).map_err(|e| format!("生成した TOML の検証に失敗 ({e})"))?;
-    if !(is_fallback_ok(&check) && is_composer_ok(&check) && is_cua_mcp_ok(&check, cua_mcp)) {
+    if !(is_fallback_ok(&check)
+        && is_composer_ok(&check)
+        && is_cua_mcp_ok(&check, cua_mcp)
+        && is_project_trust_ok(&check, trust_project))
+    {
         return Err(
-            "生成した TOML の project_doc_fallback_filenames・[tui.keymap.composer]・[mcp_servers.cua_driver_dotfiles] が一致しない"
+            "生成した TOML の project_doc_fallback_filenames・[tui.keymap.composer]・[mcp_servers.cua_driver_dotfiles]・[projects.<worker>] が一致しない"
                 .to_string(),
         );
     }
@@ -587,7 +713,7 @@ impl Step for CodexConfig {
         StepInfo {
             id: "codex-config",
             order: 50,
-            title: "Codex CLI の ~/.codex/config.toml に project_doc_fallback_filenames と [tui.keymap.composer] を設定する",
+            title: "Codex CLI の ~/.codex/config.toml に project_doc_fallback_filenames・[tui.keymap.composer]・pjp mq 専用ワーカーの trust_level を設定する",
             gate: Gate::Tool("windowsCodex"),
             ported: true,
         }
@@ -611,7 +737,12 @@ impl Step for CodexConfig {
             .host
             .tool("windowsCuaDriver")
             .then(|| cua_driver::mcp_config(&ctx.roots));
-        let next = match merge_config_toml_with_cua(existing.as_deref(), cua_cfg.as_ref()) {
+        let worker_dir = mq_worker_dir_native_string(ctx);
+        let next = match merge_config_toml_with_options(
+            existing.as_deref(),
+            cua_cfg.as_ref(),
+            Some(&worker_dir),
+        ) {
             Ok(v) => v,
             Err(e) => {
                 ctx.say(format!("!! {shown}: {e}"));
@@ -620,31 +751,31 @@ impl Step for CodexConfig {
         };
         let Some(new_text) = next else {
             ctx.say(format!(
-                "設定済みです: {shown} の project_doc_fallback_filenames・[tui.keymap.composer]"
+                "設定済みです: {shown} の project_doc_fallback_filenames・[tui.keymap.composer]・[projects]"
             ));
             return vec![Outcome::new(
                 Kind::Ok,
-                "config.toml の project_doc_fallback_filenames・[tui.keymap.composer] は設定済み",
+                "config.toml の project_doc_fallback_filenames・[tui.keymap.composer]・[projects] は設定済み",
             )];
         };
         let kind = if existed { Kind::Fix } else { Kind::Missing };
         match mode {
             Mode::Check => {
                 ctx.say(format!(
-                    "project_doc_fallback_filenames・[tui.keymap.composer] を書く (apply で): {shown}"
+                    "project_doc_fallback_filenames・[tui.keymap.composer]・[projects] を書く (apply で): {shown}"
                 ));
                 vec![Outcome::new(
                     kind,
-                    "config.toml の project_doc_fallback_filenames・[tui.keymap.composer] が無い・違う → apply で書く",
+                    "config.toml の project_doc_fallback_filenames・[tui.keymap.composer]・[projects] が無い・違う → apply で書く",
                 )]
             }
             Mode::DryRun { .. } => {
                 ctx.say(format!(
-                    "[dry-run] project_doc_fallback_filenames・[tui.keymap.composer] を書く: {shown}"
+                    "[dry-run] project_doc_fallback_filenames・[tui.keymap.composer]・[projects] を書く: {shown}"
                 ));
                 vec![Outcome::new(
                     kind,
-                    "[dry-run] config.toml の project_doc_fallback_filenames・[tui.keymap.composer] を書く",
+                    "[dry-run] config.toml の project_doc_fallback_filenames・[tui.keymap.composer]・[projects] を書く",
                 )]
             }
             Mode::Apply { .. } => {
@@ -665,11 +796,11 @@ impl Step for CodexConfig {
                 match fsutil::write_atomic(&p, new_text.as_bytes()) {
                     Ok(()) => {
                         ctx.say(format!(
-                            "更新しました: {shown} の project_doc_fallback_filenames・[tui.keymap.composer]"
+                            "更新しました: {shown} の project_doc_fallback_filenames・[tui.keymap.composer]・[projects]"
                         ));
                         vec![Outcome::new(
                             Kind::Ok,
-                            "config.toml の project_doc_fallback_filenames・[tui.keymap.composer] を書いた",
+                            "config.toml の project_doc_fallback_filenames・[tui.keymap.composer]・[projects] を書いた",
                         )]
                     }
                     Err(e) => vec![Outcome::new(
@@ -926,6 +1057,126 @@ mod tests {
             merge_config_toml_with_cua(Some(&removed), None)
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn trust_project_adds_updates_preserves_and_rejects_conflicts() {
+        let win_worker = r"C:\Users\alice\.local\state\pjp\mq\worker";
+
+        // 1. 新規作成: Windows パスが \\ で適切にエスケープされ再パースで復元される
+        let created = merge_config_toml_with_options(None, None, Some(win_worker))
+            .unwrap()
+            .unwrap();
+        assert!(
+            created.contains(r#"[projects."C:\\Users\\alice\\.local\\state\\pjp\\mq\\worker"]"#)
+        );
+        let parsed: toml::Value = toml::from_str(&created).unwrap();
+        assert_eq!(
+            parsed["projects"][win_worker]["trust_level"].as_str(),
+            Some("trusted")
+        );
+        assert!(
+            merge_config_toml_with_options(Some(&created), None, Some(win_worker))
+                .unwrap()
+                .is_none()
+        );
+
+        // 2. 既存 [projects."<path>"] (基本文字列・他キー・コメント・他プロジェクト・CRLF 保持)
+        let existing = concat!(
+            "project_doc_fallback_filenames = [\"CLAUDE.md\"]\r\n",
+            "\r\n",
+            "[tui.keymap.composer]\r\n",
+            "queue = \"tab\"\r\n",
+            "submit = \"enter\"\r\n",
+            "\r\n",
+            "[projects.\"C:\\\\Users\\\\alice\\\\other\"]\r\n",
+            "trust_level = \"trusted\"\r\n",
+            "\r\n",
+            "[projects.\"C:\\\\Users\\\\alice\\\\.local\\\\state\\\\pjp\\\\mq\\\\worker\"] # keep\r\n",
+            "# project comment\r\n",
+            "sandbox_mode = \"workspace-write\"\r\n",
+            "trust_level = \"untrusted\"\r\n",
+        );
+        let updated = merge_config_toml_with_options(Some(existing), None, Some(win_worker))
+            .unwrap()
+            .unwrap();
+        assert!(updated.contains("# project comment\r\n"));
+        assert!(updated.contains("sandbox_mode = \"workspace-write\"\r\n"));
+        assert!(updated.contains("trust_level = \"trusted\"\r\n"));
+        let parsed2: toml::Value = toml::from_str(&updated).unwrap();
+        assert_eq!(
+            parsed2["projects"][r"C:\Users\alice\other"]["trust_level"].as_str(),
+            Some("trusted")
+        );
+        assert_eq!(
+            parsed2["projects"][win_worker]["sandbox_mode"].as_str(),
+            Some("workspace-write")
+        );
+        assert_eq!(
+            parsed2["projects"][win_worker]["trust_level"].as_str(),
+            Some("trusted")
+        );
+        assert!(
+            merge_config_toml_with_options(Some(&updated), None, Some(win_worker))
+                .unwrap()
+                .is_none()
+        );
+
+        // 3. シングルクォートのリテラル文字列テーブルでも既存セクションを認識して trust_level を足す
+        let literal_header = concat!(
+            "project_doc_fallback_filenames = [\"CLAUDE.md\"]\n",
+            "\n",
+            "[tui.keymap.composer]\n",
+            "queue = \"tab\"\n",
+            "submit = \"enter\"\n",
+            "\n",
+            "[projects.'C:\\Users\\alice\\.local\\state\\pjp\\mq\\worker']\n",
+            "extra = true\n",
+        );
+        let lit_updated =
+            merge_config_toml_with_options(Some(literal_header), None, Some(win_worker))
+                .unwrap()
+                .unwrap();
+        let parsed_lit: toml::Value = toml::from_str(&lit_updated).unwrap();
+        assert_eq!(
+            parsed_lit["projects"][win_worker]["extra"].as_bool(),
+            Some(true)
+        );
+        assert_eq!(
+            parsed_lit["projects"][win_worker]["trust_level"].as_str(),
+            Some("trusted")
+        );
+        assert!(
+            merge_config_toml_with_options(Some(&lit_updated), None, Some(win_worker))
+                .unwrap()
+                .is_none()
+        );
+
+        // 4. インラインテーブルで既に trusted なら冪等 (None)、別値なら Err で保護
+        let inline_ok = concat!(
+            "project_doc_fallback_filenames = [\"CLAUDE.md\"]\n",
+            "[tui.keymap.composer]\n",
+            "queue = \"tab\"\n",
+            "submit = \"enter\"\n",
+            "[projects]\n",
+            "\"C:\\\\Users\\\\alice\\\\.local\\\\state\\\\pjp\\\\mq\\\\worker\" = { trust_level = \"trusted\" }\n",
+        );
+        assert!(
+            merge_config_toml_with_options(Some(inline_ok), None, Some(win_worker))
+                .unwrap()
+                .is_none()
+        );
+
+        let inline_conflict = inline_ok.replace("\"trusted\"", "\"untrusted\"");
+        assert!(
+            merge_config_toml_with_options(Some(&inline_conflict), None, Some(win_worker)).is_err()
+        );
+
+        // 5. projects が非テーブルなら Err
+        let bad_projects = "project_doc_fallback_filenames = [\"CLAUDE.md\"]\nprojects = \"bad\"\n[tui.keymap.composer]\nqueue = \"tab\"\nsubmit = \"enter\"\n";
+        assert!(
+            merge_config_toml_with_options(Some(bad_projects), None, Some(win_worker)).is_err()
         );
     }
 }

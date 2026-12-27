@@ -1,4 +1,5 @@
-//! mq-config (order 60): `pjp mq` の手元設定を `%USERPROFILE%\.config\pjp\mq.toml` (`XDG_CONFIG_HOME` があればその下) へ配る。
+//! mq-config (order 60): `pjp mq` の手元設定を `%USERPROFILE%\.config\pjp\mq.toml` (`XDG_CONFIG_HOME` があればその下) へ配り、
+//! あわせて release 専用ワーカーの既定起動ディレクトリ (`%USERPROFILE%\.local\state\pjp\mq\worker`、`XDG_STATE_HOME` が絶対パスならその下) を事前作成する。
 //! Linux は `nix/scripts/bootstrap-mq-config.sh`。
 //!
 //! - `dotfiles-private` の clone (`Ctx::sibling("dotfiles-private")`) に `pjp/mq.toml` (通常のファイル) があるホストでは、それを正本として配る。
@@ -7,6 +8,9 @@
 //! - `dotfiles-private` にアクセスできない (clone または `pjp/mq.toml` が無い) ホストでは、この repo 同梱の既定テンプレート (`TEMPLATE_REL`) を
 //!   初期配置する。置いた後にそのホスト向けに手で書き換えたファイル (および前に private から配ったファイル) は上書きせず維持し (`Ok`)、
 //!   未編集のまま既定テンプレート側だけ更新されたときは追従する (`--force` は退避して既定テンプレートに戻す)
+//! - 専用ワーカーディレクトリは `Check` / `DryRun` では作成せず (`Missing`)、`Apply` で冪等に `create_dir_all` する。
+//!   置き先または親パスに通常ファイル等の非ディレクトリがある場合は壊さずに `Failed` を返す。
+//!   `XDG_STATE_HOME` が相対パスまたは空のときは XDG 仕様および `pjp-core::paths::resolve_xdg` と同じく既定の `%USERPROFILE%\.local\state\pjp\mq\worker` へフォールバックする
 //! - 記録は `%LOCALAPPDATA%\dotfiles\state\mq-config.deployed.json` (`Records`: `mq.toml` の SHA-256 と `source` = `private` | `template`)
 
 use super::deploy::{self, Action, Problem};
@@ -17,6 +21,7 @@ use crate::context::{Ctx, join_segments};
 use crate::fsutil;
 use crate::record::Records;
 use crate::report::Kind;
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 pub const ID: &str = "mq-config";
@@ -29,6 +34,13 @@ pub const PRIVATE_REL: &str = "pjp/mq.toml";
 /// 置き先 (`%USERPROFILE%` からの相対。`XDG_CONFIG_HOME` が無いとき)
 pub const DST_REL: &str = ".config/pjp/mq.toml";
 // dotfiles-ref.LINT.ThenChange(nix/scripts/bootstrap-mq-config.sh:mq-config-sync)
+
+// dotfiles-ref.LINT.IfChange(mq-worker-dir)
+/// release 専用ワーカーの既定起動ディレクトリ (`%USERPROFILE%` からの相対。`XDG_STATE_HOME` が絶対パスでないとき)
+pub const WORKER_DIR_REL: &str = ".local/state/pjp/mq/worker";
+/// `XDG_STATE_HOME` が絶対パスのときにその下へ足す相対パス
+pub const WORKER_DIR_XDG_REL: &str = "pjp/mq/worker";
+// dotfiles-ref.LINT.ThenChange(nix/scripts/bootstrap-mq-config.sh:mq-worker-dir, nix/scripts/bootstrap-agy-settings.sh:mq-worker-dir, nix/scripts/bootstrap-codex-config.sh:mq-worker-dir, nix/scripts/bootstrap-claude-mq-trust.sh:mq-worker-dir)
 
 const KEY_SHA: &str = "mq.toml";
 const KEY_SOURCE: &str = "source";
@@ -49,6 +61,206 @@ fn dst_path(ctx: &Ctx) -> Result<PathBuf, String> {
         Some(v) if Path::new(&v).is_absolute() => Ok(PathBuf::from(v).join("pjp").join("mq.toml")),
         Some(v) => Err(v),
         None => Ok(join_segments(&ctx.roots.user_profile, DST_REL)),
+    }
+}
+
+fn strip_verbatim(path: &str) -> Cow<'_, str> {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        return Cow::Owned(format!(r"\\{rest}"));
+    }
+    Cow::Borrowed(path.strip_prefix(r"\\?\").unwrap_or(path))
+}
+
+fn is_windows_style_path(path: &str) -> bool {
+    if path.starts_with(r"\\") {
+        return true;
+    }
+    let b = path.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'/' | b'\\')
+}
+
+/// `pjp mq` release 専用ワーカーの既定起動ディレクトリを解決する。
+/// `XDG_STATE_HOME` が設定されており絶対パスなら `<XDG_STATE_HOME>/pjp/mq/worker`、
+/// 未設定・空・相対パスなら `<user_profile>/.local/state/pjp/mq/worker` へフォールバックする
+/// (XDG Base Directory 仕様および `pjp-core::paths::resolve_xdg` と同じ契約)。
+pub fn mq_worker_dir(ctx: &Ctx) -> PathBuf {
+    let raw_xdg = ctx.sys.env("XDG_STATE_HOME").filter(|v| !v.is_empty());
+    resolve_mq_worker_dir(&ctx.roots.user_profile, raw_xdg.as_deref())
+}
+
+pub(crate) fn resolve_mq_worker_dir(user_profile: &Path, xdg_state_home: Option<&str>) -> PathBuf {
+    if let Some(v) = xdg_state_home.filter(|v| !v.is_empty()) {
+        let stripped = strip_verbatim(v);
+        if Path::new(stripped.as_ref()).is_absolute() || is_windows_style_path(&stripped) {
+            return join_segments(Path::new(stripped.as_ref()), WORKER_DIR_XDG_REL);
+        }
+    }
+    join_segments(user_profile, WORKER_DIR_REL)
+}
+
+/// パスを `\\?\` プレフィックス無しの OS ネイティブ表現へ正規化する。
+/// Windows 形式のパス (`C:\…`・`C:/…`・`\\server\…`) は区切りを `\` に揃え、末尾の余分な `\` を落とす。
+pub fn format_native_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let stripped = strip_verbatim(&raw);
+    if cfg!(windows) || is_windows_style_path(&stripped) {
+        let is_unc = stripped.starts_with(r"\\") || stripped.starts_with("//");
+        let replaced = stripped.replace('/', "\\");
+        let mut out = String::with_capacity(replaced.len());
+        let body = if is_unc {
+            out.push_str(r"\\");
+            replaced.trim_start_matches('\\')
+        } else {
+            replaced.as_str()
+        };
+        let mut prev_sep = false;
+        for ch in body.chars() {
+            if ch == '\\' {
+                if !prev_sep {
+                    out.push(ch);
+                }
+                prev_sep = true;
+            } else {
+                out.push(ch);
+                prev_sep = false;
+            }
+        }
+        while out.ends_with('\\') && out.len() > 3 {
+            out.pop();
+        }
+        out
+    } else {
+        let mut out = String::with_capacity(stripped.len());
+        let mut prev_sep = false;
+        for ch in stripped.chars() {
+            if ch == '/' {
+                if !prev_sep {
+                    out.push(ch);
+                }
+                prev_sep = true;
+            } else {
+                out.push(ch);
+                prev_sep = false;
+            }
+        }
+        while out.ends_with('/') && out.len() > 1 {
+            out.pop();
+        }
+        out
+    }
+}
+
+/// パスを Claude Code の `.claude.json` の `projects` キー形式 (`/` 区切り・`\\?\` 無し・末尾 `/` 無し) へ正規化する。
+pub fn format_claude_project_key(path: &Path) -> String {
+    let mut s = format_native_path(path).replace('\\', "/");
+    while s.ends_with('/') && s.len() > 1 && !s.ends_with(":/") {
+        s.pop();
+    }
+    s
+}
+
+/// `pjp mq` 専用ワーカーディレクトリのネイティブ表現文字列 (`\\?\` 無し)。
+pub fn mq_worker_dir_native_string(ctx: &Ctx) -> String {
+    format_native_path(&mq_worker_dir(ctx))
+}
+
+/// `pjp mq` 専用ワーカーディレクトリの Claude Code `.claude.json` `projects` キー文字列 (`/` 区切り)。
+pub fn mq_worker_dir_claude_key(ctx: &Ctx) -> String {
+    format_claude_project_key(&mq_worker_dir(ctx))
+}
+
+fn blocking_non_dir_ancestor(path: &Path) -> Option<PathBuf> {
+    for anc in path.ancestors().skip(1) {
+        if anc.as_os_str().is_empty() {
+            break;
+        }
+        match std::fs::symlink_metadata(anc) {
+            Ok(m) => {
+                if m.is_dir() || (m.file_type().is_symlink() && anc.is_dir()) {
+                    return None;
+                }
+                return Some(anc.to_path_buf());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+fn sync_worker_dir(ctx: &mut Ctx, mode: Mode) -> Outcome {
+    let dir = mq_worker_dir(ctx);
+    let shown = dir.display().to_string();
+    match std::fs::symlink_metadata(&dir) {
+        Ok(m) if m.is_dir() || (m.file_type().is_symlink() && dir.is_dir()) => {
+            ctx.say(format!(
+                "あります: {shown} (pjp mq 専用ワーカーディレクトリ)"
+            ));
+            Outcome::new(Kind::Ok, "pjp mq 専用ワーカーディレクトリはある")
+        }
+        Ok(_) => {
+            ctx.say(format!(
+                "!! 通常のファイル等があるため、pjp mq 専用ワーカーディレクトリを作れません: {shown}"
+            ));
+            Outcome::new(
+                Kind::Failed,
+                format!("pjp mq 専用ワーカーディレクトリの置き先に非ディレクトリがある ({shown})"),
+            )
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(blocker) = blocking_non_dir_ancestor(&dir) {
+                let bshown = blocker.display();
+                ctx.say(format!(
+                    "!! 親パスにディレクトリでないものがあるため、pjp mq 専用ワーカーディレクトリを作れません: {bshown}"
+                ));
+                return Outcome::new(
+                    Kind::Failed,
+                    format!(
+                        "pjp mq 専用ワーカーディレクトリの親パスがディレクトリでない ({bshown})"
+                    ),
+                );
+            }
+            if mode.writes() {
+                match std::fs::create_dir_all(&dir) {
+                    Ok(()) => {
+                        ctx.say(format!(
+                            "作りました: {shown} (pjp mq 専用ワーカーディレクトリ)"
+                        ));
+                        Outcome::new(Kind::Ok, "pjp mq 専用ワーカーディレクトリを作った")
+                    }
+                    Err(err) => {
+                        ctx.say(format!(
+                            "!! pjp mq 専用ワーカーディレクトリを作れません: {shown} ({err})"
+                        ));
+                        Outcome::new(
+                            Kind::Failed,
+                            format!("pjp mq 専用ワーカーディレクトリを作れない ({err})"),
+                        )
+                    }
+                }
+            } else {
+                ctx.say(format!(
+                    "{}作ります: {shown} (pjp mq 専用ワーカーディレクトリ)",
+                    mark(mode)
+                ));
+                Outcome::new(
+                    Kind::Missing,
+                    format!(
+                        "{}pjp mq 専用ワーカーディレクトリが無い → apply で作る",
+                        mark(mode)
+                    ),
+                )
+            }
+        }
+        Err(e) => {
+            ctx.say(format!(
+                "!! pjp mq 専用ワーカーディレクトリを確かめられません: {shown} ({e})"
+            ));
+            Outcome::new(
+                Kind::Failed,
+                format!("pjp mq 専用ワーカーディレクトリを確かめられない ({e})"),
+            )
+        }
     }
 }
 
@@ -562,15 +774,17 @@ impl Step for MqConfigStep {
             id: ID,
             // Linux の bootstrap-mq-config.sh と同じ数。dotfiles-private を取る bootstrap (5) の後
             order: 60,
-            title: "pjp mq の手元設定 (dotfiles-private の pjp/mq.toml、無ければ既定テンプレート) を ~/.config/pjp/mq.toml へ配る",
-            // private にアクセスできないホストでも既定テンプレートを配置するため、いつも流す
+            title: "pjp mq の手元設定 (dotfiles-private の pjp/mq.toml、無ければ既定テンプレート) を ~/.config/pjp/mq.toml へ配り、専用ワーカーディレクトリ (~/.local/state/pjp/mq/worker) を事前作成する",
+            // private にアクセスできないホストでも既定テンプレートと専用ディレクトリを配置するため、いつも流す
             gate: Gate::Always,
             ported: true,
         }
     }
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
-        sync(ctx, mode)
+        let mut outcomes = sync(ctx, mode);
+        outcomes.push(sync_worker_dir(ctx, mode));
+        outcomes
     }
 
     fn apply_decision(&self, _ctx: &Ctx, force: bool, check: &[Outcome]) -> ApplyDecision {
@@ -597,6 +811,8 @@ mod tests {
     //! - private ホストでの手書き変更は衝突 (`Manual`) として保護し、`--force` で `.dotfiles-bak-*` に退避して正本で上書きする
     //! - 2 フェーズ apply: `Ok` と `Manual` は飛ばし、記録更新 (`Info`)・`Missing`・`Fix`・`--force` は流す。`bootstrap` の後に確かめ直す
     //! - `TEMPLATE_REL` の既定テンプレートがこの repo に実在して空でない
+    //! - `pjp mq` 専用ワーカーディレクトリは `Check` / `DryRun` で `Missing` (未作成)、`Apply` で冪等に作成し、ファイル衝突や親パスの非ディレクトリ衝突は `Failed` で保護する
+    //! - `XDG_STATE_HOME` が絶対パスなら `<XDG_STATE_HOME>/pjp/mq/worker`、空・相対パスなら `<user_profile>/.local/state/pjp/mq/worker` へフォールバックする (`\\?\` 除去・`/` 区切り変換も含む)
 
     use super::*;
     use crate::host::{Groups, HostValues};
@@ -627,17 +843,28 @@ mod tests {
             join_segments(&self.t.path().join("home"), DST_REL)
         }
 
+        fn worker_dir(&self) -> PathBuf {
+            join_segments(&self.t.path().join("home"), WORKER_DIR_REL)
+        }
+
         fn write_private(&self, body: &str) {
             self.t
                 .write(&format!("g/dotfiles-private/{PRIVATE_REL}"), body);
         }
 
         fn run(&self, mode: Mode) -> Vec<Outcome> {
-            let sys = FakeSys::new(|_| crate::process::RunResult {
+            self.run_with_env(mode, &[])
+        }
+
+        fn run_with_env(&self, mode: Mode, envs: &[(&str, &str)]) -> Vec<Outcome> {
+            let mut sys = FakeSys::new(|_| crate::process::RunResult {
                 exit: crate::process::Exit::Code(1),
                 output: vec!["-old".to_string(), "+new".to_string()],
             })
             .with_program("git", "/usr/bin/git");
+            for &(k, v) in envs {
+                sys = sys.with_env(k, v);
+            }
             let mut out = Vec::new();
             let mut ctx = Ctx {
                 repo: self.t.path().join("g").join("dotfiles"),
@@ -659,34 +886,36 @@ mod tests {
     fn template_fallback_local_edit_and_upgrade_to_private() {
         let w = World::new();
 
-        // 1. private 不在時は既定テンプレートを置く
-        assert_eq!(kinds(&w.run(CHECK)), [Kind::Missing]);
-        assert_eq!(kinds(&w.run(DRY_RUN)), [Kind::Missing]);
+        // 1. private 不在時は既定テンプレートと専用ディレクトリを置く
+        assert_eq!(kinds(&w.run(CHECK)), [Kind::Missing, Kind::Missing]);
+        assert_eq!(kinds(&w.run(DRY_RUN)), [Kind::Missing, Kind::Missing]);
         assert!(!w.dst().exists());
+        assert!(!w.worker_dir().exists());
 
-        assert_eq!(kinds(&w.run(APPLY)), [Kind::Ok]);
+        assert_eq!(kinds(&w.run(APPLY)), [Kind::Ok, Kind::Ok]);
         assert_eq!(
             std::fs::read_to_string(w.dst()).unwrap(),
             "schema = 1\n[worker]\nidle_seconds = 600\n"
         );
-        assert_eq!(kinds(&w.run(CHECK)), [Kind::Ok]);
+        assert!(w.worker_dir().is_dir());
+        assert_eq!(kinds(&w.run(CHECK)), [Kind::Ok, Kind::Ok]);
 
         // 2. 未編集のままテンプレートが更新されたら追従する
         w.t.write(
             &format!("g/dotfiles/{TEMPLATE_REL}"),
             "schema = 1\n[worker]\nidle_seconds = 600\n# v2\n",
         );
-        assert_eq!(kinds(&w.run(CHECK)), [Kind::Fix]);
-        assert_eq!(kinds(&w.run(APPLY)), [Kind::Ok]);
+        assert_eq!(kinds(&w.run(CHECK)), [Kind::Fix, Kind::Ok]);
+        assert_eq!(kinds(&w.run(APPLY)), [Kind::Ok, Kind::Ok]);
         assert!(std::fs::read_to_string(w.dst()).unwrap().contains("# v2"));
 
         // 3. 後から dotfiles-private/pjp/mq.toml が現れたら衝突せず自動で正本に切り替わる
         let priv_body = "schema = 1\n[[defaults]]\nmatch = [\"example-user/*\"]\n";
         w.write_private(priv_body);
-        assert_eq!(kinds(&w.run(CHECK)), [Kind::Fix]);
-        assert_eq!(kinds(&w.run(APPLY)), [Kind::Ok]);
+        assert_eq!(kinds(&w.run(CHECK)), [Kind::Fix, Kind::Ok]);
+        assert_eq!(kinds(&w.run(APPLY)), [Kind::Ok, Kind::Ok]);
         assert_eq!(std::fs::read_to_string(w.dst()).unwrap(), priv_body);
-        assert_eq!(kinds(&w.run(CHECK)), [Kind::Ok]);
+        assert_eq!(kinds(&w.run(CHECK)), [Kind::Ok, Kind::Ok]);
 
         // 4. 一時的に dotfiles-private が見えなくなっても、既に配られた private 設定をテンプレートで潰さない
         std::fs::remove_file(
@@ -697,25 +926,25 @@ mod tests {
                 .join("mq.toml"),
         )
         .unwrap();
-        assert_eq!(kinds(&w.run(CHECK)), [Kind::Ok]);
-        assert_eq!(kinds(&w.run(APPLY)), [Kind::Ok]);
+        assert_eq!(kinds(&w.run(CHECK)), [Kind::Ok, Kind::Ok]);
+        assert_eq!(kinds(&w.run(APPLY)), [Kind::Ok, Kind::Ok]);
         assert_eq!(std::fs::read_to_string(w.dst()).unwrap(), priv_body);
     }
 
     #[test]
     fn non_private_keeps_local_edits_unless_forced() {
         let w = World::new();
-        assert_eq!(kinds(&w.run(APPLY)), [Kind::Ok]);
+        assert_eq!(kinds(&w.run(APPLY)), [Kind::Ok, Kind::Ok]);
 
         let custom = "schema = 1\n[[defaults]]\nmatch = [\"example-org/app\"]\n";
         std::fs::write(w.dst(), custom).unwrap();
-        assert_eq!(kinds(&w.run(CHECK)), [Kind::Ok]);
-        assert_eq!(kinds(&w.run(APPLY)), [Kind::Ok]);
+        assert_eq!(kinds(&w.run(CHECK)), [Kind::Ok, Kind::Ok]);
+        assert_eq!(kinds(&w.run(APPLY)), [Kind::Ok, Kind::Ok]);
         assert_eq!(std::fs::read_to_string(w.dst()).unwrap(), custom);
 
         // --force で退避して既定テンプレートに戻す
-        assert_eq!(kinds(&w.run(DRY_FORCE)), [Kind::Fix]);
-        assert_eq!(kinds(&w.run(FORCE)), [Kind::Ok]);
+        assert_eq!(kinds(&w.run(DRY_FORCE)), [Kind::Fix, Kind::Ok]);
+        assert_eq!(kinds(&w.run(FORCE)), [Kind::Ok, Kind::Ok]);
         assert_eq!(
             std::fs::read_to_string(w.dst()).unwrap(),
             "schema = 1\n[worker]\nidle_seconds = 600\n"
@@ -742,14 +971,117 @@ mod tests {
         let local_edit = "schema = 1\n[merge]\nmode = \"shadow\"\n";
         std::fs::write(w.dst(), local_edit).unwrap();
 
+        // 専用ワーカーディレクトリが無い間は Check/DryRun で [Manual, Missing]、Apply で mq.toml は保護しつつ dir のみ作成する
+        assert_eq!(kinds(&w.run(CHECK)), [Kind::Manual, Kind::Missing]);
+        assert_eq!(kinds(&w.run(DRY_RUN)), [Kind::Manual, Kind::Missing]);
+        assert!(!w.worker_dir().exists());
+        assert_eq!(kinds(&w.run(APPLY)), [Kind::Manual, Kind::Ok]);
+        assert!(w.worker_dir().is_dir());
+        assert_eq!(std::fs::read_to_string(w.dst()).unwrap(), local_edit);
+
         for mode in [CHECK, DRY_RUN, APPLY] {
             let o = w.run(mode);
-            assert_eq!(kinds(&o), [Kind::Manual], "{mode:?}");
+            assert_eq!(kinds(&o), [Kind::Manual, Kind::Ok], "{mode:?}");
             assert_eq!(std::fs::read_to_string(w.dst()).unwrap(), local_edit);
         }
 
-        assert_eq!(kinds(&w.run(FORCE)), [Kind::Ok]);
+        assert_eq!(kinds(&w.run(FORCE)), [Kind::Ok, Kind::Ok]);
         assert_eq!(std::fs::read_to_string(w.dst()).unwrap(), priv_body);
+    }
+
+    #[test]
+    fn worker_dir_handles_xdg_state_home_and_file_collisions() {
+        let w = World::new();
+        let xdg_abs = w.t.path().join("custom-state");
+        let xdg_str = xdg_abs.to_string_lossy().into_owned();
+
+        // 絶対パスの XDG_STATE_HOME を使う
+        assert_eq!(
+            kinds(&w.run_with_env(CHECK, &[("XDG_STATE_HOME", &xdg_str)])),
+            [Kind::Missing, Kind::Missing]
+        );
+        assert_eq!(
+            kinds(&w.run_with_env(APPLY, &[("XDG_STATE_HOME", &xdg_str)])),
+            [Kind::Ok, Kind::Ok]
+        );
+        assert!(xdg_abs.join("pjp").join("mq").join("worker").is_dir());
+        assert!(!w.worker_dir().exists());
+
+        // 相対パスの XDG_STATE_HOME は既定 (~/.local/state/pjp/mq/worker) へフォールバックする
+        assert_eq!(
+            kinds(&w.run_with_env(CHECK, &[("XDG_STATE_HOME", "relative/state")])),
+            [Kind::Ok, Kind::Missing]
+        );
+        assert_eq!(
+            kinds(&w.run_with_env(APPLY, &[("XDG_STATE_HOME", "relative/state")])),
+            [Kind::Ok, Kind::Ok]
+        );
+        assert!(w.worker_dir().is_dir());
+
+        // 置き先が通常ファイルのときは壊さず Failed
+        let w2 = World::new();
+        std::fs::create_dir_all(w2.worker_dir().parent().unwrap()).unwrap();
+        std::fs::write(w2.worker_dir(), "keep me").unwrap();
+        for mode in [CHECK, DRY_RUN, APPLY] {
+            let o = w2.run(mode);
+            assert_eq!(o.last().unwrap().kind, Kind::Failed, "{mode:?}");
+            assert_eq!(std::fs::read_to_string(w2.worker_dir()).unwrap(), "keep me");
+        }
+
+        // 親パスが通常ファイルのときも壊さず Failed
+        let w3 = World::new();
+        let mq_parent = w3.worker_dir().parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(mq_parent.parent().unwrap()).unwrap();
+        std::fs::write(&mq_parent, "parent file").unwrap();
+        for mode in [CHECK, DRY_RUN, APPLY] {
+            let o = w3.run(mode);
+            assert_eq!(o.last().unwrap().kind, Kind::Failed, "{mode:?}");
+            assert_eq!(std::fs::read_to_string(&mq_parent).unwrap(), "parent file");
+        }
+    }
+
+    #[test]
+    fn formats_worker_dir_paths_without_verbatim_prefix() {
+        let win_home = Path::new(r"C:\Users\alice");
+        let default_win = resolve_mq_worker_dir(win_home, None);
+        assert_eq!(
+            format_native_path(&default_win),
+            r"C:\Users\alice\.local\state\pjp\mq\worker"
+        );
+        assert_eq!(
+            format_claude_project_key(&default_win),
+            "C:/Users/alice/.local/state/pjp/mq/worker"
+        );
+
+        let verbatim = resolve_mq_worker_dir(win_home, Some(r"\\?\C:\State\"));
+        assert_eq!(format_native_path(&verbatim), r"C:\State\pjp\mq\worker");
+        assert_eq!(
+            format_claude_project_key(&verbatim),
+            "C:/State/pjp/mq/worker"
+        );
+
+        let slash_xdg = resolve_mq_worker_dir(win_home, Some("C:/Custom/State/"));
+        assert_eq!(
+            format_native_path(&slash_xdg),
+            r"C:\Custom\State\pjp\mq\worker"
+        );
+        assert_eq!(
+            format_claude_project_key(&slash_xdg),
+            "C:/Custom/State/pjp/mq/worker"
+        );
+
+        let rel_fallback = resolve_mq_worker_dir(win_home, Some("relative/state"));
+        assert_eq!(
+            format_native_path(&rel_fallback),
+            r"C:\Users\alice\.local\state\pjp\mq\worker"
+        );
+
+        let unc = resolve_mq_worker_dir(win_home, Some(r"\\?\UNC\srv\share\state"));
+        assert_eq!(format_native_path(&unc), r"\\srv\share\state\pjp\mq\worker");
+        assert_eq!(
+            format_claude_project_key(&unc),
+            "//srv/share/state/pjp/mq/worker"
+        );
     }
 
     #[test]

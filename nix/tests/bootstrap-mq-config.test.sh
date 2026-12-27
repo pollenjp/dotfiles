@@ -16,6 +16,7 @@
 #   - private ホストで手書き変更ファイルや別先 symlink があるときは上書きせず警告と DOTFILES_SETUP_WARNINGS に残し、--force で .dotfiles-bak-* に退避して張り替える
 #   - private の pjp/mq.toml を指す既存 symlink があるのに dotfiles-private が見つからないときは、消さずに警告して残す
 #   - --dry-run は何も書かず、知らない引数は exit 2 で落ちる
+#   - release 専用ワーカーディレクトリ (~/.local/state/pjp/mq/worker。XDG_STATE_HOME が絶対パスならその下、相対パスなら既定へフォールバック) を冪等に作成し、--dry-run では作らず、ファイル衝突・親ファイル衝突時は壊さず警告する
 #   - setup.sh --list の手順順で bootstrap-dotfiles-private の後に来る
 
 set -u -o pipefail
@@ -60,11 +61,26 @@ run_case() {
   local c=$1
   shift
   : >"${c}/warnings"
-  env HOME="${c}/home" DOTFILES_PRIVATE_DIR="${c}/private" \
+  env -u XDG_STATE_HOME -u XDG_CONFIG_HOME HOME="${c}/home" DOTFILES_PRIVATE_DIR="${c}/private" \
     DOTFILES_SETUP_WARNINGS="${c}/warnings" \
     "${BASH}" "${c}/repo/nix/scripts/bootstrap-mq-config.sh" "$@" >"${c}/out" 2>"${c}/err" \
     </dev/null
   echo $? >"${c}/rc"
+}
+
+run_case_xdg() {
+  local c=$1 xdg_state=$2
+  shift 2
+  : >"${c}/warnings"
+  env -u XDG_CONFIG_HOME HOME="${c}/home" XDG_STATE_HOME="${xdg_state}" DOTFILES_PRIVATE_DIR="${c}/private" \
+    DOTFILES_SETUP_WARNINGS="${c}/warnings" \
+    "${BASH}" "${c}/repo/nix/scripts/bootstrap-mq-config.sh" "$@" >"${c}/out" 2>"${c}/err" \
+    </dev/null
+  echo $? >"${c}/rc"
+}
+
+worker_dir_of() {
+  printf '%s' "$1/home/.local/state/pjp/mq/worker"
 }
 
 dst_of() {
@@ -116,16 +132,17 @@ fi
 # 2. private なし: 既定テンプレートを通常ファイルとして置き、後に private が現れたら symlink へ自動昇格
 c=$(new_case fallback-then-upgrade)
 dst=$(dst_of "${c}")
+wdir=$(worker_dir_of "${c}")
 run_case "${c}" --dry-run
-if [[ $(cat "${c}/rc") == 0 && ! -e ${dst} ]] && grep -qF '[dry-run]' "${c}/out"; then
-  ok "--dry-run は何も書かない"
+if [[ $(cat "${c}/rc") == 0 && ! -e ${dst} && ! -e ${wdir} ]] && grep -qF '[dry-run]' "${c}/out"; then
+  ok "--dry-run は mq.toml も専用ワーカーディレクトリも作らない"
 else
   ng "--dry-run" "$(detail "${c}")"
 fi
 run_case "${c}"
-if [[ $(cat "${c}/rc") == 0 && -f ${dst} && ! -L ${dst} && ! -s ${c}/err ]] \
+if [[ $(cat "${c}/rc") == 0 && -f ${dst} && ! -L ${dst} && -d ${wdir} && ! -s ${c}/err ]] \
   && cmp -s "${dst}" "${template_src}"; then
-  ok "private にアクセスできないホストでは既定テンプレートを通常ファイルで置く"
+  ok "private にアクセスできないホストでは既定テンプレートと専用ワーカーディレクトリを作る"
 else
   ng "private なし初回" "$(detail "${c}")"
 fi
@@ -214,6 +231,47 @@ if [[ $(cat "${c}/rc") == 2 ]]; then
   ok "知らない引数は exit 2 で落ちる"
 else
   ng "知らない引数" "$(detail "${c}")"
+fi
+
+# 6b. 専用ワーカーディレクトリ: XDG_STATE_HOME 絶対パス・相対パスフォールバック・ファイル衝突・親パス衝突
+c=$(new_case worker-xdg)
+custom_state="${c}/custom-state"
+run_case_xdg "${c}" "${custom_state}"
+if [[ $(cat "${c}/rc") == 0 && -d "${custom_state}/pjp/mq/worker" && ! -e $(worker_dir_of "${c}") && ! -s ${c}/err ]]; then
+  ok "XDG_STATE_HOME が絶対パスのときは <XDG_STATE_HOME>/pjp/mq/worker を作る"
+else
+  ng "XDG_STATE_HOME 絶対パス" "$(detail "${c}")"
+fi
+run_case_xdg "${c}" "relative/state"
+if [[ $(cat "${c}/rc") == 0 && -d $(worker_dir_of "${c}") && ! -s ${c}/err ]]; then
+  ok "XDG_STATE_HOME が相対パスのときは既定 ~/.local/state/pjp/mq/worker へフォールバックする"
+else
+  ng "XDG_STATE_HOME 相対パス" "$(detail "${c}")"
+fi
+
+c=$(new_case worker-file-conflict)
+wdir=$(worker_dir_of "${c}")
+mkdir -p "$(dirname "${wdir}")"
+printf 'keep-file\n' >"${wdir}"
+run_case "${c}"
+if warned "${c}" "通常のファイル等があるため、pjp mq 専用ワーカーディレクトリを作れません" \
+  && [[ -f ${wdir} && $(cat "${wdir}") == "keep-file" ]]; then
+  ok "専用ワーカーディレクトリの置き先が通常ファイルのときは壊さず警告する"
+else
+  ng "専用ワーカーディレクトリ衝突" "$(detail "${c}")"
+fi
+
+c=$(new_case worker-parent-conflict)
+wdir=$(worker_dir_of "${c}")
+mq_parent=$(dirname "${wdir}")
+mkdir -p "$(dirname "${mq_parent}")"
+printf 'keep-parent\n' >"${mq_parent}"
+run_case "${c}"
+if warned "${c}" "親パスにディレクトリでないものがあるため、pjp mq 専用ワーカーディレクトリを作れません" \
+  && [[ -f ${mq_parent} && $(cat "${mq_parent}") == "keep-parent" ]]; then
+  ok "専用ワーカーディレクトリの親パスが通常ファイルのときは壊さず警告する"
+else
+  ng "親パス衝突" "$(detail "${c}")"
 fi
 
 # 7. setup.sh の手順順で bootstrap-dotfiles-private の後に来る
