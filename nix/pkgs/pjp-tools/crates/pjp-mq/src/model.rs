@@ -1240,6 +1240,15 @@ impl WorkerCli {
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|c| c.name() == name)
     }
+
+    /// 自動で探して選んだときに使う model (agent-selector の既定。並び ([`WorkerCli::ALL`]) と一緒に、試験が choice.rs と突き合わせる)。
+    pub fn selector_model(self) -> &'static str {
+        match self {
+            WorkerCli::Claude => "claude-opus-5-6",
+            WorkerCli::Agy => "gemini-4-neon-high",
+            WorkerCli::Codex => "gpt-6.3-astra",
+        }
+    }
 }
 
 /// CLI 側の既定モデルを明示的に使うための `[release.worker].model` の特殊値 (`--model` 引数なしで起動)。
@@ -1320,9 +1329,11 @@ pub struct ReleaseWorkerConfig {
     pub enabled: bool,
     /// 1 日あたりの自動起動上限 (既定 3。0 なら起動不可)。
     pub daily_limit: u32,
-    /// 起動する CLI (省略時は `hub.toml` の `[child].default_cli` を参照し、未指定ならエスカレーション)。
+    /// 起動する CLI (省略時は `hub.toml` の `[child].default_cli`、それも無ければ使える CLI を順に探す)。
     pub cli: Option<WorkerCli>,
-    /// 起動する model (省略時は `hub.toml` の `[child.<cli>].model` を参照し、未指定ならエスカレーション。`"default"` で CLI 既定モデルを明示)。
+    /// 起動する model。`cli` と同じ所か、同じ `cli` を書いた所の値だけが入る (`cli` が無いのに入るのは `"default"` だけ)。省略時は `hub.toml` の
+    /// `[child.<cli>].model` を参照し、それも無ければ、探して選んだ CLI では agent-selector の既定、指定した CLI ではエスカレーション。
+    /// `"default"` で CLI 既定モデルを明示する。
     pub model: Option<String>,
     /// 起動時の effort (既定 high。未明示時は `hub.toml` の `default_effort` を参照)。
     pub effort: WorkerEffort,
@@ -5083,6 +5094,35 @@ enabled = true
         assert_eq!(configured.config, repo_config(Some(raw_repo_cfg)).unwrap());
         assert!(configured.tightened.is_empty());
         assert!(configured.unused_notes.is_empty());
+    }
+
+    /// 探す順と既定の model は、agent-selector (`nix/pkgs/agent-selector/src/choice.rs`) と同じ。
+    #[test]
+    fn selector_defaults_match_choice_rs() {
+        let pkgs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let choice = std::fs::read_to_string(pkgs.join("agent-selector/src/choice.rs"))
+            .expect("choice.rs が読めない (Nix の試験では pjp-tools の src に足してある)")
+            .replace("\r\n", "\n");
+        let const_of = |name: &str| {
+            let head = format!("\npub const {name}: &str = \"");
+            let rest = choice
+                .split_once(&head)
+                .unwrap_or_else(|| panic!("{name} が無い"));
+            rest.1.split_once('"').unwrap().0.to_owned()
+        };
+        for cli in WorkerCli::ALL {
+            let name = format!("{}_DEFAULT_MODEL", cli.name().to_ascii_uppercase());
+            assert_eq!(cli.selector_model(), const_of(&name), "{name}");
+        }
+        assert!(
+            choice
+                .contains("pub const ALL: [Agent; 3] = [Agent::Claude, Agent::Agy, Agent::Codex];"),
+            "agent-selector の並びが変わった"
+        );
+        assert_eq!(
+            WorkerCli::ALL,
+            [WorkerCli::Claude, WorkerCli::Agy, WorkerCli::Codex]
+        );
     }
 
     #[test]

@@ -9,6 +9,8 @@
 //! - 同じ失敗が 2 回続くと遮断器が開いて 1 回だけ知らせ、resume まで merge を打たない
 //! - 開いている版上げ PR の間は待ち、GitHub を読めない回は何も変えない。形の版の新しいファイルには触らない
 //! - 待っている会話には端末へ送らず、エージェントのいない端末・替わった端末には送らない。届かない番は別の会話に回す
+//! - release 専用ワーカーの cli がどこにも無ければ、使える CLI を探して起こす。どれも使えなければ、何も消費せずに、わけを添えて元の会話が
+//!   自分で進めるよう返す
 //! - ターンの途中の会話には、ターンが終わるまで (長くても 120 秒) 送らずに残す
 //! - 端末へ送る文は `<hc from="pjp-mq">` で包む
 
@@ -1122,7 +1124,7 @@ fn bump_pr_release_worker_hub_toml_integration_and_missing_escalation() {
     let minimal_repo =
         "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\n";
 
-    // 1. CLI 未指定かつ hub.toml 無し → 札も日次上限も消費せず escalated
+    // 1. CLI 未指定かつ hub.toml 無し → 使える CLI が無ければ、札も日次上限も消費せず escalated
     let (w1, f1, b1) = setup(minimal_repo);
     b1.tick(&f1);
     assert!(w1.with(|s| s.runs.is_empty()), "hc run を呼ばない");
@@ -1133,13 +1135,6 @@ fn bump_pr_release_worker_hub_toml_integration_and_missing_escalation() {
     assert_eq!(b1.repo.lease().unwrap(), None);
     assert_eq!(b1.repo.circuit().unwrap().worker_daily_count(at(10)), 0);
     assert_eq!(b1.kinds(), ["escalated"]);
-    let ev1 = b1.repo.files.events(None).unwrap().0;
-    assert!(
-        ev1[0].summary.contains("[release.worker].cli")
-            && ev1[0].summary.contains("[child].default_cli"),
-        "{:?}",
-        ev1[0]
-    );
     f1.advance(15);
     b1.tick(&f1);
     assert!(w1.with(|s| s.runs.is_empty()), "escalated 後に再試行しない");
@@ -1335,6 +1330,116 @@ default_effort = "max"
         argv5.iter().any(|a| a == "model_reasoning_effort=\"low\""),
         "{argv5:?}"
     );
+}
+
+/// 版上げ PR をワーカーに任せる repo で、#12 の release を承認したところ。cli はどこにも書いていない。
+fn release_without_cli() -> (World, Fake, Bench) {
+    release_without_cli_on(|f| f)
+}
+
+/// [`release_without_cli`] の、手元のマシンを `edit` で変えたもの。
+fn release_without_cli_on(edit: impl FnOnce(Fake) -> Fake) -> (World, Fake, Bench) {
+    let w = World::default();
+    let f = edit(w.fake());
+    let b = bench(&f, &w);
+    w.with(|s| {
+        s.config = Some(
+            "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\n"
+                .to_owned(),
+        );
+        s.do_tag("v1.2.0");
+    });
+    w.put(12, 'a');
+    w.merge_by_hand(12, 10);
+    b.submit("r1", 10, 1, release(&[12], ReleaseMode::Now, DAY));
+    (w, f, b)
+}
+
+/// `hc run` の argv のうち、起こすプログラムから後ろ。
+fn started(w: &World, n: usize) -> Vec<String> {
+    let argv = w.with(|s| s.runs[n].clone());
+    let at = argv.iter().position(|a| a == "--").unwrap();
+    argv[at + 1..].to_vec()
+}
+
+#[test]
+fn release_worker_finds_a_signed_in_cli() {
+    // claude は入っているがログインしていない → agy を、見つけた場所のもので、agent-selector の既定の model で起こす
+    let (w, f, b) = release_without_cli();
+    w.clis(Some(false), Some(true), Some(true));
+    b.tick(&f);
+    assert_eq!(w.with(|s| s.runs.len()), 1);
+    let argv = started(&w, 0);
+    assert_eq!(argv[0], "/opt/bin/agy", "{argv:?}");
+    assert!(
+        argv.windows(2)
+            .any(|p| p == ["--model", "gemini-4-neon-high"]),
+        "{argv:?}"
+    );
+    assert_eq!(b.repo.circuit().unwrap().worker_daily_count(at(10)), 1);
+    assert_eq!(b.repo.lease().unwrap().unwrap().owner, "mq-worker:t99");
+
+    // claude を選んだら、確かめたのと同じ素の claude になるよう、紛れたアカウントの印を外して起こす
+    let (w, f, b) = release_without_cli();
+    w.clis(Some(true), Some(true), None);
+    b.tick(&f);
+    let argv = started(&w, 0);
+    assert_eq!(&argv[..3], ["env", "-u", "CLAUDE_CONFIG_DIR"], "{argv:?}");
+    assert!(argv.contains(&"/opt/bin/claude".to_owned()), "{argv:?}");
+    assert!(
+        argv.windows(2).any(|p| p == ["--model", "claude-opus-5-6"]),
+        "{argv:?}"
+    );
+
+    // Windows の手元では、sh で探らずに PATH とファイルを見て、env の代わりに pjp child env を挟む
+    let home = crate::testutil::TempDir::new("win-home");
+    let login = home.path().join(".claude");
+    std::fs::create_dir_all(&login).unwrap();
+    std::fs::write(login.join(".credentials.json"), "{}").unwrap();
+    let at_home = home.path().display().to_string();
+    let (w, f, b) = release_without_cli_on(|f| {
+        f.windows()
+            .env("USERPROFILE", &at_home)
+            .without("claude-account")
+    });
+    b.tick(&f);
+    assert!(w.with(|s| s.hc_exec_calls.is_empty()), "sh で探らない");
+    let argv = started(&w, 0);
+    assert_eq!(
+        &argv[..5],
+        ["pjp", "child", "env", "-u", "CLAUDE_CONFIG_DIR"],
+        "{argv:?}"
+    );
+    assert!(
+        argv.windows(2).any(|p| p == ["--", "/fake/bin/claude"]),
+        "{argv:?}"
+    );
+
+    // どれも使えない → 起こさず、何も消費せず、わけと「自分で進める」を元の会話へ
+    let (w, f, b) = release_without_cli();
+    w.clis(Some(false), None, Some(false));
+    b.tick(&f);
+    assert!(w.with(|s| s.runs.is_empty() && s.spaces_created.is_empty()));
+    assert_eq!(b.repo.lease().unwrap(), None);
+    assert_eq!(b.repo.circuit().unwrap().worker_daily_count(at(10)), 0);
+    let told = b.repo.files.events(None).unwrap().0;
+    assert_eq!(b.kinds(), ["escalated"]);
+    assert!(
+        told[0]
+            .summary
+            .contains("使える CLI が無い (claude: 未ログイン・agy: 無い・codex: 未ログイン)"),
+        "{:?}",
+        told[0]
+    );
+    let detail = told[0].detail.as_deref().unwrap();
+    for want in [
+        "この会話で自分で merge・release を進める",
+        "pjp mq lease acquire owner/demo-repo --purpose release",
+        "pjp mq lease release owner/demo-repo --purpose release",
+        "上げてよい版は minor まで",
+    ] {
+        assert!(detail.contains(want), "{want}: {detail}");
+    }
 }
 
 #[test]

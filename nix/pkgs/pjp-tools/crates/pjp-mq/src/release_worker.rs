@@ -9,12 +9,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
+use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use pjp_core::time::Timestamp;
 use pjp_core::{Error, Result};
 use pjp_hc_child::child::Cli as ChildCli;
+use pjp_hc_child::child::login::{self, Login};
 use pjp_hc_child::child::rules::{ChildRules, cap_effort, load_hub_child};
 use pjp_hc_child::hc::{Hc, HerdrApp, Runner, app_id, local_id};
 use pjp_hc_child::mark::LABEL_ROLE;
@@ -354,6 +356,8 @@ pub struct ResolvedHcWorker {
     pub effort_origin: String,
     /// CLI 固有制約 (`agy` / `codex` の `max → xhigh`) 適用後の実効 effort 文字列。
     pub effective_effort: &'static str,
+    /// 自動で探して見つけた実行ファイル (指定した CLI では None で、名前のまま起こす)。
+    pub program: Option<String>,
 }
 
 impl ResolvedHcWorker {
@@ -378,24 +382,21 @@ pub struct HcWorkerInspection {
 pub struct HcWorkerResolveError {
     pub cli: Option<WorkerCli>,
     pub reason: String,
+    /// 使える CLI が無いので、元の会話に自分で進めるよう返すか (false は、設定を直せば任せられるもの)。
+    pub by_hand: bool,
 }
 
 impl HcWorkerInspection {
-    /// 起動に必要な `cli`・`model` が揃っていれば [`ResolvedHcWorker`] を返し、不足していれば fail-closed の理由を返す。
-    pub fn into_resolved(self) -> std::result::Result<ResolvedHcWorker, HcWorkerResolveError> {
-        let Some((cli, cli_origin)) = self.cli else {
-            return Err(HcWorkerResolveError {
-                cli: None,
-                reason: "release 専用ワーカーの CLI が未指定のため自動起動できない (使う CLI を確認し、~/.config/pjp/mq.toml の [release.worker].cli または ~/.config/pjp/hub.toml の [child].default_cli に claude・agy・codex のいずれかを指定する)".to_owned(),
-            });
-        };
+    /// `cli` の決まった点検の結果を、起動の設定にする。`model` がどこにも無ければ、わけと直し方を返す。
+    fn into_resolved(self) -> std::result::Result<ResolvedHcWorker, HcWorkerResolveError> {
+        let (cli, cli_origin) = self.cli.expect("cli を決めてから呼ぶ");
         let Some((model, model_origin)) = self.model else {
+            let name = cli.name();
             return Err(HcWorkerResolveError {
                 cli: Some(cli),
+                by_hand: false,
                 reason: format!(
-                    "release 専用ワーカー (cli={}) の model が未指定のため自動起動できない (どの model を使ってよいか確認し、~/.config/pjp/mq.toml の [release.worker].model または ~/.config/pjp/hub.toml の [child.{}].model に設定する。CLI 既定モデルでよければ model = \"{WORKER_MODEL_DEFAULT}\" を明示する)",
-                    cli.name(),
-                    cli.name()
+                    "release 専用ワーカー (cli={name}) の model が未指定のため自動起動できない (どの model を使ってよいか確認し、~/.config/pjp/mq.toml の [release.worker].model に cli と同じ表で書く (cli の無い表の model は使わない) か、~/.config/pjp/hub.toml の [child.{name}].model に設定する。CLI 既定モデルでよければ model = \"{WORKER_MODEL_DEFAULT}\" を明示する)"
                 ),
             });
         };
@@ -407,6 +408,7 @@ impl HcWorkerInspection {
             effort: self.effort,
             effort_origin: self.effort_origin,
             effective_effort: self.effective_effort,
+            program: None,
         })
     }
 }
@@ -509,19 +511,153 @@ pub fn inspect_hc_worker_with_rules(
     }
 }
 
-/// `hub.toml` を読み込み、`hc` バックエンドの release 専用ワーカー起動設定を解決する (構文エラー・CLI 未指定・model 未指定はいずれも fail-closed)。
-pub fn resolve_hc_worker(
+/// 自動で探して選んだ CLI の由来の名前。
+pub const FOUND_ORIGIN: &str = "自動で探した";
+/// 自動で探して選んだ CLI に使う、既定の model の由来の名前。
+const SELECTOR_ORIGIN: &str = "agent-selector の既定";
+
+/// 使える CLI を探したときの、CLI 1 つの結果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    pub cli: WorkerCli,
+    pub login: Login,
+    /// 起動した後に、ログインが切れていると分かったか (ログインの印があっても使わない)。
+    pub lapsed: bool,
+}
+
+impl Candidate {
+    /// 使える CLI なら、起こす実行ファイル。
+    pub fn program(&self) -> Option<&str> {
+        match &self.login {
+            Login::Ready(program) if !self.lapsed => Some(program),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for Candidate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: ", self.cli.name())?;
+        match &self.login {
+            _ if self.lapsed => f.write_str("起動後にログイン切れ"),
+            Login::Ready(_) => f.write_str("使える"),
+            Login::Missing => f.write_str("無い"),
+            Login::SignedOut => f.write_str("未ログイン"),
+            Login::Unknown(why) => write!(f, "確かめられない ({})", clean(why, 120)),
+        }
+    }
+}
+
+/// CLI ごとの結果を 1 行に (`claude: 未ログイン・agy: 無い・codex: 使える`)。
+pub fn list_candidates(found: &[Candidate]) -> String {
+    let each: Vec<String> = found.iter().map(ToString::to_string).collect();
+    each.join("・")
+}
+
+/// ワーカーを起こすマシン (`machine`。None はこのマシン) で使える CLI を、試す順に並べる。
+pub fn search_clis(
+    r: &dyn Runner,
+    machine: Option<&str>,
+    signed_out: &[WorkerCli],
+) -> Result<Vec<Candidate>> {
+    let logins = login::look(r, machine)?;
+    Ok(WorkerCli::ALL
+        .into_iter()
+        .map(|cli| Candidate {
+            cli,
+            login: logins.of(child_cli_from_worker(cli)).clone(),
+            lapsed: signed_out.contains(&cli),
+        })
+        .collect())
+}
+
+/// 探して選んだ `cli` で起こすときの設定 ([`inspect_hc_worker_with_rules`] と同じ段で決め、model が無ければ agent-selector の既定)。
+pub fn inspect_found_worker(
+    worker: &ReleaseWorkerConfig,
+    origins: Option<&BTreeMap<&'static str, String>>,
+    hub_rules: &ChildRules,
+    cli: WorkerCli,
+) -> HcWorkerInspection {
+    let with_cli = ReleaseWorkerConfig {
+        cli: Some(cli),
+        ..worker.clone()
+    };
+    let mut insp = inspect_hc_worker_with_rules(&with_cli, origins, hub_rules);
+    insp.cli = Some((cli, FOUND_ORIGIN.to_owned()));
+    insp.model
+        .get_or_insert_with(|| (cli.selector_model().to_owned(), SELECTOR_ORIGIN.to_owned()));
+    insp
+}
+
+/// `hc` ワーカーに使う CLI・model・effort を決める。`signed_out` は、起動した後にログインが切れていると分かった CLI で、もう選ばない。
+///
+/// cli を指定していれば (`hub.toml` の既定の CLI も) それを使い、使えるかは探らない。どこにも無ければ、使える CLI を順に探す。`hub.toml` の
+/// 構文エラーと、指定した CLI の model がどこにも無いときは、起動しない。
+pub fn choose_hc_worker(
     r: &dyn Runner,
     worker: &ReleaseWorkerConfig,
+    signed_out: &[WorkerCli],
 ) -> std::result::Result<ResolvedHcWorker, HcWorkerResolveError> {
     let (_hub_path, _table, hub_rules) = load_hub_child(r).map_err(|e| HcWorkerResolveError {
         cli: worker.cli,
+        by_hand: false,
         reason: format!(
             "hub.toml を読めないため release 専用ワーカーを自動起動できない ({})",
             clean(e.message(), 200)
         ),
     })?;
-    inspect_hc_worker_with_rules(worker, None, &hub_rules).into_resolved()
+    let insp = inspect_hc_worker_with_rules(worker, None, &hub_rules);
+    let unusable = |cli: Option<WorkerCli>, reason: String| HcWorkerResolveError {
+        cli,
+        reason,
+        by_hand: true,
+    };
+    if let Some((cli, _)) = &insp.cli {
+        if signed_out.contains(cli) {
+            return Err(unusable(
+                Some(*cli),
+                format!(
+                    "release 専用ワーカーに指定した CLI ({}) は、起動した後にログインが切れていると分かった",
+                    cli.name()
+                ),
+            ));
+        }
+        return insp.into_resolved();
+    }
+    let found = search_clis(r, worker.machine.as_deref(), signed_out).map_err(|e| {
+        unusable(
+            None,
+            format!(
+                "release 専用ワーカーに使える CLI を探せない ({})",
+                clean(e.message(), 200)
+            ),
+        )
+    })?;
+    let Some((cli, program)) = found
+        .iter()
+        .find_map(|c| Some((c.cli, c.program()?.to_owned())))
+    else {
+        return Err(unusable(
+            None,
+            format!(
+                "release 専用ワーカーに使える CLI が無い ({})",
+                list_candidates(&found)
+            ),
+        ));
+    };
+    let mut resolved = inspect_found_worker(worker, None, &hub_rules, cli).into_resolved()?;
+    resolved.program = Some(program);
+    Ok(resolved)
+}
+
+/// 起動 argv の頭 (実行ファイルまで)。探して見つけた CLI はそのパスで起こし、claude なら、確かめたのと同じ素の claude になるよう、core の env に
+/// 紛れたアカウントの印を外す。指定した CLI は名前のまま起こす (無ければ `hc run` がその場で断る)。
+fn program_argv(r: &dyn Runner, resolved: &ResolvedHcWorker, machine: Option<&str>) -> Vec<String> {
+    match (&resolved.program, resolved.cli) {
+        (None, cli) => vec![cli.name().to_owned()],
+        (Some(p), WorkerCli::Claude) => login::bare_claude(p, machine.is_none() && r.windows()),
+        (Some(p), WorkerCli::Agy | WorkerCli::Codex) => vec![p.clone()],
+    }
 }
 
 /// エージェント CLI の起動 argv を組み立てる (shell を通さない)。
@@ -796,7 +932,7 @@ pub fn spawn(
             }
             None
         }
-        ResolvedBackend::Hc => match resolve_hc_worker(r, &plan.worker) {
+        ResolvedBackend::Hc => match choose_hc_worker(r, &plan.worker, &[]) {
             Ok(resolved) => Some(resolved),
             Err(err) => {
                 store.audit(
@@ -810,7 +946,11 @@ pub fn spawn(
                         "error": err.reason,
                     }),
                 )?;
-                emit_spawn_escalation(store, repo, plan, &err.reason, now, lines)?;
+                if err.by_hand {
+                    emit_by_hand(store, repo, plan, &err.reason, now, lines)?;
+                } else {
+                    emit_spawn_escalation(store, repo, plan, &err.reason, now, lines)?;
+                }
                 return Ok(());
             }
         },
@@ -936,12 +1076,13 @@ fn spawn_hc(
         (None, None)
     };
 
-    let cli_argv = worker_cli_argv(
+    let mut cli_argv = worker_cli_argv(
         resolved.cli,
         resolved.cli_model_arg(),
         resolved.effort,
         prompt,
     );
+    cli_argv.splice(..1, program_argv(r, resolved, machine));
     let run_args = worker_hc_run_args(
         plan,
         name,
@@ -1313,11 +1454,42 @@ enum SpawnOutcome {
     Failed(String),
 }
 
+/// 起動できなかったわけを元会話へ返す (設定か環境を直せば、任せ直せるもの)。
 fn emit_spawn_escalation(
     store: &Store,
     repo: &RepoStore,
     plan: &ReleaseWorkerPlan,
     why: &str,
+    now: Timestamp,
+    lines: &mut Vec<String>,
+) -> Result<()> {
+    let detail = "自動で release 専用ワーカーを起動できないため元会話へ返した。条件・hc・設定を確認して手で進めるか、修正後に依頼し直す";
+    emit_escalated(store, repo, plan, why, detail.to_owned(), now, lines)
+}
+
+/// 使える CLI が無いので、元会話に自分で merge・release を進めるよう返す。
+fn emit_by_hand(
+    store: &Store,
+    repo: &RepoStore,
+    plan: &ReleaseWorkerPlan,
+    why: &str,
+    now: Timestamp,
+    lines: &mut Vec<String>,
+) -> Result<()> {
+    let key = &repo.key;
+    let detail = format!(
+        "この会話で自分で merge・release を進める: pjp mq lease acquire {key} --purpose release で札を取り (その間、ほかの merge は止まる)、この repo の release の手順で版上げ PR の merge とタグまで出したら (上げてよい版は {} まで)、pjp mq lease release {key} --purpose release で返す。次からワーカーに任せるなら、使う CLI にログインしておく (CLI ごとの様子は pjp mq doctor {key})",
+        plan.max_level.name()
+    );
+    emit_escalated(store, repo, plan, why, detail, now, lines)
+}
+
+fn emit_escalated(
+    store: &Store,
+    repo: &RepoStore,
+    plan: &ReleaseWorkerPlan,
+    why: &str,
+    detail: String,
     now: Timestamp,
     lines: &mut Vec<String>,
 ) -> Result<()> {
@@ -1327,10 +1499,7 @@ fn emit_spawn_escalation(
         intent_ids: plan.intent_ids.clone(),
         targets: plan.targets.clone(),
         summary: format!("{}: {why}", repo.key),
-        detail: Some(
-            "自動で release 専用ワーカーを起動できないため元会話へ返した。条件・hc・設定を確認して手で進めるか、修正後に依頼し直す"
-                .to_owned(),
-        ),
+        detail: Some(detail),
         tag: None,
         url: None,
         merge_sha: None,
@@ -1347,6 +1516,8 @@ mod tests {
     //! - 悪意ある PR タイトル・branch 名・evidence 文字列が観測・依頼に含まれていても、生成されたプロンプトに 1 文字も混入しない
     //! - 検証に通らない tag・branch・bump_pr_patterns・major 指定はプロンプト生成を拒否する
     //! - 端末名と CLI 引数 (claude / agy / codex の model・effort・"default"・max→xhigh 丸め) が規約どおりに組まれる
+    //! - cli がどこにも無ければ、使える CLI を claude → agy → codex の順に探す (起動後にログイン切れと分かった CLI は飛ばす)。cli を指定
+    //!   したら探らず、別の CLI へも移らない
     //! - `hc` ワーカー解決が `mq.toml` → `hub.toml` `[child]` / `[child.<cli>]` の順で解決し、CLI/model 未指定・`hub.toml` 構文エラーは fail-closed で拒否する
 
     use std::collections::BTreeSet;
@@ -1583,8 +1754,8 @@ mod tests {
     }
 
     #[test]
-    fn resolve_hc_worker_integrates_hub_toml_and_fails_closed() {
-        use crate::testutil::Fake;
+    fn choose_hc_worker_integrates_hub_toml_and_fails_closed() {
+        use crate::testutil::{Fake, World};
 
         let write_hub = |f: &Fake, body: &str| {
             let path = f.config().join("hub.toml");
@@ -1592,21 +1763,20 @@ mod tests {
             std::fs::write(path, body).unwrap();
         };
 
-        // 1. CLI 未指定かつ hub.toml 無し → fail-closed エラー
-        let f1 = Fake::quiet();
-        let err = resolve_hc_worker(&f1, &ReleaseWorkerConfig::default()).unwrap_err();
-        assert_eq!(err.cli, None);
+        // 1. CLI 未指定かつ hub.toml 無し → 探しても使える CLI が無ければ、起動しない
+        let w1 = World::default();
+        let err = choose_hc_worker(&w1.fake(), &ReleaseWorkerConfig::default(), &[]).unwrap_err();
+        assert_eq!((err.cli, err.by_hand), (None, true));
         assert!(
-            err.reason.contains("[release.worker].cli")
-                && err.reason.contains("[child].default_cli"),
+            err.reason.contains("claude: 無い・agy: 無い・codex: 無い"),
             "{err:?}"
         );
 
-        // 2. hub.toml の default_cli = "inherit" は未指定扱いで fail-closed
-        let f2 = Fake::quiet();
+        // 2. hub.toml の default_cli = "inherit" は未指定扱いで、同じく探す
+        let f2 = w1.fake();
         write_hub(&f2, "[child]\ndefault_cli = \"inherit\"\n");
-        let err = resolve_hc_worker(&f2, &ReleaseWorkerConfig::default()).unwrap_err();
-        assert_eq!(err.cli, None);
+        let err = choose_hc_worker(&f2, &ReleaseWorkerConfig::default(), &[]).unwrap_err();
+        assert_eq!((err.cli, err.by_hand), (None, true));
 
         // 3. CLI は mq.toml にあるが model がどこにも無い → fail-closed で確認手順を案内
         let f3 = Fake::quiet();
@@ -1614,8 +1784,8 @@ mod tests {
             cli: Some(WorkerCli::Agy),
             ..ReleaseWorkerConfig::default()
         };
-        let err = resolve_hc_worker(&f3, &w_cli).unwrap_err();
-        assert_eq!(err.cli, Some(WorkerCli::Agy));
+        let err = choose_hc_worker(&f3, &w_cli, &[]).unwrap_err();
+        assert_eq!((err.cli, err.by_hand), (Some(WorkerCli::Agy), false));
         assert!(
             err.reason.contains("[release.worker].model")
                 && err.reason.contains("[child.agy].model")
@@ -1631,7 +1801,7 @@ mod tests {
             model: Some("gemini-4-neon-high".to_owned()),
             ..ReleaseWorkerConfig::default()
         };
-        let err = resolve_hc_worker(&f4, &w_full).unwrap_err();
+        let err = choose_hc_worker(&f4, &w_full, &[]).unwrap_err();
         assert!(err.reason.contains("hub.toml"), "{err:?}");
 
         // 5. hub.toml から CLI・model・default_effort・max_effort を解決 (mq.toml 側 effort 未明示時)
@@ -1649,7 +1819,7 @@ model = "gemini-4-neon-xhigh"
 default_effort = "xhigh"
 "#,
         );
-        let res = resolve_hc_worker(&f5, &ReleaseWorkerConfig::default()).unwrap();
+        let res = choose_hc_worker(&f5, &ReleaseWorkerConfig::default(), &[]).unwrap();
         assert_eq!(res.cli, WorkerCli::Agy);
         assert_eq!(res.model, "gemini-4-neon-xhigh");
         assert_eq!(res.cli_model_arg(), Some("gemini-4-neon-xhigh"));
@@ -1681,7 +1851,7 @@ default_effort = "medium"
             effort_explicit: true,
             ..ReleaseWorkerConfig::default()
         };
-        let res = resolve_hc_worker(&f6, &w_exp).unwrap();
+        let res = choose_hc_worker(&f6, &w_exp, &[]).unwrap();
         assert_eq!(res.cli, WorkerCli::Claude);
         assert_eq!(res.model, "claude-opus-5-6");
         assert_eq!(res.effort, WorkerEffort::Xhigh);
@@ -1693,13 +1863,132 @@ default_effort = "medium"
             model: Some(WORKER_MODEL_DEFAULT.to_owned()),
             ..ReleaseWorkerConfig::default()
         };
-        let res = resolve_hc_worker(&f6, &w_ov).unwrap();
+        let res = choose_hc_worker(&f6, &w_ov, &[]).unwrap();
         assert_eq!(res.cli, WorkerCli::Codex);
         assert_eq!(res.model, WORKER_MODEL_DEFAULT);
         assert_eq!(res.cli_model_arg(), None);
         // [child.codex] に default_effort 無し → [child].default_effort = low
         assert_eq!(res.effort, WorkerEffort::Low);
         assert_eq!(res.effective_effort, "low");
+    }
+
+    #[test]
+    fn choose_walks_claude_agy_codex() {
+        use crate::testutil::World;
+
+        let w = World::default();
+        let f = w.fake();
+        let auto = ReleaseWorkerConfig::default();
+        let choose = |worker: &ReleaseWorkerConfig, signed_out: &[WorkerCli]| {
+            choose_hc_worker(&f, worker, signed_out)
+        };
+        let short = |c: &ResolvedHcWorker| (c.cli, c.model.clone(), c.program.clone());
+        let found = |cli: WorkerCli, model: &str| {
+            let program = format!("/opt/bin/{}", cli.name());
+            (cli, model.to_owned(), Some(program))
+        };
+
+        // 使える最初の CLI を、agent-selector の既定の model と、見つけた実行ファイルで
+        w.clis(Some(true), Some(true), Some(true));
+        let got = choose(&auto, &[]).unwrap();
+        assert_eq!(short(&got), found(WorkerCli::Claude, "claude-opus-5-6"));
+        assert_eq!(
+            (got.effort, got.effective_effort),
+            (WorkerEffort::High, "high")
+        );
+        assert!(got.cli_origin.contains("自動で探した"), "{got:?}");
+        w.clis(Some(false), Some(true), Some(true));
+        assert_eq!(
+            short(&choose(&auto, &[]).unwrap()),
+            found(WorkerCli::Agy, "gemini-4-neon-high")
+        );
+        w.clis(None, Some(false), Some(true));
+        assert_eq!(
+            short(&choose(&auto, &[]).unwrap()),
+            found(WorkerCli::Codex, "gpt-6.3-astra")
+        );
+        // 起動した後にログイン切れと分かった CLI は、印があっても飛ばす
+        w.clis(Some(true), Some(true), None);
+        assert_eq!(
+            choose(&auto, &[WorkerCli::Claude]).unwrap().cli,
+            WorkerCli::Agy
+        );
+
+        // どれも使えなければ、CLI ごとのわけを添えて、元の会話が自分で進める方へ
+        w.clis(Some(false), None, Some(true));
+        let e = choose(&auto, &[WorkerCli::Codex]).unwrap_err();
+        assert!(e.by_hand, "{e:?}");
+        assert!(
+            e.reason
+                .contains("claude: 未ログイン・agy: 無い・codex: 起動後にログイン切れ"),
+            "{e:?}"
+        );
+
+        // hub.toml の CLI ごとの model と effort は、既定の model より先。cli の無い "default" はどの CLI にも効く
+        std::fs::create_dir_all(f.config()).unwrap();
+        std::fs::write(
+            f.config().join("hub.toml"),
+            "[child.agy]\nmodel = \"gemini-4-carbon-high\"\ndefault_effort = \"medium\"\n",
+        )
+        .unwrap();
+        w.clis(None, Some(true), None);
+        let got = choose(&auto, &[]).unwrap();
+        assert_eq!(got.model, "gemini-4-carbon-high");
+        assert_eq!(got.effort, WorkerEffort::Medium);
+        let cli_default = ReleaseWorkerConfig {
+            model: Some(WORKER_MODEL_DEFAULT.to_owned()),
+            ..ReleaseWorkerConfig::default()
+        };
+        assert_eq!(choose(&cli_default, &[]).unwrap().cli_model_arg(), None);
+
+        // machine があれば、そのマシンの側を探る
+        let remote = ReleaseWorkerConfig {
+            machine: Some("box-a".to_owned()),
+            ..ReleaseWorkerConfig::default()
+        };
+        choose(&remote, &[]).unwrap();
+        let last = w.with(|s| s.hc_exec_calls.last().cloned()).unwrap();
+        assert!(last.windows(2).any(|p| p == ["--on", "box-a"]), "{last:?}");
+
+        // 探れなければ、わけを添えて返す
+        w.with(|s| s.hc_exec_error = Some("no route to host".to_owned()));
+        let e = choose(&remote, &[]).unwrap_err();
+        assert!(e.by_hand && e.reason.contains("no route to host"), "{e:?}");
+    }
+
+    #[test]
+    fn choose_does_not_look_when_the_cli_is_given() {
+        use crate::testutil::World;
+
+        let w = World::default();
+        let f = w.fake();
+        let given = ReleaseWorkerConfig {
+            cli: Some(WorkerCli::Agy),
+            model: Some("gemini-4-neon-high".to_owned()),
+            ..ReleaseWorkerConfig::default()
+        };
+        // 使えるかは見ない (何も入っていないことになっていても、指定どおりに起こす)
+        let got = choose_hc_worker(&f, &given, &[]).unwrap();
+        assert_eq!((got.cli, got.program), (WorkerCli::Agy, None));
+        // hub.toml の既定の CLI も、指定のうち
+        std::fs::create_dir_all(f.config()).unwrap();
+        std::fs::write(
+            f.config().join("hub.toml"),
+            "[child]\ndefault_cli = \"codex\"\n[child.codex]\nmodel = \"default\"\n",
+        )
+        .unwrap();
+        let by_hub = choose_hc_worker(&f, &ReleaseWorkerConfig::default(), &[]).unwrap();
+        assert_eq!((by_hub.cli, by_hub.program), (WorkerCli::Codex, None));
+
+        // ログイン切れと分かっても、別の CLI へは移らない
+        w.clis(Some(true), Some(true), Some(true));
+        let e = choose_hc_worker(&f, &given, &[WorkerCli::Agy]).unwrap_err();
+        assert!(e.by_hand, "{e:?}");
+        assert!(
+            e.reason.contains("指定した CLI (agy)") && e.reason.contains("ログインが切れている"),
+            "{e:?}"
+        );
+        assert!(w.with(|s| s.hc_exec_calls.is_empty()), "探らない");
     }
 
     #[test]

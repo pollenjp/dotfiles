@@ -87,6 +87,8 @@ pub struct Fake {
     /// PATH の `pjp` の場所 (置いた exe が替わるのを見る試験)。
     entry: Option<PathBuf>,
     env: RefCell<HashMap<String, String>>,
+    /// このマシンが Windows であることにするか (既定は false。試験を流す OS によらず同じ道を通す)。
+    windows: bool,
     clock: Rc<Cell<i64>>,
     dir: Rc<TempDir>,
 }
@@ -103,6 +105,7 @@ impl Fake {
                 "HOSTNAME".to_owned(),
                 "host-a".to_owned(),
             )])),
+            windows: false,
             clock: Rc::default(),
             dir: Rc::new(TempDir::new("fake")),
         }
@@ -135,6 +138,12 @@ impl Fake {
         self.env
             .borrow_mut()
             .insert(key.to_owned(), value.to_owned());
+        self
+    }
+
+    /// このマシンが Windows であることにする。
+    pub fn windows(mut self) -> Self {
+        self.windows = true;
         self
     }
 
@@ -250,6 +259,10 @@ impl Runner for Fake {
 
     fn extras(&self) -> bool {
         false
+    }
+
+    fn windows(&self) -> bool {
+        self.windows
     }
 }
 
@@ -556,6 +569,8 @@ pub struct State {
     pub hc_exec_stdout: Option<String>,
     /// `hc exec` のコマンド失敗 stderr (Some なら code=1 で失敗を返す)。
     pub hc_exec_error: Option<String>,
+    /// 使う CLI を探る `hc exec` の答え (HOME のほかの行。[`World::clis`])。
+    pub probe: String,
     /// `hc run` が落ちる文 (None なら通る)。
     pub hc_run_error: Option<String>,
     /// `hc label` が落ちる文 (None なら通る)。
@@ -664,6 +679,26 @@ impl World {
                 }),
             );
         });
+    }
+
+    /// ワーカーを起こすマシンの CLI。None は入っていない、Some はログイン済みか。
+    pub fn clis(&self, claude: Option<bool>, agy: Option<bool>, codex: Option<bool>) {
+        let lines = [
+            ("claude", "claude_login", claude),
+            ("agy", "agy_auth", agy),
+            ("codex", "codex_auth", codex),
+        ]
+        .into_iter()
+        .filter_map(|(name, mark, login)| {
+            let mark = if login? {
+                format!("{mark}=1\n")
+            } else {
+                String::new()
+            };
+            Some(format!("{name}=/opt/bin/{name}\n{mark}"))
+        })
+        .collect();
+        self.with(|s| s.probe = lines);
     }
 
     /// 端末のエージェントの様子を替える (`hc get` の `status.state`。None は、様子を報せていない)。
@@ -1283,10 +1318,13 @@ impl State {
                             .to_string(),
                     );
                 }
-                let stdout = s
-                    .hc_exec_stdout
-                    .as_deref()
-                    .unwrap_or("/remote/home/.local/state/pjp/mq/worker\n");
+                let stdout = if a.iter().any(|x| x.starts_with("printf 'home=")) {
+                    format!("home=/home/u\n{}", s.probe)
+                } else {
+                    s.hc_exec_stdout
+                        .clone()
+                        .unwrap_or_else(|| "/remote/home/.local/state/pjp/mq/worker\n".to_owned())
+                };
                 let b64_out = b64_encode(stdout.as_bytes());
                 ok(
                     &json!({"code": 0, "stdout": b64_out, "stderr": "", "timed_out": false})
