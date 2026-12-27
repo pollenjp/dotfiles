@@ -94,7 +94,7 @@ PowerShell の `Install-*`。
 | `mupdf/Install-MuPDF.ps1` | `%USERPROFILE%\.config\powershell\Install-MuPDF.ps1` | MuPDF (`mutool`) を公式 Windows 配布 zip から固定した版 (SHA-256 固定) で `%LOCALAPPDATA%\Programs\mupdf` に展開して揃え、そのディレクトリをユーザーの PATH に足す (UAC・常駐プロセスなし)。PowerShell の `Install-MuPDF` から呼ぶ。入れて揃えるのは runner の `mupdf` で、ホストの値の `[tools] windowsMupdf` が on (既定は almost・all で on、minimum で off) のマシンだけ ([後述](#mupdf-mutool)) |
 | `chrome/Install-Chrome.ps1` | `%USERPROFILE%\.config\powershell\Install-Chrome.ps1` | Google Chrome を winget の `Google.Chrome` (machine スコープの MSI) で、入っていなければ入れる (版は固定しない。Chrome が自分で上げる。入れるときだけ UAC の確認が出る)。PowerShell の `Install-Chrome` から呼ぶ。入れるのは runner の `chrome` (ホストの値の `[tools]` の `windowsChrome`。all で on、minimum では off。[後述](#google-chrome)) |
 | `1password/Install-1Password.ps1` | `%USERPROFILE%\.config\powershell\Install-1Password.ps1` | 1Password のデスクトップアプリを winget の `AgileBits.1Password` の MSIX で、入っていなければ入れる (版は固定しない。1Password が自分で上げる。UAC は出ない)。PowerShell の `Install-1Password` から呼ぶ。入れるのは runner の `1password` (ホストの値の `[tools]` の `windowsOnePassword`。all で on。[後述](#1password)) |
-| `claude-desktop/Install-ClaudeDesktop.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeDesktop.ps1` | Claude Desktop (Claude のデスクトップ版) を winget の `Anthropic.Claude` の MSIX (`--installer-type msix`) で、固定した版で入れる (入っていないときだけ。管理者の権限で入れるので UAC の確認が 1 回出る。入れた後は Claude Desktop の自動更新に任せる)。PowerShell の `Install-ClaudeDesktop` から呼ぶ。入れるのは runner の `claude-desktop` で、ホストの値の `[tools] windowsClaudeDesktop` が on (既定はグループ all だけ) のマシンだけ ([後述](#claude-desktop)) |
+| `claude-desktop/Install-ClaudeDesktop.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeDesktop.ps1` | Claude Desktop (Claude のデスクトップ版) を winget の `Anthropic.Claude` の MSIX (`--installer-type msix`) で、固定した版で入れる (入っていないときだけ。管理者の権限で入れるので UAC の確認が 1 回出る。入れた後は Claude Desktop の自動更新に任せる)。PowerShell の `Install-ClaudeDesktop` から呼ぶ。入れるのは runner の `claude-desktop` で、ホストの値の `[tools] windowsClaudeDesktop` が on (グループ `all` のみ既定 on、`almost`・`minimum` では off) のマシンだけ ([後述](#claude-desktop)) |
 | `winget-app/Install-WingetApp.ps1` | `%USERPROFILE%\.config\powershell\Install-WingetApp.ps1` | 版を固定しない winget のアプリ (`-Id` に winget の ID を渡す) が入っていなければ入れる (`winget list` か、`-Command` を渡せば PATH のそのコマンドで見る。machine スコープのものは UAC の確認が出る)。winget の source に無いアプリは `-Source msstore` で Microsoft Store の source を見る (LINE)。`-Shortcut` を渡せば、このユーザーのスタートメニューにショートカットも置く (portable の GUI アプリ向け)。PowerShell の `Install-WingetApp` から呼ぶ。入れるのは runner の手順 `everything`・`7zip`・`notion-app`・`discord`・`obs-studio`・`slack`・`firefox`・`google-drive`・`gemini-desktop`・`screentogif`・`voicemeeter`・`rufus`・`treesize`・`line`・`op-cli` で、ホストの値の `[tools]` のアプリごとの switch (all で on。1Password CLI は `onePassword`) が on のマシンだけ ([後述](#winget-のアプリ)) |
 | `winget/Install-WinGet.ps1` | `%USERPROFILE%\.config\powershell\Install-WinGet.ps1` | winget 自身 (アプリ インストーラー) を、GitHub の `microsoft/winget-cli` の Release から固定した版 (msixbundle と依存の zip の SHA-256 も固定) で、固定した版より古ければ上げる (下げない。UAC を出さない)。PowerShell の `Install-WinGet` から呼ぶ。入れて揃えるのは runner の `winget` (いつも。winget を使うほかの手順より先に流す) ([後述](#winget)) |
 | `codex/Install-Codex.ps1` | `%USERPROFILE%\.config\powershell\Install-Codex.ps1` | OpenAI の Codex CLI を GitHub の release の package から固定した版 (隣の `codex-releases.json`) で `%LOCALAPPDATA%\Programs\codex` に入れて揃え、その `bin` をユーザーの PATH に足す (前に winget で入れたものがあれば外す。UAC を出さない)。PowerShell の `Install-Codex` から呼ぶ。入れて揃えるのは runner の `codex` で、ホストの値の `[tools] windowsCodex` が on (既定はグループ all だけ) のマシンだけ ([後述](#codex-cli)) |
@@ -919,12 +919,12 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`[linkPicker]` の知らない値 (zip で `desktopShortcut`・`userPath` を true にしたものも)・`[pjpd]` の知らない値・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値・`[sshd.tailnetTcpPorts]` の書けないポートと送り元は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は全部 false、
-  `almost` では `windowsCuaDriver` だけ false で残りは全部 true、`all` では全部 true。ほとんどのホストは `group = "minimum"` にして、使う道具を `[tools]` に 1 つずつ `true` で書く (何に頼っているかが TOML で分かる)。Windows の画面自動操作 (Cua Driver MCP) だけ入れずに他の全部を入れたい PC は `group = "almost"` を選ぶ。
+  `almost` では `all` だけの道具 (`windowsClaudeDesktop`・`windowsCuaDriver`・`windowsPjpd`) だけ false で残りは全部 true、`all` では全部 true。ほとんどのホストは `group = "minimum"` にして、使う道具を `[tools]` に 1 つずつ `true` で書く (何に頼っているかが TOML で分かる)。`all` だけの道具を入れずに他の全部を入れたい PC は `group = "almost"` を選ぶ。
   前のグループ (`personal`・`company`・`client`) は、書き直すよう案内して runner が止める (終了コード 2)。前と同じにする行は、`personal` なら
   `windowsClaudeCode`・`windowsHerdr`・`windowsNtn`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`privateSkills`・`herdrHub`・`gitIdentity`、
   `company` なら `windowsClaudeCode`・`windowsHerdr` と、足していた道具 ([`nix/README.md` の「前のグループから移す」](../nix/README.md#前のグループから移す))
 - `windowsClaudeAccounts` (claude-personal・claude-work) は初回の apply で UAC の確認が出る手順 ([後述](#claude-personalclaude-work))。
-  `windowsClaudeDesktop` (Claude Desktop) も入れるときに UAC の確認が出る ([後述](#claude-desktop))
+  `windowsClaudeDesktop` (Claude Desktop。グループ `all` のみ既定で on、`almost`・`minimum` では off) も入れるときに UAC の確認が出る ([後述](#claude-desktop))
 - `pjpPrivateRepos` (pollenjp の private な repo: `dotfiles-private`・`agent-skills-private` を使う PC か) と `windowsGh` (Windows の GitHub CLI (`gh`) の導入とログインを使う PC か。社用アカウントだけを使う PC を含む) は、Nix の option を持たない runner だけの道具
   (`nix/lib/groups.nix` の `runnerOnlyTools`)。どちらも minimum に入らず、all に入る。
   - `pjpPrivateRepos` が on の PC は `windowsGh = true` も必須で、bootstrap を `-Private` で流す (runner の手順 `bootstrap` も `-Check -Private` を流す)。off の PC では、pollenjp の private な repo を読む手順 (`ssh-config`・`port-forward`) と、ssh の設定と一緒に置く github.com の known_hosts (`ssh-known-hosts`) を流さず (↷)、`google-ime` は非公開の辞書を扱わない (設定を置き、公開の辞書の語は Windows の辞書に無ければ足すだけにする)。off にしても、前に置いたファイル (`.ssh\config.d` の写し・`hosts.json`) は消さない
@@ -7883,8 +7883,8 @@ URL の MSI を指すので、winget には新しい版しか残らない。そ�
 `Anthropic.Claude` の MSIX で入れる。版は `-Version` の既定値 (今は `5.11492.5`) の 1 か所で固定する。固定した版は新しく入れるときの版で、入れた後の
 更新は Claude Desktop の自動更新 (約 4 時間ごと) に任せる (dotfiles-private の ADR 099 (`docs/adr/099_win_claude_desktop_msix_*`))。
 
-- 入れるのは Windows の runner (手順 `claude-desktop`)。既定はグループ all だけ on (入れるときに UAC の確認が
-  出る手順)。minimum のホストで入れるなら、dotfiles-private のホストの値 (`win/hosts/<ユーザー>@<PC>.toml`)
+- 入れるのは Windows の runner (手順 `claude-desktop`)。既定はグループ `all` だけ on (`almost`・`minimum` では off。入れるときに UAC の確認が
+  出る手順)。`almost`・`minimum` のホストで入れるなら、dotfiles-private のホストの値 (`win/hosts/<ユーザー>@<PC>.toml`)
   に書く ([ホストの値](#ホストの値)):
 
   ```toml
@@ -7910,7 +7910,7 @@ URL の MSI を指すので、winget には新しい版しか残らない。そ�
   管理者の権限は要らない) も出す。どちらも知らせるだけで、終了コードには数えない
 - `-Check` は Claude の設定の「システムトレイ」と「スタートアップ時に実行」も見張り、on なら ⚠ と直し方を出して終了コードを 1 にする (設定は書き換え
   ない。[システムトレイとスタートアップ時に実行](#システムトレイとスタートアップ時に実行))
-- false に戻しても runner は消さない (見なくなるだけ)。消すなら Claude を終えてから (☰ > File > Exit)、PowerShell で
+- off のホスト (`false` を書いた・グループの既定が off) でも、入っている Claude Desktop を runner は消さない (見なくなるだけ)。消すなら Claude を終えてから (☰ > File > Exit)、PowerShell で
   `winget pin remove --id Anthropic.Claude --exact` の後に `winget uninstall --id Anthropic.Claude --exact` を打つ
 
 ### Claude Desktop を入れる
@@ -8151,7 +8151,7 @@ Cua Driver ([trycua/cua](https://github.com/trycua/cua) の `cua-driver-rs`、MI
 `docs/superpowers/specs/2026-12-20-win-cua-driver-mcp-design.md`・`docs/adr/168_win_cua_driver_mcp_*`)。
 
 - 入れて揃えるのはホストの値の `[tools] windowsCuaDriver = true` のマシンだけ。既定は設定グループ `all` のみ `true` で、`almost`・`minimum` では `false`。
-  Windows の画面自動操作だけ入れずに他の全部を入れたい PC は `group = "almost"` を選ぶ ([ホストの値](#ホストの値))
+  `all` だけの道具 (ほかに `windowsClaudeDesktop`・`windowsPjpd`) を入れずに他の全部を入れたい PC は `group = "almost"` を選ぶ ([ホストの値](#ホストの値))
 - 固定した版は `win/pins.json` の `tools.cua-driver` (`version` は今は `0.73.7`、`releases.<版>.zip` に SHA-256)。
   GitHub の Release (`cua-driver-rs-v<版>` の `cua-driver-rs-<版>-windows-x86_64-binary.zip`) を落として SHA-256 を検証し、
   6 ファイル (`cua-driver.exe`・`cua-driver-uia.exe`・`cua-cursor-theme.exe`・`cua_driver_sdk.dll`・`cua_driver_node_runtime.node`・`cua_driver_abi.h`) を

@@ -242,6 +242,7 @@ let
           ]
         && builtins.elem "windowsNtn" (builtins.elemAt daveFig.columns 3).tools
         && builtins.elem "windowsChrome" (builtins.elemAt daveFig.columns 3).tools
+        && builtins.elem "windowsClaudeDesktop" (builtins.elemAt daveFig.columns 4).tools
         && builtins.elem "windowsCuaDriver" (builtins.elemAt daveFig.columns 4).tools
         && builtins.elem "windowsPjpd" (builtins.elemAt daveFig.columns 4).tools
         &&
