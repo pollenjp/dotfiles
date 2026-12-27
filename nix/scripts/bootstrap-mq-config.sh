@@ -225,10 +225,12 @@ dst_file="${config_home}/pjp/mq.toml"
 state_file="${state_home}/dotfiles/mq-config.template-sha256"
 template_file="${repo_dir}/nix/pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml"
 private_file="$(private_dir)/pjp/mq.toml"
-# このホストだけの値: home-manager が、宣言のあるホストにだけ置くファイル (nix/home/modules/pjp-tools.nix) と、張る先
-host_src="${HOME}/.local/state/dotfiles/mq.host.toml"
 host_dst="${config_home}/pjp/mq.host.toml"
 # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/mq_config.rs:mq-config-sync)
+# このホストだけの値の正本: home-manager が、宣言のあるホストにだけ置くファイル
+# dotfiles-ref.LINT.IfChange(mq-host-state-file)
+host_src="${HOME}/.local/state/dotfiles/mq.host.toml"
+# dotfiles-ref.LINT.ThenChange(nix/home/modules/pjp-tools.nix:mq-host-state-file)
 
 ours_private_link() {
   case $1 in

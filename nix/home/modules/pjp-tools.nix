@@ -35,7 +35,9 @@ in
       )
       {
         home.packages = [ pjpTools ];
+        # dotfiles-ref.LINT.IfChange(mq-host-state-file)
         home.file.".local/state/dotfiles/mq.host.toml" = lib.mkIf (cfg.mq.worker != null) {
+          # dotfiles-ref.LINT.ThenChange(nix/scripts/bootstrap-mq-config.sh:mq-host-state-file)
           text = mqWorker.hostToml cfg.mq.worker;
         };
       };
