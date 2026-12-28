@@ -594,6 +594,24 @@ Test-Case '初めは読めず、読み直して読めれば入れる (待つ時�
 Test-Case '3 回とも読めなければ、読めないと出して入れない' '落とした herdr-app.exe の版を読めない (herdr-app.exe --version が 60 秒までに答えない・起こせない)。入れない | 10000,30000,60000 | 2' { Invoke-Assert -Reads @($null, $null, $null) }
 Test-Case '違う版は読み直さずに入れない' '落とした herdr-app.exe の版が 0.1.15 で、固定した版 0.1.16 と違う。入れない | 10000 | 0' { Invoke-Assert -Reads @('0.1.15') }
 
+# Get-HerdrCoreUpdateLine: SSH の会話では core を起こせないので、差し替えが済んでいれば (版の読み取りは上の偽物) 落とさない
+function Invoke-UpdateLine {
+    param([int]$Code, [bool]$InSsh, $Read, [string]$Why = 'cannot open core start lock: denied (os error 5)')
+    $script:Timeouts = [System.Collections.Generic.List[string]]::new()
+    $script:Reads = [System.Collections.Generic.Queue[object]]::new()
+    $script:Reads.Enqueue($Read)
+    $update = [pscustomobject]@{ ExitCode = $Code; Lines = @($Why -split ' ') }
+    try { Get-HerdrCoreUpdateLine -Update $update -Exe 'C:\x\herdr-core.exe' -Version '0.1.17' -InSsh $InSsh } catch { "例外: $($_.Exception.Message)" }
+}
+Test-Case 'update --from が 0 なら、版を読まずに、差し替えたと出す' 'herdr-core を 0.1.17 に差し替えた (terminal は動いたまま。署名と sha256 を確かめた) | 0' { "$(Invoke-UpdateLine -Code 0 -InSsh $true -Read $null) | $($script:Timeouts.Count)" }
+foreach ($why in 'cannot open core start lock: denied (os error 5)', 'cannot open core lock: denied (os error 5)', 'refusing to start an elevated Windows core over SSH while this user has a desktop session') {
+    Test-Case "SSH の会話で、差し替えた後に core を起こせずに落ちたなら、わけを添えて進む ($why)" $true { (Invoke-UpdateLine -Code 5 -InSsh $true -Read '0.1.17' -Why $why) -like "herdr-core を 0.1.17 に差し替えた*起こし直していない ($why)*" }
+}
+Test-Case 'SSH の会話でも、断られたのでない失敗は、版が新しくても失敗' '例外: herdr-core.exe update --from が失敗した (終了コード 1) core did not start within 15 s' { Invoke-UpdateLine -Code 1 -InSsh $true -Read '0.1.17' -Why 'core did not start within 15 s' }
+$failed = '例外: herdr-core.exe update --from が失敗した (終了コード 5) cannot open core start lock: denied (os error 5)'
+Test-Case 'SSH の会話でも、版が前のまま・読めないなら失敗' "$failed $failed" { @((Invoke-UpdateLine -Code 5 -InSsh $true -Read '0.1.16'), (Invoke-UpdateLine -Code 5 -InSsh $true -Read $null)) }
+Test-Case 'SSH の会話でなければ、版が新しくても失敗' $failed { Invoke-UpdateLine -Code 5 -InSsh $false -Read '0.1.17' }
+
 if ($script:Failures -gt 0) {
     Write-Host "$($script:Failures) 件失敗"
     exit 1
