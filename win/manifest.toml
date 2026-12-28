@@ -191,7 +191,7 @@ hint = "PowerShell で Install-T3Code -Check を打つと、固定した版と�
 [[files]]
 src = "claude-desktop/Install-ClaudeDesktop.ps1"
 dst = "%USERPROFILE%/.config/powershell/Install-ClaudeDesktop.ps1"
-hint = "PowerShell で Install-ClaudeDesktop -Check を打つと、固定した版との差が分かる (runner の dotfiles apply が入れるのはホストの値の [tools] windowsClaudeDesktop が on のマシン (既定はグループで決まり、all で on) だけで、入っていないときだけ MSIX を入れる (UAC の確認が 1 回出る)。入っていれば上げない。サインインは手でする)"
+hint = "PowerShell で Install-ClaudeDesktop -Check を打つと、固定した版との差が分かる (runner の dotfiles apply が入れるのはホストの値の [tools] windowsClaudeDesktop が on のマシン (既定はグループ all だけ on、almost・minimum では off) だけで、入っていないときだけ MSIX を入れる (UAC の確認が 1 回出る)。入っていれば上げない。サインインは手でする)"
 
 [[files]]
 src = "chrome/Install-Chrome.ps1"

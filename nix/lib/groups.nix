@@ -5,7 +5,7 @@
 #
 #   minimum   どの PC にも初めからあってほしいもの。switch の無い基本の道具 (下の base。常に入る) と、minimum = true の道具の switch
 #             (証明書の束・掃除)。グループを書かないホストもこれ。ほとんどのホストは minimum にして、使う道具をホストのファイルで足す
-#   almost    all から all だけの Windows 道具 (windowsCuaDriver・windowsPjpd) を除いたもの (Linux の道具は all と同じ、Windows は allOnly の道具だけ既定で off)
+#   almost    all から all だけの Windows 道具 (windowsClaudeDesktop・windowsCuaDriver・windowsPjpd) を除いたもの (Linux の道具は all と同じ、Windows は allOnly の道具だけ既定で off)
 #   all       道具を全部 (minimum・almost の全部と、allOnly = true の道具を含むほかの道具の switch の全部)
 #
 # 道具の既定は「グループに入る && そのマシンで効く」。効くかは 2 つで決まる:
@@ -56,12 +56,12 @@ let
     {
       name = "almost";
       label = "ほぼ全部";
-      description = "all から all だけの Windows 道具 (windowsCuaDriver・windowsPjpd) を除いたもの (Linux の道具は all と同じ、Windows はこれらだけ既定で off)。これらを入れずに他の全部を揃えたい PC で選ぶ";
+      description = "all から all だけの Windows 道具 (windowsClaudeDesktop・windowsCuaDriver・windowsPjpd) を除いたもの (Linux の道具は all と同じ、Windows はこれらだけ既定で off)。これらを入れずに他の全部を揃えたい PC で選ぶ";
     }
     {
       name = "all";
       label = "全部";
-      description = "道具を全部入れる (minimum・almost の全部と、windowsCuaDriver・windowsPjpd を含むほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」)";
+      description = "道具を全部入れる (minimum・almost の全部と、windowsClaudeDesktop・windowsCuaDriver・windowsPjpd を含むほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」)";
     }
   ];
 
@@ -272,8 +272,10 @@ let
       requires = [ "windowsClaudeCode" ];
     })
     # Windows の Claude Desktop (winget の Anthropic.Claude の MSIX。Cowork も使う)。入れるときに UAC の確認 (管理者の権限) が出る。
-    # Windows の runner の手順 claude-desktop だけが読む switch
-    (winTool "windowsClaudeDesktop" "Windows の Claude Desktop (MSIX)" { })
+    # all でだけ既定 on (almost・minimum では off)。Windows の runner の手順 claude-desktop だけが読む switch
+    (winTool "windowsClaudeDesktop" "Windows の Claude Desktop (MSIX)" {
+      allOnly = true;
+    })
     (winTool "windowsNtn" "Windows の ntn" { })
     # Windows の GitLab CLI (glab。winget の GLab.GLab。user スコープの Inno Setup)。Windows の runner の手順 glab が入れて揃える
     (winTool "windowsGlab" "Windows の GitLab CLI (glab)" { })
@@ -660,7 +662,7 @@ in
       ) skills.${name}.linux;
 
   # グループ group に道具 t (tools・runnerOnlyTools の行) が入るか (follows の道具も、グループの集合としては同じ決まり)。
-  # minimum ⊂ almost ⊂ all。allOnly = true の道具 (windowsCuaDriver・windowsPjpd) は all にだけ入る
+  # minimum ⊂ almost ⊂ all。allOnly = true の道具 (windowsClaudeDesktop・windowsCuaDriver・windowsPjpd) は all にだけ入る
   inGroup =
     group: t:
     if group == "all" then
