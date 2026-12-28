@@ -33,14 +33,15 @@ func newPhase2TestBackend(
 	msi := backend.NewMemoryMsiClient(msiInit)
 	tasks := backend.NewMemoryTaskSchedulerClient(taskInit)
 	b := &backend.Backend{
-		Env:           backend.NewMemoryEnvStore(nil),
-		Path:          backend.NewMemoryPathStore(backend.RawPath{Kind: "ExpandString"}),
-		Winget:        newFakeWinget(nil),
-		Registry:      reg,
-		Msi:           msi,
-		TaskScheduler: tasks,
-		HTTPClient:    http.DefaultClient,
-		Now:           func() time.Time { return time.Date(2026, 12, 25, 19, 0, 0, 0, time.UTC) },
+		Env:            backend.NewMemoryEnvStore(nil),
+		Path:           backend.NewMemoryPathStore(backend.RawPath{Kind: "ExpandString"}),
+		Winget:         newFakeWinget(nil),
+		Registry:       reg,
+		Msi:            msi,
+		TaskScheduler:  tasks,
+		CurrentUserSID: func() (string, error) { return "S-1-5-21-1000-2000-3000-1001", nil },
+		HTTPClient:     http.DefaultClient,
+		Now:            func() time.Time { return time.Date(2026, 12, 25, 19, 0, 0, 0, time.UTC) },
 	}
 	return b, reg, msi, tasks
 }
@@ -407,22 +408,42 @@ func TestScheduledTaskLifecycleConflictAndAdopted(t *testing.T) {
 	mp := r.(resource.ResourceWithModifyPlan)
 
 	buildVal := func(spec backend.ScheduledTaskSpec, forceAdopted bool) tftypes.Value {
+		multipleInstances := spec.MultipleInstances
+		if multipleInstances == "" {
+			multipleInstances = backend.DefaultMultipleInstances
+		}
+		execTimeLimit := spec.ExecutionTimeLimit
+		if execTimeLimit == "" {
+			execTimeLimit = backend.DefaultExecutionTimeLimit
+		}
+		priority := spec.Priority
+		if priority == 0 {
+			priority = backend.DefaultTaskPriority
+		}
 		return tftypes.NewValue(schemaResp.Schema.Type().TerraformType(ctx), map[string]tftypes.Value{
-			"id":                       tftypes.NewValue(tftypes.String, tftypes.UnknownValue),
-			"task_name":                tftypes.NewValue(tftypes.String, spec.TaskName),
-			"task_path":                tftypes.NewValue(tftypes.String, spec.TaskPath),
-			"execute":                  tftypes.NewValue(tftypes.String, spec.Execute),
-			"arguments":                tftypes.NewValue(tftypes.String, spec.Arguments),
-			"working_dir":              tftypes.NewValue(tftypes.String, spec.WorkingDir),
-			"trigger_type":             tftypes.NewValue(tftypes.String, spec.TriggerType),
-			"daily_time":               tftypes.NewValue(tftypes.String, spec.DailyTime),
-			"interval_minutes":         tftypes.NewValue(tftypes.Number, spec.IntervalMinutes),
-			"description":              tftypes.NewValue(tftypes.String, spec.Description),
-			"enabled":                  tftypes.NewValue(tftypes.Bool, spec.Enabled),
-			"force_destroy_adopted":    tftypes.NewValue(tftypes.Bool, forceAdopted),
-			"origin":                   tftypes.NewValue(tftypes.String, tftypes.UnknownValue),
-			"last_applied_spec_sha256": tftypes.NewValue(tftypes.String, tftypes.UnknownValue),
-			"current_spec_sha256":      tftypes.NewValue(tftypes.String, tftypes.UnknownValue),
+			"id":                              tftypes.NewValue(tftypes.String, tftypes.UnknownValue),
+			"task_name":                       tftypes.NewValue(tftypes.String, spec.TaskName),
+			"append_user_sid":                 tftypes.NewValue(tftypes.Bool, false),
+			"resolved_task_name":              tftypes.NewValue(tftypes.String, tftypes.UnknownValue),
+			"task_path":                       tftypes.NewValue(tftypes.String, spec.TaskPath),
+			"execute":                         tftypes.NewValue(tftypes.String, spec.Execute),
+			"arguments":                       tftypes.NewValue(tftypes.String, spec.Arguments),
+			"working_dir":                     tftypes.NewValue(tftypes.String, spec.WorkingDir),
+			"trigger_type":                    tftypes.NewValue(tftypes.String, spec.TriggerType),
+			"daily_time":                      tftypes.NewValue(tftypes.String, spec.DailyTime),
+			"interval_minutes":                tftypes.NewValue(tftypes.Number, spec.IntervalMinutes),
+			"multiple_instances":              tftypes.NewValue(tftypes.String, multipleInstances),
+			"execution_time_limit":            tftypes.NewValue(tftypes.String, execTimeLimit),
+			"hidden":                          tftypes.NewValue(tftypes.Bool, spec.Hidden),
+			"priority":                        tftypes.NewValue(tftypes.Number, priority),
+			"allow_start_if_on_batteries":     tftypes.NewValue(tftypes.Bool, !spec.DisallowStartOnBatteries),
+			"dont_stop_if_going_on_batteries": tftypes.NewValue(tftypes.Bool, !spec.StopIfGoingOnBatteries),
+			"description":                     tftypes.NewValue(tftypes.String, spec.Description),
+			"enabled":                         tftypes.NewValue(tftypes.Bool, spec.Enabled),
+			"force_destroy_adopted":           tftypes.NewValue(tftypes.Bool, forceAdopted),
+			"origin":                          tftypes.NewValue(tftypes.String, tftypes.UnknownValue),
+			"last_applied_spec_sha256":        tftypes.NewValue(tftypes.String, tftypes.UnknownValue),
+			"current_spec_sha256":             tftypes.NewValue(tftypes.String, tftypes.UnknownValue),
 		})
 	}
 

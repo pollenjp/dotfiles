@@ -34,6 +34,7 @@ type wingetPackageModel struct {
 	PackageID           types.String `tfsdk:"package_id"`
 	Version             types.String `tfsdk:"version"`
 	VersionPolicy       types.String `tfsdk:"version_policy"`
+	VersionCommand      types.List   `tfsdk:"version_command"`
 	Source              types.String `tfsdk:"source"`
 	Scope               types.String `tfsdk:"scope"`
 	ForceDestroyAdopted types.Bool   `tfsdk:"force_destroy_adopted"`
@@ -57,6 +58,45 @@ func (v versionPolicyValidator) ValidateString(_ context.Context, req validator.
 	}
 	if err := backend.ValidateVersionPolicy(req.ConfigValue.ValueString()); err != nil {
 		resp.Diagnostics.AddAttributeError(req.Path, "Invalid version_policy", err.Error())
+	}
+}
+
+type versionCommandValidator struct{}
+
+func (v versionCommandValidator) Description(_ context.Context) string {
+	return "non-empty list of command arguments (executable name first, executed directly without a shell)"
+}
+
+func (v versionCommandValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v versionCommandValidator) ValidateList(ctx context.Context, req validator.ListRequest, resp *validator.ListResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	var elems []types.String
+	diags := req.ConfigValue.ElementsAs(ctx, &elems, false)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if len(elems) == 0 {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid version_command", "version_command must contain at least one element (executable name)")
+		return
+	}
+	for i, elem := range elems {
+		if elem.IsUnknown() {
+			continue
+		}
+		if elem.IsNull() {
+			resp.Diagnostics.AddAttributeError(req.Path, "Invalid version_command", fmt.Sprintf("version_command[%d] must not be null", i))
+			return
+		}
+		if i == 0 && strings.TrimSpace(elem.ValueString()) == "" {
+			resp.Diagnostics.AddAttributeError(req.Path, "Invalid version_command", "version_command[0] (executable name) must not be empty")
+			return
+		}
 	}
 }
 
@@ -98,6 +138,14 @@ func (r *WingetPackageResource) Schema(_ context.Context, _ resource.SchemaReque
 					versionPolicyValidator{},
 				},
 			},
+			"version_command": schema.ListAttribute{
+				Optional:    true,
+				ElementType: types.StringType,
+				Description: "Optional command argv (executed directly without a shell, e.g. [\"agy\", \"--version\"]) to probe the actual binary version for self-updating packages whose winget list metadata lags behind. Falls back to winget list on command or parse failure.",
+				Validators: []validator.List{
+					versionCommandValidator{},
+				},
+			},
 			"source": schema.StringAttribute{
 				Optional:    true,
 				Computed:    true,
@@ -125,7 +173,7 @@ func (r *WingetPackageResource) Schema(_ context.Context, _ resource.SchemaReque
 			},
 			"installed_version": schema.StringAttribute{
 				Computed:    true,
-				Description: "Installed version observed via winget list.",
+				Description: "Installed version observed via version_command (when configured and parseable) or winget list.",
 			},
 		},
 	}
@@ -165,6 +213,28 @@ func wingetNeedsVersionInstall(installedVer, wantVer, policy string) bool {
 	return installedVer != wantVer
 }
 
+func (r *WingetPackageResource) resolveInstalledVersion(ctx context.Context, wingetVer string, versionCmd types.List) string {
+	argv := listStrings(ctx, versionCmd)
+	if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
+		return wingetVer
+	}
+	var runner backend.CommandRunner
+	if r.cfg != nil && r.cfg.Backend != nil {
+		runner = r.cfg.Backend.CommandRunner
+	}
+	if runner == nil {
+		runner = backend.DefaultCommandRunner
+	}
+	out, err := runner(ctx, argv)
+	if err != nil {
+		return wingetVer
+	}
+	if ver, ok := backend.ExtractVersionFromOutput(out); ok {
+		return ver
+	}
+	return wingetVer
+}
+
 func (r *WingetPackageResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() {
 		if req.State.Raw.IsNull() {
@@ -190,7 +260,7 @@ func (r *WingetPackageResource) ModifyPlan(ctx context.Context, req resource.Mod
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if plan.VersionPolicy.IsUnknown() || plan.Version.IsUnknown() {
+	if plan.VersionPolicy.IsUnknown() || plan.Version.IsUnknown() || plan.VersionCommand.IsUnknown() {
 		return
 	}
 
@@ -224,6 +294,7 @@ func (r *WingetPackageResource) ModifyPlan(ctx context.Context, req resource.Mod
 
 	installedVer := state.InstalledVersion.ValueString()
 	versionChanged := !plan.Version.Equal(state.Version)
+	versionCmdChanged := !plan.VersionCommand.Equal(state.VersionCommand)
 	needsInstall := wingetNeedsVersionInstall(installedVer, wantVer, policy)
 	if policy == backend.VersionPolicyExact && state.Origin.ValueString() == "adopted" && !versionChanged {
 		// Preserve existing exact-policy behavior for pre-existing adopted packages unless version config changes.
@@ -232,7 +303,7 @@ func (r *WingetPackageResource) ModifyPlan(ctx context.Context, req resource.Mod
 
 	plan.ID = state.ID
 	plan.Origin = state.Origin
-	if needsInstall {
+	if needsInstall || versionCmdChanged {
 		plan.InstalledVersion = types.StringUnknown()
 	} else {
 		plan.InstalledVersion = state.InstalledVersion
@@ -275,8 +346,8 @@ func (r *WingetPackageResource) Create(ctx context.Context, req resource.CreateR
 	needInstall := !found
 	if found {
 		origin = "adopted"
-		installedVer = entry.Version
-		if policy == backend.VersionPolicyAtLeast && wingetNeedsVersionInstall(entry.Version, wantVer, policy) {
+		installedVer = r.resolveInstalledVersion(ctx, entry.Version, plan.VersionCommand)
+		if policy == backend.VersionPolicyAtLeast && wingetNeedsVersionInstall(installedVer, wantVer, policy) {
 			needInstall = true
 		}
 	}
@@ -292,7 +363,7 @@ func (r *WingetPackageResource) Create(ctx context.Context, req resource.CreateR
 			return
 		}
 		if ok {
-			installedVer = after.Version
+			installedVer = r.resolveInstalledVersion(ctx, after.Version, plan.VersionCommand)
 		} else if wantVer != "" {
 			installedVer = wantVer
 		}
@@ -320,7 +391,8 @@ func (r *WingetPackageResource) Read(ctx context.Context, req resource.ReadReque
 		resp.State.RemoveResource(ctx)
 		return
 	}
-	state.InstalledVersion = types.StringValue(entry.Version)
+	installedVer := r.resolveInstalledVersion(ctx, entry.Version, state.VersionCommand)
+	state.InstalledVersion = types.StringValue(installedVer)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
@@ -349,13 +421,20 @@ func (r *WingetPackageResource) Update(ctx context.Context, req resource.UpdateR
 	}
 
 	installedVer := state.InstalledVersion.ValueString()
+	if !plan.VersionCommand.Equal(state.VersionCommand) {
+		if entry, ok, err := r.cfg.Backend.Winget.FindInstalled(ctx, pkgID, plan.Source.ValueString()); err == nil && ok {
+			installedVer = r.resolveInstalledVersion(ctx, entry.Version, plan.VersionCommand)
+		} else {
+			installedVer = r.resolveInstalledVersion(ctx, installedVer, plan.VersionCommand)
+		}
+	}
 	if wingetNeedsVersionInstall(installedVer, wantVer, policy) {
 		if err := r.cfg.Backend.Winget.Install(ctx, pkgID, wantVer, plan.Source.ValueString(), plan.Scope.ValueString()); err != nil {
 			resp.Diagnostics.AddError("winget update failed", err.Error())
 			return
 		}
 		if after, ok, err := r.cfg.Backend.Winget.FindInstalled(ctx, pkgID, plan.Source.ValueString()); err == nil && ok {
-			installedVer = after.Version
+			installedVer = r.resolveInstalledVersion(ctx, after.Version, plan.VersionCommand)
 		} else {
 			installedVer = wantVer
 		}

@@ -26,14 +26,6 @@ func newPlatformMsiClient() MsiClient {
 	return NewExecMsiClient(nil, nil)
 }
 
-func currentUserSID() string {
-	tu, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil || tu == nil || tu.User.Sid == nil {
-		return ""
-	}
-	return tu.User.Sid.String()
-}
-
 func isSkippableRegistryErr(err error) bool {
 	return errors.Is(err, registry.ErrNotExist) ||
 		errors.Is(err, os.ErrPermission) ||

@@ -105,55 +105,132 @@ $exec = ''
 $args = ''
 $wdir = ''
 if ($task.Actions -and $task.Actions.Count -gt 0) {
-  $act = $task.Actions[0]
+  $act = @($task.Actions)[0]
   if ($act.Execute) { $exec = [string]$act.Execute }
   if ($act.Arguments) { $args = [string]$act.Arguments }
   if ($act.WorkingDirectory) { $wdir = [string]$act.WorkingDirectory }
 }
-$ttype = ''
+$logonCount = 0
+$dailyCount = 0
+$intervalCount = 0
+$unknownCount = 0
 $dtime = ''
-$imins = 0
-if ($task.Triggers -and $task.Triggers.Count -gt 0) {
-  $tr = $task.Triggers[0]
-  $cls = $tr.CimClass.CimClassName
+$imins = [int64]0
+foreach ($tr in @($task.Triggers)) {
+  if ($null -eq $tr) { continue }
+  $cls = [string]$tr.CimClass.CimClassName
+  $repInterval = ''
+  $repDuration = ''
+  if ($null -ne $tr.Repetition) {
+    if ($null -ne $tr.Repetition.Interval) { $repInterval = [string]$tr.Repetition.Interval }
+    if ($null -ne $tr.Repetition.Duration) { $repDuration = [string]$tr.Repetition.Duration }
+  }
   if ($cls -eq 'MSFT_TaskLogonTrigger') {
-    $ttype = 'logon'
+    $logonCount++
+    if ($repInterval -ne '') {
+      if ($repDuration -ne '') {
+        $unknownCount++
+      } elseif ($repInterval -match '^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?$') {
+        $d = if ($Matches[1]) { [int64]$Matches[1] } else { [int64]0 }
+        $h = if ($Matches[2]) { [int64]$Matches[2] } else { [int64]0 }
+        $m = if ($Matches[3]) { [int64]$Matches[3] } else { [int64]0 }
+        $mins = ($d * 1440) + ($h * 60) + $m
+        if ($mins -gt 0) {
+          $intervalCount++
+          $imins = $mins
+        } else {
+          $unknownCount++
+        }
+      } else {
+        $unknownCount++
+      }
+    }
   } elseif ($cls -eq 'MSFT_TaskDailyTrigger') {
-    $ttype = 'daily'
+    $dailyCount++
     if ($tr.StartBoundary) {
       try {
         $dt = [datetime]::Parse([string]$tr.StartBoundary)
         $dtime = $dt.ToString('HH:mm')
       } catch {}
     }
-  } elseif ($tr.Repetition -and $tr.Repetition.Interval) {
-    $ttype = 'interval'
-    $iv = [string]$tr.Repetition.Interval
-    if ($iv -match '^PT(?:(\d+)H)?(?:(\d+)M)?$') {
-      $h = if ($Matches[1]) { [int]$Matches[1] } else { 0 }
-      $m = if ($Matches[2]) { [int]$Matches[2] } else { 0 }
-      $imins = ($h * 60) + $m
+    if ($repInterval -ne '') {
+      $unknownCount++
     }
+  } elseif ($repInterval -ne '') {
+    if ($repDuration -ne '') {
+      $unknownCount++
+    } elseif ($repInterval -match '^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?$') {
+      $d = if ($Matches[1]) { [int64]$Matches[1] } else { [int64]0 }
+      $h = if ($Matches[2]) { [int64]$Matches[2] } else { [int64]0 }
+      $m = if ($Matches[3]) { [int64]$Matches[3] } else { [int64]0 }
+      $mins = ($d * 1440) + ($h * 60) + $m
+      if ($mins -gt 0) {
+        $intervalCount++
+        $imins = $mins
+      } else {
+        $unknownCount++
+      }
+    } else {
+      $unknownCount++
+    }
+  } else {
+    $unknownCount++
   }
+}
+$ttype = ''
+if ($unknownCount -gt 0 -or $logonCount -gt 1 -or $dailyCount -gt 1 -or $intervalCount -gt 1) {
+  $ttype = 'custom'
+} elseif ($logonCount -eq 1 -and $intervalCount -eq 1 -and $dailyCount -eq 0) {
+  $ttype = 'logon_and_interval'
+} elseif ($logonCount -eq 1 -and $intervalCount -eq 0 -and $dailyCount -eq 0) {
+  $ttype = 'logon'
+} elseif ($dailyCount -eq 1 -and $logonCount -eq 0 -and $intervalCount -eq 0) {
+  $ttype = 'daily'
+} elseif ($intervalCount -eq 1 -and $logonCount -eq 0 -and $dailyCount -eq 0) {
+  $ttype = 'interval'
+} elseif ($logonCount -gt 0 -or $dailyCount -gt 0 -or $intervalCount -gt 0) {
+  $ttype = 'custom'
 }
 $desc = ''
 if ($task.Description) { $desc = [string]$task.Description }
 $enabled = $true
-if ($task.Settings -and $null -ne $task.Settings.Enabled) {
-  $enabled = [bool]$task.Settings.Enabled
+$multipleInstances = 'IgnoreNew'
+$execTimeLimit = 'PT72H'
+$hidden = $false
+$priority = [int64]7
+$disallowOnBatteries = $false
+$stopOnBatteries = $false
+if ($task.Settings) {
+  if ($null -ne $task.Settings.Enabled) { $enabled = [bool]$task.Settings.Enabled }
+  if ($null -ne $task.Settings.MultipleInstances -and [string]$task.Settings.MultipleInstances -ne '') {
+    $multipleInstances = [string]$task.Settings.MultipleInstances
+  }
+  if ($null -ne $task.Settings.ExecutionTimeLimit -and [string]$task.Settings.ExecutionTimeLimit -ne '') {
+    $execTimeLimit = [string]$task.Settings.ExecutionTimeLimit
+  }
+  if ($null -ne $task.Settings.Hidden) { $hidden = [bool]$task.Settings.Hidden }
+  if ($null -ne $task.Settings.Priority) { $priority = [int64]$task.Settings.Priority }
+  if ($null -ne $task.Settings.DisallowStartIfOnBatteries) { $disallowOnBatteries = [bool]$task.Settings.DisallowStartIfOnBatteries }
+  if ($null -ne $task.Settings.StopIfGoingOnBatteries) { $stopOnBatteries = [bool]$task.Settings.StopIfGoingOnBatteries }
 }
 @{
-  found            = $true
-  task_name        = [string]$task.TaskName
-  task_path        = [string]$task.TaskPath
-  execute          = $exec
-  arguments        = $args
-  working_dir      = $wdir
-  trigger_type     = $ttype
-  daily_time       = $dtime
-  interval_minutes = [int64]$imins
-  description      = $desc
-  enabled          = $enabled
+  found                       = $true
+  task_name                   = [string]$task.TaskName
+  task_path                   = [string]$task.TaskPath
+  execute                     = $exec
+  arguments                   = $args
+  working_dir                 = $wdir
+  trigger_type                = $ttype
+  daily_time                  = $dtime
+  interval_minutes            = [int64]$imins
+  description                 = $desc
+  enabled                     = $enabled
+  multiple_instances          = $multipleInstances
+  execution_time_limit        = $execTimeLimit
+  hidden                      = $hidden
+  priority                    = [int64]$priority
+  disallow_start_on_batteries = $disallowOnBatteries
+  stop_if_going_on_batteries  = $stopOnBatteries
 } | ConvertTo-Json -Compress
 `
 
@@ -179,7 +256,7 @@ if ($req.working_dir -and [string]$req.working_dir -ne '') {
 }
 $action = New-ScheduledTaskAction @actionParams
 
-$user = "$env:USERDOMAIN\$env:USERNAME"
+$user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 if ($req.trigger_type -eq 'logon') {
   $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
 } elseif ($req.trigger_type -eq 'daily') {
@@ -187,11 +264,31 @@ if ($req.trigger_type -eq 'logon') {
 } elseif ($req.trigger_type -eq 'interval') {
   $span = New-TimeSpan -Minutes ([int]$req.interval_minutes)
   $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval $span
+} elseif ($req.trigger_type -eq 'logon_and_interval') {
+  $span = New-TimeSpan -Minutes ([int]$req.interval_minutes)
+  $trigger = @(
+    (New-ScheduledTaskTrigger -AtLogOn -User $user)
+    (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval $span)
+  )
 } else {
   throw "Unsupported trigger_type: $($req.trigger_type)"
 }
 
-$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+$settingsParams = @{
+  MultipleInstances  = [string]$req.multiple_instances
+  ExecutionTimeLimit = [System.Xml.XmlConvert]::ToTimeSpan([string]$req.execution_time_limit)
+  Priority           = [int]$req.priority
+}
+if (-not [bool]$req.disallow_start_on_batteries) {
+  $settingsParams['AllowStartIfOnBatteries'] = $true
+}
+if (-not [bool]$req.stop_if_going_on_batteries) {
+  $settingsParams['DontStopIfGoingOnBatteries'] = $true
+}
+if ([bool]$req.hidden) {
+  $settingsParams['Hidden'] = $true
+}
+$settings = New-ScheduledTaskSettingsSet @settingsParams
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
 
 Register-ScheduledTask -TaskPath ([string]$req.task_path) -TaskName ([string]$req.task_name) -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description ([string]$req.description) -Force | Out-Null

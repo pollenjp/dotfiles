@@ -1,14 +1,25 @@
 package backend
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"os/exec"
+	"regexp"
 	"strings"
+	"time"
 )
 
 const (
 	VersionPolicyExact   = "exact"
 	VersionPolicyAtLeast = "at_least"
+
+	defaultCommandProbeTimeout = 10 * time.Second
+)
+
+var versionTokenPattern = regexp.MustCompile(
+	`(?i)(?:^|[^0-9A-Za-z._-])v?(\d+\.\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)(?:$|[^0-9A-Za-z._-])`,
 )
 
 // ValidateVersionPolicy checks that policy is one of "exact" or "at_least".
@@ -171,6 +182,69 @@ func VersionAtLeast(installed, minimum string) (bool, error) {
 		return false, err
 	}
 	return cmp >= 0, nil
+}
+
+// DefaultCommandRunner executes argv[0] directly with argv[1:] via exec.CommandContext
+// (never through a shell) using a bounded timeout derived from ctx.
+func DefaultCommandRunner(ctx context.Context, argv []string) (string, error) {
+	if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
+		return "", errors.New("command argv must not be empty")
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, defaultCommandProbeTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(probeCtx, argv[0], argv[1:]...)
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+	err := cmd.Run()
+	return buf.String(), err
+}
+
+// ExtractVersionFromOutput extracts the first valid version string (containing at least
+// major.minor) from command output such as `agy --version`.
+// Standalone lines that parse cleanly take precedence over embedded version tokens.
+func ExtractVersionFromOutput(raw string) (string, bool) {
+	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
+	normalized = strings.ReplaceAll(normalized, "\r", "\n")
+	lines := strings.Split(normalized, "\n")
+
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || !strings.Contains(trimmed, ".") {
+			continue
+		}
+		if _, err := ParseVersion(trimmed); err == nil {
+			return stripLeadingVersionPrefix(trimmed), true
+		}
+	}
+
+	for _, line := range lines {
+		rest := line
+		for len(rest) > 0 {
+			loc := versionTokenPattern.FindStringSubmatchIndex(rest)
+			if loc == nil {
+				break
+			}
+			cand := rest[loc[2]:loc[3]]
+			if _, err := ParseVersion(cand); err == nil {
+				return cand, true
+			}
+			if loc[3] <= 0 {
+				break
+			}
+			rest = rest[loc[3]:]
+		}
+	}
+
+	return "", false
+}
+
+func stripLeadingVersionPrefix(s string) string {
+	if len(s) >= 2 && (s[0] == 'v' || s[0] == 'V') && isASCIIDigit(s[1]) {
+		return s[1:]
+	}
+	return s
 }
 
 func isASCIIDigit(c byte) bool {

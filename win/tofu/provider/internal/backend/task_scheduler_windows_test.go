@@ -51,6 +51,38 @@ func TestScheduledTaskScriptsAvoidStdinReadToEnd(t *testing.T) {
 			t.Fatalf("%s script must read DOTFILES_TASK_REQ_JSON / DOTFILES_TASK_REQ_FILE", name)
 		}
 	}
+
+	// Verify Get script inspects all triggers and reads resident task settings.
+	for _, needle := range []string{
+		"@($task.Triggers)",
+		"logon_and_interval",
+		"multiple_instances",
+		"execution_time_limit",
+		"hidden",
+		"priority",
+		"disallow_start_on_batteries",
+		"stop_if_going_on_batteries",
+	} {
+		if !strings.Contains(psGetScheduledTaskScript, needle) {
+			t.Fatalf("get script missing %q", needle)
+		}
+	}
+
+	// Verify Upsert script supports logon_and_interval and resident settings.
+	for _, needle := range []string{
+		"logon_and_interval",
+		"WindowsIdentity",
+		"MultipleInstances",
+		"XmlConvert",
+		"Priority",
+		"Hidden",
+		"AllowStartIfOnBatteries",
+		"DontStopIfGoingOnBatteries",
+	} {
+		if !strings.Contains(psUpsertScheduledTaskScript, needle) {
+			t.Fatalf("upsert script missing %q", needle)
+		}
+	}
 }
 
 func TestDefaultPowerShellRunnerNoHangAndInjectionSafe(t *testing.T) {

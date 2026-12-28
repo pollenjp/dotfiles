@@ -179,3 +179,115 @@ func TestScheduledTaskNormalizationHashAndParse(t *testing.T) {
 		t.Fatalf("unexpected summary:\n%s", summary)
 	}
 }
+
+func TestScheduledTaskRootPathSIDCompositeTriggerAndResidentSettings(t *testing.T) {
+	if got := NormalizeTaskPath(`\`); got != `\` {
+		t.Fatalf("root task_path '\\' must stay '\\', got %q", got)
+	}
+	if got := NormalizeTaskPath("/"); got != `\` {
+		t.Fatalf("root task_path '/' must normalize to '\\', got %q", got)
+	}
+
+	// ResolveTaskName with and without SID (avoid double hyphen)
+	if got, err := ResolveTaskName("cc-pages-serve", false, "S-1-5-21-1"); err != nil || got != "cc-pages-serve" {
+		t.Fatalf("ResolveTaskName(false) mismatch: got=%q err=%v", got, err)
+	}
+	if got, err := ResolveTaskName("cc-pages-serve", true, "S-1-5-21-1000-1001"); err != nil || got != "cc-pages-serve-S-1-5-21-1000-1001" {
+		t.Fatalf("ResolveTaskName(true) mismatch: got=%q err=%v", got, err)
+	}
+	if got, err := ResolveTaskName("cc-pages-serve-", true, "S-1-5-21-1000-1001"); err != nil || got != "cc-pages-serve-S-1-5-21-1000-1001" {
+		t.Fatalf("ResolveTaskName(trailing hyphen) mismatch: got=%q err=%v", got, err)
+	}
+	if _, err := ResolveTaskName("cc-pages-serve", true, ""); err == nil {
+		t.Fatal("expected error when append_user_sid=true and SID is empty")
+	}
+	if _, err := ResolveTaskName("-", true, "S-1-5-21-1"); err == nil {
+		t.Fatal("expected error when prefix is empty after stripping hyphen")
+	}
+
+	// NormalizeExecutionTimeLimit & NormalizeMultipleInstances
+	if got, err := NormalizeExecutionTimeLimit("P0D"); err != nil || got != "PT0S" {
+		t.Fatalf("expected P0D -> PT0S, got %q err=%v", got, err)
+	}
+	if got, err := NormalizeExecutionTimeLimit("P3D"); err != nil || got != "PT72H" {
+		t.Fatalf("expected P3D -> PT72H, got %q err=%v", got, err)
+	}
+	if got, err := NormalizeExecutionTimeLimit("pt1h30m"); err != nil || got != "PT1H30M" {
+		t.Fatalf("expected pt1h30m -> PT1H30M, got %q err=%v", got, err)
+	}
+	if _, err := NormalizeExecutionTimeLimit("PT"); err == nil {
+		t.Fatal("expected invalid duration PT to fail")
+	}
+	if got, err := NormalizeMultipleInstances("2"); err != nil || got != "IgnoreNew" {
+		t.Fatalf("expected numeric MultipleInstances 2 -> IgnoreNew, got %q err=%v", got, err)
+	}
+	if _, err := NormalizeMultipleInstances("InvalidPolicy"); err == nil {
+		t.Fatal("expected invalid MultipleInstances to fail")
+	}
+
+	// Full cc-pages resident spec at root path "\"
+	spec, err := NormalizeScheduledTaskSpec(ScheduledTaskSpec{
+		TaskName:                 "cc-pages-serve-S-1-5-21-1000-1001",
+		TaskPath:                 `\`,
+		Execute:                  `C:\Windows\System32\conhost.exe`,
+		Arguments:                `--headless "C:\Users\example\AppData\Local\dotfiles\bin\cc-pages.exe" serve`,
+		TriggerType:              TriggerLogonAndInterval,
+		IntervalMinutes:          1,
+		Description:              "cc-pages serve",
+		Enabled:                  true,
+		MultipleInstances:        "IgnoreNew",
+		ExecutionTimeLimit:       "PT0S",
+		Hidden:                   true,
+		Priority:                 5,
+		DisallowStartOnBatteries: false,
+		StopIfGoingOnBatteries:   false,
+	})
+	if err != nil {
+		t.Fatalf("NormalizeScheduledTaskSpec(cc-pages) failed: %v", err)
+	}
+
+	// ParseTaskGetResponse with uppercase C:\WINDOWS execute path should produce identical SpecSHA256
+	rawWin := `{"found":true,"task_name":"cc-pages-serve-S-1-5-21-1000-1001","task_path":"\\","execute":"C:\\WINDOWS\\System32\\conhost.exe","arguments":"--headless \"C:\\Users\\example\\AppData\\Local\\dotfiles\\bin\\cc-pages.exe\" serve","working_dir":"","trigger_type":"logon_and_interval","daily_time":"","interval_minutes":1,"description":"cc-pages serve","enabled":true,"multiple_instances":"IgnoreNew","execution_time_limit":"PT0S","hidden":true,"priority":5,"disallow_start_on_batteries":false,"stop_if_going_on_batteries":false}`
+	parsed, found, err := ParseTaskGetResponse(rawWin)
+	if err != nil || !found {
+		t.Fatalf("ParseTaskGetResponse(cc-pages) failed: found=%v err=%v", found, err)
+	}
+	if SpecSHA256(parsed) != SpecSHA256(spec) {
+		t.Fatalf("expected case-insensitive Execute match for cc-pages:\nparsed:\n%s\nwant:\n%s", FormatTaskSpecSummary(parsed), FormatTaskSpecSummary(spec))
+	}
+
+	// Changing any resident setting changes SpecSHA256 (detects GUI drift)
+	drifted := parsed
+	drifted.Priority = 7
+	if SpecSHA256(drifted) == SpecSHA256(spec) {
+		t.Fatal("expected priority drift to change SpecSHA256")
+	}
+	drifted = parsed
+	drifted.ExecutionTimeLimit = "PT72H"
+	if SpecSHA256(drifted) == SpecSHA256(spec) {
+		t.Fatal("expected execution_time_limit drift to change SpecSHA256")
+	}
+	drifted = parsed
+	drifted.Hidden = false
+	if SpecSHA256(drifted) == SpecSHA256(spec) {
+		t.Fatal("expected hidden drift to change SpecSHA256")
+	}
+	drifted = parsed
+	drifted.DisallowStartOnBatteries = true
+	if SpecSHA256(drifted) == SpecSHA256(spec) {
+		t.Fatal("expected battery setting drift to change SpecSHA256")
+	}
+
+	// Validation errors for logon_and_interval without interval_minutes and bad priority
+	for _, bad := range []ScheduledTaskSpec{
+		{TaskName: "ok", Execute: "a.exe", TriggerType: TriggerLogonAndInterval, IntervalMinutes: 0},
+		{TaskName: "ok", Execute: "a.exe", TriggerType: TriggerLogon, Priority: 11},
+		{TaskName: "ok", Execute: "a.exe", TriggerType: TriggerLogon, Priority: -1},
+		{TaskName: "ok", Execute: "a.exe", TriggerType: TriggerLogon, ExecutionTimeLimit: "not-a-duration"},
+		{TaskName: "ok", Execute: "a.exe", TriggerType: TriggerLogon, MultipleInstances: "Bogus"},
+	} {
+		if _, err := NormalizeScheduledTaskSpec(bad); err == nil {
+			t.Fatalf("expected validation error for %+v", bad)
+		}
+	}
+}

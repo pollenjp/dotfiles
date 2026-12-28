@@ -1,8 +1,12 @@
 package backend
 
 import (
+	"context"
+	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseAndFormatJSONObject(t *testing.T) {
@@ -319,6 +323,69 @@ func TestCompareVersionAndPolicyValidation(t *testing.T) {
 	} {
 		if _, err := ParseVersion(invalid); err == nil {
 			t.Errorf("expected ParseVersion(%q) to fail", invalid)
+		}
+	}
+}
+
+func TestExtractVersionFromOutputAndDefaultCommandRunner(t *testing.T) {
+	cases := []struct {
+		name   string
+		raw    string
+		want   string
+		wantOK bool
+	}{
+		{name: "plain_semver", raw: "1.6.4\r\n", want: "1.6.4", wantOK: true},
+		{name: "leading_v", raw: "v1.6.4\n", want: "1.6.4", wantOK: true},
+		{name: "tool_prefix", raw: "agy 1.6.4 (abc123)\n", want: "1.6.4", wantOK: true},
+		{name: "banner_with_standalone_line", raw: "Antigravity CLI\n1.6.4\n", want: "1.6.4", wantOK: true},
+		{name: "four_part_version", raw: "version=10.4.0.0\n", want: "10.4.0.0", wantOK: true},
+		{name: "prerelease_version", raw: "cli version v2.0.0-rc.1+build.42\n", want: "2.0.0-rc.1+build.42", wantOK: true},
+		{name: "skip_invalid_token_take_next", raw: "bad 1.2.3- good 1.6.4\n", want: "1.6.4", wantOK: true},
+		{name: "reject_date_only", raw: "2026-12-28\n", want: "", wantOK: false},
+		{name: "reject_integer_only", raw: "42\n", want: "", wantOK: false},
+		{name: "reject_empty", raw: "   \n", want: "", wantOK: false},
+		{name: "reject_glued_identifier", raw: "foo1.2.3\n", want: "", wantOK: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := ExtractVersionFromOutput(tc.raw)
+			if ok != tc.wantOK || got != tc.want {
+				t.Fatalf("ExtractVersionFromOutput(%q) = (%q, %v), want (%q, %v)", tc.raw, got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+
+	// DefaultCommandRunner validation and context cancellation
+	if _, err := DefaultCommandRunner(context.Background(), nil); err == nil {
+		t.Fatal("expected error for empty argv")
+	}
+	if _, err := DefaultCommandRunner(context.Background(), []string{"   "}); err == nil {
+		t.Fatal("expected error for blank executable")
+	}
+
+	// Verify direct execution without shell interpretation (metacharacters passed literally)
+	if runtime.GOOS != "windows" {
+		if echoPath, err := exec.LookPath("echo"); err == nil {
+			out, err := DefaultCommandRunner(context.Background(), []string{echoPath, "1.6.4;echo_injected"})
+			if err != nil {
+				t.Fatalf("DefaultCommandRunner(echo) failed: %v", err)
+			}
+			if strings.TrimSpace(out) != "1.6.4;echo_injected" {
+				t.Fatalf("expected literal argument without shell expansion, got %q", out)
+			}
+		}
+
+		// Verify canceled context aborts immediately
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := DefaultCommandRunner(canceledCtx, []string{"sleep", "10"}); err == nil {
+			t.Fatal("expected error on canceled context")
+		}
+		// Verify short timeout aborts promptly
+		timeoutCtx, timeoutCancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer timeoutCancel()
+		if _, err := DefaultCommandRunner(timeoutCtx, []string{"sleep", "5"}); err == nil {
+			t.Fatal("expected timeout error")
 		}
 	}
 }

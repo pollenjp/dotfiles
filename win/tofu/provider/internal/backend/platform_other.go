@@ -2,7 +2,10 @@
 
 package backend
 
-import "context"
+import (
+	"context"
+	"os/user"
+)
 
 func newPlatformEnvStore() EnvStore {
 	return NewMemoryEnvStore(nil)
@@ -26,4 +29,11 @@ func defaultMsiLookup(_ context.Context) ([]MsiProduct, error) {
 
 func newPlatformTaskSchedulerClient() TaskSchedulerClient {
 	return NewMemoryTaskSchedulerClient(nil)
+}
+
+func newPlatformCurrentUserSID() (string, error) {
+	if u, err := user.Current(); err == nil && u != nil && u.Uid != "" {
+		return "S-1-5-21-0-0-0-" + u.Uid, nil
+	}
+	return "S-1-5-21-0-0-0-1000", nil
 }

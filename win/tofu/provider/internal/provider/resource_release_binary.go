@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -25,7 +26,10 @@ import (
 	"github.com/pollenjp/dotfiles/win/tofu/provider/internal/backend"
 )
 
-const releaseMetaFilename = ".dotfiles-release-meta.json"
+const (
+	releaseMetaFilename = ".dotfiles-release-meta.json"
+	releaseMetaPrefix   = ".dotfiles-release-meta-"
+)
 
 var (
 	_ resource.Resource               = &ReleaseBinaryResource{}
@@ -46,6 +50,7 @@ type releaseBinaryModel struct {
 	URL                 types.String `tfsdk:"url"`
 	SHA256              types.String `tfsdk:"sha256"`
 	InstallDir          types.String `tfsdk:"install_dir"`
+	SharedDir           types.Bool   `tfsdk:"shared_dir"`
 	ArchiveFormat       types.String `tfsdk:"archive_format"`
 	ExpectedFiles       types.List   `tfsdk:"expected_files"`
 	ShimDir             types.String `tfsdk:"shim_dir"`
@@ -106,6 +111,12 @@ func (r *ReleaseBinaryResource) Schema(_ context.Context, _ resource.SchemaReque
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
+			},
+			"shared_dir": schema.BoolAttribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(false),
+				Description: "When true, treat install_dir as a shared directory containing other tools: only deploy/track/remove expected_files and a per-tool metadata file (.dotfiles-release-meta-<name>.json) without touching sibling files or removing install_dir itself.",
 			},
 			"archive_format": schema.StringAttribute{
 				Optional:    true,
@@ -198,6 +209,23 @@ func (r *ReleaseBinaryResource) ModifyPlan(ctx context.Context, req resource.Mod
 			resp.Diagnostics.AddError("Invalid archive_format", "archive_format must be 'zip' or 'raw'")
 		}
 	}
+	if !plan.SharedDir.IsNull() && !plan.SharedDir.IsUnknown() && plan.SharedDir.ValueBool() {
+		if plan.ExpectedFiles.IsNull() {
+			resp.Diagnostics.AddError("Invalid shared_dir configuration", "expected_files must contain at least one relative file path when shared_dir is true")
+			return
+		}
+		if !plan.ExpectedFiles.IsUnknown() {
+			expected := listStrings(ctx, plan.ExpectedFiles)
+			if len(expected) == 0 {
+				resp.Diagnostics.AddError("Invalid shared_dir configuration", "expected_files must contain at least one relative file path when shared_dir is true")
+				return
+			}
+			if _, err := canonicalExpectedFiles(expected); err != nil {
+				resp.Diagnostics.AddError("Invalid expected_files entry", err.Error())
+				return
+			}
+		}
+	}
 }
 
 func (r *ReleaseBinaryResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -209,16 +237,35 @@ func (r *ReleaseBinaryResource) Create(ctx context.Context, req resource.CreateR
 
 	expected := listStrings(ctx, plan.ExpectedFiles)
 	installDir := plan.InstallDir.ValueString()
+	sharedDir := plan.SharedDir.ValueBool()
+	toolName := plan.Name.ValueString()
+
+	if sharedDir {
+		if len(expected) == 0 {
+			resp.Diagnostics.AddError("Invalid shared_dir configuration", "expected_files must contain at least one relative file path when shared_dir is true")
+			return
+		}
+		if _, err := canonicalExpectedFiles(expected); err != nil {
+			resp.Diagnostics.AddError("Invalid expected_files entry", err.Error())
+			return
+		}
+	}
 
 	// Check if an unmanaged (pre-existing) installation already satisfies expected_files.
-	_, metaErr := readReleaseMeta(installDir)
+	_, metaErr := readReleaseMeta(installDir, toolName, sharedDir)
 	if metaErr != nil && len(expected) > 0 && allFilesExist(installDir, expected) {
-		deployed, err := listDeployedFiles(installDir)
+		var deployed []string
+		var err error
+		if sharedDir {
+			deployed, err = canonicalExpectedFiles(expected)
+		} else {
+			deployed, err = listDeployedFiles(installDir)
+		}
 		if err != nil {
 			resp.Diagnostics.AddError("Scan install_dir failed", err.Error())
 			return
 		}
-		plan.ID = types.StringValue(plan.Name.ValueString() + ":" + installDir)
+		plan.ID = types.StringValue(toolName + ":" + installDir)
 		plan.Origin = types.StringValue("adopted")
 		plan.InstalledSHA256 = types.StringValue(strings.ToLower(plan.SHA256.ValueString()))
 		deployedList, diags := types.ListValueFrom(ctx, types.StringType, deployed)
@@ -234,7 +281,7 @@ func (r *ReleaseBinaryResource) Create(ctx context.Context, req resource.CreateR
 		return
 	}
 
-	plan.ID = types.StringValue(plan.Name.ValueString() + ":" + installDir)
+	plan.ID = types.StringValue(toolName + ":" + installDir)
 	plan.Origin = types.StringValue("installed")
 	plan.InstalledSHA256 = types.StringValue(strings.ToLower(plan.SHA256.ValueString()))
 	deployedList, diags := types.ListValueFrom(ctx, types.StringType, deployed)
@@ -250,6 +297,9 @@ func (r *ReleaseBinaryResource) Read(ctx context.Context, req resource.ReadReque
 		return
 	}
 	installDir := state.InstallDir.ValueString()
+	sharedDir := state.SharedDir.ValueBool()
+	toolName := state.Name.ValueString()
+
 	info, err := os.Stat(installDir)
 	if err != nil || !info.IsDir() {
 		resp.State.RemoveResource(ctx)
@@ -260,7 +310,7 @@ func (r *ReleaseBinaryResource) Read(ctx context.Context, req resource.ReadReque
 		resp.State.RemoveResource(ctx)
 		return
 	}
-	if meta, err := readReleaseMeta(installDir); err == nil {
+	if meta, err := readReleaseMeta(installDir, toolName, sharedDir); err == nil {
 		state.InstalledSHA256 = types.StringValue(meta.SHA256)
 	}
 	if shim := shimPath(&state); shim != "" {
@@ -269,7 +319,12 @@ func (r *ReleaseBinaryResource) Read(ctx context.Context, req resource.ReadReque
 			return
 		}
 	}
-	deployed, err := listDeployedFiles(installDir)
+	var deployed []string
+	if sharedDir {
+		deployed, err = canonicalExpectedFiles(expected)
+	} else {
+		deployed, err = listDeployedFiles(installDir)
+	}
 	if err != nil {
 		resp.Diagnostics.AddError("Scan install_dir failed", err.Error())
 		return
@@ -288,11 +343,43 @@ func (r *ReleaseBinaryResource) Update(ctx context.Context, req resource.UpdateR
 		return
 	}
 	expected := listStrings(ctx, plan.ExpectedFiles)
+	sharedDir := plan.SharedDir.ValueBool()
+	if sharedDir {
+		if len(expected) == 0 {
+			resp.Diagnostics.AddError("Invalid shared_dir configuration", "expected_files must contain at least one relative file path when shared_dir is true")
+			return
+		}
+		if _, err := canonicalExpectedFiles(expected); err != nil {
+			resp.Diagnostics.AddError("Invalid expected_files entry", err.Error())
+			return
+		}
+	}
+
 	deployed, err := r.deployArtifact(ctx, &plan, expected)
 	if err != nil {
 		resp.Diagnostics.AddError("Update release_binary failed", err.Error())
 		return
 	}
+
+	// In shared_dir mode, prune any previously managed files that are no longer in expected_files
+	// without touching sibling tools or install_dir itself.
+	if sharedDir {
+		newSet := make(map[string]struct{}, len(deployed))
+		for _, f := range deployed {
+			newSet[f] = struct{}{}
+		}
+		installDir := plan.InstallDir.ValueString()
+		for _, prev := range listStrings(ctx, state.DeployedFiles) {
+			if _, keep := newSet[prev]; keep {
+				continue
+			}
+			if p, joinErr := safeJoin(installDir, prev); joinErr == nil {
+				_ = os.Remove(p)
+				pruneEmptyParentsUnder(filepath.Dir(p), installDir)
+			}
+		}
+	}
+
 	// If shim path changed, remove old shim.
 	oldShim := shimPath(&state)
 	newShim := shimPath(&plan)
@@ -329,7 +416,34 @@ func (r *ReleaseBinaryResource) Delete(ctx context.Context, req resource.DeleteR
 			return
 		}
 	}
-	if err := os.RemoveAll(state.InstallDir.ValueString()); err != nil {
+
+	installDir := state.InstallDir.ValueString()
+	if state.SharedDir.ValueBool() {
+		managed := listStrings(ctx, state.DeployedFiles)
+		if len(managed) == 0 {
+			managed = listStrings(ctx, state.ExpectedFiles)
+		}
+		for _, rel := range managed {
+			p, err := safeJoin(installDir, rel)
+			if err != nil {
+				resp.Diagnostics.AddError("Invalid managed file path", err.Error())
+				return
+			}
+			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+				resp.Diagnostics.AddError("Remove managed file failed", fmt.Sprintf("remove %s: %v", p, err))
+				return
+			}
+			pruneEmptyParentsUnder(filepath.Dir(p), installDir)
+		}
+		metaPath := filepath.Join(installDir, releaseMetaFilenameFor(state.Name.ValueString(), true))
+		if err := os.Remove(metaPath); err != nil && !os.IsNotExist(err) {
+			resp.Diagnostics.AddError("Remove release metadata failed", err.Error())
+			return
+		}
+		return
+	}
+
+	if err := os.RemoveAll(installDir); err != nil {
 		resp.Diagnostics.AddError("Remove install_dir failed", err.Error())
 	}
 }
@@ -394,27 +508,43 @@ func (r *ReleaseBinaryResource) deployArtifact(ctx context.Context, plan *releas
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(stageDir, releaseMetaFilename), append(metaBytes, '\n'), 0o644); err != nil {
-		return nil, err
-	}
+	metaPayload := append(metaBytes, '\n')
+	sharedDir := plan.SharedDir.ValueBool()
+	metaName := releaseMetaFilenameFor(plan.Name.ValueString(), sharedDir)
 
-	// Swap stageDir into installDir safely.
-	backupDir := ""
-	if _, statErr := os.Stat(installDir); statErr == nil {
-		backupDir = installDir + ".old"
-		_ = os.RemoveAll(backupDir)
-		if err := os.Rename(installDir, backupDir); err != nil {
-			return nil, fmt.Errorf("move old install_dir aside: %w", err)
+	var deployed []string
+	if sharedDir {
+		deployed, err = deploySharedFiles(stageDir, installDir, expected, metaName, metaPayload)
+		if err != nil {
+			return nil, err
 		}
-	}
-	if err := os.Rename(stageDir, installDir); err != nil {
+	} else {
+		if err := os.WriteFile(filepath.Join(stageDir, metaName), metaPayload, 0o644); err != nil {
+			return nil, err
+		}
+
+		// Swap stageDir into installDir safely.
+		backupDir := ""
+		if _, statErr := os.Stat(installDir); statErr == nil {
+			backupDir = installDir + ".old"
+			_ = os.RemoveAll(backupDir)
+			if err := os.Rename(installDir, backupDir); err != nil {
+				return nil, fmt.Errorf("move old install_dir aside: %w", err)
+			}
+		}
+		if err := os.Rename(stageDir, installDir); err != nil {
+			if backupDir != "" {
+				_ = os.Rename(backupDir, installDir)
+			}
+			return nil, fmt.Errorf("move stage into install_dir: %w", err)
+		}
 		if backupDir != "" {
-			_ = os.Rename(backupDir, installDir)
+			_ = os.RemoveAll(backupDir)
 		}
-		return nil, fmt.Errorf("move stage into install_dir: %w", err)
-	}
-	if backupDir != "" {
-		_ = os.RemoveAll(backupDir)
+		deployed, err = listDeployedFiles(installDir)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	if shim := shimPath(plan); shim != "" {
@@ -438,7 +568,7 @@ func (r *ReleaseBinaryResource) deployArtifact(ctx context.Context, plan *releas
 		}
 	}
 
-	return listDeployedFiles(installDir)
+	return deployed, nil
 }
 
 func (r *ReleaseBinaryResource) fetchURL(ctx context.Context, rawURL string) ([]byte, error) {
@@ -534,9 +664,188 @@ func safeJoin(root, rel string) (string, error) {
 	return full, nil
 }
 
-func readReleaseMeta(installDir string) (releaseMeta, error) {
+func sanitizeMetaName(name string) string {
+	trimmed := strings.TrimSpace(name)
+	var b strings.Builder
+	for _, r := range trimmed {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	out := strings.Trim(b.String(), ".")
+	if out == "" {
+		return "tool"
+	}
+	return out
+}
+
+func releaseMetaFilenameFor(name string, sharedDir bool) string {
+	if !sharedDir {
+		return releaseMetaFilename
+	}
+	return releaseMetaPrefix + sanitizeMetaName(name) + ".json"
+}
+
+func isReleaseMetaFile(rel string) bool {
+	base := filepath.Base(filepath.FromSlash(rel))
+	if base == releaseMetaFilename {
+		return true
+	}
+	return strings.HasPrefix(base, releaseMetaPrefix) && strings.HasSuffix(base, ".json")
+}
+
+func canonicalExpectedFiles(expected []string) ([]string, error) {
+	seen := make(map[string]struct{}, len(expected))
+	files := make([]string, 0, len(expected))
+	for _, rel := range expected {
+		if rel == "" || strings.Contains(rel, ":") || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, `\`) {
+			return nil, fmt.Errorf("unsafe expected_files entry %q: path traversal or absolute path not allowed", rel)
+		}
+		cleanRel := filepath.Clean(filepath.FromSlash(rel))
+		if cleanRel == "." || cleanRel == ".." || strings.HasPrefix(cleanRel, ".."+string(filepath.Separator)) {
+			return nil, fmt.Errorf("unsafe expected_files entry %q: path escapes install_dir", rel)
+		}
+		slash := filepath.ToSlash(cleanRel)
+		if _, dup := seen[slash]; dup {
+			continue
+		}
+		seen[slash] = struct{}{}
+		files = append(files, slash)
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+func deploySharedFiles(stageDir, installDir string, expected []string, metaName string, metaPayload []byte) ([]string, error) {
+	canonical, err := canonicalExpectedFiles(expected)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(installDir, 0o755); err != nil {
+		return nil, fmt.Errorf("mkdir install_dir %s: %w", installDir, err)
+	}
+	for _, rel := range canonical {
+		srcPath, err := safeJoin(stageDir, rel)
+		if err != nil {
+			return nil, err
+		}
+		dstPath, err := safeJoin(installDir, rel)
+		if err != nil {
+			return nil, err
+		}
+		content, err := os.ReadFile(srcPath)
+		if err != nil {
+			return nil, fmt.Errorf("read staged file %s: %w", srcPath, err)
+		}
+		if err := writeFileReplaceSafe(dstPath, content, 0o755); err != nil {
+			return nil, fmt.Errorf("deploy shared file %s: %w", dstPath, err)
+		}
+	}
+	metaPath := filepath.Join(installDir, metaName)
+	if err := writeFileReplaceSafe(metaPath, metaPayload, 0o644); err != nil {
+		return nil, fmt.Errorf("write release metadata %s: %w", metaPath, err)
+	}
+	return canonical, nil
+}
+
+// writeFileReplaceSafe writes content via a sibling temp file and renames it into dstPath.
+// On Windows, if dstPath is locked by a running process, moving dstPath aside to a sibling
+// backup name before renaming allows updating executables safely in place.
+func writeFileReplaceSafe(dstPath string, content []byte, perm os.FileMode) error {
+	dir := filepath.Dir(dstPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	sweepOldReplacedFiles(dstPath)
+
+	tmpFile, err := os.CreateTemp(dir, ".windotfiles-tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmpFile.Name()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmpFile.Write(content); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		return err
+	}
+	_ = os.Chmod(tmpPath, perm)
+
+	if err := os.Rename(tmpPath, dstPath); err == nil {
+		cleanupTmp = false
+		return nil
+	} else if _, statErr := os.Stat(dstPath); os.IsNotExist(statErr) {
+		return err
+	}
+
+	// Destination already exists (and direct overwrite rename failed, e.g. Windows running exe).
+	oldPath := fmt.Sprintf("%s.windotfiles-old-%d", dstPath, time.Now().UnixNano())
+	for i := 1; i < 100; i++ {
+		if _, statErr := os.Stat(oldPath); os.IsNotExist(statErr) {
+			break
+		}
+		oldPath = fmt.Sprintf("%s.windotfiles-old-%d-%d", dstPath, time.Now().UnixNano(), i)
+	}
+	if err := os.Rename(dstPath, oldPath); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, dstPath); err != nil {
+		_ = os.Rename(oldPath, dstPath)
+		return err
+	}
+	cleanupTmp = false
+	_ = os.Remove(oldPath)
+	return nil
+}
+
+func sweepOldReplacedFiles(dstPath string) {
+	dir := filepath.Dir(dstPath)
+	prefix := filepath.Base(dstPath) + ".windotfiles-old-"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), prefix) {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
+func pruneEmptyParentsUnder(dir, stopAt string) {
+	absStop, err := filepath.Abs(stopAt)
+	if err != nil {
+		return
+	}
+	cur, err := filepath.Abs(dir)
+	if err != nil {
+		return
+	}
+	for cur != absStop && strings.HasPrefix(cur, absStop+string(filepath.Separator)) {
+		if err := os.Remove(cur); err != nil {
+			break
+		}
+		next := filepath.Dir(cur)
+		if next == cur {
+			break
+		}
+		cur = next
+	}
+}
+
+func readReleaseMeta(installDir, name string, sharedDir bool) (releaseMeta, error) {
 	var m releaseMeta
-	b, err := os.ReadFile(filepath.Join(installDir, releaseMetaFilename))
+	b, err := os.ReadFile(filepath.Join(installDir, releaseMetaFilenameFor(name, sharedDir)))
 	if err != nil {
 		return m, err
 	}
@@ -571,7 +880,7 @@ func listDeployedFiles(root string) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		if rel == releaseMetaFilename {
+		if isReleaseMetaFile(rel) {
 			return nil
 		}
 		files = append(files, filepath.ToSlash(rel))

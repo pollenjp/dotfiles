@@ -198,6 +198,7 @@ resource "windotfiles_release_binary" "cc_pages" {
   url            = local.cc_pages_zip_url
   sha256         = local.cc_pages_effective_sha256
   install_dir    = local.cc_pages_install_dir
+  shared_dir     = true
   archive_format = "zip"
   expected_files = ["cc-pages.exe"]
 }
@@ -216,14 +217,22 @@ resource "windotfiles_managed_file" "cc_pages_config" {
 }
 
 resource "windotfiles_scheduled_task" "cc_pages" {
-  count        = local.manage_cc_pages ? 1 : 0
-  task_name    = var.cc_pages_task_name
-  task_path    = "\\dotfiles\\"
-  execute      = "${var.system_root}\\System32\\conhost.exe"
-  arguments    = "--headless \"${windotfiles_release_binary.cc_pages[0].install_dir}\\cc-pages.exe\" serve"
-  trigger_type = "logon"
-  description  = "cc-pages serve (managed by OpenTofu)"
-  enabled      = true
+  count                           = local.manage_cc_pages ? 1 : 0
+  task_name                       = var.cc_pages_task_name
+  append_user_sid                 = true
+  task_path                       = "\\"
+  execute                         = "${var.system_root}\\System32\\conhost.exe"
+  arguments                       = "--headless \"${windotfiles_release_binary.cc_pages[0].install_dir}\\cc-pages.exe\" serve"
+  trigger_type                    = "logon_and_interval"
+  interval_minutes                = 1
+  multiple_instances              = "IgnoreNew"
+  execution_time_limit            = "PT0S"
+  hidden                          = true
+  priority                        = 5
+  allow_start_if_on_batteries     = true
+  dont_stop_if_going_on_batteries = true
+  description                     = local.cc_pages_task_description
+  enabled                         = true
 
   depends_on = [windotfiles_release_binary.cc_pages]
 }
@@ -233,12 +242,13 @@ resource "windotfiles_scheduled_task" "cc_pages" {
 # ---------------------------------------------------------------------------
 
 resource "windotfiles_winget_package" "packages" {
-  for_each       = local.active_winget_packages
-  package_id     = each.value.package_id
-  version        = each.value.version
-  version_policy = each.value.version_policy
-  source         = each.value.source
-  scope          = each.value.scope
+  for_each        = local.active_winget_packages
+  package_id      = each.value.package_id
+  version         = each.value.version
+  version_policy  = each.value.version_policy
+  version_command = each.value.version_command
+  source          = each.value.source
+  scope           = each.value.scope
 }
 
 # ---------------------------------------------------------------------------

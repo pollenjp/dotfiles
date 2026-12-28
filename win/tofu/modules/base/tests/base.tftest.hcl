@@ -550,6 +550,17 @@ run "tier2_winget_packages_in_all_group_activate_all_17_packages" {
 
   assert {
     condition = (
+      windotfiles_winget_package.packages["agy"].version_command == tolist(["agy", "--version"])
+      && windotfiles_winget_package.packages["t3-code"].version_command == null
+      && windotfiles_winget_package.packages["thorium"].version_command == null
+      && windotfiles_winget_package.packages["orca"].version_command == null
+      && windotfiles_winget_package.packages["fzf"].version_command == null
+    )
+    error_message = "agy のみ実バイナリ版参照の version_command = [\"agy\", \"--version\"] を持ち、他パッケージは null のはず"
+  }
+
+  assert {
+    condition = (
       windotfiles_winget_package.packages["orca"].package_id == "StablyAI.Orca"
       && windotfiles_winget_package.packages["orca"].scope == ""
       && windotfiles_winget_package.packages["orca"].source == "winget"
@@ -755,26 +766,38 @@ run "phase3c_cc_pages_binary_path_config_and_task" {
       && can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", windotfiles_release_binary.cc_pages[0].version))
       && can(regex("^[0-9a-f]{64}$", windotfiles_release_binary.cc_pages[0].sha256))
       && strcontains(windotfiles_release_binary.cc_pages[0].url, "cc-pages-windows-arm64.zip")
-      && windotfiles_release_binary.cc_pages[0].install_dir == "C:\\Users\\example\\AppData\\Local\\Programs\\cc-pages"
+      && windotfiles_release_binary.cc_pages[0].install_dir == "C:\\Users\\example\\AppData\\Local\\dotfiles\\bin"
+      && windotfiles_release_binary.cc_pages[0].shared_dir == true
     )
-    error_message = "cc-pages バイナリが win/pins.json の指定 arch から解決されるはず"
+    error_message = "cc-pages バイナリが win/pins.json の指定 arch から解決され、共有 dotfiles\\bin 配下に構成されるはず"
   }
 
   assert {
     condition = (
       length(windotfiles_user_path.cc_pages) == 1
+      && windotfiles_user_path.cc_pages[0].entry == "C:\\Users\\example\\AppData\\Local\\dotfiles\\bin"
       && windotfiles_user_path.cc_pages[0].position == "append"
       && length(windotfiles_managed_file.cc_pages_config) == 1
       && windotfiles_managed_file.cc_pages_config[0].path == "C:\\Users\\example\\.config\\cc-pages\\config.toml"
       && windotfiles_managed_file.cc_pages_config[0].content == "addr = \"127.0.0.1:7778\"\n"
       && length(windotfiles_scheduled_task.cc_pages) == 1
       && windotfiles_scheduled_task.cc_pages[0].task_name == "cc-pages-serve"
+      && windotfiles_scheduled_task.cc_pages[0].append_user_sid == true
+      && windotfiles_scheduled_task.cc_pages[0].task_path == "\\"
       && windotfiles_scheduled_task.cc_pages[0].execute == "C:\\Windows\\System32\\conhost.exe"
-      && windotfiles_scheduled_task.cc_pages[0].trigger_type == "logon"
-      && strcontains(windotfiles_scheduled_task.cc_pages[0].arguments, "--headless ")
-      && strcontains(windotfiles_scheduled_task.cc_pages[0].arguments, "cc-pages.exe\" serve")
+      && windotfiles_scheduled_task.cc_pages[0].arguments == "--headless \"C:\\Users\\example\\AppData\\Local\\dotfiles\\bin\\cc-pages.exe\" serve"
+      && windotfiles_scheduled_task.cc_pages[0].trigger_type == "logon_and_interval"
+      && windotfiles_scheduled_task.cc_pages[0].interval_minutes == 1
+      && windotfiles_scheduled_task.cc_pages[0].multiple_instances == "IgnoreNew"
+      && windotfiles_scheduled_task.cc_pages[0].execution_time_limit == "PT0S"
+      && windotfiles_scheduled_task.cc_pages[0].hidden == true
+      && windotfiles_scheduled_task.cc_pages[0].priority == 5
+      && windotfiles_scheduled_task.cc_pages[0].allow_start_if_on_batteries == true
+      && windotfiles_scheduled_task.cc_pages[0].dont_stop_if_going_on_batteries == true
+      && windotfiles_scheduled_task.cc_pages[0].description == "cc-pages serve (dotfiles の runner の手順 cc-pages が置く。win/README.md の「cc-pages」)"
+      && windotfiles_scheduled_task.cc_pages[0].enabled == true
     )
-    error_message = "cc-pages の PATH・config.toml・スケジュールタスクが揃って構成されるはず"
+    error_message = "cc-pages の PATH・config.toml・ルート常駐スケジュールタスク (SID 付き・logon+1分監視・常駐設定) が揃って構成されるはず"
   }
 }
 
