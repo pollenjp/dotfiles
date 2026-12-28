@@ -4,6 +4,7 @@
 //! (spec: agent-skills-private の `docs/superpowers/specs/2026-11-15-windows-herdr-app-hc-design.md` の §6.6)。道具の crate は
 //! `cfg(windows)` を書かずに、ここの関数を使う。private な足し分 (agent-skills-private、旧 claude-skills) があるかは [`extras`] で見る。
 
+pub mod agent_level;
 pub mod exit;
 pub mod extras;
 pub mod fs;

@@ -11,7 +11,7 @@ use crate::{Error, Result};
 pub const HUB_TOML: &str = "hub.toml";
 
 /// `hub.toml` のトップレベルで許可する鍵。
-pub const TOP_KEYS: [&str; 4] = ["default_machine", "auto", "child", "handoff"];
+pub const TOP_KEYS: [&str; 5] = ["default_machine", "auto", "child", "handoff", "levels"];
 
 /// `[handoff]` に書ける鍵。
 pub const HANDOFF_KEYS: [&str; 9] = [
@@ -52,6 +52,8 @@ pub enum HubCli {
 }
 
 impl HubCli {
+    pub const ALL: [Self; 3] = [Self::Claude, Self::Agy, Self::Codex];
+
     pub fn parse(v: &str) -> Option<Self> {
         match v {
             "claude" => Some(Self::Claude),
@@ -337,7 +339,7 @@ pub fn validate_top_keys(table: &toml::Table, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// `hub.toml` を読み込み、トップレベルの許可キー (`default_machine`・`auto`・`child`・`handoff`) を検証する。無ければ `Ok(None)`。
+/// `hub.toml` を読み込み、トップレベルのキー ([`TOP_KEYS`]) を検証する。無ければ `Ok(None)`。
 pub fn read_hub_table(path: &Path) -> Result<Option<toml::Table>> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
