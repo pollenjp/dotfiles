@@ -661,6 +661,20 @@ function Invoke-HerdrCoreUpdate {
     }
 }
 
+# herdr-core.exe update --from の結果を読み、出す行を返す。update は exe を差し替えてから core につなぎ、居なければ起こすので、core を起こせない SSH の
+# 会話で打つと、差し替えが済んでいても落ちる。断られ方は 2 つ: 昇格した会話を hc 自身が断る・ホストの値の [herdr] denySshCoreStart の権限で錠のファイルを
+# 開けない。SSH の会話で、このどちらかで落ち、置き場所の exe が新しい版になっていれば、済んだとして知らせる。ほかの失敗は例外
+function Get-HerdrCoreUpdateLine {
+    param($Update, [string]$Exe, [string]$Version, [bool]$InSsh)
+    if ($Update.ExitCode -eq 0) { return "herdr-core を $Version に差し替えた (terminal は動いたまま。署名と sha256 を確かめた)" }
+    $why = $Update.Lines -join ' '
+    $refused = $InSsh -and ($why -match 'refusing to start an elevated|cannot open core (start )?lock')
+    if (-not $refused -or (Get-HerdrAppExeVersion -Exe $Exe -Name 'hc') -cne $Version) {
+        throw "herdr-core.exe update --from が失敗した (終了コード $($Update.ExitCode)) $why"
+    }
+    "herdr-core を $Version に差し替えた (署名と sha256 を確かめた)。SSH の会話からは core を起こせないので、起こし直していない ($why)。動いている端末があれば、すぐに自分で起き直す。無ければ、デスクトップで herdr-app を開くか hc server start を打つまで起きない"
+}
+
 # <exe> --version を打って版を読む。窓を開く版の app にあたっても止まらないよう打ち切る。読めなければ $null
 function Get-HerdrAppExeVersion {
     param([string]$Exe, [string]$Name, [int]$TimeoutMs = 10000)
@@ -1062,8 +1076,7 @@ function Install-HerdrCorePackage {
         }
         if (Test-Path -LiteralPath $exe -PathType Leaf) {
             $update = Invoke-HerdrCoreUpdate -Exe $exe -From $new
-            if ($update.ExitCode -ne 0) { throw "herdr-core.exe update --from が失敗した (終了コード $($update.ExitCode)) $($update.Lines -join ' ')" }
-            Write-Host "herdr-core を $($Pins.CoreVersion) に差し替えた (terminal は動いたまま。署名と sha256 を確かめた)"
+            Write-Host (Get-HerdrCoreUpdateLine -Update $update -Exe $exe -Version $Pins.CoreVersion -InSsh ([bool]($env:SSH_CONNECTION -or $env:SSH_CLIENT)))
         } else {
             New-Item -ItemType Directory -Force $CoreDir | Out-Null
             Copy-Item -LiteralPath $new, (Join-Path $unpacked 'conpty') -Destination $CoreDir -Recurse -Force
