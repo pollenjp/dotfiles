@@ -12,7 +12,7 @@
 # ## 確かめること
 #
 #   - 定義の整合:
-#     - .github/workflows/nix.yml の重い 3 ジョブの name が nix-ci-plan.sh の HEAVY_CHECK_NAMES と一致する
+#     - .github/workflows/nix.yml の重い 6 CheckRun (eval-all-systems・check 4 シャード・closure-scan) が nix-ci-plan.sh の HEAVY_CHECK_NAMES と一致する
 #     - .pjp/mq.toml の bump_pr_patterns が nix-ci-plan.sh の BUMP_ONLY_FILES と一致する
 #   - workflow_dispatch: 常に run_heavy=true
 #   - pull_request:
@@ -21,11 +21,11 @@
 #     - nix/flake.lock 変更ありは run_heavy=true
 #     - base_ref 未指定・未解決は安全側で run_heavy=true
 #   - push (main):
-#     - 版上げ 3 ファイル (全部・一部) のみ変更かつ直前親の重い 3 ジョブがすべて completed/success なら run_heavy=false
+#     - 版上げ 3 ファイル (全部・一部) のみ変更かつ直前親の重い 6 CheckRun がすべて completed/success なら run_heavy=false
 #     - 版上げ 3 ファイルに加えて他ファイル変更ありは run_heavy=true
 #     - 差分が空 (empty commit) は安全側で run_heavy=true
 #     - before が空・オールゼロ・存在しない・HEAD の祖先でない (force push 等) ときは安全側で run_heavy=true
-#     - 直前親の重い 3 ジョブのうち 1 つでも skipped・cancelled・failure・in_progress・欠損なら run_heavy=true
+#     - 直前親の重い 6 CheckRun のうち 1 つでも skipped・cancelled・failure・in_progress・欠損 (旧単一 CheckRun のみ存在含む) なら run_heavy=true
 #     - 同一ジョブの CheckRun が複数あるとき最新 (id 最大) の結論で判定する (古い failure → 最新 success は false、古い success → 最新 failure は true)
 #     - gh api が失敗・不正 JSON・GH_REPO 未指定でも exit 0 で安全側 run_heavy=true に倒れる
 #   - 未対応イベントは安全側で run_heavy=true、--github-output で GITHUB_OUTPUT 形式に書き出される
@@ -93,18 +93,35 @@ nix_yml="${repo_root}/.github/workflows/nix.yml"
 mq_toml="${repo_root}/.pjp/mq.toml"
 
 heavy_names_ok=1
-for expected_name in "flake check (eval all-systems)" "flake check (x86_64-linux)" "閉包の脆弱性スキャン"; do
-  if ! grep -qF "name: ${expected_name}" "${nix_yml}"; then
-    ng "nix.yml に '${expected_name}' がある" "nix.yml で見つからない"
+for expected_yml_name in \
+  "flake check (eval all-systems)" \
+  "flake check (x86_64-linux / \${{ matrix.shard }})" \
+  "閉包の脆弱性スキャン"; do
+  if ! grep -qF "name: ${expected_yml_name}" "${nix_yml}"; then
+    ng "nix.yml に 'name: ${expected_yml_name}' がある" "nix.yml で見つからない"
     heavy_names_ok=0
   fi
+done
+for shard_name in "home-state" "pkgs" "scripts-1" "scripts-2"; do
+  if ! grep -qE "^[[:space:]]*-[[:space:]]*${shard_name}$" "${nix_yml}"; then
+    ng "nix.yml の matrix.shard に '${shard_name}' がある" "nix.yml で見つからない"
+    heavy_names_ok=0
+  fi
+done
+for expected_name in \
+  "flake check (eval all-systems)" \
+  "flake check (x86_64-linux / home-state)" \
+  "flake check (x86_64-linux / pkgs)" \
+  "flake check (x86_64-linux / scripts-1)" \
+  "flake check (x86_64-linux / scripts-2)" \
+  "閉包の脆弱性スキャン"; do
   if ! grep -qF "\"${expected_name}\"" "${script}"; then
     ng "nix-ci-plan.sh に '${expected_name}' がある" "nix-ci-plan.sh で見つからない"
     heavy_names_ok=0
   fi
 done
 if ((heavy_names_ok == 1)); then
-  ok "nix.yml の重い 3 ジョブ名と nix-ci-plan.sh が一致"
+  ok "nix.yml の重い 6 CheckRun 名と nix-ci-plan.sh が一致"
 fi
 
 mq_bump_line=$(grep '^bump_pr_patterns' "${mq_toml}" || true)
@@ -254,26 +271,32 @@ cat >"${all_pass_json}" <<'EOF'
 {
   "check_runs": [
     {"id": 10, "name": "flake check (eval all-systems)", "status": "completed", "conclusion": "success"},
-    {"id": 11, "name": "flake check (x86_64-linux)", "status": "completed", "conclusion": "success"},
-    {"id": 12, "name": "閉包の脆弱性スキャン", "status": "completed", "conclusion": "success"},
-    {"id": 13, "name": "lint", "status": "completed", "conclusion": "success"}
+    {"id": 11, "name": "flake check (x86_64-linux / home-state)", "status": "completed", "conclusion": "success"},
+    {"id": 12, "name": "flake check (x86_64-linux / pkgs)", "status": "completed", "conclusion": "success"},
+    {"id": 13, "name": "flake check (x86_64-linux / scripts-1)", "status": "completed", "conclusion": "success"},
+    {"id": 14, "name": "flake check (x86_64-linux / scripts-2)", "status": "completed", "conclusion": "success"},
+    {"id": 15, "name": "閉包の脆弱性スキャン", "status": "completed", "conclusion": "success"},
+    {"id": 16, "name": "lint", "status": "completed", "conclusion": "success"}
   ]
 }
 EOF
 
 FAKE_GH_RESPONSE="${all_pass_json}" run_plan "${work}/p1.out" "${work}/p1.err" \
   --repo "${r_push}" --event push --before "${base_sha}" --gh-repo "owner/demo"
-assert_run_heavy "版上げ 3 ファイルのみ + 親の重い 3 ジョブ全 success は run_heavy=false" "false" "${work}/p1.out" "${work}/p1.err"
+assert_run_heavy "版上げ 3 ファイルのみ + 親の重い 6 CheckRun 全 success は run_heavy=false" "false" "${work}/p1.out" "${work}/p1.err"
 
-# 同じジョブが re-run で失敗→成功 (id 大が success) なら false
+# 同じシャードが re-run で失敗→成功 (id 大が success) なら false
 rerun_ok_json="${work}/checks-rerun-ok.json"
 cat >"${rerun_ok_json}" <<'EOF'
 {
   "check_runs": [
-    {"id": 10, "name": "flake check (eval all-systems)", "status": "completed", "conclusion": "failure"},
-    {"id": 20, "name": "flake check (eval all-systems)", "status": "completed", "conclusion": "success"},
-    {"id": 11, "name": "flake check (x86_64-linux)", "status": "completed", "conclusion": "success"},
-    {"id": 12, "name": "閉包の脆弱性スキャン", "status": "completed", "conclusion": "success"}
+    {"id": 10, "name": "flake check (eval all-systems)", "status": "completed", "conclusion": "success"},
+    {"id": 11, "name": "flake check (x86_64-linux / home-state)", "status": "completed", "conclusion": "success"},
+    {"id": 12, "name": "flake check (x86_64-linux / pkgs)", "status": "completed", "conclusion": "failure"},
+    {"id": 22, "name": "flake check (x86_64-linux / pkgs)", "status": "completed", "conclusion": "success"},
+    {"id": 13, "name": "flake check (x86_64-linux / scripts-1)", "status": "completed", "conclusion": "success"},
+    {"id": 14, "name": "flake check (x86_64-linux / scripts-2)", "status": "completed", "conclusion": "success"},
+    {"id": 15, "name": "閉包の脆弱性スキャン", "status": "completed", "conclusion": "success"}
   ]
 }
 EOF
@@ -287,9 +310,12 @@ cat >"${rerun_ng_json}" <<'EOF'
 {
   "check_runs": [
     {"id": 10, "name": "flake check (eval all-systems)", "status": "completed", "conclusion": "success"},
-    {"id": 20, "name": "flake check (eval all-systems)", "status": "completed", "conclusion": "failure"},
-    {"id": 11, "name": "flake check (x86_64-linux)", "status": "completed", "conclusion": "success"},
-    {"id": 12, "name": "閉包の脆弱性スキャン", "status": "completed", "conclusion": "success"}
+    {"id": 11, "name": "flake check (x86_64-linux / home-state)", "status": "completed", "conclusion": "success"},
+    {"id": 12, "name": "flake check (x86_64-linux / pkgs)", "status": "completed", "conclusion": "success"},
+    {"id": 22, "name": "flake check (x86_64-linux / pkgs)", "status": "completed", "conclusion": "failure"},
+    {"id": 13, "name": "flake check (x86_64-linux / scripts-1)", "status": "completed", "conclusion": "success"},
+    {"id": 14, "name": "flake check (x86_64-linux / scripts-2)", "status": "completed", "conclusion": "success"},
+    {"id": 15, "name": "閉包の脆弱性スキャン", "status": "completed", "conclusion": "success"}
   ]
 }
 EOF
@@ -297,21 +323,24 @@ FAKE_GH_RESPONSE="${rerun_ng_json}" run_plan "${work}/p3.out" "${work}/p3.err" \
   --repo "${r_push}" --event push --before "${base_sha}" --gh-repo "owner/demo"
 assert_run_heavy "親の CheckRun が古い success → 最新 failure なら run_heavy=true" "true" "${work}/p3.out" "${work}/p3.err"
 
-# 1 つでも skipped / cancelled / in_progress / 欠損 なら true
+# 4 シャードのうち 1 つでも skipped / cancelled / failure / in_progress / 欠損 なら true
 for bad_case in "skipped" "cancelled" "failure"; do
   bad_json="${work}/checks-${bad_case}.json"
   cat >"${bad_json}" <<EOF
 {
   "check_runs": [
     {"id": 10, "name": "flake check (eval all-systems)", "status": "completed", "conclusion": "success"},
-    {"id": 11, "name": "flake check (x86_64-linux)", "status": "completed", "conclusion": "${bad_case}"},
-    {"id": 12, "name": "閉包の脆弱性スキャン", "status": "completed", "conclusion": "success"}
+    {"id": 11, "name": "flake check (x86_64-linux / home-state)", "status": "completed", "conclusion": "success"},
+    {"id": 12, "name": "flake check (x86_64-linux / pkgs)", "status": "completed", "conclusion": "success"},
+    {"id": 13, "name": "flake check (x86_64-linux / scripts-1)", "status": "completed", "conclusion": "${bad_case}"},
+    {"id": 14, "name": "flake check (x86_64-linux / scripts-2)", "status": "completed", "conclusion": "success"},
+    {"id": 15, "name": "閉包の脆弱性スキャン", "status": "completed", "conclusion": "success"}
   ]
 }
 EOF
   FAKE_GH_RESPONSE="${bad_json}" run_plan "${work}/p-bad-${bad_case}.out" "${work}/p-bad-${bad_case}.err" \
     --repo "${r_push}" --event push --before "${base_sha}" --gh-repo "owner/demo"
-  assert_run_heavy "親の check が ${bad_case} なら run_heavy=true" "true" "${work}/p-bad-${bad_case}.out" "${work}/p-bad-${bad_case}.err"
+  assert_run_heavy "親の 1 シャードが ${bad_case} なら run_heavy=true" "true" "${work}/p-bad-${bad_case}.out" "${work}/p-bad-${bad_case}.err"
 done
 
 inprog_json="${work}/checks-inprog.json"
@@ -319,27 +348,47 @@ cat >"${inprog_json}" <<'EOF'
 {
   "check_runs": [
     {"id": 10, "name": "flake check (eval all-systems)", "status": "completed", "conclusion": "success"},
-    {"id": 11, "name": "flake check (x86_64-linux)", "status": "in_progress", "conclusion": null},
-    {"id": 12, "name": "閉包の脆弱性スキャン", "status": "completed", "conclusion": "success"}
+    {"id": 11, "name": "flake check (x86_64-linux / home-state)", "status": "completed", "conclusion": "success"},
+    {"id": 12, "name": "flake check (x86_64-linux / pkgs)", "status": "completed", "conclusion": "success"},
+    {"id": 13, "name": "flake check (x86_64-linux / scripts-1)", "status": "completed", "conclusion": "success"},
+    {"id": 14, "name": "flake check (x86_64-linux / scripts-2)", "status": "in_progress", "conclusion": null},
+    {"id": 15, "name": "閉包の脆弱性スキャン", "status": "completed", "conclusion": "success"}
   ]
 }
 EOF
 FAKE_GH_RESPONSE="${inprog_json}" run_plan "${work}/p-inprog.out" "${work}/p-inprog.err" \
   --repo "${r_push}" --event push --before "${base_sha}" --gh-repo "owner/demo"
-assert_run_heavy "親の check が in_progress なら run_heavy=true" "true" "${work}/p-inprog.out" "${work}/p-inprog.err"
+assert_run_heavy "親の 1 シャードが in_progress なら run_heavy=true" "true" "${work}/p-inprog.out" "${work}/p-inprog.err"
 
 missing_json="${work}/checks-missing.json"
 cat >"${missing_json}" <<'EOF'
 {
   "check_runs": [
     {"id": 10, "name": "flake check (eval all-systems)", "status": "completed", "conclusion": "success"},
-    {"id": 11, "name": "flake check (x86_64-linux)", "status": "completed", "conclusion": "success"}
+    {"id": 11, "name": "flake check (x86_64-linux / home-state)", "status": "completed", "conclusion": "success"},
+    {"id": 12, "name": "flake check (x86_64-linux / pkgs)", "status": "completed", "conclusion": "success"},
+    {"id": 13, "name": "flake check (x86_64-linux / scripts-1)", "status": "completed", "conclusion": "success"},
+    {"id": 15, "name": "閉包の脆弱性スキャン", "status": "completed", "conclusion": "success"}
   ]
 }
 EOF
 FAKE_GH_RESPONSE="${missing_json}" run_plan "${work}/p-miss.out" "${work}/p-miss.err" \
   --repo "${r_push}" --event push --before "${base_sha}" --gh-repo "owner/demo"
-assert_run_heavy "親の重い 3 ジョブのうち 1 つ欠損なら run_heavy=true" "true" "${work}/p-miss.out" "${work}/p-miss.err"
+assert_run_heavy "親の 4 シャードのうち 1 つ欠損なら run_heavy=true" "true" "${work}/p-miss.out" "${work}/p-miss.err"
+
+legacy_only_json="${work}/checks-legacy-only.json"
+cat >"${legacy_only_json}" <<'EOF'
+{
+  "check_runs": [
+    {"id": 10, "name": "flake check (eval all-systems)", "status": "completed", "conclusion": "success"},
+    {"id": 11, "name": "flake check (x86_64-linux)", "status": "completed", "conclusion": "success"},
+    {"id": 12, "name": "閉包の脆弱性スキャン", "status": "completed", "conclusion": "success"}
+  ]
+}
+EOF
+FAKE_GH_RESPONSE="${legacy_only_json}" run_plan "${work}/p-legacy.out" "${work}/p-legacy.err" \
+  --repo "${r_push}" --event push --before "${base_sha}" --gh-repo "owner/demo"
+assert_run_heavy "親が旧単一 CheckRun 名のみの場合は安全側で run_heavy=true" "true" "${work}/p-legacy.out" "${work}/p-legacy.err"
 
 # gh api 失敗 / 不正 JSON / GH_REPO 空 でも exit 0 で安全側 true
 if FAKE_GH_EXIT=1 run_plan "${work}/p-apierr.out" "${work}/p-apierr.err" \

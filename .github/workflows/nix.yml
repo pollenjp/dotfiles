@@ -61,11 +61,11 @@ permissions:
   contents: read
 
 jobs:
-  # 重いチェック (eval-all-systems / check / closure-scan) の実行要否を判定する軽量ジョブ。
+  # 重いチェック (eval-all-systems / check 4 シャード / closure-scan) の実行要否を判定する軽量ジョブ。
   # - 通常 PR: false (PR は lint / win-ps-tests / lock-age / head-diff の軽量ゲートのみ)
   # - PR で ci:full ラベル付与または nix/flake.lock 変更: true (PR 上でもフル検証)
   # - push (main): 通常は true。ただし直前親との差分が版上げ 3 ファイルのみかつ
-  #   直前親で重い 3 ジョブがすべて success 済みなら false (版上げ PR merge 後の二重実行を省略)
+  #   直前親で重い 6 CheckRun がすべて success 済みなら false (版上げ PR merge 後の二重実行を省略)
   # - workflow_dispatch: 常に true
   plan:
     name: CI 実行計画
@@ -97,7 +97,7 @@ jobs:
   eval-all-systems:
     # dotfiles-ref.LINT.IfChange(nix-heavy-check-eval)
     name: flake check (eval all-systems)
-    # dotfiles-ref.LINT.ThenChange(.github/scripts/nix-ci-plan.sh:nix-heavy-checks)
+    # dotfiles-ref.LINT.ThenChange(.github/scripts/nix-ci-plan.sh:nix-heavy-check-eval)
     needs: plan
     if: needs.plan.outputs.run_heavy == 'true'
     runs-on: ubuntu-latest
@@ -117,8 +117,16 @@ jobs:
   #       ので、それを通して home-manager 設定が検証される。
   check:
     # dotfiles-ref.LINT.IfChange(nix-heavy-check-linux)
-    name: flake check (x86_64-linux)
-    # dotfiles-ref.LINT.ThenChange(.github/scripts/nix-ci-plan.sh:nix-heavy-checks)
+    name: flake check (x86_64-linux / ${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - home-state
+          - pkgs
+          - scripts-1
+          - scripts-2
+    # dotfiles-ref.LINT.ThenChange(.github/scripts/nix-ci-plan.sh:nix-heavy-check-linux, .github/scripts/nix-check-shard.sh:nix-check-shards)
     needs: plan
     if: needs.plan.outputs.run_heavy == 'true'
     runs-on: ubuntu-latest
@@ -127,15 +135,22 @@ jobs:
 
       - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
 
-      # 以前は同一ランナー上で直前に `nix flake check --all-systems --no-build` を
-      # 実行しており、未実体化 derivation の eval-cache 汚染を避けるため --no-eval-cache が
-      # 必要だった。eval-all-systems を独立ジョブへ分離したため汚染前提が無くなり、
-      # クリーンなランナー上で eval-cache を有効のまま 1 段目として実行する
-      # (後続の sandbox build / warnings eval でもキャッシュを再利用できる)。
-      - name: このランナーの system をビルド
-        run: nix flake check ./nix
+      # GitHub Actions Cache のみを使う (use-flakehub: false で id-token: write 不要、
+      # step レベル env で OTLP と default: "-" の診断テレメトリ両系統を遮断する)。
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        with:
+          use-flakehub: false
+        env:
+          OTEL_SDK_DISABLED: "true"
+          INPUT_DIAGNOSTIC-ENDPOINT: ""
+
+      # checks.x86_64-linux の全属性を動的取得して 4 シャードへ排他・網羅分割し、
+      # 事前自己検証 (漏れゼロ・重複ゼロ) の上で 1 回の nix build にまとめてビルドする。
+      - name: このシャードの checks.x86_64-linux をビルド
+        run: ./.github/scripts/nix-check-shard.sh run --shard "${{ matrix.shard }}"
 
       # 設定が壊れていないことに加えて、activate まで通ることを確認する。
+      # home-sandbox を含む home-state シャードでのみ実行する (直前 step で実体化済み)。
       # sandbox は homeDirectory を /tmp/hm-sandbox に固定しているので
       # ランナーの実 HOME を汚さない。
       #
@@ -150,6 +165,7 @@ jobs:
       # ここで確認したいのは「activate が最後まで通ること」であって
       # 「ランナーで daemon が起きること」ではない。
       - name: sandbox へ activate して冪等性を確認
+        if: matrix.shard == 'home-state'
         run: |
           nix build './nix#homeConfigurations.sandbox.activationPackage' -o /tmp/hm
           mkdir -p /tmp/hm-sandbox/.local/state/nix/profiles /tmp/hm-sandbox/run
@@ -161,6 +177,7 @@ jobs:
       # annotation で知らせる (ADR 032。例外は何もしなくなっても害は無く、消すのは PR)。ほかの warning が 1 つでも
       # あれば落ちる。annotation の本文は % と改行を %25・%0D・%0A にする (GitHub の workflow command の決まり)。
       - name: warnings が空であることを確認
+        if: matrix.shard == 'home-state'
         run: |
           warnings=$(nix eval --json \
             './nix#homeConfigurations.sandbox.config.warnings')
@@ -344,12 +361,13 @@ jobs:
           fi
           nix shell --inputs-from ./nix nixpkgs#jq nixpkgs#go --command ./.github/scripts/release-notes.sh --check
 
-      # CI / Release 公開スクリプト (.github/scripts/nix-ci-plan.sh・bin-release-publish.sh・
-      # win-runner-publish.sh・release-notes.sh・release-publish.sh・dist-ready.sh) の偽 gh テスト。
+      # CI / Release 公開スクリプト (.github/scripts/nix-ci-plan.sh・nix-check-shard.sh・bin-release-publish.sh・
+      # win-runner-publish.sh・release-notes.sh・release-publish.sh・dist-ready.sh) のテスト。
       # .github/scripts/ は flake (nix/) の外なので、checkout の上で流す。jq は flake が固定している nixpkgs から借りる。
       - name: CI / Release スクリプトのテスト
         run: |
           nix shell --inputs-from ./nix nixpkgs#jq --command bash ./nix/tests/nix-ci-plan.test.sh
+          nix shell --inputs-from ./nix nixpkgs#jq --command bash ./nix/tests/nix-check-shard.test.sh
           nix shell --inputs-from ./nix nixpkgs#jq --command bash ./nix/tests/release-publish.test.sh
           nix shell --inputs-from ./nix nixpkgs#jq nixpkgs#go --command bash ./nix/tests/semver-release.test.sh
           nix shell --inputs-from ./nix nixpkgs#jq --command bash ./nix/tests/dist-ready.test.sh
@@ -401,7 +419,7 @@ jobs:
   closure-scan:
     # dotfiles-ref.LINT.IfChange(nix-heavy-check-closure)
     name: 閉包の脆弱性スキャン
-    # dotfiles-ref.LINT.ThenChange(.github/scripts/nix-ci-plan.sh:nix-heavy-checks)
+    # dotfiles-ref.LINT.ThenChange(.github/scripts/nix-ci-plan.sh:nix-heavy-check-closure)
     needs: [plan]
     if: ${{ !cancelled() && (github.event_name == 'schedule' || (needs.plan.result == 'success' && needs.plan.outputs.run_heavy == 'true')) }}
     runs-on: ubuntu-latest
@@ -413,6 +431,14 @@ jobs:
           fetch-depth: 0
 
       - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+
+      # check シャードおよび毎朝の schedule 実行と homeConfigurations.sandbox・sbomnix のキャッシュを共有する。
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        with:
+          use-flakehub: false
+        env:
+          OTEL_SDK_DISABLED: "true"
+          INPUT_DIAGNOSTIC-ENDPOINT: ""
 
       - name: 閉包を SBOM 化してスキャン
         run: ./nix/scripts/closure-scan.sh scan --out-dir ./closure-scan-out
