@@ -1469,17 +1469,16 @@ fn host_worker_text(host: Option<&HostWorker>) -> String {
     host.map_or_else(
         || "なし (共通の設定だけを使う)".to_owned(),
         |h| {
-            format!(
-                "cli={}・model={}・effort={} ({})",
-                h.cli.name(),
-                h.model,
-                h.effort.name(),
-                if h.deployed {
-                    "dotfiles がホストの値から配ったもの"
-                } else {
-                    "手で書いたもの"
-                }
-            )
+            let mut parts = vec![format!("cli={}", h.cli.name())];
+            parts.extend(h.level.map(|l| format!("level={}", l.name())));
+            parts.extend(h.model.as_ref().map(|m| format!("model={m}")));
+            parts.extend(h.effort.map(|e| format!("effort={}", e.name())));
+            let from = if h.deployed {
+                "dotfiles がホストの値から配ったもの"
+            } else {
+                "手で書いたもの"
+            };
+            format!("{} ({from})", parts.join("・"))
         },
     )
 }

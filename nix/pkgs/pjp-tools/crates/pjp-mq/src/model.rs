@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use pjp_core::agent_level::AgentLevel;
 use pjp_core::time::{Timestamp, parse_time};
 use pjp_core::{Error, Result};
 use serde_json::{Value, json};
@@ -1356,14 +1357,18 @@ pub struct ReleaseWorkerConfig {
     pub daily_limit: u32,
     /// 起動する CLI (省略時は `hub.toml` の `[child].default_cli`、それも無ければ使える CLI を順に探す)。
     pub cli: Option<WorkerCli>,
-    /// 起動する model。`cli` と同じ所か、同じ `cli` を書いた所の値だけが入る (`cli` が無いのに入るのは `"default"` だけ)。省略時は `hub.toml` の
-    /// `[child.<cli>].model` を参照し、それも無ければ、探して選んだ CLI では agent-selector の既定、指定した CLI ではエスカレーション。
-    /// `"default"` で CLI 既定モデルを明示する。
+    /// 起動する強さ。CLI によらないので、`cli` がここに無くても、起こす CLI の列から model と effort を引く。省略時は、`hub.toml` の model・effort を
+    /// 見て、無いものを既定のレベルから引く。
+    pub level: Option<AgentLevel>,
+    /// 直に書いた model のうち、`level` より強い所のもの。`cli` と同じ所か、同じ `cli` を書いた所の値だけが入る (`cli` が無いのに入るのは
+    /// `"default"` だけ)。`"default"` で CLI 既定モデルを明示する。
     pub model: Option<String>,
-    /// 起動時の effort (既定 high。未明示時は `hub.toml` の `default_effort` を参照)。
+    /// 直に書いた effort (`effort_explicit` のときだけ)。`level` もあれば、どちらか低い方で起こす。
     pub effort: WorkerEffort,
-    /// 設定ファイル上で `effort` が明示指定されたか (`false` のときのみ `hub.toml` の `default_effort` が効く)。
+    /// 設定ファイル上で `effort` が明示指定されたか。
     pub effort_explicit: bool,
+    /// `effort` を `level` の effort で下げないか (`level` を書いた `[[defaults]]` の規則より、強い規則が effort を直に決めたとき)。
+    pub effort_over_level: bool,
     /// 起動先の hc machine または Orca environment (省略時は自動/local)。
     pub machine: Option<String>,
     /// 起動バックエンド (`auto` 既定・`hc`・`orca`)。
@@ -1378,9 +1383,11 @@ impl Default for ReleaseWorkerConfig {
             enabled: false,
             daily_limit: DEFAULT_WORKER_DAILY_LIMIT,
             cli: None,
+            level: None,
             model: None,
             effort: WorkerEffort::High,
             effort_explicit: false,
+            effort_over_level: false,
             machine: None,
             backend: WorkerBackend::Auto,
             dir: None,
@@ -1576,10 +1583,11 @@ const RELEASE_KEYS: [&str; 14] = [
     "allowed_pr_authors",
 ];
 /// `[release.worker]` に書けるキー (`dir` は手元の `~/.config/pjp/mq.toml` のみ許可し、repo 側 `.pjp/mq.toml` では拒否する)。
-const RELEASE_WORKER_KEYS: [&str; 8] = [
+const RELEASE_WORKER_KEYS: [&str; 9] = [
     "enabled",
     "daily_limit",
     "cli",
+    "level",
     "model",
     "effort",
     "machine",
@@ -1617,6 +1625,7 @@ struct Layer {
     worker_enabled: Option<bool>,
     worker_daily_limit: Option<u32>,
     worker_cli: Option<WorkerCli>,
+    worker_level: Option<AgentLevel>,
     worker_model: Option<String>,
     worker_effort: Option<WorkerEffort>,
     worker_machine: Option<String>,
@@ -1779,6 +1788,19 @@ fn worker_model_text(t: &toml::Table, at: &str, key: &str) -> Result<Option<Stri
                 .map(str::to_owned)
         })
         .transpose()
+}
+
+/// `[release.worker].level`。model と effort は level から引くので、同じ表には書けない。
+fn worker_level(t: &toml::Table, at: &str) -> Result<Option<AgentLevel>> {
+    let names = AgentLevel::ALL.map(AgentLevel::name);
+    let level = named(t, at, "level", AgentLevel::from_name, &names)?;
+    let mixed = ["model", "effort"].into_iter().find(|k| t.contains_key(*k));
+    match (level, mixed) {
+        (Some(_), Some(other)) => Err(Error::config(format!(
+            "{at} の level と {other} は一緒に書けません (level は、対応表から model と effort の両方を引く)"
+        ))),
+        _ => Ok(level),
+    }
 }
 
 /// `[release.worker].dir` のパス検証 (絶対パスまたは `~` / `~/` / `~\` のみ許可。空・512 文字超・先頭 `-`・`..`・制御文字・相対パス・`~user` は拒否)。
@@ -1983,6 +2005,7 @@ impl Layer {
                     WorkerCli::from_name,
                     &WorkerCli::ALL.map(WorkerCli::name),
                 )?;
+                out.worker_level = worker_level(w, wat)?;
                 out.worker_model = worker_model_text(w, wat, "model")?;
                 out.worker_effort = named(
                     w,
@@ -2035,8 +2058,8 @@ pub const REPO_CONFIG: &str = ".pjp/mq.toml";
 /// 組み込み既定の由来名。
 pub const BUILTIN_ORIGIN: &str = "組み込み既定";
 
-/// 設定の全 30 キー (表示の順)。
-const ALL_CONFIG_KEYS: [&str; 30] = [
+/// 設定の全部のキー (表示の順)。
+const ALL_CONFIG_KEYS: [&str; 31] = [
     "merge.mode",
     "merge.method",
     "merge.advisory_checks",
@@ -2059,6 +2082,7 @@ const ALL_CONFIG_KEYS: [&str; 30] = [
     "release.worker.enabled",
     "release.worker.daily_limit",
     "release.worker.cli",
+    "release.worker.level",
     "release.worker.model",
     "release.worker.effort",
     "release.worker.machine",
@@ -2078,7 +2102,8 @@ const CORE_ORIGIN_KEYS: [&str; 5] = [
     "release.max_hold_seconds",
 ];
 
-/// `Layer` の指定済みキーだけを `MqConfig` に上書きし、指定があったキーの由来を `origins` に記録する。
+/// `Layer` の指定済みキーだけを `MqConfig` に上書きし、指定があったキーの由来を `origins` に記録する。release 専用ワーカーの cli と強さは、
+/// 段をまたいで決めるので、ここでは見ない ([`settle_worker`])。
 fn overlay_layer(
     c: &mut MqConfig,
     l: &Layer,
@@ -2174,19 +2199,6 @@ fn overlay_layer(
         c.release.worker.daily_limit = v;
         mark("release.worker.daily_limit");
     }
-    if let Some(v) = l.worker_cli {
-        c.release.worker.cli = Some(v);
-        mark("release.worker.cli");
-    }
-    if let Some(v) = &l.worker_model {
-        c.release.worker.model = Some(v.clone());
-        mark("release.worker.model");
-    }
-    if let Some(v) = l.worker_effort {
-        c.release.worker.effort = v;
-        c.release.worker.effort_explicit = true;
-        mark("release.worker.effort");
-    }
     if let Some(v) = &l.worker_machine {
         c.release.worker.machine = Some(v.clone());
         mark("release.worker.machine");
@@ -2233,6 +2245,13 @@ pub fn repo_config(content: Option<&str>) -> Result<MqConfig> {
     };
     let l = parse_repo_layer(content)?;
     overlay_layer(&mut c, &l, REPO_CONFIG, None);
+    settle_worker(
+        &mut c,
+        &[l.worker_source(REPO_CONFIG, Place::Base)],
+        &mut BTreeMap::new(),
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
     Ok(c)
 }
 
@@ -2583,7 +2602,7 @@ pub struct ResolvedConfig {
     pub applied_defaults: Vec<String>,
     /// `match` に一致したがフィルタまたは `.pjp/mq.toml` 存在により適用されなかったルール。
     pub skipped_defaults: Vec<SkippedDefaultRule>,
-    /// 全 29 設定キーの最終的な由来 (`key` -> 由来ラベル)。
+    /// 全部の設定キーの最終的な由来 (`key` -> 由来ラベル)。
     pub origins: BTreeMap<&'static str, String>,
     /// 手元の全体設定・repo 別設定で実際に厳格化された変更の明細。
     pub tightened: Vec<String>,
@@ -2609,15 +2628,16 @@ impl ResolvedConfig {
 pub const HOST_CONFIG: &str = "mq.host.toml";
 /// [`HOST_CONFIG`] の見本。配る側 (Nix の module と Windows の runner) は、これと同じ形で書く。
 pub const HOST_CONFIG_SAMPLE: &str = include_str!("../assets/host-mq.toml");
-/// [`HOST_CONFIG`] の `[release.worker]` に書くキー (3 つとも要る)。
-const HOST_WORKER_KEYS: [&str; 3] = ["cli", "model", "effort"];
+/// [`HOST_CONFIG`] の `[release.worker]` に書けるキー。
+const HOST_WORKER_KEYS: [&str; 4] = ["cli", "level", "model", "effort"];
 
-/// このホストだけの、release 専用ワーカーの値 ([`HOST_CONFIG`])。
+/// このホストだけの、release 専用ワーカーの値 ([`HOST_CONFIG`])。cli だけは必ずある。強さは、書かない・`level`・`model` と `effort` の両方のどれか。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostWorker {
     pub cli: WorkerCli,
-    pub model: String,
-    pub effort: WorkerEffort,
+    pub level: Option<AgentLevel>,
+    pub model: Option<String>,
+    pub effort: Option<WorkerEffort>,
     /// dotfiles がホストの値から書いたものか (手で書いたものなら false)。頭のコメントで見分ける。
     pub deployed: bool,
 }
@@ -2640,6 +2660,7 @@ impl HostWorker {
             WorkerCli::from_name,
             &WorkerCli::ALL.map(WorkerCli::name),
         )?;
+        let level = worker_level(w, at)?;
         let model = worker_model_text(w, at, "model")?;
         let effort = named(
             w,
@@ -2648,23 +2669,35 @@ impl HostWorker {
             WorkerEffort::from_name,
             &WorkerEffort::ALL.map(WorkerEffort::name),
         )?;
-        let (Some(cli), Some(model), Some(effort)) = (cli, model, effort) else {
-            let missing: Vec<&str> = HOST_WORKER_KEYS
-                .into_iter()
-                .filter(|k| !w.contains_key(*k))
-                .collect();
-            return Err(Error::config(format!(
-                "{at} に {} がありません (cli・model・effort は 3 つとも書く)",
-                missing.join("・")
-            )));
+        let Some(cli) = cli else {
+            return Err(Error::config(format!("{at} に cli がありません")));
         };
+        for (there, missing) in [(model.is_some(), "effort"), (effort.is_some(), "model")] {
+            if there && !w.contains_key(missing) {
+                return Err(Error::config(format!(
+                    "{at} に {missing} がありません (model と effort は、2 つとも書くか、2 つとも書かない)"
+                )));
+            }
+        }
         let mark = HOST_CONFIG_SAMPLE.lines().nth(1).unwrap_or_default();
         Ok(Self {
             cli,
+            level,
             model,
             effort,
             deployed: content.lines().any(|l| l.trim_end() == mark),
         })
+    }
+
+    fn worker_source(&self) -> WorkerSource<'_> {
+        WorkerSource {
+            from: HOST_ORIGIN,
+            place: Place::Host,
+            cli: Some(self.cli),
+            level: self.level,
+            model: self.model.as_deref(),
+            effort: self.effort,
+        }
     }
 }
 
@@ -2741,16 +2774,17 @@ impl UserConfig {
         let w = c.release.worker.clone();
         let wrote = WorkerSource {
             from: "repo",
-            cap: false,
+            place: Place::Base,
             cli: w.cli,
+            level: w.level,
             model: w.model.as_deref(),
+            effort: w.effort_explicit.then_some(w.effort),
         };
         self.overlay_local(
             repo,
             &mut c,
             &[wrote],
             &[],
-            w.effort_explicit,
             &mut BTreeMap::new(),
             &mut Vec::new(),
             &mut notes,
@@ -2759,7 +2793,7 @@ impl UserConfig {
     }
 
     /// 土台 `c` に、このホストの値・手元の全体・手元の repo ごとの値を、この順で重ねる。`repo_sources` と `default_sources` は、土台に入って
-    /// いる repo の設定と `[[defaults]]` (強い順) の、release 専用ワーカーの値。`repo_effort` は、repo が effort を書いているか。
+    /// いる repo の設定と `[[defaults]]` (強い順) の、release 専用ワーカーの値。
     #[expect(
         clippy::too_many_arguments,
         reason = "apply と resolve だけが、解決の途中の控えをそのまま渡す"
@@ -2770,64 +2804,22 @@ impl UserConfig {
         c: &mut MqConfig,
         repo_sources: &[WorkerSource<'_>],
         default_sources: &[WorkerSource<'_>],
-        repo_effort: bool,
         origins: &mut BTreeMap<&'static str, String>,
         tightened: &mut Vec<String>,
         notes: &mut Vec<String>,
     ) {
-        let mut caps = vec![(USER_ORIGIN, self.all.clone())];
-        caps.extend(self.repos.get(repo).map(|l| (USER_REPO_ORIGIN, l.clone())));
+        let mut caps = vec![(USER_ORIGIN, &self.all)];
+        caps.extend(self.repos.get(repo).map(|l| (USER_REPO_ORIGIN, l)));
         let mut sources = repo_sources.to_vec();
-        sources.extend(self.host.as_ref().map(|h| WorkerSource {
-            from: HOST_ORIGIN,
-            cap: false,
-            cli: Some(h.cli),
-            model: Some(&h.model),
-        }));
+        sources.extend(self.host.as_ref().map(HostWorker::worker_source));
         sources.extend_from_slice(default_sources);
-        sources.extend(caps.iter().map(|(from, l)| l.worker_source(from, true)));
-        pick_worker(c, &sources, origins, tightened, notes);
-        self.overlay_host_effort(c, repo_effort, &mut caps, origins, notes);
-        for (from, l) in &caps {
-            tighten(c, l, from, Some(origins), Some(tightened), notes);
-        }
-    }
-
-    /// このホストの組の effort を重ねる。使うのは、決まった cli がこのホストの cli のときだけ。repo が effort を書いていれば低くする方だけ、
-    /// 書いていなければそのまま使う。使ったら、共通の設定 (`caps` と `[[defaults]]`) の effort は見ない (組の一部だけが替わらないように)。
-    fn overlay_host_effort(
-        &self,
-        c: &mut MqConfig,
-        repo_effort: bool,
-        caps: &mut [(&str, Layer)],
-        origins: &mut BTreeMap<&'static str, String>,
-        notes: &mut Vec<String>,
-    ) {
-        const KEY: &str = "release.worker.effort";
-        let Some(host) = &self.host else { return };
-        let w = &mut c.release.worker;
-        if w.cli != Some(host.cli) {
-            notes.push(format!(
-                "{HOST_ORIGIN}の {KEY} は使わない ({} の値なので、別の CLI には使わない)",
-                host.cli.name()
-            ));
-            return;
-        }
-        if repo_effort && host.effort > w.effort {
-            notes.push(format!(
-                "{HOST_ORIGIN}の {KEY} は使わない (repo の effort より高い)"
-            ));
-        } else if !repo_effort || host.effort < w.effort {
-            w.effort = host.effort;
-            w.effort_explicit = true;
-            origins.insert(KEY, HOST_ORIGIN.to_owned());
-        }
+        sources.extend(
+            caps.iter()
+                .map(|(from, l)| l.worker_source(from, Place::Cap)),
+        );
+        settle_worker(c, &sources, origins, tightened, notes);
         for (from, l) in caps {
-            if l.worker_effort.take().is_some_and(|e| e != w.effort) {
-                notes.push(format!(
-                    "{from}の {KEY} は使わない ({HOST_ORIGIN} が決めている)"
-                ));
-            }
+            tighten(c, l, from, Some(origins), Some(tightened), notes);
         }
     }
 
@@ -2837,7 +2829,7 @@ impl UserConfig {
     /// 2. Stage 2: トップレベル `[merge]`・`[release]`・`[mirror]` で `tighten()`。
     /// 3. Stage 3: `[repos."owner/repo"]` で `tighten()`。
     ///
-    /// release 専用ワーカーの cli・model・effort だけは、repo の設定の次に、このホストだけの値 ([`HostWorker`]) が効く ([`pick_worker`])。
+    /// release 専用ワーカーの cli と強さだけは、repo の設定の次に、このホストだけの値 ([`HostWorker`]) が効く ([`settle_worker`])。
     pub fn resolve(
         &self,
         repo: &RepoKey,
@@ -2907,23 +2899,20 @@ impl UserConfig {
         let mut unused_notes = Vec::new();
         let repo_sources: Vec<WorkerSource<'_>> = repo_layer
             .iter()
-            .map(|l| l.worker_source(REPO_CONFIG, false))
+            .map(|l| l.worker_source(REPO_CONFIG, Place::Base))
             .collect();
         // 後に重ねた規則ほど強い
         let default_sources: Vec<WorkerSource<'_>> = matched_rules
             .iter()
             .zip(&applied_defaults)
             .rev()
-            .map(|(rule, label)| rule.layer.worker_source(label, false))
+            .map(|(rule, label)| rule.layer.worker_source(label, Place::Base))
             .collect();
         self.overlay_local(
             repo,
             &mut config,
             &repo_sources,
             &default_sources,
-            repo_layer
-                .as_ref()
-                .is_some_and(|l| l.worker_effort.is_some()),
             &mut origins,
             &mut tightened,
             &mut unused_notes,
@@ -2969,70 +2958,190 @@ const USER_REPO_ORIGIN: &str = "手元のこの repo の設定";
 /// このホストだけの設定 ([`HOST_CONFIG`]) の由来の名前。
 pub const HOST_ORIGIN: &str = "このホストの設定 (mq.host.toml)";
 
-/// release 専用ワーカーの cli と model を書ける所 1 つ (設定の 1 つの表)。
+/// release 専用ワーカーの cli と強さ (level か、model と effort) を書ける所 1 つ (設定の 1 つの表)。
 #[derive(Debug, Clone, Copy)]
 struct WorkerSource<'a> {
     /// 由来の名前。
     from: &'a str,
-    /// 手元の `mq.toml` の、厳しくする層か (由来に「(厳格化)」を付け、決めたことを厳格化の明細に残す)。
-    cap: bool,
+    place: Place,
     cli: Option<WorkerCli>,
+    level: Option<AgentLevel>,
     model: Option<&'a str>,
+    effort: Option<WorkerEffort>,
+}
+
+/// [`WorkerSource`] の強さの効き方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// 土台 (repo の設定か、`[[defaults]]` の規則)。強い所の値が、弱い所の値を置き換える。
+    Base,
+    /// このホストだけの値。もっと強い所 (repo) が決めていれば下げる方だけ、決めていなければそのまま効く。
+    Host,
+    /// 手元の `mq.toml` の、厳しくする層。決まっている値 (無ければ既定の値) から下げる方だけ効く。由来に「(厳格化)」を付け、決めたことを
+    /// 厳格化の明細に残す。
+    Cap,
 }
 
 impl Layer {
-    fn worker_source<'a>(&'a self, from: &'a str, cap: bool) -> WorkerSource<'a> {
+    fn worker_source<'a>(&'a self, from: &'a str, place: Place) -> WorkerSource<'a> {
         WorkerSource {
             from,
-            cap,
+            place,
             cli: self.worker_cli,
+            level: self.worker_level,
             model: self.worker_model.as_deref(),
+            effort: self.worker_effort,
         }
     }
 }
 
-/// 強い順に並べた `sources` から、release 専用ワーカーの cli と model を組で決める。
+/// 強い順に並べた `sources` から、release 専用ワーカーの cli と強さを決める。
 ///
-/// cli は、最初に書いてある所の値。model は、その cli と同じ cli を書いた所の最初の値にする (別の段の cli と混ざって「claude に gemini の
-/// model」のような組にしない)。cli を書いていない所の model は、どの CLI のものか分からないので使わない。CLI の既定モデルを指す
-/// [`WORKER_MODEL_DEFAULT`] だけは、どの CLI とも組にできる。
-fn pick_worker(
+/// - cli は、最初に書いてある所の値
+/// - level は、効き方 ([`Place`]) に沿って 1 つに決める。CLI によらないので、その所の cli が負けていても使う
+/// - model は、強い所から見て最初に level か model を書いた所で決まる。level なら、起こすときに対応表から引く (ここでは None)。直に書いた model は、
+///   決まった cli と同じ cli を書いた所のものだけを使う (別の段の cli と混ざって「claude に gemini の model」のような組にしない)。cli を書いて
+///   いない所の model は、どの CLI のものか分からないので使わない。CLI の既定モデルを指す [`WORKER_MODEL_DEFAULT`] だけは、どの CLI とも組にできる
+/// - effort は、直に書いたものだけを level と同じ効き方で決める。level の effort は CLI で違うので、比べるのは CLI が決まった後
+///
+/// このホストの値に、起こす CLI で効く強さがあれば、それより後ろの所の level と effort は見ない (組の一部だけが替わらないように)。
+fn settle_worker(
     c: &mut MqConfig,
     sources: &[WorkerSource<'_>],
     origins: &mut BTreeMap<&'static str, String>,
     tightened: &mut Vec<String>,
     notes: &mut Vec<String>,
 ) {
-    let cli = sources.iter().find_map(|s| Some((s.cli?, *s)));
+    const CLI: &str = "release.worker.cli";
+    const LEVEL: &str = "release.worker.level";
+    const MODEL: &str = "release.worker.model";
+    const EFFORT: &str = "release.worker.effort";
+    const UNSET: &str = "未指定";
+    let mut won = |key: &'static str, s: &WorkerSource<'_>, before: &str, value: &str| {
+        let origin = if s.place == Place::Cap {
+            tightened.push(format!("{}: {key} ({before} → {value})", s.from));
+            format!("{} (厳格化)", s.from)
+        } else {
+            s.from.to_owned()
+        };
+        origins.insert(key, origin);
+    };
+
+    let cli = sources.iter().find_map(|s| Some((s.cli?, s)));
+    if let Some((v, s)) = cli {
+        won(CLI, s, UNSET, v.name());
+    }
+    let is_picked = |own: WorkerCli| cli.is_some_and(|(v, _)| v == own);
+
+    let host = sources.iter().position(|s| s.place == Place::Host);
+    let host_sets = host.is_some_and(|i| {
+        let h = &sources[i];
+        h.level.is_some() || (h.effort.is_some() && h.cli.is_some_and(is_picked))
+    });
+    // 決まった level と、最初に level を決めた所
+    let mut level: Option<(AgentLevel, usize)> = None;
+    let mut effort: Option<WorkerEffort> = None;
+    let mut effort_over_level = false;
+    for (i, s) in sources.iter().enumerate() {
+        let now = level.map(|(l, _)| l);
+        let mut unused = |key: &str, why: &str| {
+            notes.push(format!("{}の {key} は使わない ({why})", s.from));
+        };
+        if host_sets && host < Some(i) {
+            let by_host = format!("{HOST_ORIGIN} が決めている");
+            if s.place == Place::Cap && s.level.is_some() && s.level != now {
+                unused(LEVEL, &by_host);
+            }
+            if s.place == Place::Cap && s.effort.is_some() && s.effort != effort {
+                unused(EFFORT, &by_host);
+            }
+            continue;
+        }
+        match s.place {
+            // 強い所の level は、弱い所の level も effort も置き換える
+            Place::Base if now.is_some() => {}
+            Place::Base => {
+                if let Some(l) = s.level {
+                    won(LEVEL, s, UNSET, l.name());
+                    level = Some((l, i));
+                    effort_over_level = effort.is_some();
+                }
+                if let (Some(e), None) = (s.effort, effort) {
+                    won(EFFORT, s, UNSET, e.name());
+                    effort = Some(e);
+                }
+            }
+            Place::Host | Place::Cap => {
+                let cap = s.place == Place::Cap;
+                if let Some(l) = s.level {
+                    let limit = now.or(cap.then_some(AgentLevel::DEFAULT));
+                    if let Some(limit) = limit.filter(|limit| l > *limit) {
+                        let limit = limit.name();
+                        unused(
+                            LEVEL,
+                            &match (cap, now) {
+                                (false, _) => format!("repo の {limit} より高い"),
+                                (true, Some(_)) => format!("決まっている {limit} より高い"),
+                                (true, None) => format!(
+                                    "既定の {limit} より高い。上げるなら、repo の {REPO_CONFIG} か {HOST_CONFIG} に書く"
+                                ),
+                            },
+                        );
+                    } else {
+                        effort_over_level = false;
+                        if now != Some(l) {
+                            won(LEVEL, s, now.map_or(UNSET, AgentLevel::name), l.name());
+                            level = Some((l, level.map_or(i, |(_, first)| first)));
+                        }
+                    }
+                }
+                match (s.effort, s.cli) {
+                    (Some(_), Some(own)) if !cap && !is_picked(own) => {
+                        let own = own.name();
+                        unused(EFFORT, &format!("{own} の値なので、別の CLI には使わない"));
+                    }
+                    (Some(e), _) => {
+                        // level の effort は CLI が決まるまで分からないので、既定の値とは比べず、両方を残す
+                        let default = (cap && now.is_none()).then_some(WorkerEffort::High);
+                        let limit = effort.or(default);
+                        if limit.is_some_and(|limit| e > limit) {
+                            unused(EFFORT, "repo の effort より高い");
+                        } else if effort != Some(e) {
+                            let before = limit.filter(|limit| e < *limit);
+                            won(
+                                EFFORT,
+                                s,
+                                before.map_or(UNSET, WorkerEffort::name),
+                                e.name(),
+                            );
+                            effort = Some(e);
+                        }
+                    }
+                    (None, _) => {}
+                }
+            }
+        }
+    }
+
     let fits = |s: &WorkerSource<'_>| match s.cli {
-        Some(own) => cli.is_some_and(|(picked, _)| picked == own),
+        Some(own) => is_picked(own),
         None => s.model == Some(WORKER_MODEL_DEFAULT),
     };
     let model = sources
         .iter()
-        .filter(|s| fits(s))
-        .find_map(|s| Some((s.model?, *s)));
-
-    let mut settle = |key: &'static str, picked: Option<(&str, WorkerSource<'_>)>| {
-        let origin = match picked {
-            None => BUILTIN_ORIGIN.to_owned(),
-            Some((_, s)) if !s.cap => s.from.to_owned(),
-            Some((value, s)) => {
-                tightened.push(format!("{}: {key} (未指定 → {value})", s.from));
-                format!("{} (厳格化)", s.from)
-            }
-        };
-        origins.insert(key, origin);
-    };
-    settle("release.worker.cli", cli.map(|(v, s)| (v.name(), s)));
-    settle("release.worker.model", model);
+        .enumerate()
+        .filter(|(i, s)| fits(s) && level.is_none_or(|(_, first)| *i < first))
+        .find_map(|(_, s)| Some((s.model?, s)));
+    if let Some((v, s)) = model {
+        won(MODEL, s, UNSET, v);
+    }
 
     for s in sources {
         if let (Some(own), Some((picked, by))) = (s.cli, cli)
             && own != picked
         {
             notes.push(format!(
-                "{}の release.worker.cli は使わない ({} が {} に決めている)",
+                "{}の {CLI} は使わない ({} が {} に決めている)",
                 s.from,
                 by.from,
                 picked.name()
@@ -3040,25 +3149,33 @@ fn pick_worker(
         }
         let Some(own) = s.model else { continue };
         let why = if fits(s) {
-            match model {
-                Some((picked, by)) if picked != own => format!("{} が model を決めている", by.from),
-                _ => continue,
+            match (model, level) {
+                (Some((picked, by)), _) if picked != own => {
+                    format!("{} が model を決めている", by.from)
+                }
+                (Some(_), _) | (None, None) => continue,
+                (None, Some((_, first))) => {
+                    format!("{} が level を決めている", sources[first].from)
+                }
             }
         } else if let Some(cli) = s.cli {
             format!("{} の model なので、別の CLI には使わない", cli.name())
         } else {
             "cli を書いていないので、どの CLI の model か分からない。cli と一緒に書く".to_owned()
         };
-        notes.push(format!(
-            "{}の release.worker.model は使わない ({why})",
-            s.from
-        ));
+        notes.push(format!("{}の {MODEL} は使わない ({why})", s.from));
     }
-    c.release.worker.model = model.map(|(m, _)| m.to_owned());
-    c.release.worker.cli = cli.map(|(v, _)| v);
+
+    let w = &mut c.release.worker;
+    w.cli = cli.map(|(v, _)| v);
+    w.level = level.map(|(l, _)| l);
+    w.model = model.map(|(m, _)| m.to_owned());
+    w.effort = effort.unwrap_or(WorkerEffort::High);
+    w.effort_explicit = effort.is_some();
+    w.effort_over_level = effort_over_level;
 }
 
-/// `l` の値のうち、`c` より厳しいものだけを使う。release 専用ワーカーの cli と model は組で決めるので、ここでは見ない ([`pick_worker`])。
+/// `l` の値のうち、`c` より厳しいものだけを使う。release 専用ワーカーの cli と強さは、ここでは見ない ([`settle_worker`])。
 fn tighten(
     c: &mut MqConfig,
     l: &Layer,
@@ -3312,19 +3429,6 @@ fn tighten(
             let prev = c.release.worker.daily_limit;
             c.release.worker.daily_limit = n;
             record_tight("release.worker.daily_limit", format!("{prev} → {n}"));
-        }
-    }
-    if let Some(e) = l.worker_effort {
-        if e > c.release.worker.effort {
-            loose("release.worker.effort", "repo の effort より高い");
-        } else if e < c.release.worker.effort {
-            let prev = c.release.worker.effort.name();
-            c.release.worker.effort = e;
-            c.release.worker.effort_explicit = true;
-            record_tight("release.worker.effort", format!("{prev} → {}", e.name()));
-        } else if !c.release.worker.effort_explicit {
-            c.release.worker.effort_explicit = true;
-            record_tight("release.worker.effort", format!("未指定 → {}", e.name()));
         }
     }
     match (&l.worker_machine, &c.release.worker.machine) {
@@ -5115,46 +5219,66 @@ enabled = true
     }
 
     #[test]
-    fn host_worker_reads_the_sample_and_rejects_the_rest() {
-        let got = HostWorker::parse(HOST_CONFIG_SAMPLE, "mq.host.toml").unwrap();
-        let want = HostWorker {
+    fn host_worker_reads_every_form() {
+        let of = |level: Option<AgentLevel>, pair: Option<(&str, WorkerEffort)>| HostWorker {
             cli: WorkerCli::Claude,
-            model: "claude-opus-5-6".to_owned(),
-            effort: WorkerEffort::High,
-            deployed: true,
-        };
-        assert_eq!(got, want);
-        // 配ったものの行末が CRLF になっていても、配ったものと分かる (見本も、git が CRLF で取り出した Windows では CRLF)
-        let lf = HOST_CONFIG_SAMPLE.replace("\r\n", "\n");
-        assert_eq!(HostWorker::parse(&lf, "mq.host.toml").unwrap(), want);
-        let crlf = lf.replace('\n', "\r\n");
-        assert_eq!(HostWorker::parse(&crlf, "mq.host.toml").unwrap(), want);
-        // 頭のコメントの無いものは、手で書いたもの
-        let by_hand = "schema = 1\r\n[release.worker]\r\ncli = \"claude\"\r\nmodel = \"claude-opus-5-6\"\r\neffort = \"high\"\r\n";
-        let hand = HostWorker {
+            level,
+            model: pair.map(|(m, _)| m.to_owned()),
+            effort: pair.map(|(_, e)| e),
             deployed: false,
-            ..want
         };
-        // Windows のエディターが付ける BOM があっても読む
-        for text in [by_hand.to_owned(), format!("\u{feff}{by_hand}")] {
-            assert_eq!(HostWorker::parse(&text, "mq.host.toml").unwrap(), hand);
+        let opus = Some(("claude-opus-5-6", WorkerEffort::High));
+        for (body, want) in [
+            ("", of(None, None)),
+            ("level = \"L3\"\n", of(Some(AgentLevel::L3), None)),
+            (
+                "model = \"claude-opus-5-6\"\neffort = \"high\"\n",
+                of(None, opus),
+            ),
+        ] {
+            let text = format!("schema = 1\n[release.worker]\ncli = \"claude\"\n{body}");
+            // Windows のエディターが付ける BOM や CRLF があっても読む
+            let crlf = text.replace('\n', "\r\n");
+            for t in [&text, &crlf, &format!("\u{feff}{crlf}")] {
+                assert_eq!(HostWorker::parse(t, "mq.host.toml").unwrap(), want);
+            }
+        }
+    }
+
+    #[test]
+    fn host_worker_reads_the_sample_and_rejects_the_rest() {
+        // 頭のコメントのあるものは、dotfiles が配ったもの。行末が CRLF になっていても分かる (見本も、git が CRLF で取り出した Windows では CRLF)
+        let lf = HOST_CONFIG_SAMPLE.replace("\r\n", "\n");
+        for text in [&lf, &lf.replace('\n', "\r\n")] {
+            let got = HostWorker::parse(text, "mq.host.toml").unwrap();
+            assert!(got.deployed && got.cli == WorkerCli::Claude, "{got:?}");
         }
 
         let full = "cli = \"agy\"\nmodel = \"gemini-4-neon-high\"\neffort = \"low\"\n";
+        let worker = |body: &str| format!("schema = 1\n[release.worker]\n{body}");
         for (bad, wants) in [
             (format!("[release.worker]\n{full}"), &["schema = 1"][..]),
-            ("schema = 1\n".to_owned(), &["cli・model・effort"]),
-            ("schema = 1\n[release]\n".to_owned(), &["cli・model・effort"]),
+            ("schema = 1\n".to_owned(), &["cli がありません"]),
+            ("schema = 1\n[release]\n".to_owned(), &["cli がありません"]),
+            (worker("level = \"L2\"\n"), &["cli がありません"]),
             (
-                "schema = 1\n[release.worker]\ncli = \"claude\"\neffort = \"high\"\n".to_owned(),
-                &["model", "3 つとも"],
+                worker("cli = \"claude\"\neffort = \"high\"\n"),
+                &["model がありません", "2 つとも"],
             ),
             (
-                "schema = 1\n[release.worker]\nmodel = \"x\"\n".to_owned(),
-                &["cli・effort", "3 つとも"],
+                worker("cli = \"claude\"\nmodel = \"x\"\n"),
+                &["effort がありません", "2 つとも"],
             ),
             (
-                format!("schema = 1\n[release.worker]\n{full}machine = \"box-a\"\n"),
+                worker("cli = \"claude\"\nlevel = \"L2\"\neffort = \"high\"\n"),
+                &["level と effort", "一緒に"],
+            ),
+            (
+                worker("cli = \"claude\"\nlevel = \"L5\"\n"),
+                &["level", "L1・L2・L3・L4"],
+            ),
+            (
+                worker(&format!("{full}machine = \"box-a\"\n")),
                 &["知らないキー machine"],
             ),
             (
@@ -5166,11 +5290,11 @@ enabled = true
                 &["知らないキー strategy"],
             ),
             (
-                "schema = 1\n[release.worker]\ncli = \"claude\"\nmodel = \"claude-opus-5-6\"\neffort = \"ultra\"\n".to_owned(),
+                worker("cli = \"claude\"\nmodel = \"claude-opus-5-6\"\neffort = \"ultra\"\n"),
                 &["effort", "low・medium・high・xhigh・max"],
             ),
             (
-                "schema = 1\n[release.worker]\ncli = \"claude\"\nmodel = \"a b\"\neffort = \"high\"\n".to_owned(),
+                worker("cli = \"claude\"\nmodel = \"a b\"\neffort = \"high\"\n"),
                 &["model", "空白"],
             ),
         ] {
@@ -5187,8 +5311,9 @@ enabled = true
         let mut u = UserConfig::parse(&format!("schema = 1\n{user}"), "mq.toml").unwrap();
         u.host = host.map(|(cli, model, effort)| HostWorker {
             cli: WorkerCli::from_name(cli).unwrap(),
-            model: model.to_owned(),
-            effort: WorkerEffort::from_name(effort).unwrap(),
+            level: None,
+            model: Some(model.to_owned()),
+            effort: Some(WorkerEffort::from_name(effort).unwrap()),
             deployed: true,
         });
         u.resolve(
@@ -5365,7 +5490,13 @@ cli = "codex"
             (Some(WorkerCli::Codex), None, WorkerEffort::Low),
             "後の規則の cli に、前の規則の別の cli の model を付けない"
         );
-        u.host = Some(HostWorker::parse(HOST_CONFIG_SAMPLE, "mq.host.toml").unwrap());
+        u.host = Some(
+            HostWorker::parse(
+                "schema = 1\n[release.worker]\ncli = \"claude\"\nmodel = \"claude-opus-5-6\"\neffort = \"high\"\n",
+                "mq.host.toml",
+            )
+            .unwrap(),
+        );
         assert_eq!(
             pick(&u),
             (
@@ -5468,6 +5599,390 @@ cli = "codex"
         assert_eq!(
             r.origins["release.worker.effort"],
             "このホストの設定 (mq.host.toml)"
+        );
+    }
+
+    #[test]
+    fn level_is_read_and_does_not_mix() {
+        // repo・手元の全体・手元の repo ごと・[[defaults]] のどれにも書ける
+        let c = repo_config(Some("schema = 1\n[release.worker]\nlevel = \"L3\"\n")).unwrap();
+        assert_eq!(c.release.worker.level, Some(AgentLevel::L3));
+        let user = |at: &str, body: &str| {
+            let text = format!("schema = 1\n[[defaults]]\nmatch = [\"owner/*\"]\n{at}\n{body}\n");
+            UserConfig::parse(&text, "mq.toml")
+        };
+        let places = [
+            "[release.worker]",
+            "[repos.\"owner/demo-repo\".release.worker]",
+            "[defaults.release.worker]",
+        ];
+        for at in places {
+            user(at, "level = \"L1\"").unwrap();
+        }
+        for (body, want) in [
+            ("level = \"L5\"", "L1・L2・L3・L4"),
+            ("level = \"2\"", "L1・L2・L3・L4"),
+            ("level = 2", "level は文字列"),
+            (
+                "cli = \"claude\"\nlevel = \"L2\"\nmodel = \"claude-opus-5-6\"",
+                "level と model は一緒に書けません",
+            ),
+            (
+                "level = \"L2\"\neffort = \"high\"",
+                "level と effort は一緒に書けません",
+            ),
+        ] {
+            let repo = format!("schema = 1\n[release.worker]\n{body}\n");
+            let e = repo_config(Some(&repo)).unwrap_err();
+            assert!(e.message().contains(want), "{body}: {e}");
+            for at in places {
+                let e = user(at, body).unwrap_err();
+                assert!(
+                    e.message().contains(want) && e.message().contains("mq.toml"),
+                    "{at} {body}: {e}"
+                );
+            }
+        }
+    }
+
+    /// `[release.worker]` の中身 (repo・このホスト) と手元の `mq.toml` から、3 段階の解決をした結果。`repo` が None なら `.pjp/mq.toml` が無い。
+    fn resolve_worker(repo: Option<&str>, host: Option<&str>, user: &str) -> ResolvedConfig {
+        let mut u = UserConfig::parse(&format!("schema = 1\n{user}"), "mq.toml").unwrap();
+        u.host = host.map(|body| {
+            let text = format!("schema = 1\n[release.worker]\n{body}");
+            HostWorker::parse(&text, "mq.host.toml").unwrap()
+        });
+        let source = match repo {
+            None => RepoConfigSource::Absent,
+            Some(body) => RepoConfigSource::Present(format!(
+                "schema = 1\n[release.worker]\nenabled = true\n{body}"
+            )),
+        };
+        let meta = RepoMeta {
+            visibility: Some(RepoVisibility::Private),
+            is_fork: Some(false),
+        };
+        u.resolve(&RepoKey::parse("owner/demo-repo").unwrap(), &source, &meta)
+            .unwrap()
+    }
+
+    #[test]
+    fn worker_level_across_places() {
+        const REPO: &str = ".pjp/mq.toml";
+        const HOST: &str = "このホストの設定 (mq.host.toml)";
+        const USER: &str = "手元の全体の設定 (厳格化)";
+        const THIS: &str = "手元のこの repo の設定 (厳格化)";
+        const OPUS: &str = "cli = \"claude\"\nmodel = \"claude-opus-5-6\"\neffort = \"high\"\n";
+        struct Case<'a> {
+            name: &'a str,
+            repo: &'a str,
+            host: Option<&'a str>,
+            user: &'a str,
+            cli: Option<&'a str>,
+            /// 決まった level と由来。
+            level: Option<(&'a str, &'a str)>,
+            /// 直に書いた model・effort のうち、効くもの。
+            model: Option<&'a str>,
+            effort: Option<&'a str>,
+            /// 使わないわけに出る字。
+            notes: &'a [&'a str],
+        }
+        let cases = [
+            Case {
+                name: "level は共通、cli はホスト。cli の負けた表の level も使う",
+                repo: "",
+                host: Some("cli = \"claude\"\n"),
+                user: "[release.worker]\ncli = \"agy\"\nlevel = \"L2\"\n",
+                cli: Some("claude"),
+                level: Some(("L2", USER)),
+                model: None,
+                effort: None,
+                notes: &["手元の全体の設定の release.worker.cli"],
+            },
+            Case {
+                name: "effort は repo、level はホスト",
+                repo: "effort = \"high\"\n",
+                host: Some("cli = \"agy\"\nlevel = \"L3\"\n"),
+                user: "",
+                cli: Some("agy"),
+                level: Some(("L3", HOST)),
+                model: None,
+                effort: Some("high"),
+                notes: &[],
+            },
+            Case {
+                name: "手元の低い level は、repo の level を下げる",
+                repo: "level = \"L3\"\n",
+                host: None,
+                user: "[release.worker]\ncli = \"claude\"\nlevel = \"L2\"\n",
+                cli: Some("claude"),
+                level: Some(("L2", USER)),
+                model: None,
+                effort: None,
+                notes: &[],
+            },
+            Case {
+                name: "手元の level は、repo の level を上げない",
+                repo: "level = \"L1\"\n",
+                host: None,
+                user: "[release.worker]\nlevel = \"L2\"\n",
+                cli: None,
+                level: Some(("L1", REPO)),
+                model: None,
+                effort: None,
+                notes: &["手元の全体の設定の release.worker.level", "L1 より高い"],
+            },
+            Case {
+                name: "手元だけの level は、既定の L2 より上げられない",
+                repo: "",
+                host: None,
+                user: "[release.worker]\ncli = \"claude\"\nlevel = \"L3\"\n",
+                cli: Some("claude"),
+                level: None,
+                model: None,
+                effort: None,
+                notes: &[
+                    "手元の全体の設定の release.worker.level",
+                    "既定の L2 より高い",
+                    "mq.host.toml",
+                ],
+            },
+            Case {
+                name: "どこにも無い",
+                repo: "",
+                host: Some("cli = \"codex\"\n"),
+                user: "",
+                cli: Some("codex"),
+                level: None,
+                model: None,
+                effort: None,
+                notes: &[],
+            },
+            Case {
+                name: "ホストの level は、repo の level を上げない。負けても、共通の level は見ない",
+                repo: "level = \"L2\"\n",
+                host: Some("cli = \"claude\"\nlevel = \"L3\"\n"),
+                user: "[release.worker]\nlevel = \"L1\"\n",
+                cli: Some("claude"),
+                level: Some(("L2", REPO)),
+                model: None,
+                effort: None,
+                notes: &[
+                    "このホストの設定 (mq.host.toml)の release.worker.level は使わない (repo の L2 より高い)",
+                    "手元の全体の設定の release.worker.level は使わない (このホストの設定 (mq.host.toml) が決めている)",
+                ],
+            },
+            Case {
+                name: "ホストの低い level は、repo の level を下げる",
+                repo: "level = \"L4\"\n",
+                host: Some("cli = \"claude\"\nlevel = \"L1\"\n"),
+                user: "",
+                cli: Some("claude"),
+                level: Some(("L1", HOST)),
+                model: None,
+                effort: None,
+                notes: &[],
+            },
+            Case {
+                name: "repo が書いていなければ、ホストの level は既定より高くてもそのまま",
+                repo: "",
+                host: Some("cli = \"claude\"\nlevel = \"L4\"\n"),
+                user: "[release.worker]\nlevel = \"L1\"\n",
+                cli: Some("claude"),
+                level: Some(("L4", HOST)),
+                model: None,
+                effort: None,
+                notes: &["手元の全体の設定の release.worker.level"],
+            },
+            Case {
+                name: "ホストの cli が repo に負けても、level は使う",
+                repo: "cli = \"agy\"\n",
+                host: Some("cli = \"claude\"\nlevel = \"L3\"\n"),
+                user: "",
+                cli: Some("agy"),
+                level: Some(("L3", HOST)),
+                model: None,
+                effort: None,
+                notes: &["このホストの設定 (mq.host.toml)の release.worker.cli"],
+            },
+            Case {
+                name: "この repo だけの level は、手元の全体の level をさらに下げる",
+                repo: "",
+                host: None,
+                user: "[release.worker]\ncli = \"claude\"\nlevel = \"L2\"\n[repos.\"owner/demo-repo\".release.worker]\nlevel = \"L1\"\n",
+                cli: Some("claude"),
+                level: Some(("L1", THIS)),
+                model: None,
+                effort: None,
+                notes: &[],
+            },
+            Case {
+                name: "ホストの model と effort を使ったら、共通の level は見ない",
+                repo: "",
+                host: Some(OPUS),
+                user: "[release.worker]\nlevel = \"L1\"\n",
+                cli: Some("claude"),
+                level: None,
+                model: Some("claude-opus-5-6"),
+                effort: Some("high"),
+                notes: &["手元の全体の設定の release.worker.level"],
+            },
+            Case {
+                name: "ホストの model と effort が別の CLI のものなら、共通の level を使う",
+                repo: "cli = \"agy\"\n",
+                host: Some(OPUS),
+                user: "[release.worker]\nlevel = \"L1\"\n",
+                cli: Some("agy"),
+                level: Some(("L1", USER)),
+                model: None,
+                effort: None,
+                notes: &["このホストの設定 (mq.host.toml)の release.worker.effort"],
+            },
+            Case {
+                name: "repo の model は、手元の level より先。level は effort に効く",
+                repo: "cli = \"claude\"\nmodel = \"claude-sonnet-5-6\"\n",
+                host: None,
+                user: "[release.worker]\nlevel = \"L1\"\n",
+                cli: Some("claude"),
+                level: Some(("L1", USER)),
+                model: Some("claude-sonnet-5-6"),
+                effort: None,
+                notes: &[],
+            },
+            Case {
+                name: "repo の level は、手元の同じ CLI の model より先",
+                repo: "cli = \"agy\"\nlevel = \"L1\"\n",
+                host: None,
+                user: "[release.worker]\ncli = \"agy\"\nmodel = \"gemini-4-neon-high\"\n",
+                cli: Some("agy"),
+                level: Some(("L1", REPO)),
+                model: None,
+                effort: None,
+                notes: &[
+                    "手元の全体の設定の release.worker.model は使わない (.pjp/mq.toml が level を決めている)",
+                ],
+            },
+            Case {
+                name: "repo の effort と手元の level は、起こすときに低い方へ (ここでは両方を残す)",
+                repo: "effort = \"max\"\n",
+                host: None,
+                user: "[release.worker]\ncli = \"claude\"\nlevel = \"L2\"\n",
+                cli: Some("claude"),
+                level: Some(("L2", USER)),
+                model: None,
+                effort: Some("max"),
+                notes: &[],
+            },
+            Case {
+                name: "repo の level と手元の effort も、両方を残す (既定の high より高くてもよい)",
+                repo: "level = \"L3\"\n",
+                host: None,
+                user: "[release.worker]\ncli = \"claude\"\neffort = \"xhigh\"\n",
+                cli: Some("claude"),
+                level: Some(("L3", REPO)),
+                model: None,
+                effort: Some("xhigh"),
+                notes: &[],
+            },
+        ];
+        for c in &cases {
+            let r = resolve_worker(Some(c.repo), c.host, c.user);
+            let w = &r.config.release.worker;
+            let name = c.name;
+            assert_eq!(w.cli.map(WorkerCli::name), c.cli, "{name}");
+            assert_eq!(
+                w.level
+                    .map(|l| (l.name(), r.origins["release.worker.level"].as_str())),
+                c.level,
+                "{name}"
+            );
+            assert_eq!(w.model.as_deref(), c.model, "{name}");
+            assert_eq!(
+                w.effort_explicit.then(|| w.effort.name()),
+                c.effort,
+                "{name}"
+            );
+            assert!(!w.effort_over_level, "{name}");
+            for want in c.notes {
+                assert!(
+                    r.unused_notes.iter().any(|n| n.contains(want)),
+                    "{name}: {want}: {:?}",
+                    r.unused_notes
+                );
+            }
+            if c.notes.is_empty() {
+                assert!(r.unused_notes.is_empty(), "{name}: {:?}", r.unused_notes);
+            }
+            let shown = r.origin_summary().contains("release.worker.level ←");
+            assert_eq!(shown, c.level.is_some(), "{name}");
+        }
+        // 手元で効いたものは、厳格化の明細にも出る
+        let r = resolve_worker(
+            Some("level = \"L3\"\n"),
+            None,
+            "[release.worker]\nlevel = \"L2\"\n",
+        );
+        assert_eq!(
+            r.tightened,
+            ["手元の全体の設定: release.worker.level (L3 → L2)"]
+        );
+    }
+
+    #[test]
+    fn worker_level_in_the_default_rules() {
+        let rules = |wide: &str, exact: &str, rest: &str| {
+            format!(
+                "[[defaults]]\nmatch = [\"owner/*\"]\n[defaults.release.worker]\n{wide}\n\
+                 [[defaults]]\nmatch = [\"owner/demo-repo\"]\n[defaults.release.worker]\n{exact}\n{rest}"
+            )
+        };
+        let worker =
+            |host: Option<&str>, user: &str| resolve_worker(None, host, user).config.release.worker;
+        // 強い規則の effort は、弱い規則の level では下げない。model は level から引く
+        let w = worker(None, &rules("level = \"L1\"", "effort = \"max\"", ""));
+        assert_eq!(
+            (w.level, w.effort, w.effort_over_level),
+            (Some(AgentLevel::L1), WorkerEffort::Max, true)
+        );
+        // 手元の level は、[[defaults]] で決まった effort も下げる
+        let w = worker(
+            None,
+            &rules(
+                "level = \"L1\"",
+                "effort = \"max\"",
+                "[release.worker]\nlevel = \"L1\"\n",
+            ),
+        );
+        assert_eq!(
+            (w.level, w.effort, w.effort_over_level),
+            (Some(AgentLevel::L1), WorkerEffort::Max, false)
+        );
+        // 強い規則の level は、弱い規則の model と effort を置き換える
+        let w = worker(
+            None,
+            &rules(
+                "cli = \"agy\"\nmodel = \"gemini-4-neon-high\"\neffort = \"low\"",
+                "level = \"L3\"",
+                "",
+            ),
+        );
+        assert_eq!(
+            (w.cli, w.level, w.model, w.effort_explicit),
+            (Some(WorkerCli::Agy), Some(AgentLevel::L3), None, false)
+        );
+        // ホストに強さがあれば規則のものは見ない。cli だけなら、規則の level が効く
+        let wide = rules("level = \"L1\"", "daily_limit = 1", "");
+        let w = worker(Some("cli = \"claude\"\nlevel = \"L4\"\n"), &wide);
+        assert_eq!(w.level, Some(AgentLevel::L4));
+        let w = worker(Some("cli = \"claude\"\n"), &wide);
+        assert_eq!(w.level, Some(AgentLevel::L1));
+        let w = worker(
+            Some("cli = \"claude\"\nmodel = \"claude-opus-5-6\"\neffort = \"high\"\n"),
+            &wide,
+        );
+        assert_eq!(
+            (w.level, w.model.as_deref(), w.effort),
+            (None, Some("claude-opus-5-6"), WorkerEffort::High)
         );
     }
 

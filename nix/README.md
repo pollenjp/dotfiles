@@ -6426,18 +6426,24 @@ pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|a
   `hc run --cwd <dir>` の両方へ渡す（`pjp mq doctor <repo>` で解決済み `dir` と由来を確認できる）。
   `hc` バックエンドの `cli`（`claude`/`agy`/`codex`）は、repo の `.pjp/mq.toml` → このホストだけの値 `~/.config/pjp/mq.host.toml` → 手元の共通の
   `~/.config/pjp/mq.toml` → `~/.config/pjp/hub.toml` の `[child].default_cli`（`"inherit"` 以外。`pjp child` と共通）の順に、最初に書いてあるものを使う。
-  `model` は `cli` と**組で**決め、同じ `cli` を書いた所の値だけを使う（別の `cli` を書いた所の `model` と、`cli` の無い表の `model` は使わない。
-  `"default"`（`--model` なしの CLI 既定モデル）だけは、`cli` の無い表に書いても効く）。無ければ `hub.toml` の `[child.<cli>].model`。使わなかった値のわけは
-  `pjp mq doctor <repo>` に出る。
+  ワーカーの強さは `level`（[性能レベル](#性能レベルの対応表-pjp-agent-level) `L1`〜`L4`）だけを書けばよく、`model` と `effort` は起こす CLI の列から引く。
+  どこにも無ければ `L2`。レベルは CLI によらないので、`cli` と別の所に書いてよい（共通の `mq.toml` に `level`、`mq.host.toml` に `cli` だけ、など）。
+  手元の `mq.toml` の `level` は、`effort` と同じく**下げる方だけ**効く（`L2` と書けば、repo の `L3` も `L2` になる。既定の `L2` より上げるなら、
+  repo の `.pjp/mq.toml` か `mq.host.toml` に書く）。
+  レベルの代わりに `model` と `effort` を直に書いてもよい（`level` と同じ表には書けない）。`model` は `cli` と**組で**決め、同じ `cli` を書いた所の値だけを
+  使う（別の `cli` を書いた所の `model` と、`cli` の無い表の `model` は使わない。`"default"`（`--model` なしの CLI 既定モデル）だけは、`cli` の無い表に
+  書いても効く）。強い所から見て、最初に `level` か `model` を書いた所で決まり、どこにも無ければ `hub.toml` の `[child.<cli>].model`、それも無ければ `L2` の
+  model。使わなかった値のわけは `pjp mq doctor <repo>` に出る。
   `cli` がどこにも無ければ、ワーカーを起こすマシンで `claude` → `agy` → `codex` の順に、入っていてログイン済みの最初の 1 つを探して使う（`claude` は素の
-  `claude` だけを見る。ログインは印の有る無しだけを見て、中身は読まない）。`model` が無ければ agent-selector の既定にする。
+  `claude` だけを見る。ログインは印の有る無しだけを見て、中身は読まない）。
   起こした後にログインが切れていると分かったら（端末がログインを求めて止まる。`codex` は hc に様子を報せないので見分けられない）、端末を片付けて次の
-  候補で起こし直す（日次の回数は増やさない）。使える CLI が無いときと、指定した `cli` のログインが切れていたとき（ほかの CLI へは移らない）は、わけと、
+  候補で起こし直す（日次の回数は増やさない。model と effort は、新しい CLI の列から引き直す）。使える CLI が無いときと、指定した `cli` のログインが切れていたとき（ほかの CLI へは移らない）は、わけと、
   元の会話が自分で merge・release を進める手順を添えて `escalated` で返す。版上げ PR を作る前にワーカーの端末が終わっていたとき（CLI がすぐ落ちた・人が閉じた）も、
   期限まで待たずに返す。
-  `effort`（`low`/`medium`/`high`/`xhigh`/`max`）は、`mq.host.toml` の `cli` で起こすならその値（repo が書いていれば低い方）、ほかは `mq.toml` の明示値 →
-  `hub.toml` の `[child.<cli>].default_effort` → `[child].default_effort` → 既定 `high`。どれにも `hub.toml` の `max_effort` 上限キャップと `agy`/`codex` の
-  `max → xhigh` 丸めを適用する（`machine` は任意）。指定した `cli` の `model` がどこにも無いとき、および `hub.toml` が構文エラーのときは、
+  直に書いた `effort`（`low`/`medium`/`high`/`xhigh`/`max`）は、`mq.host.toml` の `cli` で起こすならその値（repo が書いていれば低い方）、ほかは `mq.toml` の
+  明示値。別の所の `level` も効くときは低い方で、`agy` の model の名前もその effort に合わせる。どこにも無ければ、`hub.toml` の
+  `[child.<cli>].default_effort` → `[child].default_effort` → `L2` の effort（`model` を直に書いたときは `high`）。どれにも `hub.toml` の `max_effort`
+  上限キャップと `agy`/`codex` の `max → xhigh` 丸めを適用する（`machine` は任意）。`hub.toml` が構文エラーのときは、
   日次上限や占有札を消費せず fail-closed に `escalated` で元会話へ返して確認を促す。`orca` では登録済み repo に可視 worktree を作成して `claude` で起動する
   （`machine` は Orca の `--environment` に渡す）。
   プロンプトには検証済みデータ（repo・既定 branch・PR 番号整数・`max_level`・基準 SemVer タグ・`bump_pr_patterns`）のみを渡し、PR タイトルや本文・`evidence` 生文字列は注入しない。

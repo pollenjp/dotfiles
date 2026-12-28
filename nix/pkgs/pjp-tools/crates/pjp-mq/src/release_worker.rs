@@ -1791,8 +1791,7 @@ mod tests {
             effort: WorkerEffort::High,
             effort_explicit: true,
             machine: Some("box-a".to_owned()),
-            backend: WorkerBackend::Auto,
-            dir: None,
+            ..ReleaseWorkerConfig::default()
         };
 
         let mut pr = merged_pr(12, 'a', 'c', 10);
