@@ -4,6 +4,26 @@
 
 ## Unreleased
 
+## 2.9.0 — 2026-12-28
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です (#706)。
+  - Windows で MQ サイドバーを置いた後は、`herdr-app check $env:USERPROFILE\.config\herdr-app\mods\pjp-mq-sidebar | Out-String` で mod を確かめます (#706)。
+  - すでに残っている旧 `mq-worker` を整理する場合は、`pjp mq prune --dry-run` で対象を確認してから `pjp mq prune` を実行します (#706)。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません。
+
+**変わったこと**
+
+- **`pjp mq` の release 専用ワーカー自動片付けと `pjp mq prune` サブコマンドを追加し、MQ サイドバーで残置ワーカーの区別と手動クローズができるようにしました (#706)。**
+  - 版上げ PR 作成で占有札を外す際 (`DropLease`・`lease release`) にワーカーを即削除せず、端末・space・`space.new` が生成した初期空シェル端末 ID・Orca worktree などの情報を per-repo ストア (`workers.json`) へ引き継ぐようにしました。
+  - `pjp-hc-child` に `space_new_with_terminal` などを追加し、`hc` の `space.new` が作成した初期空シェル端末 ID を記録するようにしました。`hc run` タイムアウト時も作成した space / 初期シェル ID を占有札へ残します。
+  - release 完了 (`released`、`release_workflow` 指定時はその通過後) または `canceled`・`expired`・`withdrawn` の後に、安全ガード付きで端末と space (Orca は `--delete-branch`・`--force` 無しの worktree 削除) を自動片付けします (`escalated` / `blocked` で終わったワーカーは調査用に自動削除せず残します)。
+  - 安全ガードとして、active な占有札・`pjp.asking` (Orca は `comment` の `答え待ち: `)・`working`・`blocked`・生きた子端末・端末住所再利用・2 タブ以上やユーザー追加ペイン／使用中シェルのある space を保護し、未操作の初期空シェル 1 枚だけを除外して `space.close` します (既存のログイン切れ交代 `replace` でも同じ初期空シェル除外を適用します)。
+  - `pjp mq prune [<R>] [--terminal <住所>] [--dry-run] [--json]` を追加し、追跡中ワーカーおよび過去バージョンや異常終了で残った孤児の `mq-worker` (hc / Orca) を同じ安全ガード付きで一括・単体片付けできるようにしました。
+  - MQ サイドバー (`win/herdr-app/mods/pjp-mq-sidebar/main.js`) で、`lease` に紐づく稼働中ワーカーと完了済み残置ワーカーを区別し、完了済みのみ残る repo は `[ワーカー稼働中]` ではなく `[ワーカー残置 N]` とワーカー行の `完了` 表示にしました (`status` 未読込時は安全側で完了扱いしません)。repo 単位の `prune` ボタンと、片付け可能なワーカー行の `×` 手動クローズボタン (shell を通さない `exec("pjp", ["mq", "prune", "--terminal", "<addr>"])`) を追加しました。
+  - `nix/README.md`・`win/README.md` に自動片付け・`pjp mq prune`・MQ サイドバーの完了区別と手動クローズを追記しました。
+
 ## 2.8.0 — 2026-12-28
 
 **反映のときにすること**
