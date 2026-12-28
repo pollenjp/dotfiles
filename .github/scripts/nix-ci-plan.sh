@@ -73,16 +73,20 @@ while (($# > 0)); do
   esac
 done
 
-# dotfiles-ref.LINT.IfChange(nix-heavy-checks)
 HEAVY_CHECK_NAMES=(
+  # dotfiles-ref.LINT.IfChange(nix-heavy-check-eval)
   "flake check (eval all-systems)"
+  # dotfiles-ref.LINT.ThenChange(.github/workflows/nix.yml:nix-heavy-check-eval)
+  # dotfiles-ref.LINT.IfChange(nix-heavy-check-linux)
   "flake check (x86_64-linux / home-state)"
   "flake check (x86_64-linux / pkgs)"
   "flake check (x86_64-linux / scripts-1)"
   "flake check (x86_64-linux / scripts-2)"
+  # dotfiles-ref.LINT.ThenChange(.github/workflows/nix.yml:nix-heavy-check-linux, .github/scripts/nix-check-shard.sh:nix-check-shards)
+  # dotfiles-ref.LINT.IfChange(nix-heavy-check-closure)
   "閉包の脆弱性スキャン"
+  # dotfiles-ref.LINT.ThenChange(.github/workflows/nix.yml:nix-heavy-check-closure)
 )
-# dotfiles-ref.LINT.ThenChange(.github/workflows/nix.yml:nix-heavy-check-eval, .github/workflows/nix.yml:nix-heavy-check-linux, .github/workflows/nix.yml:nix-heavy-check-closure, .github/scripts/nix-check-shard.sh:nix-check-shards)
 
 # dotfiles-ref.LINT.IfChange(bump-pr-patterns)
 BUMP_ONLY_FILES=(

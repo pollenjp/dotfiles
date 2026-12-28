@@ -97,7 +97,7 @@ jobs:
   eval-all-systems:
     # dotfiles-ref.LINT.IfChange(nix-heavy-check-eval)
     name: flake check (eval all-systems)
-    # dotfiles-ref.LINT.ThenChange(.github/scripts/nix-ci-plan.sh:nix-heavy-checks)
+    # dotfiles-ref.LINT.ThenChange(.github/scripts/nix-ci-plan.sh:nix-heavy-check-eval)
     needs: plan
     if: needs.plan.outputs.run_heavy == 'true'
     runs-on: ubuntu-latest
@@ -126,7 +126,7 @@ jobs:
           - pkgs
           - scripts-1
           - scripts-2
-    # dotfiles-ref.LINT.ThenChange(.github/scripts/nix-ci-plan.sh:nix-heavy-checks, .github/scripts/nix-check-shard.sh:nix-check-shards)
+    # dotfiles-ref.LINT.ThenChange(.github/scripts/nix-ci-plan.sh:nix-heavy-check-linux, .github/scripts/nix-check-shard.sh:nix-check-shards)
     needs: plan
     if: needs.plan.outputs.run_heavy == 'true'
     runs-on: ubuntu-latest
@@ -419,7 +419,7 @@ jobs:
   closure-scan:
     # dotfiles-ref.LINT.IfChange(nix-heavy-check-closure)
     name: 閉包の脆弱性スキャン
-    # dotfiles-ref.LINT.ThenChange(.github/scripts/nix-ci-plan.sh:nix-heavy-checks)
+    # dotfiles-ref.LINT.ThenChange(.github/scripts/nix-ci-plan.sh:nix-heavy-check-closure)
     needs: [plan]
     if: ${{ !cancelled() && (github.event_name == 'schedule' || (needs.plan.result == 'success' && needs.plan.outputs.run_heavy == 'true')) }}
     runs-on: ubuntu-latest

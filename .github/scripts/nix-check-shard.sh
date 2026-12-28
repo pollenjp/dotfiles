@@ -29,7 +29,7 @@ SHARD_NAMES=(
   "scripts-1"
   "scripts-2"
 )
-# dotfiles-ref.LINT.ThenChange(.github/workflows/nix.yml:nix-heavy-check-linux, .github/scripts/nix-ci-plan.sh:nix-heavy-checks)
+# dotfiles-ref.LINT.ThenChange(.github/workflows/nix.yml:nix-heavy-check-linux, .github/scripts/nix-ci-plan.sh:nix-heavy-check-linux)
 
 usage() {
   sed -n '4,21p' "$0" | sed 's/^# \{0,1\}//'
@@ -174,8 +174,14 @@ load_all_attrs() {
       echo "属性ファイルが見つかりません: ${attrs_file}" >&2
       return 1
     fi
-    if parsed=$(jq -e -r 'if type == "array" then .[] else error("not array") end' "${attrs_file}" 2>/dev/null); then
-      :
+    local first_char=""
+    first_char=$(awk 'match($0, /[^[:space:]]/) { print substr($0, RSTART, 1); exit }' "${attrs_file}") || return 1
+    if [[ ${first_char} == "[" || ${first_char} == "{" ]]; then
+      if ! jq -e 'type == "array" and all(.[]; type == "string")' "${attrs_file}" >/dev/null 2>&1; then
+        echo "属性ファイルの JSON 配列解釈に失敗しました: ${attrs_file}" >&2
+        return 1
+      fi
+      parsed=$(jq -r '.[]' "${attrs_file}") || return 1
     else
       parsed=$(cat "${attrs_file}") || return 1
     fi
@@ -188,10 +194,11 @@ load_all_attrs() {
       echo "checks.${target_system} の属性一覧取得に失敗しました" >&2
       return 1
     fi
-    if ! parsed=$(jq -e -r 'if type == "array" then .[] else error("not array") end' <<<"${raw_json}"); then
+    if ! jq -e 'type == "array" and all(.[]; type == "string")' >/dev/null 2>&1 <<<"${raw_json}"; then
       echo "checks.${target_system} の JSON 解釈に失敗しました" >&2
       return 1
     fi
+    parsed=$(jq -r '.[]' <<<"${raw_json}") || return 1
   fi
 
   local sorted_lines

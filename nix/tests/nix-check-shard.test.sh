@@ -300,7 +300,27 @@ if ((rc == 1)); then ok "nix eval 失敗時は fail-closed で exit 1"; else ng 
 printf '[]\n' >"${work}/empty.json"
 run_shard "${work}/e5.out" "${work}/e5.err" verify --repo "${synth}" --attrs-file "${work}/empty.json"
 rc=$?
-if ((rc == 1)); then ok "属性 0 件時は fail-closed で exit 1"; else ng "属性 0 件時は exit 1 であるべき" "rc=${rc}"; fi
+if ((rc == 1)) && grep -qF "属性が 0 件" "${work}/e5.err"; then
+  ok "属性 0 件 (--attrs-file []) 時は 0 件エラーで exit 1"
+else
+  ng "属性 0 件 (--attrs-file []) 時は 0 件エラーで exit 1" "rc=${rc} err=$(cat "${work}/e5.err")"
+fi
+
+run_shard "${work}/e5b.out" "${work}/e5b.err" list --repo "${synth}" --attrs-file "${work}/empty.json" --shard pkgs
+rc=$?
+if ((rc == 1)) && [[ -z $(cat "${work}/e5b.out") ]] && grep -qF "属性が 0 件" "${work}/e5b.err"; then
+  ok "list --attrs-file [] でもフォールバック誤出力せず exit 1"
+else
+  ng "list --attrs-file [] でもフォールバック誤出力せず exit 1" "rc=${rc} out=$(cat "${work}/e5b.out") err=$(cat "${work}/e5b.err")"
+fi
+
+FAKE_NIX_EVAL_JSON="${work}/empty.json" run_shard "${work}/e5c.out" "${work}/e5c.err" verify --repo "${synth}"
+rc=$?
+if ((rc == 1)) && grep -qF "属性が 0 件" "${work}/e5c.err"; then
+  ok "nix eval が [] を返したときも 0 件エラーで exit 1"
+else
+  ng "nix eval が [] を返したときも 0 件エラーで exit 1" "rc=${rc} err=$(cat "${work}/e5c.err")"
+fi
 
 printf '["home-a","home-b","home-c","home-d"]\n' >"${work}/skewed.json"
 run_shard "${work}/e6.out" "${work}/e6.err" verify --repo "${synth}" --attrs-file "${work}/skewed.json"
