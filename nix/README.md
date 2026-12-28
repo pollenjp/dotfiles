@@ -1918,7 +1918,7 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | `herdr-core`・`hc` (PATH)・`~/.local/bin/herdr-core`・`~/.local/bin/hc` | `nix/pkgs/herdr-core/` (`dotfiles.herdrCore.enable` のマシン。既定は `all` の Linux のホストで on。公式の Linux 版を Windows と同じ版と sha256 で固定したもの。`bin/` は core を立てたシェルに固有の env (旧 herdr の pane の印・`RUSTUP_TOOLCHAIN`) を外して本物を起こす包みで、`~/.local/bin` のものは同じ包みへのリンク。[後述](#herdr-core-hc-を-nix-で入れる)) |
 | `herdr-app` (PATH)・アプリの一覧の `Herdr` (`share/applications/herdr-app.desktop`) | `nix/pkgs/herdr-app/` (`dotfiles.herdrApp.enable` のマシン。公式の Linux 版を Windows と同じ版と sha256 で固定し、autoPatchelfHook で NixOS で起きるようにしたもの。`bin/` は自己更新の取得元を固定した版だけのフィードにする包み。[後述](#herdr-app-linux-を-nix-で入れる)) |
 | `~/.claude/skills/hc/SKILL.md` | `nix/pkgs/herdr-core/claude-skill.nix` (生成。同じ package の `hc --skill` に `claude-skill-head.md` の frontmatter を足したもの。`dotfiles.herdrCore.enable` のマシン。[後述](#hc-の-skill-claudeskillshc)) |
-| `pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`・`pjp-mq` (PATH) | `nix/pkgs/pjp-tools/` (`dotfiles.herdrCore.enable`・`dotfiles.privateSkills.enable`・`claude.enable`・`agy.enable`・`codex.enable` のどれかが on のマシン。Rust。ハブと子の道具・merge と release の中央調停・skill と共通指示の render と入口。[後述](#ハブと子の道具-pjp-tools)) |
+| `pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`・`pjp-mq`・`pjp-agent` (PATH) | `nix/pkgs/pjp-tools/` (`dotfiles.herdrCore.enable`・`dotfiles.privateSkills.enable`・`claude.enable`・`agy.enable`・`codex.enable` のどれかが on のマシン。Rust。ハブと子の道具・merge と release の中央調停・skill と共通指示の render と入口。[後述](#ハブと子の道具-pjp-tools)) |
 | `~/.config/pjp/child-rules.md`・`~/.local/state/pjp/child-rules-sync/` | `nix/scripts/bootstrap-child-rules.sh` (`nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md` を `pjp child rules sync` で配ったもの。手で書き換えてよいファイルで、Nix 管理ではない。`dotfiles.herdrCore.enable` のマシン。[後述](#子の運用ルールの既定-child-rulesmd)) |
 | `~/.config/pjp/mq.toml`・`~/.local/state/dotfiles/mq-config.template-sha256` | `nix/scripts/bootstrap-mq-config.sh` (dotfiles-private に `pjp/mq.toml` があれば symlink で張り、アクセスできないホストでは `nix/pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml` を手元の変更を残して置く。Nix 管理ではない。全ホスト。[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)) |
 | `~/.config/pjp/mq.host.toml`・`~/.local/state/dotfiles/mq.host.toml` | `dotfiles.mq.worker` を書いたマシンだけ。後者は `nix/home/modules/pjp-tools.nix` が生成し、前者は `nix/scripts/bootstrap-mq-config.sh` がそこへ symlink で張る（宣言が無くなれば外す。手で書いたファイルは残す。[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
@@ -6273,12 +6273,13 @@ dotfiles は対話の要るものに触らない。`~/dotfiles/setup --update` �
 ## ハブと子の道具 (pjp-tools)
 
 herdr-app と hc の集約ハブと、ハブが立てる子の道具 (`pjp hub`・`pjp child`・`pjp mark`・`pjp pack`)・merge と release の中央調停
-(`pjp mq`。[下](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq))・skill と共通指示の条件ブロックの render (`pjp render`) と入口 `pjp` は、公開の `nix/pkgs/pjp-tools/` (Rust の workspace) にある (claude-skills から移した。dotfiles-private の
+(`pjp mq`。[下](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq))・skill と共通指示の条件ブロックの render (`pjp render`)・性能レベルから model と effort を引く `pjp agent level`
+([下](#性能レベルの対応表-pjp-agent-level)) と入口 `pjp` は、公開の `nix/pkgs/pjp-tools/` (Rust の workspace) にある (claude-skills から移した。dotfiles-private の
 ADR 124。中身は [`nix/pkgs/pjp-tools/README.md`](pkgs/pjp-tools/README.md))。Linux は Nix の package (`home/modules/pjp-tools.nix`) を、hc が
 入るホスト (`dotfiles.herdrCore.enable`。子が動く所と Linux のハブ)・agent-skills-private の道具を使うホスト (`dotfiles.privateSkills.enable`)・
 エージェント (Claude Code・agy・Codex) のどれかを使うホスト (setup の skill の手順が `pjp render` で render する) に入れる。Windows は runner の手順 `pjp-tools` が Release の exe を置く ([`win/README.md`「ハブと子の道具 (pjp-tools)」](../win/README.md#ハブと子の道具-pjp-tools))。
 
-- 入口は公開の `pjp` の 1 つだけ (ホストによって `pjp` の中身を変えない)。`pjp hub|child|mark|pack|render|mq …` は同じディレクトリの `pjp-<道具>` を
+- 入口は公開の `pjp` の 1 つだけ (ホストによって `pjp` の中身を変えない)。`pjp hub|child|mark|pack|render|mq|agent …` は同じディレクトリの `pjp-<道具>` を
   起こし、ほかの `pjp …` (`pjp ticket` など・`--build`・`--supervise`) は claude-skills の shim `pjp-skills` (PATH → `$CARGO_HOME/bin` →
   `~/.cargo/bin`。[次の節](#claude-skills-の-rust-の道具-shim-の-pjp)) にそのまま渡す。`pjp-skills` が無いホストでは「private な claude-skills の
   道具で、このホストには入っていません」と出して終了コード 127。`pjp-<道具>` が無いときも 127 (入口は自分で終えるときに 2 を使わない。
@@ -6295,6 +6296,38 @@ ADR 124。中身は [`nix/pkgs/pjp-tools/README.md`](pkgs/pjp-tools/README.md))�
 nix run ./nix#pjp-tools -- --version      # switch せずに試す
 cd nix/pkgs/pjp-tools && nix develop ../..#pjp-tools --command cargo test --workspace
 ```
+
+### 性能レベルの対応表 (pjp agent level)
+
+エージェントを起こす強さは、CLI によらない 4 段の性能レベル（弱い順に `L1`〜`L4`。既定は `L2`）で決め、CLI ごとの model と effort は対応表から
+引く。正本は [`agent-levels.toml`](pkgs/pjp-tools/crates/pjp-core/assets/agent-levels.toml) で、`pjp` に埋め込む。どの作業をどのレベルにするかは
+[子の運用ルール](#子の運用ルールの既定-child-rulesmd)が決める。
+
+```sh
+pjp agent level                  # 全部の組（1 行に、レベル・CLI・model・effort）
+pjp agent level L3 --cli agy     # 1 組だけ（3 でもよい）
+pjp agent level --json           # 道具で読む形
+```
+
+レベルだけを書けば、起こす CLI の列から model と effort が引かれる。
+
+| 書く所 | 書き方 |
+| --- | --- |
+| 子を立てる・立て直す（`pjp child new`・`restart`） | `--level L3`（`--model`・`--effort` とは一緒に渡せない） |
+| `pjp mq` の release 専用ワーカー（[`[release.worker]`](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） | `level = "L2"`（同じ表に `model`・`effort` は書けない） |
+
+- 1 台の PC だけ表を替えるときは、`~/.config/pjp/hub.toml` に、替える組だけを model と effort の両方で書く。道具を作り直さず、次の 1 回から効く
+
+  ```toml
+  [levels.L3]
+  claude = { model = "claude-opus-5-6", effort = "xhigh" }
+  ```
+
+- `child-rules.md` の表は、人と AI が読むための写し。手で直しても道具には効かない（上書きがあれば、`pjp child rules` が効いている表を出す）
+- `agy` の model は名前が effort を含む。`hub.toml` の `max_effort` の上限などで effort が下がるときは、名前も同じ水準に替えて起こす
+  （`gemini-4-neon-xhigh` → `gemini-4-neon-high`）
+- 表を変えるのは、正本と `child-rules.md` の表を一緒に直す PR で。2 つが同じかと、`L2` の model が agent-selector の既定と同じかは、試験が見る
+- わけは dotfiles-private の ADR 191 の §10（`docs/adr/191_*`）
 
 ### 子の運用ルールの既定 (child-rules.md)
 
@@ -6483,7 +6516,7 @@ pjp mq doctor owner/repo                     # gh・hc・設定を確かめ、�
 
 claude-skills は skill の script を Rust に移している (Windows のハブでも同じ道具を動かすため。claude-skills の
 `docs/superpowers/specs/2026-11-15-windows-herdr-app-hc-design.md`)。道具は `pjp <道具> …` で打つ。入口の `pjp` は公開の道具
-([前の節](#ハブと子の道具-pjp-tools)) で、`hub`・`child`・`mark`・`pack`・`render` のほかは claude-skills の shim (`pjp-skills`) に渡す。shim は clone の
+([前の節](#ハブと子の道具-pjp-tools)) で、`hub`・`child`・`mark`・`pack`・`render`・`mq`・`agent` のほかは claude-skills の shim (`pjp-skills`) に渡す。shim は clone の
 `rust-toolchain.toml` の版で `cargo build` してから道具を起こす (clone を pull すれば、次の呼び出しから新しいコードで動く)。Linux で
 それを動かすための用意を、agent-skills-private の clone を持つホスト (`dotfiles.privateSkills.enable`。既定はグループ all だけ on で、
 minimum のホストは使うときに足す) に 3 つ置く。

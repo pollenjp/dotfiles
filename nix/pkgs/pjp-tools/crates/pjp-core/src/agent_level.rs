@@ -81,7 +81,7 @@ pub struct Cell {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Row {
-    name: String,
+    title: String,
     /// [`HubCli::ALL`] の順。
     cells: [Cell; 3],
 }
@@ -114,8 +114,11 @@ impl AgentLevels {
                     builtin: None,
                 }
             });
-            let name = row["name"].as_str().expect("レベルの名前が無い").to_owned();
-            Row { name, cells }
+            let title = row["name"]
+                .as_str()
+                .expect("レベルの呼び名が無い")
+                .to_owned();
+            Row { title, cells }
         });
         Self { rows }
     }
@@ -157,9 +160,14 @@ impl AgentLevels {
         Ok(out)
     }
 
+    /// レベルの呼び名 (`standard`)。
+    pub fn title(&self, level: AgentLevel) -> &str {
+        &self.rows[level as usize].title
+    }
+
     /// 人に見せるレベルの名前 (`L2 (standard)`)。
     pub fn label(&self, level: AgentLevel) -> String {
-        format!("{} ({})", level.name(), self.rows[level as usize].name)
+        format!("{} ({})", level.name(), self.title(level))
     }
 
     pub fn get(&self, level: AgentLevel, cli: HubCli) -> &Cell {

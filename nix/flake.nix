@@ -206,7 +206,7 @@
           whoIsAsking = pkgs.callPackage ./pkgs/pjp-who-is-asking { };
           ghqPull = pkgs.callPackage ./pkgs/pjp-ghq-pull { };
           agentSelector = pkgs.callPackage ./pkgs/agent-selector { };
-          # ハブと子の道具 (pjp hub・child・mark・pack・render・mq) と入口 pjp (pkgs/pjp-tools。dotfiles-private の ADR 124)
+          # ハブと子の道具 (pjp hub・child・mark・pack・render・mq・agent) と入口 pjp (pkgs/pjp-tools。dotfiles-private の ADR 124)
           pjpTools = pkgs.callPackage ./pkgs/pjp-tools { };
           # skill と共通指示の render (pjp-render だけ)。下の試験の PATH に置く
           pjpRender = pkgs.callPackage ./pkgs/pjp-tools { crate = "pjp-render"; };

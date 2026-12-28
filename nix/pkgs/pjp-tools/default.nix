@@ -63,7 +63,7 @@ rustPlatform.buildRustPackage {
   meta = {
     description =
       if crate == null then
-        "ハブと子の道具 (pjp hub・child・mark・pack・render・mq) と入口 pjp"
+        "ハブと子の道具 (pjp hub・child・mark・pack・render・mq・agent) と入口 pjp"
       else
         "pjp-tools の crate ${crate}";
     mainProgram = if crate == null then "pjp" else crate;
