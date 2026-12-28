@@ -17,7 +17,6 @@ use pjp_core::hub_config::{self, HubCli};
 use pjp_core::text::{has_effective_markdown, sha256_hex, write_atomic};
 use pjp_core::{Error, Result, exit};
 
-use super::account;
 use super::sync;
 use super::{Cli, help, read_text_file};
 use crate::args::{self, Spec};
@@ -385,15 +384,16 @@ pub fn parse_child_rules(table: Option<&toml::Table>, path: &Path) -> Result<Chi
             "inherit" => AccountDefault::Inherit,
             "default" => AccountDefault::Default,
             _ => {
-                if let Some(rest) = s.strip_prefix("claude-").filter(|r| account::name_ok(r)) {
+                if let Some(rest) = s
+                    .strip_prefix("claude-")
+                    .filter(|r| hub_config::account_name_ok(r))
+                {
                     return Err(Error::config(format!(
                         "{shown} の [child].default_account には claude- を除いた名前を書く (\"{rest}\")"
                     )));
                 }
-                if !account::name_ok(s) {
-                    return Err(bad(format!(
-                        " default_account は inherit・default か有効なアカウント名 (a-z・0-9・-・_。account は不可) にする ({s})"
-                    )));
+                if !hub_config::account_name_ok(s) {
+                    return Err(bad(" default_account は inherit・default か有効なアカウント名 (a-z・0-9・-・_ で 32 字まで。account・selector は不可) にする (書いてある字は出さない)".to_owned()));
                 }
                 AccountDefault::Named(s.to_owned())
             }

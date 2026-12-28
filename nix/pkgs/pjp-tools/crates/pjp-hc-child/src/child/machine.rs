@@ -680,7 +680,9 @@ pub(super) fn choose(
                     return Err(Error::failure(format!("{repo} の checkout も ghq も無い")));
                 }
                 match cli {
-                    Cli::Claude => account::ready(r, hc, m, &pr, account).map(|ready| (pr, ready)),
+                    Cli::Claude => account::ready(r, hc, m, &pr, account)
+                        .map(|ready| (pr, ready))
+                        .map_err(Error::from),
                     Cli::Agy => ready_agy(m, &pr).map(|ready| (pr, ready)),
                     Cli::Codex => ready_codex(m, &pr).map(|ready| (pr, ready)),
                 }

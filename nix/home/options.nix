@@ -31,7 +31,7 @@
 #   dotfiles.agents.heavyJobs.limitPercent       重い処理 (動画の書き出し・推論など) が使ってよい CPU とメモリの、マシン全体に対する割合 (既定 70)
 #   dotfiles.agents.sshAgentNotice.extraCommands 中で ssh を打つ道具のうち、打つ前に「1Password の承認が出るかも」と知らせるもの
 #   dotfiles.agents.iacGuard.enable              エージェントが打つ terraform・tofu・terragrunt の apply など (実物を変える操作) を hook で止めるか (既定 true)
-#   dotfiles.mq.worker                           pjp mq の release 専用ワーカーの、このホストだけの cli と強さ (既定 null: 共通の設定に従う)
+#   dotfiles.mq.worker                           pjp mq の release 専用ワーカーの、このホストだけの cli・アカウント・強さ (既定 null: 共通の設定に従う)
 #   dotfiles.mise.minimumReleaseAge              mise が入れる版の遅延 (既定 9d。setup が ~/.config/mise/config.toml に書く)
 #   dotfiles.mise.releaseAgeOverrides            期間を区切って遅延を緩める上書きの list (from・zeroDays・reason。日付は Asia/Tokyo)
 #   dotfiles.cursorAgent.enable                  cursor-agent (Cursor の CLI) を mise で入れるか (既定は all だけ on。setup が入れた版に固定する)
@@ -778,6 +778,15 @@ in
             example = "claude";
             description = "ワーカーに使う CLI。";
           };
+          account = orNull {
+            # 値の形は lib/mq-worker.nix が見る (型で断ると、書いた字が評価の誤りの文に出る)
+            type = lib.types.str;
+            example = "work";
+            description = ''
+              claude で起こすときのアカウント (claude-account の名前。`claude-work` なら `work`)。`default` は素の claude (~/.claude)。CLI が claude に
+              決まらなければ使わない。
+            '';
+          };
           level = orNull {
             # dotfiles-ref.LINT.IfChange(agent-level-names)
             type = lib.types.enum [
@@ -820,8 +829,9 @@ in
       }
     '';
     description = ''
-      `pjp mq` が自動で起こす release 専用ワーカーの、このホストだけの CLI と強さ。`cli` は要る。強さは、書かない (共通の設定に従う)・
-      `level`・`model` と `effort` の両方のどれか (ほかの組は評価で止まる)。
+      `pjp mq` が自動で起こす release 専用ワーカーの、このホストだけの CLI とアカウントと強さ。`cli` は要る。強さは、書かない (共通の設定に従う)・
+      `level`・`model` と `effort` の両方のどれか (ほかの組は評価で止まる)。`account` は `cli` が claude でなくても書ける
+      (claude を決めている repo のワーカーに効く)。このホストの値にも共通の設定にも無ければ、素の claude で起こす。
       書いたホストでは、手元の共通の設定 (`~/.config/pjp/mq.toml`) と `hub.toml` より先に効く (repo の `.pjp/mq.toml` が CLI を決めていれば、
       そちらが先)。null (既定) なら共通の設定に従い、CLI がどこにも無ければ、ログイン済みのものを順に探す。
 

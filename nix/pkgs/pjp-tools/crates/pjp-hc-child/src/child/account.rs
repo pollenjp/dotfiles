@@ -15,9 +15,13 @@
 //! - 素の claude の子も、子のマシンに claude-account があれば `check default` で用意を確かめる ([`ask_default`]。dotfiles-private の
 //!   ADR 123 §2 H)。default を知らない古い claude-account (終了コード 2) と、claude-account の無いマシンは、今までどおり確かめずに立てる
 
+use std::result::Result as StdResult;
+
+use pjp_core::hub_config::account_name_ok as name_ok;
 use pjp_core::paths::{normalize_for_compare, same_path};
 use pjp_core::{Error, Result};
 
+use super::login::Login;
 use crate::hc::{Hc, Runner, first_line};
 
 /// 子の env から外すもの (`pjp child` が `env -u` で外す)。hc の子は core の env で起き、core の env は core を立てたシェルの
@@ -30,16 +34,36 @@ pub(super) const CLEARED_ENV: [&str; 4] = [
     "ANTHROPIC_AUTH_TOKEN",
 ];
 
-/// 子を立てるアカウント。
+/// claude を起こすアカウント。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Account {
-    /// 既定 (`~/.claude`)。素の claude で立てる。
+pub enum Account {
+    /// 既定 (`~/.claude`)。素の claude で起こす。
     Default,
-    /// `~/.claude-<名前>`。子のマシンの `claude-<名前>` で立てる。
+    /// `~/.claude-<名前>`。起こすマシンの `claude-<名前>` で起こす。
     Named(String),
 }
 
 impl Account {
+    /// 引数 (`--account`) と設定に書く字を読む。`default` は素の claude、ほかは claude-account の受ける名前。コマンドの名前 (`claude-work`) は、
+    /// `~/.claude-claude-work` を指すことになるので読まない。
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "default" => Some(Self::Default),
+            name if name_ok(name) && !name.starts_with("claude-") => {
+                Some(Self::Named(name.to_owned()))
+            }
+            _ => None,
+        }
+    }
+
+    /// 引数と設定に書く字。
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Default => "default",
+            Self::Named(name) => name,
+        }
+    }
+
     /// 控えの列 `account` の値 (既定は空)。
     pub(super) fn ledger_value(&self) -> &str {
         match self {
@@ -73,50 +97,69 @@ pub(super) struct Choice {
     pub(super) why: String,
 }
 
-/// 子のマシンで起こすもの (claude か launcher のパス) と、確かめた用意 (名前のアカウントのとき。出力のアカウントの行の末尾の文)。
+/// 子のマシンで起こすもの (claude か launcher のパス) と、確かめた用意 (出力のアカウントの行の末尾の文)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Ready {
     pub(super) program: String,
+    /// 用意があると確かめたか。false は、確かめる手 (default を知る claude-account) の無いマシンの素の claude。
+    pub(super) checked: bool,
     pub(super) note: Option<String>,
 }
 
-/// アカウントの名前の形 (`[a-z0-9][a-z0-9_-]*`。dotfiles の claude.nix・bootstrap-claude-accounts.sh・Windows の launcher と
-/// 同じ)。`default` は `--account default` (既定) と重なるので名前にしない。`account` も、`claude-account` が管理のコマンド
-/// で launcher と重なるので名前にしない (dotfiles の claude-account も断る)。
-pub(super) fn name_ok(name: &str) -> bool {
-    let mut chars = name.chars();
-    let lead_ok = chars
-        .next()
-        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
-    lead_ok
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
-        && name != "default"
-        && name != "account"
+/// アカウントの claude を起こせないわけ。
+#[derive(Debug)]
+pub(super) struct Unready {
+    /// CLI ごとの様子を並べるときの短い形 ([`Login::Ready`] は入らない)。
+    pub(super) login: Login,
+    /// 止まるときの文 (わけと、ユーザーの手)。
+    error: Error,
+}
+
+impl Unready {
+    fn new(login: Login, message: String) -> Self {
+        Self {
+            login,
+            error: Error::failure(message),
+        }
+    }
+}
+
+/// 子のマシンに聞けなかったとき。
+impl From<Error> for Unready {
+    fn from(error: Error) -> Self {
+        Self {
+            login: Login::Unusable(error.message().to_owned()),
+            error,
+        }
+    }
+}
+
+impl From<Unready> for Error {
+    fn from(why: Unready) -> Self {
+        why.error
+    }
 }
 
 /// `--account` の値を読む。
 fn from_flag(v: &str) -> Result<Choice> {
-    if v == "default" {
+    if let Some(account) = Account::parse(v) {
+        let why = match &account {
+            Account::Default => "--account default から",
+            Account::Named(_) => "--account から",
+        };
         return Ok(Choice {
-            account: Account::Default,
-            why: "--account default から".to_owned(),
+            account,
+            why: why.to_owned(),
         });
     }
-    // コマンドの名前 (claude-work) をそのまま渡したとき。名前の形には合うが、~/.claude-claude-work を指すことになる
     if let Some(rest) = v.strip_prefix("claude-").filter(|r| name_ok(r)) {
         return Err(Error::config(format!(
             "--account には claude- を除いた名前を渡す (--account {rest})"
         )));
     }
-    if name_ok(v) {
-        return Ok(Choice {
-            account: Account::Named(v.to_owned()),
-            why: "--account から".to_owned(),
-        });
-    }
     Err(Error::config(format!(
-        "--account は default (素の claude) かアカウントの名前 (a-z・0-9・-・_。claude-work なら work。account は管理のコマンド \
-         claude-account と重なるので使わない) にする ({v})"
+        "--account は default (素の claude) かアカウントの名前 (a-z・0-9・-・_ で 32 字まで。claude-work なら work。account・selector は、\
+         コマンド claude-account・claude-selector と重なるので使わない) にする ({v})"
     )))
 }
 
@@ -335,23 +378,28 @@ pub(super) fn ready(
     m: Option<&str>,
     pr: &super::Probe,
     account: &Account,
-) -> Result<Ready> {
+) -> StdResult<Ready, Unready> {
     let machine = m.unwrap_or("local");
     let (claude, claude_account) = (pr.claude.as_str(), pr.claude_account.as_str());
     let name = match account {
         Account::Default if claude.is_empty() => {
-            return Err(Error::failure(format!(
-                "子のマシン ({machine}) に claude が見つかりません (PATH にも、home-manager の profile (~/.nix-profile/bin/claude・~/.local/state/nix/profiles/profile/bin/claude) にも、前の mise の置き場所 (~/.local/share/mise/installs/claude/latest/claude) にも無い)"
-            )));
+            return Err(Unready::new(
+                Login::Missing,
+                format!(
+                    "子のマシン ({machine}) に claude が見つかりません (PATH にも、home-manager の profile (~/.nix-profile/bin/claude・~/.local/state/nix/profiles/profile/bin/claude) にも、前の mise の置き場所 (~/.local/share/mise/installs/claude/latest/claude) にも無い)"
+                ),
+            ));
         }
         Account::Default => {
-            let note = if claude_account.is_empty() {
-                None
+            let (checked, note) = if claude_account.is_empty() {
+                (false, None)
             } else {
-                ask_default(hc, m, claude_account)?
+                let (checked, note) = ask_default(hc, m, claude_account)?;
+                (checked, Some(note))
             };
             return Ok(Ready {
                 program: claude.to_owned(),
+                checked,
                 note,
             });
         }
@@ -363,23 +411,32 @@ pub(super) fn ready(
     let script = probe_script();
     let out = hc.exec(m, None, 60, &["sh", "-c", &script, "sh", name])?;
     if !out.ok() {
-        return Err(Error::failure(format!(
-            "子のマシン ({machine}) で claude-{name} の用意を確かめられません: {}",
-            out.why()
-        )));
+        let why = out.why();
+        return Err(Unready::new(
+            Login::Unusable(format!("claude-{name} の用意を確かめられない: {why}")),
+            format!("子のマシン ({machine}) で claude-{name} の用意を確かめられません: {why}"),
+        ));
     }
     let found = parse_found(&out.stdout);
     let other = OR_DEFAULT;
+    let off_path = || {
+        Login::Unusable(format!(
+            "claude-{name} が hc の core の PATH に無い。そのマシンの、herdr の外の対話シェルで hc server restart --fresh を打つ"
+        ))
+    };
     let restart_core = "  - 子のマシンの herdr の外の対話シェルで hc server restart --fresh を打ってもらう (ユーザーの手)";
     if found.launcher.is_empty() && !found.offpath.is_empty() {
         let place = OFF_PATH_DIRS
             .iter()
             .find(|d| found.offpath.ends_with(&format!("/{d}/claude-{name}")))
             .map_or_else(|| found.offpath.clone(), |d| format!("~/{d}"));
-        return Err(Error::failure(format!(
-            "子のマシン ({machine}) の claude-{name} は {place} にあるが、hc の core の PATH に無い (core の env が足りず、\
-             launcher も claude を見つけられない)。次のどちらかをしてから打ち直す:\n{restart_core}\n{other}"
-        )));
+        return Err(Unready::new(
+            off_path(),
+            format!(
+                "子のマシン ({machine}) の claude-{name} は {place} にあるが、hc の core の PATH に無い (core の env が足りず、\
+                 launcher も claude を見つけられない)。次のどちらかをしてから打ち直す:\n{restart_core}\n{other}"
+            ),
+        ));
     }
     // claude-account があれば、用意の見分けはその答えに任せる (知らない名前も、launcher の有る無しより先に答えを出す)
     let asked = if found.claude_account.is_empty() {
@@ -389,21 +446,28 @@ pub(super) fn ready(
     };
     if found.launcher.is_empty() && asked.is_some() {
         // claude-account は launcher (link) があるときだけ使えると答えるので、core の PATH が古い (見ていない場所にある) とみる
-        return Err(Error::failure(format!(
-            "子のマシン ({machine}) の claude-account は claude-{name} を使えると答えたが、claude-{name} が hc の core の PATH に無い \
-             (core の env が古い見込み)。次のどちらかをしてから打ち直す:\n{restart_core}\n{other}"
-        )));
+        return Err(Unready::new(
+            off_path(),
+            format!(
+                "子のマシン ({machine}) の claude-account は claude-{name} を使えると答えたが、claude-{name} が hc の core の PATH に無い \
+                 (core の env が古い見込み)。次のどちらかをしてから打ち直す:\n{restart_core}\n{other}"
+            ),
+        ));
     }
     if found.launcher.is_empty() {
-        return Err(Error::failure(format!(
-            "子のマシン ({machine}) に claude-{name} がありません (PATH にも ~/.nix-profile/bin・~/.local/bin にも無い)。\
-             次のどちらかをしてから打ち直す:\n  \
-             - 子のマシンの dotfiles を新しくして claude-{name} を用意する\n{other}"
-        )));
+        return Err(Unready::new(
+            Login::Missing,
+            format!(
+                "子のマシン ({machine}) に claude-{name} がありません (PATH にも ~/.nix-profile/bin・~/.local/bin にも無い)。\
+                 次のどちらかをしてから打ち直す:\n  \
+                 - 子のマシンの dotfiles を新しくして claude-{name} を用意する\n{other}"
+            ),
+        ));
     }
     if let Some(note) = asked {
         return Ok(Ready {
             program: found.launcher,
+            checked: true,
             note: Some(note),
         });
     }
@@ -420,14 +484,18 @@ pub(super) fn ready(
             .iter()
             .map(|k| format!("  - {}", k.fix.replace("{}", name)))
             .collect();
-        return Err(Error::failure(format!(
-            "子のマシン ({machine}) の claude-{name} は用意ができていません ({} も無い)。次のどれかをしてから打ち直す:\n{}\n{other}",
-            files.join(" も "),
-            fixes.join("\n")
-        )));
+        return Err(Unready::new(
+            Login::SignedOut,
+            format!(
+                "子のマシン ({machine}) の claude-{name} は用意ができていません ({} も無い)。次のどれかをしてから打ち直す:\n{}\n{other}",
+                files.join(" も "),
+                fixes.join("\n")
+            ),
+        ));
     }
     Ok(Ready {
         program: found.launcher,
+        checked: true,
         note: Some(format!(
             "子のマシンに {}の用意がある",
             kinds.iter().map(|k| k.what).collect::<Vec<_>>().join("と ")
@@ -450,7 +518,7 @@ fn ready_local_windows(
     hc: &Hc<'_>,
     pr: &super::Probe,
     name: &str,
-) -> Result<Ready> {
+) -> StdResult<Ready, Unready> {
     let other = OR_DEFAULT;
     let launcher = super::local_windows_dotfiles_exe(r, &pr.home, &format!("claude-{name}"));
     // claude-account があれば、用意の見分けはその答えに任せる (知らない名前も、launcher の有る無しより先に答えを出す)
@@ -460,22 +528,31 @@ fn ready_local_windows(
         Some(ask_claude_account(hc, None, &pr.claude_account, name)?)
     };
     if launcher.is_empty() {
-        return Err(Error::failure(format!(
-            "子のマシン (local) に claude-{name}.exe がありません (PATH にも {WINDOWS_BIN} にも無い)。次のどちらかをしてから打ち直す:\n  \
-             - dotfiles apply (手順 claude-accounts) で claude-{name}.exe を置く (既定の personal・work でない名前は、PowerShell で \
-             claude-account add {name} --mode subscription (か --mode token) を打って足す)\n{other}"
-        )));
+        return Err(Unready::new(
+            Login::Missing,
+            format!(
+                "子のマシン (local) に claude-{name}.exe がありません (PATH にも {WINDOWS_BIN} にも無い)。次のどちらかをしてから打ち直す:\n  \
+                 - dotfiles apply (手順 claude-accounts) で claude-{name}.exe を置く (既定の personal・work でない名前は、PowerShell で \
+                 claude-account add {name} --mode subscription (か --mode token) を打って足す)\n{other}"
+            ),
+        ));
     }
     if pr.claude.is_empty() {
-        return Err(Error::failure(format!(
-            "子のマシン (local) の PATH に claude.exe がありません (claude-{name}.exe は PATH の claude.exe を起こす)。\
-             次のどちらかをしてから打ち直す:\n  \
-             - Claude Code (claude.exe) を入れ、herdr-app を上げ直して PATH を読み直させる (ユーザーの手)\n{other}"
-        )));
+        return Err(Unready::new(
+            Login::Unusable(
+                "claude.exe が PATH に無い。Claude Code を入れ、herdr-app を上げ直す".to_owned(),
+            ),
+            format!(
+                "子のマシン (local) の PATH に claude.exe がありません (claude-{name}.exe は PATH の claude.exe を起こす)。\
+                 次のどちらかをしてから打ち直す:\n  \
+                 - Claude Code (claude.exe) を入れ、herdr-app を上げ直して PATH を読み直させる (ユーザーの手)\n{other}"
+            ),
+        ));
     }
     if let Some(note) = asked {
         return Ok(Ready {
             program: launcher,
+            checked: true,
             note: Some(note),
         });
     }
@@ -504,14 +581,18 @@ fn ready_local_windows(
             .iter()
             .map(|k| format!("  - {}", k.windows_fix.replace("{}", name)))
             .collect();
-        return Err(Error::failure(format!(
-            "子のマシン (local) の claude-{name} は用意ができていません ({} も無い)。次のどれかをしてから打ち直す:\n{}\n{other}",
-            files.join(" も "),
-            fixes.join("\n")
-        )));
+        return Err(Unready::new(
+            Login::SignedOut,
+            format!(
+                "子のマシン (local) の claude-{name} は用意ができていません ({} も無い)。次のどれかをしてから打ち直す:\n{}\n{other}",
+                files.join(" も "),
+                fixes.join("\n")
+            ),
+        ));
     }
     Ok(Ready {
         program: launcher,
+        checked: true,
         note: Some(format!(
             "子のマシンに {}の用意がある",
             kinds.iter().map(|k| k.what).collect::<Vec<_>>().join("と ")
@@ -539,18 +620,26 @@ fn run_check(
     name: &str,
     instead: &str,
     other: &str,
-) -> Result<Answer> {
+) -> StdResult<Answer, Unready> {
     const TIMEOUT_SECS: u64 = 60;
     let machine = m.unwrap_or("local");
     let fix_tool = "  - 子のマシンの claude-account を直す (dotfiles を新しくする)";
+    let unknown = |how: &str| {
+        Login::Unusable(format!(
+            "claude-account check {name} を確かめられない: {how}"
+        ))
+    };
     let out = hc
         .exec(m, None, TIMEOUT_SECS, &[path, "check", name])
         .map_err(|e| {
-            Error::failure(format!(
-                "子のマシン ({machine}) で claude-account check {name} を打てません ({e})。{instead}。\
-                 次のどちらかをしてから打ち直す:\n  \
-                 - 上のわけを確かめる (子のマシンの claude-account が消えた・hc が子のマシンにつながらない など)\n{other}"
-            ))
+            Unready::new(
+                unknown(e.message()),
+                format!(
+                    "子のマシン ({machine}) で claude-account check {name} を打てません ({e})。{instead}。\
+                     次のどちらかをしてから打ち直す:\n  \
+                     - 上のわけを確かめる (子のマシンの claude-account が消えた・hc が子のマシンにつながらない など)\n{other}"
+                ),
+            )
         })?;
     // 文は stderr に出す約束。stderr が空なら stdout を出す (出したものを「何も出さなかった」と書かない)
     let said = if out.stderr.trim().is_empty() {
@@ -570,11 +659,14 @@ fn run_check(
                 (false, Some(c)) => format!("終了コード {c}"),
                 (false, None) => "終了コードなし。シグナルなどで終わった".to_owned(),
             };
-            Err(Error::failure(format!(
-                "子のマシン ({machine}) の claude-account check {name} が思わぬ終わり方をしました ({how})。{instead}。\
-                 claude-account の出した文:\n{}\n次のどちらかをしてから打ち直す:\n{fix_tool}\n{other}",
-                quote(&said)
-            )))
+            Err(Unready::new(
+                unknown(&how),
+                format!(
+                    "子のマシン ({machine}) の claude-account check {name} が思わぬ終わり方をしました ({how})。{instead}。\
+                     claude-account の出した文:\n{}\n次のどちらかをしてから打ち直す:\n{fix_tool}\n{other}",
+                    quote(&said)
+                ),
+            ))
         }
     }
 }
@@ -591,7 +683,12 @@ fn answer_text(name: &str, a: &Answer) -> String {
 /// 子のマシンの claude-account に、名前のアカウントの用意を聞く。0 なら使える (stdout の 1 行を、出力のアカウントの行に
 /// 出す)・1 なら用意が無い (stderr にユーザーの手を 1〜3 行)・2 なら知らない名前か使い方の誤り。1 と 2 は claude-account の出した文を
 /// 字のまま入れて止まる。
-fn ask_claude_account(hc: &Hc<'_>, m: Option<&str>, path: &str, name: &str) -> Result<String> {
+fn ask_claude_account(
+    hc: &Hc<'_>,
+    m: Option<&str>,
+    path: &str,
+    name: &str,
+) -> StdResult<String, Unready> {
     let machine = m.unwrap_or("local");
     let other = OR_DEFAULT;
     let a = run_check(
@@ -607,25 +704,32 @@ fn ask_claude_account(hc: &Hc<'_>, m: Option<&str>, path: &str, name: &str) -> R
             "" => "子のマシンの claude-account check で使えると確かめた".to_owned(),
             line => format!("子のマシンの claude-account check の答え: {line}"),
         }),
-        1 => Err(Error::failure(format!(
-            "子のマシン ({machine}) の claude-{name} は用意ができていません。{}\n次のどちらかをしてから打ち直す:\n  \
-             - 上の手をする (ユーザーの手)\n{other}",
-            answer_text(name, &a)
-        ))),
-        _ => Err(Error::failure(format!(
-            "子のマシン ({machine}) の claude-account が claude-{name} を知らないか、使い方が合いません。{}\n\
-             次のどちらかをしてから打ち直す:\n  \
-             - 上の文に沿って直す (子のマシンにある別のアカウントなら --account <名前> で渡す)\n{other}",
-            answer_text(name, &a)
-        ))),
+        1 => Err(Unready::new(
+            Login::SignedOut,
+            format!(
+                "子のマシン ({machine}) の claude-{name} は用意ができていません。{}\n次のどちらかをしてから打ち直す:\n  \
+                 - 上の手をする (ユーザーの手)\n{other}",
+                answer_text(name, &a)
+            ),
+        )),
+        _ => Err(Unready::new(
+            Login::Missing,
+            format!(
+                "子のマシン ({machine}) の claude-account が claude-{name} を知らないか、使い方が合いません。{}\n\
+                 次のどちらかをしてから打ち直す:\n  \
+                 - 上の文に沿って直す (子のマシンにある別のアカウントなら --account <名前> で渡す)\n{other}",
+                answer_text(name, &a)
+            ),
+        )),
     }
 }
 
 /// 子のマシンの claude-account に、素の claude (`~/.claude`) の用意を聞く (dotfiles-private の ADR 123 §2 H。名前のアカウントと
 /// 同じ約束)。宣言のあるホスト (`dotfiles.claude.tokens.default`) では token のファイルと wrapper を、無いホストでは /login の
 /// 資格情報を claude-account が見る。0 なら立てる (stdout の 1 行を、出力のアカウントの行に出す)・1 なら claude-account の出した文を
-/// 字のまま入れて止まる・2 は default を知らない古い claude-account なので、今までどおり確かめずに立てる (そのことを行に添える)。
-fn ask_default(hc: &Hc<'_>, m: Option<&str>, path: &str) -> Result<Option<String>> {
+/// 字のまま入れて止まる・2 は default を知らない古い claude-account なので、今までどおり確かめずに立てる (そのことを行に添える)。返りは、用意が
+/// あると確かめたかと、行に添える文。
+fn ask_default(hc: &Hc<'_>, m: Option<&str>, path: &str) -> StdResult<(bool, String), Unready> {
     let machine = m.unwrap_or("local");
     let other = OR_NAMED;
     let a = run_check(
@@ -637,18 +741,25 @@ fn ask_default(hc: &Hc<'_>, m: Option<&str>, path: &str) -> Result<Option<String
         other,
     )?;
     match a.code {
-        0 => Ok(Some(match a.line.as_str() {
-            "" => "子のマシンの claude-account check default で使えると確かめた".to_owned(),
-            line => format!("子のマシンの claude-account check default の答え: {line}"),
-        })),
-        1 => Err(Error::failure(format!(
-            "子のマシン ({machine}) の素の claude (~/.claude) は用意ができていません。{}\n\
-             次のどちらかをしてから打ち直す:\n  - 上の手をする (ユーザーの手)\n{other}",
-            answer_text("default", &a)
-        ))),
-        _ => Ok(Some(
-            "子のマシンの claude-account は default を知らない版なので、素の claude の用意は確かめていない".to_owned(),
+        0 => {
+            let note = match a.line.as_str() {
+                "" => "子のマシンの claude-account check default で使えると確かめた".to_owned(),
+                line => format!("子のマシンの claude-account check default の答え: {line}"),
+            };
+            Ok((true, note))
+        }
+        1 => Err(Unready::new(
+            Login::SignedOut,
+            format!(
+                "子のマシン ({machine}) の素の claude (~/.claude) は用意ができていません。{}\n\
+                 次のどちらかをしてから打ち直す:\n  - 上の手をする (ユーザーの手)\n{other}",
+                answer_text("default", &a)
+            ),
         )),
+        _ => {
+            let note = "子のマシンの claude-account は default を知らない版なので、素の claude の用意は確かめていない";
+            Ok((false, note.to_owned()))
+        }
     }
 }
 
@@ -713,6 +824,27 @@ mod tests {
     /// 決まったアカウント (わけは見ない)。
     fn account_of(dir: Option<&str>, h: &[&str]) -> Result<Account> {
         from_config_dir(dir, &homes(h)).map(|c| c.account)
+    }
+
+    /// 値の見本は、言語をまたいで同じ決まりを守るためのもの。ここの決まりを変えるなら、見本も変える (ほかの言語の試験が、合わない所で落ちる)。
+    #[test]
+    fn written_accounts_follow_the_samples() {
+        let samples: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/accounts.json")).unwrap();
+        let list = |key: &str| -> Vec<String> {
+            let all = samples[key].as_array().unwrap();
+            all.iter().map(|v| v.as_str().unwrap().to_owned()).collect()
+        };
+        for ok in list("ok") {
+            let got = Account::parse(&ok).unwrap_or_else(|| panic!("{ok}"));
+            assert_eq!(got.name(), ok);
+            assert_eq!(got == Account::Default, ok == "default");
+            assert_eq!(from_flag(&ok).unwrap().account, got, "--account も同じ");
+        }
+        for bad in list("bad") {
+            assert_eq!(Account::parse(&bad), None, "{bad:?}");
+            assert_eq!(from_flag(&bad).unwrap_err().code(), CONFIG, "{bad:?}");
+        }
     }
 
     #[test]
@@ -952,6 +1084,7 @@ mod tests {
         };
         let r = Ready {
             program: "/x/claude-work".to_owned(),
+            checked: true,
             note: Some("子のマシンに /login のアカウントの用意がある".to_owned()),
         };
         assert_eq!(
@@ -964,6 +1097,7 @@ mod tests {
         };
         let r = Ready {
             program: "/x/claude".to_owned(),
+            checked: false,
             note: None,
         };
         assert_eq!(

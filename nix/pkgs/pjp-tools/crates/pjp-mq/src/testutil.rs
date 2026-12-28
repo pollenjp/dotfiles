@@ -582,6 +582,8 @@ pub struct State {
     pub hc_exec_error: Option<String>,
     /// 使う CLI を探る `hc exec` の答え (HOME のほかの行。[`World::clis`])。
     pub probe: String,
+    /// 名前付きの claude のアカウントと、それを探る `hc exec` の答え ([`World::account`])。
+    pub accounts: BTreeMap<&'static str, String>,
     /// `hc run` が落ちる文 (None なら通る)。
     pub hc_run_error: Option<String>,
     /// 起こすとすぐ終わる CLI と、その終了コード。
@@ -619,18 +621,25 @@ pub struct State {
     started: u32,
 }
 
-/// `hc run` の argv が起こすエージェントの CLI (`env` などを挟んでいても。無ければ空)。
+/// `hc run` の argv が起こすエージェントの CLI か、名前付きの claude の launcher (`env` などを挟んでいても。無ければ空)。
 pub fn worker_program(argv: &[String]) -> &str {
     argv.iter()
         .skip_while(|a| *a != "--")
         .filter_map(|a| a.rsplit('/').next())
-        .find(|a| matches!(*a, "claude" | "agy" | "codex"))
+        .find(|a| matches!(*a, "claude" | "agy" | "codex") || a.starts_with("claude-"))
         .unwrap_or_default()
 }
 
 /// 使える CLI を探る `hc exec` か。
 fn is_probe(argv: &[String]) -> bool {
     argv.iter().any(|a| a.starts_with("printf 'home="))
+}
+
+/// 名前付きの claude のアカウントを探る `hc exec` なら、その名前。
+fn probed_account(argv: &[String]) -> Option<&str> {
+    argv.iter()
+        .any(|a| a.contains("printf 'launcher="))
+        .then(|| argv.last().map_or("", String::as_str))
 }
 
 fn no_such_terminal() -> Output {
@@ -799,6 +808,19 @@ impl World {
         })
         .collect();
         self.with(|s| s.probe = lines);
+    }
+
+    /// ワーカーを起こすマシンに、名前付きの claude のアカウントを置く (claude-account は無く、ログインの印だけで見分けるマシン)。
+    pub fn account(&self, name: &'static str, signed_in: bool) {
+        let login = if signed_in { "login=1\n" } else { "" };
+        let found = format!("launcher=/opt/bin/claude-{name}\n{login}");
+        self.with(|s| s.accounts.insert(name, found));
+    }
+
+    /// 名前付きの claude のアカウントはあるが、launcher が hc の core の PATH に無い。
+    pub fn account_off_path(&self, name: &'static str) {
+        let found = format!("launcher=\noffpath=/home/u/.nix-profile/bin/claude-{name}\nlogin=1\n");
+        self.with(|s| s.accounts.insert(name, found));
     }
 
     /// 端末のエージェントの様子を替える (`hc get` の `status.state`。None は、様子を報せていない)。
@@ -1475,6 +1497,9 @@ impl State {
                 }
                 let stdout = if is_probe(argv) {
                     format!("home=/home/u\n{}", s.probe)
+                } else if let Some(name) = probed_account(argv) {
+                    let found = s.accounts.get(name).cloned();
+                    found.unwrap_or_else(|| "launcher=\n".to_owned())
                 } else {
                     s.hc_exec_stdout
                         .clone()

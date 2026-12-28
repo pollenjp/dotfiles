@@ -25,6 +25,7 @@ use serde_json::Value;
 use crate::hc::{Hc, Runner, label_of};
 use crate::ledger::{Ledger, Row};
 
+pub use account::Account;
 pub use agent::not_typeable;
 pub(crate) use level::{Picked, level_flag};
 pub use machine::WSL_ADD;
@@ -964,6 +965,7 @@ fn ready_agy(m: Option<&str>, pr: &Probe) -> Result<account::Ready> {
     }
     Ok(account::Ready {
         program: pr.agy.clone(),
+        checked: true,
         note: None,
     })
 }
@@ -991,6 +993,7 @@ fn ready_codex(m: Option<&str>, pr: &Probe) -> Result<account::Ready> {
     }
     Ok(account::Ready {
         program: pr.codex.clone(),
+        checked: true,
         note: None,
     })
 }
