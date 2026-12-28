@@ -56,6 +56,25 @@ pub(super) fn assert_nothing_made(w: &World) {
 
 // ---- hub.toml バリデーション
 
+/// この文は `pjp mq` の控えと知らせにも写るので、アカウントの欄に貼り間違えたものが残らないようにする。
+#[test]
+fn a_wrong_default_account_is_not_repeated() {
+    for wrong in ["sk-ant-oat01-dummy", "My-Token-123"] {
+        let hub = format!("[child]\ndefault_account = \"{wrong}\"\n");
+        let table: toml::Table = toml::from_str(&hub).unwrap();
+        let e = crate::child::rules::parse_child_rules(
+            Some(&table),
+            std::path::Path::new("/c/hub.toml"),
+        )
+        .unwrap_err();
+        assert!(
+            e.message().contains("/c/hub.toml") && e.message().contains("default_account"),
+            "{e}"
+        );
+        assert!(!e.message().contains(wrong), "{e}");
+    }
+}
+
 #[test]
 fn hub_toml_rejects_unknown_keys_and_bad_values() {
     let cases = [

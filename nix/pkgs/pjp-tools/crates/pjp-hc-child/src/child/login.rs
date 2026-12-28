@@ -1,26 +1,27 @@
 //! 端末を立てるマシンに、素の CLI (`claude`・`agy`・`codex`) が入っていてログイン済みかを見る。使う CLI を道具が選ぶときの口。
 //!
 //! - 認証のファイルは有る無しだけを見て、中身を読まず、出さない。ログインの操作もしない
-//! - claude は素の claude (`~/.claude`) だけを見る。`claude-<名前>` のアカウントへは広げない
+//! - claude は、渡されたアカウント ([`Account`]) だけを見る。ほかのアカウントへは広げない。確かめ方は `pjp child new --account` と同じ
 //! - 印があっても、使えるとは限らない: 期限の切れたログインは見分けられず、agy は、ログインしていなくても一度起きると印
 //!   (`jetski_state.pbtxt`) を書く。どちらも、起こした後に端末の `status.kind` が auth になる
 
 use pjp_core::Result;
 
-use super::{Cli, Probe, account, probe};
+use super::account::{self, Account};
+use super::{Cli, probe};
 use crate::hc::{Hc, Runner};
 
 /// 1 つの CLI が使えるか。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Login {
-    /// 入っていてログイン済み (起こす実行ファイル)。
+    /// 入っていてログイン済み (起こす実行ファイル。名前付きのアカウントなら launcher)。
     Ready(String),
-    /// 実行ファイルが無い。
+    /// 実行ファイルが無い (名前付きのアカウントなら、launcher か登録が無い)。
     Missing,
     /// 入っているが、ログインの印が無い。
     SignedOut,
-    /// 確かめられない (わけ)。
-    Unknown(String),
+    /// 使えるとは言えない (わけ)。
+    Unusable(String),
 }
 
 /// CLI ごとの、使えるか。
@@ -41,17 +42,32 @@ impl Logins {
     }
 }
 
-/// `claude-account check default` を待つ秒数。
-const CHECK_SECS: u64 = 60;
-
-/// `machine` (None はこのマシン) で 3 つの CLI を見る。マシンを探れなければ失敗。
-pub fn look(r: &dyn Runner, machine: Option<&str>) -> Result<Logins> {
+/// `machine` (None はこのマシン) で 3 つの CLI を見る。claude は `account` のもの。マシンを探れなければ失敗。
+pub fn look(r: &dyn Runner, machine: Option<&str>, account: &Account) -> Result<Logins> {
     let hc = Hc::new(r);
     let pr = probe(r, &hc, machine, "")?;
+    let claude = match account::ready(r, &hc, machine, &pr, account) {
+        Ok(ready) if ready.checked => Login::Ready(ready.program),
+        // 用意を聞けない素の claude は、/login の資格情報のファイルの有無で決める。宣言で素の claude を token で起こすホストにはそのファイルが
+        // 無いので、claude-account の答えを先にする
+        Ok(ready) => by_mark(&ready.program, pr.claude_login),
+        Err(why) => why.login,
+    };
     Ok(Logins {
-        claude: bare_claude_login(&hc, machine, &pr),
+        claude,
         agy: by_mark(&pr.agy, pr.agy_auth),
         codex: by_mark(&pr.codex, pr.codex_auth),
+    })
+}
+
+/// 使うと決まっている claude (`account` のもの) だけを見る。[`look`] と違い、確かめる手が無いだけの素の claude は使えるとみる (`pjp child new` と同じ。
+/// ログインしていなければ、起こせば分かる)。
+pub fn look_claude(r: &dyn Runner, machine: Option<&str>, account: &Account) -> Result<Login> {
+    let hc = Hc::new(r);
+    let pr = probe(r, &hc, machine, "")?;
+    Ok(match account::ready(r, &hc, machine, &pr, account) {
+        Ok(ready) => Login::Ready(ready.program),
+        Err(why) => why.login,
     })
 }
 
@@ -66,38 +82,10 @@ fn by_mark(program: &str, signed_in: bool) -> Login {
     }
 }
 
-/// 素の claude の用意。claude-account があればその答えで、無いか default を知らない版なら `/login` の資格情報のファイルの有無で決める。
-/// 宣言で素の claude を token で起こすホストにはそのファイルが無いので、claude-account の答えを先にする。
-fn bare_claude_login(hc: &Hc<'_>, machine: Option<&str>, pr: &Probe) -> Login {
-    let by_file = by_mark(&pr.claude, pr.claude_login);
-    if pr.claude.is_empty() || pr.claude_account.is_empty() {
-        return by_file;
-    }
-    let asked = hc.exec(
-        machine,
-        None,
-        CHECK_SECS,
-        &[&pr.claude_account, "check", "default"],
-    );
-    let how = match asked {
-        Ok(out) if !out.timed_out => match out.code {
-            Some(0) => return Login::Ready(pr.claude.clone()),
-            Some(1) => return Login::SignedOut,
-            Some(2) => return by_file,
-            Some(c) => format!("終了コード {c}"),
-            None => "シグナルなどで終わった".to_owned(),
-        },
-        Ok(_) => format!("{CHECK_SECS} 秒で時間切れ"),
-        Err(e) => e.message().to_owned(),
-    };
-    Login::Unknown(format!(
-        "claude-account check default を確かめられない: {how}"
-    ))
-}
-
-/// 素の claude で起こす argv の頭 (`program` まで)。core の env に紛れた、別のアカウントの印と API キー・token の env を外す。
-/// `windows` は、立てるのが Windows の手元か (`env` が無いので `pjp child env` を挟む)。
-pub fn bare_claude(program: &str, windows: bool) -> Vec<String> {
+/// claude を起こす argv の頭 (`program` まで)。core の env に紛れた、別のアカウントの印と API キー・token の env を外す。`program` は、確かめて得た
+/// 素の claude か launcher (launcher は、そのアカウントに要るものを付け直す)。`windows` は、立てるのが Windows の手元か (`env` が無いので
+/// `pjp child env` を挟む)。
+pub fn claude_argv(program: &str, windows: bool) -> Vec<String> {
     let mut argv: Vec<&str> = if windows {
         vec!["pjp", "child", "env"]
     } else {
@@ -118,27 +106,47 @@ mod tests {
     //! ## 確かめること
     //!
     //! - 1 回の探りの答えから、CLI ごとに 使える・無い・未ログイン を分ける
-    //! - claude は claude-account の答え (0 使える・1 用意が無い) に従い、default を知らない版 (2) と claude-account の無いマシンでは
-    //!   `~/.claude/.credentials.json` の有無で決める。ほかの終わり方は「確かめられない」で、claude-account の出した文は写さない
+    //! - 素の claude は claude-account の答え (0 使える・1 用意が無い) に従い、default を知らない版 (2) と claude-account の無いマシンでは
+    //!   `~/.claude/.credentials.json` の有無で決める。ほかの終わり方は「使えない」とわけで、claude-account の出した文は写さない
+    //! - 名前付きのアカウントは、その launcher と用意だけで決まり、素の claude が使えても使えなくても変わらない
+    //! - 指定した claude (`look_claude`) は、確かめる手が無いだけなら使えるとみる
     //! - 探るのは、渡されたマシンの側。Windows の手元では sh を使わない
     //! - 探る script を本物の sh で流しても、認証のファイルの中身は出ない (有る無しだけが出る)
-    //! - 素の claude を起こす argv は、アカウントの env を外す
+    //! - claude を起こす argv は、アカウントの env を外す
 
     use super::*;
     use crate::testutil::{Fake, TempDir, exec_ok, exec_result};
 
     const CLAUDE: &str = "/home/u/.nix-profile/bin/claude";
     const CLAUDE_ACCOUNT: &str = "/home/u/.nix-profile/bin/claude-account";
+    const CLAUDE_WORK: &str = "/home/u/.nix-profile/bin/claude-work";
 
-    /// 探りに `lines` (HOME の行は付ける)、`claude-account check default` に `(終了コード, stdout, stderr)` を返す。
-    fn machine(lines: &'static str, check: (i32, &'static str, &'static str)) -> Fake {
+    type Check = (i32, &'static str, &'static str);
+
+    /// 探りに `lines` (HOME の行は付ける)、`claude-account check …` に `(終了コード, stdout, stderr)` を返す。
+    fn machine(lines: &'static str, check: Check) -> Fake {
+        machine_with("", lines, check)
+    }
+
+    /// [`machine`] で、名前付きのアカウントの探りには `named` を返すもの。
+    fn machine_with(named: &'static str, lines: &'static str, check: Check) -> Fake {
         Fake::new(move |argv| {
             if argv.iter().any(|a| a == "check") {
                 exec_result(check.0, check.1, check.2)
+            } else if argv.iter().any(|a| a.contains("printf 'launcher=")) {
+                exec_ok(named)
             } else {
                 exec_ok(&format!("home=/home/u\n{lines}"))
             }
         })
+    }
+
+    fn work() -> Account {
+        Account::Named("work".to_owned())
+    }
+
+    fn plain(f: &Fake, machine: Option<&str>) -> Logins {
+        look(f, machine, &Account::Default).unwrap()
     }
 
     fn execs(f: &Fake) -> Vec<Vec<String>> {
@@ -154,7 +162,7 @@ mod tests {
             "claude=/home/u/.nix-profile/bin/claude\nagy=/home/u/.local/bin/agy\nagy_auth=1\ncodex=/usr/bin/codex\nclaude-account=/home/u/.nix-profile/bin/claude-account\n",
             (0, "claude: subscription (ログイン済み)\n", ""),
         );
-        let got = look(&f, None).unwrap();
+        let got = plain(&f, None);
         assert_eq!(*got.of(Cli::Claude), Login::Ready(CLAUDE.to_owned()));
         assert_eq!(
             *got.of(Cli::Agy),
@@ -168,7 +176,7 @@ mod tests {
             "{calls:?}"
         );
 
-        let none = look(&machine("codex_auth=1\nagy_auth=1\n", (0, "", "")), None).unwrap();
+        let none = plain(&machine("codex_auth=1\nagy_auth=1\n", (0, "", "")), None);
         assert_eq!(
             none,
             Logins {
@@ -187,12 +195,8 @@ mod tests {
             } else {
                 "claude=/home/u/.nix-profile/bin/claude\nclaude-account=/home/u/.nix-profile/bin/claude-account\n"
             };
-            look(
-                &machine(lines, (code, "", "claude: 秘密かもしれない文\n")),
-                None,
-            )
-            .unwrap()
-            .claude
+            let f = machine(lines, (code, "", "claude: 秘密かもしれない文\n"));
+            plain(&f, None).claude
         };
         let ready = Login::Ready(CLAUDE.to_owned());
         // 答えが出れば、ファイルの有無より先
@@ -201,11 +205,105 @@ mod tests {
         // default を知らない前の版は、ファイルで見分ける
         assert_eq!(with(true, 2), ready);
         assert_eq!(with(false, 2), Login::SignedOut);
-        let Login::Unknown(why) = with(true, 3) else {
-            panic!("思わぬ終わり方は「確かめられない」");
+        assert_eq!(
+            with(true, 3),
+            Login::Unusable(
+                "claude-account check default を確かめられない: 終了コード 3".to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn a_named_account_follows_its_own_launcher() {
+        // 素の claude は、いつでも使える所
+        const PLAIN: &str = "claude=/home/u/.nix-profile/bin/claude\nclaude_login=1\nclaude-account=/home/u/.nix-profile/bin/claude-account\n";
+        const ASKED: &str = "launcher=/home/u/.nix-profile/bin/claude-work\nclaude-account=/home/u/.nix-profile/bin/claude-account\n";
+        let with = |named: &'static str, code: i32| {
+            let f = machine_with(
+                named,
+                PLAIN,
+                (code, "", "claude-work: 秘密かもしれない文\n"),
+            );
+            let got = look(&f, None, &work()).unwrap().claude;
+            assert_eq!(look_claude(&f, None, &work()).unwrap(), got, "{named}");
+            let checks: Vec<Vec<String>> = execs(&f)
+                .into_iter()
+                .filter(|c| c.iter().any(|a| a == "check"))
+                .collect();
+            for c in &checks {
+                assert_eq!(c.last().unwrap(), "work", "素の claude は見ない: {c:?}");
+            }
+            got
         };
-        assert!(why.contains("終了コード 3"), "{why}");
-        assert!(!why.contains("秘密"), "出した文を写さない: {why}");
+        let ready = Login::Ready(CLAUDE_WORK.to_owned());
+        assert_eq!(with(ASKED, 0), ready);
+        assert_eq!(with(ASKED, 1), Login::SignedOut);
+        assert_eq!(with(ASKED, 2), Login::Missing, "知らない名前");
+        assert_eq!(
+            with(ASKED, 3),
+            Login::Unusable("claude-account check work を確かめられない: 終了コード 3".to_owned())
+        );
+        // claude-account の無いマシンは、用意のファイルの有る無し
+        for (named, want) in [
+            (
+                "launcher=/home/u/.nix-profile/bin/claude-work\nlogin=1\n",
+                ready.clone(),
+            ),
+            (
+                "launcher=/home/u/.nix-profile/bin/claude-work\ntoken=1\n",
+                ready,
+            ),
+            (
+                "launcher=/home/u/.nix-profile/bin/claude-work\n",
+                Login::SignedOut,
+            ),
+            ("launcher=\n", Login::Missing),
+        ] {
+            assert_eq!(with(named, 0), want, "{named}");
+        }
+        // core の PATH に無い launcher は、claude を見つけられないので使わない
+        for named in [
+            "launcher=\noffpath=/home/u/.nix-profile/bin/claude-work\n",
+            "launcher=\nclaude-account=/home/u/.nix-profile/bin/claude-account\n",
+        ] {
+            let Login::Unusable(why) = with(named, 0) else {
+                panic!("PATH に無い launcher は使えない: {named}");
+            };
+            assert!(
+                why.contains("claude-work が hc の core の PATH に無い")
+                    && why.contains("hc server restart --fresh"),
+                "{why}"
+            );
+        }
+
+        // 素の claude が無くても、launcher だけで決まる
+        let f = machine_with(ASKED, "claude=\n", (0, "", ""));
+        assert_eq!(
+            look(&f, None, &work()).unwrap().claude,
+            Login::Ready(CLAUDE_WORK.to_owned())
+        );
+    }
+
+    #[test]
+    fn a_given_claude_is_used_when_nothing_can_tell() {
+        const BARE: &str = "claude=/home/u/.nix-profile/bin/claude\nclaude-account=\n";
+        const ASKED: &str = "claude=/home/u/.nix-profile/bin/claude\nclaude-account=/home/u/.nix-profile/bin/claude-account\n";
+        let given = |lines: &'static str, code: i32| {
+            look_claude(&machine(lines, (code, "", "")), None, &Account::Default).unwrap()
+        };
+        let ready = Login::Ready(CLAUDE.to_owned());
+        // 確かめる手 (claude-account) も /login の資格情報のファイルも無い。探すときは使わないが、指定なら起こす
+        assert_eq!(
+            plain(&machine(BARE, (0, "", "")), None).claude,
+            Login::SignedOut
+        );
+        assert_eq!(given(BARE, 0), ready);
+        assert_eq!(given(ASKED, 2), ready, "default を知らない版");
+        // 使えないと分かれば、指定でも起こさない
+        assert_eq!(given(ASKED, 0), ready);
+        assert_eq!(given(ASKED, 1), Login::SignedOut);
+        assert!(matches!(given(ASKED, 3), Login::Unusable(_)));
+        assert_eq!(given("claude=\n", 0), Login::Missing);
     }
 
     #[test]
@@ -221,22 +319,25 @@ mod tests {
             ),
         ] {
             let f = machine(lines, (0, "", ""));
-            assert_eq!(look(&f, None).unwrap().claude, want, "{lines}");
+            assert_eq!(plain(&f, None).claude, want, "{lines}");
             assert_eq!(execs(&f).len(), 1, "claude-account が無ければ聞かない");
         }
     }
 
     #[test]
     fn looks_at_the_machine() {
-        let f = machine(
-            "claude=/home/u/.nix-profile/bin/claude\nclaude-account=/home/u/.nix-profile/bin/claude-account\n",
-            (0, "", ""),
-        );
-        look(&f, Some("box-a")).unwrap();
-        let calls = execs(&f);
-        assert_eq!(calls.len(), 2, "{calls:?}");
-        for c in &calls {
-            assert!(c.windows(2).any(|p| p == ["--on", "box-a"]), "{c:?}");
+        const LINES: &str = "claude=/home/u/.nix-profile/bin/claude\nclaude-account=/home/u/.nix-profile/bin/claude-account\n";
+        const NAMED: &str = "launcher=/home/u/.nix-profile/bin/claude-work\nclaude-account=/home/u/.nix-profile/bin/claude-account\n";
+        for (account, asks) in [(Account::Default, 2), (work(), 3)] {
+            let f = machine_with(NAMED, LINES, (0, "", ""));
+            look(&f, Some("box-a"), &account).unwrap();
+            assert_eq!(execs(&f).len(), asks, "{account:?}");
+            look_claude(&f, Some("box-a"), &account).unwrap();
+            let calls = execs(&f);
+            assert_eq!(calls.len(), asks * 2, "{calls:?}");
+            for c in &calls {
+                assert!(c.windows(2).any(|p| p == ["--on", "box-a"]), "{c:?}");
+            }
         }
     }
 
@@ -293,7 +394,7 @@ mod tests {
                 .windows(true)
                 .env("USERPROFILE", &at)
                 .without("claude-account");
-            look(&f, None).unwrap()
+            plain(&f, None)
         };
         assert_eq!(run().claude, Login::SignedOut);
         assert_eq!(run().agy, Login::SignedOut);
@@ -306,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn bare_claude_clears_the_account_env() {
+    fn claude_argv_clears_the_account_env() {
         let cleared = [
             "-u",
             "CLAUDE_CONFIG_DIR",
@@ -318,11 +419,11 @@ mod tests {
             "ANTHROPIC_AUTH_TOKEN",
         ];
         assert_eq!(
-            bare_claude("/bin/claude", false),
+            claude_argv("/bin/claude", false),
             [&["env"][..], &cleared, &["/bin/claude"]].concat()
         );
         assert_eq!(
-            bare_claude(r"C:\bin\claude.exe", true),
+            claude_argv(r"C:\bin\claude.exe", true),
             [
                 &["pjp", "child", "env"][..],
                 &cleared,

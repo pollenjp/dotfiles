@@ -22,7 +22,7 @@ use pjp_core::{Error, Result};
 use pjp_hc_child::appdoc;
 use pjp_hc_child::child::login::{self, Login};
 use pjp_hc_child::child::rules::{ChildRules, cap_effort, load_hub_child};
-use pjp_hc_child::child::{Cli as ChildCli, end_terminal};
+use pjp_hc_child::child::{Account, Cli as ChildCli, end_terminal};
 use pjp_hc_child::hc::{Hc, HerdrApp, Runner, app_id, finished, local_id, split_addr};
 use pjp_hc_child::mark::LABEL_ROLE;
 use pjp_hc_child::orca::{self, JsonError, Orca};
@@ -573,7 +573,7 @@ impl fmt::Display for Candidate {
             Login::Ready(_) => f.write_str("使える"),
             Login::Missing => f.write_str("無い"),
             Login::SignedOut => f.write_str("未ログイン"),
-            Login::Unknown(why) => write!(f, "確かめられない ({})", clean(why, 120)),
+            Login::Unusable(why) => write!(f, "使えない ({})", clean(why, 120)),
         }
     }
 }
@@ -590,7 +590,7 @@ pub fn search_clis(
     machine: Option<&str>,
     signed_out: &[WorkerCli],
 ) -> Result<Vec<Candidate>> {
-    let logins = login::look(r, machine)?;
+    let logins = login::look(r, machine, &Account::Default)?;
     Ok(WorkerCli::ALL
         .into_iter()
         .map(|cli| Candidate {
@@ -678,7 +678,7 @@ pub fn choose_hc_worker(
 fn program_argv(r: &dyn Runner, resolved: &ResolvedHcWorker, machine: Option<&str>) -> Vec<String> {
     match (&resolved.program, resolved.cli) {
         (None, cli) => vec![cli.name().to_owned()],
-        (Some(p), WorkerCli::Claude) => login::bare_claude(p, machine.is_none() && r.windows()),
+        (Some(p), WorkerCli::Claude) => login::claude_argv(p, machine.is_none() && r.windows()),
         (Some(p), WorkerCli::Agy | WorkerCli::Codex) => vec![p.clone()],
     }
 }
