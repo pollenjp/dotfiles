@@ -104,7 +104,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # step レベル env で OTLP と default: "-" の診断テレメトリ両系統を遮断する。
       - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+        env:
+          OTEL_SDK_DISABLED: "true"
+          INPUT_DIAGNOSTIC-ENDPOINT: ""
 
       - name: 全 system を評価 (ビルドなし)
         run: nix flake check --all-systems --no-build ./nix
@@ -134,6 +138,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+        env:
+          OTEL_SDK_DISABLED: "true"
+          INPUT_DIAGNOSTIC-ENDPOINT: ""
 
       # GitHub Actions Cache のみを使う (use-flakehub: false で id-token: write 不要、
       # step レベル env で OTLP と default: "-" の診断テレメトリ両系統を遮断する)。
@@ -213,6 +220,9 @@ jobs:
 
       # script は flake.lock の JSON を nix に読ませる (jq に依存しない)。
       - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+        env:
+          OTEL_SDK_DISABLED: "true"
+          INPUT_DIAGNOSTIC-ENDPOINT: ""
 
       - name: pin が下限日数を満たすか
         env:
@@ -231,6 +241,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+        env:
+          OTEL_SDK_DISABLED: "true"
+          INPUT_DIAGNOSTIC-ENDPOINT: ""
 
       - name: nixfmt --check
         run: |
@@ -386,6 +399,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+        env:
+          OTEL_SDK_DISABLED: "true"
+          INPUT_DIAGNOSTIC-ENDPOINT: ""
 
       - name: win/ の PowerShell のテスト
         run: |
@@ -431,6 +447,9 @@ jobs:
           fetch-depth: 0
 
       - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+        env:
+          OTEL_SDK_DISABLED: "true"
+          INPUT_DIAGNOSTIC-ENDPOINT: ""
 
       # check シャードおよび毎朝の schedule 実行と homeConfigurations.sandbox・sbomnix のキャッシュを共有する。
       - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
@@ -507,6 +526,9 @@ jobs:
 
       - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
         if: steps.lock.outputs.changed == 'true'
+        env:
+          OTEL_SDK_DISABLED: "true"
+          INPUT_DIAGNOSTIC-ENDPOINT: ""
 
       - name: pin と先端で閉包を組んで比較
         if: steps.lock.outputs.changed == 'true'

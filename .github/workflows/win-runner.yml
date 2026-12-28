@@ -233,6 +233,10 @@ jobs:
       # Linux の Nix の版と nix-instantiate・nix eval で突き合わせ、pjp-google-ime を nix build で作るため (Linux だけ)
       - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
         if: runner.os == 'Linux'
+        # step レベル env で OTLP と default: "-" の診断テレメトリ両系統を遮断する
+        env:
+          OTEL_SDK_DISABLED: "true"
+          INPUT_DIAGNOSTIC-ENDPOINT: ""
 
       # 版と components (rustfmt・clippy) は rust-toolchain.toml から rustup が入れる
       - name: toolchain (rust-toolchain.toml)
