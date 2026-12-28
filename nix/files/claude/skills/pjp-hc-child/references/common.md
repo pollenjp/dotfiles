@@ -5,17 +5,16 @@
 
 ## 起動する
 
-1. 立てる前 (方針の承認を取る案を出す前も) に `pjp child rules` を読み、それに従って CLI (既定は親と同じ CLI)・性能レベル (`L1`〜`L4`) に
-   対応する model と effort・account を選ぶ。手元と既定の
-   両方が変わったと出たら、差分を見せてどちらを取り込むかをユーザーに聞く (`--force`・`--accept-local` を自分で選ばない)。案と承認を取る
+1. 立てる前 (方針の承認を取る案を出す前も) に `pjp child rules` を読み、それに従って CLI (既定は親と同じ CLI)・性能レベル (`L1`〜`L4`)・
+   account を選ぶ。手元と既定の両方が変わったと出たら、差分を見せてどちらを取り込むかをユーザーに聞く (`--force`・`--accept-local` を自分で選ばない)。案と承認を取る
    文では、子を repo の名前で呼ぶ (英字はまだ無い)
 2. 依頼を Write で scratchpad のファイルに書く (下の「依頼の雛形」)。合計 30,000 字 (UTF-16) を超えると断られるので、長い資料は、子の
    worktree から読める所を指す
 3. 立てる。`--dry-run` は何も作らず、選んだマシンとアカウント、worktree のパスと英字を出す:
 
    ```text
-   pjp child new --repo <owner/repo> --label '<repo>: <一言>' --agent <名前> --brief <依頼のファイル> [--on <machine>]
-                 [--cli claude|agy|codex] [--model <id>] [--effort <値>] [--no-effort-cap] [--pack <pack>]… [--synced <名前>]…
+   pjp child new --repo <owner/repo> --label '<repo>: <一言>' --agent <名前> --brief <依頼のファイル> --level <L1〜L4>
+                 [--on <machine>] [--cli claude|agy|codex] [--no-effort-cap] [--pack <pack>]… [--synced <名前>]…
                  [--account <名前>|default]
    ```
 
@@ -24,8 +23,8 @@
   WSL でしか動かない作業 (WSL の中を直す・`/mnt/c` や Windows の道具を使う) は `--on wsl`、Windows にある中身・Windows 向けの
   ファイル (`win/`・PowerShell) は Windows のハブから `--on local` (nix や bash の試験も要るなら `--on` を省く。Windows で流せない確かめは
   CI に任せて PR の本文に書かせる)
-- **CLI (`--cli`)・model:** 省くと `hub.toml` の `[child]`、無ければ親と同じ CLI。**effort の名前や上限の違いを理由に、ハブが勝手に別の CLI へ
-  切り替えない** (性能の強さは `child-rules.md` の 4 段階性能レベル × CLI 別 `(model, effort)` 対応表で、親と同じ CLI のまま選ぶ)。`--pack` は
+- **CLI (`--cli`)・強さ (`--level`):** `--cli` を省くと `hub.toml` の `[child]`、無ければ親と同じ CLI。**effort の名前や上限の違いを理由に、ハブが
+  勝手に別の CLI へ切り替えない** (強さは、親と同じ CLI のまま `--level` で選ぶ。下の「effort を選ぶ」)。`--pack` は
   `claude` と `agy`、`--synced`・`--account` は `claude` の子だけ
 - **アカウント:** 子はハブと同じ Claude のアカウントで立つ (`--account` で替える)。子のマシンに用意が無ければ何も作らずに止まる
 - **名前:** `--agent` は 1〜32 字の a-z・0-9・`-`・`_`。何の子か分かる名前にする (`dotfiles-ssh` など。worktree と branch の名前にもなる)。space の
@@ -56,18 +55,17 @@ claude が終わったときは、画面と `!!` の行が出る。
 ## effort を選ぶ
 
 親 (ハブ) と同じ CLI を既定とし (`--cli` を省く。effort の名前や上限の違いを理由に別 CLI へ勝手に切り替えない)、`pjp child rules` が出す
-`~/.config/pjp/child-rules.md` の 4 段階性能レベル (`L1 (light)`・`L2 (standard・既定)`・`L3 (deep)`・`L4 (top)`) × CLI 別 `(model, effort)`
-対応表で `--model` と `--effort` を選ぶ (PC ごとに書き換えられる)。
+`~/.config/pjp/child-rules.md` の 4 段階性能レベル (`L1 (light)`・`L2 (standard・既定)`・`L3 (deep)`・`L4 (top)`) から、子に任せる作業で 1 つ
+選んで `--level` で渡す。model と effort は、使う CLI の列から道具が引く (効いている表は `pjp agent level`)。
 
-- 手順: まず子に任せる作業から性能レベル (`L1`〜`L4`) を決め、次に使う CLI (既定は親と同じ CLI) × レベルで対応表を引いて `--model` と
-  `--effort` の両方を渡す
-- `~/.config/pjp/hub.toml` の `[child]` / `[child.<cli>]` は表より先に効く: `default_cli`・`default_effort`・`model` があればそちらを
-  優先し、`max_effort` は明示の `--effort` にも効く上限 (例外的に外すときだけ `--no-effort-cap`)
-- `child-rules.md` が無いときの既定は `L2 (standard)` 相当 (`claude`・`agy` は `high`、`codex` は `medium`)。ミスが致命的な作業
+- `~/.config/pjp/hub.toml` の `[child]` / `[child.<cli>]` の `max_effort` は、`--level` で引いた effort にも効く上限 (例外的に外すときだけ
+  `--no-effort-cap`)。`model`・`default_effort` は、`--level` を渡さない子の既定
+- `child-rules.md` が無いときの既定は `L2 (standard)`。ミスが致命的な作業
   (セキュリティ・認証・secret・権限、戻しにくい操作、public な repo、全部の会話・マシンに効く土台) は `L3 (deep)` 以上、ゼロからの設計や
   原因の分からない不具合など深い思考が要る作業は `L4 (top)`
-- ユーザーが CLI や生の `--model`・`--effort` (`low`・`medium`・`high`・`xhigh`・`max`) を名指ししたときは、表よりそちらを優先し丸めずに渡す
-- 起動の `--model`・`--effort` は抜かない (抜けると settings や CLI の既定で立つ)。その起動だけに効き、`--continue` で続けても
+- ユーザーが生の model や effort を名指ししたときは、`--level` の代わりに `--model <id>`・`--effort low|medium|high|xhigh|max` を丸めずに渡す
+  (`--level` とは一緒に渡せない)
+- 起動の `--level` は抜かない (抜けると settings や CLI の既定で立つ)。その起動だけに効き、`--continue` で続けても
   引き継がない。`claude` の子では env の `CLAUDE_CODE_EFFORT_LEVEL` は使わない (`--effort` や skill の上書きより強い)
 - 子の「effort の手応え」で足りなかったわけが依頼文の言い落としなら、下の雛形の注意書きを直す案をユーザーに出し、承認を得てから PR にする
   (この skill は dotfiles の `nix/files/claude/skills/pjp-hc-child/`)
@@ -77,9 +75,9 @@ claude が終わったときは、画面と `!!` の行が出る。
 - 方針の承認を取る文に、既定 (`L2 (standard)`) でない子ごとに 1 行「<子の repo・一言>: <レベル> (<CLI>・<model>・effort <値>・<理由>)」を
   並べ、ほかに子がいれば「ほかの子は既定の L2 (standard)」と添える。どの子も既定なら触れない
 - 承認の往復をしない依頼と、承認の後で足す子では聞かず、子を立てたと伝えるときに同じ形で添える
-- 依頼文の「この子は <レベル> (model <model>・effort <effort>) で立てた (<理由>)」を、渡した値で埋める。子は「effort の手応え」に、
-  足りたかと使用 model・effort (`claude` の子は `$CLAUDE_EFFORT` も) を書いて返す。渡した値と違えば、わけを見る
-  (`--model`・`--effort` の抜けや写し違え、env の `CLAUDE_CODE_EFFORT_LEVEL`、組織の上限)
+- 依頼文の「この子は <レベル> (model <model>・effort <effort>) で立てた (<理由>)」を、`--dry-run` が出す値で埋める。子は「effort の手応え」に、
+  足りたかと使用 model・effort (`claude` の子は `$CLAUDE_EFFORT` も) を書いて返す。出た値と違えば、わけを見る
+  (`--level` の抜け、env の `CLAUDE_CODE_EFFORT_LEVEL`、組織の上限)
 
 ## pack を渡す
 

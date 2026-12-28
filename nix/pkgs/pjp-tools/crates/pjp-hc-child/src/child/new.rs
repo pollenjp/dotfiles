@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use super::account::{self, Account};
 use super::agent;
+use super::level::{Picked, level_flag};
 use super::machine::{self, Target};
 use super::rules;
 use super::{
@@ -472,6 +473,7 @@ pub fn new(
             "--on",
             "--base",
             "--effort",
+            "--level",
             "--cli",
             "--model",
             "--pack",
@@ -504,6 +506,7 @@ pub fn new(
     if brief.trim().is_empty() {
         return Err(Error::config("--brief のファイルが空です"));
     }
+    let level = level_flag(&p)?;
     let explicit_effort = match p.value("--effort")? {
         Some(v) => Some(rules::validate_effort(v, "--effort")?),
         None => None,
@@ -587,16 +590,11 @@ pub fn new(
             cli.name()
         )));
     }
-    let (model, model_why) = match explicit_model {
-        Some(m) => (Some(m.to_owned()), "--model から".to_owned()),
-        None => match hub_rules.model_for(cli) {
-            Some((m, why)) => (Some(m.to_owned()), format!("{why} から")),
-            None => (None, "既定".to_owned()),
-        },
-    };
-    let (desired_effort, mut effort_why) = match explicit_effort {
-        Some(e) => (e, "--effort から".to_owned()),
-        None => match hub_rules.default_effort_for(cli) {
+    let leveled = level.map(|l| Picked::new(&hub_rules.levels, l, cli));
+    let (desired_effort, mut effort_why) = match (&leveled, explicit_effort) {
+        (Some(p), _) => (p.strength().effort.as_str(), p.why()),
+        (None, Some(e)) => (e, "--effort から".to_owned()),
+        (None, None) => match hub_rules.default_effort_for(cli) {
             Some((e, why)) => (e, format!("{why} から")),
             None => (DEFAULT_EFFORT, "既定".to_owned()),
         },
@@ -617,6 +615,17 @@ pub fn new(
         desired_effort
     };
     let effort = cli_effort(cli, capped_effort, err);
+    let (model, model_why) = match (&leveled, explicit_model) {
+        (Some(p), _) => {
+            let (m, why) = p.model_for(effort);
+            (Some(m), why)
+        }
+        (None, Some(m)) => (Some(m.to_owned()), "--model から".to_owned()),
+        (None, None) => match hub_rules.model_for(cli) {
+            Some((m, why)) => (Some(m.to_owned()), format!("{why} から")),
+            None => (None, "既定".to_owned()),
+        },
+    };
     // 子を立てるアカウント (cli=claude のときだけ: --account → hub.toml [child].default_account → ハブの CLAUDE_CONFIG_DIR)。
     // cli=agy|codex のときは hub.toml の default_account を無視する
     let choice = match cli {
@@ -793,6 +802,9 @@ pub fn new(
         if cli == Cli::Claude {
             let _ = writeln!(out, "  アカウント: {}", account::describe(&choice, &ready));
         }
+        if let Some(p) = &leveled {
+            let _ = writeln!(out, "  性能レベル: {} (--level から)", p.label());
+        }
         if let Some(m) = &model {
             let _ = writeln!(out, "  model: {m} ({model_why})");
         }
@@ -855,7 +867,7 @@ pub fn new(
             shown.join(" "),
             brief.chars().count()
         );
-        rules::write_dry_run_rules(r, &rules_scope, out)?;
+        rules::write_dry_run_rules(r, &rules_scope, &hub_rules, out)?;
         return Ok(exit::OK);
     }
 
@@ -1017,6 +1029,9 @@ pub fn new(
     if cli == Cli::Claude {
         let _ = writeln!(out, "  アカウント: {}", account::describe(&choice, &ready));
     }
+    if let Some(p) = &leveled {
+        let _ = writeln!(out, "  性能レベル: {} (--level から)", p.label());
+    }
     if let Some(m) = &model {
         let _ = writeln!(out, "  model: {m} ({model_why})");
     }
@@ -1124,6 +1139,10 @@ pub fn new(
         Cli::Agy => "・cli agy".to_owned(),
         Cli::Codex => "・cli codex".to_owned(),
     };
+    let level_note = leveled
+        .as_ref()
+        .map(|p| format!("・{}", p.label()))
+        .unwrap_or_default();
     let model_note = model
         .as_deref()
         .map(|m| format!("・model {m}"))
@@ -1137,7 +1156,7 @@ pub fn new(
     let machine_note = chose.map(|c| format!("・{}", c.note)).unwrap_or_default();
     let _ = writeln!(
         out,
-        "  note 用: 子 {letter} = {what} ({addr}・{shown_dir}・effort {effort}{cli_note}{model_note}{account_note}{machine_note})"
+        "  note 用: 子 {letter} = {what} ({addr}・{shown_dir}{level_note}・effort {effort}{cli_note}{model_note}{account_note}{machine_note})"
     );
     Ok(if parent_ok { exit::OK } else { exit::FAILURE })
 }
@@ -1706,6 +1725,7 @@ pub fn restart(
         flags: &["--force", "--fresh", "--no-effort-cap"],
         values: &[
             "--effort",
+            "--level",
             "--cli",
             "--model",
             "--pack",
@@ -1735,6 +1755,7 @@ pub fn restart(
             "--fresh には --brief が要る (新しい会話は前の文脈を持たないので、引き継ぐことを依頼に書く)",
         ));
     }
+    let level = level_flag(&p)?;
     let brief = match p.value("--brief")? {
         Some(path) => Some(read_text_file(path)?),
         None => None,
@@ -1784,8 +1805,11 @@ pub fn restart(
             cli.name()
         )));
     }
-    let model = match explicit_model {
+    let leveled = level.map(|l| Picked::new(&hub_rules.levels, l, cli));
+    let mut model = match explicit_model {
         Some(m) => Some(m),
+        // 下で、決まった effort に合わせて引く
+        None if leveled.is_some() => None,
         None if cli == prev_cli => (!row.model.is_empty()).then(|| row.model.clone()),
         None => {
             let next_model = hub_rules.model_for(cli).map(|(m, _)| m.to_owned());
@@ -1818,10 +1842,10 @@ pub fn restart(
     };
     let desired_effort = effort_of(
         &p,
-        if row.effort.is_empty() {
-            DEFAULT_EFFORT
-        } else {
-            &row.effort
+        match &leveled {
+            Some(p) => &p.strength().effort,
+            None if row.effort.is_empty() => DEFAULT_EFFORT,
+            None => &row.effort,
         },
     )?;
     let capped_effort = if no_effort_cap {
@@ -1839,6 +1863,9 @@ pub fn restart(
         desired_effort
     };
     let effort = cli_effort(cli, capped_effort, err);
+    if let Some(p) = &leveled {
+        model = Some(p.model_for(effort).0);
+    }
     // 渡されなければ、控えの前の起動の pack
     let kept_packs = p.values("--pack").is_empty() && p.values("--synced").is_empty();
     let (mut packs, synced) = if kept_packs {
@@ -2166,6 +2193,10 @@ pub fn restart(
         .as_deref()
         .map(|m| format!("、model {m}"))
         .unwrap_or_default();
+    let how = match &leveled {
+        Some(p) => format!("{how}、{}", p.label()),
+        None => how,
+    };
     match cli {
         Cli::Claude => {
             let pack_text = crate::ledger::Row::join_packs(&packs, &synced);

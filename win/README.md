@@ -694,7 +694,7 @@ HEAD の runner に合う exe を落として起こす。minimum の PC に Visu
 
 ### ハブと子の道具 (pjp-tools)
 
-ハブと子の道具 (入口 `pjp` と、`pjp hub`・`pjp child`・`pjp mark`・`pjp pack`・`pjp render`・`pjp mq` が起こす `pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`・`pjp-mq`) は、public な
+ハブと子の道具 (入口 `pjp` と、`pjp hub`・`pjp child`・`pjp mark`・`pjp pack`・`pjp render`・`pjp mq`・`pjp agent` が起こす `pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`・`pjp-mq`・`pjp-agent`) は、public な
 dotfiles の workspace `nix/pkgs/pjp-tools` にある。Windows には、CI ([`.github/workflows/pjp-tools-release.yml`](../.github/workflows/pjp-tools-release.yml)) が作って
 GitHub の Release に置いた exe を、runner の手順 `pjp-tools` (order 54。`herdrHub`・`privateSkills`・`windowsAgy`・`windowsClaudeCode`・`windowsCodex` のいずれかのホスト) が確かめて置く。形は [runner の exe (Release)](#runner-の-exe-release) と同じで、cargo の無い PC (Build Tools と
 rustup を入れない minimum の PC) でも入る。Linux は Nix の package (`nix/pkgs/pjp-tools/default.nix`)。経緯は dotfiles-private の ADR 124 (`docs/adr/124_*`)。
@@ -709,14 +709,14 @@ pjp --version                                # pjp <版>・key=<key>・pjp-skill
 
 - **key**: clone の HEAD の `nix/pkgs/pjp-tools` の git の tree の hash (`git rev-parse HEAD:nix/pkgs/pjp-tools`)。exe の中身は workspace の中身だけで
   決まる (workspace の外のファイルを exe に埋めない)
-- **Release**: tag `pjp-tools-<key の頭 12 字>` (prerelease)。asset は `pjp-tools-windows-x86_64.zip` (7 つの exe `pjp.exe`・`pjp-hub.exe`・`pjp-child.exe`・
-  `pjp-mark.exe`・`pjp-pack.exe`・`pjp-render.exe`・`pjp-mq.exe` を zip の root に。C ランタイムを静的にリンクし、`pjp.exe` に key を埋める) と `pjp-tools-windows-x86_64.zip.sha256`
+- **Release**: tag `pjp-tools-<key の頭 12 字>` (prerelease)。asset は `pjp-tools-windows-x86_64.zip` (8 つの exe `pjp.exe`・`pjp-hub.exe`・`pjp-child.exe`・
+  `pjp-mark.exe`・`pjp-pack.exe`・`pjp-render.exe`・`pjp-mq.exe`・`pjp-agent.exe` を zip の root に。C ランタイムを静的にリンクし、`pjp.exe` に key を埋める) と `pjp-tools-windows-x86_64.zip.sha256`
   (`<64 字の 16 進>  pjp-tools-windows-x86_64.zip`)。URL は `https://github.com/pollenjp/dotfiles/releases/download/<tag>/<asset>` で、REST API は呼ばない
 - **置き場**: 使う exe は `%LOCALAPPDATA%\dotfiles\bin\` (agent-selector・claude-<名前>・agy-git・codex-git と同じ。置き場をユーザーの PATH の末尾に足す)。key ごとの写しは
-  `%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に、7 つの exe と印 `verified` (key・出どころ (`release` か `cargo`)・7 つの exe の sha256 の行) を置く。
+  `%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に、8 つの exe と印 `verified` (key・出どころ (`release` か `cargo`)・8 つの exe の sha256 の行) を置く。
   印は写しの `pjp.exe --version` が `key=<key>` を名乗るのを確かめてから付け、写しの exe を替えたら効かない (落とし直す)。新しい方 (印の時刻) から、
   今の key を含めて 3 つの key の写しを残し、ほかは消す
-- **bin に写す**: 写しと sha256 が違う exe だけを写す (動いている exe も、退けてから置く)。入口の `pjp.exe` は最後に写す (ほかの 6 つが置けてから
+- **bin に写す**: 写しと sha256 が違う exe だけを写す (動いている exe も、退けてから置く)。入口の `pjp.exe` は最後に写す (ほかの 7 つが置けてから
   入口が現れる。隣の `pjp-<道具>.exe` が無い入口は終了コード 127 で終わり、ハブの hook の `pjp hub guard` が黙って効かなくなるため)。退けられずに書けなければ ⚠
   (pjp を使っている端末・会話を閉じてから流し直す)
 - 落とすのと解くのは PowerShell (`Invoke-WebRequest -UseBasicParsing`・`Expand-Archive`。launcher と同じ道具)
@@ -747,8 +747,8 @@ pjp --version                                # pjp <版>・key=<key>・pjp-skill
 
 公開 (CI) の決まりは runner の exe と同じ (上の「公開 (CI)」)。違うのは次だけ:
 
-- build の job は 7 つの exe を作り、Visual C++ の runtime の DLL を読まないこと (`dumpbin /dependents`)・zip を解いた `pjp.exe --version` の key・
-  `pjp-hub.exe --help` と `pjp.exe render --version`・`pjp.exe mq --version` が 0 で終わることを確かめ、zip と `.sha256` を artifact (`pjp-tools-<key>`) に上げる。公開の script は
+- build の job は 8 つの exe を作り、Visual C++ の runtime の DLL を読まないこと (`dumpbin /dependents`)・zip を解いた `pjp.exe --version` の key・
+  `pjp-hub.exe --help` と `pjp.exe render --version`・`pjp.exe mq --version`・`pjp.exe agent level` が 0 で終わることを確かめ、zip と `.sha256` を artifact (`pjp-tools-<key>`) に上げる。公開の script は
   `.github/scripts/bin-release-publish.sh --id pjp-tools` (agent-selector 等と共通)
 - 公開の job が動くのは、repo の変数 `PJP_TOOLS_PUBLISH` が `true` の main の push か、main での手動の実行 (Actions の画面の「Run workflow」で `publish`
   に印) のときだけ。最初の Release は手動の実行で作り、PC で確かめてから変数を入れる (`gh variable set PJP_TOOLS_PUBLISH --body true -R pollenjp/dotfiles`)
@@ -789,7 +789,7 @@ dotfiles apply --steps mq-config --force    # 正本または既定テンプレ�
 
 - `dotfiles-private` の clone に `pjp/mq.toml` があるホストでは、それを正本として配る。前に配った未編集の既定テンプレートがあれば自動で切り替え、PC の側に手書きの変更があれば衝突 (`⚠`) として diff と解決方法を出す (`--force` は `mq.toml.dotfiles-bak-<日時>` に退避して上書き)
 - `dotfiles-private` にアクセスできないホストでは、clone の既定テンプレート (`nix/pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml`) を初期配置する。置いた後にそのホスト向けに手で書き換えたファイルは衝突にせずそのまま残し (`--force` は退避して既定テンプレートに戻す)、未編集のままテンプレートだけ更新されたときは追従する
-- release 専用ワーカーの CLI・model・effort をこの PC だけ変えるなら、ホストの値の `[mq.worker]` に `cli`・`model`・`effort` を 3 つとも書く ([ホストの値](#ホストの値))。`mq-config` が `mq.host.toml` に書き、
+- release 専用ワーカーの CLI・アカウント・強さをこの PC だけ変えるなら、ホストの値の `[mq.worker]` に `cli` と、要れば `account` と `level` (か `model` と `effort` の両方) を書く ([ホストの値](#ホストの値))。`mq-config` が `mq.host.toml` に書き、
   `pjp mq` は共通の `mq.toml` より先に読む。`[mq.worker]` を消すと、次の `apply` で配ったものだけを消す。手で書いたもの・配った後に変えたものは衝突 (`⚠`) として残し (`--force` は
   `mq.host.toml.dotfiles-bak-<日時>` に退避して上書き・消す)、`[mq.worker]` を書いたことの無い PC の手書きのファイルには触らない。どこにも CLI を書かなければ、ワーカーは
   使える CLI を順に探して起こす ([`nix/README.md`](../nix/README.md#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq))
@@ -893,10 +893,12 @@ name = "u24"                  # 登録する名前 (wsl --install --name。書�
 [ccPages]                     # cc-pages の待ち受けの port (Nix の dotfiles.ccPages.port と同じ名前と形)
 port = 7778                   # 1〜65535 (書かなければ null で、cc-pages の既定の 7777)。status line の 📄top と footer の規則も同じ値
 
-[mq.worker]                   # pjp mq が自動で起こす release 専用ワーカーの、この PC だけの値 (Nix の dotfiles.mq.worker と同じ名前と形。書くなら 3 つとも。書かなければ共通の mq.toml に従う)
-cli = "claude"                # claude・agy・codex
-model = "claude-opus-5-6"     # その CLI のモデル ("default" なら CLI の既定)
-effort = "high"               # low・medium・high・xhigh・max
+[mq.worker]                   # pjp mq が自動で起こす release 専用ワーカーの、この PC だけの値 (Nix の dotfiles.mq.worker と同じ名前と形。書かなければ共通の mq.toml に従う)
+cli = "claude"                # claude・agy・codex (書くなら要る)
+account = "work"              # claude で起こすときのアカウント (claude-work。default は素の claude)。書かなければ共通の設定に従い、そこにも無ければ素の claude
+level = "L2"                  # 性能レベル L1〜L4 (書かなければ共通の設定の level、無ければ L2)。model と effort は対応表 (pjp agent level) から引く
+# model = "claude-opus-5-6"   # level の代わりに直に書くなら、model と effort を 2 つとも ("default" なら CLI の既定のモデル)
+# effort = "high"             # low・medium・high・xhigh・max
 
 [notion]                      # Notion へ書く skill の宛先 (Nix の dotfiles.notion と同じ名前と形。旧 [claude.notion] も後方互換エイリアスとして受理)
 profile = "personal"          # このマシンの既定のプロファイル (書かなければ null)
@@ -923,10 +925,10 @@ label = "bot-user"                           # token の呼び名 (書かなけ�
 item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Password の参照 (欄まで。値ではない)。書かなければ null
 ```
 
-- 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[linkPicker]` (`installMethod`・`desktopShortcut`・`userPath`)・`[pjpd]` (`installMethod`・`jsonDispatcher`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`・`tailnetTcpPorts`)・`[t3Code] clearClaudeEntrypoint`・`[tailscale] unattended`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[mq.worker]` (`cli`・`model`・`effort`)・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`)・`[agents]` (`prAssignee`・`gitViaGh`)・`[github.tokens]` (`account`・`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
+- 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[linkPicker]` (`installMethod`・`desktopShortcut`・`userPath`)・`[pjpd]` (`installMethod`・`jsonDispatcher`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`・`tailnetTcpPorts`)・`[t3Code] clearClaudeEntrypoint`・`[tailscale] unattended`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[mq.worker]` (`cli`・`account`・`level`・`model`・`effort`)・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`)・`[agents]` (`prAssignee`・`gitViaGh`)・`[github.tokens]` (`account`・`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
   (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsGlab`・`windowsAwsCli`・`windowsGcloud`・`windowsMupdf`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsAskReason`・`windowsLinkPicker`・`windowsPjpd`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsGoogleDrive`・`windowsGeminiDesktop`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsTreeSize`・`windowsLine`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy`・画面自動操作の `windowsCuaDriver` と、
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`[linkPicker]` の知らない値 (zip で `desktopShortcut`・`userPath` を true にしたものも)・`[pjpd]` の知らない値・`authorizedKeys` の読めない値・
-  `allowUsers`・`allowFrom` の書けない値・`[sshd.tailnetTcpPorts]` の書けないポートと送り元・`[mq.worker]` の 3 つのうち無いものと書けない値は runner が止める (終了コード 2)
+  `allowUsers`・`allowFrom` の書けない値・`[sshd.tailnetTcpPorts]` の書けないポートと送り元・`[mq.worker]` の書けない値と組 (`cli` が無い・アカウントの名前の形でない `account`・`level` と `model` か `effort`・`model` と `effort` の片方だけ) は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は全部 false、
   `almost` では `all` だけの道具 (`windowsClaudeDesktop`・`windowsCuaDriver`) だけ false で残りは全部 true、`all` では全部 true。ほとんどのホストは `group = "minimum"` にして、使う道具を `[tools]` に 1 つずつ `true` で書く (何に頼っているかが TOML で分かる)。`all` だけの道具を入れずに他の全部を入れたい PC は `group = "almost"` を選ぶ。
   前のグループ (`personal`・`company`・`client`) は、書き直すよう案内して runner が止める (終了コード 2)。前と同じにする行は、`personal` なら
@@ -1102,7 +1104,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 51 | `codex-agent-skills` | 同じく `%USERPROFILE%\.codex\skills\` へ (codex 向け。無効 skill は `codex-skills` と同じく除く) ([後述](#公開の-skill-置き場-agent-skills)) | `windowsCodex` | 有る |
 | 52 | `agy-superpowers` | superpowers の skill (版は `nix/pkgs/superpowers/release.json`) を `%USERPROFILE%\.gemini\config\skills\` へ中身を変えずに写す。写しが無ければ apply で tag の zip を落とし、SHA-256 と skill の名前を照らして `%LOCALAPPDATA%\dotfiles\superpowers\` に置く ([後述](#superpowers-の-skill-agycodex)) | `windowsAgy` | 有る |
 | 52 | `codex-superpowers` | 同じく `%USERPROFILE%\.codex\skills\` へ ([後述](#superpowers-の-skill-agycodex)) | `windowsCodex` | 有る |
-| 54 | `pjp-tools` | ハブと子の道具 (`pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`・`pjp-mq`) の exe を、clone の HEAD の `nix/pkgs/pjp-tools` に合う key の Release から落とし (sha256 と `pjp.exe --version` の key を確かめ、`%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に写しと印を置く)、`%LOCALAPPDATA%\dotfiles\bin\` に置いて (入口の `pjp.exe` は最後に) ユーザーの PATH に足す。Release が無く cargo があれば手元で作る。sha256・key が合わない Release・写しの `pjp.exe` を起こせないときは止まる (cargo に戻らない。[後述](#ハブと子の道具-pjp-tools)) | `herdrHub`・`privateSkills`・`windowsAgy`・`windowsClaudeCode`・`windowsCodex` のいずれか | 有る |
+| 54 | `pjp-tools` | ハブと子の道具 (`pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`・`pjp-mq`・`pjp-agent`) の exe を、clone の HEAD の `nix/pkgs/pjp-tools` に合う key の Release から落とし (sha256 と `pjp.exe --version` の key を確かめ、`%LOCALAPPDATA%\dotfiles\pjp-tools\<key>\` に写しと印を置く)、`%LOCALAPPDATA%\dotfiles\bin\` に置いて (入口の `pjp.exe` は最後に) ユーザーの PATH に足す。Release が無く cargo があれば手元で作る。sha256・key が合わない Release・写しの `pjp.exe` を起こせないときは止まる (cargo に戻らない。[後述](#ハブと子の道具-pjp-tools)) | `herdrHub`・`privateSkills`・`windowsAgy`・`windowsClaudeCode`・`windowsCodex` のいずれか | 有る |
 | 55 | `notion-tokens` | ホストの値の `[notion.tokens]` (旧 `[claude.notion.tokens]`) から `%USERPROFILE%\.local\state\dotfiles\notion-tokens.json` を書き、宣言したプロファイルごとに `~/.config/pjp/env` の変数の行と、env の ACL を値を出さずに確かめて知らせる (Linux の home-manager と `bootstrap-notion-tokens` を 1 つにしたもの。env と ACL は書き換えない。[後述](#notion-の-api-キーの宣言-notiontokens)) | `windowsClaudeCode`・`windowsAgy`・`windowsCodex`・`privateSkills` のいずれか | 有る |
 | 55 | `pjp` | agent-skills-private (旧 claude-skills) の shim を (要れば) `cargo install` して `<CARGO_HOME>\bin\pjp-skills.exe` に置き、`pjp-skills --build` で道具を作る。前の手順が入れた `<CARGO_HOME>\bin\pjp.exe` (cargo の記録で pjp-shim のもの) は、公開の入口 `pjp` を覆うので外す。外すのは、公開の入口 (手順 `pjp-tools` が置く `pjp.exe` と `pjp-hub.exe`) が置かれていて、新しい shim を作れてから ([後述](#claude-skills-と-windows-のハブ-w0-2)) | `privateSkills` | 有る |
 | 60 | `child-rules` | 子の運用ルールの既定 (`nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md`) を、手順 `pjp-tools` が置いた `pjp-child.exe rules sync` で `%USERPROFILE%\.config\pjp\child-rules.md` に配る。手で直していなければ既定で書き換え、PC の側だけが変わっていれば残し、両方が変わっていれば書かずに差分と取り込み方を出す (衝突)。`--force` は元を `child-rules.md.dotfiles-bak-<日時>` に退避して既定に戻す ([後述](#子の運用ルールの既定-child-rulesmd)) | `herdrHub` | 有る |

@@ -452,7 +452,24 @@ let
         && vOf unattended "[tailscale] unattended" == "書く (always。効くのは windowsTailscale が効くとき)"
         && vOf optOut "[tailscale] unattended" == "書かない (dotfiles が書いた値は外す)"
         && vOf (mq worker) "[mq.worker]" == "claude・claude-opus-5-6・high"
-        && throws (mq (builtins.removeAttrs worker [ "effort" ])).extras
+        &&
+          vOf (mq {
+            cli = "agy";
+            level = "L2";
+          }) "[mq.worker]" == "agy・L2"
+        && vOf (mq { cli = "codex"; }) "[mq.worker]" == "codex"
+        &&
+          vOf (mq {
+            cli = "claude";
+            account = "work";
+            level = "L3";
+          }) "[mq.worker]" == "claude・アカウント work・L3"
+        && builtins.all (w: throws (mq w).extras) [
+          (builtins.removeAttrs worker [ "cli" ])
+          (builtins.removeAttrs worker [ "effort" ])
+          (worker // { level = "L2"; })
+          (worker // { account = "claude-work"; })
+        ]
         && !(builtins.any (x: hasInfix "[mq.worker]" x.k) allOnly.extras)
         &&
           erin.group == {

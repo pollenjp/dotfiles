@@ -1,0 +1,31 @@
+# エージェントの性能レベル × CLI → model と effort の対応表 (正本。道具に埋め込む)。
+#
+# - レベルは CLI によらない強さで、弱い順に L1〜L4。どの作業をどのレベルにするかは、子の運用ルール
+#   (crates/pjp-hc-child/assets/child-rules.md) が決める。そこの表は読むための写しで、ここと同じかを試験が見る
+# - 1 マスは、そのレベルの作業をその CLI に任せるときの組。model だけ・effort だけを替えず、組で決める (隣のレベルとの差が model だけの
+#   こともあるので、effort の高さだけでレベルの強さを比べない)
+# - agy の model は名前が effort を含むので、末尾の水準と effort をいつも同じにする
+# - 1 台の PC だけ替えるなら、ここを直さず ~/.config/pjp/hub.toml の [levels.<レベル>] に、同じ形で替えるマスだけを書く
+[L1]
+name = "light"
+claude = { model = "claude-opus-5-6", effort = "medium" }
+agy = { model = "gemini-helium-high", effort = "high" }
+codex = { model = "gpt-6.2-sol", effort = "medium" }
+
+[L2]
+name = "standard"
+claude = { model = "claude-opus-5-6", effort = "high" }
+agy = { model = "gemini-4-neon-high", effort = "high" }
+codex = { model = "gpt-6.3-astra", effort = "medium" }
+
+[L3]
+name = "deep"
+claude = { model = "claude-opus-5-6", effort = "max" }
+agy = { model = "gemini-4-neon-xhigh", effort = "xhigh" }
+codex = { model = "gpt-6.3-astra", effort = "high" }
+
+[L4]
+name = "top"
+claude = { model = "claude-fable-5-2", effort = "max" }
+agy = { model = "gemini-4-carbon-high", effort = "high" }
+codex = { model = "gpt-6.3-astra", effort = "xhigh" }

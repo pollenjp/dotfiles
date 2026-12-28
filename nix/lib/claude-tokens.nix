@@ -10,6 +10,7 @@
 #   assertions <tokens>  表か・名前の形・値が表か・知らないキー・label の形・item の形を確かめる assertions の list
 #   declares <tokens> <名前>  その名前を宣言したか (tokens が表でなければ false。値の形は見ない: 形の違う宣言は assertions が止める)
 #   hasBare <tokens>     素の claude (default) を宣言したか
+#   nameOk <文字列>      アカウントの名前の形か (default も通る)
 #   bareName             素の claude (~/.claude) の名前 (default)。この名前を宣言すると、素の claude がその token で起きる
 #
 # 既定のアカウント (personal・work) の名前を宣言すると、そのホストではそのアカウントが token のアカウントになる (home/modules/claude.nix が
@@ -77,7 +78,7 @@ let
     && builtins.all (n: nameOk n && entryOk n tokens.${n}) (builtins.attrNames tokens);
 in
 {
-  inherit bareName;
+  inherit bareName nameOk;
 
   declares = tokens: name: builtins.isAttrs tokens && tokens ? ${name};
 

@@ -29,8 +29,8 @@ use crate::decide::{
 use crate::mirror::{self, MirrorKind, is_mirror_intent_id, is_prefixed_label};
 use crate::model::{
     CallerInfo, DispatchRecord, EventKind, GITHUB, Lease, LeasePurpose, MergeMethod, MirrorConfig,
-    MqConfig, OutboxEvent, ReleaseStrategy, RepoKey, ResolvedConfig, TrackedWorker,
-    WorkerDailyView, is_full_sha,
+    OutboxEvent, ReleaseStrategy, RepoKey, ResolvedConfig, TrackedWorker, WorkerDailyView,
+    is_full_sha,
 };
 use crate::observe::{Contains, Observation, clean, confirm, observe, observe_workflow_runs};
 use crate::store::{LocalState, RepoStore, Store, new_id};
@@ -113,7 +113,7 @@ fn tick_inner(
     };
     let now = r.now()?;
     let state = load_and_look(r, store, repo, now)?;
-    let (decision, config, trouble) = plan(r, store, repo, &state, known, now, force_observe)?;
+    let (decision, resolved, trouble) = plan(r, store, repo, &state, known, now, force_observe)?;
     let mut report = Report {
         waiting: decision.view.waiting_reason.clone(),
         next_eval_at: decision.view.next_eval_at,
@@ -125,7 +125,7 @@ fn tick_inner(
         store,
         repo,
         &state,
-        config.as_ref(),
+        resolved.as_ref(),
         decision,
         now,
         &mut report.lines,
@@ -200,7 +200,7 @@ fn plan(
     known: &mut Contains,
     now: Timestamp,
     force_observe: bool,
-) -> Result<(Decision, Option<MqConfig>, Option<String>)> {
+) -> Result<(Decision, Option<ResolvedConfig>, Option<String>)> {
     if state.circuit.paused
         && let Some(d) = decide_local(now, state)
     {
@@ -209,29 +209,17 @@ fn plan(
     if !force_observe && let Some(d) = decide_local(now, state) {
         return Ok((d, None, None));
     }
-    let seen = look(r, store, &repo.key, state, known);
+    let seen = look_resolved(r, store, &repo.key, state, known);
     match seen {
-        Ok((config, obs)) => {
-            let decision = decide(now, &config, state, &obs);
-            Ok((decision, Some(config), None))
+        Ok((resolved, obs)) => {
+            let decision = decide(now, &resolved.config, state, &obs);
+            Ok((decision, Some(resolved), None))
         }
         Err(e) => {
             let why = e.message().to_owned();
             Ok((stalled(now, state, &why), None, Some(why)))
         }
     }
-}
-
-/// GitHub の今と、使う設定。
-pub fn look(
-    r: &dyn Runner,
-    store: &Store,
-    repo: &RepoKey,
-    state: &LocalState,
-    known: &mut Contains,
-) -> Result<(MqConfig, Observation)> {
-    let (resolved, obs) = look_resolved(r, store, repo, state, known)?;
-    Ok((resolved.config, obs))
 }
 
 /// GitHub の今と、3 段階解決の結果 ([`ResolvedConfig`])。
@@ -337,11 +325,13 @@ fn apply(
     store: &Store,
     repo: &RepoStore,
     state: &LocalState,
-    config: Option<&MqConfig>,
+    resolved: Option<&ResolvedConfig>,
     decision: Decision,
     now: Timestamp,
     lines: &mut Vec<String>,
 ) -> Result<bool> {
+    let config = resolved.map(|c| &c.config);
+    let origins = resolved.map(|c| &c.origins);
     let mirror_cfg = config.map(|c| &c.mirror);
     let mut mirror_released = false;
     for action in decision.actions {
@@ -442,10 +432,10 @@ fn apply(
                 )?;
             }
             Action::SpawnReleaseWorker(plan) => {
-                crate::release_worker::spawn(r, store, repo, &plan, now, lines)?;
+                crate::release_worker::spawn(r, store, repo, &plan, origins, now, lines)?;
             }
             Action::ReplaceReleaseWorker(plan) => {
-                crate::release_worker::replace(r, store, repo, plan.as_ref(), lines)?;
+                crate::release_worker::replace(r, store, repo, plan.as_ref(), origins, lines)?;
             }
             Action::LogShadowMerge { pr, head, method } => {
                 store.audit(

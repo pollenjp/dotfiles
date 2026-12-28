@@ -1601,6 +1601,7 @@ fn worker_asks_login(st: &mut LocalState, expires: i64) {
             backend: Some("hc".to_owned()),
             machine: None,
             cli: Some(WorkerCli::Claude),
+            account: None,
             signed_out: Vec::new(),
             spawned_at: at(10),
         }),
@@ -1626,8 +1627,7 @@ fn strategy_bump_pr_release_worker_table() {
             effort: WorkerEffort::High,
             effort_explicit: true,
             machine: Some("box-a".to_owned()),
-            backend: crate::model::WorkerBackend::Auto,
-            dir: None,
+            ..ReleaseWorkerConfig::default()
         };
         c
     };
@@ -1735,6 +1735,7 @@ fn strategy_bump_pr_release_worker_table() {
                         backend: Some("hc".to_owned()),
                         machine: None,
                         cli: None,
+                        account: None,
                         signed_out: Vec::new(),
                         spawned_at: at(10),
                     }),
@@ -1762,6 +1763,7 @@ fn strategy_bump_pr_release_worker_table() {
                         backend: Some("hc".to_owned()),
                         machine: None,
                         cli: None,
+                        account: None,
                         signed_out: Vec::new(),
                         spawned_at: at(10),
                     }),
@@ -1865,6 +1867,7 @@ fn strategy_bump_pr_release_worker_table() {
                         backend: Some("hc".to_owned()),
                         machine: None,
                         cli: None,
+                        account: None,
                         signed_out: Vec::new(),
                         spawned_at: at(10),
                     }),
@@ -2518,6 +2521,7 @@ fn view_captures_lease_activity_and_pr_details() {
             backend: Some("hc".to_owned()),
             machine: None,
             cli: None,
+            account: None,
             signed_out: Vec::new(),
             spawned_at: at(15),
         }),

@@ -4,7 +4,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use pjp_core::agent_level::{AgentLevel, AgentLevels};
 use pjp_core::exit::{CONFIG, FAILURE, OK};
+use pjp_core::hub_config::HubCli;
 use pjp_core::text::sha256_hex;
 
 use super::{Out, Sc, World, new_args, run, world};
@@ -699,6 +701,40 @@ fn the_tables_default_is_the_tools_default() {
         .expect("CLI 別対応表の L2 (standard) (既定) 行がある");
     let want = format!("/ `{}` |", super::super::new::DEFAULT_EFFORT);
     assert_eq!(row.matches(&want).count(), 2, "{row}");
+}
+
+/// 「CLI 別 `(model, effort)` 対応表」は、道具が引く表 (`pjp-core` の正本) の写し
+#[test]
+fn the_table_in_the_rules_is_the_embedded_one() {
+    let text = default_text();
+    let (_, table) = text
+        .split_once("### 2. CLI 別 `(model, effort)` 対応表")
+        .expect("対応表の見出しがある");
+    let rows: Vec<Vec<&str>> = table
+        .lines()
+        .skip_while(|l| !l.starts_with('|'))
+        .take_while(|l| l.starts_with('|'))
+        .map(|l| l.trim_matches('|').split('|').map(str::trim).collect())
+        .collect();
+    let levels = AgentLevels::builtin();
+    let header: Vec<String> = HubCli::ALL
+        .iter()
+        .map(|c| format!("`{}` (`--model` / `--effort`)", c.name()))
+        .collect();
+    assert_eq!(rows[0][1..], header[..]);
+    assert_eq!(rows.len(), 2 + AgentLevel::ALL.len(), "{rows:#?}");
+    for (level, row) in AgentLevel::ALL.into_iter().zip(&rows[2..]) {
+        let default = if level == AgentLevel::DEFAULT {
+            " (既定)"
+        } else {
+            ""
+        };
+        assert_eq!(row[0], format!("`{}`{default}", levels.label(level)));
+        for (cli, cell) in HubCli::ALL.into_iter().zip(&row[1..]) {
+            let want = &levels.get(level, cli).strength;
+            assert_eq!(*cell, format!("`{}` / `{}`", want.model, want.effort));
+        }
+    }
 }
 
 #[test]

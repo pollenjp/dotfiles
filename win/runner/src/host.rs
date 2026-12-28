@@ -17,7 +17,7 @@
 //! (`[sshd.tailnetTcpPorts]`。Nix には無い)・
 //! T3 Code の Claude に `CLAUDE_CODE_ENTRYPOINT=""` を渡すか (`[t3Code]`)・Tailscale の無人運転のポリシーを書くか (`[tailscale] unattended`。Nix には
 //! 無い)・cc-pages の待ち受けの port (`[ccPages] port`。Nix の
-//! `dotfiles.ccPages.port` と同じ名前と形)・`pjp mq` の release 専用ワーカーの CLI・model・effort (`[mq.worker]`。Nix の `dotfiles.mq.worker` と
+//! `dotfiles.ccPages.port` と同じ名前と形)・`pjp mq` の release 専用ワーカーの CLI とアカウントと強さ (`[mq.worker]`。Nix の `dotfiles.mq.worker` と
 //! 同じ名前と形)・Notion へ書く skill の宛先 (`[claude.notion]`。Nix の `dotfiles.claude.notion` と同じ名前と形)・
 //! claude の setup-token の token の置き場の宣言 (`[claude.tokens]`。Nix の `dotfiles.claude.tokens` と同じ名前と形。ただし素の claude の `default` は書けない) だけ。書いていない道具の既定は、Nix が表 (`nix/lib/groups.nix`) から書き出した `groups.json`
 //! (`nix eval --raw ./nix#lib.windowsGroupsJson`) から引く (dotfiles-private の docs/adr/058_win_runner_bootstrap_* §2 H・
@@ -64,10 +64,12 @@
 //! [ccPages]
 //! port = 7778                   # cc-pages の待ち受けの port (1〜65535。書かなければ null で、cc-pages の既定の 7777)。status line の 📄top と footer の規則も同じ値
 //!
-//! [mq.worker]                   # pjp mq が自動で起こす release 専用ワーカーの、この PC だけの値 (書くなら 3 つとも。書かなければ共通の設定に従う)
-//! cli = "claude"                # claude・agy・codex
-//! model = "claude-opus-5-6"
-//! effort = "high"               # low・medium・high・xhigh・max
+//! [mq.worker]                   # pjp mq が自動で起こす release 専用ワーカーの、この PC だけの値 (書かなければ共通の設定に従う)
+//! cli = "claude"                # claude・agy・codex (書くなら要る)
+//! account = "work"              # claude で起こすときのアカウント (claude-account の名前。default は素の claude)。書かなければ共通の設定に従い、そこにも無ければ素の claude
+//! level = "L2"                  # 性能レベル (L1〜L4)。書かなければ共通の設定に従う。代わりに model と effort を 2 つとも書いてもよい:
+//! # model = "claude-opus-5-6"
+//! # effort = "high"             # low・medium・high・xhigh・max
 //!
 //! [claude.notion]
 //! profile = "personal"          # Notion へ書く skill がこのマシンで既定に使うプロファイル (書かなければ null)
@@ -1077,7 +1079,7 @@ pub struct HostValues {
     /// 既定の 7777。config.toml は置かない)。使うのは手順 cc-pages (config.toml)・claude-statusline と agy-settings (status line の 📄top)・
     /// claude-footer-links (footer の cc-page の規則)。後ろの 3 つは道具の switch `windowsCcPages` によらず読む (Linux と同じ)
     pub cc_pages_port: Option<u16>,
-    /// `pjp mq` の release 専用ワーカーの、この PC だけの CLI・model・effort (`[mq.worker]`)。None は書いていない (共通の設定に従う)
+    /// `pjp mq` の release 専用ワーカーの、この PC だけの CLI とアカウントと強さ (`[mq.worker]`)。None は書いていない (共通の設定に従う)
     pub mq_worker: Option<MqWorker>,
     /// Notion へ書く skill の宛先 (`[claude.notion]`)
     pub notion: NotionValues,
@@ -2050,12 +2052,16 @@ fn parse_wsl(v: &toml::Value) -> Result<WslValues, String> {
     Ok(w)
 }
 
-/// `pjp mq` が自動で起こす release 専用ワーカーの、この PC だけの値 (`[mq.worker]`。Nix の `dotfiles.mq.worker` と同じ名前と形)
+/// `pjp mq` が自動で起こす release 専用ワーカーの、この PC だけの値 (`[mq.worker]`。Nix の `dotfiles.mq.worker` と同じ名前と形)。強さは、
+/// 書かない・`level`・`model` と `effort` の両方のどれか
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MqWorker {
     pub cli: String,
-    pub model: String,
-    pub effort: String,
+    /// claude で起こすときのアカウント (`default` は素の claude)
+    pub account: Option<String>,
+    pub level: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 // dotfiles-ref.LINT.IfChange(mq-worker-cli)
@@ -2067,6 +2073,11 @@ pub const MQ_WORKER_CLIS: [&str; 3] = ["claude", "agy", "codex"];
 pub const MQ_WORKER_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 // dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/src/model.rs:mq-worker-effort, nix/home/options.nix:mq-worker-effort)
 
+// dotfiles-ref.LINT.IfChange(agent-level-names)
+/// `[mq.worker]` の level に書ける値 (`pjp mq` が読める値と同じ)
+pub const AGENT_LEVELS: [&str; 4] = ["L1", "L2", "L3", "L4"];
+// dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-core/src/agent_level.rs:agent-level-names, nix/home/options.nix:agent-level-names)
+
 /// `[mq.worker]` の model に書ける字か。`pjp mq` の読み方 (空・- で始まる・空白・制御文字は不可) に、TOML の字の囲みを壊す `"` と `\` を足して断る
 fn mq_model_ok(s: &str) -> bool {
     !s.is_empty()
@@ -2076,28 +2087,32 @@ fn mq_model_ok(s: &str) -> bool {
             .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\\'))
 }
 
+/// `[mq.worker]` の account に書ける字か。`pjp mq` と同じ決まり (claude-account の名前か `default`)。コマンドの名前 (`claude-work`) は、
+/// `~/.claude-claude-work` を指すことになるので断る
+fn mq_account_ok(s: &str) -> bool {
+    claude_token_name_ok(s) && !s.starts_with("claude-")
+}
+
 impl MqWorker {
-    /// `mq.host.toml` の中身。見本 `sample` (dotfiles の clone の `steps::mq_config::HOST_SAMPLE_REL`) の値の行だけを、この値に替える
+    /// `mq.host.toml` の中身。見本 `sample` (dotfiles の clone の `steps::mq_config::HOST_SAMPLE_REL`) の値の行だけを、この値の行に替える
     /// (nix/lib/mq-worker.nix の hostToml と同じ作り方)。
     pub fn host_toml(&self, sample: &str) -> String {
+        let sample = sample.replace("\r\n", "\n");
+        let top = sample.split_inclusive("[release.worker]\n").next();
         let values = [
-            ("cli", &self.cli),
-            ("model", &self.model),
-            ("effort", &self.effort),
+            ("cli", Some(&self.cli)),
+            ("account", self.account.as_ref()),
+            ("level", self.level.as_ref()),
+            ("model", self.model.as_ref()),
+            ("effort", self.effort.as_ref()),
         ];
-        let line = |line: &str| {
-            let key = line.split(" = ").next().unwrap_or_default();
-            match values.iter().find(|(k, _)| *k == key) {
-                Some((k, v)) => format!("{k} = \"{v}\""),
-                None => line.to_string(),
-            }
-        };
-        let lines: Vec<String> = sample.replace("\r\n", "\n").split('\n').map(line).collect();
-        lines.join("\n")
+        let line = |(k, v): (&str, Option<&String>)| Some(format!("{k} = \"{}\"\n", v?));
+        let values: String = values.into_iter().filter_map(line).collect();
+        format!("{}{values}", top.unwrap_or_default())
     }
 }
 
-/// `[mq]` を読む。書けるのは `[mq.worker]` の cli・model・effort だけで、書くなら 3 つとも要る。書かなければ None (共通の設定に従う)
+/// `[mq]` を読む。書けるのは `[mq.worker]` だけで、書かなければ None (共通の設定に従う)。書くなら cli が要り、強さは [`MqWorker`] の形のどれか
 fn parse_mq(v: &toml::Value) -> Result<Option<MqWorker>, String> {
     let shape = || "mq は [mq.worker] の表で書いてください".to_string();
     let only = |t: &toml::Table, at: &str, keys: &[&str]| {
@@ -2122,31 +2137,55 @@ fn parse_mq(v: &toml::Value) -> Result<Option<MqWorker>, String> {
         return Ok(None);
     };
     let w = w.as_table().ok_or_else(shape)?;
-    only(w, "[mq.worker]", &["cli", "model", "effort"])?;
+    only(
+        w,
+        "[mq.worker]",
+        &["cli", "account", "level", "model", "effort"],
+    )?;
     let text = |key: &str, ok: &dyn Fn(&str) -> bool, rule: &str| match w.get(key) {
-        None => Err(format!(
-            "[mq.worker] に {key} がありません (cli・model・effort は 3 つとも書く)"
-        )),
-        Some(toml::Value::String(s)) if ok(s) => Ok(s.clone()),
+        None => Ok(None),
+        Some(toml::Value::String(s)) if ok(s) => Ok(Some(s.clone())),
         Some(_) => Err(format!("[mq.worker] の {key} は {rule}で書いてください")),
     };
-    let one_of = |names: &[&str]| format!("{} のどれか", names.join("・"));
+    let one_of = |key: &str, names: &[&str]| {
+        let rule = format!("{} のどれか", names.join("・"));
+        text(key, &|s| names.contains(&s), &rule)
+    };
+    let cli = one_of("cli", &MQ_WORKER_CLIS)?;
+    let account = text(
+        "account",
+        &mq_account_ok,
+        "default (素の claude) か、アカウントの名前 (英小文字か数字で始め、英小文字・数字・- と _ だけで 32 字まで。claude-work なら work) ",
+    )?;
+    let level = one_of("level", &AGENT_LEVELS)?;
+    let model = text(
+        "model",
+        &mq_model_ok,
+        "空でなく、- で始まらず、空白・制御文字・\"・\\ を含まない文字列",
+    )?;
+    let effort = one_of("effort", &MQ_WORKER_EFFORTS)?;
+    let beside = match (&level, &model, &effort) {
+        (Some(_), Some(_), _) => Some("model"),
+        (Some(_), None, Some(_)) => Some("effort"),
+        _ => None,
+    };
+    if let Some(other) = beside {
+        return Err(format!(
+            "[mq.worker] の level と {other} は一緒に書けません (level は、対応表から model と effort の両方を引く)"
+        ));
+    }
+    if model.is_some() != effort.is_some() {
+        let missing = if model.is_some() { "effort" } else { "model" };
+        return Err(format!(
+            "[mq.worker] に {missing} がありません (model と effort は、2 つとも書くか、2 つとも書かない)"
+        ));
+    }
     Ok(Some(MqWorker {
-        cli: text(
-            "cli",
-            &|s| MQ_WORKER_CLIS.contains(&s),
-            &one_of(&MQ_WORKER_CLIS),
-        )?,
-        model: text(
-            "model",
-            &mq_model_ok,
-            "空でなく、- で始まらず、空白・制御文字・\"・\\ を含まない文字列",
-        )?,
-        effort: text(
-            "effort",
-            &|s| MQ_WORKER_EFFORTS.contains(&s),
-            &one_of(&MQ_WORKER_EFFORTS),
-        )?,
+        cli: cli.ok_or("[mq.worker] に cli がありません")?,
+        account,
+        level,
+        model,
+        effort,
     }))
 }
 
@@ -2583,8 +2622,9 @@ mod tests {
     //!   ポートは頭に 0 を付けない 10 進の 1〜65535 で 22 でないもの、送り元は 1 つ以上で、tailnet (100.64.0.0/10・fd7a:115c:a1e0::/48) の中の
     //!   アドレスか CIDR だけ (例は Install-Sshd.Tests.ps1 と同じ見本 win/openssh/fixtures/tailnet-senders.json を読む)。表でない値・空の list・
     //!   文字列でない値は誤り
-    //! - pjp mq のワーカーの値 ([mq.worker]) は、書かなければ None、書くなら cli・model・effort の 3 つとも要る。mq.host.toml の中身は、見本
-    //!   (pjp-mq の assets/host-mq.toml) の値の行だけを替えたもの。知らないキー・知らない CLI と effort・使えない字の model は誤り
+    //! - pjp mq のワーカーの値 ([mq.worker]) は、書かなければ None、書くなら cli が要り、強さは、書かない・level・model と effort の両方のどれか。
+    //!   mq.host.toml の中身は、見本 (pjp-mq の assets/host-mq.toml) の値の行だけを替えたもの。ほかの組・知らないキー・知らない CLI とレベルと
+    //!   effort・使えない字の model は誤り
     //! - Notion の API キーの宣言 ([claude.notion.tokens.<名前>] の kind・item) から、notion-tokens.json の中身 (Linux の nix/lib/notion-tokens.nix の
     //!   stateText と同じ 1 行の JSON。名前の順・キーの順、item は書かなければ null、var は名前を大文字にし - を _ にして頭に PJP_NOTION_TOKEN_)
     //!   を作る。宣言が無くても {"tokens":{}}。表を入れ子に書いても inline table で書いても同じ。claude-notion.json には入れない
@@ -2908,7 +2948,7 @@ mod tests {
     }
 
     #[test]
-    fn mq_worker_is_a_required_set_of_three() {
+    fn mq_worker_needs_a_cli_and_one_way_to_say_the_strength() {
         // 書かなければ None (共通の設定に従う)
         assert_eq!(host("").unwrap().mq_worker, None);
         assert_eq!(
@@ -2928,12 +2968,8 @@ mod tests {
             host(&format!("[mq.worker]\n{body}"))
         };
         let got = written(&three).unwrap().mq_worker.unwrap();
-        assert_eq!(
-            (got.cli.as_str(), got.model.as_str(), got.effort.as_str()),
-            ("claude", "claude-opus-5-6", "high")
-        );
 
-        // 見本と同じ値なら、見本と 1 字も違わない。違う値なら、値の行だけが替わる (CRLF で取り出した clone でも LF で書く)
+        // 見本と同じ値なら、見本と 1 字も違わない。違う値や形なら、値の行だけが替わる (CRLF で取り出した clone でも LF で書く)
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .ancestors()
             .nth(2)
@@ -2943,29 +2979,50 @@ mod tests {
         let sample = sample.replace("\r\n", "\n");
         assert_eq!(got.host_toml(&sample), sample);
         assert_eq!(got.host_toml(&sample.replace('\n', "\r\n")), sample);
-        let other = MqWorker {
-            cli: "agy".to_string(),
-            model: "gemini-4-neon-high".to_string(),
-            effort: "low".to_string(),
-        };
-        let want = sample
-            .replace("cli = \"claude\"", "cli = \"agy\"")
-            .replace(
-                "model = \"claude-opus-5-6\"",
-                "model = \"gemini-4-neon-high\"",
-            )
-            .replace("effort = \"high\"", "effort = \"low\"");
-        assert_ne!(want, sample);
-        assert_eq!(other.host_toml(&sample), want);
+        let (top, _) = sample.split_once("cli = ").unwrap();
+        for lines in [
+            &[("cli", "agy")][..],
+            &[("cli", "codex"), ("level", "L3")],
+            &[
+                ("cli", "agy"),
+                ("model", "gemini-4-neon-high"),
+                ("effort", "low"),
+            ],
+            &[("cli", "claude"), ("account", "work"), ("level", "L3")],
+            &[("cli", "agy"), ("account", "default")],
+        ] {
+            let values: String = lines.iter().map(|(k, v)| line(k, v)).collect();
+            let got = written(lines).unwrap().mq_worker.unwrap();
+            assert_eq!(got.host_toml(&sample), format!("{top}{values}"));
+        }
 
-        // 3 つのうちどれかが無い
-        for skip in 0..3 {
-            let two: Vec<_> = (0..3).filter(|i| *i != skip).map(|i| three[i]).collect();
-            let e = written(&two).unwrap_err();
-            let key = three[skip].0;
+        // 書けない組
+        let level = ("level", "L2");
+        for (lines, wants) in [
+            (&three[1..], &["cli がありません"][..]),
+            (&[level], &["cli がありません"]),
+            (&three[..2], &["effort がありません", "2 つとも"]),
+            (&[three[0], three[2]], &["model がありません", "2 つとも"]),
+            (
+                &[three[0], level, three[1]],
+                &["level と model", "一緒に書けません"],
+            ),
+            (
+                &[three[0], level, three[2]],
+                &["level と effort", "一緒に書けません"],
+            ),
+        ] {
+            let e = written(lines).unwrap_err();
+            assert!(e.contains("[mq.worker]"), "{lines:?}: {e}");
+            for want in wants {
+                assert!(e.contains(want), "{lines:?}: {want}: {e}");
+            }
+        }
+        for bad in ["L5", "l2", "2"] {
+            let e = written(&[three[0], ("level", bad)]).unwrap_err();
             assert!(
-                e.contains(&format!("[mq.worker] に {key} がありません")),
-                "{key}: {e}"
+                e.contains("[mq.worker] の level は L1・L2・L3・L4 のどれか"),
+                "{bad}: {e}"
             );
         }
         // 値の誤り
@@ -2989,6 +3046,27 @@ mod tests {
         }
         let e = host("[mq.worker]\ncli = 1\nmodel = \"a\"\neffort = \"low\"\n").unwrap_err();
         assert!(e.contains("[mq.worker] の cli は"), "{e}");
+        // account に書ける値は、読み手の pjp mq と同じ (値の見本を、読み手の試験と共有する)。書いた字は文に出さない
+        let accounts = root.join("nix/pkgs/pjp-tools/crates/pjp-hc-child/tests/accounts.json");
+        let accounts: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(accounts).unwrap()).unwrap();
+        // JSON の文字列の書き方は、TOML でも同じに読める
+        let with_account = |v: &serde_json::Value| {
+            host(&format!("[mq.worker]\ncli = \"claude\"\naccount = {v}\n"))
+        };
+        for ok in accounts["ok"].as_array().unwrap() {
+            let got = with_account(ok).unwrap().mq_worker.unwrap();
+            assert_eq!(got.account.as_deref(), ok.as_str());
+        }
+        for bad in accounts["bad"].as_array().unwrap() {
+            let e = with_account(bad).unwrap_err();
+            assert!(e.contains("[mq.worker] の account は"), "{bad}: {e}");
+            let text = bad.as_str().unwrap();
+            assert!(
+                text.len() < 8 || text == "claude-work" || !e.contains(text),
+                "{bad}: {e}"
+            );
+        }
         assert!(written(&[three[0], ("model", "claude-opus-5-6[1m]"), three[2]]).is_ok());
         // 知らないキー・表でない値
         let mut four = three.to_vec();

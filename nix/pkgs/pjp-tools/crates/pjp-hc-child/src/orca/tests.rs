@@ -730,6 +730,72 @@ fn child_new_fits_the_effort_to_what_orca_accepts() {
 }
 
 #[test]
+fn child_new_level_fits_what_orca_accepts() {
+    // (hub.toml, 渡す引数, orca に渡る引数, 控えの model と effort)
+    for (hub, extra, launch, kept) in [
+        (
+            "",
+            &["--cli", "claude", "--level", "L4"][..],
+            "--model claude-fable-5-2 --effort max",
+            ("claude-fable-5-2", "max"),
+        ),
+        (
+            "",
+            &["--cli", "codex", "--level", "1"],
+            "--model gpt-6.2-sol --effort medium",
+            ("gpt-6.2-sol", "medium"),
+        ),
+        // Orca は agy の --effort に xhigh を受けないので、名前だけで渡す
+        (
+            "",
+            &["--cli", "agy", "--level", "L3"],
+            "--model gemini-4-neon-xhigh",
+            ("gemini-4-neon-xhigh", "xhigh"),
+        ),
+        // 上限で下がったら、名前も同じ水準に
+        (
+            "[child]\nmax_effort = \"high\"\n",
+            &["--cli", "agy", "--level", "L3"],
+            "--model gemini-4-neon-high --effort high",
+            ("gemini-4-neon-high", "high"),
+        ),
+        // hub.toml の既定より先
+        (
+            "[child.claude]\nmodel = \"claude-m\"\ndefault_effort = \"low\"\n",
+            &["--level", "L2"],
+            "--model claude-opus-5-6 --effort high",
+            ("claude-opus-5-6", "high"),
+        ),
+    ] {
+        let f = orca_fake();
+        hub_toml(&f, hub);
+        let (code, create, out, err) = new_child(&f, extra);
+        assert_eq!(code, OK, "{extra:?}: {err}");
+        let create = create.unwrap();
+        assert!(
+            create.ends_with(&format!("{launch} --json")),
+            "{extra:?}\n{create}"
+        );
+        let (_, model, effort) = last_row(&f);
+        assert_eq!((model.as_str(), effort.as_str()), kept, "{extra:?}");
+        assert!(
+            out.contains("  性能レベル: L") && out.contains(" (対応表で"),
+            "{out}"
+        );
+    }
+    let f = orca_fake();
+    for extra in [
+        &["--level", "L2", "--model", "m1"][..],
+        &["--level", "L2", "--effort", "high"],
+        &["--level", "L9"],
+    ] {
+        let (code, create, _, err) = new_child(&f, extra);
+        assert_eq!((code, create), (CONFIG, None), "{extra:?}: {err}");
+        assert!(err.contains("--level"), "{extra:?}: {err}");
+    }
+}
+
+#[test]
 fn child_new_rejects_bad_combinations() {
     let f = orca_fake();
     let b = brief(&f, "x");

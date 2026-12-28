@@ -2,21 +2,23 @@
 # dotfiles-private の pjp/mq.toml があるホストではそちらが配られ、アクセスできないホストではこの既定テンプレートが初期配置される。
 #
 # 設定は 3 段階で解決される (`pjp mq doctor owner/repo` で土台・適用ルール・項目ごとの由来を確かめられる):
-#   1. 土台: repo の既定 branch に .pjp/mq.toml があればその設定のみを使う (省略キーは組み込み既定で、[[defaults]] は一切使わない)。
+#   1. 土台: repo の既定 branch に .pjp/mq.toml があればその設定のみを使う (省略キーは組み込み既定で、[[defaults]] は release.worker.account のほかは使わない)。
 #      .pjp/mq.toml が無い repo にだけ、一致した [[defaults]] を広域 (owner/*) → 完全一致 (owner/repo) の順に組み込み既定へ重ねる。
 #   2. 手元の全体キャップ: トップレベルの [merge]・[release]・[mirror] で、土台より厳しくする方向にだけ絞る。
 #   3. 手元の repo 別キャップ: [repos."owner/repo"] で、その repo だけさらに厳しくする方向に絞る。
 #
-# release 専用ワーカーの cli・model・effort だけは、このファイルより先に、このホストだけの値 (隣の mq.host.toml。dotfiles のホストの値の
-# dotfiles.mq.worker (Nix)・[mq.worker] (Windows) から書かれる) が効く。cli と model は組で決め、別の cli を書いた所の model は使わない。
+# release 専用ワーカーの cli・account・強さ (level か、model と effort) だけは、このファイルより先に、このホストだけの値 (隣の mq.host.toml。dotfiles の
+# ホストの値の dotfiles.mq.worker (Nix)・[mq.worker] (Windows) から書かれる) が効く。cli と model は組で決め、別の cli を書いた所の model は使わない。
+# level は CLI によらないので、cli だけをホストの値に、level だけをここに書いてもよい。
 #
 # 組み込み既定値 (.pjp/mq.toml も一致する [[defaults]] も無いときの値):
 #   merge:   mode = "delegate"・method = GitHub 既定・advisory_checks = []・allow_no_checks = false・approval_ttl_seconds = 21600・
 #            allowed_pr_authors = 未指定 (無制限)
 #   release: strategy = "ai"・debounce_seconds = 60・max_hold_seconds = 900・bump_pr_auto_merge = true・
 #            bump_pr_patterns = ["VERSION"]・tag_prefix = "v"・skip_main_ci_on_same_tree = true・
-#            worker.enabled = false・worker.cli / worker.model = 未指定 (hub.toml の [child] にも無ければ、ログイン済みの CLI を claude → agy → codex の順に探す)・
-#            worker.effort = 未明示 (hub.toml の default_effort → 既定 high、max_effort で上限キャップ)・worker.backend = "auto"・
+#            worker.enabled = false・worker.cli = 未指定 (hub.toml の [child] にも無ければ、ログイン済みの CLI を claude → agy → codex の順に探す)・
+#            worker.account = 未指定 (claude で起こすときは素の claude)・
+#            worker.level / model / effort = 未指定 (hub.toml の [child] にも無いものは L2 から引く。max_effort で上限キャップ)・worker.backend = "auto"・
 #            worker.dir = ~/.local/state/pjp/mq/worker (<XDG_STATE_HOME>/pjp/mq/worker。手元設定のみで上書き可、repo 側 .pjp/mq.toml は拒否)・
 #            allowed_pr_authors = 未指定 (無制限。版上げ PR・bot release PR は常に同一 repo の PR のみを対象とする)
 #   mirror:  enabled = false
@@ -81,7 +83,12 @@ idle_seconds = 600
 #
 # [release.worker]
 # cli = "agy"              # repo と mq.host.toml が cli 未指定のときに補完する (省略時は hub.toml の [child].default_cli、それも無ければ使えるものを探す)
-# model = "default"        # cli と同じ表に書く。具体的な model ID または CLI 既定モデルを明示する "default" (省略時は hub.toml の [child.<cli>].model を参照)
+# account = "work"         # claude で起こすときのアカウント (claude-account の名前。claude-work なら work)。default は素の claude で、省略時も同じ。
+#                          # Orca バックエンドではアカウントを選べず、書いてあれば起こさずに返す。
+#                          # 狭い所に書いたものが先 ([repos."owner/repo"] → [[defaults]] → ここ)。repo 側の .pjp/mq.toml には書けない
+# level = "L2"             # 性能レベル (L1〜L4)。model と effort は起こす CLI の列から引く (表は pjp agent level)。手元は下げる方だけで、書くと repo の L3 や L4 も L2 に下がる
+#                          # (省略時の既定も L2)。レベルでなく直に書くなら、level を消して次の 2 つを書く:
+# model = "default"        # cli と同じ表に書く。具体的な model ID または CLI 既定モデルを明示する "default" (省略時は hub.toml の [child.<cli>].model、それも無ければ L2 の model)
 # effort = "high"          # low・medium・high・xhigh・max (手元は低い値への厳格化のみ)
 # dir = "~/.local/state/pjp/mq/worker"  # hc ワーカーの起動ディレクトリ (絶対パスまたは ~/...。省略時は <XDG_STATE_HOME>/pjp/mq/worker。repo 側不可)
 #

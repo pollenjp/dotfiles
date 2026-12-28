@@ -1,0 +1,23 @@
+{
+  "ok": ["default", "work", "personal", "token1", "a_b-c", "0x", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+  "bad": [
+    "",
+    " work",
+    "Work",
+    "-x",
+    "_x",
+    "a/b",
+    "a.b",
+    "a b",
+    "a\nb",
+    "a\"b",
+    "a\\b",
+    "ワーク",
+    "account",
+    "selector",
+    "claude-work",
+    "claude-default",
+    "sk-ant-oat01-dummy",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+}

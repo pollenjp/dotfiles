@@ -307,7 +307,7 @@ fn short(p: &Path) -> String {
     paths::contract_home_here(p)
 }
 
-/// ハブ PC 上のローカルルール (`~/.config/pjp/hub.toml` の `[child]`・`[handoff]` と `~/.config/pjp/child-rules.md`) の状態 1 行。
+/// ハブ PC 上のローカルルール (`~/.config/pjp/hub.toml` の `[child]`・`[handoff]`・`[levels]` と `~/.config/pjp/child-rules.md`) の状態 1 行。
 pub fn local_rules_line(config_dir: &Path) -> Line {
     const LABEL: &str = "ローカルルール";
     let hub_path = config_dir.join("hub.toml");
@@ -316,35 +316,13 @@ pub fn local_rules_line(config_dir: &Path) -> Line {
     let mut warn = false;
     let hub_part: Option<String> = match std::fs::read_to_string(&hub_path) {
         Ok(text) => match toml::from_str::<toml::Table>(&text) {
-            Ok(table) => {
-                if let Err(e) =
-                    pjp_core::hub_config::validate_top_keys(&table, &hub_path).and_then(|()| {
-                        pjp_core::hub_config::parse_handoff_rules(Some(&table), &hub_path)
-                            .map(|_| ())
-                    })
-                {
+            Ok(table) => match hub_toml_parts(&table, &hub_path) {
+                Err(e) => {
                     warn = true;
                     Some(format!("hub.toml の設定エラー ({e})"))
-                } else {
-                    let child_summary = table
-                        .get("child")
-                        .and_then(toml::Value::as_table)
-                        .filter(|c| !c.is_empty())
-                        .map(summarize_child_table);
-                    let handoff_summary =
-                        pjp_core::hub_config::parse_handoff_rules(Some(&table), &hub_path)
-                            .ok()
-                            .and_then(|h| h.inline_summary());
-                    match (child_summary, handoff_summary) {
-                        (Some(c), None) => Some(format!("hub.toml [child] あり ({c})")),
-                        (None, Some(h)) => Some(format!("hub.toml [handoff] あり ({h})")),
-                        (Some(c), Some(h)) => {
-                            Some(format!("hub.toml [child] あり ({c})・[handoff] あり ({h})"))
-                        }
-                        (None, None) => None,
-                    }
                 }
-            }
+                Ok(parts) => (!parts.is_empty()).then(|| format!("hub.toml {}", parts.join("・"))),
+            },
             Err(e) => {
                 warn = true;
                 Some(format!("hub.toml の読込エラー ({e})"))
@@ -385,6 +363,27 @@ pub fn local_rules_line(config_dir: &Path) -> Line {
         (None, Some(m)) => Line::new(mark, LABEL, format!("hub.toml [child] なし・{m}")),
         (Some(h), Some(m)) => Line::new(mark, LABEL, format!("{h}・{m}")),
     }
+}
+
+/// `hub.toml` に書いてある節の要約 (`[child] あり (…)` の並び)。使えない書き方があれば Err。
+fn hub_toml_parts(table: &toml::Table, path: &Path) -> pjp_core::Result<Vec<String>> {
+    pjp_core::hub_config::validate_top_keys(table, path)?;
+    let handoff = pjp_core::hub_config::parse_handoff_rules(Some(table), path)?;
+    let levels = pjp_core::agent_level::AgentLevels::from_hub(Some(table), path)?.overrides();
+    let child = table
+        .get("child")
+        .and_then(toml::Value::as_table)
+        .filter(|c| !c.is_empty())
+        .map(summarize_child_table);
+    let sections = [
+        ("child", child),
+        ("handoff", handoff.inline_summary()),
+        ("levels", (!levels.is_empty()).then(|| levels.join("・"))),
+    ];
+    Ok(sections
+        .into_iter()
+        .filter_map(|(name, text)| Some(format!("[{name}] あり ({})", text?)))
+        .collect())
 }
 
 fn summarize_child_table(c: &toml::Table) -> String {
