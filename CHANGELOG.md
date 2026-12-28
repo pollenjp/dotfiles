@@ -4,6 +4,23 @@
 
 ## Unreleased
 
+## 2.5.1 — 2026-12-28
+
+**反映のときにすること**
+
+- 反映は、Windows で `dotfiles --self-update apply --steps link-picker` (`dotfiles --self-update apply` でも同じ) です (#694)。
+  - `link-picker.exe` が動いていて入れ替えられないときは、開いている窓を閉じてから `Install-LinkPicker` を打ち直してください。システムトレイに常駐させている (設定 `tray` が `on`。既定は `off`) ときは、先にトレイのアイコンの右クリックメニューで終了してください (次のサインインでまた立ち上がります)。
+  - Linux・WSL・macOS での反映は不要です。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません。
+
+**変わったこと**
+
+- **Windows の `link-picker` の固定版を `0.1.3` から `0.1.5` へ更新しました (#694)。**
+  - `win/pins.json`: `tools.link-picker.releases` に `0.1.5` の `msi`・`zip`・`exe` の SHA-256 と MSI の `product_code` を追加し、`version` を `0.1.5` に更新しました (既存の `0.1.0`・`0.1.2`・`0.1.3` の行は維持。`0.1.4` は固定版にしたことが無いため追加なし)。
+  - `win/link-picker/Install-LinkPicker.Tests.ps1`: `0.1.5` のテストケースを追加し、`-Version` の既定値の期待を `0.1.5` に更新しました (UTF-8 BOM 維持)。
+  - `win/README.md`: `link-picker` の節の固定版の表記を `0.1.5` に更新しました。
+  - `link-picker` 側 (`0.1.4`・`0.1.5`) では、ブラウザを選ぶ窓が「開く」ボタンの上にマウスカーソルが来る位置に出る変更 (画面の左や上の端ではカーソルをボタンへ移動。設定 `open-button-at-cursor` を `off` にすると従来の出方に戻る) と、倍率の違う画面の境目で窓の大きさがずれる不具合などの修正・README 更新が入っています。入れ方に関わる変更はありません (`Install-LinkPicker.ps1` と runner の手順は変更なし)。
+
 ## 2.5.0 — 2026-12-28
 
 **反映のときにすること**
