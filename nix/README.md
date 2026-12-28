@@ -6879,7 +6879,7 @@ dotfiles.herdrApp = {
 | workflow | 確かめること | 中身 |
 | --- | --- | --- |
 | `winget-versions.yml` | Windows の winget で固定した版 (OpenSSH・Google 日本語入力など) が winget にあるか | `check-winget-version.sh --pinned-only`。[`win/README.md`](../win/README.md#winget-の新しい版を確かめる) |
-| `herdr-app-installers.yml` | herdr-app と herdr-core の固定した版の成果物 (どちらも Windows と Linux の 2 つ) と manifest が合うか・`Install-HerdrApp.ps1` が写した公式の install.ps1 が変わっていないか | `check-herdr-app-version.sh --pinned-only`・`check-herdr-app-installers.sh`。[`win/README.md`](../win/README.md#固定した版を上げる) |
+| `herdr-app-installers.yml` | herdr-app と herdr-core の固定した版の成果物 (どちらも Windows と Linux の 2 つ) と manifest が合うか・`Install-HerdrApp.ps1` が写した公式の install.ps1 が変わっていないか・固定した版の hc が、状態のフォルダに書けない会話から core を起こせない作りのままか (Windows) | `check-herdr-app-version.sh --pinned-only`・`check-herdr-app-installers.sh`・`Test-HerdrCoreDenyStart.ps1`。[`win/README.md`](../win/README.md#固定した版を上げる) |
 | `codex-version.yml`・`claude-code-version.yml` | GitHub の release の digest と checksum の一覧 (Claude Code は署名も) が合うか。merge の後の main でも流れる | `check-codex-version.sh`・`check-claude-code-version.sh` の `--pinned-only` |
 | `gcloud-version.yml` | Google Cloud CLI の固定した版が GCS にあるか | `check-gcloud-version.sh --pinned-only` |
 

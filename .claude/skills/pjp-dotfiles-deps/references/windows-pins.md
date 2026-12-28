@@ -82,4 +82,5 @@ codex・herdr-core は `~/dotfiles/setup --self-update --update` で入る。PR 
 ## 対象の外
 
 SKILL.md の「範囲」の「外すもの」と、WSL・Linux の側の固定 (「上げ方」のほかの行)。CI (`winget-versions`・`herdr-app-installers`・
-`codex-version`・`claude-code-version`・`gcloud-version`) は新しい版を知らせず、PR で書いた版が公式と合うかだけを確かめる。
+`codex-version`・`claude-code-version`・`gcloud-version`) は新しい版を知らせず、PR で書いた版が公式と合うかだけを確かめる
+(`herdr-app-installers` は、hc の作りが変わっていないかも。`win/README.md` の「SSH からは hc の core を起こせないようにする」)。

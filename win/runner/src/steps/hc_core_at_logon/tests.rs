@@ -154,7 +154,7 @@ impl World {
         self.fake.lock().actions.clear();
         let sys = self.sys();
         let mut host = HostValues::missing(Path::new("h.toml"), Groups::embedded().unwrap());
-        host.herdr_core_at_logon = self.core_at_logon;
+        host.herdr.core_at_logon = self.core_at_logon;
         let mut out = Vec::new();
         let mut ctx = Ctx {
             repo: self.t.path().join("repo"),

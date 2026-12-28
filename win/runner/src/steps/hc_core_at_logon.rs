@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// core の exe の公式の置き場所 (`%LOCALAPPDATA%` からの相対。`/` 区切り)
-const CORE_EXE: &str = "Programs/herdr-core/herdr-core.exe";
+pub const CORE_EXE: &str = "Programs/herdr-core/herdr-core.exe";
 /// task の名前の頭 (後ろにユーザーの SID)
 pub const TASK_PREFIX: &str = "hc-core-at-logon-";
 /// 自分が置いた task の印 (task の説明に入れる)。変えると、前に置いた task を自分のものと分からなくなる
@@ -241,7 +241,7 @@ impl Step for HcCoreAtLogon {
     }
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
-        let mut o = if ctx.host.herdr_core_at_logon {
+        let mut o = if ctx.host.herdr.core_at_logon {
             place(ctx, mode)
         } else {
             clear(ctx, mode)

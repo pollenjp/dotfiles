@@ -1,7 +1,7 @@
 name: herdr-app-installers
 
 # herdr-app と herdr-core の固定した版 (nix/pkgs/herdr-core/releases.json。Windows の win/herdr-app/Install-HerdrApp.ps1 と、Linux の
-# home-manager が読む) を変える PR と、公式の入れ方の写しを変える PR で、書いたものが今の公式と合うかを確かめる。job は 2 つ:
+# home-manager が読む) を変える PR と、公式の入れ方の写しを変える PR で、書いたものが今の公式と合うかを確かめる。job は 3 つ:
 #
 # - installers: Install-HerdrApp.ps1 は公式の install.ps1 (app と core) を流さずに、同じ置き場所・手順を自分で踏む。公式が
 #   置くもの・置き場所・手順を変えると、入れるもの・外すもの (-Uninstall) が黙ってずれるので、公式の install.ps1 を落とし、
@@ -11,19 +11,23 @@ name: herdr-app-installers
 #   core_min) が、固定した値と合うかを見る (nix/scripts/check-herdr-app-version.sh --pinned-only)。上げ方は win/README.md の
 #   「固定した版を上げる」。Linux の package の build (固定した sha256 で落として hc --version を照らす) は nix の workflow の
 #   flake check が見る
+# - deny-start: 固定した版の core を Windows で動かし、状態のフォルダに書けない会話からは core を起こせず、動いている core にはつながる作りの
+#   ままかを見る (win/herdr-app/Test-HerdrCoreDenyStart.ps1)。SSH からの起動を断る手順 hc-core-deny-ssh-start が頼っていて、変わると黙って効かなくなる
 #
-# どちらも、合わなければ落ちる (::error の行と summary に出す)。落とせなかったときも落ちる。新しい版は見ない (あっても落ちない)。
+# どれも、合わなければ落ちる (::error の行に出す。初めの 2 つは summary にも)。落とせなかったときも落ちる。新しい版は見ない (あっても落ちない)。
 # 新しい版は、Windows の runner の手順 pin-updates の知らせと、依存の更新の skill の候補 (nix/scripts/windows-pin-updates.sh) で知る
 # (win/README.md の「固定した版より新しい版の知らせ」)。curl・sha256sum・jq は GitHub の ubuntu のランナーに入っているので、Nix は要らない。
 
 on:
   # 照合の結果を変えうるファイルだけに絞る: 固定した版・見送りの一覧・公式の install.ps1 の記録・その写しの Install-HerdrApp.ps1・
-  # script・この workflow
+  # script (手順 hc-core-deny-ssh-start の本体も)・この workflow
   pull_request:
     paths:
       - "nix/pkgs/herdr-core/releases.json"
       - "nix/pkgs/herdr-core/skipped-versions.txt"
       - "win/herdr-app/Install-HerdrApp.ps1"
+      - "win/herdr-app/Test-HerdrCoreDenyStart.ps1"
+      - "win/runner/src/steps/hc_core_deny_ssh_start.rs"
       - "win/herdr-app/upstream-installers.txt"
       - "nix/scripts/check-herdr-app-installers.sh"
       - "nix/scripts/check-herdr-app-version.sh"
@@ -86,3 +90,14 @@ jobs:
             echo '```'
             echo "手順: [win/README.md の「固定した版を上げる」](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/win/README.md#固定した版を上げる)"
           } >>"$GITHUB_STEP_SUMMARY"
+
+  deny-start:
+    name: 書けない会話から core を起こせない作り
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: 固定した版の core で確かめる
+        shell: pwsh
+        run: ./win/herdr-app/Test-HerdrCoreDenyStart.ps1

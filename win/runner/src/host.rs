@@ -17,7 +17,8 @@
 //! (`[sshd.tailnetTcpPorts]`。Nix には無い)・
 //! T3 Code の Claude に `CLAUDE_CODE_ENTRYPOINT=""` を渡すか (`[t3Code]`)・Tailscale の無人運転のポリシーを書くか (`[tailscale] unattended`。Nix には
 //! 無い)・cc-pages の待ち受けの port (`[ccPages] port`。Nix の
-//! `dotfiles.ccPages.port` と同じ名前と形)・ログオンのときに hc の core を起こすか (`[herdr] coreAtLogon`。Nix には無い)・
+//! `dotfiles.ccPages.port` と同じ名前と形)・ログオンのときに hc の core を起こすか・SSH からは core を起こせないようにするか
+//! (`[herdr] coreAtLogon`・`denySshCoreStart`。Nix には無い)・
 //! `pjp mq` の release 専用ワーカーの CLI とアカウントと強さ (`[mq.worker]`。Nix の `dotfiles.mq.worker` と
 //! 同じ名前と形)・Notion へ書く skill の宛先 (`[claude.notion]`。Nix の `dotfiles.claude.notion` と同じ名前と形)・
 //! claude の setup-token の token の置き場の宣言 (`[claude.tokens]`。Nix の `dotfiles.claude.tokens` と同じ名前と形。ただし素の claude の `default` は書けない) だけ。書いていない道具の既定は、Nix が表 (`nix/lib/groups.nix`) から書き出した `groups.json`
@@ -66,7 +67,8 @@
 //! port = 7778                   # cc-pages の待ち受けの port (1〜65535。書かなければ null で、cc-pages の既定の 7777)。status line の 📄top と footer の規則も同じ値
 //!
 //! [herdr]
-//! coreAtLogon = true            # ログオンのときに hc の core を普段の権限で起こすか (true・false。書かなければ false)。true は [tools] windowsHerdr が on のホストでだけ書ける
+//! coreAtLogon = true            # ログオンのときに hc の core を普段の権限で起こすか (true・false。書かなければ false)
+//! denySshCoreStart = true       # SSH の会話からは hc の core を起こせないようにするか (true・false。書かなければ false)。どちらも true は [tools] windowsHerdr が on のホストでだけ書ける
 //!
 //! [mq.worker]                   # pjp mq が自動で起こす release 専用ワーカーの、この PC だけの値 (書かなければ共通の設定に従う)
 //! cli = "claude"                # claude・agy・codex (書くなら要る)
@@ -1083,9 +1085,8 @@ pub struct HostValues {
     /// 既定の 7777。config.toml は置かない)。使うのは手順 cc-pages (config.toml)・claude-statusline と agy-settings (status line の 📄top)・
     /// claude-footer-links (footer の cc-page の規則)。後ろの 3 つは道具の switch `windowsCcPages` によらず読む (Linux と同じ)
     pub cc_pages_port: Option<u16>,
-    /// ログオンのときに hc の core を起こすか (`[herdr] coreAtLogon`。書かなければ、どのグループでも false)。道具の switch にしないのは、
-    /// グループ all・almost の PC で勝手に on にならないように。true なら道具の switch `windowsHerdr` も on (読むときに確かめる)
-    pub herdr_core_at_logon: bool,
+    /// hc の core の起こし方 (`[herdr]`)。true の値があれば道具の switch `windowsHerdr` も on (読むときに確かめる)
+    pub herdr: HerdrValues,
     /// `pjp mq` の release 専用ワーカーの、この PC だけの CLI とアカウントと強さ (`[mq.worker]`)。None は書いていない (共通の設定に従う)
     pub mq_worker: Option<MqWorker>,
     /// Notion へ書く skill の宛先 (`[claude.notion]`)
@@ -1127,7 +1128,7 @@ impl HostValues {
             power: PowerValues::default(),
             wsl: WslValues::default(),
             cc_pages_port: None,
-            herdr_core_at_logon: false,
+            herdr: HerdrValues::default(),
             mq_worker: None,
             notion: NotionValues::default(),
             claude_tokens: BTreeMap::new(),
@@ -1252,7 +1253,7 @@ pub const WINDOWS_GH: &str = "windowsGh";
 const WINDOWS_HERDR: &str = "windowsHerdr";
 
 /// on の道具の要る道具 (`groups.json` の requires・requiresAny) が off なら、その誤りの文 (要る道具ごとに 1 つ。無ければ空)。道具でない値の
-/// `[herdr] coreAtLogon` が要る windowsHerdr も、ここで見る。
+/// `[herdr]` が要る windowsHerdr も、ここで見る。
 /// 黙って手順を飛ばさず、ホストの値を読むときに止める。pjpPrivateRepos の文は bootstrap の `-Private` を、windowsGh の文は `-Gh` / `-Private` を案内する
 fn requires_errors(h: &HostValues) -> Vec<String> {
     let mut by_req: BTreeMap<&str, Vec<String>> = BTreeMap::new();
@@ -1302,11 +1303,16 @@ fn requires_errors(h: &HostValues) -> Vec<String> {
             }
         }
     }
-    if h.herdr_core_at_logon && !h.tool(WINDOWS_HERDR) {
-        errors.push(format!(
-            "[herdr] {CORE_AT_LOGON} が true なのに、[tools] {WINDOWS_HERDR} が off ({}) です。ログオンのときに起こす hc の core (herdr-core) は、{WINDOWS_HERDR} の手順 herdr-app が入れます。[tools] に {WINDOWS_HERDR} = true を書くか、[herdr] の {CORE_AT_LOGON} を消してください (dotfiles の win/README.md の「ホストの値」)",
-            h.tool_origin(WINDOWS_HERDR)
-        ));
+    for (key, on) in [
+        (CORE_AT_LOGON, h.herdr.core_at_logon),
+        (DENY_SSH_CORE_START, h.herdr.deny_ssh_core_start),
+    ] {
+        if on && !h.tool(WINDOWS_HERDR) {
+            errors.push(format!(
+                "[herdr] {key} が true なのに、[tools] {WINDOWS_HERDR} が off ({}) です。hc の core (herdr-core) は、{WINDOWS_HERDR} の手順 herdr-app が入れます。[tools] に {WINDOWS_HERDR} = true を書くか、[herdr] の {key} を消してください (dotfiles の win/README.md の「ホストの値」)",
+                h.tool_origin(WINDOWS_HERDR)
+            ));
+        }
     }
     errors
 }
@@ -2233,33 +2239,48 @@ fn parse_cc_pages(v: &toml::Value) -> Result<Option<u16>, String> {
     }
 }
 
-// dotfiles-ref.LINT.IfChange(herdr-core-at-logon)
-/// `[herdr]` に書けるただ 1 つのキー (ログオンのときに hc の core を起こすか)
-const CORE_AT_LOGON: &str = "coreAtLogon";
-// dotfiles-ref.LINT.ThenChange(nix/lib/host-summary/default.nix:herdr-core-at-logon)
+/// hc の core (herdr-core) の起こし方 (`[herdr]`)。道具の switch にしないのは、グループ all・almost の PC で勝手に on にならないように
+/// (書かなければ、どのグループでも false)
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HerdrValues {
+    /// ログオンのときに core を起こすか (`coreAtLogon`)
+    pub core_at_logon: bool,
+    /// SSH の会話からは core を起こせないようにするか (`denySshCoreStart`)
+    pub deny_ssh_core_start: bool,
+}
 
-/// `[herdr]` を読む。書けるのは [`CORE_AT_LOGON`] だけ。書かなければ false
-fn parse_herdr(v: &toml::Value) -> Result<bool, String> {
+// dotfiles-ref.LINT.IfChange(herdr-keys)
+/// `[herdr]` に書けるキー (ログオンのときに hc の core を起こすか・SSH の会話からは起こせないようにするか)
+const CORE_AT_LOGON: &str = "coreAtLogon";
+const DENY_SSH_CORE_START: &str = "denySshCoreStart";
+// dotfiles-ref.LINT.ThenChange(nix/lib/host-summary/default.nix:herdr-keys)
+
+/// `[herdr]` を読む。書けるのは [`CORE_AT_LOGON`]・[`DENY_SSH_CORE_START`] だけ。書かないキーは false
+fn parse_herdr(v: &toml::Value) -> Result<HerdrValues, String> {
     let toml::Value::Table(t) = v else {
         return Err("herdr は [herdr] の表で書いてください".to_string());
     };
     let unknown: Vec<&str> = t
         .keys()
         .map(String::as_str)
-        .filter(|k| *k != CORE_AT_LOGON)
+        .filter(|k| ![CORE_AT_LOGON, DENY_SSH_CORE_START].contains(k))
         .collect();
     if !unknown.is_empty() {
         return Err(format!(
-            "[herdr] に知らないキーがあります: {} (書けるのは {CORE_AT_LOGON} だけ)",
+            "[herdr] に知らないキーがあります: {} (書けるのは {CORE_AT_LOGON}・{DENY_SSH_CORE_START} だけ)",
             unknown.join(", ")
         ));
     }
-    match t.get(CORE_AT_LOGON) {
+    let flag = |key: &str| match t.get(key) {
         None => Ok(false),
         Some(v) => v
             .as_bool()
-            .ok_or_else(|| format!("[herdr] の {CORE_AT_LOGON} は true か false で書いてください")),
-    }
+            .ok_or_else(|| format!("[herdr] の {key} は true か false で書いてください")),
+    };
+    Ok(HerdrValues {
+        core_at_logon: flag(CORE_AT_LOGON)?,
+        deny_ssh_core_start: flag(DENY_SSH_CORE_START)?,
+    })
 }
 
 /// ホストの値の既定の置き場所: dotfiles-private の clone の `win/hosts/<user>@<pc>.toml`。dotfiles-private は dotfiles の clone の隣、
@@ -2586,8 +2607,8 @@ pub fn parse_with_version(
         None => None,
         Some(v) => parse_cc_pages(v).map_err(fail)?,
     };
-    let herdr_core_at_logon = match t.get("herdr") {
-        None => false,
+    let herdr = match t.get("herdr") {
+        None => HerdrValues::default(),
         Some(v) => parse_herdr(v).map_err(fail)?,
     };
     let mq_worker = match t.get("mq") {
@@ -2634,7 +2655,7 @@ pub fn parse_with_version(
         power,
         wsl,
         cc_pages_port,
-        herdr_core_at_logon,
+        herdr,
         mq_worker,
         notion,
         claude_tokens,
@@ -2675,8 +2696,8 @@ mod tests {
     //!   ポートは頭に 0 を付けない 10 進の 1〜65535 で 22 でないもの、送り元は 1 つ以上で、tailnet (100.64.0.0/10・fd7a:115c:a1e0::/48) の中の
     //!   アドレスか CIDR だけ (例は Install-Sshd.Tests.ps1 と同じ見本 win/openssh/fixtures/tailnet-senders.json を読む)。表でない値・空の list・
     //!   文字列でない値は誤り
-    //! - ログオンのときに hc の core を起こすか ([herdr] coreAtLogon) は、どのグループでも、書かなければ false。windowsHerdr が off のホストで true は
-    //!   誤り。知らないキー・bool でない値も誤り
+    //! - hc の core の起こし方 ([herdr] の coreAtLogon・denySshCoreStart) は、別々に書け、どのグループでも、書かなければ false。windowsHerdr が off の
+    //!   ホストで true は誤り。知らないキー・bool でない値も誤り
     //! - pjp mq のワーカーの値 ([mq.worker]) は、書かなければ None、書くなら cli が要り、強さは、書かない・level・model と effort の両方のどれか。
     //!   mq.host.toml の中身は、見本 (pjp-mq の assets/host-mq.toml) の値の行だけを替えたもの。ほかの組・知らないキー・知らない CLI とレベルと
     //!   effort・使えない字の model は誤り
@@ -2954,49 +2975,69 @@ mod tests {
     }
 
     #[test]
-    fn herdr_core_at_logon_is_off_in_every_group_and_needs_windows_herdr() {
-        assert!(!HostValues::missing(Path::new("h.toml"), groups()).herdr_core_at_logon);
-        for text in [
-            "",
-            "[herdr]\n",
-            "group = \"almost\"\n",
-            "group = \"all\"\n",
-            "group = \"all\"\n[herdr]\ncoreAtLogon = false\n",
+    fn herdr_keys_are_off_in_every_group_and_need_windows_herdr() {
+        let missing = HostValues::missing(Path::new("h.toml"), groups());
+        assert_eq!(missing.herdr, HerdrValues::default());
+        let set = |core_at_logon, deny_ssh_core_start| HerdrValues {
+            core_at_logon,
+            deny_ssh_core_start,
+        };
+        for (text, want) in [
+            ("", set(false, false)),
+            ("[herdr]\n", set(false, false)),
+            ("group = \"almost\"\n", set(false, false)),
+            ("group = \"all\"\n", set(false, false)),
             // false は、herdr を入れないホストに書いてあっても止めない
-            "[herdr]\ncoreAtLogon = false\n",
-        ] {
-            assert!(!host(text).unwrap().herdr_core_at_logon, "{text}");
-        }
-        for text in [
-            "[tools]\nwindowsHerdr = true\n[herdr]\ncoreAtLogon = true\n",
-            "group = \"all\"\nherdr = { coreAtLogon = true }\n",
-        ] {
-            assert!(host(text).unwrap().herdr_core_at_logon, "{text}");
-        }
-        assert_eq!(
-            host("[herdr]\ncoreAtLogon = true\n").unwrap_err(),
-            "h.toml: [herdr] coreAtLogon が true なのに、[tools] windowsHerdr が off (グループ minimum の既定) です。ログオンのときに起こす hc の core (herdr-core) は、windowsHerdr の手順 herdr-app が入れます。[tools] に windowsHerdr = true を書くか、[herdr] の coreAtLogon を消してください (dotfiles の win/README.md の「ホストの値」)"
-        );
-        // ほかの道具の足りないものと一緒に、1 行ずつ並ぶ
-        let e =
-            host("group = \"all\"\n[tools]\nwindowsHerdr = false\n[herdr]\ncoreAtLogon = true\n")
-                .unwrap_err();
-        let lines: Vec<&str> = e.lines().collect();
-        assert_eq!(lines.len(), 2, "{e}");
-        assert!(
-            lines[1].starts_with(
-                "h.toml: [herdr] coreAtLogon が true なのに、[tools] windowsHerdr が off (ホストの値) です"
+            (
+                "[herdr]\ncoreAtLogon = false\ndenySshCoreStart = false\n",
+                set(false, false),
             ),
-            "{e}"
-        );
+            (
+                "[tools]\nwindowsHerdr = true\n[herdr]\ncoreAtLogon = true\n",
+                set(true, false),
+            ),
+            (
+                "group = \"all\"\nherdr = { denySshCoreStart = true }\n",
+                set(false, true),
+            ),
+            (
+                "group = \"all\"\n[herdr]\ncoreAtLogon = true\ndenySshCoreStart = true\n",
+                set(true, true),
+            ),
+        ] {
+            assert_eq!(host(text).unwrap().herdr, want, "{text}");
+        }
+        for key in ["coreAtLogon", "denySshCoreStart"] {
+            assert_eq!(
+                host(&format!("[herdr]\n{key} = true\n")).unwrap_err(),
+                format!(
+                    "h.toml: [herdr] {key} が true なのに、[tools] windowsHerdr が off (グループ minimum の既定) です。hc の core (herdr-core) は、windowsHerdr の手順 herdr-app が入れます。[tools] に windowsHerdr = true を書くか、[herdr] の {key} を消してください (dotfiles の win/README.md の「ホストの値」)"
+                )
+            );
+            assert_eq!(
+                host(&format!("[herdr]\n{key} = \"yes\"\n")).unwrap_err(),
+                format!("h.toml: [herdr] の {key} は true か false で書いてください")
+            );
+        }
+        // ほかの道具の足りないものと一緒に、1 行ずつ並ぶ
+        let e = host(
+            "group = \"all\"\n[tools]\nwindowsHerdr = false\n[herdr]\ncoreAtLogon = true\ndenySshCoreStart = true\n",
+        )
+        .unwrap_err();
+        let lines: Vec<&str> = e.lines().collect();
+        assert_eq!(lines.len(), 3, "{e}");
+        for (line, key) in lines[1..].iter().zip(["coreAtLogon", "denySshCoreStart"]) {
+            assert!(
+                line.starts_with(&format!(
+                    "h.toml: [herdr] {key} が true なのに、[tools] windowsHerdr が off (ホストの値) です"
+                )),
+                "{e}"
+            );
+        }
         for (text, want) in [
             (
-                "[herdr]\ncoreAtLogon = \"yes\"\n",
-                "[herdr] の coreAtLogon は true か false で書いてください",
-            ),
-            (
                 "[herdr]\nautostart = true\n",
-                "[herdr] に知らないキーがあります: autostart (書けるのは coreAtLogon だけ)",
+                "[herdr] に知らないキーがあります: autostart (書けるのは coreAtLogon・denySshCoreStart だけ)",
             ),
             ("herdr = true\n", "herdr は [herdr] の表で書いてください"),
         ] {

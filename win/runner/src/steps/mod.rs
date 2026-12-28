@@ -47,6 +47,7 @@ pub mod git_gh;
 pub mod github_tokens;
 pub mod google_ime;
 pub mod hc_core_at_logon;
+pub mod hc_core_deny_ssh_start;
 pub mod hc_hub;
 pub mod herdr_app_keys;
 pub mod herdr_app_mods;
@@ -517,6 +518,9 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // ログオンのときに hc の core を普段の権限で起こす task を、ホストの値の [herdr] coreAtLogon を書いたホストに置く (Windows にしか無い
         // 手順。dotfiles-private の docs/adr/199_win_hc_core_at_logon_*)
         Box::new(hc_core_at_logon::HcCoreAtLogon),
+        // SSH の会話からは hc の core を起こせないように、[herdr] denySshCoreStart を書いたホストの hc の状態のフォルダに、書き込みを断る権限を
+        // 付ける (Windows にしか無い手順。同じ ADR)
+        Box::new(hc_core_deny_ssh_start::HcCoreDenySshStart),
         // Windows の claude-personal・claude-work の ~/.claude-<名前> と launcher (Windows にしか無い手順。dotfiles-private の
         // docs/adr/081_win_claude_accounts_*)
         Box::new(claude_accounts::ClaudeAccounts),
@@ -744,6 +748,7 @@ mod tests {
                 (98, "discord-settings"),
                 (98, "google-ime"),
                 (98, "hc-core-at-logon"),
+                (98, "hc-core-deny-ssh-start"),
                 (98, "hc-skill"),
                 (98, "herdr-app-mods"),
                 (98, "herdr-app-pjp-spaces"),
@@ -1050,11 +1055,11 @@ mod tests {
         }
 
         // 3a. t3-hub は hc-hub と同じく pjp-hub.exe を置く pjp-tools の後、mise-tools は
-        //     dotfiles-tools.toml を置く files と mise を入れる mise の後、hc-core-at-logon は herdr-core.exe を入れる herdr-app の後で確かめ直す
-        assert_eq!(
-            step_of("hc-core-at-logon").apply_after_steps(),
-            &["herdr-app"]
-        );
+        //     dotfiles-tools.toml を置く files と mise を入れる mise の後、hc-core-at-logon と hc-core-deny-ssh-start は herdr-core.exe を入れる
+        //     herdr-app の後で確かめ直す
+        for id in ["hc-core-at-logon", "hc-core-deny-ssh-start"] {
+            assert_eq!(step_of(id).apply_after_steps(), &["herdr-app"], "{id}");
+        }
         assert_eq!(
             step_of("t3-hub").apply_after_steps(),
             step_of("hc-hub").apply_after_steps()
@@ -1113,7 +1118,7 @@ mod tests {
 
         // 3c. bootstrap は継続的な Manual を Skip とし、-Upgrade 対象 (Git/gh) の版未取得注記付き Manual のみ Run、
         //     power は Ok のみ Skip (powercfg 一時読み取り失敗で Manual に化けた場合に Run)、
-        //     hc-core-at-logon も Ok のみ Skip (使わないホストで task を読めなかった Info でも、読み直して残っていれば消す)、
+        //     hc-core-at-logon・hc-core-deny-ssh-start も Ok のみ Skip (使わないホストで読めなかった Info でも、読み直して残っていれば片付ける)、
         //     claude-hook / codex-hooks / agy-hooks は注記あり (ask-reason NotReady 等) なら Run
         let bs = step_of("bootstrap");
         assert_eq!(bs.apply_decision(&ctx, false, &ok), ApplyDecision::Skip);
@@ -1139,15 +1144,17 @@ mod tests {
         assert_eq!(pwr.apply_decision(&ctx, false, &ok), ApplyDecision::Skip);
         assert_eq!(pwr.apply_decision(&ctx, false, &manual), ApplyDecision::Run);
 
-        let logon = step_of("hc-core-at-logon");
-        assert_eq!(logon.apply_decision(&ctx, false, &ok), ApplyDecision::Skip);
-        assert_eq!(logon.apply_decision(&ctx, true, &ok), ApplyDecision::Skip);
-        for outcomes in [&info_out[..], &manual, &fix, &missing, &failed, &[]] {
-            assert_eq!(
-                logon.apply_decision(&ctx, false, outcomes),
-                ApplyDecision::Run,
-                "{outcomes:?}"
-            );
+        for id in ["hc-core-at-logon", "hc-core-deny-ssh-start"] {
+            let step = step_of(id);
+            assert_eq!(step.apply_decision(&ctx, false, &ok), ApplyDecision::Skip);
+            assert_eq!(step.apply_decision(&ctx, true, &ok), ApplyDecision::Skip);
+            for outcomes in [&info_out[..], &manual, &fix, &missing, &failed, &[]] {
+                assert_eq!(
+                    step.apply_decision(&ctx, false, outcomes),
+                    ApplyDecision::Run,
+                    "{id}: {outcomes:?}"
+                );
+            }
         }
 
         let ok_with_ask_note =
