@@ -4,6 +4,26 @@
 
 ## Unreleased
 
+## 2.5.0 — 2026-12-28
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です (#692)。
+  - Linux・WSL・macOS: ふつうの反映だけで、追加の手順はありません。
+  - Windows: `group = "almost"` で、ホストの値の `[tools]` に `windowsPjpd` を書いていない PC は、手順 `pjpd` が on になり、pJPD が入ります (入っていなければ per-user の MSI で入り UAC は出ません。入っていれば固定した版・導入方式・`.json` ディスパッチャのずれを揃えます)。
+    - 入れないなら、反映の前に `[tools]` に `windowsPjpd = false` を書いてください。ホスト別の `main.tf` の `pilot_steps` に `pjpd` がある PC では、OpenTofu が受け持つため `main.tf` の `tools` に `windowsPjpd = false` を書いてください (MSI の pJPD がすでに入っている場合は、入れ直さずに `origin = adopted` で管理下へ入ります)。
+    - 既定では `.json` を見分けて開くディスパッチャも登録します。要らなければ `[pjpd]` に `jsonDispatcher = false` (`main.tf` では `pjpd_json_dispatcher = false`) を書いてください。
+    - 入れ替えが要るときに pJPD の窓が開いていると、何も変えずに止まって知らせます。窓を閉じてから流し直してください。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません。
+
+**変わったこと**
+
+- **Windows の pJPD (`windowsPjpd`) を設定グループ `almost` でも既定で on にしました (#692)。**
+  - `nix/lib/groups.nix` の `windowsPjpd` から `allOnly = true` を外し、`minimum` = off・`almost` = on (旧: off)・`all` = on にしました (`all` だけの道具は `windowsClaudeDesktop` と `windowsCuaDriver` の 2 つになります。ほかの道具の既定と Linux の道具の既定は変わりません)。
+  - 生成物の `win/runner/groups.json` (差は `almost` の `windowsPjpd` が `false` → `true` になった 1 つだけ) と `nix/groups.md` を出し直しました。
+  - `almost` を「`all` だけの Windows 道具を除いたもの」と書いている箇所 (`nix/README.md`・`win/README.md`・`nix/home/options.nix`・`nix/lib/group-examples.nix`・`nix/lib/host-summary/default.nix`・`win/manifest.toml`・skill `pjp-dotfiles-register-win-host`) を `windowsClaudeDesktop`・`windowsCuaDriver` の 2 つに揃え、`win/README.md` と `win/manifest.toml` にある pJPD の既定の説明も合わせました。
+  - `nix/tests/groups.nix`・`nix/tests/host-summary.nix`・`win/runner/src/host.rs`・`win/runner/src/steps/ps1.rs` の期待値を新しい既定に合わせ、OpenTofu の `win/tofu/modules/base/tests/base.tftest.hcl` には `almost` で `ask-reason`・`link-picker`・`pjpd` が既定で on になり `cua-driver` は off のままであることを検証する `run` を追加しました。
+
 ## 2.4.0 — 2026-12-28
 
 **反映のときにすること**
