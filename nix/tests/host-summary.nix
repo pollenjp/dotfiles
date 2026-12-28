@@ -27,8 +27,8 @@
 #   - winData: グループ・[tools] の上書き (host) とグループの既定 (group)・効く条件 (opReasonSshRelay は onePassword と pjpPrivateRepos、
 #     pjpPrivateRepos は windowsGh) で効かない道具・runner の道具だけ (runner だけが読む pjpPrivateRepos・windowsGh の行は最後)・図に描けない値
 #     (やめた設定 [runner] enable の印・鍵の本数とコメント (鍵そのものは出さない)・ユーザー・送り元の数・Tailscale の無人運転のポリシーを書くか (グループ all
-#     でも、書かなければ書かない)・pjp mq の release 専用ワーカーの値 (書いたホストにだけ出す。3 つのどれかが無ければ止める)・ログオンのときに hc の core を起こすか
-#     (true のホストにだけ出す。windowsHerdr が off なら止める))。group を書かないホストは minimum で unset。やめたグループ
+#     でも、書かなければ書かない)・pjp mq の release 専用ワーカーの値 (書いたホストにだけ出す。3 つのどれかが無ければ止める)・ログオンのときに hc の core を起こすか・
+#     SSH の会話から起こせるか (true のホストにだけ出す。windowsHerdr が off なら止める))。group を書かないホストは minimum で unset。やめたグループ
 #     (company など)・知らないグループ・知らない道具・bool でない道具の値と、runner の止める条件 (groups.nix の runnerDeps) の要る道具が
 #     off なのにそれが要る道具が on のホスト (pjpPrivateRepos が off で privateSkills・opReasonSshRelay が on、windowsGh が off で
 #     pjpPrivateRepos が on。all に pjpPrivateRepos = false や windowsGh = false だけを書いたホストも。herdrHub が on で windowsClaudeCode か
@@ -412,7 +412,7 @@ let
         && dave.retiredRunnerEnable;
     }
     {
-      name = "winData: 図に描けない値 (やめた設定 [runner] enable が残っていればその印・鍵の本数とコメントだけ・ユーザー・送り元の数・tailnet から開けるポートと送り元の数 (ポートの数の順)・Tailscale の無人運転のポリシーを書くか・pjp mq のワーカーの値・ログオンのときに hc の core を起こすか)。group を書かなければ minimum で unset";
+      name = "winData: 図に描けない値 (やめた設定 [runner] enable が残っていればその印・鍵の本数とコメントだけ・ユーザー・送り元の数・tailnet から開けるポートと送り元の数 (ポートの数の順)・Tailscale の無人運転のポリシーを書くか・pjp mq のワーカーの値・ログオンのときに hc の core を起こすか・SSH の会話から起こせるか)。group を書かなければ minimum で unset";
       ok =
         let
           vOf = d: k: (builtins.head (builtins.filter (x: hasInfix k x.k) d.extras)).v;
@@ -439,13 +439,18 @@ let
             model = "claude-opus-5-6";
             effort = "high";
           };
-          # [herdr] coreAtLogon は、true のホストにだけ出す (windowsHerdr が on でなければ止める)
-          logon =
-            windowsHerdr: coreAtLogon:
+          # [herdr] のキーは、true のものだけを出す (1 つでも true なら、windowsHerdr が on でなければ止める)
+          herdr =
+            windowsHerdr: keys:
             hostSummary.winData windowsGroups "x@y" {
               tools = { inherit windowsHerdr; };
-              herdr = { inherit coreAtLogon; };
+              herdr = keys;
             };
+          herdrRows = d: builtins.filter (x: hasInfix "[herdr]" x.k) d.extras;
+          bothOff = {
+            coreAtLogon = false;
+            denySshCoreStart = false;
+          };
         in
         lib.hasPrefix "書いてある" (v "[runner] enable")
         && v "authorizedKeys" == "1 本 (コメント: dave@example)"
@@ -479,13 +484,27 @@ let
           (worker // { account = "claude-work"; })
         ]
         && !(builtins.any (x: hasInfix "[mq.worker]" x.k) allOnly.extras)
-        && vOf (logon true true) "[herdr] coreAtLogon" == "起こす (普段の権限の task で)"
-        && builtins.all (d: !(builtins.any (x: hasInfix "[herdr]" x.k) d.extras)) [
-          allOnly
-          (logon true false)
-          (logon false false)
+        && vOf (herdr true { coreAtLogon = true; }) "[herdr] coreAtLogon" == "起こす (普段の権限の task で)"
+        &&
+          vOf (herdr true { denySshCoreStart = true; }) "[herdr] denySshCoreStart" == "起こせない (状態のフォルダの権限で断る)"
+        &&
+          map (d: builtins.length (herdrRows d)) [
+            (herdr true { coreAtLogon = true; })
+            (herdr true { denySshCoreStart = true; })
+            allOnly
+            (herdr true bothOff)
+            (herdr false bothOff)
+          ] == [
+            1
+            1
+            0
+            0
+            0
+          ]
+        && builtins.all (keys: throws (herdr false keys)) [
+          { coreAtLogon = true; }
+          { denySshCoreStart = true; }
         ]
-        && throws (logon false true)
         &&
           erin.group == {
             value = "minimum";

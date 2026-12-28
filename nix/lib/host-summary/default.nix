@@ -871,9 +871,12 @@ let
       needsAnyOff = builtins.filter (
         t: val t.key && builtins.any (r: !(builtins.any val r.tools)) (depReqAny t.key)
       ) (runnerRows ++ groups.runnerOnlyTools);
-      # dotfiles-ref.LINT.IfChange(herdr-core-at-logon)
+      # dotfiles-ref.LINT.IfChange(herdr-keys)
       coreAtLogon = (toml.herdr or { }).coreAtLogon or false;
-      # dotfiles-ref.LINT.ThenChange(win/runner/src/host.rs:herdr-core-at-logon)
+      denySshCoreStart = (toml.herdr or { }).denySshCoreStart or false;
+      # dotfiles-ref.LINT.ThenChange(win/runner/src/host.rs:herdr-keys)
+      herdrOn =
+        lib.optional coreAtLogon "coreAtLogon" ++ lib.optional denySshCoreStart "denySshCoreStart";
       sshd = toml.sshd or { };
       notionConflict = (toml ? notion) && ((toml.claude or { }) ? notion);
       notion = if toml ? notion then toml.notion else (toml.claude or { }).notion or { };
@@ -917,8 +920,8 @@ let
       } がすべて off なのに、そのいずれかを要る道具が on です: ${
         lib.concatMapStringsSep ", " (t: t.key) needsAnyOff
       } (runner もホストの値を読むときに止める。いずれかを true にするか、その道具を false にする。dotfiles の win/README.md の「ホストの値」)";
-    assert lib.assertMsg (!coreAtLogon || val "windowsHerdr")
-      "host-summary: ${name} の [herdr] coreAtLogon が true なのに、[tools] windowsHerdr が off です (runner もホストの値を読むときに止める。windowsHerdr を true にするか、coreAtLogon を消す。dotfiles の win/README.md の「ホストの値」)";
+    assert lib.assertMsg (herdrOn == [ ] || val "windowsHerdr")
+      "host-summary: ${name} の [herdr] ${lib.concatStringsSep "・" herdrOn} が true なのに、[tools] windowsHerdr が off です (runner もホストの値を読むときに止める。windowsHerdr を true にするか、[herdr] のキーを消す。dotfiles の win/README.md の「ホストの値」)";
     {
       group = {
         value = group;
@@ -1105,6 +1108,10 @@ let
         ++ lib.optional coreAtLogon {
           k = "ログオンのときに hc の core を起こすか ([herdr] coreAtLogon)";
           v = "起こす (普段の権限の task で)";
+        }
+        ++ lib.optional denySshCoreStart {
+          k = "SSH の会話から hc の core を起こせるか ([herdr] denySshCoreStart)";
+          v = "起こせない (状態のフォルダの権限で断る)";
         }
         ++ lib.optional ((toml.agents or { }) ? prAssignee) {
           k = "PR 作成時の既定 Assignee ([agents] prAssignee)";
