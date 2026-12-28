@@ -4,6 +4,32 @@
 
 ## Unreleased
 
+## 2.6.0 — 2026-12-28
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です (#687・#697)。
+  - `dotfiles.mq.worker` (Nix) と `[mq.worker]` (Windows) をホストの値に書くのは、この版が入ってからにします (前の版の runner は知らないキーで止まり、前の版の Nix は option が無いので評価で止まります) (#687)。
+  - 共通の指示と hook (`public-vocab-guard`) の新しい文は、反映した後に起動し直した会話から効きます (#697)。
+  - #695 は CI 設定とテスト・文書のみの変更のため、各ホストでの追加の反映作業は不要です。
+- **手元の `~/.config/pjp/mq.toml` (Windows は `%USERPROFILE%\.config\pjp\mq.toml`) で、`cli` を書かずに `model` (`"default"` のほか) だけを書いているホスト**では、反映後に同じ表へ `cli` を追記してください (`migrations/20261228-pjp-mq-worker-model-with-cli.md`、`confirm`、`phase: post-apply`) (#687)。
+  - `model = "default"` や既定テンプレートのままのホストは対象外です。確認は `pjp mq doctor <owner/repo>` で行えます。
+
+**変わったこと**
+
+- **`pjp mq` の release 専用ワーカーの CLI・model・effort をホスト別に決め、未指定ならログイン済みの agent を順に探すようにしました (#687)。**
+  - ホストだけの値 `~/.config/pjp/mq.host.toml` (`cli`・`model`・`effort` の 3 つとも必須) を、共通の `~/.config/pjp/mq.toml` より先に読むようにしました。Nix は `dotfiles.mq.worker`、Windows はホストの値の `[mq.worker]` に書き、配布 (`bootstrap-mq-config.sh`・runner の手順 `mq-config`) が作成・削除 (配ったもののみ) を扱います。
+  - `cli` と `model` を組で扱うようにし、決まった `cli` と同じ `cli` を書いた所の `model` のみを使います (`cli` の無い表の `model` は `"default"` のほかは使いません)。使わなかった値は理由を付けて `pjp mq doctor` に出力します (`migrations/20261228-pjp-mq-worker-model-with-cli.md`)。
+  - `cli` がどこにも書かれていないホストでは、ワーカーを起こすマシンで `claude` → `agy` → `codex` の順に入っていてログイン済み (印の有る無しのみ確認) の最初の 1 つを使います。起動後にログイン切れが分かった場合は端末を片付けて次の CLI で起こし直します (占有札を維持し、日次の起動回数は増やしません。`cli` を指定したホストでは別 CLI へ移りません)。
+  - 使える CLI が無いときや、版上げ PR 作成前にワーカー端末が終わっていたときは、期限まで待たずに理由と手順を添えて元の会話へ返します。あわせて `pjp mq doctor` に「ホスト別の設定」と「使える CLI」の行を追加しました。
+- **重い自動テストは手元で全体を流さず CI に任せる決まりに文書と案内文を統一しました (#697)。**
+  - `nix/files/agents/INSTRUCTIONS.md`: 独立した節「重いテストは CI に任せる」へ改め、手元で流す範囲と push 前の語彙・秘密の確かめ (CI に任せない) を明記しました。
+  - `nix/files/claude/skills/pjp-hc-child/references/common.md`・`.claude/skills/pjp-dotfiles-ref-review/SKILL.md`・`nix/README.md`・`win/README.md` および `public-vocab-guard` の停止文 (`nix/files/claude/hooks/public-vocab-guard.sh`・`win/runner/src/hooks/guard/vocab.rs`・`nix/tests/public-vocab-guard.test.sh`) を同じ方針に揃えました (文面のみの変更で、hook が止める条件は不変)。
+- **Nix CI に Magic Nix Cache v15 を導入し、`checks.x86_64-linux` を 4 シャードへ動的並列分割しました (#695)。**
+  - `.github/workflows/nix.yml`: `DeterminateSystems/magic-nix-cache-action` (`v15`) を commit SHA でピン留めし (`use-flakehub: false`)、`check` (4 シャード) と `closure-scan` に追加しました。
+  - `.github/scripts/nix-check-shard.sh` と `nix/tests/nix-check-shard.test.sh` を追加し、`checks.x86_64-linux` の全属性を `home-state`・`pkgs`・`scripts-1`・`scripts-2` の 4 シャードへ動的分割して並列実行します (`nix flake check ./nix` と `./nix/scripts/verify.sh` の互換は維持)。
+  - `.github/scripts/nix-ci-plan.sh`・`nix/tests/nix-ci-plan.test.sh`・`nix/README.md` を新 6 CheckRun 名と `LINT.IfChange` / `ThenChange` に同期しました。
+
 ## 2.5.1 — 2026-12-28
 
 **反映のときにすること**
