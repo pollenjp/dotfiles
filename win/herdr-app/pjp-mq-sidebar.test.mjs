@@ -212,7 +212,7 @@ function sampleStatus() {
 
 // ---- 純粋関数の検証 ------------------------------------------------------------------------------------------------
 
-test("isValidRepoSlug / buildActionArgs: 許可操作 4 種と slug 検証のみ通し、submit・cancel・不正文字は拒否する", () => {
+test("isValidRepoSlug / buildActionArgs / buildPruneTerminalArgs: 許可操作 5 種と端末住所検証のみ通し、submit・cancel・不正文字は拒否する", () => {
   for (const ok of ["example-org/app-alpha", "git.example.com/example-org/app_1.2"]) {
     assert.equal(mq.isValidRepoSlug(ok), true, ok);
   }
@@ -223,9 +223,19 @@ test("isValidRepoSlug / buildActionArgs: 許可操作 4 種と slug 検証のみ
   assert.deepEqual(mq.buildActionArgs("resume", "example-org/app-alpha"), ["mq", "resume", "--repo", "example-org/app-alpha"]);
   assert.deepEqual(mq.buildActionArgs("flush", "example-org/app-alpha"), ["mq", "flush", "--repo", "example-org/app-alpha"]);
   assert.deepEqual(mq.buildActionArgs("tick", "example-org/app-alpha"), ["mq", "tick", "--repo", "example-org/app-alpha"]);
+  assert.deepEqual(mq.buildActionArgs("prune", "example-org/app-alpha"), ["mq", "prune", "--repo", "example-org/app-alpha"]);
   assert.equal(mq.buildActionArgs("submit", "example-org/app-alpha"), null);
   assert.equal(mq.buildActionArgs("cancel", "example-org/app-alpha"), null);
   assert.equal(mq.buildActionArgs("pause", "-evil/repo"), null);
+
+  for (const ok of ["t10", "box-1/t99", "win_1.local/t4a"]) {
+    assert.equal(mq.isValidTerminalAddress(ok), true, ok);
+    assert.deepEqual(mq.buildPruneTerminalArgs(ok), ["mq", "prune", "--terminal", ok]);
+  }
+  for (const ng of ["", " t1", "t1 ", "-t1", "box/-t1", "a/b/c", "../t1", "t1;rm -rf /", "t1\nt2", null]) {
+    assert.equal(mq.isValidTerminalAddress(ng), false, String(ng));
+    assert.equal(mq.buildPruneTerminalArgs(ng), null, String(ng));
+  }
 });
 
 test("webUrl / parseStatusJson / summarizeChecks: 境界値と異常系を安全に扱う", () => {
@@ -277,9 +287,9 @@ test("buildMqModel: アクティブと idle の分離・mq-worker の紐づけ�
   assert.equal(alpha.workers.length, 1);
   assert.equal(alpha.workers[0].space?.id, "box1/sw1");
   assert.equal(alpha.workers[0].pane?.pane, "box1/p10");
-  assert.deepEqual(alpha.actions, { canPause: true, canResume: false, canFlush: true, canTick: true });
+  assert.deepEqual(alpha.actions, { canPause: true, canResume: false, canFlush: true, canTick: true, canPrune: false });
   const paused = m.activeRepos.find((r) => r.slug === "example-org/app-paused");
-  assert.deepEqual(paused.actions, { canPause: false, canResume: true, canFlush: false, canTick: true });
+  assert.deepEqual(paused.actions, { canPause: false, canResume: true, canFlush: false, canTick: true, canPrune: false });
 });
 
 // ---- 描画・操作・ポーリング ----------------------------------------------------------------------------------------
@@ -495,4 +505,147 @@ test("mq-worker に pjp.asking が付くと判断待ちバッジと要旨を描�
   const allTexts = texts(nodeOf(root));
   assert.ok(allTexts.includes("❓ 判断待ち"), "判断待ちバッジが出る");
   assert.ok(allTexts.some((t) => t.includes("major 変更を検出")), "asking 要旨が出る");
+  assert.equal(findId(root, "worker-close-box1/t10"), undefined, "pjp.asking 付きワーカーには × ボタンを出さない");
+});
+
+test("完了済みワーカーは [ワーカー稼働中] にせず [ワーカー残置 N]・完了バッジで区別し、× / prune ボタンで安全に片付けられる", async () => {
+  const status = {
+    worker: false,
+    repos: [
+      {
+        repo: "github.com/example-org/app-leftover",
+        paused: false,
+        merge_breaker: null,
+        release_breaker: null,
+        lease: null,
+        release_activity: null,
+        pending_merges: [],
+        pending_releases: [],
+        bad_lines: 0,
+      },
+      {
+        repo: "github.com/example-org/app-leased",
+        paused: false,
+        merge_breaker: null,
+        release_breaker: null,
+        lease: {
+          owner: "mq-worker:box1/t30",
+          purpose: "release",
+          worker: { name: "pjp-mq-rel-app-0003", terminal: "box1/t30" },
+        },
+        release_activity: null,
+        pending_merges: [],
+        pending_releases: [],
+        bad_lines: 0,
+      },
+    ],
+  };
+  const sps = [
+    space("sw1", "mq release: app-leftover", { machine: "box1" }),
+    space("sw2", "mq release: app-leftover", { machine: "box1" }),
+    space("sw3", "mq release: app-leased", { machine: "box1" }),
+  ];
+  const ts = [
+    term("box1/t20", { space: "sw1", role: "mq-worker", repo: "github.com/example-org/app-leftover", name: "pjp-mq-rel-app-0001", status: "done" }),
+    term("box1/t21", { space: "sw2", role: "mq-worker", repo: "github.com/example-org/app-leftover", name: "pjp-mq-rel-app-0002", status: "idle" }),
+    term("box1/t30", { space: "sw3", role: "mq-worker", repo: "github.com/example-org/app-leased", name: "pjp-mq-rel-app-0003", status: "done" }),
+  ];
+  const ps = [
+    pane("box1/p20", "box1/sw1-tab1", { terminal: "box1/t20", status: "done" }),
+    pane("box1/p21", "box1/sw2-tab1", { terminal: "box1/t21", status: "idle" }),
+    pane("box1/p30", "box1/sw3-tab1", { terminal: "box1/t30", status: "done" }),
+  ];
+
+  const m = mq.buildMqModel(status, ts, sps, ps);
+  const leftover = m.activeRepos.find((r) => r.slug === "github.com/example-org/app-leftover");
+  const leased = m.activeRepos.find((r) => r.slug === "github.com/example-org/app-leased");
+  assert.deepEqual(leftover.badge, { kind: "leftover", label: "ワーカー残置 2" });
+  assert.equal(leftover.activeWorkers.length, 0);
+  assert.equal(leftover.completedWorkers.length, 2);
+  assert.equal(leftover.actions.canPrune, true);
+  assert.equal(leased.badge.kind, "running");
+  assert.equal(leased.activeWorkers.length, 1);
+  assert.equal(leased.workers[0].hasLease, true);
+  assert.equal(leased.workers[0].canClose, false, "占有札に紐づくワーカーは done でも閉じさせない");
+  assert.equal(leased.actions.canPrune, false);
+
+  // status 未読込時 (null) は lease 状態不明のため fail-closed で完了扱い・× 表示にしない
+  const unknownModel = mq.buildMqModel(null, ts, sps, ps);
+  const unknownLeftover = unknownModel.activeRepos.find((r) => r.slug === "github.com/example-org/app-leftover");
+  assert.equal(unknownLeftover.badge.label, "ワーカー稼働中");
+  assert.equal(unknownLeftover.workers[0].canClose, false);
+
+  // 描画と × / prune クリック操作
+  const spawned = [];
+  let stopped = 0;
+  const cx = {
+    timer: { every() {} },
+    spawn: (f) => {
+      const p = f(cx);
+      spawned.push(p);
+      return p;
+    },
+    notify() {},
+    open_url() {},
+    stop_propagation() {
+      stopped += 1;
+    },
+  };
+  globalThis.__herdr = {
+    spaces: sps,
+    panes: ps,
+    terminals: ts,
+    focused: null,
+    shared: {},
+    sharedWrites: [],
+    ran: [],
+    execCalls: [],
+    execImpl: async (_cmd, args) => {
+      if (args[1] === "prune") return { code: 0, stdout: "片付けた\n", stderr: "" };
+      return { code: 0, stdout: JSON.stringify(status), stderr: "" };
+    },
+    checking: false,
+    layout: { id: "root", children: [{ id: "sidebar", size: { px: 300 } }] },
+  };
+  const view = new mq.default();
+  view.status = status;
+  view.opened = {};
+  view.zoom = mq.ZOOM.def;
+  view.keys = new Set();
+  const root = view.render(cx);
+
+  assert.ok(texts(findId(root, "repo-head-github.com/example-org/app-leftover")).includes("[ワーカー残置 2]"));
+  assert.ok(texts(findId(root, "worker-pane-box1/p20")).includes("完了"));
+  assert.ok(findId(root, "act-prune-github.com/example-org/app-leftover"), "prune ボタンが出る");
+  assert.equal(findId(root, "act-prune-github.com/example-org/app-leased"), undefined, "占有札中の repo には prune ボタンを出さない");
+  assert.ok(findId(root, "worker-close-box1/t20"), "完了済みワーカー行に × ボタンが出る");
+  assert.equal(findId(root, "worker-close-box1/t30"), undefined, "占有札に紐づくワーカー行には × ボタンを出さない");
+
+  // × ボタンクリック: stop_propagation され、pjp mq prune --terminal box1/t20 が呼ばれる
+  findId(root, "worker-close-box1/t20").props.on_click({}, cx);
+  await Promise.all(spawned);
+  await Promise.all(spawned);
+  assert.equal(stopped, 1, "行の pane.focus へ伝播させない");
+  assert.deepEqual(
+    globalThis.__herdr.execCalls.map((c) => c[1]),
+    [
+      ["mq", "prune", "--terminal", "box1/t20"],
+      ["mq", "status", "--json"],
+    ],
+  );
+  assert.deepEqual(view.feedback, { ok: true, text: "片付けた" });
+
+  // repo の prune ボタンクリック: pjp mq prune --repo github.com/example-org/app-leftover が呼ばれる
+  spawned.length = 0;
+  globalThis.__herdr.execCalls.length = 0;
+  findId(root, "act-prune-github.com/example-org/app-leftover").props.on_click({}, cx);
+  await Promise.all(spawned);
+  await Promise.all(spawned);
+  assert.deepEqual(
+    globalThis.__herdr.execCalls.map((c) => c[1]),
+    [
+      ["mq", "prune", "--repo", "github.com/example-org/app-leftover"],
+      ["mq", "status", "--json"],
+    ],
+  );
 });

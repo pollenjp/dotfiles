@@ -35,14 +35,15 @@ use serde_json::Value;
 
 use crate::model::{
     CallerInfo, CircuitState, EventKind, HOST_CONFIG, HostWorker, Intent, IntentRecord, Lease,
-    LeasePurpose, Level, MergeMethod, OutboxEvent, ReleaseMode, RepoKey, USER_CONFIG, UserConfig,
-    View, iso, jst_date,
+    LeasePurpose, Level, MergeMethod, OutboxEvent, ReleaseMode, RepoKey, TrackedWorker,
+    USER_CONFIG, UserConfig, View, iso, jst_date,
 };
 
 const INTENTS: &str = "intents.jsonl";
 const CIRCUIT: &str = "circuit.json";
 const VIEW: &str = "view.json";
 const MIRROR_STATE: &str = "mirror_state.json";
+const WORKERS: &str = "workers.json";
 /// 警告 dedup キーの保持上限 (古いものから落とす)。
 const MAX_MIRROR_WARNED: usize = 200;
 
@@ -462,6 +463,62 @@ impl RepoStore {
             write_json(&path, &m.to_json())?;
         }
         Ok(out)
+    }
+
+    /// 占有札から引き継いで片付けを追跡している release 専用ワーカーの一覧 (`workers.json`)。
+    pub fn tracked_workers(&self) -> Result<Vec<TrackedWorker>> {
+        let Some(v) = read_json(&self.files.dir.join(WORKERS))? else {
+            return Ok(Vec::new());
+        };
+        Ok(v["workers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(TrackedWorker::from_json)
+            .collect())
+    }
+
+    /// `workers.json` を読み直して `change` で変え、必要時だけ書く (空かつ未作成ならファイルを作らない)。
+    pub fn update_tracked_workers<T>(
+        &self,
+        change: impl FnOnce(&mut Vec<TrackedWorker>) -> T,
+    ) -> Result<T> {
+        let _held = self.files.state_lock()?;
+        let path = self.files.dir.join(WORKERS);
+        let existed = path.exists();
+        let mut list = self.tracked_workers()?;
+        let out = change(&mut list);
+        if list.is_empty() {
+            if existed {
+                let _ = std::fs::remove_file(&path);
+            }
+        } else {
+            let items: Vec<Value> = list.iter().map(TrackedWorker::to_json).collect();
+            write_json(
+                &path,
+                &serde_json::json!({
+                    "schema": crate::model::SCHEMA,
+                    "workers": items,
+                }),
+            )?;
+        }
+        Ok(out)
+    }
+
+    /// release 専用ワーカー 1 件を追跡一覧 (`workers.json`) へ登録する (同一端末/worktree/名前があれば更新)。
+    pub fn record_tracked_worker(&self, entry: TrackedWorker) -> Result<()> {
+        self.update_tracked_workers(|list| {
+            let same = |a: &TrackedWorker, b: &TrackedWorker| {
+                a.worker.name == b.worker.name
+                    || (a.worker.terminal.is_some() && a.worker.terminal == b.worker.terminal)
+                    || (a.worker.worktree.is_some() && a.worker.worktree == b.worker.worktree)
+            };
+            if let Some(existing) = list.iter_mut().find(|w| same(w, &entry)) {
+                *existing = entry;
+            } else {
+                list.push(entry);
+            }
+        })
     }
 }
 
@@ -958,5 +1015,53 @@ mod tests {
         let loaded = repo.load(&store, at(60)).unwrap();
         assert_eq!(loaded.circuit.worker_daily_count(at(60)), 2);
         assert_eq!(loaded.circuit.worker_daily_count(at(86_400)), 0);
+    }
+
+    #[test]
+    fn tracked_workers_persists_dedups_and_survives_reload() {
+        use crate::model::{TrackedWorker, WorkerCli, WorkerLeaseRecord};
+
+        let f = Fake::quiet();
+        let store = Store::open(&f).unwrap();
+        let repo = store.repo(&RepoKey::parse("owner/demo-repo").unwrap());
+        assert!(repo.tracked_workers().unwrap().is_empty());
+
+        let mk = |name: &str, terminal: Option<&str>, why: &str| TrackedWorker {
+            worker: WorkerLeaseRecord {
+                name: name.to_owned(),
+                terminal: terminal.map(ToOwned::to_owned),
+                space: Some("sp99".to_owned()),
+                initial_terminal: Some("t98".to_owned()),
+                worktree: None,
+                backend: Some("hc".to_owned()),
+                machine: None,
+                cli: Some(WorkerCli::Agy),
+                signed_out: Vec::new(),
+                spawned_at: at(0),
+            },
+            intent_ids: vec!["r1".to_owned()],
+            tracked_at: at(10),
+            lease_dropped_why: why.to_owned(),
+        };
+
+        repo.record_tracked_worker(mk("pjp-mq-rel-demo-0001", Some("t99"), "初記録"))
+            .unwrap();
+        // 同じ name を再記録すると重複追加せず最新で置き換える
+        repo.record_tracked_worker(mk("pjp-mq-rel-demo-0001", Some("t99"), "更新"))
+            .unwrap();
+        repo.record_tracked_worker(mk("pjp-mq-rel-demo-0002", Some("t100"), "2件目"))
+            .unwrap();
+
+        let list = repo.tracked_workers().unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].worker.name, "pjp-mq-rel-demo-0001");
+        assert_eq!(list[0].lease_dropped_why, "更新");
+        assert_eq!(list[0].worker.initial_terminal.as_deref(), Some("t98"));
+        assert_eq!(list[1].worker.name, "pjp-mq-rel-demo-0002");
+
+        // 全件削除するとファイル自体も綺麗に消える
+        repo.update_tracked_workers(|l| l.clear()).unwrap();
+        assert!(repo.tracked_workers().unwrap().is_empty());
+        assert!(!repo.files.dir.join(WORKERS).exists());
     }
 }

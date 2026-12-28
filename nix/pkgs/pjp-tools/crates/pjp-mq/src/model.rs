@@ -515,7 +515,7 @@ impl DispatchRecord {
 /// release 専用ワーカーの占有札 owner の接頭辞 (`mq-worker:<端末住所>`)。
 pub const WORKER_LEASE_PREFIX: &str = "mq-worker:";
 
-/// release 専用ワーカーの起動控え (二重起動防止)。
+/// release 専用ワーカーの起動控え (二重起動防止と release 完了後の片付け追跡)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerLeaseRecord {
     /// hc の端末名または Orca の worktree 名 (`pjp-mq-rel-<short>`)。
@@ -524,10 +524,14 @@ pub struct WorkerLeaseRecord {
     pub terminal: Option<String>,
     /// herdr-app の space ID (作成できたときのみ)。
     pub space: Option<String>,
+    /// `herdr-app do space.new` が自動生成した初期の空シェル端末の住所 (省略可。schema = 1 後方互換)。
+    pub initial_terminal: Option<String>,
     /// Orca の worktree ID (Orca バックエンドで作成できたときのみ。省略可)。
     pub worktree: Option<String>,
     /// 起動バックエンド (`"hc"`・`"orca"`。省略可)。
     pub backend: Option<String>,
+    /// 起動先の hc machine または Orca environment (省略可。schema = 1 後方互換)。
+    pub machine: Option<String>,
     /// 起こした CLI (hc のワーカーだけ。Orca のワーカーと、この欄の無い版が書いた控えでは None)。
     pub cli: Option<WorkerCli>,
     /// この release で起こしてみて、ログインが切れていると分かった CLI (もう選ばない)。
@@ -552,11 +556,17 @@ impl WorkerLeaseRecord {
         if let Some(s) = &self.space {
             v["space"] = json!(s);
         }
+        if let Some(it) = &self.initial_terminal {
+            v["initial_terminal"] = json!(it);
+        }
         if let Some(w) = &self.worktree {
             v["worktree"] = json!(w);
         }
         if let Some(b) = &self.backend {
             v["backend"] = json!(b);
+        }
+        if let Some(m) = &self.machine {
+            v["machine"] = json!(m);
         }
         if let Some(c) = self.cli {
             v["cli"] = json!(c.name());
@@ -578,14 +588,53 @@ impl WorkerLeaseRecord {
             name: v["name"].as_str().filter(|s| !s.is_empty())?.to_owned(),
             terminal: opt("terminal"),
             space: opt("space"),
+            initial_terminal: opt("initial_terminal"),
             worktree: opt("worktree"),
             backend: opt("backend"),
+            machine: opt("machine"),
             cli: v["cli"].as_str().and_then(WorkerCli::from_name),
             signed_out: str_list(&v["signed_out"])
                 .iter()
                 .filter_map(|c| WorkerCli::from_name(c))
                 .collect(),
             spawned_at: parse_time(v["spawned_at"].as_str()?).ok()?,
+        })
+    }
+}
+
+/// 占有札を外したあとも release 完了後の自動片付けまで追跡する release 専用ワーカーの控え (`workers.json`)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackedWorker {
+    pub worker: WorkerLeaseRecord,
+    /// このワーカーが担当していた release 依頼の id (mirror 合成 ID を含みうる)。
+    pub intent_ids: Vec<String>,
+    /// 占有札から追跡一覧へ引き継いだ時刻。
+    pub tracked_at: Timestamp,
+    /// 占有札を外した理由。
+    pub lease_dropped_why: String,
+}
+
+impl TrackedWorker {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "worker": self.worker.to_json(),
+            "intent_ids": self.intent_ids,
+            "tracked_at": iso(self.tracked_at),
+            "lease_dropped_why": self.lease_dropped_why,
+        })
+    }
+
+    pub fn from_json(v: &Value) -> Option<Self> {
+        let worker = WorkerLeaseRecord::from_json(&v["worker"])?;
+        let tracked_at = parse_time(v["tracked_at"].as_str()?).ok()?;
+        Some(Self {
+            worker,
+            intent_ids: str_list(&v["intent_ids"]),
+            tracked_at,
+            lease_dropped_why: v["lease_dropped_why"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
         })
     }
 }
@@ -4740,8 +4789,10 @@ dir = "~/mq-repo"
                 name: "pjp-mq-rel-demo-0001".to_owned(),
                 terminal: Some("t99".to_owned()),
                 space: Some("sp99".to_owned()),
+                initial_terminal: Some("t98".to_owned()),
                 worktree: None,
                 backend: Some("hc".to_owned()),
+                machine: Some("box-a".to_owned()),
                 cli: Some(WorkerCli::Agy),
                 signed_out: vec![WorkerCli::Claude],
                 spawned_at: at(0),
@@ -4749,10 +4800,12 @@ dir = "~/mq-repo"
         };
         assert!(l.is_worker() && !l.is_turn() && !l.is_dispatch());
         assert_eq!(l.to_json()["worker"]["cli"], "agy");
+        assert_eq!(l.to_json()["worker"]["initial_terminal"], "t98");
+        assert_eq!(l.to_json()["worker"]["machine"], "box-a");
         assert_eq!(l.to_json()["worker"]["signed_out"], json!(["claude"]));
         assert_eq!(Lease::from_json(&l.to_json()), Some(l));
 
-        // 旧形式 (worktree / backend なし) と Orca 形式の WorkerLeaseRecord も読める
+        // 旧形式 (worktree / backend / initial_terminal / machine なし) と Orca 形式の WorkerLeaseRecord も読める
         let old_worker = json!({
             "name": "pjp-mq-rel-demo-0001",
             "terminal": "t99",
@@ -4760,24 +4813,36 @@ dir = "~/mq-repo"
             "spawned_at": iso(at(0)),
         });
         let parsed = WorkerLeaseRecord::from_json(&old_worker).unwrap();
+        assert_eq!(parsed.initial_terminal, None);
         assert_eq!(parsed.worktree, None);
         assert_eq!(parsed.backend, None);
+        assert_eq!(parsed.machine, None);
         assert_eq!((parsed.cli, parsed.signed_out.len()), (None, 0));
 
         let orca_worker = WorkerLeaseRecord {
             name: "pjp-mq-rel-demo-0002".to_owned(),
             terminal: Some("term_rel".to_owned()),
             space: None,
+            initial_terminal: None,
             worktree: Some("repo-1::/w/rel".to_owned()),
             backend: Some("orca".to_owned()),
+            machine: Some("dev-linux".to_owned()),
             cli: None,
             signed_out: Vec::new(),
             spawned_at: at(10),
         };
         assert_eq!(
             WorkerLeaseRecord::from_json(&orca_worker.to_json()),
-            Some(orca_worker)
+            Some(orca_worker.clone())
         );
+
+        let tracked = TrackedWorker {
+            worker: orca_worker,
+            intent_ids: vec!["r1".to_owned()],
+            tracked_at: at(20),
+            lease_dropped_why: "release 専用ワーカーが版上げ PR を作成した".to_owned(),
+        };
+        assert_eq!(TrackedWorker::from_json(&tracked.to_json()), Some(tracked));
     }
 
     #[test]

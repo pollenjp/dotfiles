@@ -89,6 +89,8 @@ pub struct Fake {
     env: RefCell<HashMap<String, String>>,
     /// このマシンが Windows であることにするか (既定は false。試験を流す OS によらず同じ道を通す)。
     windows: bool,
+    /// Windows の前面 process の子孫実行ファイル名 (pid → 名前一覧)。
+    descendants: RefCell<HashMap<u32, std::result::Result<Vec<String>, String>>>,
     clock: Rc<Cell<i64>>,
     dir: Rc<TempDir>,
 }
@@ -106,6 +108,7 @@ impl Fake {
                 "host-a".to_owned(),
             )])),
             windows: false,
+            descendants: RefCell::default(),
             clock: Rc::default(),
             dir: Rc::new(TempDir::new("fake")),
         }
@@ -144,6 +147,14 @@ impl Fake {
     /// このマシンが Windows であることにする。
     pub fn windows(mut self) -> Self {
         self.windows = true;
+        self
+    }
+
+    /// Windows 端末の `pid` に対する子孫プロセス名を固定する。
+    pub fn descendants(self, pid: u32, names: &[&str]) -> Self {
+        self.descendants
+            .borrow_mut()
+            .insert(pid, Ok(names.iter().map(|s| (*s).to_owned()).collect()));
         self
     }
 
@@ -263,6 +274,17 @@ impl Runner for Fake {
 
     fn windows(&self) -> bool {
         self.windows
+    }
+
+    fn descendant_names(&self, pid: u32) -> std::io::Result<Vec<String>> {
+        match self.descendants.borrow().get(&pid) {
+            Some(Ok(v)) => Ok(v.clone()),
+            Some(Err(msg)) => Err(std::io::Error::other(msg.clone())),
+            None => Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "fake descendants not configured",
+            )),
+        }
     }
 }
 
@@ -566,6 +588,14 @@ pub struct State {
     pub orca_worktrees_created: Vec<Vec<String>>,
     /// `orca worktree set` の argv。
     pub orca_worktrees_set: Vec<Vec<String>>,
+    /// `orca worktree list` の `result.worktrees` 配列。
+    pub orca_worktrees_list: Vec<Value>,
+    /// `orca terminal list --worktree <sel>` の答え (worktree id → `terminals` 配列)。
+    pub orca_worktree_terminals: BTreeMap<String, Vec<Value>>,
+    /// `orca worktree rm` の argv。
+    pub orca_worktrees_removed: Vec<Vec<String>>,
+    /// `orca worktree rm` が断るエラー (None なら成功)。
+    pub orca_rm_error: Option<String>,
     /// `orca worktree create` が断るエラー (None なら成功)。
     pub orca_create_error: Option<String>,
     /// `orca worktree create` が時間切れになる。
@@ -602,6 +632,14 @@ pub struct State {
     pub spaces_created: Vec<Value>,
     /// `herdr-app do space.close` の引数 JSON。
     pub spaces_closed: Vec<Value>,
+    /// `herdr-app do space.new` が返す初期空シェルの端末 ID (`terminal` 欄。None なら省略)。
+    pub space_new_terminal: Option<String>,
+    /// 既定 `sp99` の `folder` 欄 (None なら省略)。
+    pub space_folder: Option<String>,
+    /// `doc.get` の `spaces` 配列の上書き (None なら `sp99` を動的構築)。
+    pub appdoc_spaces: Option<Vec<Value>>,
+    /// `doc.set` に渡された JSON。
+    pub appdoc_set_calls: Vec<Value>,
     /// `herdr-app do space.new` が落ちる文 (None なら通る)。
     pub space_new_error: Option<String>,
     /// 使われている hc の端末の名前 (`hc run --name` が断る)。
@@ -1414,18 +1452,50 @@ impl State {
                 }
                 ok("{}")
             }
+            ["hc", "ls", "--json"] => {
+                let live: Vec<Value> = s
+                    .terminals
+                    .values()
+                    .filter(|t| t["state"] == "live")
+                    .cloned()
+                    .collect();
+                ok(&json!({"terminals": live}).to_string())
+            }
+            ["hc", "ls", "--json", "--all"] | ["hc", "ls", "--all", "--json"] => {
+                let all: Vec<Value> = s.terminals.values().cloned().collect();
+                ok(&json!({"terminals": all}).to_string())
+            }
             // core の doc herdr-app (space と、その中の端末)
             ["hc", "connect", request] if request.contains("\"doc.get\"") => {
-                let panes: Vec<Value> = s
-                    .terminals
-                    .iter()
-                    .filter(|(_, t)| t["labels"]["herdr.space"] == "sp99")
-                    .map(|(addr, _)| json!({"type": "block", "content": {"terminal": addr}}))
-                    .collect();
-                let spaces =
-                    json!([{"id": "sp99", "tabs": [{"id": "tb99", "root": {"children": panes}}]}]);
+                let spaces = match &s.appdoc_spaces {
+                    Some(custom) => json!(custom),
+                    None => {
+                        let panes: Vec<Value> = s
+                            .terminals
+                            .iter()
+                            .filter(|(_, t)| t["labels"]["herdr.space"] == "sp99")
+                            .map(|(addr, _)| {
+                                let local = addr.rsplit('/').next().unwrap_or(addr);
+                                json!({"type": "block", "content": {"terminal": local}})
+                            })
+                            .collect();
+                        let mut sp = json!({"id": "sp99", "tabs": [{"id": "tb99", "root": {"children": panes}}]});
+                        if let Some(folder) = &s.space_folder {
+                            sp["folder"] = json!(folder);
+                        }
+                        json!([sp])
+                    }
+                };
                 let doc = json!({"value": {"spaces": spaces}, "version": 3});
                 ok(&json!({"jsonrpc": "2.0", "id": 1, "result": doc}).to_string())
+            }
+            ["hc", "connect", request] if request.contains("\"doc.set\"") => {
+                let req: Value = serde_json::from_str(request).unwrap_or(Value::Null);
+                if let Some(arr) = req["params"]["value"]["spaces"].as_array() {
+                    s.appdoc_spaces = Some(arr.clone());
+                }
+                s.appdoc_set_calls.push(req);
+                ok(&json!({"jsonrpc": "2.0", "id": 1, "result": {"version": 4}}).to_string())
             }
             ["hc", "label", addr, pairs @ .., "--json"] => {
                 if let Some(e) = &s.hc_label_error {
@@ -1548,7 +1618,11 @@ impl State {
                     return ok(&json!({"error": e}).to_string());
                 }
                 s.spaces_created.push(v);
-                ok(r#"{"space":"sp99","tab":"tb99"}"#)
+                let mut res = json!({"space": "sp99", "tab": "tb99"});
+                if let Some(init) = &s.space_new_terminal {
+                    res["terminal"] = json!(init);
+                }
+                ok(&res.to_string())
             }
             ["herdr-app", "do", "space.close", body] => {
                 let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
@@ -1602,6 +1676,29 @@ impl State {
                     drop(s);
                     panic!("偽の落下: orca worktree create の直後");
                 }
+                let wt_name = a
+                    .iter()
+                    .position(|x| *x == "--name")
+                    .and_then(|i| a.get(i + 1))
+                    .copied()
+                    .unwrap_or("pjp-mq-rel")
+                    .to_owned();
+                if !s
+                    .orca_worktrees_list
+                    .iter()
+                    .any(|w| w["id"].as_str() == Some("repo-1::/w/rel1"))
+                {
+                    s.orca_worktrees_list.push(json!({
+                        "id": "repo-1::/w/rel1",
+                        "repoId": "repo-1",
+                        "name": wt_name,
+                        "path": "/w/rel1",
+                        "isMainWorktree": false,
+                    }));
+                }
+                s.orca_worktree_terminals
+                    .entry("repo-1::/w/rel1".to_owned())
+                    .or_insert_with(|| vec![json!({"handle": "term_rel"})]);
                 ok(&json!({
                     "ok": true,
                     "result": {
@@ -1620,7 +1717,74 @@ impl State {
             }
             [bin, "worktree", "set", ..] if bin.ends_with("orca") || bin.ends_with("orca.exe") => {
                 s.orca_worktrees_set.push(argv.to_vec());
+                let arg = |flag: &str| {
+                    a.iter()
+                        .position(|x| *x == flag)
+                        .and_then(|i| a.get(i + 1))
+                        .copied()
+                };
+                if let Some(sel) = arg("--worktree") {
+                    let wid = sel.strip_prefix("id:").unwrap_or(sel);
+                    if let Some(wt) = s
+                        .orca_worktrees_list
+                        .iter_mut()
+                        .find(|w| w["id"].as_str() == Some(wid))
+                    {
+                        if let Some(dn) = arg("--display-name") {
+                            wt["displayName"] = json!(dn);
+                        }
+                        if let Some(cm) = arg("--comment") {
+                            wt["comment"] = json!(cm);
+                        }
+                    }
+                }
                 ok(&json!({"ok": true, "result": {}}).to_string())
+            }
+            [bin, "worktree", "list", ..] if bin.ends_with("orca") || bin.ends_with("orca.exe") => {
+                ok(
+                    &json!({"ok": true, "result": {"worktrees": s.orca_worktrees_list}})
+                        .to_string(),
+                )
+            }
+            [bin, "terminal", "list", ..] if bin.ends_with("orca") || bin.ends_with("orca.exe") => {
+                let sel = a
+                    .iter()
+                    .position(|x| *x == "--worktree")
+                    .and_then(|i| a.get(i + 1))
+                    .copied()
+                    .unwrap_or_default();
+                let wid = sel.strip_prefix("id:").unwrap_or(sel);
+                let terms = s
+                    .orca_worktree_terminals
+                    .get(wid)
+                    .cloned()
+                    .unwrap_or_default();
+                ok(&json!({"ok": true, "result": {"terminals": terms}}).to_string())
+            }
+            [bin, "worktree", "rm", ..] if bin.ends_with("orca") || bin.ends_with("orca.exe") => {
+                s.orca_worktrees_removed.push(argv.to_vec());
+                if let Some(e) = &s.orca_rm_error {
+                    let mut out = fail(1, "");
+                    out.stdout = json!({
+                        "ok": false,
+                        "error": {"code": "RM_FAILED", "message": e}
+                    })
+                    .to_string();
+                    return out;
+                }
+                let sel = a
+                    .iter()
+                    .position(|x| *x == "--worktree")
+                    .and_then(|i| a.get(i + 1))
+                    .copied()
+                    .unwrap_or_default();
+                let wid = sel.strip_prefix("id:").unwrap_or(sel);
+                s.orca_worktrees_list
+                    .retain(|w| w["id"].as_str() != Some(wid));
+                s.orca_worktrees_ps
+                    .retain(|w| w["worktreeId"].as_str() != Some(wid));
+                s.orca_worktree_terminals.remove(wid);
+                ok(&json!({"ok": true, "result": {"removed": true}}).to_string())
             }
             [bin, "terminal", "show", ..] if bin.ends_with("orca") || bin.ends_with("orca.exe") => {
                 let handle = a

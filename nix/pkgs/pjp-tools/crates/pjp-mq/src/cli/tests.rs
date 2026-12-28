@@ -1239,8 +1239,10 @@ fn status_rich_displays_ordered_queue_ci_urls_progress_and_options() {
             name: "pjp-mq-rel-demo-0001".to_owned(),
             terminal: Some("host-a/t99".to_owned()),
             space: None,
+            initial_terminal: None,
             worktree: None,
             backend: Some("hc".to_owned()),
+            machine: None,
             cli: None,
             signed_out: Vec::new(),
             spawned_at: at(0),
@@ -1822,4 +1824,220 @@ effort = "high"
         legacy_out.contains("release 専用ワーカー: 本日 2 回起動"),
         "{legacy_out}"
     );
+}
+
+#[test]
+fn prune_cleans_tracked_and_orphan_workers_and_enforces_guards() {
+    use crate::model::{Lease, LeasePurpose, TrackedWorker, WorkerCli, WorkerLeaseRecord};
+
+    let w = world();
+    let f = shell(&w, 1).env("PJP_MQ_WORKER", "off");
+    let store = Store::open(&f).unwrap();
+    let repo_key = RepoKey::parse("owner/demo-repo").unwrap();
+    let repo = store.repo(&repo_key);
+    let worker_dir = f.state().join("mq/worker").display().to_string();
+
+    // 1. 完了済みの追跡ワーカー t99 (初期空シェル t98 と同じ sp99)
+    w.with(|s| {
+        s.space_folder = Some(worker_dir.clone());
+        s.terminals.insert(
+            "t98".to_owned(),
+            json!({
+                "address": "t98",
+                "state": "live",
+                "name": null,
+                "reported": false,
+                "turn": 0,
+                "status": null,
+                "labels": {"herdr.space": "sp99", "herdr.tab": "tb99"},
+                "foreground": {"name": "bash", "argv": ["-bash"], "cwd": worker_dir, "pid": 1000}
+            }),
+        );
+        s.terminals.insert(
+            "t99".to_owned(),
+            json!({
+                "address": "t99",
+                "name": "pjp-mq-rel-demo-0001",
+                "state": "live",
+                "status": {"state": "done"},
+                "labels": {
+                    "pjp.role": "mq-worker",
+                    "pjp.mq.repo": "github.com/owner/demo-repo",
+                    "herdr.space": "sp99"
+                }
+            }),
+        );
+        // 2. 過去バージョンの孤児ワーカー (workers.json 未登録、pjp-mq-rel-* 名 + done)
+        s.terminals.insert(
+            "t101".to_owned(),
+            json!({
+                "address": "t101",
+                "name": "pjp-mq-rel-demo-old1",
+                "state": "live",
+                "status": {"state": "done"},
+                "labels": {
+                    "pjp.role": "mq-worker",
+                    "pjp.mq.repo": "github.com/owner/demo-repo"
+                }
+            }),
+        );
+        // 3. pjp.asking 付きワーカー → 保護
+        s.terminals.insert(
+            "t102".to_owned(),
+            json!({
+                "address": "t102",
+                "name": "pjp-mq-rel-demo-ask1",
+                "state": "live",
+                "status": {"state": "done"},
+                "labels": {
+                    "pjp.role": "mq-worker",
+                    "pjp.mq.repo": "github.com/owner/demo-repo",
+                    "pjp.asking": "major 版の判断待ち"
+                }
+            }),
+        );
+        // 4. working 中ワーカー → 保護
+        s.terminals.insert(
+            "t103".to_owned(),
+            json!({
+                "address": "t103",
+                "name": "pjp-mq-rel-demo-run1",
+                "state": "live",
+                "status": {"state": "working"},
+                "labels": {
+                    "pjp.role": "mq-worker",
+                    "pjp.mq.repo": "github.com/owner/demo-repo"
+                }
+            }),
+        );
+        // 5. active lease に紐づくワーカー → 保護
+        s.terminals.insert(
+            "t104".to_owned(),
+            json!({
+                "address": "t104",
+                "name": "pjp-mq-rel-demo-act1",
+                "state": "live",
+                "status": {"state": "idle"},
+                "labels": {
+                    "pjp.role": "mq-worker",
+                    "pjp.mq.repo": "github.com/owner/demo-repo"
+                }
+            }),
+        );
+    });
+    repo.record_tracked_worker(TrackedWorker {
+        worker: WorkerLeaseRecord {
+            name: "pjp-mq-rel-demo-0001".to_owned(),
+            terminal: Some("t99".to_owned()),
+            space: Some("sp99".to_owned()),
+            initial_terminal: Some("t98".to_owned()),
+            worktree: None,
+            backend: Some("hc".to_owned()),
+            machine: None,
+            cli: Some(WorkerCli::Claude),
+            signed_out: Vec::new(),
+            spawned_at: at(0),
+        },
+        intent_ids: vec!["r1".to_owned()],
+        tracked_at: at(10),
+        lease_dropped_why: "版上げ PR を作成した".to_owned(),
+    })
+    .unwrap();
+    repo.take_lease(
+        Lease {
+            owner: "mq-worker:t104".to_owned(),
+            purpose: LeasePurpose::Release,
+            acquired_at: at(0),
+            expires_at: at(900),
+            reason: "作業中".to_owned(),
+            intent_ids: vec!["r2".to_owned()],
+            dispatch: None,
+            worker: Some(WorkerLeaseRecord {
+                name: "pjp-mq-rel-demo-act1".to_owned(),
+                terminal: Some("t104".to_owned()),
+                space: None,
+                initial_terminal: None,
+                worktree: None,
+                backend: Some("hc".to_owned()),
+                machine: None,
+                cli: Some(WorkerCli::Claude),
+                signed_out: Vec::new(),
+                spawned_at: at(0),
+            }),
+        },
+        at(0),
+    )
+    .unwrap()
+    .unwrap();
+
+    // --dry-run --json: 何も消さずに予定とスキップを返す
+    let (code, dry_json, err) = pjp(&f, "prune --dry-run --json");
+    assert_eq!((code, err.as_str()), (0, ""));
+    let v: Value = serde_json::from_str(dry_json.trim()).unwrap();
+    assert_eq!(v["dry_run"], true);
+    let cleaned_addrs: Vec<&str> = v["cleaned"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["terminal"].as_str())
+        .collect();
+    assert_eq!(cleaned_addrs, ["t99", "t101"]);
+    assert_eq!(v["cleaned"][0]["space_action"], "would-close");
+    assert_eq!(v["cleaned"][0]["initial_shell_closed"], "t98");
+    let skipped_reasons: Vec<(&str, &str)> = v["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["terminal"].as_str().unwrap(),
+                s["reason"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        skipped_reasons,
+        [
+            ("t102", "asking"),
+            ("t103", "working"),
+            ("t104", "active-lease")
+        ]
+    );
+    assert!(w.with(|s| s.terminals.contains_key("t99") && s.terminals.contains_key("t101")));
+
+    // --terminal の異常引数 (空文字・フラグ文字) はバッチ片付けにフォールバックせず exit 2 で拒否
+    assert_eq!(pjp_args(&f, &["prune", "--terminal", ""]).0, 2);
+    assert_eq!(pjp_args(&f, &["prune", "--terminal", "-evil"]).0, 2);
+    // 非 mq-worker 端末 (t1 は hub) は exit 1 で拒否
+    let (code, _, err) = pjp(&f, "prune --terminal t1");
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("release 専用ワーカー"), "{err}");
+    // ガード対象端末 (active lease の t104) の単体指定は exit 1 で拒否し殺さない
+    let (code, out, _) = pjp(&f, "prune --terminal t104");
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("見送り") && w.with(|s| s.terminals.contains_key("t104")));
+
+    // 単体指定 --terminal t101: 孤児ワーカー 1 件だけ片付ける
+    let (code, out, err) = pjp(&f, "prune --terminal t101");
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(!w.with(|s| s.terminals.contains_key("t101")));
+    assert!(
+        w.with(|s| s.terminals.contains_key("t99")),
+        "他端末は触らない"
+    );
+
+    // repo 指定のバッチ実行: t99 + 初期空シェル t98 + sp99 を片付け、保護対象と t1 は残す
+    let (code, out, err) = pjp(&f, &format!("prune {R}"));
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(
+        out.contains("t99") && out.contains("space も閉じた"),
+        "{out}"
+    );
+    assert!(!w.with(|s| s.terminals.contains_key("t99")));
+    assert!(!w.with(|s| s.terminals.contains_key("t98")));
+    assert_eq!(w.with(|s| s.spaces_closed.len()), 1);
+    assert!(repo.tracked_workers().unwrap().is_empty());
+    for kept in ["t1", "t102", "t103", "t104"] {
+        assert!(w.with(|s| s.terminals.contains_key(kept)), "{kept} を保護");
+    }
 }

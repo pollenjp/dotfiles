@@ -18,7 +18,7 @@ use crate::execute::{
 use crate::model::{
     BaseKind, CallerInfo, EventKind, HostWorker, Intent, IntentRecord, Lease, LeasePurpose, Level,
     MergeMethod, OutboxEvent, ReleaseMode, ReleaseWorkerConfig, RepoConfigSource, RepoKey,
-    RepoVisibility, ResolvedConfig, WORKER_MODEL_DEFAULT, WorkerBackend, WorkerCli,
+    RepoVisibility, ResolvedConfig, TrackedWorker, WORKER_MODEL_DEFAULT, WorkerBackend, WorkerCli,
     WorkerDailyView, exit_code, iso, short,
 };
 use crate::observe::{Contains, clean};
@@ -80,6 +80,9 @@ pjp mq — 同じ repo の PR の merge と release を、複数の会話から 
          今すぐ 1 手だけ進める。--dry-run は次の 1 手を出すだけ、--nonblocking はほかが進めていれば待たない
   pjp mq pause [<R> | --all] [--reason 文]                   止める (新しい merge・release を始めない)
   pjp mq resume [<R> | --all]              動かす (遮断器を閉じ、release 専用ワーカーの日次起動カウンタもリセットする)
+  pjp mq prune [<R>] [--terminal <住所>] [--dry-run] [--json]
+         完了済み・孤児の release 専用ワーカー端末と space (Orca は worktree) を安全ガード付きで一括片付けする
+         (現行 lease・working・blocked・pjp.asking 付き・ユーザー追加タブ/ペインは保護)
   pjp mq doctor [<R>]                      gh・hc・常駐・設定・置き場の点検 (<R> を渡すと、効いている設定とワーカー日次起動回数も)
   pjp mq log [<R>] [--date YYYY-MM-DD] [--tail 件数] [--json]    したことの控え
   pjp mq work                              常駐 (submit と wait が hc の裏の端末で起こす。人は打たない)
@@ -148,6 +151,7 @@ fn run(r: &dyn Runner, argv: &[String], is_tty: bool, out: &mut dyn Write) -> Re
         }
         "pause" => switch(r, rest, out, true),
         "resume" => switch(r, rest, out, false),
+        "prune" => prune_workers(r, rest, out),
         "doctor" => doctor(r, rest, out),
         "log" => log(r, rest, out),
         other => Err(Error::config(format!(
@@ -957,6 +961,16 @@ fn lease_release(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result
         } else if held.is_turn() && !p.flag("--force") {
             give_back(&store, &repo, &held, &me, now)?;
         }
+        if let Some(w) = &held.worker
+            && !w.retiring()
+        {
+            repo.record_tracked_worker(TrackedWorker {
+                worker: w.clone(),
+                intent_ids: held.intent_ids.clone(),
+                tracked_at: now,
+                lease_dropped_why: "返した".to_owned(),
+            })?;
+        }
         repo.drop_lease()?;
         store.audit(
             now,
@@ -1227,6 +1241,82 @@ fn switch(r: &dyn Runner, rest: &[String], out: &mut dyn Write, pause: bool) -> 
         crate::labels::sync_for_repo(r, &store, &repo, now);
     }
     Ok(exit::OK)
+}
+
+// dotfiles-ref.LINT.IfChange(mq-prune-cli)
+fn prune_workers(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
+    let p = Line::read(rest, &["--dry-run", "--json"], &["--terminal"])?;
+    p.none_left()?;
+    let terminal = p.value("--terminal")?.map(ToOwned::to_owned);
+    // dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-mq-sidebar/main.js:mq-prune-cli)
+    let store = Store::open(r)?;
+    let opts = crate::worker_cleanup::PruneOptions {
+        repo: p.repo.clone(),
+        terminal: terminal.clone(),
+        dry_run: p.flag("--dry-run"),
+    };
+    let report = crate::worker_cleanup::prune(r, &store, &opts, LOCK_WAIT)?;
+    let single_skipped =
+        terminal.is_some() && report.cleaned.is_empty() && !report.skipped.is_empty();
+    let failed = !report.errors.is_empty() || single_skipped;
+    if p.flag("--json") {
+        let _ = writeln!(out, "{}", report.to_json());
+        return Ok(if failed { exit::FAILURE } else { exit::OK });
+    }
+    let prefix = if report.dry_run { "(--dry-run) " } else { "" };
+    for c in &report.cleaned {
+        let target = c
+            .terminal
+            .as_deref()
+            .or(c.worktree.as_deref())
+            .unwrap_or(&c.name);
+        let repo_part = c.repo.as_deref().unwrap_or("-");
+        let action = if report.dry_run {
+            "片付け予定"
+        } else if c.already_gone {
+            "追跡を片付けた"
+        } else {
+            "片付けた"
+        };
+        let space_part = match c.space_action.as_str() {
+            "closed" => " (space も閉じた)".to_owned(),
+            "would-close" => " (space も閉じる予定)".to_owned(),
+            "removed-worktree" => " (worktree 削除)".to_owned(),
+            "would-remove-worktree" => " (worktree 削除予定)".to_owned(),
+            "kept" => format!(
+                " ({})",
+                c.space_kept_reason.as_deref().unwrap_or("space を保護")
+            ),
+            _ => String::new(),
+        };
+        let _ = writeln!(
+            out,
+            "{prefix}{repo_part}: {target} ({}) を{action}{space_part}",
+            c.name
+        );
+    }
+    for s in &report.skipped {
+        let target = s
+            .terminal
+            .as_deref()
+            .or(s.worktree.as_deref())
+            .unwrap_or(&s.name);
+        let repo_part = s.repo.as_deref().unwrap_or("-");
+        let _ = writeln!(out, "{prefix}見送り: {repo_part} {target} — {}", s.detail);
+    }
+    for e in &report.errors {
+        let target = e
+            .terminal
+            .as_deref()
+            .or(e.worktree.as_deref())
+            .unwrap_or(&e.name);
+        let repo_part = e.repo.as_deref().unwrap_or("-");
+        let _ = writeln!(out, "!! 失敗: {repo_part} {target} — {}", e.error);
+    }
+    if report.cleaned.is_empty() && report.skipped.is_empty() && report.errors.is_empty() {
+        let _ = writeln!(out, "{prefix}片付け対象の release 専用ワーカーは無い");
+    }
+    Ok(if failed { exit::FAILURE } else { exit::OK })
 }
 
 fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {

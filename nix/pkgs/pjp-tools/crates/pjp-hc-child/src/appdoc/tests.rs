@@ -628,3 +628,60 @@ fn others_lists_live_and_unknown_terminals_in_the_space() {
     let (f, _) = world(DocSim::default(), Terms::default());
     assert!(others(&Hc::new(&f), None, "sp1", Some("t1")).is_err());
 }
+
+#[test]
+fn inspect_space_reports_tabs_folder_duplicate_and_others() {
+    // 1. 通常の 1 タブ space: folder・tab_count・others が返る
+    let mut value = host_a_doc();
+    value["spaces"][0]["tabs"][0]["root"]["children"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"content": {"terminal": "t29"}, "id": "p-t29", "type": "block"}));
+    let (f, _) = world(
+        DocSim::at(value.clone(), 40),
+        Terms {
+            live: vec!["t29"],
+            ..Terms::default()
+        },
+    );
+    let hc = Hc::new(&f);
+    assert_eq!(
+        inspect_space(&hc, None, "sp1", Some("t1")),
+        Ok(SpaceInfo {
+            exists: true,
+            duplicate: false,
+            tab_count: 1,
+            folder: Some("/home/u/h".to_owned()),
+            others: Others {
+                live: vec!["t29".to_owned()],
+                unknown: vec![],
+            },
+        })
+    );
+
+    // 2. 複数タブがある space: tab_count == 2
+    let mut multi_tab = value.clone();
+    multi_tab["spaces"][0]["tabs"].as_array_mut().unwrap().push(
+        json!({"id": "tb2", "name": "user", "root": {"children": [], "id": "tb2", "type": "row"}}),
+    );
+    let (f, _) = world(DocSim::at(multi_tab, 40), Terms::default());
+    let info = inspect_space(&Hc::new(&f), None, "sp1", Some("t1")).unwrap();
+    assert_eq!(info.tab_count, 2);
+    assert!(!info.duplicate);
+
+    // 3. 同一 id の space が重複している: duplicate == true
+    let mut dup = host_a_doc();
+    let clone_sp1 = dup["spaces"][0].clone();
+    dup["spaces"].as_array_mut().unwrap().push(clone_sp1);
+    let (f, _) = world(DocSim::at(dup, 40), Terms::default());
+    let info = inspect_space(&Hc::new(&f), None, "sp1", Some("t1")).unwrap();
+    assert!(info.duplicate);
+    assert_eq!(info.tab_count, 2);
+
+    // 4. 存在しない space: exists == false
+    let (f, _) = world(DocSim::at(host_a_doc(), 40), Terms::default());
+    assert_eq!(
+        inspect_space(&Hc::new(&f), None, "nosuch", Some("t1")),
+        Ok(SpaceInfo::default())
+    );
+}

@@ -27,6 +27,7 @@ pub mod release_worker;
 pub mod store;
 pub mod who;
 pub mod worker;
+pub mod worker_cleanup;
 
 #[cfg(test)]
 mod testutil;

@@ -29,7 +29,8 @@ use crate::decide::{
 use crate::mirror::{self, MirrorKind, is_mirror_intent_id, is_prefixed_label};
 use crate::model::{
     CallerInfo, DispatchRecord, EventKind, GITHUB, Lease, LeasePurpose, MergeMethod, MirrorConfig,
-    MqConfig, OutboxEvent, ReleaseStrategy, RepoKey, ResolvedConfig, WorkerDailyView, is_full_sha,
+    MqConfig, OutboxEvent, ReleaseStrategy, RepoKey, ResolvedConfig, TrackedWorker,
+    WorkerDailyView, is_full_sha,
 };
 use crate::observe::{Contains, Observation, clean, confirm, observe, observe_workflow_runs};
 use crate::store::{LocalState, RepoStore, Store, new_id};
@@ -119,13 +120,21 @@ fn tick_inner(
         trouble,
         ..Report::default()
     };
-    apply(
+    let mirror_released = apply(
         r,
         store,
         repo,
         &state,
         config.as_ref(),
         decision,
+        now,
+        &mut report.lines,
+    )?;
+    let cleanup_retry = crate::worker_cleanup::cleanup_tracked_workers(
+        r,
+        store,
+        repo,
+        mirror_released,
         now,
         &mut report.lines,
     )?;
@@ -138,6 +147,7 @@ fn tick_inner(
     // 止めてある repo は、動かす (resume) まで見なくてよい
     let working = after.has_pending()
         || after.mirror_has_work
+        || cleanup_retry
         || after.lease.as_ref().is_some_and(|l| l.alive(now));
     report.busy = (working && !after.circuit.paused) || undelivered(repo, &after.events, now)?;
     Ok(Tick::Done(report))
@@ -331,11 +341,24 @@ fn apply(
     decision: Decision,
     now: Timestamp,
     lines: &mut Vec<String>,
-) -> Result<()> {
+) -> Result<bool> {
     let mirror_cfg = config.map(|c| &c.mirror);
+    let mut mirror_released = false;
     for action in decision.actions {
         match action {
             Action::DropLease { why } => {
+                // release 専用ワーカーの札を外す前に、release 完了後の自動片付け用に workers.json へ引き継ぐ (write-ahead)
+                if let Some(cur) = repo.lease()?
+                    && let Some(w) = cur.worker
+                    && !w.retiring()
+                {
+                    repo.record_tracked_worker(TrackedWorker {
+                        worker: w,
+                        intent_ids: cur.intent_ids,
+                        tracked_at: now,
+                        lease_dropped_why: why.clone(),
+                    })?;
+                }
                 repo.drop_lease()?;
                 store.audit(now, Some(&repo.key), "lease-drop", json!({"why": why}))?;
                 lines.push(format!("{}: 札を外した ({why})", repo.key));
@@ -377,7 +400,7 @@ fn apply(
                 release_workflow,
                 repo_url,
             } => {
-                create_tag(
+                let tagged_now = create_tag(
                     r,
                     store,
                     repo,
@@ -391,6 +414,12 @@ fn apply(
                     now,
                     lines,
                 )?;
+                if tagged_now
+                    && release_workflow.is_none()
+                    && intent_ids.iter().any(|id| is_mirror_intent_id(id))
+                {
+                    mirror_released = true;
+                }
             }
             Action::DispatchReleaseWorkflow {
                 workflow,
@@ -539,7 +568,8 @@ fn apply(
     }
     view.paused = fresh_circuit.paused;
     view.worker_daily = WorkerDailyView::resolve(&fresh_circuit, config, prev_view.as_ref(), now);
-    repo.write_view(&view)
+    repo.write_view(&view)?;
+    Ok(mirror_released)
 }
 
 /// 番の札を取る。GitHub を読んでいる間に止められた・当たる依頼が取り消された・ほかが先に札を取ったなら false (番の知らせも出さない)。
@@ -844,7 +874,7 @@ fn create_tag(
     repo_url: &str,
     now: Timestamp,
     lines: &mut Vec<String>,
-) -> Result<()> {
+) -> Result<bool> {
     let fresh = repo.load(store, now)?;
     let pending: Vec<_> = fresh
         .pending_releases()
@@ -860,7 +890,7 @@ fn create_tag(
             "{}: タグ {tag} 作成の直前に止められたか取り消されたので、作成しない",
             repo.key
         ));
-        return Ok(());
+        return Ok(false);
     }
     let outcome = create_annotated_tag(r, &repo.key, tag, commit);
     store.audit(
@@ -950,6 +980,7 @@ fn create_tag(
                     }
                 }
             }
+            Ok(true)
         }
         Err(err) => {
             lines.push(format!(
@@ -975,9 +1006,9 @@ fn create_tag(
                 }
                 lines.push(emit(store, repo, e, now)?.summary);
             }
+            Ok(false)
         }
     }
-    Ok(())
 }
 
 fn gh_api_cmd(repo: &RepoKey) -> Cmd {
