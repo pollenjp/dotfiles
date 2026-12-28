@@ -15,6 +15,8 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use pjp_core::agent_level::{self, AgentLevel};
+use pjp_core::hub_config::HubCli;
 use pjp_core::time::Timestamp;
 use pjp_core::{Error, Result};
 use pjp_hc_child::appdoc;
@@ -351,6 +353,8 @@ pub fn effective_effort_for_cli(cli: WorkerCli, effort: WorkerEffort) -> &'stati
 pub struct ResolvedHcWorker {
     pub cli: WorkerCli,
     pub cli_origin: String,
+    /// 効いている性能レベルと由来。設定に level が無く、model も effort も対応表から引いていなければ None。
+    pub level: Option<(AgentLevel, String)>,
     /// `WORKER_MODEL_DEFAULT` (`"default"`) または具体的な model ID。
     pub model: String,
     pub model_origin: String,
@@ -368,16 +372,31 @@ impl ResolvedHcWorker {
     pub fn cli_model_arg(&self) -> Option<&str> {
         (self.model != WORKER_MODEL_DEFAULT).then_some(self.model.as_str())
     }
-}
 
-/// `hc` バックエンドの release 専用ワーカー設定の点検結果。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HcWorkerInspection {
-    pub cli: Option<(WorkerCli, String)>,
-    pub model: Option<(String, String)>,
-    pub effort: WorkerEffort,
-    pub effort_origin: String,
-    pub effective_effort: &'static str,
+    /// 起こすものを 1 行で (`cli=agy・level=L2・model=…・effort=high`)。
+    fn summary(&self) -> String {
+        let level = self.level.as_ref();
+        let level = level.map_or_else(String::new, |(l, _)| format!("・level={}", l.name()));
+        format!(
+            "cli={}{level}・model={}・effort={}",
+            self.cli.name(),
+            self.model,
+            self.effective_effort
+        )
+    }
+
+    /// 控え (`pjp mq log`) の中身 `entry` に、この設定と由来を足す (設定を直した後でも、なぜその強さで起こしたかを辿れるように)。
+    fn noted_in(&self, mut entry: Value) -> Value {
+        let level = self.level.as_ref();
+        entry["cli"] = json!(self.cli.name());
+        entry["level"] = json!(level.map(|(l, _)| l.name()));
+        entry["level_origin"] = json!(level.map(|(_, why)| why));
+        entry["model"] = json!(self.model);
+        entry["model_origin"] = json!(self.model_origin);
+        entry["effort"] = json!(self.effective_effort);
+        entry["effort_origin"] = json!(self.effort_origin);
+        entry
+    }
 }
 
 /// `hc` ワーカー設定の解決に失敗した理由 (fail-closed で `escalated` に渡す)。
@@ -389,135 +408,143 @@ pub struct HcWorkerResolveError {
     pub by_hand: bool,
 }
 
-impl HcWorkerInspection {
-    /// `cli` の決まった点検の結果を、起動の設定にする。`model` がどこにも無ければ、わけと直し方を返す。
-    fn into_resolved(self) -> std::result::Result<ResolvedHcWorker, HcWorkerResolveError> {
-        let (cli, cli_origin) = self.cli.expect("cli を決めてから呼ぶ");
-        let Some((model, model_origin)) = self.model else {
-            let name = cli.name();
-            return Err(HcWorkerResolveError {
-                cli: Some(cli),
-                by_hand: false,
-                reason: format!(
-                    "release 専用ワーカー (cli={name}) の model が未指定のため自動起動できない (どの model を使ってよいか確認し、~/.config/pjp/mq.toml の [release.worker].model に cli と同じ表で書く (cli の無い表の model は使わない) か、~/.config/pjp/hub.toml の [child.{name}].model に設定する。CLI 既定モデルでよければ model = \"{WORKER_MODEL_DEFAULT}\" を明示する)"
-                ),
-            });
-        };
-        Ok(ResolvedHcWorker {
-            cli,
-            cli_origin,
-            model,
-            model_origin,
-            effort: self.effort,
-            effort_origin: self.effort_origin,
-            effective_effort: self.effective_effort,
-            program: None,
-        })
-    }
-}
-
-/// `MqConfig` の `[release.worker]` と `hub.toml` の `[child]` / `[child.<cli>]` を突き合わせて `hc` ワーカー設定を点検する。
+/// 設定 (`[release.worker]` か `hub.toml` の `[child].default_cli`) に書いてある CLI で起こすときの設定。CLI がどこにも無ければ None。
 pub fn inspect_hc_worker_with_rules(
     worker: &ReleaseWorkerConfig,
     origins: Option<&BTreeMap<&'static str, String>>,
     hub_rules: &ChildRules,
-) -> HcWorkerInspection {
-    let cli = if let Some(c) = worker.cli {
-        let origin = origins
-            .and_then(|o| o.get("release.worker.cli"))
-            .cloned()
-            .unwrap_or_else(|| "mq.toml の [release.worker].cli".to_owned());
-        Some((c, origin))
-    } else {
-        hub_rules.default_cli.map(|c| {
-            (
-                worker_cli_from_child(c),
-                "hub.toml の [child].default_cli".to_owned(),
-            )
-        })
+) -> Option<ResolvedHcWorker> {
+    let (cli, origin) = match worker.cli {
+        Some(c) => (c, origin_of(origins, "release.worker.cli")),
+        None => (
+            worker_cli_from_child(hub_rules.default_cli?),
+            "hub.toml の [child].default_cli".to_owned(),
+        ),
     };
+    Some(resolve_for(worker, origins, hub_rules, cli, origin))
+}
 
-    let model = if let Some(m) = worker.model.as_deref().filter(|s| !s.trim().is_empty()) {
-        let origin = origins
-            .and_then(|o| o.get("release.worker.model"))
-            .cloned()
-            .unwrap_or_else(|| "mq.toml の [release.worker].model".to_owned());
-        Some((m.to_owned(), origin))
-    } else if let Some((c, _)) = &cli {
-        hub_rules
-            .model_for(child_cli_from_worker(*c))
-            .filter(|(m, _)| !m.trim().is_empty())
-            .map(|(m, why)| (m.to_owned(), why))
-    } else {
-        None
-    };
+/// 設定のキー `key` (`release.worker.…`) の由来。`origins` に無ければ (3 段階の解決を通していない)、書く所の名前。
+fn origin_of(origins: Option<&BTreeMap<&'static str, String>>, key: &str) -> String {
+    origins
+        .and_then(|o| o.get(key))
+        .cloned()
+        .unwrap_or_else(|| key.replace("release.worker.", "mq.toml の [release.worker]."))
+}
 
-    let (desired_effort, desired_origin) = if worker.effort_explicit {
-        let origin = origins
-            .and_then(|o| o.get("release.worker.effort"))
-            .cloned()
-            .unwrap_or_else(|| "mq.toml の [release.worker].effort".to_owned());
-        (worker.effort, origin)
-    } else if let Some((c, _)) = &cli
-        && let Some((e, why)) = hub_rules.default_effort_for(child_cli_from_worker(*c))
-    {
-        (
-            WorkerEffort::from_name(e).unwrap_or(WorkerEffort::High),
-            why,
-        )
-    } else if cli.is_none()
-        && let Some(e) = hub_rules.default_effort.as_deref()
-    {
-        (
-            WorkerEffort::from_name(e).unwrap_or(WorkerEffort::High),
-            "hub.toml の [child].default_effort".to_owned(),
-        )
-    } else {
-        (WorkerEffort::High, "組み込み既定".to_owned())
-    };
+/// `cli` で起こすときの model と effort を決める。
+///
+/// - 設定の level は、`cli` の列から引く。直に書いた model はそれより強い所のもので、直に書いた effort とは低い方を使う
+/// - level が無ければ、`hub.toml` の `[child]` の model と effort。それも無い model は既定のレベルから引き、effort も同じ段から引く。model を直に
+///   書いたときの effort の既定は、段の effort (別の model のための値) でなく `high`
+/// - `hub.toml` の `max_effort` の上限と CLI の制約は、どれにも効く。表から引いた model は、最後の effort に名前を合わせる
+fn resolve_for(
+    worker: &ReleaseWorkerConfig,
+    origins: Option<&BTreeMap<&'static str, String>>,
+    hub_rules: &ChildRules,
+    cli: WorkerCli,
+    cli_origin: String,
+) -> ResolvedHcWorker {
+    let child = child_cli_from_worker(cli);
+    let column = HubCli::from(child);
+    let said = |key: &str| origin_of(origins, key);
+    let written = worker.level.map(|l| (l, said("release.worker.level")));
 
-    let cap_info = match &cli {
-        Some((c, _)) => hub_rules.max_effort_for(child_cli_from_worker(*c)),
+    let named = match worker.model.as_deref() {
+        Some(m) => Some((m.to_owned(), said("release.worker.model"))),
+        None if written.is_some() => None,
         None => hub_rules
-            .max_effort
-            .as_deref()
-            .map(|e| (e, "hub.toml の [child].max_effort".to_owned())),
+            .model_for(child)
+            .map(|(m, why)| (m.to_owned(), why)),
+    }
+    .filter(|(m, _)| !m.trim().is_empty());
+
+    let level = written.as_ref().map_or(AgentLevel::DEFAULT, |(l, _)| *l);
+    let cell = hub_rules.levels.get(level, column);
+    let looked_up = |how: &str| {
+        let at = match cell.builtin {
+            None => String::new(),
+            Some(_) => format!("。{}", agent_level::origin(level, column)),
+        };
+        format!("level={} から、対応表で{how}{at}", level.name())
     };
-    let (effort, effort_origin) = if let Some((cap, cap_why)) = cap_info {
-        let (capped_str, was_capped) = cap_effort(desired_effort.name(), cap);
-        if was_capped {
-            (
-                WorkerEffort::from_name(capped_str).unwrap_or(desired_effort),
-                format!(
-                    "{cap_why} ({capped_str}) で上限キャップ (元: {})",
-                    desired_effort.name()
-                ),
-            )
-        } else {
-            (desired_effort, desired_origin)
+    let level_effort = WorkerEffort::from_name(&cell.strength.effort).unwrap_or(WorkerEffort::High);
+
+    let from_table = named.is_none();
+    let direct = worker
+        .effort_explicit
+        .then(|| (worker.effort, said("release.worker.effort")));
+    let (desired, desired_origin) = match (direct, &written) {
+        (Some(own), None) => own,
+        (Some((e, why)), Some(_)) if worker.effort_over_level || e == level_effort => (e, why),
+        (Some((e, why)), Some((l, _))) if e < level_effort => {
+            let (l, higher) = (l.name(), level_effort.name());
+            (e, format!("{why}。level={l} の {higher} より低い"))
         }
-    } else {
-        (desired_effort, desired_origin)
+        (Some((e, why)), Some(_)) => {
+            let from = looked_up("引いた");
+            (
+                level_effort,
+                format!("{from}。{why} の {} より低い", e.name()),
+            )
+        }
+        (None, Some(_)) => (level_effort, looked_up("引いた")),
+        (None, None) => match hub_rules.default_effort_for(child) {
+            Some((e, why)) => (
+                WorkerEffort::from_name(e).unwrap_or(WorkerEffort::High),
+                why,
+            ),
+            None if from_table => (level_effort, looked_up("引いた")),
+            None => (WorkerEffort::High, "組み込み既定".to_owned()),
+        },
     };
 
-    let effective_effort = match &cli {
-        Some((c, _)) => effective_effort_for_cli(*c, effort),
-        None => effort.name(),
-    };
+    let (mut effort, mut effort_origin) = (desired, desired_origin);
+    if let Some((cap, cap_why)) = hub_rules.max_effort_for(child)
+        && let (capped, true) = cap_effort(desired.name(), cap)
+    {
+        effort = WorkerEffort::from_name(capped).unwrap_or(desired);
+        effort_origin = format!(
+            "{cap_why} ({capped}) で上限キャップ (元: {})",
+            desired.name()
+        );
+    }
+    let mut effective_effort = effective_effort_for_cli(cli, effort);
 
-    HcWorkerInspection {
+    let (model, model_origin) = named.unwrap_or_else(|| {
+        let fitted = hub_rules
+            .levels
+            .fit(column, &cell.strength, effective_effort);
+        if fitted.effort != effective_effort {
+            effort_origin = format!(
+                "{}。{effort_origin} の {effective_effort} は、この model に無い",
+                looked_up("引いた")
+            );
+            effort = level_effort;
+            effective_effort = effective_effort_for_cli(cli, effort);
+        }
+        let how = if fitted.model == cell.strength.model {
+            "引いた"
+        } else {
+            "引き、名前を effort に合わせた"
+        };
+        (fitted.model, looked_up(how))
+    });
+    ResolvedHcWorker {
         cli,
+        cli_origin,
+        level: written.or_else(|| from_table.then(|| (level, "既定".to_owned()))),
         model,
+        model_origin,
         effort,
         effort_origin,
         effective_effort,
+        program: None,
     }
 }
 
 /// 自動で探して選んだ CLI の由来の名前。
 pub const FOUND_ORIGIN: &str = "自動で探した";
-/// 自動で探して選んだ CLI に使う、既定の model の由来の名前。
-const SELECTOR_ORIGIN: &str = "agent-selector の既定";
 
 /// 使える CLI を探したときの、CLI 1 つの結果。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -574,31 +601,24 @@ pub fn search_clis(
         .collect())
 }
 
-/// 探して選んだ `cli` で起こすときの設定 ([`inspect_hc_worker_with_rules`] と同じ段で決め、model が無ければ agent-selector の既定)。
+/// 探して選んだ `cli` で起こすときの設定。
 pub fn inspect_found_worker(
     worker: &ReleaseWorkerConfig,
     origins: Option<&BTreeMap<&'static str, String>>,
     hub_rules: &ChildRules,
     cli: WorkerCli,
-) -> HcWorkerInspection {
-    let with_cli = ReleaseWorkerConfig {
-        cli: Some(cli),
-        ..worker.clone()
-    };
-    let mut insp = inspect_hc_worker_with_rules(&with_cli, origins, hub_rules);
-    insp.cli = Some((cli, FOUND_ORIGIN.to_owned()));
-    insp.model
-        .get_or_insert_with(|| (cli.selector_model().to_owned(), SELECTOR_ORIGIN.to_owned()));
-    insp
+) -> ResolvedHcWorker {
+    resolve_for(worker, origins, hub_rules, cli, FOUND_ORIGIN.to_owned())
 }
 
 /// `hc` ワーカーに使う CLI・model・effort を決める。`signed_out` は、起動した後にログインが切れていると分かった CLI で、もう選ばない。
 ///
-/// cli を指定していれば (`hub.toml` の既定の CLI も) それを使い、使えるかは探らない。どこにも無ければ、使える CLI を順に探す。`hub.toml` の
-/// 構文エラーと、指定した CLI の model がどこにも無いときは、起動しない。
+/// cli を指定していれば (`hub.toml` の既定の CLI も) それを使い、使えるかは探らない。どこにも無ければ、使える CLI を順に探す。`hub.toml` に
+/// 誤りがあれば起動しない。
 pub fn choose_hc_worker(
     r: &dyn Runner,
     worker: &ReleaseWorkerConfig,
+    origins: Option<&BTreeMap<&'static str, String>>,
     signed_out: &[WorkerCli],
 ) -> std::result::Result<ResolvedHcWorker, HcWorkerResolveError> {
     let (_hub_path, _table, hub_rules) = load_hub_child(r).map_err(|e| HcWorkerResolveError {
@@ -609,23 +629,22 @@ pub fn choose_hc_worker(
             clean(e.message(), 200)
         ),
     })?;
-    let insp = inspect_hc_worker_with_rules(worker, None, &hub_rules);
     let unusable = |cli: Option<WorkerCli>, reason: String| HcWorkerResolveError {
         cli,
         reason,
         by_hand: true,
     };
-    if let Some((cli, _)) = &insp.cli {
-        if signed_out.contains(cli) {
+    if let Some(given) = inspect_hc_worker_with_rules(worker, origins, &hub_rules) {
+        if signed_out.contains(&given.cli) {
             return Err(unusable(
-                Some(*cli),
+                Some(given.cli),
                 format!(
                     "release 専用ワーカーに指定した CLI ({}) は、起動した後にログインが切れていると分かった",
-                    cli.name()
+                    given.cli.name()
                 ),
             ));
         }
-        return insp.into_resolved();
+        return Ok(given);
     }
     let found = search_clis(r, worker.machine.as_deref(), signed_out).map_err(|e| {
         unusable(
@@ -648,9 +667,10 @@ pub fn choose_hc_worker(
             ),
         ));
     };
-    let mut resolved = inspect_found_worker(worker, None, &hub_rules, cli).into_resolved()?;
-    resolved.program = Some(program);
-    Ok(resolved)
+    Ok(ResolvedHcWorker {
+        program: Some(program),
+        ..inspect_found_worker(worker, origins, &hub_rules, cli)
+    })
 }
 
 /// 起動 argv の頭 (実行ファイルまで)。探して見つけた CLI はそのパスで起こし、claude なら、確かめたのと同じ素の claude になるよう、core の env に
@@ -872,6 +892,7 @@ pub fn spawn(
     store: &Store,
     repo: &RepoStore,
     plan: &ReleaseWorkerPlan,
+    origins: Option<&BTreeMap<&'static str, String>>,
     now: Timestamp,
     lines: &mut Vec<String>,
 ) -> Result<()> {
@@ -930,7 +951,7 @@ pub fn spawn(
             None
         }
         ResolvedBackend::Hc => {
-            let chosen = choose_hc_worker(r, &plan.worker, &[]);
+            let chosen = choose_hc_worker(r, &plan.worker, origins, &[]);
             if called_off(&repo.load(store, now)?, &plan.intent_ids) {
                 lines.push(not_started);
                 return Ok(());
@@ -1159,30 +1180,25 @@ fn spawn_hc(
                 now,
                 Some(&repo.key),
                 "spawn-release-worker",
-                json!({
+                resolved.noted_in(json!({
                     "ok": true,
                     "backend": ResolvedBackend::Hc.name(),
                     "name": name,
                     "terminal": addr,
                     "space": space,
                     "cwd": worker_dir,
-                    "cli": resolved.cli.name(),
-                    "model": resolved.model,
-                    "effort": resolved.effective_effort,
                     "machine": plan.worker.machine,
                     "prs": plan.prs,
                     "max_level": plan.max_level.name(),
                     "base_tag": plan.base_tag,
                     "daily_count": daily_count,
                     "daily_limit": limit,
-                }),
+                })),
             )?;
             lines.push(format!(
-                "{}: release 専用ワーカー {addr} を起動した (cli={}・model={}・effort={}・日次 {daily_count}/{limit})",
+                "{}: release 専用ワーカー {addr} を起動した ({}・日次 {daily_count}/{limit})",
                 repo.key,
-                resolved.cli.name(),
-                resolved.model,
-                resolved.effective_effort,
+                resolved.summary(),
             ));
         }
         SpawnOutcome::TimedOut => {
@@ -1191,19 +1207,16 @@ fn spawn_hc(
                 now,
                 Some(&repo.key),
                 "spawn-release-worker",
-                json!({
+                resolved.noted_in(json!({
                     "ok": false,
                     "timed_out": true,
                     "backend": ResolvedBackend::Hc.name(),
                     "name": name,
                     "space": space,
                     "cwd": worker_dir,
-                    "cli": resolved.cli.name(),
-                    "model": resolved.model,
-                    "effort": resolved.effective_effort,
                     "daily_count": daily_count,
                     "daily_limit": limit,
-                }),
+                })),
             )?;
             lines.push(format!(
                 "{}: release 専用ワーカーの起動応答が時間切れ (二重起動を防ぐため札を残して待つ)",
@@ -1262,19 +1275,16 @@ fn finish_hc_failure(
         now,
         Some(&repo.key),
         "spawn-release-worker",
-        json!({
+        resolved.noted_in(json!({
             "ok": false,
             "timed_out": false,
             "backend": ResolvedBackend::Hc.name(),
             "name": name,
             "cwd": cwd,
-            "cli": resolved.cli.name(),
-            "model": resolved.model,
-            "effort": resolved.effective_effort,
             "error": err_msg,
             "daily_count": daily_count,
             "daily_limit": limit,
-        }),
+        })),
     )?;
     let why = format!("release 専用ワーカーを起動できなかった ({err_msg})");
     emit_spawn_escalation(store, repo, plan, &why, now, lines)
@@ -1534,6 +1544,7 @@ pub fn replace(
     store: &Store,
     repo: &RepoStore,
     plan: Option<&ReleaseWorkerPlan>,
+    origins: Option<&BTreeMap<&'static str, String>>,
     lines: &mut Vec<String>,
 ) -> Result<()> {
     let Some(seen) = repo.lease()?.and_then(|l| l.worker) else {
@@ -1595,7 +1606,7 @@ pub fn replace(
         let why = "ログインの切れた release 専用ワーカーを片付けた (今の設定では起こし直せない)";
         return store.audit(now, Some(&repo.key), "lease-drop", json!({"why": why}));
     };
-    let next = choose_hc_worker(r, &plan.worker, &old.signed_out).and_then(|resolved| {
+    let next = choose_hc_worker(r, &plan.worker, origins, &old.signed_out).and_then(|resolved| {
         let prompt = build_prompt(plan).map_err(|e| HcWorkerResolveError {
             cli: Some(resolved.cli),
             by_hand: false,
@@ -1760,10 +1771,13 @@ mod tests {
     //! - 端末名と CLI 引数 (claude / agy / codex の model・effort・"default"・max→xhigh 丸め) が規約どおりに組まれる
     //! - cli がどこにも無ければ、使える CLI を claude → agy → codex の順に探す (起動後にログイン切れと分かった CLI は飛ばす)。cli を指定
     //!   したら探らず、別の CLI へも移らない
-    //! - `hc` ワーカー解決が `mq.toml` → `hub.toml` `[child]` / `[child.<cli>]` の順で解決し、指定した CLI の model 未指定・`hub.toml` 構文エラーは
+    //! - `hc` ワーカー解決が `mq.toml` → `hub.toml` `[child]` / `[child.<cli>]` → 既定のレベルの順で解決し、`hub.toml` 構文エラーは
     //!   fail-closed で拒否する
+    //! - level は起こす CLI の列から引き、直の effort や上限で effort が下がれば、名前に effort を含む model も合わせる
 
     use std::collections::BTreeSet;
+
+    use pjp_core::agent_level::AgentLevel;
 
     use super::*;
     use crate::decide::{Action, decide};
@@ -2008,7 +2022,8 @@ mod tests {
 
         // 1. CLI 未指定かつ hub.toml 無し → 探しても使える CLI が無ければ、起動しない
         let w1 = World::default();
-        let err = choose_hc_worker(&w1.fake(), &ReleaseWorkerConfig::default(), &[]).unwrap_err();
+        let err =
+            choose_hc_worker(&w1.fake(), &ReleaseWorkerConfig::default(), None, &[]).unwrap_err();
         assert_eq!((err.cli, err.by_hand), (None, true));
         assert!(
             err.reason.contains("claude: 無い・agy: 無い・codex: 無い"),
@@ -2018,23 +2033,18 @@ mod tests {
         // 2. hub.toml の default_cli = "inherit" は未指定扱いで、同じく探す
         let f2 = w1.fake();
         write_hub(&f2, "[child]\ndefault_cli = \"inherit\"\n");
-        let err = choose_hc_worker(&f2, &ReleaseWorkerConfig::default(), &[]).unwrap_err();
+        let err = choose_hc_worker(&f2, &ReleaseWorkerConfig::default(), None, &[]).unwrap_err();
         assert_eq!((err.cli, err.by_hand), (None, true));
 
-        // 3. CLI は mq.toml にあるが model がどこにも無い → fail-closed で確認手順を案内
+        // 3. CLI は mq.toml にあるが model がどこにも無い → 止めずに、既定のレベルから引く
         let f3 = Fake::quiet();
         let w_cli = ReleaseWorkerConfig {
             cli: Some(WorkerCli::Agy),
             ..ReleaseWorkerConfig::default()
         };
-        let err = choose_hc_worker(&f3, &w_cli, &[]).unwrap_err();
-        assert_eq!((err.cli, err.by_hand), (Some(WorkerCli::Agy), false));
-        assert!(
-            err.reason.contains("[release.worker].model")
-                && err.reason.contains("[child.agy].model")
-                && err.reason.contains("model = \"default\""),
-            "{err:?}"
-        );
+        let res = choose_hc_worker(&f3, &w_cli, None, &[]).unwrap();
+        assert_eq!((res.cli, res.program), (WorkerCli::Agy, None));
+        assert_eq!(res.model, "gemini-4-neon-high");
 
         // 4. hub.toml 構文エラー → mq.toml に全部あっても無視せず fail-closed
         let f4 = Fake::quiet();
@@ -2044,7 +2054,7 @@ mod tests {
             model: Some("gemini-4-neon-high".to_owned()),
             ..ReleaseWorkerConfig::default()
         };
-        let err = choose_hc_worker(&f4, &w_full, &[]).unwrap_err();
+        let err = choose_hc_worker(&f4, &w_full, None, &[]).unwrap_err();
         assert!(err.reason.contains("hub.toml"), "{err:?}");
 
         // 5. hub.toml から CLI・model・default_effort・max_effort を解決 (mq.toml 側 effort 未明示時)
@@ -2062,7 +2072,7 @@ model = "gemini-4-neon-xhigh"
 default_effort = "xhigh"
 "#,
         );
-        let res = choose_hc_worker(&f5, &ReleaseWorkerConfig::default(), &[]).unwrap();
+        let res = choose_hc_worker(&f5, &ReleaseWorkerConfig::default(), None, &[]).unwrap();
         assert_eq!(res.cli, WorkerCli::Agy);
         assert_eq!(res.model, "gemini-4-neon-xhigh");
         assert_eq!(res.cli_model_arg(), Some("gemini-4-neon-xhigh"));
@@ -2094,7 +2104,7 @@ default_effort = "medium"
             effort_explicit: true,
             ..ReleaseWorkerConfig::default()
         };
-        let res = choose_hc_worker(&f6, &w_exp, &[]).unwrap();
+        let res = choose_hc_worker(&f6, &w_exp, None, &[]).unwrap();
         assert_eq!(res.cli, WorkerCli::Claude);
         assert_eq!(res.model, "claude-opus-5-6");
         assert_eq!(res.effort, WorkerEffort::Xhigh);
@@ -2106,13 +2116,248 @@ default_effort = "medium"
             model: Some(WORKER_MODEL_DEFAULT.to_owned()),
             ..ReleaseWorkerConfig::default()
         };
-        let res = choose_hc_worker(&f6, &w_ov, &[]).unwrap();
+        let res = choose_hc_worker(&f6, &w_ov, None, &[]).unwrap();
         assert_eq!(res.cli, WorkerCli::Codex);
         assert_eq!(res.model, WORKER_MODEL_DEFAULT);
         assert_eq!(res.cli_model_arg(), None);
         // [child.codex] に default_effort 無し → [child].default_effort = low
         assert_eq!(res.effort, WorkerEffort::Low);
         assert_eq!(res.effective_effort, "low");
+    }
+
+    /// `hub` (hub.toml の中身) のマシンで、`cli` を起こすときの設定。
+    fn resolved(worker: &ReleaseWorkerConfig, hub: &str, cli: WorkerCli) -> ResolvedHcWorker {
+        use pjp_hc_child::child::rules::parse_child_rules;
+
+        let table: toml::Table = toml::from_str(hub).unwrap();
+        let rules = parse_child_rules(Some(&table), std::path::Path::new("hub.toml")).unwrap();
+        let worker = ReleaseWorkerConfig {
+            cli: Some(cli),
+            ..worker.clone()
+        };
+        inspect_hc_worker_with_rules(&worker, None, &rules).unwrap()
+    }
+
+    /// 起こすときの (model, effort)。
+    fn launch(w: &ResolvedHcWorker) -> (&str, &str) {
+        (&w.model, w.effective_effort)
+    }
+
+    fn at_level(level: AgentLevel) -> ReleaseWorkerConfig {
+        ReleaseWorkerConfig {
+            level: Some(level),
+            ..ReleaseWorkerConfig::default()
+        }
+    }
+
+    fn with_effort(effort: WorkerEffort, base: ReleaseWorkerConfig) -> ReleaseWorkerConfig {
+        ReleaseWorkerConfig {
+            effort,
+            effort_explicit: true,
+            ..base
+        }
+    }
+
+    #[test]
+    fn a_worker_without_model_starts_at_l2() {
+        let nothing = ReleaseWorkerConfig::default();
+        for (cli, want) in [
+            (WorkerCli::Claude, ("claude-opus-5-6", "high")),
+            (WorkerCli::Agy, ("gemini-4-neon-high", "high")),
+            (WorkerCli::Codex, ("gpt-6.3-astra", "medium")),
+        ] {
+            let w = resolved(&nothing, "", cli);
+            assert_eq!(launch(&w), want);
+            assert_eq!(w.level, Some((AgentLevel::L2, "既定".to_owned())));
+            for origin in [&w.model_origin, &w.effort_origin] {
+                assert_eq!(origin, "level=L2 から、対応表で引いた");
+            }
+        }
+        // model だけを直に書いたら、effort の既定は表の段でなく high。表から引いたものは無い
+        let named = ReleaseWorkerConfig {
+            model: Some("gpt-5-codex".to_owned()),
+            ..ReleaseWorkerConfig::default()
+        };
+        let w = resolved(&named, "", WorkerCli::Codex);
+        assert_eq!(launch(&w), ("gpt-5-codex", "high"));
+        assert_eq!(w.level, None);
+        let w = resolved(
+            &nothing,
+            "[child.codex]\nmodel = \"gpt-5-codex\"\n",
+            WorkerCli::Codex,
+        );
+        assert_eq!(launch(&w), ("gpt-5-codex", "high"));
+        // effort だけを直に書いたら、model は既定のレベルから
+        let w = resolved(
+            &with_effort(WorkerEffort::High, nothing),
+            "",
+            WorkerCli::Codex,
+        );
+        assert_eq!(launch(&w), ("gpt-6.3-astra", "high"));
+    }
+
+    #[test]
+    fn the_level_is_looked_up_for_the_cli_that_runs() {
+        use crate::testutil::World;
+
+        for (level, cli, want) in [
+            (
+                AgentLevel::L1,
+                WorkerCli::Claude,
+                ("claude-opus-5-6", "medium"),
+            ),
+            (
+                AgentLevel::L3,
+                WorkerCli::Claude,
+                ("claude-opus-5-6", "max"),
+            ),
+            (
+                AgentLevel::L3,
+                WorkerCli::Agy,
+                ("gemini-4-neon-xhigh", "xhigh"),
+            ),
+            (AgentLevel::L3, WorkerCli::Codex, ("gpt-6.3-astra", "high")),
+            (
+                AgentLevel::L4,
+                WorkerCli::Claude,
+                ("claude-fable-5-2", "max"),
+            ),
+        ] {
+            assert_eq!(launch(&resolved(&at_level(level), "", cli)), want);
+        }
+        // 探して選んだ CLI でも、起動した後のログイン切れで替えた CLI でも、その CLI の列から
+        let w = World::default();
+        let f = w.fake();
+        w.clis(Some(true), Some(true), Some(true));
+        let worker = at_level(AgentLevel::L3);
+        let first = choose_hc_worker(&f, &worker, None, &[]).unwrap();
+        assert_eq!(launch(&first), ("claude-opus-5-6", "max"));
+        let next = choose_hc_worker(&f, &worker, None, &[WorkerCli::Claude]).unwrap();
+        assert_eq!(launch(&next), ("gemini-4-neon-xhigh", "xhigh"));
+        let last =
+            choose_hc_worker(&f, &worker, None, &[WorkerCli::Claude, WorkerCli::Agy]).unwrap();
+        assert_eq!(launch(&last), ("gpt-6.3-astra", "high"));
+    }
+
+    #[test]
+    fn the_lower_of_effort_and_level_wins_and_the_name_follows() {
+        use WorkerEffort::{High, Low, Max, Medium};
+
+        for (name, worker, hub, cli, want) in [
+            (
+                "直の effort が低ければ、model の名前も合わせる",
+                with_effort(High, at_level(AgentLevel::L3)),
+                "",
+                WorkerCli::Agy,
+                ("gemini-4-neon-high", "high"),
+            ),
+            (
+                "level の effort が低ければ、そちら",
+                with_effort(Max, at_level(AgentLevel::L1)),
+                "",
+                WorkerCli::Claude,
+                ("claude-opus-5-6", "medium"),
+            ),
+            (
+                "level より強い所の effort は、level で下げない",
+                ReleaseWorkerConfig {
+                    effort_over_level: true,
+                    ..with_effort(Max, at_level(AgentLevel::L1))
+                },
+                "",
+                WorkerCli::Claude,
+                ("claude-opus-5-6", "max"),
+            ),
+            (
+                "hub.toml の上限は、どれにも効く",
+                at_level(AgentLevel::L4),
+                "[child]\nmax_effort = \"medium\"\n",
+                WorkerCli::Agy,
+                ("gemini-4-carbon-medium", "medium"),
+            ),
+            (
+                "既定のレベルから引いた model も、上限に合わせる",
+                ReleaseWorkerConfig::default(),
+                "[child.agy]\nmax_effort = \"low\"\n",
+                WorkerCli::Agy,
+                ("gemini-4-neon-low", "low"),
+            ),
+            (
+                "hub.toml の既定の effort にも合わせる",
+                ReleaseWorkerConfig::default(),
+                "[child]\ndefault_effort = \"low\"\n",
+                WorkerCli::Agy,
+                ("gemini-4-neon-low", "low"),
+            ),
+            (
+                "上げるのは、表にある名前まで (agy に max は無い)",
+                with_effort(Max, ReleaseWorkerConfig::default()),
+                "",
+                WorkerCli::Agy,
+                ("gemini-4-neon-xhigh", "xhigh"),
+            ),
+            (
+                "表に無い水準へは上げず、表の組のまま",
+                ReleaseWorkerConfig {
+                    effort_over_level: true,
+                    ..with_effort(Max, at_level(AgentLevel::L4))
+                },
+                "",
+                WorkerCli::Agy,
+                ("gemini-4-carbon-high", "high"),
+            ),
+            (
+                "直に書いた model の名前は替えない",
+                ReleaseWorkerConfig {
+                    model: Some("gemini-4-neon-xhigh".to_owned()),
+                    ..with_effort(Medium, ReleaseWorkerConfig::default())
+                },
+                "",
+                WorkerCli::Agy,
+                ("gemini-4-neon-xhigh", "medium"),
+            ),
+            (
+                "直の model と、別の所の level",
+                ReleaseWorkerConfig {
+                    model: Some("claude-sonnet-5-6".to_owned()),
+                    ..at_level(AgentLevel::L1)
+                },
+                "",
+                WorkerCli::Claude,
+                ("claude-sonnet-5-6", "medium"),
+            ),
+            (
+                "直の effort が同じなら、そのまま",
+                with_effort(Low, at_level(AgentLevel::L1)),
+                "",
+                WorkerCli::Codex,
+                ("gpt-6.3-astra", "low"),
+            ),
+        ] {
+            let w = resolved(&worker, hub, cli);
+            assert_eq!(launch(&w), want, "{name}: {w:?}");
+            // 起こすときの引数も同じ effort (`effort` から組み立てる)
+            let argv = worker_cli_argv(cli, w.cli_model_arg(), w.effort, "x");
+            assert!(argv.iter().any(|a| a.contains(want.1)), "{name}: {argv:?}");
+        }
+    }
+
+    #[test]
+    fn the_hub_table_and_its_defaults() {
+        const HUB: &str = "[levels.L2]\nagy = { model = \"gemini-4-hydrogen-high\", effort = \"high\" }\n\
+             [child.agy]\nmodel = \"gemini-3-pro\"\ndefault_effort = \"low\"\n";
+        // level が無ければ、hub.toml の model と effort が既定のレベルより先
+        let w = resolved(&ReleaseWorkerConfig::default(), HUB, WorkerCli::Agy);
+        assert_eq!(launch(&w), ("gemini-3-pro", "low"));
+        assert_eq!(w.level, None);
+        // level があれば level。この PC で上書きしたマスなら、その場所を由来に出す
+        let w = resolved(&at_level(AgentLevel::L2), HUB, WorkerCli::Agy);
+        assert_eq!(launch(&w), ("gemini-4-hydrogen-high", "high"));
+        assert_eq!(
+            w.model_origin,
+            "level=L2 から、対応表で引いた。hub.toml の [levels.L2].agy"
+        );
+        assert_eq!(w.level.unwrap().1, "mq.toml の [release.worker].level");
     }
 
     #[test]
@@ -2123,7 +2368,7 @@ default_effort = "medium"
         let f = w.fake();
         let auto = ReleaseWorkerConfig::default();
         let choose = |worker: &ReleaseWorkerConfig, signed_out: &[WorkerCli]| {
-            choose_hc_worker(&f, worker, signed_out)
+            choose_hc_worker(&f, worker, None, signed_out)
         };
         let short = |c: &ResolvedHcWorker| (c.cli, c.model.clone(), c.program.clone());
         let found = |cli: WorkerCli, model: &str| {
@@ -2131,7 +2376,7 @@ default_effort = "medium"
             (cli, model.to_owned(), Some(program))
         };
 
-        // 使える最初の CLI を、agent-selector の既定の model と、見つけた実行ファイルで
+        // 使える最初の CLI を、既定のレベルの model と、見つけた実行ファイルで
         w.clis(Some(true), Some(true), Some(true));
         let got = choose(&auto, &[]).unwrap();
         assert_eq!(short(&got), found(WorkerCli::Claude, "claude-opus-5-6"));
@@ -2167,7 +2412,7 @@ default_effort = "medium"
             "{e:?}"
         );
 
-        // hub.toml の CLI ごとの model と effort は、既定の model より先。cli の無い "default" はどの CLI にも効く
+        // hub.toml の CLI ごとの model と effort は、既定のレベルより先。cli の無い "default" はどの CLI にも効く
         std::fs::create_dir_all(f.config()).unwrap();
         std::fs::write(
             f.config().join("hub.toml"),
@@ -2211,7 +2456,7 @@ default_effort = "medium"
             ..ReleaseWorkerConfig::default()
         };
         // 使えるかは見ない (何も入っていないことになっていても、指定どおりに起こす)
-        let got = choose_hc_worker(&f, &given, &[]).unwrap();
+        let got = choose_hc_worker(&f, &given, None, &[]).unwrap();
         assert_eq!((got.cli, got.program), (WorkerCli::Agy, None));
         // hub.toml の既定の CLI も、指定のうち
         std::fs::create_dir_all(f.config()).unwrap();
@@ -2220,12 +2465,12 @@ default_effort = "medium"
             "[child]\ndefault_cli = \"codex\"\n[child.codex]\nmodel = \"default\"\n",
         )
         .unwrap();
-        let by_hub = choose_hc_worker(&f, &ReleaseWorkerConfig::default(), &[]).unwrap();
+        let by_hub = choose_hc_worker(&f, &ReleaseWorkerConfig::default(), None, &[]).unwrap();
         assert_eq!((by_hub.cli, by_hub.program), (WorkerCli::Codex, None));
 
         // ログイン切れと分かっても、別の CLI へは移らない
         w.clis(Some(true), Some(true), Some(true));
-        let e = choose_hc_worker(&f, &given, &[WorkerCli::Agy]).unwrap_err();
+        let e = choose_hc_worker(&f, &given, None, &[WorkerCli::Agy]).unwrap_err();
         assert!(e.by_hand, "{e:?}");
         assert!(
             e.reason.contains("指定した CLI (agy)") && e.reason.contains("ログインが切れている"),

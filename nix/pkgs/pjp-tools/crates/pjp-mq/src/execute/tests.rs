@@ -1109,7 +1109,7 @@ fn bump_pr_release_worker_falls_back_without_space_and_escalates_on_hc_failure()
 }
 
 #[test]
-fn bump_pr_release_worker_hub_toml_integration_and_missing_escalation() {
+fn bump_pr_release_worker_hub_toml_integration_and_default_level() {
     let write_cfg = |f: &Fake, name: &str, body: &str| {
         let path = f.config().join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1146,26 +1146,61 @@ fn bump_pr_release_worker_hub_toml_integration_and_missing_escalation() {
     b1.tick(&f1);
     assert!(w1.with(|s| s.runs.is_empty()), "escalated 後に再試行しない");
 
-    // 2. Stage 2 mq.toml で cli のみ指定し model 未指定 → 札も日次上限も消費せず escalated (model 確認案内)
+    // 2. Stage 2 mq.toml で cli のみ指定 → 既定のレベルの model と effort で 1 回だけ起動し、由来を控える
     let (w2, f2, b2) = setup(minimal_repo);
     write_cfg(
         &f2,
         "mq.toml",
         "schema = 1\n[release.worker]\ncli = \"agy\"\n",
     );
-    b2.tick(&f2);
-    assert!(w2.with(|s| s.runs.is_empty()));
-    assert!(w2.with(|s| s.spaces_created.is_empty()));
-    assert_eq!(b2.repo.lease().unwrap(), None);
-    assert_eq!(b2.repo.circuit().unwrap().worker_daily_count(at(10)), 0);
-    assert_eq!(b2.kinds(), ["escalated"]);
-    let ev2 = b2.repo.files.events(None).unwrap().0;
+    let rep2 = b2.tick(&f2);
+    assert_eq!(w2.with(|s| s.runs.len()), 1);
+    let argv2 = w2.with(|s| s.runs[0].clone());
     assert!(
-        ev2[0].summary.contains("[release.worker].model")
-            && ev2[0].summary.contains("[child.agy].model")
-            && ev2[0].summary.contains("model = \"default\""),
-        "{:?}",
-        ev2[0]
+        argv2
+            .windows(2)
+            .any(|p| p == ["--model", "gemini-4-neon-high"]),
+        "{argv2:?}"
+    );
+    assert_eq!(b2.repo.circuit().unwrap().worker_daily_count(at(10)), 1);
+    assert!(
+        rep2.lines
+            .iter()
+            .any(|l| l.contains("cli=agy・level=L2・model=gemini-4-neon-high・effort=high")),
+        "{rep2:?}"
+    );
+    let log2 = std::fs::read_to_string(b2.store.log_file(None).unwrap()).unwrap();
+    for want in [
+        r#""level":"L2","level_origin":"既定""#,
+        r#""model":"gemini-4-neon-high","model_origin":"level=L2 から、対応表で引いた""#,
+        r#""effort":"high","effort_origin":"level=L2 から、対応表で引いた""#,
+    ] {
+        assert!(log2.contains(want), "{want}: {log2}");
+    }
+
+    // 2b. cli はこのホスト、level は共通の設定。控えの由来に、level を書いた所が出る
+    let (w2b, f2b, b2b) = setup(minimal_repo);
+    write_cfg(
+        &f2b,
+        "mq.toml",
+        "schema = 1\n[release.worker]\ncli = \"agy\"\nlevel = \"L1\"\n",
+    );
+    write_cfg(
+        &f2b,
+        "mq.host.toml",
+        "schema = 1\n[release.worker]\ncli = \"codex\"\n",
+    );
+    b2b.tick(&f2b);
+    let argv2b = w2b.with(|s| s.runs[0].clone());
+    assert!(
+        argv2b.iter().any(|a| a == "codex")
+            && argv2b.iter().any(|a| a == "model_reasoning_effort=\"low\""),
+        "{argv2b:?}"
+    );
+    let log2b = std::fs::read_to_string(b2b.store.log_file(None).unwrap()).unwrap();
+    assert!(
+        log2b.contains(r#""level":"L1","level_origin":"手元の全体の設定 (厳格化)""#),
+        "{log2b}"
     );
 
     // 3. hub.toml 構文エラー → mq.toml に cli・model があっても無視せず fail-closed (札・日次枠を消費しない)
@@ -1376,7 +1411,7 @@ fn started(w: &World, n: usize) -> Vec<String> {
 
 #[test]
 fn release_worker_finds_a_signed_in_cli() {
-    // claude は入っているがログインしていない → agy を、見つけた場所のもので、agent-selector の既定の model で起こす
+    // claude は入っているがログインしていない → agy を、見つけた場所のもので、既定のレベルの model で起こす
     let (w, f, b) = release_without_cli();
     w.clis(Some(false), Some(true), Some(true));
     b.tick(&f);

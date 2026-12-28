@@ -919,17 +919,43 @@ fn doctor_reports_release_worker_hub_toml_and_missing_warnings() {
         assert!(out.contains(want), "{want}: {out}");
     }
 
-    // 2. Stage 2 mq.toml に cli = "agy" のみ設定、model 未指定 → NG と model 設定案内を表示
+    // 2. Stage 2 mq.toml に cli = "agy" のみ設定 → 既定のレベルから引いたものと、そのわけ
     std::fs::write(&mq_path, "schema = 1\n[release.worker]\ncli = \"agy\"\n").unwrap();
     let (code, out, _) = pjp(&f, &format!("doctor {R}"));
-    assert_eq!(code, 1, "{out}");
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("OK release 専用ワーカー: on・backend=auto (hc)・cli=agy (手元の全体の設定 (厳格化))・level=L2 (既定)・model=gemini-4-neon-high (level=L2 から、対応表で引いた)・effort=high (level=L2 から、対応表で引いた)・daily_limit=3"),
+        "{out}"
+    );
+
+    // 2b. level を書いたら、どこの設定の level かが出る。既定より高い手元の level は、使わないわけと書く所
+    std::fs::write(
+        &mq_path,
+        "schema = 1\n[release.worker]\ncli = \"claude\"\nlevel = \"L1\"\n",
+    )
+    .unwrap();
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
     for want in [
-        "NG release 専用ワーカー: on・backend=auto (hc)・cli=agy (手元の全体の設定 (厳格化))・model=未指定",
-        "[child.agy].model",
-        "\"default\"",
+        "・level=L1 (手元の全体の設定 (厳格化))・model=claude-opus-5-6 (level=L1 から、対応表で引いた)・effort=medium (level=L1 から、対応表で引いた)・",
+        "release.worker.level ← 手元の全体の設定 (厳格化)",
+        "OK 手元での厳格化: 手元の全体の設定: release.worker.level (未指定 → L1)",
     ] {
         assert!(out.contains(want), "{want}: {out}");
     }
+    std::fs::write(
+        &mq_path,
+        "schema = 1\n[release.worker]\ncli = \"claude\"\nlevel = \"L3\"\n",
+    )
+    .unwrap();
+    let (_, out, _) = pjp(&f, &format!("doctor {R}"));
+    for want in [
+        "・level=L2 (既定)・",
+        "OK 使わない手元の値: 手元の全体の設定の release.worker.level は使わない (既定の L2 より高い。上げるなら、repo の .pjp/mq.toml か mq.host.toml に書く)",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+    std::fs::write(&mq_path, "schema = 1\n[release.worker]\ncli = \"agy\"\n").unwrap();
 
     // 3. hub.toml に [child.agy] model・default_effort と [child].max_effort を設定 → OK で由来・キャップを表示
     std::fs::write(
@@ -1055,7 +1081,7 @@ fn doctor_shows_the_host_file_and_the_search() {
     for want in [
         "OK ホスト別の設定: なし",
         "OK 使える CLI: claude: 未ログイン・agy: 使える・codex: 無い → agy で起こす",
-        "OK release 専用ワーカー: on・backend=auto (hc)・cli=agy (自動で探した)・model=gemini-4-neon-high (agent-selector の既定)・effort=high",
+        "OK release 専用ワーカー: on・backend=auto (hc)・cli=agy (自動で探した)・level=L2 (既定)・model=gemini-4-neon-high (level=L2 から、対応表で引いた)・effort=high (level=L2 から、対応表で引いた)・",
     ] {
         assert!(out.contains(want), "{want}: {out}");
     }
@@ -1073,7 +1099,8 @@ fn doctor_shows_the_host_file_and_the_search() {
     let (code, out, _) = pjp(&f, &format!("doctor {R}"));
     assert_eq!(code, 0, "{out}");
     assert!(
-        !out.contains("使える CLI") && out.contains("cli=自動で探す"),
+        !out.contains("使える CLI")
+            && out.contains("cli=自動で探す (claude → agy → codex の順に、ログイン済みの最初の 1 つ)・claude なら level=L2 (既定)・model=claude-opus-5-6 (level=L2 から、対応表で引いた)・"),
         "{out}"
     );
 
@@ -1102,6 +1129,20 @@ fn doctor_shows_the_host_file_and_the_search() {
         out.contains("OK ホスト別の設定: cli=agy・model=default・effort=low (手で書いたもの)"),
         "{out}"
     );
+    for (body, want) in [
+        ("cli = \"codex\"\n", "cli=codex (手で書いたもの)"),
+        (
+            "cli = \"codex\"\nlevel = \"L3\"\n",
+            "cli=codex・level=L3 (手で書いたもの)",
+        ),
+    ] {
+        std::fs::write(&host_path, format!("schema = 1\n[release.worker]\n{body}")).unwrap();
+        let (_, out, _) = pjp(&f, "doctor");
+        assert!(
+            out.contains(&format!("OK ホスト別の設定: {want}\n")),
+            "{out}"
+        );
+    }
     std::fs::write(&host_path, "schema = 1\n").unwrap();
     let (code, out, _) = pjp(&f, "doctor");
     assert_eq!(code, 1, "{out}");

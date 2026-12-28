@@ -1496,7 +1496,7 @@ fn search_for_doctor(
     let rules = hub_rules.as_ref().ok()?;
     let searches = w.enabled
         && resolve_backend_for(r, w.backend, &[]) == ResolvedBackend::Hc
-        && inspect_hc_worker_with_rules(w, None, rules).cli.is_none();
+        && inspect_hc_worker_with_rules(w, None, rules).is_none();
     searches.then(|| search_clis(r, w.machine.as_deref(), &[]).map_err(|e| clean(e.message(), 200)))
 }
 
@@ -1611,43 +1611,50 @@ fn format_doctor_worker(
         ),
         Ok(rules) => {
             let origins = Some(&resolved.origins);
-            let insp = match found {
-                Some(cli) => inspect_found_worker(w, origins, rules, cli),
+            let picked = match found {
+                Some(cli) => Some(inspect_found_worker(w, origins, rules, cli)),
                 None => inspect_hc_worker_with_rules(w, origins, rules),
             };
-            let cli_desc = match &insp.cli {
-                Some((c, origin)) => format!("{} ({origin})", c.name()),
-                None if w.enabled => "使えるものが無い (使う CLI にログインするか、~/.config/pjp/mq.toml の [release.worker] か ~/.config/pjp/hub.toml の [child].default_cli で決める)".to_owned(),
-                None => "自動で探す (claude → agy → codex の順に、ログイン済みの最初の 1 つ)".to_owned(),
-            };
-            let model_desc = match &insp.model {
-                Some((m, origin)) if m == WORKER_MODEL_DEFAULT => {
-                    format!("{m} (CLI 既定モデル・{origin})")
+            let ready = picked.is_some();
+            // CLI が決まっていなければ、最初に試す CLI で起こすときの強さを見せる
+            let (cli_part, shown) = match picked {
+                Some(p) => (format!("{} ({})・", p.cli.name(), p.cli_origin), p),
+                None => {
+                    let why = if w.enabled {
+                        "使えるものが無い (使う CLI にログインするか、~/.config/pjp/mq.toml の [release.worker] か ~/.config/pjp/hub.toml の [child].default_cli で決める)"
+                    } else {
+                        "自動で探す (claude → agy → codex の順に、ログイン済みの最初の 1 つ)"
+                    };
+                    let first = inspect_found_worker(w, origins, rules, WorkerCli::ALL[0]);
+                    (format!("{why}・{} なら ", first.cli.name()), first)
                 }
-                Some((m, origin)) => format!("{m} ({origin})"),
-                None => match &insp.cli {
-                    Some((c, _)) => format!(
-                        "未指定 (要設定: ~/.config/pjp/mq.toml の [release.worker] に cli と同じ表で model を書くか、~/.config/pjp/hub.toml の [child.{}].model。CLI 既定モデルなら \"{WORKER_MODEL_DEFAULT}\" を明示。未指定のままでは起動時は escalated)",
-                        c.name()
-                    ),
-                    None => "CLI が決まってから (hub.toml の [child.<cli>].model、無ければ agent-selector の既定)".to_owned(),
-                },
             };
-            let effort_desc = if insp.effective_effort != insp.effort.name() {
+            let level_part = shown
+                .level
+                .as_ref()
+                .map_or_else(String::new, |(l, origin)| {
+                    format!("level={} ({origin})・", l.name())
+                });
+            let (model, model_origin) = (&shown.model, &shown.model_origin);
+            let model_desc = if model == WORKER_MODEL_DEFAULT {
+                format!("{model} (CLI 既定モデル・{model_origin})")
+            } else {
+                format!("{model} ({model_origin})")
+            };
+            let effort_desc = if shown.effective_effort != shown.effort.name() {
                 format!(
                     "{} ({} から CLI 制約で丸め・{})",
-                    insp.effective_effort,
-                    insp.effort.name(),
-                    insp.effort_origin
+                    shown.effective_effort,
+                    shown.effort.name(),
+                    shown.effort_origin
                 )
             } else {
-                format!("{} ({})", insp.effective_effort, insp.effort_origin)
+                format!("{} ({})", shown.effective_effort, shown.effort_origin)
             };
-            let ready = insp.cli.is_some() && insp.model.is_some();
             (
                 !w.enabled || ready,
                 format!(
-                    "{enabled_str}・backend={backend_str}・cli={cli_desc}・model={model_desc}・effort={effort_desc}・{daily_part}{machine_part}・dir={dir_desc}"
+                    "{enabled_str}・backend={backend_str}・cli={cli_part}{level_part}model={model_desc}・effort={effort_desc}・{daily_part}{machine_part}・dir={dir_desc}"
                 ),
             )
         }

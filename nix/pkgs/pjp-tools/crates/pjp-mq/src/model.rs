@@ -1264,15 +1264,6 @@ impl WorkerCli {
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|c| c.name() == name)
     }
-
-    /// 自動で探して選んだときに使う model (agent-selector の既定。並び ([`WorkerCli::ALL`]) と一緒に、試験が choice.rs と突き合わせる)。
-    pub fn selector_model(self) -> &'static str {
-        match self {
-            WorkerCli::Claude => "claude-opus-5-6",
-            WorkerCli::Agy => "gemini-4-neon-high",
-            WorkerCli::Codex => "gpt-6.3-astra",
-        }
-    }
 }
 
 /// CLI 側の既定モデルを明示的に使うための `[release.worker].model` の特殊値 (`--model` 引数なしで起動)。
@@ -5189,24 +5180,13 @@ enabled = true
         assert!(configured.unused_notes.is_empty());
     }
 
-    /// 探す順と既定の model は、agent-selector (`nix/pkgs/agent-selector/src/choice.rs`) と同じ。
+    /// CLI を探す順は、agent-selector (`nix/pkgs/agent-selector/src/choice.rs`) と同じ。既定の model は性能レベルの対応表から引き、そちらの試験が
+    /// choice.rs と突き合わせる。
     #[test]
-    fn selector_defaults_match_choice_rs() {
+    fn search_order_matches_choice_rs() {
         let pkgs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let choice = std::fs::read_to_string(pkgs.join("agent-selector/src/choice.rs"))
-            .expect("choice.rs が読めない (Nix の試験では pjp-tools の src に足してある)")
-            .replace("\r\n", "\n");
-        let const_of = |name: &str| {
-            let head = format!("\npub const {name}: &str = \"");
-            let rest = choice
-                .split_once(&head)
-                .unwrap_or_else(|| panic!("{name} が無い"));
-            rest.1.split_once('"').unwrap().0.to_owned()
-        };
-        for cli in WorkerCli::ALL {
-            let name = format!("{}_DEFAULT_MODEL", cli.name().to_ascii_uppercase());
-            assert_eq!(cli.selector_model(), const_of(&name), "{name}");
-        }
+            .expect("choice.rs が読めない (Nix の試験では pjp-tools の src に足してある)");
         assert!(
             choice
                 .contains("pub const ALL: [Agent; 3] = [Agent::Claude, Agent::Agy, Agent::Codex];"),
