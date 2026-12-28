@@ -429,6 +429,7 @@ func TestWingetPackageVersionPolicyUnit(t *testing.T) {
 			"package_id":            tftypes.NewValue(tftypes.String, pkgID),
 			"version":               verVal,
 			"version_policy":        tftypes.NewValue(tftypes.String, policy),
+			"version_command":       tftypes.NewValue(tftypes.List{ElementType: tftypes.String}, nil),
 			"source":                tftypes.NewValue(tftypes.String, "winget"),
 			"scope":                 tftypes.NewValue(tftypes.String, "user"),
 			"force_destroy_adopted": tftypes.NewValue(tftypes.Bool, false),

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
@@ -11,6 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/pollenjp/dotfiles/win/tofu/provider/internal/backend"
@@ -29,21 +31,53 @@ type ScheduledTaskResource struct {
 }
 
 type scheduledTaskModel struct {
-	ID                    types.String `tfsdk:"id"`
-	TaskName              types.String `tfsdk:"task_name"`
-	TaskPath              types.String `tfsdk:"task_path"`
-	Execute               types.String `tfsdk:"execute"`
-	Arguments             types.String `tfsdk:"arguments"`
-	WorkingDir            types.String `tfsdk:"working_dir"`
-	TriggerType           types.String `tfsdk:"trigger_type"`
-	DailyTime             types.String `tfsdk:"daily_time"`
-	IntervalMinutes       types.Int64  `tfsdk:"interval_minutes"`
-	Description           types.String `tfsdk:"description"`
-	Enabled               types.Bool   `tfsdk:"enabled"`
-	ForceDestroyAdopted   types.Bool   `tfsdk:"force_destroy_adopted"`
-	Origin                types.String `tfsdk:"origin"`
-	LastAppliedSpecSHA256 types.String `tfsdk:"last_applied_spec_sha256"`
-	CurrentSpecSHA256     types.String `tfsdk:"current_spec_sha256"`
+	ID                         types.String `tfsdk:"id"`
+	TaskName                   types.String `tfsdk:"task_name"`
+	AppendUserSID              types.Bool   `tfsdk:"append_user_sid"`
+	ResolvedTaskName           types.String `tfsdk:"resolved_task_name"`
+	TaskPath                   types.String `tfsdk:"task_path"`
+	Execute                    types.String `tfsdk:"execute"`
+	Arguments                  types.String `tfsdk:"arguments"`
+	WorkingDir                 types.String `tfsdk:"working_dir"`
+	TriggerType                types.String `tfsdk:"trigger_type"`
+	DailyTime                  types.String `tfsdk:"daily_time"`
+	IntervalMinutes            types.Int64  `tfsdk:"interval_minutes"`
+	MultipleInstances          types.String `tfsdk:"multiple_instances"`
+	ExecutionTimeLimit         types.String `tfsdk:"execution_time_limit"`
+	Hidden                     types.Bool   `tfsdk:"hidden"`
+	Priority                   types.Int64  `tfsdk:"priority"`
+	AllowStartIfOnBatteries    types.Bool   `tfsdk:"allow_start_if_on_batteries"`
+	DontStopIfGoingOnBatteries types.Bool   `tfsdk:"dont_stop_if_going_on_batteries"`
+	Description                types.String `tfsdk:"description"`
+	Enabled                    types.Bool   `tfsdk:"enabled"`
+	ForceDestroyAdopted        types.Bool   `tfsdk:"force_destroy_adopted"`
+	Origin                     types.String `tfsdk:"origin"`
+	LastAppliedSpecSHA256      types.String `tfsdk:"last_applied_spec_sha256"`
+	CurrentSpecSHA256          types.String `tfsdk:"current_spec_sha256"`
+}
+
+type taskPriorityValidator struct{}
+
+func (v taskPriorityValidator) Description(_ context.Context) string {
+	return "integer between 1 and 10 (Task Scheduler priority, default: 7)"
+}
+
+func (v taskPriorityValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v taskPriorityValidator) ValidateInt64(_ context.Context, req validator.Int64Request, resp *validator.Int64Response) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	val := req.ConfigValue.ValueInt64()
+	if val < 1 || val > 10 {
+		resp.Diagnostics.AddAttributeError(
+			req.Path,
+			"Invalid priority",
+			fmt.Sprintf("priority must be between 1 and 10 (got %d)", val),
+		)
+	}
 }
 
 func NewScheduledTaskResource() resource.Resource {
@@ -66,16 +100,26 @@ func (r *ScheduledTaskResource) Schema(_ context.Context, _ resource.SchemaReque
 			},
 			"task_name": schema.StringAttribute{
 				Required:    true,
-				Description: "Scheduled task name.",
+				Description: "Scheduled task name (or prefix when append_user_sid is true).",
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
+			},
+			"append_user_sid": schema.BoolAttribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(false),
+				Description: "When true, append '-<current Windows user SID>' to task_name to isolate per-user tasks in shared folders such as '\\'.",
+			},
+			"resolved_task_name": schema.StringAttribute{
+				Computed:    true,
+				Description: "Effective task name registered in Windows Task Scheduler (equals task_name or '<task_name>-<USER_SID>').",
 			},
 			"task_path": schema.StringAttribute{
 				Optional:    true,
 				Computed:    true,
 				Default:     stringdefault.StaticString(`\dotfiles\`),
-				Description: `Task Scheduler folder path (default: '\dotfiles\').`,
+				Description: `Task Scheduler folder path (default: '\dotfiles\'; use '\' for root folder).`,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
@@ -98,7 +142,7 @@ func (r *ScheduledTaskResource) Schema(_ context.Context, _ resource.SchemaReque
 			},
 			"trigger_type": schema.StringAttribute{
 				Required:    true,
-				Description: "Trigger type: 'logon', 'daily', or 'interval'.",
+				Description: "Trigger type: 'logon', 'daily', 'interval', or 'logon_and_interval'.",
 			},
 			"daily_time": schema.StringAttribute{
 				Optional:    true,
@@ -110,7 +154,46 @@ func (r *ScheduledTaskResource) Schema(_ context.Context, _ resource.SchemaReque
 				Optional:    true,
 				Computed:    true,
 				Default:     int64default.StaticInt64(0),
-				Description: "Repetition interval in minutes (>= 1) when trigger_type is 'interval'.",
+				Description: "Repetition interval in minutes (>= 1) when trigger_type is 'interval' or 'logon_and_interval'.",
+			},
+			"multiple_instances": schema.StringAttribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     stringdefault.StaticString(backend.DefaultMultipleInstances),
+				Description: "Policy when task is already running: 'IgnoreNew' (default), 'Parallel', 'Queue', or 'StopExisting'.",
+			},
+			"execution_time_limit": schema.StringAttribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     stringdefault.StaticString(backend.DefaultExecutionTimeLimit),
+				Description: "ISO 8601 execution time limit (default: 'PT72H'; use 'PT0S' for unlimited).",
+			},
+			"hidden": schema.BoolAttribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(false),
+				Description: "Whether the scheduled task is hidden in Task Scheduler UI.",
+			},
+			"priority": schema.Int64Attribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     int64default.StaticInt64(backend.DefaultTaskPriority),
+				Description: "Task Scheduler process priority (1..10, default: 7).",
+				Validators: []validator.Int64{
+					taskPriorityValidator{},
+				},
+			},
+			"allow_start_if_on_batteries": schema.BoolAttribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(true),
+				Description: "Whether the task may start while on battery power (default: true).",
+			},
+			"dont_stop_if_going_on_batteries": schema.BoolAttribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(true),
+				Description: "Whether the task continues running when switching to battery power (default: true).",
 			},
 			"description": schema.StringAttribute{
 				Optional:    true,
@@ -161,18 +244,63 @@ func (r *ScheduledTaskResource) Configure(_ context.Context, req resource.Config
 	r.cfg = cfg
 }
 
-func modelToTaskSpec(m *scheduledTaskModel) (backend.ScheduledTaskSpec, error) {
+func (r *ScheduledTaskResource) resolveTaskName(m *scheduledTaskModel) (string, error) {
+	appendSID := !m.AppendUserSID.IsNull() && !m.AppendUserSID.IsUnknown() && m.AppendUserSID.ValueBool()
+	sid := ""
+	if appendSID {
+		if r.cfg == nil || r.cfg.Backend == nil || r.cfg.Backend.CurrentUserSID == nil {
+			return "", fmt.Errorf("cannot resolve current user SID: backend CurrentUserSID is not configured")
+		}
+		var err error
+		sid, err = r.cfg.Backend.CurrentUserSID()
+		if err != nil {
+			return "", err
+		}
+	}
+	return backend.ResolveTaskName(m.TaskName.ValueString(), appendSID, sid)
+}
+
+func (r *ScheduledTaskResource) stateTaskName(state *scheduledTaskModel) (string, error) {
+	if !state.ResolvedTaskName.IsNull() && !state.ResolvedTaskName.IsUnknown() && state.ResolvedTaskName.ValueString() != "" {
+		return state.ResolvedTaskName.ValueString(), nil
+	}
+	return r.resolveTaskName(state)
+}
+
+func (r *ScheduledTaskResource) modelToTaskSpec(m *scheduledTaskModel) (backend.ScheduledTaskSpec, error) {
+	resolvedName, err := r.resolveTaskName(m)
+	if err != nil {
+		return backend.ScheduledTaskSpec{}, err
+	}
+	allowBattery := true
+	if !m.AllowStartIfOnBatteries.IsNull() && !m.AllowStartIfOnBatteries.IsUnknown() {
+		allowBattery = m.AllowStartIfOnBatteries.ValueBool()
+	}
+	dontStopBattery := true
+	if !m.DontStopIfGoingOnBatteries.IsNull() && !m.DontStopIfGoingOnBatteries.IsUnknown() {
+		dontStopBattery = m.DontStopIfGoingOnBatteries.ValueBool()
+	}
+	priority := backend.DefaultTaskPriority
+	if !m.Priority.IsNull() && !m.Priority.IsUnknown() {
+		priority = m.Priority.ValueInt64()
+	}
 	return backend.NormalizeScheduledTaskSpec(backend.ScheduledTaskSpec{
-		TaskName:        m.TaskName.ValueString(),
-		TaskPath:        m.TaskPath.ValueString(),
-		Execute:         m.Execute.ValueString(),
-		Arguments:       m.Arguments.ValueString(),
-		WorkingDir:      m.WorkingDir.ValueString(),
-		TriggerType:     m.TriggerType.ValueString(),
-		DailyTime:       m.DailyTime.ValueString(),
-		IntervalMinutes: m.IntervalMinutes.ValueInt64(),
-		Description:     m.Description.ValueString(),
-		Enabled:         m.Enabled.ValueBool(),
+		TaskName:                 resolvedName,
+		TaskPath:                 m.TaskPath.ValueString(),
+		Execute:                  m.Execute.ValueString(),
+		Arguments:                m.Arguments.ValueString(),
+		WorkingDir:               m.WorkingDir.ValueString(),
+		TriggerType:              m.TriggerType.ValueString(),
+		DailyTime:                m.DailyTime.ValueString(),
+		IntervalMinutes:          m.IntervalMinutes.ValueInt64(),
+		Description:              m.Description.ValueString(),
+		Enabled:                  m.Enabled.ValueBool(),
+		MultipleInstances:        m.MultipleInstances.ValueString(),
+		ExecutionTimeLimit:       m.ExecutionTimeLimit.ValueString(),
+		Hidden:                   m.Hidden.ValueBool(),
+		Priority:                 priority,
+		DisallowStartOnBatteries: !allowBattery,
+		StopIfGoingOnBatteries:   !dontStopBattery,
 	})
 }
 
@@ -196,8 +324,13 @@ func (r *ScheduledTaskResource) ModifyPlan(ctx context.Context, req resource.Mod
 		if resp.Diagnostics.HasError() {
 			return
 		}
-		target := taskTargetID(state.TaskPath.ValueString(), state.TaskName.ValueString())
-		cur, exists, err := r.cfg.Backend.TaskScheduler.Get(ctx, state.TaskPath.ValueString(), state.TaskName.ValueString())
+		resolvedName, err := r.stateTaskName(&state)
+		if err != nil {
+			resp.Diagnostics.AddError("Resolve scheduled task name failed", err.Error())
+			return
+		}
+		target := taskTargetID(state.TaskPath.ValueString(), resolvedName)
+		cur, exists, err := r.cfg.Backend.TaskScheduler.Get(ctx, state.TaskPath.ValueString(), resolvedName)
 		if err != nil {
 			resp.Diagnostics.AddError("Read scheduled task failed", err.Error())
 			return
@@ -236,14 +369,17 @@ func (r *ScheduledTaskResource) ModifyPlan(ctx context.Context, req resource.Mod
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if plan.TaskName.IsUnknown() || plan.TaskPath.IsUnknown() || plan.Execute.IsUnknown() || plan.TriggerType.IsUnknown() {
+	if plan.TaskName.IsUnknown() || plan.AppendUserSID.IsUnknown() || plan.TaskPath.IsUnknown() || plan.Execute.IsUnknown() || plan.TriggerType.IsUnknown() {
 		return
 	}
 	if plan.Arguments.IsUnknown() || plan.WorkingDir.IsUnknown() || plan.DailyTime.IsUnknown() || plan.IntervalMinutes.IsUnknown() || plan.Description.IsUnknown() || plan.Enabled.IsUnknown() {
 		return
 	}
+	if plan.MultipleInstances.IsUnknown() || plan.ExecutionTimeLimit.IsUnknown() || plan.Hidden.IsUnknown() || plan.Priority.IsUnknown() || plan.AllowStartIfOnBatteries.IsUnknown() || plan.DontStopIfGoingOnBatteries.IsUnknown() {
+		return
+	}
 
-	desired, err := modelToTaskSpec(&plan)
+	desired, err := r.modelToTaskSpec(&plan)
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid scheduled_task configuration", err.Error())
 		return
@@ -271,6 +407,7 @@ func (r *ScheduledTaskResource) ModifyPlan(ctx context.Context, req resource.Mod
 			}
 		}
 		plan.ID = types.StringValue(target)
+		plan.ResolvedTaskName = types.StringValue(desired.TaskName)
 		if exists && actualHash == desiredHash {
 			plan.Origin = types.StringValue("adopted")
 		} else {
@@ -288,6 +425,18 @@ func (r *ScheduledTaskResource) ModifyPlan(ctx context.Context, req resource.Mod
 	if resp.Diagnostics.HasError() {
 		return
 	}
+
+	prevResolved, err := r.stateTaskName(&state)
+	if err == nil && prevResolved != "" && prevResolved != desired.TaskName {
+		resp.RequiresReplace = append(resp.RequiresReplace, path.Root("append_user_sid"))
+		plan.ID = types.StringValue(target)
+		plan.ResolvedTaskName = types.StringValue(desired.TaskName)
+		plan.LastAppliedSpecSHA256 = types.StringValue(desiredHash)
+		plan.CurrentSpecSHA256 = types.StringValue(desiredHash)
+		resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
+		return
+	}
+
 	cur, exists, err := r.cfg.Backend.TaskScheduler.Get(ctx, desired.TaskPath, desired.TaskName)
 	if err != nil {
 		resp.Diagnostics.AddError("Read scheduled task failed", err.Error())
@@ -314,6 +463,7 @@ func (r *ScheduledTaskResource) ModifyPlan(ctx context.Context, req resource.Mod
 
 	plan.ID = state.ID
 	plan.Origin = state.Origin
+	plan.ResolvedTaskName = types.StringValue(desired.TaskName)
 	plan.LastAppliedSpecSHA256 = types.StringValue(desiredHash)
 	plan.CurrentSpecSHA256 = types.StringValue(desiredHash)
 	resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
@@ -325,7 +475,7 @@ func (r *ScheduledTaskResource) Create(ctx context.Context, req resource.CreateR
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	desired, err := modelToTaskSpec(&plan)
+	desired, err := r.modelToTaskSpec(&plan)
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid scheduled_task configuration", err.Error())
 		return
@@ -361,6 +511,7 @@ func (r *ScheduledTaskResource) Create(ctx context.Context, req resource.CreateR
 	}
 
 	plan.ID = types.StringValue(target)
+	plan.ResolvedTaskName = types.StringValue(desired.TaskName)
 	plan.Origin = types.StringValue(origin)
 	plan.LastAppliedSpecSHA256 = types.StringValue(desiredHash)
 	plan.CurrentSpecSHA256 = types.StringValue(desiredHash)
@@ -373,7 +524,12 @@ func (r *ScheduledTaskResource) Read(ctx context.Context, req resource.ReadReque
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	cur, exists, err := r.cfg.Backend.TaskScheduler.Get(ctx, state.TaskPath.ValueString(), state.TaskName.ValueString())
+	resolvedName, err := r.stateTaskName(&state)
+	if err != nil {
+		resp.Diagnostics.AddError("Resolve scheduled task name failed", err.Error())
+		return
+	}
+	cur, exists, err := r.cfg.Backend.TaskScheduler.Get(ctx, state.TaskPath.ValueString(), resolvedName)
 	if err != nil {
 		resp.Diagnostics.AddError("Read scheduled task failed", err.Error())
 		return
@@ -382,6 +538,7 @@ func (r *ScheduledTaskResource) Read(ctx context.Context, req resource.ReadReque
 		resp.State.RemoveResource(ctx)
 		return
 	}
+	state.ResolvedTaskName = types.StringValue(resolvedName)
 	state.CurrentSpecSHA256 = types.StringValue(backend.SpecSHA256(cur))
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
@@ -393,7 +550,7 @@ func (r *ScheduledTaskResource) Update(ctx context.Context, req resource.UpdateR
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	desired, err := modelToTaskSpec(&plan)
+	desired, err := r.modelToTaskSpec(&plan)
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid scheduled_task configuration", err.Error())
 		return
@@ -422,6 +579,7 @@ func (r *ScheduledTaskResource) Update(ctx context.Context, req resource.UpdateR
 
 	plan.ID = state.ID
 	plan.Origin = state.Origin
+	plan.ResolvedTaskName = types.StringValue(desired.TaskName)
 	plan.LastAppliedSpecSHA256 = types.StringValue(desiredHash)
 	plan.CurrentSpecSHA256 = types.StringValue(desiredHash)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
@@ -433,7 +591,12 @@ func (r *ScheduledTaskResource) Delete(ctx context.Context, req resource.DeleteR
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	target := taskTargetID(state.TaskPath.ValueString(), state.TaskName.ValueString())
+	resolvedName, err := r.stateTaskName(&state)
+	if err != nil {
+		resp.Diagnostics.AddError("Resolve scheduled task name failed", err.Error())
+		return
+	}
+	target := taskTargetID(state.TaskPath.ValueString(), resolvedName)
 	force := r.cfg != nil && r.cfg.Force
 	if state.Origin.ValueString() == "adopted" && !force && !state.ForceDestroyAdopted.ValueBool() {
 		resp.Diagnostics.AddWarning(
@@ -443,7 +606,7 @@ func (r *ScheduledTaskResource) Delete(ctx context.Context, req resource.DeleteR
 		return
 	}
 
-	cur, exists, err := r.cfg.Backend.TaskScheduler.Get(ctx, state.TaskPath.ValueString(), state.TaskName.ValueString())
+	cur, exists, err := r.cfg.Backend.TaskScheduler.Get(ctx, state.TaskPath.ValueString(), resolvedName)
 	if err != nil {
 		resp.Diagnostics.AddError("Read scheduled task failed", err.Error())
 		return
@@ -461,7 +624,7 @@ func (r *ScheduledTaskResource) Delete(ctx context.Context, req resource.DeleteR
 		return
 	}
 
-	if err := r.cfg.Backend.TaskScheduler.Delete(ctx, state.TaskPath.ValueString(), state.TaskName.ValueString()); err != nil {
+	if err := r.cfg.Backend.TaskScheduler.Delete(ctx, state.TaskPath.ValueString(), resolvedName); err != nil {
 		resp.Diagnostics.AddError("Delete scheduled task failed", err.Error())
 	}
 }

@@ -67,8 +67,10 @@ pub const TASK_PREFIX: &str = "cc-pages-serve-";
 /// task の trigger の形 (今のユーザーのログオンと、置いた時刻から 1 分ごと。期限なし)
 pub const TASK_TRIGGER: &str = "logon+every PT1M";
 /// task の説明
+// dotfiles-ref.LINT.IfChange(cc-pages-task-description)
 const TASK_DESCRIPTION: &str =
     "cc-pages serve (dotfiles の runner の手順 cc-pages が置く。win/README.md の「cc-pages」)";
+// dotfiles-ref.LINT.ThenChange(win/tofu/modules/base/locals.tf:cc-pages-task-description)
 /// 落とす PowerShell の待ちの上限 (中で zip は 300 秒で切る。release_bin と同じ)
 const DOWNLOAD_SECS: u64 = 400;
 /// 解く PowerShell の待ちの上限

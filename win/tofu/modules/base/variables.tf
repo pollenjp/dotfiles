@@ -232,5 +232,5 @@ variable "cc_pages_port" {
 variable "cc_pages_task_name" {
   type        = string
   default     = "cc-pages-serve"
-  description = "Scheduled task name for cc-pages serve under \\dotfiles\\."
+  description = "Scheduled task name prefix for cc-pages serve under root folder '\\' (current user SID is appended as '<name>-<SID>')."
 }

@@ -498,7 +498,10 @@ locals {
     ? var.cc_pages_sha256
     : local.cc_pages_pin.releases[local.cc_pages_effective_version][var.cc_pages_arch]
   )
-  cc_pages_install_dir = "${var.local_app_data}\\Programs\\cc-pages"
+  cc_pages_install_dir = "${var.local_app_data}\\dotfiles\\bin"
+  # dotfiles-ref.LINT.IfChange(cc-pages-task-description)
+  cc_pages_task_description = "cc-pages serve (dotfiles の runner の手順 cc-pages が置く。win/README.md の「cc-pages」)"
+  # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/cc_pages.rs:cc-pages-task-description)
   cc_pages_zip_url = (
     var.cc_pages_url != ""
     ? var.cc_pages_url
@@ -593,70 +596,84 @@ locals {
     "orca"    = ""
   }
 
+  # Optional binary version probe commands for self-updating portable packages whose winget list
+  # metadata stays on the initial version after in-place self-updates.
+  self_updating_winget_version_commands = {
+    "agy" = ["agy", "--version"]
+  }
+
   winget_package_specs = merge(
     # Pinned user-scope / portable CLI tools (Policy::Sync in win/runner/src/steps/ps1.rs)
     {
       for step_id in local.pinned_winget_steps : step_id => {
-        package_id     = local.win_pins[step_id].package_id
-        version        = local.win_pins[step_id].version
-        version_policy = "exact"
-        source         = "winget"
-        scope          = "user"
+        package_id      = local.win_pins[step_id].package_id
+        version         = local.win_pins[step_id].version
+        version_policy  = "exact"
+        version_command = null
+        source          = "winget"
+        scope           = "user"
       }
     },
     # Self-updating pinned winget apps (Policy::Warn + >= version in win/runner/src/steps/ps1.rs)
     {
       for step_id, scope in local.self_updating_winget_scopes : step_id => {
-        package_id     = local.win_pins[step_id].package_id
-        version        = local.win_pins[step_id].version
-        version_policy = "at_least"
-        source         = "winget"
-        scope          = scope
+        package_id      = local.win_pins[step_id].package_id
+        version         = local.win_pins[step_id].version
+        version_policy  = "at_least"
+        version_command = lookup(local.self_updating_winget_version_commands, step_id, null)
+        source          = "winget"
+        scope           = scope
       }
     },
     # Unpinned user-scope applications (Install-WingetApp.ps1 without --scope in win/runner/src/steps/ensure.rs)
     {
       "notion-app" = {
-        package_id     = "Notion.Notion"
-        version        = null
-        version_policy = "exact"
-        source         = "winget"
-        scope          = ""
+        package_id      = "Notion.Notion"
+        version         = null
+        version_policy  = "exact"
+        version_command = null
+        source          = "winget"
+        scope           = ""
       }
       "discord" = {
-        package_id     = "Discord.Discord"
-        version        = null
-        version_policy = "exact"
-        source         = "winget"
-        scope          = ""
+        package_id      = "Discord.Discord"
+        version         = null
+        version_policy  = "exact"
+        version_command = null
+        source          = "winget"
+        scope           = ""
       }
       "slack" = {
-        package_id     = "SlackTechnologies.Slack"
-        version        = null
-        version_policy = "exact"
-        source         = "winget"
-        scope          = ""
+        package_id      = "SlackTechnologies.Slack"
+        version         = null
+        version_policy  = "exact"
+        version_command = null
+        source          = "winget"
+        scope           = ""
       }
       "gemini-desktop" = {
-        package_id     = "Google.GeminiDesktop"
-        version        = null
-        version_policy = "exact"
-        source         = "winget"
-        scope          = ""
+        package_id      = "Google.GeminiDesktop"
+        version         = null
+        version_policy  = "exact"
+        version_command = null
+        source          = "winget"
+        scope           = ""
       }
       "treesize" = {
-        package_id     = "JAMSoftware.TreeSize.Free"
-        version        = null
-        version_policy = "exact"
-        source         = "winget"
-        scope          = ""
+        package_id      = "JAMSoftware.TreeSize.Free"
+        version         = null
+        version_policy  = "exact"
+        version_command = null
+        source          = "winget"
+        scope           = ""
       }
       "line" = {
-        package_id     = "XPFCC4CD725961"
-        version        = null
-        version_policy = "exact"
-        source         = "msstore"
-        scope          = ""
+        package_id      = "XPFCC4CD725961"
+        version         = null
+        version_policy  = "exact"
+        version_command = null
+        source          = "msstore"
+        scope           = ""
       }
     },
   )
