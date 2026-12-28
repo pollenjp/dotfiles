@@ -4,6 +4,25 @@
 
 ## Unreleased
 
+## 2.4.0 — 2026-12-28
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です (#689)。
+  - Linux・WSL・macOS: ふつうの反映だけで、追加の手順はありません。
+  - Windows: `group = "almost"` で、ホストの値の `[tools]` に `windowsClaudeDesktop` を書いていない PC は、手順 `claude-desktop` が off になります (すでに入っている Claude Desktop と winget の pin は消えず、版・システムトレイ・スタートアップ時に実行の見張りだけ行わなくなります)。
+    - `almost` のまま runner に Claude Desktop を入れさせる・見張らせるなら、`[tools]` に `windowsClaudeDesktop = true` を書いてください。
+    - 入っている Claude Desktop も消すなら、Claude を終えてから (`☰ > File > Exit`)、PowerShell で `winget pin remove --id Anthropic.Claude --exact` の後に `winget uninstall --id Anthropic.Claude --exact` を実行してください。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません。
+
+**変わったこと**
+
+- **Windows の Claude Desktop (`windowsClaudeDesktop`) を設定グループ `all` だけの既定 (`allOnly = true`) にし、`almost` では既定で off にしました (#689)。**
+  - `nix/lib/groups.nix` の `windowsClaudeDesktop` に `allOnly = true` を付け、`minimum` = off・`almost` = off (旧: on)・`all` = on にしました (`windowsCuaDriver`・`windowsPjpd` と同じ扱い。ほかの道具の既定と Linux の道具の既定は変わりません)。
+  - 生成物の `win/runner/groups.json` (差は `almost` の `windowsClaudeDesktop` が `true` → `false` になった 1 つだけ) と `nix/groups.md` を出し直しました。
+  - `almost` を「`all` だけの Windows 道具を除いたもの」と書いている箇所 (`nix/README.md`・`win/README.md`・`nix/home/options.nix`・`nix/lib/group-examples.nix`・`nix/lib/host-summary/default.nix`・`win/manifest.toml`・`win/claude-desktop/Install-ClaudeDesktop.ps1`・skill `pjp-dotfiles-register-win-host`) を `windowsClaudeDesktop`・`windowsCuaDriver`・`windowsPjpd` の 3 つに揃えました (`windowsPjpd` が抜けていた箇所も修正)。
+  - `nix/tests/groups.nix`・`nix/tests/host-summary.nix`・`win/runner/src/host.rs` の期待値を新しい既定に合わせました。
+
 ## 2.3.0 — 2026-12-28
 
 **反映のときにすること**
