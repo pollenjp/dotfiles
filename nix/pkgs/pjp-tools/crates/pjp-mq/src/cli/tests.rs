@@ -1283,6 +1283,7 @@ fn status_rich_displays_ordered_queue_ci_urls_progress_and_options() {
             worktree: None,
             backend: Some("hc".to_owned()),
             cli: None,
+            account: None,
             signed_out: Vec::new(),
             spawned_at: at(0),
         }),

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use pjp_core::agent_level::AgentLevel;
 use pjp_core::time::{Timestamp, parse_time};
 use pjp_core::{Error, Result};
+use pjp_hc_child::child::Account;
 use serde_json::{Value, json};
 
 pub use pjp_hc_child::mqbox::{
@@ -531,6 +532,8 @@ pub struct WorkerLeaseRecord {
     pub backend: Option<String>,
     /// 起こした CLI (hc のワーカーだけ。Orca のワーカーと、この欄の無い版が書いた控えでは None)。
     pub cli: Option<WorkerCli>,
+    /// 起こした claude のアカウント (`default` は素の claude)。claude でないワーカーと、この欄の無い版が書いた控えでは None。
+    pub account: Option<String>,
     /// この release で起こしてみて、ログインが切れていると分かった CLI (もう選ばない)。
     pub signed_out: Vec<WorkerCli>,
     pub spawned_at: Timestamp,
@@ -562,6 +565,9 @@ impl WorkerLeaseRecord {
         if let Some(c) = self.cli {
             v["cli"] = json!(c.name());
         }
+        if let Some(a) = &self.account {
+            v["account"] = json!(a);
+        }
         if !self.signed_out.is_empty() {
             let names: Vec<&str> = self.signed_out.iter().map(|c| c.name()).collect();
             v["signed_out"] = json!(names);
@@ -582,6 +588,7 @@ impl WorkerLeaseRecord {
             worktree: opt("worktree"),
             backend: opt("backend"),
             cli: v["cli"].as_str().and_then(WorkerCli::from_name),
+            account: opt("account"),
             signed_out: str_list(&v["signed_out"])
                 .iter()
                 .filter_map(|c| WorkerCli::from_name(c))
@@ -1348,6 +1355,8 @@ pub struct ReleaseWorkerConfig {
     pub daily_limit: u32,
     /// 起動する CLI (省略時は `hub.toml` の `[child].default_cli`、それも無ければ使える CLI を順に探す)。
     pub cli: Option<WorkerCli>,
+    /// claude で起こすときのアカウント (手元の設定でのみ指定可)。省略時は素の claude。`cli` が claude に決まらなければ使わない。
+    pub account: Option<Account>,
     /// 起動する強さ。CLI によらないので、`cli` がここに無くても、起こす CLI の列から model と effort を引く。省略時は、`hub.toml` の model・effort を
     /// 見て、無いものを既定のレベルから引く。
     pub level: Option<AgentLevel>,
@@ -1374,6 +1383,7 @@ impl Default for ReleaseWorkerConfig {
             enabled: false,
             daily_limit: DEFAULT_WORKER_DAILY_LIMIT,
             cli: None,
+            account: None,
             level: None,
             model: None,
             effort: WorkerEffort::High,
@@ -1573,11 +1583,12 @@ const RELEASE_KEYS: [&str; 14] = [
     "worker",
     "allowed_pr_authors",
 ];
-/// `[release.worker]` に書けるキー (`dir` は手元の `~/.config/pjp/mq.toml` のみ許可し、repo 側 `.pjp/mq.toml` では拒否する)。
-const RELEASE_WORKER_KEYS: [&str; 9] = [
+/// `[release.worker]` に書けるキー (`account` と `dir` は手元の設定のみ許可し、repo 側 `.pjp/mq.toml` では拒否する)。
+const RELEASE_WORKER_KEYS: [&str; 10] = [
     "enabled",
     "daily_limit",
     "cli",
+    "account",
     "level",
     "model",
     "effort",
@@ -1616,6 +1627,7 @@ struct Layer {
     worker_enabled: Option<bool>,
     worker_daily_limit: Option<u32>,
     worker_cli: Option<WorkerCli>,
+    worker_account: Option<Account>,
     worker_level: Option<AgentLevel>,
     worker_model: Option<String>,
     worker_effort: Option<WorkerEffort>,
@@ -1777,6 +1789,22 @@ fn worker_model_text(t: &toml::Table, at: &str, key: &str) -> Result<Option<Stri
         .map(|s| {
             pjp_hc_child::child::rules::validate_model(s, &format!("{at} の {key}"))
                 .map(str::to_owned)
+        })
+        .transpose()
+}
+
+/// `[release.worker].account`。書ける値は `pjp child new --account` と同じ。誤った値は文に入れない (token を貼り間違えたときに、控えと知らせに
+/// 残さない)。
+fn worker_account(t: &toml::Table, at: &str) -> Result<Option<Account>> {
+    text(t, at, "account")?
+        .map(|s| {
+            Account::parse(s).ok_or_else(|| {
+                bad_value(
+                    at,
+                    "account",
+                    " default (素の claude) か、アカウントの名前 (a-z・0-9・-・_ で 32 字まで。claude-work なら work) にする",
+                )
+            })
         })
         .transpose()
 }
@@ -1996,6 +2024,7 @@ impl Layer {
                     WorkerCli::from_name,
                     &WorkerCli::ALL.map(WorkerCli::name),
                 )?;
+                out.worker_account = worker_account(w, wat)?;
                 out.worker_level = worker_level(w, wat)?;
                 out.worker_model = worker_model_text(w, wat, "model")?;
                 out.worker_effort = named(
@@ -2050,7 +2079,7 @@ pub const REPO_CONFIG: &str = ".pjp/mq.toml";
 pub const BUILTIN_ORIGIN: &str = "組み込み既定";
 
 /// 設定の全部のキー (表示の順)。
-const ALL_CONFIG_KEYS: [&str; 31] = [
+const ALL_CONFIG_KEYS: [&str; 32] = [
     "merge.mode",
     "merge.method",
     "merge.advisory_checks",
@@ -2073,6 +2102,7 @@ const ALL_CONFIG_KEYS: [&str; 31] = [
     "release.worker.enabled",
     "release.worker.daily_limit",
     "release.worker.cli",
+    "release.worker.account",
     "release.worker.level",
     "release.worker.model",
     "release.worker.effort",
@@ -2093,8 +2123,8 @@ const CORE_ORIGIN_KEYS: [&str; 5] = [
     "release.max_hold_seconds",
 ];
 
-/// `Layer` の指定済みキーだけを `MqConfig` に上書きし、指定があったキーの由来を `origins` に記録する。release 専用ワーカーの cli と強さは、
-/// 段をまたいで決めるので、ここでは見ない ([`settle_worker`])。
+/// `Layer` の指定済みキーだけを `MqConfig` に上書きし、指定があったキーの由来を `origins` に記録する。release 専用ワーカーの cli・アカウント・
+/// 強さは、段をまたいで決めるので、ここでは見ない ([`settle_worker`]・[`settle_account`])。
 fn overlay_layer(
     c: &mut MqConfig,
     l: &Layer,
@@ -2223,6 +2253,11 @@ fn parse_repo_layer(content: &str) -> Result<Layer> {
     if l.worker_dir.is_some() {
         return Err(Error::config(format!(
             "{REPO_CONFIG} の [release.worker].dir は指定できません (ワーカーの起動ディレクトリは手元の ~/.config/pjp/mq.toml でのみ指定する)"
+        )));
+    }
+    if l.worker_account.is_some() {
+        return Err(Error::config(format!(
+            "{REPO_CONFIG} の [release.worker].account は指定できません (アカウントは PC ごとに違うので、手元の ~/.config/pjp/{HOST_CONFIG} か ~/.config/pjp/{USER_CONFIG} でのみ指定する)"
         )));
     }
     Ok(l)
@@ -2620,12 +2655,13 @@ pub const HOST_CONFIG: &str = "mq.host.toml";
 /// [`HOST_CONFIG`] の見本。配る側 (Nix の module と Windows の runner) は、これと同じ形で書く。
 pub const HOST_CONFIG_SAMPLE: &str = include_str!("../assets/host-mq.toml");
 /// [`HOST_CONFIG`] の `[release.worker]` に書けるキー。
-const HOST_WORKER_KEYS: [&str; 4] = ["cli", "level", "model", "effort"];
+const HOST_WORKER_KEYS: [&str; 5] = ["cli", "account", "level", "model", "effort"];
 
 /// このホストだけの、release 専用ワーカーの値 ([`HOST_CONFIG`])。cli だけは必ずある。強さは、書かない・`level`・`model` と `effort` の両方のどれか。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostWorker {
     pub cli: WorkerCli,
+    pub account: Option<Account>,
     pub level: Option<AgentLevel>,
     pub model: Option<String>,
     pub effort: Option<WorkerEffort>,
@@ -2651,6 +2687,7 @@ impl HostWorker {
             WorkerCli::from_name,
             &WorkerCli::ALL.map(WorkerCli::name),
         )?;
+        let account = worker_account(w, at)?;
         let level = worker_level(w, at)?;
         let model = worker_model_text(w, at, "model")?;
         let effort = named(
@@ -2673,6 +2710,7 @@ impl HostWorker {
         let mark = HOST_CONFIG_SAMPLE.lines().nth(1).unwrap_or_default();
         Ok(Self {
             cli,
+            account,
             level,
             model,
             effort,
@@ -2685,6 +2723,7 @@ impl HostWorker {
             from: HOST_ORIGIN,
             place: Place::Host,
             cli: Some(self.cli),
+            account: self.account.as_ref(),
             level: self.level,
             model: self.model.as_deref(),
             effort: self.effort,
@@ -2767,6 +2806,7 @@ impl UserConfig {
             from: "repo",
             place: Place::Base,
             cli: w.cli,
+            account: None,
             level: w.level,
             model: w.model.as_deref(),
             effort: w.effort_explicit.then_some(w.effort),
@@ -2821,6 +2861,9 @@ impl UserConfig {
     /// 3. Stage 3: `[repos."owner/repo"]` で `tighten()`。
     ///
     /// release 専用ワーカーの cli と強さだけは、repo の設定の次に、このホストだけの値 ([`HostWorker`]) が効く ([`settle_worker`])。
+    ///
+    /// release 専用ワーカーのアカウントは、この 3 段階によらない ([`settle_account`])。repo の設定には書けず、ワーカーは `.pjp/mq.toml` のある repo でだけ
+    /// 起きるので、`[[defaults]]` に書いたものは、`.pjp/mq.toml` のある repo にも効かせる (規則のフィルタは同じに掛ける)。
     pub fn resolve(
         &self,
         repo: &RepoKey,
@@ -2835,6 +2878,8 @@ impl UserConfig {
         let mut applied_defaults = Vec::new();
         let mut skipped_defaults = Vec::new();
         let mut matched_rules: Vec<&DefaultRule> = Vec::new();
+        // アカウントを見る規則と、その表示名
+        let mut account_rules: Vec<(&DefaultRule, String)> = Vec::new();
         let mut repo_layer = None;
 
         let base_kind = match source {
@@ -2848,12 +2893,22 @@ impl UserConfig {
                 overlay_layer(&mut config, &layer, REPO_CONFIG, Some(&mut origins));
                 repo_layer = Some(layer);
                 for rule in &self.defaults {
-                    if rule.matches_target(repo) {
-                        skipped_defaults.push(SkippedDefaultRule {
-                            label: rule.label(),
-                            reason: format!("repo に {REPO_CONFIG} があるため使わない"),
-                        });
+                    if !rule.matches_target(repo) {
+                        continue;
                     }
+                    let label = rule.label();
+                    let filtered = rule.filter_skip_reason(repo, meta);
+                    let reason = match (&rule.layer.worker_account, filtered) {
+                        (None, _) => format!("repo に {REPO_CONFIG} があるため使わない"),
+                        (Some(_), Some(filtered)) => filtered,
+                        (Some(_), None) => {
+                            account_rules.push((rule, label.clone()));
+                            format!(
+                                "repo に {REPO_CONFIG} があるため、release.worker.account のほかは使わない"
+                            )
+                        }
+                    };
+                    skipped_defaults.push(SkippedDefaultRule { label, reason });
                 }
                 BaseKind::RepoFile
             }
@@ -2876,6 +2931,7 @@ impl UserConfig {
                 for rule in &matched_rules {
                     let label = rule.label();
                     overlay_layer(&mut config, &rule.layer, &label, Some(&mut origins));
+                    account_rules.push((rule, label.clone()));
                     applied_defaults.push(label);
                 }
                 if matched_rules.is_empty() {
@@ -2906,6 +2962,26 @@ impl UserConfig {
             &default_sources,
             &mut origins,
             &mut tightened,
+            &mut unused_notes,
+        );
+
+        // アカウントは、このホストの値の次に、狭い所 (repo ごと → 完全一致の規則 → 広域の規則 → 全体) から見る
+        account_rules.sort_by_key(|(rule, _)| rule.scope);
+        let this_repo = self.repos.get(repo);
+        let mut account_sources: Vec<WorkerSource<'_>> = Vec::new();
+        account_sources.extend(self.host.as_ref().map(HostWorker::worker_source));
+        account_sources.extend(this_repo.map(|l| l.worker_source(USER_REPO_ORIGIN, Place::Cap)));
+        account_sources.extend(
+            account_rules
+                .iter()
+                .rev()
+                .map(|(rule, label)| rule.layer.worker_source(label, Place::Base)),
+        );
+        account_sources.push(self.all.worker_source(USER_ORIGIN, Place::Cap));
+        settle_account(
+            &mut config,
+            &account_sources,
+            &mut origins,
             &mut unused_notes,
         );
 
@@ -2949,13 +3025,14 @@ const USER_REPO_ORIGIN: &str = "手元のこの repo の設定";
 /// このホストだけの設定 ([`HOST_CONFIG`]) の由来の名前。
 pub const HOST_ORIGIN: &str = "このホストの設定 (mq.host.toml)";
 
-/// release 専用ワーカーの cli と強さ (level か、model と effort) を書ける所 1 つ (設定の 1 つの表)。
+/// release 専用ワーカーの cli・アカウント・強さ (level か、model と effort) を書ける所 1 つ (設定の 1 つの表)。
 #[derive(Debug, Clone, Copy)]
 struct WorkerSource<'a> {
     /// 由来の名前。
     from: &'a str,
     place: Place,
     cli: Option<WorkerCli>,
+    account: Option<&'a Account>,
     level: Option<AgentLevel>,
     model: Option<&'a str>,
     effort: Option<WorkerEffort>,
@@ -2979,6 +3056,7 @@ impl Layer {
             from,
             place,
             cli: self.worker_cli,
+            account: self.worker_account.as_ref(),
             level: self.worker_level,
             model: self.worker_model.as_deref(),
             effort: self.worker_effort,
@@ -3168,7 +3246,33 @@ fn settle_worker(
     w.effort_over_level = effort_over_level;
 }
 
-/// `l` の値のうち、`c` より厳しいものだけを使う。release 専用ワーカーの cli と強さは、ここでは見ない ([`settle_worker`])。
+/// 強い順に並べた `sources` から、release 専用ワーカーのアカウントを決める。最初に書いてある所の値を、そのまま使う (上げ下げの無い値なので、厳格化とは
+/// 数えない)。claude だけのものなので、その所の cli によらない。
+fn settle_account(
+    c: &mut MqConfig,
+    sources: &[WorkerSource<'_>],
+    origins: &mut BTreeMap<&'static str, String>,
+    notes: &mut Vec<String>,
+) {
+    const ACCOUNT: &str = "release.worker.account";
+    let mut written = sources.iter().filter_map(|s| Some((s.account?, s.from)));
+    let Some((picked, by)) = written.next() else {
+        return;
+    };
+    for (own, from) in written {
+        if own != picked {
+            let picked = picked.name();
+            notes.push(format!(
+                "{from}の {ACCOUNT} は使わない ({by} が {picked} に決めている)"
+            ));
+        }
+    }
+    origins.insert(ACCOUNT, by.to_owned());
+    c.release.worker.account = Some(picked.clone());
+}
+
+/// `l` の値のうち、`c` より厳しいものだけを使う。release 専用ワーカーの cli・アカウント・強さは、ここでは見ない ([`settle_worker`]・
+/// [`settle_account`])。
 fn tighten(
     c: &mut MqConfig,
     l: &Layer,
@@ -3869,6 +3973,7 @@ mod tests {
     //! - この repo 直下の .pjp/mq.toml がエラーなく読め、bump_pr_patterns・release_workflow が実ファイルおよび判定と整合し、落ちても merge を
     //!   止めない check (advisory_checks) は無い。`<workflow> / <job>` で書いた advisory は、別の workflow の同じ名前の job には効かない
     //! - 設定: 知らないキー・版の違いは失敗。手元の設定は厳しくする方だけ効き、緩める値はわけを返して使わない
+    //! - ワーカーのアカウント: 手元の設定にだけ書け、repo の設定では断る。このホストの値、無ければ狭い所に書いたものが効く。誤った値は文に出さない
     //! - 版のタグ: v1.2.3 は数え、rc と、CI の付ける <名前>-<hash> は数えない
     //! - wait の終了コードは、番 → 直すもの → 済んだものの順に選ぶ
 
@@ -4033,15 +4138,13 @@ mod tests {
             .into_iter()
             .filter(|k| *k != "worker")
             .collect();
-        // `release.worker.dir` は手元 (~/.config/pjp/mq.toml) 専用で repo の .pjp/mq.toml では拒否するため、repo 見本には書かない
+        // 手元専用のキーは、repo の .pjp/mq.toml では断るので、repo の見本には書かない
+        const LOCAL_ONLY: [&str; 2] = ["account", "dir"];
         let repo_worker_keys: Vec<&str> = RELEASE_WORKER_KEYS
             .into_iter()
-            .filter(|k| *k != "dir")
+            .filter(|k| !LOCAL_ONLY.contains(k))
             .collect();
-        assert!(
-            !keys.contains("dir"),
-            "repo 見本に dir を書かない: {keys:?}"
-        );
+        assert!(!LOCAL_ONLY.iter().any(|k| keys.contains(k)), "{keys:?}");
         for k in MERGE_KEYS
             .iter()
             .chain(&scalar_release_keys)
@@ -4840,12 +4943,14 @@ dir = "~/mq-repo"
                 worktree: None,
                 backend: Some("hc".to_owned()),
                 cli: Some(WorkerCli::Agy),
+                account: Some("work".to_owned()),
                 signed_out: vec![WorkerCli::Claude],
                 spawned_at: at(0),
             }),
         };
         assert!(l.is_worker() && !l.is_turn() && !l.is_dispatch());
         assert_eq!(l.to_json()["worker"]["cli"], "agy");
+        assert_eq!(l.to_json()["worker"]["account"], "work");
         assert_eq!(l.to_json()["worker"]["signed_out"], json!(["claude"]));
         assert_eq!(Lease::from_json(&l.to_json()), Some(l));
 
@@ -4860,6 +4965,7 @@ dir = "~/mq-repo"
         assert_eq!(parsed.worktree, None);
         assert_eq!(parsed.backend, None);
         assert_eq!((parsed.cli, parsed.signed_out.len()), (None, 0));
+        assert_eq!(parsed.account, None);
 
         let orca_worker = WorkerLeaseRecord {
             name: "pjp-mq-rel-demo-0002".to_owned(),
@@ -4868,6 +4974,7 @@ dir = "~/mq-repo"
             worktree: Some("repo-1::/w/rel".to_owned()),
             backend: Some("orca".to_owned()),
             cli: None,
+            account: None,
             signed_out: Vec::new(),
             spawned_at: at(10),
         };
@@ -5204,6 +5311,7 @@ enabled = true
     fn host_worker_reads_every_form() {
         let of = |level: Option<AgentLevel>, pair: Option<(&str, WorkerEffort)>| HostWorker {
             cli: WorkerCli::Claude,
+            account: None,
             level,
             model: pair.map(|(m, _)| m.to_owned()),
             effort: pair.map(|(_, e)| e),
@@ -5216,6 +5324,13 @@ enabled = true
             (
                 "model = \"claude-opus-5-6\"\neffort = \"high\"\n",
                 of(None, opus),
+            ),
+            (
+                "account = \"work\"\n",
+                HostWorker {
+                    account: Account::parse("work"),
+                    ..of(None, None)
+                },
             ),
         ] {
             let text = format!("schema = 1\n[release.worker]\ncli = \"claude\"\n{body}");
@@ -5279,6 +5394,11 @@ enabled = true
                 worker("cli = \"claude\"\nmodel = \"a b\"\neffort = \"high\"\n"),
                 &["model", "空白"],
             ),
+            (worker("account = \"work\"\n"), &["cli がありません"]),
+            (
+                worker("cli = \"claude\"\naccount = \"claude-work\"\n"),
+                &["account は", "claude-work なら work"],
+            ),
         ] {
             let e = HostWorker::parse(&bad, "/c/mq.host.toml").unwrap_err();
             assert!(e.message().contains("/c/mq.host.toml"), "{bad:?}: {e}");
@@ -5293,6 +5413,7 @@ enabled = true
         let mut u = UserConfig::parse(&format!("schema = 1\n{user}"), "mq.toml").unwrap();
         u.host = host.map(|(cli, model, effort)| HostWorker {
             cli: WorkerCli::from_name(cli).unwrap(),
+            account: None,
             level: None,
             model: Some(model.to_owned()),
             effort: Some(WorkerEffort::from_name(effort).unwrap()),
@@ -5624,6 +5745,249 @@ cli = "codex"
                     "{at} {body}: {e}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn account_is_written_only_on_this_machine() {
+        let user = |at: &str, value: &str| {
+            let text = format!(
+                "schema = 1\n[[defaults]]\nmatch = [\"owner/*\"]\n{at}\naccount = {value}\n"
+            );
+            UserConfig::parse(&text, "/c/mq.toml")
+        };
+        for at in [
+            "[release.worker]",
+            "[repos.\"owner/demo-repo\".release.worker]",
+            "[defaults.release.worker]",
+        ] {
+            for ok in ["\"work\"", "\"default\""] {
+                user(at, ok).unwrap();
+            }
+            // 誤った値は、文に出さない (token を貼り間違えても、控えや知らせに残らないように)
+            for bad in [
+                "\"sk-ant-oat01-dummy\"",
+                "\"My-Token-123\"",
+                "\"claude-main\"",
+            ] {
+                let e = user(at, bad).unwrap_err();
+                let text = e.message();
+                assert!(
+                    text.contains("/c/mq.toml") && text.contains("account は default"),
+                    "{at} {bad}: {e}"
+                );
+                assert!(!text.contains(bad.trim_matches('"')), "{at} {bad}: {e}");
+            }
+            let e = user(at, "1").unwrap_err();
+            assert!(e.message().contains("account は文字列"), "{at}: {e}");
+        }
+
+        // repo の設定に書いたら、その repo だけが止まる
+        for value in ["work", "default"] {
+            let text = format!("schema = 1\n[release.worker]\naccount = \"{value}\"\n");
+            let e = repo_config(Some(&text)).unwrap_err();
+            for want in [
+                ".pjp/mq.toml の [release.worker].account は指定できません",
+                "PC ごとに違う",
+                "mq.host.toml",
+            ] {
+                assert!(e.message().contains(want), "{want}: {e}");
+            }
+        }
+    }
+
+    #[test]
+    fn account_across_places() {
+        const HOST: &str = "このホストの設定 (mq.host.toml)";
+        const ALL: &str = "手元の全体の設定";
+        const THIS: &str = "手元のこの repo の設定";
+        const WIDE: &str = "[[defaults]] #1 (owner/*)";
+        const EXACT: &str = "[[defaults]] #2 (owner/demo-repo)";
+        // 手元の mq.toml に、所ごとの account を書いたもの (広域・完全一致・全体・repo ごと)
+        let user = |wide: &str, exact: &str, all: &str, this: &str| {
+            let line = |v: &str| match v {
+                "" => String::new(),
+                v => format!("account = \"{v}\"\n"),
+            };
+            format!(
+                "[[defaults]]\nmatch = [\"owner/*\"]\n[defaults.release.worker]\n{}\
+                 [[defaults]]\nmatch = [\"owner/demo-repo\"]\n[defaults.release.worker]\n{}\
+                 [release.worker]\n{}[repos.\"owner/demo-repo\".release.worker]\n{}",
+                line(wide),
+                line(exact),
+                line(all),
+                line(this),
+            )
+        };
+        let on_host = |v: &str| format!("cli = \"claude\"\naccount = \"{v}\"\n");
+        struct Case<'a> {
+            name: &'a str,
+            host: Option<String>,
+            user: String,
+            /// 効くアカウントと由来。
+            want: Option<(&'a str, &'a str)>,
+            /// 使わないわけが出る所。
+            unused: &'a [&'a str],
+        }
+        let cases = [
+            Case {
+                name: "どこにも無い",
+                host: Some("cli = \"claude\"\n".to_owned()),
+                user: user("", "", "", ""),
+                want: None,
+                unused: &[],
+            },
+            Case {
+                name: "このホストの値が、手元の mq.toml のどれよりも先",
+                host: Some(on_host("work")),
+                user: user("a", "b", "c", "d"),
+                want: Some(("work", HOST)),
+                unused: &[THIS, EXACT, WIDE, ALL],
+            },
+            Case {
+                name: "手元の mq.toml の中は、repo ごとの値が先",
+                host: None,
+                user: user("a", "b", "c", "work"),
+                want: Some(("work", THIS)),
+                unused: &[EXACT, WIDE, ALL],
+            },
+            Case {
+                name: "次に、狭い規則",
+                host: None,
+                user: user("a", "work", "c", ""),
+                want: Some(("work", EXACT)),
+                unused: &[WIDE, ALL],
+            },
+            Case {
+                name: "広い規則も、全体の値より先",
+                host: None,
+                user: user("work", "", "c", ""),
+                want: Some(("work", WIDE)),
+                unused: &[ALL],
+            },
+            Case {
+                name: "全体の値",
+                host: None,
+                user: user("", "", "work", ""),
+                want: Some(("work", ALL)),
+                unused: &[],
+            },
+            Case {
+                name: "default は、弱い所の名前を打ち消す",
+                host: Some(on_host("default")),
+                user: user("", "", "work", ""),
+                want: Some(("default", HOST)),
+                unused: &[ALL],
+            },
+            Case {
+                name: "同じ値なら、使わないわけは出さない",
+                host: Some(on_host("work")),
+                user: user("", "", "work", "work"),
+                want: Some(("work", HOST)),
+                unused: &[],
+            },
+        ];
+        // ワーカーは .pjp/mq.toml のある repo でだけ起きる。どちらの repo でも、同じ所の値が効く
+        let kinds = [None, Some("")];
+        for (c, repo) in cases.iter().flat_map(|c| kinds.map(|repo| (c, repo))) {
+            let r = resolve_worker(repo, c.host.as_deref(), &c.user);
+            let name = format!("{}・{repo:?}", c.name);
+            let got = r.config.release.worker.account.as_ref();
+            assert_eq!(got.map(Account::name), c.want.map(|(v, _)| v), "{name}");
+            let from = c.want.map_or(BUILTIN_ORIGIN, |(_, from)| from);
+            assert_eq!(r.origins["release.worker.account"], from, "{name}");
+            let unused: Vec<&String> = r
+                .unused_notes
+                .iter()
+                .filter(|n| n.contains("release.worker.account"))
+                .collect();
+            let want: Vec<String> = c
+                .unused
+                .iter()
+                .map(|place| {
+                    let (v, from) = c.want.unwrap();
+                    format!(
+                        "{place}の release.worker.account は使わない ({from} が {v} に決めている)"
+                    )
+                })
+                .collect();
+            assert_eq!(unused, want.iter().collect::<Vec<_>>(), "{name}");
+            assert!(
+                !r.tightened.iter().any(|t| t.contains("account")),
+                "厳しくする値ではない: {name}: {:?}",
+                r.tightened
+            );
+        }
+
+        // その表の cli によらない: 負けた cli の表のものも、claude でない cli の表のものも効く
+        for (host, user) in [
+            (
+                "cli = \"codex\"\n",
+                "[release.worker]\ncli = \"claude\"\naccount = \"work\"\n",
+            ),
+            ("cli = \"agy\"\naccount = \"work\"\n", ""),
+        ] {
+            let r = resolve_worker(Some("cli = \"claude\"\n"), Some(host), user);
+            let w = &r.config.release.worker;
+            assert_eq!(
+                (w.cli, w.account.as_ref().map(Account::name)),
+                (Some(WorkerCli::Claude), Some("work")),
+                "{host}{user}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rule_gives_only_its_account_to_a_repo_with_a_config_file() {
+        let user = |head: &str| {
+            let text = format!(
+                "schema = 1\n[[defaults]]\nmatch = [\"owner/*\"]\n{head}[defaults.merge]\nmode = \"shadow\"\n\
+                 [defaults.release.worker]\naccount = \"work\"\ncli = \"claude\"\nlevel = \"L1\"\n"
+            );
+            UserConfig::parse(&text, "mq.toml").unwrap()
+        };
+        let resolve = |head: &str, meta: &RepoMeta| {
+            let repo = RepoKey::parse("owner/demo-repo").unwrap();
+            let source = RepoConfigSource::Present("schema = 1\n".to_owned());
+            let r = user(head).resolve(&repo, &source, meta).unwrap();
+            let account = r.config.release.worker.account.clone();
+            let [skipped] = &r.skipped_defaults[..] else {
+                panic!("{:?}", r.skipped_defaults);
+            };
+            (account, skipped.reason.clone(), r)
+        };
+        let ours = RepoMeta {
+            visibility: Some(RepoVisibility::Private),
+            is_fork: Some(false),
+        };
+        // account だけが効き、ほかの値は、今までどおり使わない
+        let (account, reason, r) = resolve("", &ours);
+        assert_eq!(account.as_ref().map(Account::name), Some("work"));
+        assert_eq!(
+            reason,
+            "repo に .pjp/mq.toml があるため、release.worker.account のほかは使わない"
+        );
+        assert_eq!(r.config.merge.mode, MergeMode::Delegate);
+        let w = &r.config.release.worker;
+        assert_eq!((w.cli, w.level), (None, None));
+        assert_eq!(
+            r.origins["release.worker.account"],
+            "[[defaults]] #1 (owner/*)"
+        );
+
+        // 規則のフィルタ (exclude・公開範囲・fork) は、account にも効く
+        let fork = RepoMeta {
+            is_fork: Some(true),
+            ..ours
+        };
+        for (head, meta, want) in [
+            ("exclude = [\"owner/demo-repo\"]\n", &ours, "exclude"),
+            ("visibility = [\"public\"]\n", &ours, "visibility=private"),
+            ("", &fork, "fork のため除外"),
+        ] {
+            let (account, reason, _) = resolve(head, meta);
+            assert_eq!(account, None, "{head}");
+            assert!(reason.contains(want), "{head}: {reason}");
         }
     }
 

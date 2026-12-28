@@ -4,7 +4,7 @@
 # 手元の ~/.config/pjp/mq.toml にも設定を書ける (見本は隣の user-mq.toml)。.pjp/mq.toml が無い repo 向けの既定値は [[defaults]]
 # (広域の example-user/* や完全一致の example-org/managed-app ごとのルール) に書き、全体の [merge]・[release]・[mirror] と
 # [repos."owner/repo".*] は厳しくする方 (機械の merge をやめる・待ちを長くする・承認の期限を短くする・ミラーを無効化するなど) だけが効く。
-# .pjp/mq.toml がある repo では [[defaults]] は使われず、緩める手元の値も使わない (`pjp mq doctor owner/repo` が由来とわけを出す)。
+# .pjp/mq.toml がある repo では [[defaults]] は使われず (手元でしか書けない release.worker.account だけは効く)、緩める手元の値も使わない (`pjp mq doctor owner/repo` が由来とわけを出す)。
 # [worker] の idle_seconds (常駐がすることの無いまま終わるまでの秒。既定 600) は手元の設定だけに書ける。
 schema = 1
 
@@ -84,6 +84,8 @@ daily_limit = 3
 backend = "auto"
 # 注: hc バックエンドのワーカー起動ディレクトリ (既定 ~/.local/state/pjp/mq/worker) は、手元の ~/.config/pjp/mq.toml の
 # [release.worker].dir でのみ上書きできる (repo 側の .pjp/mq.toml に dir を書くと設定エラーで拒否する)
+# 注: claude で起こすときのアカウント ([release.worker].account) も、PC ごとに違うので手元でのみ指定する (repo 側に書くと同じく拒否する)。どこにも
+# 書いていなければ、いつも素の claude (~/.claude) で起こす (Orca バックエンドではアカウントを選べず、Orca の環境のアカウントで起きる)
 # dotfiles-ref.LINT.ThenChange(nix/README.md:mq-release-worker)
 
 # dotfiles-ref.LINT.IfChange(mq-mirror)

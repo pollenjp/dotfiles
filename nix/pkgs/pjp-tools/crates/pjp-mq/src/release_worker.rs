@@ -970,6 +970,7 @@ pub fn spawn(
         worktree: None,
         backend: Some(backend.name().to_owned()),
         cli: hc_resolved.as_ref().map(|c| c.cli),
+        account: None,
         signed_out: Vec::new(),
         spawned_at: now,
     };
@@ -1376,6 +1377,7 @@ fn spawn_orca(
                     worktree: worktree_id.clone(),
                     backend: Some(ResolvedBackend::Orca.name().to_owned()),
                     cli: None,
+                    account: None,
                     signed_out: Vec::new(),
                     spawned_at: now,
                 }),
@@ -1634,6 +1636,7 @@ pub fn replace(
         worktree: None,
         backend: old.backend,
         cli: Some(resolved.cli),
+        account: None,
         signed_out: old.signed_out,
         spawned_at: now,
     };
