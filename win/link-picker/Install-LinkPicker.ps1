@@ -348,7 +348,7 @@ function ConvertTo-LinkPickerMsiRegistration {
 }
 
 # link-picker.exe に渡す --settings の引数: この置き場所の exe でブラウザとして登録してあるかと、既定のブラウザ (http・https) が Link Picker かを
-# 比べる (JSON。終了コードは 0 同じ・1 違う・2 読めない。link-picker の README の「コマンドで」)
+# 比べる (JSON。終了コードは 0 同じ・1 違う・2 読めない。link-picker の README の「コマンドで設定する」)
 function Get-LinkPickerSettingsArguments { @('--settings', 'check', 'registered=on', 'default-browser=on', '--json') }
 
 # link-picker.exe --settings の --json の出力の行から、settings の欄のある JSON の object (1 行)。無ければ $null
