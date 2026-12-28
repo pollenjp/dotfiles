@@ -249,8 +249,8 @@ in
       | グループ | 入る道具 |
       | --- | --- |
       | minimum (既定) | どの PC にも初めからあってほしいもの: switch の無い基本の道具 (shell・starship・git・ssh・vim・tmux・CLI・mise・direnv・python) と、`osCaBundle.enable`・`cleanup.enable` |
-      | almost | all から all だけの Windows 道具 (`windowsClaudeDesktop`・`windowsCuaDriver`・`windowsPjpd`) を除いたもの (Linux の道具は all と同じ、Windows はこれらだけ既定で off) |
-      | all | 道具を全部 (minimum・almost の全部と、`windowsClaudeDesktop`・`windowsCuaDriver`・`windowsPjpd` を含むほかの道具の switch の全部) |
+      | almost | all から all だけの Windows 道具 (`windowsClaudeDesktop`・`windowsCuaDriver`) を除いたもの (Linux の道具は all と同じ、Windows はこれらだけ既定で off) |
+      | all | 道具を全部 (minimum・almost の全部と、`windowsClaudeDesktop`・`windowsCuaDriver` を含むほかの道具の switch の全部) |
 
       ほとんどのホストは minimum にして、使う道具をホストのファイルで足す (`claude.enable = true;` など)。グループを書かないホストは
       minimum。グループに入る道具でも、そのマシンの環境 (WSL か・Linux か) で効かないものは既定で off になる

@@ -73,7 +73,7 @@ PowerShell の `Install-*`。
 | `ask-reason/Install-AskReason.ps1` | `%USERPROFILE%\.config\powershell\Install-AskReason.ps1` | Windows の ask-reason (自作の OSS。エージェントが人に何かを求めるコマンドの前に理由の窓を出す) を、GitHub の Release から固定した版 (SHA-256 も固定) の per-user の MSI で `%LOCALAPPDATA%\Programs\ask-reason` に入れる (ユーザーの `PATH` とスタートメニューにも登録。UAC は出ない)。PowerShell の `Install-AskReason` から呼ぶ。入れて揃えるのは runner の `ask-reason` で、ホストの値の `[tools] windowsAskReason` が on のマシンだけ ([後述](#ask-reason)) |
 | (`nix/files/ask-reason/rules.json`) | `%LOCALAPPDATA%\ask-reason\rules.json` | ask-reason の追加の規則 (Playwright Extension 接続許可の 2 段階承認 `playwright-cli-attach` など)。Linux (WSL) の home-manager も同じファイルを `~/.config/ask-reason/rules.json` に置くので `nix/` に置き、manifest の `base = "nix"` で配る ([後述](#ask-reason)) |
 | `link-picker/Install-LinkPicker.ps1` | `%USERPROFILE%\.config\powershell\Install-LinkPicker.ps1` | Windows の link-picker (自作の OSS。リンクを押すたびに、開くブラウザの profile と仮想デスクトップを選ぶ窓を出す) を、GitHub の Release から固定した版 (SHA-256 も固定) の per-user の MSI で `%LOCALAPPDATA%\Programs\link-picker` に入れる (UAC は出ない。Windows Installer を使えない PC は zip の `link-picker.exe install`)。既定のブラウザは替えず、既定でなければ知らせる。PowerShell の `Install-LinkPicker` から呼ぶ。入れて揃えるのは runner の `link-picker` で、ホストの値の `[tools] windowsLinkPicker` が on (既定は設定グループで決まる) のマシンだけ ([後述](#link-picker)) |
-| `pjpd/Install-Pjpd.ps1` | `%USERPROFILE%\.config\powershell\Install-Pjpd.ps1` | Windows の pJPD (自作の OSS。回路基板風の直交自動配線を備えた構成図エディタのデスクトップアプリ) を、GitHub の Release から固定した版 (MSI・zip・展開中身 Tree の SHA-256 を固定) の per-user の MSI (SAC 等向けは `-Method zip`) で `%LOCALAPPDATA%\Programs\pJPD` に入れ、拡張子関連付け (既定で `--json-dispatcher` も) を揃える (UAC は出ない)。PowerShell の `Install-Pjpd` から呼ぶ。入れて揃えるのは runner の `pjpd` で、ホストの値の `[tools] windowsPjpd` が on (グループ `all` のみ既定 on、`almost`・`minimum` では off) のマシンだけ ([後述](#pjpd)) |
+| `pjpd/Install-Pjpd.ps1` | `%USERPROFILE%\.config\powershell\Install-Pjpd.ps1` | Windows の pJPD (自作の OSS。回路基板風の直交自動配線を備えた構成図エディタのデスクトップアプリ) を、GitHub の Release から固定した版 (MSI・zip・展開中身 Tree の SHA-256 を固定) の per-user の MSI (SAC 等向けは `-Method zip`) で `%LOCALAPPDATA%\Programs\pJPD` に入れ、拡張子関連付け (既定で `--json-dispatcher` も) を揃える (UAC は出ない)。PowerShell の `Install-Pjpd` から呼ぶ。入れて揃えるのは runner の `pjpd` で、ホストの値の `[tools] windowsPjpd` が on (グループ `almost`・`all` で既定 on、`minimum` では off) のマシンだけ ([後述](#pjpd)) |
 | `ntn/Install-Ntn.ps1` | `%USERPROFILE%\.config\powershell\Install-Ntn.ps1` | Notion の CLI の ntn を winget の `Notion.ntn` で固定した版に揃える。PowerShell の `Install-Ntn` から呼ぶ。入れて揃えるのは runner の `ntn` で、ホストの値の `[tools] windowsNtn` が on (既定は設定グループで決まる) のマシン ([後述](#ntn)) |
 | `claude-code/Install-ClaudeCode.ps1` | `%USERPROFILE%\.config\powershell\Install-ClaudeCode.ps1` | Claude Code を GitHub の release の zip から固定した版 (隣の `claude-code-releases.json`) で `%LOCALAPPDATA%\Programs\claude-code` に入れて揃え、その置き場所をユーザーの PATH に足す (前に winget で入れたものがあれば外す。UAC を出さない)。PowerShell の `Install-ClaudeCode` から呼ぶ。入れて揃えるのは runner の `claude-code` で、ホストの値の `[tools] windowsClaudeCode` が on (既定は設定グループで決まる) のマシン ([後述](#claude-code)) |
 | (`nix/pkgs/claude-code/releases.json`) | `%USERPROFILE%\.config\powershell\claude-code-releases.json` | Claude Code の固定した版と target ごとの sha256。`Install-ClaudeCode.ps1` が読む。Linux と macOS の home-manager も同じファイルを読むので `nix/` に置き、manifest の `base = "nix"` で配る ([後述](#claude-code-の新しい版が出たとき)) |
@@ -919,7 +919,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`[linkPicker]` の知らない値 (zip で `desktopShortcut`・`userPath` を true にしたものも)・`[pjpd]` の知らない値・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値・`[sshd.tailnetTcpPorts]` の書けないポートと送り元は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は全部 false、
-  `almost` では `all` だけの道具 (`windowsClaudeDesktop`・`windowsCuaDriver`・`windowsPjpd`) だけ false で残りは全部 true、`all` では全部 true。ほとんどのホストは `group = "minimum"` にして、使う道具を `[tools]` に 1 つずつ `true` で書く (何に頼っているかが TOML で分かる)。`all` だけの道具を入れずに他の全部を入れたい PC は `group = "almost"` を選ぶ。
+  `almost` では `all` だけの道具 (`windowsClaudeDesktop`・`windowsCuaDriver`) だけ false で残りは全部 true、`all` では全部 true。ほとんどのホストは `group = "minimum"` にして、使う道具を `[tools]` に 1 つずつ `true` で書く (何に頼っているかが TOML で分かる)。`all` だけの道具を入れずに他の全部を入れたい PC は `group = "almost"` を選ぶ。
   前のグループ (`personal`・`company`・`client`) は、書き直すよう案内して runner が止める (終了コード 2)。前と同じにする行は、`personal` なら
   `windowsClaudeCode`・`windowsHerdr`・`windowsNtn`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`privateSkills`・`herdrHub`・`gitIdentity`、
   `company` なら `windowsClaudeCode`・`windowsHerdr` と、足していた道具 ([`nix/README.md` の「前のグループから移す」](../nix/README.md#前のグループから移す))
@@ -959,7 +959,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   入れて揃える (off にしても消さない)。入れ方と MSI の任意の部品は `[linkPicker]` で選ぶ: `installMethod` (`msi` (既定)・`zip`。zip は Windows Installer を
   使えない PC 向けの `link-picker.exe install`)、`desktopShortcut`・`userPath` (どちらも既定 false。true は msi のときだけ。zip で true にすると
   runner が止める)。既定のブラウザは runner では替えない (人が選ぶ。[後述](#link-picker))
-- `windowsPjpd` (pJPD 構成図エディタ。Windows にしか無い) は、グループ `all` のみ既定で on、`almost`・`minimum` では off。on のホストでだけ、手順
+- `windowsPjpd` (pJPD 構成図エディタ。Windows にしか無い) は、グループ `almost`・`all` では既定で on、`minimum` では off。on のホストでだけ、手順
   `pjpd` が pJPD を入れて揃える (off にしても消さない)。導入方式と `.json` ディスパッチャの登録は `[pjpd]` で選ぶ: `installMethod` (`msi` (既定)・`zip`。
   zip は Smart App Control 等で未署名 MSI が止められる環境向け)、`jsonDispatcher` (`true` (既定)・`false`。`true` で `.json` 自動判別ディスパッチャも登録。[後述](#pjpd))
 - `windowsCcPages` (cc-pages。Linux の `dotfiles.ccPages.enable` に当たる) は、all で on、minimum では off (Linux と同じ)。minimum のホストで使うなら
@@ -6536,7 +6536,7 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
 入れる (`-Method zip`)。
 
 - 入れて揃えるのは runner の手順 `pjpd` (order 97。[runner の手順](#runner-の手順))。on/off はホストの値の `[tools] windowsPjpd`
-  (グループ `all` のみ既定 on、`almost`・`minimum` では off)。導入方式と `.json` ディスパッチャの登録は `[pjpd]` ([ホストの値](#ホストの値)):
+  (グループ `almost`・`all` で既定 on、`minimum` では off)。導入方式と `.json` ディスパッチャの登録は `[pjpd]` ([ホストの値](#ホストの値)):
 
   ```toml
   [tools]
@@ -8151,7 +8151,7 @@ Cua Driver ([trycua/cua](https://github.com/trycua/cua) の `cua-driver-rs`、MI
 `docs/superpowers/specs/2026-12-20-win-cua-driver-mcp-design.md`・`docs/adr/168_win_cua_driver_mcp_*`)。
 
 - 入れて揃えるのはホストの値の `[tools] windowsCuaDriver = true` のマシンだけ。既定は設定グループ `all` のみ `true` で、`almost`・`minimum` では `false`。
-  `all` だけの道具 (ほかに `windowsClaudeDesktop`・`windowsPjpd`) を入れずに他の全部を入れたい PC は `group = "almost"` を選ぶ ([ホストの値](#ホストの値))
+  `all` だけの道具 (ほかに `windowsClaudeDesktop`) を入れずに他の全部を入れたい PC は `group = "almost"` を選ぶ ([ホストの値](#ホストの値))
 - 固定した版は `win/pins.json` の `tools.cua-driver` (`version` は今は `0.73.7`、`releases.<版>.zip` に SHA-256)。
   GitHub の Release (`cua-driver-rs-v<版>` の `cua-driver-rs-<版>-windows-x86_64-binary.zip`) を落として SHA-256 を検証し、
   6 ファイル (`cua-driver.exe`・`cua-driver-uia.exe`・`cua-cursor-theme.exe`・`cua_driver_sdk.dll`・`cua_driver_node_runtime.node`・`cua_driver_abi.h`) を

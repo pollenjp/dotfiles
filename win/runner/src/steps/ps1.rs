@@ -5334,7 +5334,7 @@ mod tests {
         )
         .unwrap();
         assert!(s.gate.off_reason(&minimum).is_some());
-        assert!(s.gate.off_reason(&almost).is_some());
+        assert!(s.gate.off_reason(&almost).is_none());
         assert!(s.gate.off_reason(&all).is_none());
 
         let missing = (
