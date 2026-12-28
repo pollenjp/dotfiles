@@ -4,6 +4,36 @@
 
 ## Unreleased
 
+## 2.8.0 — 2026-12-28
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です (#699・#703・#705)。
+  - 反映後、`pjp agent level L1` の `agy` に `gemini-helium-high`、`codex` に `gpt-6.2-sol` が出れば入っています (#699・#705)。
+  - 新しい書き方 (`level`・`account`・`hub.toml` の `[levels]`・`cli` だけのホストの値) を設定に書くのは、**その設定を読む全部の PC にこの版が入ってから**にします。前の版は知らないキーで止まります (手元の `mq.toml` ならその PC の `pjp mq` が全 repo で止まり、repo の `.pjp/mq.toml` ならその repo だけが止まり、ホストの値なら Nix の評価か `dotfiles apply` が止まります) (#699・#703)。
+- **`~/.config/pjp/child-rules.md` (Windows は `%USERPROFILE%\.config\pjp\child-rules.md`) の「CLI 別 `(model, effort)` 対応表」を手で書き換えているホスト**では、残したい組を `~/.config/pjp/hub.toml` の `[levels.<レベル>]` に `model` と `effort` の両方で移してください (`migrations/20261228-pjp-agent-levels-in-hub-toml.md`、`confirm`、`phase: post-apply`) (#699)。
+  - 反映時に `child-rules.md` の衝突が出た場合は、`pjp child rules sync --force` (既定を取り込む) か `--accept-local` (手元を残す) で決めます (#699・#705)。`hub.toml` の `[levels.L1]` に書いた組は #705 の変更後もそのまま効きます (#705)。
+- **`pjp mq` の release 専用ワーカーに `cli = "claude"` を指定していて、名前付きのアカウント (`claude-<名前>`) で起こしたいホスト**では、ホストの値 (`dotfiles.mq.worker` / `[mq.worker]`) または手元の `mq.toml` に `account = "<名前>"` を追記してください (`migrations/20261228-pjp-mq-worker-account.md`、`confirm`、`phase: post-apply`) (#703)。
+  - 書いていなければ、hc で起こす `claude` のワーカーは素の `claude` (`~/.claude`) で起きます (素の `claude` にログインしていないホストでは起こさず元の会話へ返ります。Orca で起こすワーカーは変わりません)。
+
+**変わったこと**
+
+- **性能レベル (`L1`〜`L4`) × CLI の対応表を `pjp` が読める正本へ集約し、`pjp child` と `pjp mq` にレベルで渡せるようにしました (#699)。**
+  - 正本 `nix/pkgs/pjp-tools/crates/pjp-core/assets/agent-levels.toml` を追加し、`child-rules.md` の表を写しとして試験で一致検証するようにしました。PC ごとの上書きは `~/.config/pjp/hub.toml` の `[levels.<レベル>]` に移します (`migrations/20261228-pjp-agent-levels-in-hub-toml.md`)。
+  - 表を引く `pjp agent level [<レベル>] [--cli claude|agy|codex] [--json]` (exe `pjp-agent`) を追加しました。
+  - `pjp child new`・`restart` に `--level` (Orca の子も対応、`--model`・`--effort` と排他) を追加しました。`max_effort` で effort が下がると、名前に effort を含む `agy` の model も同じ水準に揃えます。
+  - `pjp mq` の `[release.worker]` に `level` を追加し (`.pjp/mq.toml`・`mq.host.toml`・`mq.toml` のいずれにも記載可能。手元の `mq.toml` は下げる方向のみ有効)、未指定時と `cli` のみ指定して `model` が無い場合は `L2` を使います。あわせてホストの値 (`dotfiles.mq.worker`・`[mq.worker]`) は `cli` のみを必須とし、`level` を書けるようにしました。
+  - `pjp mq doctor`・起動の行・控え (`pjp mq log`) に、レベルと由来を出すようにしました。あわせて skill・README・子の運用ルール・`migrations/20261228-pjp-mq-worker-model-with-cli.md` を更新しました (`model` が無いときは止めずに `L2` で起動する旨を反映)。
+  - `level` 未指定時の既存設定からの変化点は、`model` が無い場合に `L2` で起こすこと、自動選択した `codex` の effort が `high` から `medium` (`L2`) になること、上限等で effort が変わったときに `agy` の model 名も合わせることの 3 点です。
+- **`pjp mq` の release 専用ワーカーを名前付きの `claude` で起こせるようにし、未指定時は素の `claude` に固定しました (#703)。**
+  - `[release.worker]` (手元の `mq.host.toml`・`mq.toml` と、ホストの値 `dotfiles.mq.worker`・`[mq.worker]`) に `account` (アカウント名または `default`) を追加しました。repo の `.pjp/mq.toml` に書くと設定エラーになります。優先順は `mq.host.toml` → `mq.toml` の `[repos."…"]` → `[[defaults]]` (`.pjp/mq.toml` のある repo にも適用) → トップレベルです。
+  - hc で `cli = "claude"` を指定したワーカーでも、hc core の環境に残った別アカウントの環境変数を外して素の `claude` で起こすようにしました (`migrations/20261228-pjp-mq-worker-account.md`)。
+  - 起動前に `pjp child new --account` と同じ用意確認を行い、使えない場合は別アカウントへ切り替えず、指定時は元の会話へ返し自動選択時は次の CLI へ進みます。Orca バックエンドはアカウントを選べないため、`account` 指定時は起こさずに理由を返します。
+  - `pjp mq doctor`・起動の行・控え (`pjp mq log`) にアカウント名と由来を追加しました (`pjp mq` は token のファイルを読みません)。誤った値や `hub.toml` の `default_account` の不正値はエラー文や控えに出力しないようにし、`pjp child new --account` でも `claude-account` が受けない名前を事前に断るようにしました。
+- **性能レベル `L1 (light)` の `agy` と `codex` の組を更新しました (#705)。**
+  - 正本 `agent-levels.toml` と写し `child-rules.md` で、`L1` の `agy` を `gemini-4-neon-medium` / `medium` → `gemini-helium-high` / `high`、`codex` を `gpt-6.3-astra` / `low` → `gpt-6.2-sol` / `medium` に変更しました (`claude` の `L1` と他のレベル、`pjp mq` の既定 `L2` は不変)。
+  - `agy` と `codex` で `L1` と `L2` の差が model のみになるため、正本のコメントと関連テスト (`max_effort = "medium"` 時に `agy` が `gemini-helium-medium` / `medium` に揃う検証など) を更新しました。
+
 ## 2.7.1 — 2026-12-28
 
 **反映のときにすること**
