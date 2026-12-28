@@ -1,8 +1,9 @@
 //! ハブ PC 上のローカルルール (`~/.config/pjp/hub.toml` の `[child]`・`[handoff]` と `~/.config/pjp/child-rules.md`)。
 //!
-//! - `hub.toml`: トップレベルは `default_machine`・`auto`・`child`・`handoff` のみ許可。`[child]` と `[child.claude]` / `[child.agy]` /
+//! - `hub.toml`: トップレベルは [`hub_config::TOP_KEYS`] のみ許可。`[child]` と `[child.claude]` / `[child.agy]` /
 //!   `[child.codex]` で子エージェントの CLI・effort (既定と `max_effort` 上限キャップ)・model・account の構造化ルールを定義し、
-//!   `[handoff]` と `[handoff.<cli>]` でハブの handoff 起動の既定を定義する
+//!   `[handoff]` と `[handoff.<cli>]` でハブの handoff 起動の既定を定義する。`[levels.<レベル>]` は、性能レベルの対応表 ([`AgentLevels`]) を
+//!   この PC だけ上書きする
 //! - `child-rules.md`: 自然言語の運用ルール。HTML コメント (`<!-- ... -->`) と前後空白を除いた本文が非空のときのみ有効とみなし、
 //!   `<state_dir>/rules-seen/<scope>.sha256` で鮮度ガードを行う
 //! - `pjp child rules [--path] [--init] [--ticket <TKT-n>]`: 2 ファイルの要約・全文確認と、無いファイルの作成 (hc・Orca 共通)
@@ -11,7 +12,8 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use pjp_core::hub_config;
+use pjp_core::agent_level::{AgentLevel, AgentLevels};
+use pjp_core::hub_config::{self, HubCli};
 use pjp_core::text::{has_effective_markdown, sha256_hex, write_atomic};
 use pjp_core::{Error, Result, exit};
 
@@ -79,6 +81,12 @@ const HUB_TOML_TEMPLATE: &str = r#"# ハブ PC ローカルの子エージェン
 # max_effort = "xhigh"
 # model = ""
 
+# 性能レベルの対応表 (pjp agent level) を、この PC だけ替える。--level と pjp mq の level に効く (child-rules.md の表は直しても効かない)。
+# 替えるマスだけを、model と effort の両方で書く (L1〜L4 × claude・agy・codex)
+
+# [levels.L3]
+# claude = { model = "claude-opus-5-6", effort = "xhigh" }
+
 # [handoff]
 # mode = "auto"                 # auto (--yes で即起動) | selector (agent-selector TUI を開いて待機)
 # default_cli = "inherit"       # inherit | claude | agy | codex
@@ -139,7 +147,7 @@ impl CliChildRules {
     }
 }
 
-/// `hub.toml` の `[child]` 設定。
+/// `hub.toml` の、エージェントの起動に効く設定 (`[child]` と、`[levels]` を重ねた対応表)。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ChildRules {
     /// `None` は `"inherit"` または未設定 (親端末引き継ぎ)。
@@ -150,6 +158,8 @@ pub struct ChildRules {
     pub claude: CliChildRules,
     pub agy: CliChildRules,
     pub codex: CliChildRules,
+    /// 効いている、性能レベルの対応表。
+    pub levels: AgentLevels,
 }
 
 impl ChildRules {
@@ -190,6 +200,18 @@ impl ChildRules {
             .model
             .as_deref()
             .map(|m| (m, format!("hub.toml の [child.{}].model", cli.name())))
+    }
+
+    /// 対応表に上書きがあれば、効いている表 (先頭は見出し)。無ければ空で、`child-rules.md` の表がそのまま効いている。
+    pub fn level_lines(&self) -> Vec<String> {
+        if self.levels.overrides().is_empty() {
+            return Vec::new();
+        }
+        let heading = "[levels]: 対応表を上書きしている。--level と pjp mq の level には、child-rules.md の表でなく次が効く";
+        let rows = self.levels.lines(&AgentLevel::ALL, &HubCli::ALL);
+        std::iter::once(heading.to_owned())
+            .chain(rows.iter().map(|l| format!("  {l}")))
+            .collect()
     }
 
     /// `[child]` 設定の複数行要約 (空なら空 Vec)。
@@ -282,14 +304,17 @@ pub(super) fn toml_text(v: &toml::Value) -> String {
     hub_config::toml_text(v)
 }
 
-/// `hub.toml` を読み込み、トップレベルの許可キー (`default_machine`・`auto`・`child`・`handoff`) を検証する。無ければ `Ok(None)`。
+/// `hub.toml` を読み込み、トップレベルのキーを検証する。無ければ `Ok(None)`。
 pub fn read_hub_table(path: &Path) -> Result<Option<toml::Table>> {
     hub_config::read_hub_table(path)
 }
 
-/// `hub.toml` の `[child]` を検証して読む (無ければ空の [`ChildRules`])。
+/// `hub.toml` の `[child]` と `[levels]` を検証して読む (無ければ空の [`ChildRules`])。
 pub fn parse_child_rules(table: Option<&toml::Table>, path: &Path) -> Result<ChildRules> {
-    let mut rules = ChildRules::default();
+    let mut rules = ChildRules {
+        levels: AgentLevels::from_hub(table, path)?,
+        ..ChildRules::default()
+    };
     let Some(section) = table.and_then(|t| t.get("child")) else {
         return Ok(rules);
     };
@@ -435,7 +460,7 @@ fn parse_cli_child_rules(v: &toml::Value, path: &Path, cli: &str) -> Result<CliC
     Ok(out)
 }
 
-/// `hub.toml` の `[child]` を読む (`[handoff]` がある場合はその構文も検証する)。ファイルが無ければ空の [`ChildRules`]。
+/// `hub.toml` の `[child]` と `[levels]` を読む (`[handoff]` がある場合はその構文も検証する)。ファイルが無ければ空の [`ChildRules`]。
 pub fn load_hub_child(r: &dyn Runner) -> Result<(PathBuf, Option<toml::Table>, ChildRules)> {
     let path = r.config_dir()?.join(HUB_TOML);
     let table = read_hub_table(&path)?;
@@ -603,6 +628,10 @@ pub(crate) fn check_freshness(
             msg.push_str(&format!("  {l}\n"));
         }
     }
+    let levels = child_rules.level_lines();
+    if !levels.is_empty() {
+        msg.push_str(&format!("\nhub.toml {}\n", levels.join("\n")));
+    }
     msg.push_str(&format!(
         "\nchild-rules.md ({}):\n---\n{}",
         file.path.display(),
@@ -615,13 +644,21 @@ pub(crate) fn check_freshness(
     Err(Error::failure(msg))
 }
 
-/// `--dry-run` 出力の末尾に有効な `child-rules.md` を併記し、確認済みハッシュを記録する。
-pub(crate) fn write_dry_run_rules(r: &dyn Runner, scope: &str, out: &mut dyn Write) -> Result<()> {
+/// `--dry-run` 出力の末尾に有効な `child-rules.md` (と、その表を上書きしていれば効いている対応表) を併記し、確認済みハッシュを記録する。
+pub(crate) fn write_dry_run_rules(
+    r: &dyn Runner,
+    scope: &str,
+    child_rules: &ChildRules,
+    out: &mut dyn Write,
+) -> Result<()> {
     let file = load_rules_file(r)?;
     if !file.effective {
         return Ok(());
     }
     record_seen(r, scope, &file.sha256)?;
+    for l in child_rules.level_lines() {
+        let _ = writeln!(out, "  hub.toml {l}");
+    }
     let _ = writeln!(
         out,
         "  child-rules.md: {} (sha256: {}・{} 行)",
@@ -717,6 +754,9 @@ pub fn cmd(
                 for l in &handoff_lines {
                     let _ = writeln!(out, "    {l}");
                 }
+            }
+            for l in child_rules.level_lines() {
+                let _ = writeln!(out, "  {l}");
             }
         }
     }

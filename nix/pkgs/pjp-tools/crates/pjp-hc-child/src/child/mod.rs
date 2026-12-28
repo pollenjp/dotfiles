@@ -7,6 +7,7 @@ mod account;
 mod agent;
 mod cleanup;
 mod grand;
+mod level;
 pub mod login;
 mod machine;
 mod misc;
@@ -17,6 +18,7 @@ mod sync;
 use std::io::Write;
 
 use pjp_core::exit::{self, CONFIG};
+use pjp_core::hub_config::HubCli;
 use pjp_core::{Error, Result};
 use serde_json::Value;
 
@@ -24,6 +26,7 @@ use crate::hc::{Hc, Runner, label_of};
 use crate::ledger::{Ledger, Row};
 
 pub use agent::not_typeable;
+pub(crate) use level::{Picked, level_flag};
 pub use machine::WSL_ADD;
 pub(crate) use new::cli_effort;
 pub use new::end_terminal;
@@ -34,10 +37,10 @@ pjp child — hc と herdr-app で子のエージェント (Claude Code・Antigr
 使い方:
   pjp child new --agent <名前> --label '<repo>: <一言>' --brief <依頼のファイル>
                 (--repo <owner/repo> | --checkout <子のマシンの repo> | --dir <子のマシンのディレクトリ>)
-                [--on <machine>|local|wsl|auto] [--base <branch>] [--effort low|medium|high|xhigh|max (既定 high)]
-                [--cli claude|agy|codex] [--model <id>] [--no-effort-cap] [--pack <pack>]… [--synced <名前>]…
-                [--account <名前>|default] [--ticket <TKT-n>] [--dry-run]
-  pjp child restart <英字> [--effort …] [--cli claude|agy|codex] [--model <id>] [--no-effort-cap] [--pack …]… [--synced …]…
+                [--on <machine>|local|wsl|auto] [--base <branch>] [--cli claude|agy|codex]
+                [--level L1|L2|L3|L4 | [--model <id>] [--effort low|medium|high|xhigh|max (既定 high)]] [--no-effort-cap]
+                [--pack <pack>]… [--synced <名前>]… [--account <名前>|default] [--ticket <TKT-n>] [--dry-run]
+  pjp child restart <英字> [--cli claude|agy|codex] [--level … | [--model <id>] [--effort …]] [--no-effort-cap] [--pack …]… [--synced …]…
                 [--session <会話の ID> | --fresh] [--brief <ファイル>] [--force]
                 [--account <名前>|default] [--ticket <TKT-n>]
   pjp child rules [--path] [--init] [--ticket <TKT-n>]
@@ -58,6 +61,9 @@ pjp child — hc と herdr-app で子のエージェント (Claude Code・Antigr
 new      子のマシンで checkout を探し (無ければ ghq get)、fetch して既定の branch から worktree/<名前> を切って
          ~/.herdr/worktrees/<repo>/<名前> に worktree を作り、herdr-app の space を作って、hc run で子を立てる。
          --cli を省くと、親の端末が Antigravity で動いているときは agy、Codex で動いているときは codex、それ以外は claude になる。
+         --level は、性能レベル (弱い順に L1〜L4。L2 でも 2 でもよい) の対応表の、選ばれた CLI の列から model と effort の両方を引く
+         (表は pjp agent level。--model・--effort とは一緒に渡せない)。hub.toml の既定の model・effort より先に効き、max_effort の上限は
+         --level にも効く (下がったら、名前に effort を含む agy の model も同じ水準にする)。
          cli=agy のときは agy --dangerously-skip-permissions [--model <id>] --effort <effort> -i <依頼>、cli=codex のときは
          codex --dangerously-bypass-approvals-and-sandbox [--model <id>] -c model_reasoning_effort=\"<effort>\" <依頼> で立て、
          どちらも git の無署名と GitHub HTTPS の GIT_CONFIG_* と、子のマシンの PR の既定の Assignee (PJP_PR_ASSIGNEE か
@@ -76,7 +82,8 @@ new      子のマシンで checkout を探し (無ければ ghq get)、fetch �
 restart  同じ worktree・英字で子を立て直す (claude・agy は --continue / --session なら --resume <ID>、codex は resume --last /
          --session なら resume <ID>)。effort を上げるときなど。
          --fresh は前の会話を続けずに新しい会話で立てる (前の作業の文脈を持ち越さない。--brief が要り、pjp.ticket は引き継がない)
-         cli・effort・model・pack・アカウントは、渡さなければ前の起動の値を引き継ぐ (--cli で別 CLI へ切り替えたときは前の CLI の
+         cli・effort・model・pack・アカウントは、渡さなければ前の起動の値を引き継ぐ (--level を渡すと、model と effort は対応表から
+         引き直す。--cli で別 CLI へ切り替えたときは前の CLI の
          model を引き継がず、新 CLI 向けの hub.toml [child.<cli>].model があればそれを使う。--pack か --synced を渡すと pack は渡したものだけ。
          effort は控えに前の値が無ければ high、cli は空なら claude。--no-effort-cap が無ければ hub.toml の max_effort で上限キャップする)
          herdr-app の無いマシンでは、前の端末を消すのを新しい端末が space に入った後にし (space を空にしない。立てられなければ
@@ -150,6 +157,8 @@ note 用の行にも出る (--dry-run でも測って選ぶ)。WSL でしか動�
   default_effort = \"high\"
   max_effort = \"max\"
   model = \"claude-opus-5-6\"
+  [levels.L3]                  # 性能レベルの対応表を、この PC だけ替える (替えるマスだけを、model と effort の両方で。L1〜L4)
+  claude = { model = \"claude-opus-5-6\", effort = \"xhigh\" }
 ";
 
 /// `pjp child …` (args は道具の名前を除いたもの)。終了コードを返す。
@@ -255,6 +264,16 @@ impl Cli {
             Self::Claude => "",
             Self::Agy => "  cli agy",
             Self::Codex => "  cli codex",
+        }
+    }
+}
+
+impl From<Cli> for HubCli {
+    fn from(cli: Cli) -> Self {
+        match cli {
+            Cli::Claude => Self::Claude,
+            Cli::Agy => Self::Agy,
+            Cli::Codex => Self::Codex,
         }
     }
 }

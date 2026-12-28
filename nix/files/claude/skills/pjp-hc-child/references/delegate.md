@@ -23,7 +23,7 @@
 - 再起動の後の `--continue`: 続きの作業なら使ってよい。立てた直後の残りが 50% 未満なら、依頼の前に compact を挟む
 - 長く動かす運用の子 (bot や常駐の処理): 日をまたいだら立て直し、今の状態 (動いているもの・設定・前の日に起きたこと) を依頼文で渡す。
   同じ日でも、ひとまとまりが済んだ区切りで compact する
-- 作業が替わり、性能レベルも上げるなら、選んだ手の起動に `--model` と `--effort` を付ける (レベルだけを上げる手は下の「effort を上げる」)
+- 作業が替わり、性能レベルも上げるなら、選んだ手の起動に `--level <上のレベル>` を付ける (レベルだけを上げる手は下の「effort を上げる」)
 
 ### 打ち方
 
@@ -51,12 +51,11 @@
 ## effort を上げる
 
 子の作業が難しくなったら、上げる手と上げる先は指揮役が選ぶ (ユーザーの決まり)。`child-rules.md` の 4 段階性能レベル (`L1` → `L2` → `L3` →
-`L4`) と CLI 別 `(model, effort)` 対応表を引き直し、同じ CLI の上位レベルの `--model` と `--effort` を渡す (effort の名前や上限の違いを
-理由に別 CLI へ切り替えない)。
+`L4`) を選び直し、同じ CLI のまま上のレベルを `--level` で渡す (effort の名前や上限の違いを理由に別 CLI へ切り替えない)。
 
 | 手 | 向く場面 | 打つもの |
 | --- | --- | --- |
-| 立て直す (同じ worktree で続きから) | 今の文脈のまま続けさせたい | `pjp child restart <英字> --model <id> --effort <値> --brief <続きの依頼>` |
+| 立て直す (同じ worktree で続きから) | 今の文脈のまま続けさせたい | `pjp child restart <英字> --level <レベル> --brief <続きの依頼>` |
 | 新しい子に引き継がせる | やり方を組み直したい・散らかった文脈を引きずらせたくない | `pjp child new` (依頼に branch・PR・残っていること・詰まった所を書き、前の子の branch と PR を使わせる) |
 
 - `restart` は前の端末を終えて (working なら `--force` が要る)、同じ worktree・名前・英字・space で続きから (`claude`・`agy` は
@@ -84,7 +83,8 @@
   `--on <その machine> --dry-run`)。`--on wsl` は手元の WSL の machine を名前によらず選び、無ければ足し方を出して止まる (`pjp-hc-hub` の
   `references/hub-setup.md` の「子を立てるマシンを足す (hc の machine)」。WSL の中の Linux のハブなら、足さずに `--on local`)
 - **既定を替える・確かめる:** `~/.config/pjp/hub.toml` の鍵 (`default_machine`、`[auto]` の order・exclude・last・下限、`[child]` と `[child.claude|agy|codex]`
-  の既定の CLI・effort・上限 `max_effort`・model・account。`[child.<cli>]` が `[child]` より先に効く) は `pjp child --help` と、
+  の既定の CLI・effort・上限 `max_effort`・model・account。`[child.<cli>]` が `[child]` より先に効く。`[levels.<レベル>]` は、レベルから引く model と
+  effort のこの PC だけの差し替え) は `pjp child --help` と、
   `pjp child rules --init` が作るコメントの雛形で見る。ハブの handoff (話題を新しい会話へ切り離す) の既定も、同じファイルの `[handoff]`
   (mode・default_cli・default_account・permission・effort・model) と `[handoff.claude|agy|codex]` (effort・model・permission) に書ける
   (`pjp hub handoff-argv` が読む)

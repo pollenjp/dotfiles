@@ -72,9 +72,11 @@ enabled = false
 daily_limit = 3
 # ワーカーで起動する CLI (claude・agy・codex。省略時は、手元の ~/.config/pjp/mq.host.toml (このホストだけの値) → ~/.config/pjp/mq.toml → ~/.config/pjp/hub.toml の [child].default_cli。どこにも無ければ、claude → agy → codex の順に、ログイン済みのものを探す。使えるものが無ければ、元の会話が自分で進めるよう返す。Orca バックエンドは claude のみ)
 # cli = "claude"
-# ワーカーで使うモデル名 (cli と組で書く。使うのは、決まった cli と同じ cli を書いた所の値だけで、cli を書かずにここへ書けるのは "default" だけ。省略時は手元の同じ cli の値 → ~/.config/pjp/hub.toml の [child.<cli>].model。それも無ければ、探して選んだ CLI では agent-selector の既定、指定した CLI では自動起動せず escalated で元会話へ返す。"default" は CLI 側の既定モデル)
+# ワーカーの強さ (性能レベル。弱い順に L1・L2・L3・L4)。model と effort は、起こす CLI の列から引く (表は `pjp agent level`)。レベルは CLI によらないので、cli と別の所に書いてよい。手元の ~/.config/pjp/mq.toml は低いレベルのみ (同じ表に model・effort は書けない。level・model・effort がどこにも無ければ L2)
+# level = "L2"
+# レベルの代わりに、モデル名を直に書く (cli と組で書く。使うのは、決まった cli と同じ cli を書いた所の値だけで、cli を書かずにここへ書けるのは "default" だけ。省略時は、手元の level か同じ cli の model → ~/.config/pjp/hub.toml の [child.<cli>].model → L2 の model。"default" は CLI 側の既定モデル)
 # model = "default"
-# ワーカーの effort (low・medium・high・xhigh・max。省略時は、~/.config/pjp/mq.host.toml の cli で起こすならその effort、ほかは ~/.config/pjp/hub.toml の [child.<cli>].default_effort → [child].default_effort → 既定 high。さらに hub.toml の max_effort で上限キャップ。手元は低い値のみ)
+# レベルの代わりに、effort を直に書く (low・medium・high・xhigh・max。ほかの所の level と両方が効くときは低い方。省略時は、手元の level か effort → ~/.config/pjp/hub.toml の [child.<cli>].default_effort → [child].default_effort → model を表から引いたなら L2 の effort、直に書いたなら high。さらに hub.toml の max_effort で上限キャップ。手元は低い値のみ)
 # effort = "high"
 # ワーカーを起動する hc の machine 名または Orca の environment 名 (省略時は自動/local)
 # machine = "local"

@@ -4,6 +4,7 @@
 //! - `pjp mark`: 会話の端末に label の印 (`pjp.ticket`・`pjp.role`・`pjp.finished`・`pjp.asking`・解説動画の `pjp.video.<id>`) を
 //!   付け、space の名前を替える
 //! - `pjp pack`: skill の pack (話題ごとの組) から、子の `--settings` の JSON を作る・割り当てを確かめる (旧 herdr の pack.py の移植)
+//! - `pjp agent`: 性能レベルと CLI から、起動する model と effort を引く
 //! - [`push`]: ハブの panel の正本を herdr-app の panel の写しと cc-pages に出す (`pjp mark panel`・`pjp mark hook stop`。`pjp hub panel push` も
 //!   `pjp-mark` を打つ)
 //!
@@ -14,6 +15,7 @@
 //! 外とのやりとり (hc・herdr-app・gh・git) は [`hc::Runner`] を通す (テストは偽物に差し替える)。子のマシンのパスは
 //! `String` のまま扱う (ハブの Windows の `PathBuf` に混ぜると `\` が入る)。
 
+pub mod agent;
 pub mod appdoc;
 pub mod args;
 pub mod child;

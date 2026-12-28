@@ -1271,6 +1271,12 @@ mod tests {
         assert_eq!(kinds(&w.host_rows(&declared("low"), APPLY)), [Kind::Ok]);
         assert!(read().contains("effort = \"low\""));
 
+        // 書き方を level に変えても書き換える (前の形の行は残らない)
+        let level = "[mq.worker]\ncli = \"agy\"\nlevel = \"L2\"\n";
+        assert_eq!(kinds(&w.host_rows(level, CHECK)), [Kind::Fix]);
+        assert_eq!(kinds(&w.host_rows(level, APPLY)), [Kind::Ok]);
+        assert!(read().ends_with("[release.worker]\ncli = \"agy\"\nlevel = \"L2\"\n"));
+
         // ホストの値を読めなかった回 (どこにも無い) は、外したとみなさない
         for mode in [CHECK, APPLY] {
             assert_eq!(kinds(&w.run(mode)), [Kind::Ok, Kind::Ok], "{mode:?}");

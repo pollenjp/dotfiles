@@ -2,7 +2,8 @@
 
 <!--
 dotfiles の既定。dotfiles apply (Windows) と ~/dotfiles/setup --update (Linux) が ~/.config/pjp/child-rules.md に配る。
-- この PC だけの都合 (usage limit の残りなど) は、配られたファイルを直に書き換える。次の子から効き、次の apply でも消えない
+- この PC だけの都合 (usage limit の残りなど) は、配られたファイルを直に書き換える。次の子から効き、次の apply でも消えない。ただし、レベルから
+  引く model と effort は、下の対応表を直しても替わらない (~/.config/pjp/hub.toml の [levels.<レベル>] に書く)
 - 書き換えた後に既定の側も変わると、apply は上書きせずに、差分と 2 つのコマンドを出す。既定を取り込む (--force。手元は退避する) か、
   手元を残す (--accept-local) かを選び、出たコマンドをそのまま打つ
 - どの PC でも変えたい決まりは、dotfiles の nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md を PR で直す
@@ -11,14 +12,14 @@ dotfiles の既定。dotfiles apply (Windows) と ~/dotfiles/setup --update (Lin
 
 指揮役 (ハブの会話) が、子に任せる作業ごとに CLI・性能レベル (`model` と `effort`)・アカウント・マシンを選ぶ決まり。
 
-**最優先原則:** 子は既定で**親 (ハブ) と同じ CLI** で立てる (`--cli` を省く)。**effort の名前や上限の違いを理由に、ハブが勝手に別の CLI (例: `agy` から `claude`) へ切り替えない。** 作業の強さは下の CLI 非依存の 4 段階性能レベルで決め、親と同じ CLI に対応する `(model, effort)` を渡す。
+**最優先原則:** 子は既定で**親 (ハブ) と同じ CLI** で立てる (`--cli` を省く)。**effort の名前や上限の違いを理由に、ハブが勝手に別の CLI (例: `agy` から `claude`) へ切り替えない。** 作業の強さは下の CLI 非依存の 4 段階性能レベルで決め、`--level` で渡す。
 
 ## 性能レベルと `(model, effort)`
 
-ハブは次の 2 段階で決める:
+ハブが決めるのは性能レベルだけ:
 
 1. 子に任せる作業から性能レベル (`L1`〜`L4`) を選ぶ (既定は `L2 (standard)`)。
-2. 使う CLI (既定は親と同じ CLI) × 性能レベルで下の対応表を引き、`--model` と `--effort` の両方を渡す。
+2. `pjp child new` (立て直すなら `restart`) に `--level <レベル>` で渡す。model と effort は、使う CLI (既定は親と同じ CLI) の列から道具が引く。
 
 ### 1. 作業分類 (4 段階性能レベル)
 
@@ -30,6 +31,10 @@ dotfiles の既定。dotfiles apply (Windows) と ~/dotfiles/setup --update (Lin
 | `L4 (top)` | 深い思考が要る: ゼロからの設計や調べものが要る、原因の分からない不具合、repo をまたいで合わせる、または `L3` で考えが足りず詰まったときの引き上げ先 |
 
 ### 2. CLI 別 `(model, effort)` 対応表
+
+道具が引くのは `pjp` に入っている表で、下はその写し (**ここを直しても効かない**)。効いている表は `pjp agent level` で見る。この PC だけ替えるなら、
+`~/.config/pjp/hub.toml` に、替える組だけを `[levels.L3]` の `claude = { model = "…", effort = "…" }` の形で書く (`pjp child rules` が、効いている表を
+この本文の前に出す)。
 
 | 性能レベル | `claude` (`--model` / `--effort`) | `agy` (`--model` / `--effort`) | `codex` (`--model` / `--effort`) |
 | --- | --- | --- | --- |
@@ -45,18 +50,18 @@ dotfiles の既定。dotfiles apply (Windows) と ~/dotfiles/setup --update (Lin
 - `L1 (light)` に落とすのは、調べものも設計の判断も要らず、失敗しても PR で気づいて戻せる作業だけ。1 つでも外れたら `L2 (standard)` 以上
 - 表は子ごとに、その子に任せる作業で引く。「repo をまたいで合わせる」は、子が自分で別の repo を読んで合わせるとき (指揮役が直す中身を決めて repo ごとの子に分けたなら、子ごとに引く)
 - 段の境目は、子の報告の「effort の手応え」で動かす。「足りない」が出た作業は 1 回でも 1 段上げる (`L1` → `L2` → `L3` → `L4`)。「多すぎ」が続く作業は 1 段下げる。ただし「ミスが致命的」に当たる作業は、「多すぎ」が続いても `L3 (deep)` より下げない (考えの深さでなく、ミスの重さで `L3` 以上にしているため)
-- ユーザーが CLI や生の `--model`・`--effort` を名指ししたときは、この表よりそちらを優先し、丸めずにそのまま渡す
-- `~/.config/pjp/hub.toml` の `[child]` / `[child.<cli>]` (`default_cli`・`default_effort`・`max_effort`・`model`) が設定されているときは、このファイルの決まりより先に道具側で効く (上限 `max_effort` を例外的に外すときだけ `--no-effort-cap`)
-- 表を直す案は、会話の最後の報告に添えてユーザーに出す。承認を得てから、この PC だけならこのファイルを、どの PC でもなら dotfiles の正本を直す
+- ユーザーが CLI や生の `--model`・`--effort` を名指ししたときは、この表よりそちらを優先し、`--level` の代わりに丸めずにそのまま渡す (`--level` とは一緒に渡せない)
+- `~/.config/pjp/hub.toml` の `[child]` / `[child.<cli>]` の `default_cli` と上限 `max_effort` は、このファイルの決まりより先に道具側で効く (上限を例外的に外すときだけ `--no-effort-cap`)。`model`・`default_effort` は、`--level` を渡さない子の既定
+- 段の選び方や表を直す案は、会話の最後の報告に添えてユーザーに出す。承認を得てから、この PC だけなら選び方はこのファイル・model と effort は `hub.toml` の `[levels]` を、どの PC でもなら dotfiles の正本を直す
 
 ## CLI
 
-- 既定は、**親 (ハブ) の端末と同じ CLI** (`--cli` を省く)。model と effort は上の CLI 別 `(model, effort)` 対応表で引く
+- 既定は、**親 (ハブ) の端末と同じ CLI** (`--cli` を省く)。model と effort は、`--level` からその CLI の列で引かれる
 - **effort の名前や上限の違いを理由に、ハブが勝手に別の CLI へ切り替えない** (例: `agy` ハブで `L3` や `L4` を選ぶときに `--cli claude` へ替えない)
 - CLI を替えるのは、① ユーザーが CLI を名指ししたとき、② usage limit 等でこの節や `hub.toml` に明記された一時ルールがあるときだけ。usage limit で替える間はこの節に決まりを書き足し、戻ったら消す
 
 <!-- 書き足す例 (usage limit が少ないときだけ書き足し、戻ったら消す):
-- <月/日 時刻> に <CLI> の usage limit が戻るまで、L1 (light)・L2 (standard) の作業は `--cli <別の CLI>` にし、対応表のその CLI の列の `(model, effort)` を使う
+- <月/日 時刻> に <CLI> の usage limit が戻るまで、L1 (light)・L2 (standard) の作業は `--cli <別の CLI>` にする (`--level` は替えない)
 -->
 
 ## アカウント (`claude` の子)

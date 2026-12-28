@@ -31,7 +31,7 @@
 #   dotfiles.agents.heavyJobs.limitPercent       重い処理 (動画の書き出し・推論など) が使ってよい CPU とメモリの、マシン全体に対する割合 (既定 70)
 #   dotfiles.agents.sshAgentNotice.extraCommands 中で ssh を打つ道具のうち、打つ前に「1Password の承認が出るかも」と知らせるもの
 #   dotfiles.agents.iacGuard.enable              エージェントが打つ terraform・tofu・terragrunt の apply など (実物を変える操作) を hook で止めるか (既定 true)
-#   dotfiles.mq.worker                           pjp mq の release 専用ワーカーの、このホストだけの cli・model・effort の組 (既定 null: 共通の設定に従う)
+#   dotfiles.mq.worker                           pjp mq の release 専用ワーカーの、このホストだけの cli と強さ (既定 null: 共通の設定に従う)
 #   dotfiles.mise.minimumReleaseAge              mise が入れる版の遅延 (既定 9d。setup が ~/.config/mise/config.toml に書く)
 #   dotfiles.mise.releaseAgeOverrides            期間を区切って遅延を緩める上書きの list (from・zeroDays・reason。日付は Asia/Tokyo)
 #   dotfiles.cursorAgent.enable                  cursor-agent (Cursor の CLI) を mise で入れるか (既定は all だけ on。setup が入れた版に固定する)
@@ -83,6 +83,17 @@ let
 
   # dotfiles の現在の版番号 (リポジトリ直下の VERSION と一致させる)
   currentVersion = import ../lib/version.nix;
+
+  # 書かなければ null になる option (type は、書いたときの値の型)
+  orNull =
+    option:
+    lib.mkOption (
+      option
+      // {
+        type = lib.types.nullOr option.type;
+        default = null;
+      }
+    );
 
   # やめた段の switch (ADR 057 の ② AI の道具・③ 個人の道具)。書いたホストは評価で止め、道具の switch を書くよう案内する
   removedTier =
@@ -767,13 +778,25 @@ in
             example = "claude";
             description = "ワーカーに使う CLI。";
           };
-          model = lib.mkOption {
+          level = orNull {
+            # dotfiles-ref.LINT.IfChange(agent-level-names)
+            type = lib.types.enum [
+              "L1"
+              "L2"
+              "L3"
+              "L4"
+            ];
+            # dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-core/src/agent_level.rs:agent-level-names, win/runner/src/host.rs:agent-level-names)
+            example = "L2";
+            description = "性能レベル (弱い順に L1〜L4)。model と effort は、対応表 (`pjp agent level`) のその CLI の列から引く。";
+          };
+          model = orNull {
             # pjp mq の読み方 (空・- で始まる・空白・制御文字は不可) に、TOML の字の囲みを壊す " と \ を足して断る
             type = lib.types.strMatching ''[^-[:space:][:cntrl:]"\][^[:space:][:cntrl:]"\]*'';
             example = "claude-opus-5-6";
             description = "その CLI に渡す model。`default` なら CLI の既定のモデル。";
           };
-          effort = lib.mkOption {
+          effort = orNull {
             # dotfiles-ref.LINT.IfChange(mq-worker-effort)
             type = lib.types.enum [
               "low"
@@ -793,12 +816,12 @@ in
     example = lib.literalExpression ''
       {
         cli = "claude";
-        model = "claude-opus-5-6";
-        effort = "high";
+        level = "L2";
       }
     '';
     description = ''
-      `pjp mq` が自動で起こす release 専用ワーカーの、このホストだけの CLI・model・effort。3 つを組で書く (どれかが無ければ評価で止まる)。
+      `pjp mq` が自動で起こす release 専用ワーカーの、このホストだけの CLI と強さ。`cli` は要る。強さは、書かない (共通の設定に従う)・
+      `level`・`model` と `effort` の両方のどれか (ほかの組は評価で止まる)。
       書いたホストでは、手元の共通の設定 (`~/.config/pjp/mq.toml`) と `hub.toml` より先に効く (repo の `.pjp/mq.toml` が CLI を決めていれば、
       そちらが先)。null (既定) なら共通の設定に従い、CLI がどこにも無ければ、ログイン済みのものを順に探す。
 

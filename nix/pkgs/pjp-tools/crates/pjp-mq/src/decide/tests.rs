@@ -1624,8 +1624,7 @@ fn strategy_bump_pr_release_worker_table() {
             effort: WorkerEffort::High,
             effort_explicit: true,
             machine: Some("box-a".to_owned()),
-            backend: crate::model::WorkerBackend::Auto,
-            dir: None,
+            ..ReleaseWorkerConfig::default()
         };
         c
     };

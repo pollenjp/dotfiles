@@ -71,14 +71,15 @@ SSH 先に無い repo は、clone してからユーザーに Orca の画面で 
 
 ```text
 pjp child new --label '<repo>: <一言>' --brief <依頼のファイル> --repo id:<repoId> [--environment <environment>]
-              [--cli claude|agy|codex] [--model <id>] [--effort <level>] [--no-effort-cap]
+              --level <L1〜L4> [--cli claude|agy|codex] [--no-effort-cap]
 ```
 
 - `--environment` を付けると pair したサーバーに、付けなければこのマシンに立つ。`--cli` を省くと `hub.toml` の `[child].default_cli`、無ければ
   この会話と同じ CLI。`--pack`・`--account` は無い
 - 子の worktree はこの会話の worktree の子になり (サイドバーで下に並ぶ)、表示名は `<英字>: <label>`。`--name` を省くと `child-<英字>`、切る元は `--base`
-- `--effort` は `--model` (か `hub.toml` の `[child.<cli>].model`) と組む。決め方は pjp-hc-child の `references/common.md` の「effort を選ぶ」。
-  Orca が `agy` に受けるのは `high` まで (`xhigh` は、名前が `-xhigh` で終わる model と組めば通り、ほかは `high` に丸める)
+- 強さは `--level` で渡す (決め方は pjp-hc-child の `references/common.md` の「effort を選ぶ」)。ユーザーが生の値を名指ししたときだけ、代わりに
+  `--model <id>` と `--effort <値>` を組で渡す。Orca が `agy` に受けるのは `high` まで (`xhigh` は、名前が `-xhigh` で終わる model と組めば通り、
+  ほかは `high` に丸める)
 - 依頼文が子の最初の発言になる。立てた直後に、道具が報告の宛先の dispatch を子へ送り、その id を控える (`pjp child ls`)
 - 出力の `依頼: journaled` か `handed-to-terminal` なら、依頼文が届いた
 - worktree を作る前に止まった (`child-rules.md` の確認・依頼文が長い) なら、直してそのまま打ち直してよい。立てる途中で落ちたら

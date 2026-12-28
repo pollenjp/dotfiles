@@ -1575,7 +1575,7 @@ WSL の PC で描いた雛形なら、例の `windowsUserName` にはその PC �
 | `agents.videoOffer.autoStart.enable` | `false` | 解説動画の短尺を聞かずに作り始めたいマシンだけ `true`（旧 `claude.videoOffer.autoStart.enable` も後方互換エイリアスあり。[解説動画を作る場面を知らせるフック](#解説動画を作る場面を知らせるフック)） |
 | `agents.heavyJobs.limitPercent` | `70` | 重い処理（動画の書き出し・推論など）に使わせる CPU とメモリの割合（整数 1〜100）を変えたいマシン（旧 `claude.heavyJobs.limitPercent` も後方互換エイリアスあり。[重い処理の資源の上限を host ごとに決める](#重い処理の資源の上限を-host-ごとに決める)） |
 | `dotfiles.ccPages.port`（`modules`） | `null`（7777） | 7777 がほかと衝突するマシンだけ（[待ち受けの port を変える](#待ち受けの-port-を変える)） |
-| `dotfiles.mq.worker`（`modules`） | `null`（共通の `mq.toml` に従う） | `pjp mq` の release 専用ワーカーを、共通の設定と別の CLI・model・effort で起こしたいマシンだけ（3 つを組で書く。[PR の merge と release を 1 本ずつ進める](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
+| `dotfiles.mq.worker`（`modules`） | `null`（共通の `mq.toml` に従う） | `pjp mq` の release 専用ワーカーを、共通の設定と別の CLI や強さで起こしたいマシンだけ（`cli` は要る。強さは、書かない・`level`・`model` と `effort` の両方のどれか。[PR の merge と release を 1 本ずつ進める](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
 | `dotfiles.osCaBundle.enable`（`modules`） | `true` | 証明書の束を OS の信頼ストアに寄せる 4 つの環境変数を入れたくないマシンだけ `false`（[入れる変数を選ぶ](#入れる変数を選ぶ)） |
 | `dotfiles.osCaBundle.requestsCaBundle.enable`（`modules`） | `true` | そのうち `REQUESTS_CA_BUNDLE` だけを外したいマシンは `false`（同上） |
 | `dotfiles.ntn.keyring`（`modules`） | `null`（触らない） | ntn の token を keychain でなくファイル（`auth.json`）に置くマシンは `false`（[ntn (Notion CLI) の token をファイルに置く](#ntn-notion-cli-の-token-をファイルに置く-keyring)） |
@@ -1918,7 +1918,7 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | `herdr-core`・`hc` (PATH)・`~/.local/bin/herdr-core`・`~/.local/bin/hc` | `nix/pkgs/herdr-core/` (`dotfiles.herdrCore.enable` のマシン。既定は `all` の Linux のホストで on。公式の Linux 版を Windows と同じ版と sha256 で固定したもの。`bin/` は core を立てたシェルに固有の env (旧 herdr の pane の印・`RUSTUP_TOOLCHAIN`) を外して本物を起こす包みで、`~/.local/bin` のものは同じ包みへのリンク。[後述](#herdr-core-hc-を-nix-で入れる)) |
 | `herdr-app` (PATH)・アプリの一覧の `Herdr` (`share/applications/herdr-app.desktop`) | `nix/pkgs/herdr-app/` (`dotfiles.herdrApp.enable` のマシン。公式の Linux 版を Windows と同じ版と sha256 で固定し、autoPatchelfHook で NixOS で起きるようにしたもの。`bin/` は自己更新の取得元を固定した版だけのフィードにする包み。[後述](#herdr-app-linux-を-nix-で入れる)) |
 | `~/.claude/skills/hc/SKILL.md` | `nix/pkgs/herdr-core/claude-skill.nix` (生成。同じ package の `hc --skill` に `claude-skill-head.md` の frontmatter を足したもの。`dotfiles.herdrCore.enable` のマシン。[後述](#hc-の-skill-claudeskillshc)) |
-| `pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`・`pjp-mq` (PATH) | `nix/pkgs/pjp-tools/` (`dotfiles.herdrCore.enable`・`dotfiles.privateSkills.enable`・`claude.enable`・`agy.enable`・`codex.enable` のどれかが on のマシン。Rust。ハブと子の道具・merge と release の中央調停・skill と共通指示の render と入口。[後述](#ハブと子の道具-pjp-tools)) |
+| `pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`・`pjp-mq`・`pjp-agent` (PATH) | `nix/pkgs/pjp-tools/` (`dotfiles.herdrCore.enable`・`dotfiles.privateSkills.enable`・`claude.enable`・`agy.enable`・`codex.enable` のどれかが on のマシン。Rust。ハブと子の道具・merge と release の中央調停・skill と共通指示の render と入口。[後述](#ハブと子の道具-pjp-tools)) |
 | `~/.config/pjp/child-rules.md`・`~/.local/state/pjp/child-rules-sync/` | `nix/scripts/bootstrap-child-rules.sh` (`nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md` を `pjp child rules sync` で配ったもの。手で書き換えてよいファイルで、Nix 管理ではない。`dotfiles.herdrCore.enable` のマシン。[後述](#子の運用ルールの既定-child-rulesmd)) |
 | `~/.config/pjp/mq.toml`・`~/.local/state/dotfiles/mq-config.template-sha256` | `nix/scripts/bootstrap-mq-config.sh` (dotfiles-private に `pjp/mq.toml` があれば symlink で張り、アクセスできないホストでは `nix/pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml` を手元の変更を残して置く。Nix 管理ではない。全ホスト。[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)) |
 | `~/.config/pjp/mq.host.toml`・`~/.local/state/dotfiles/mq.host.toml` | `dotfiles.mq.worker` を書いたマシンだけ。後者は `nix/home/modules/pjp-tools.nix` が生成し、前者は `nix/scripts/bootstrap-mq-config.sh` がそこへ symlink で張る（宣言が無くなれば外す。手で書いたファイルは残す。[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
@@ -6273,12 +6273,13 @@ dotfiles は対話の要るものに触らない。`~/dotfiles/setup --update` �
 ## ハブと子の道具 (pjp-tools)
 
 herdr-app と hc の集約ハブと、ハブが立てる子の道具 (`pjp hub`・`pjp child`・`pjp mark`・`pjp pack`)・merge と release の中央調停
-(`pjp mq`。[下](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq))・skill と共通指示の条件ブロックの render (`pjp render`) と入口 `pjp` は、公開の `nix/pkgs/pjp-tools/` (Rust の workspace) にある (claude-skills から移した。dotfiles-private の
+(`pjp mq`。[下](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq))・skill と共通指示の条件ブロックの render (`pjp render`)・性能レベルから model と effort を引く `pjp agent level`
+([下](#性能レベルの対応表-pjp-agent-level)) と入口 `pjp` は、公開の `nix/pkgs/pjp-tools/` (Rust の workspace) にある (claude-skills から移した。dotfiles-private の
 ADR 124。中身は [`nix/pkgs/pjp-tools/README.md`](pkgs/pjp-tools/README.md))。Linux は Nix の package (`home/modules/pjp-tools.nix`) を、hc が
 入るホスト (`dotfiles.herdrCore.enable`。子が動く所と Linux のハブ)・agent-skills-private の道具を使うホスト (`dotfiles.privateSkills.enable`)・
 エージェント (Claude Code・agy・Codex) のどれかを使うホスト (setup の skill の手順が `pjp render` で render する) に入れる。Windows は runner の手順 `pjp-tools` が Release の exe を置く ([`win/README.md`「ハブと子の道具 (pjp-tools)」](../win/README.md#ハブと子の道具-pjp-tools))。
 
-- 入口は公開の `pjp` の 1 つだけ (ホストによって `pjp` の中身を変えない)。`pjp hub|child|mark|pack|render|mq …` は同じディレクトリの `pjp-<道具>` を
+- 入口は公開の `pjp` の 1 つだけ (ホストによって `pjp` の中身を変えない)。`pjp hub|child|mark|pack|render|mq|agent …` は同じディレクトリの `pjp-<道具>` を
   起こし、ほかの `pjp …` (`pjp ticket` など・`--build`・`--supervise`) は claude-skills の shim `pjp-skills` (PATH → `$CARGO_HOME/bin` →
   `~/.cargo/bin`。[次の節](#claude-skills-の-rust-の道具-shim-の-pjp)) にそのまま渡す。`pjp-skills` が無いホストでは「private な claude-skills の
   道具で、このホストには入っていません」と出して終了コード 127。`pjp-<道具>` が無いときも 127 (入口は自分で終えるときに 2 を使わない。
@@ -6296,9 +6297,41 @@ nix run ./nix#pjp-tools -- --version      # switch せずに試す
 cd nix/pkgs/pjp-tools && nix develop ../..#pjp-tools --command cargo test --workspace
 ```
 
+### 性能レベルの対応表 (pjp agent level)
+
+エージェントを起こす強さは、CLI によらない 4 段の性能レベル（弱い順に `L1`〜`L4`。既定は `L2`）で決め、CLI ごとの model と effort は対応表から
+引く。正本は [`agent-levels.toml`](pkgs/pjp-tools/crates/pjp-core/assets/agent-levels.toml) で、`pjp` に埋め込む。どの作業をどのレベルにするかは
+[子の運用ルール](#子の運用ルールの既定-child-rulesmd)が決める。
+
+```sh
+pjp agent level                  # 全部の組（1 行に、レベル・CLI・model・effort）
+pjp agent level L3 --cli agy     # 1 組だけ（3 でもよい）
+pjp agent level --json           # 道具で読む形
+```
+
+レベルだけを書けば、起こす CLI の列から model と effort が引かれる。
+
+| 書く所 | 書き方 |
+| --- | --- |
+| 子を立てる・立て直す（`pjp child new`・`restart`） | `--level L3`（`--model`・`--effort` とは一緒に渡せない） |
+| `pjp mq` の release 専用ワーカー（[`[release.worker]`](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） | `level = "L2"`（同じ表に `model`・`effort` は書けない） |
+
+- 1 台の PC だけ表を替えるときは、`~/.config/pjp/hub.toml` に、替える組だけを model と effort の両方で書く。道具を作り直さず、次の 1 回から効く
+
+  ```toml
+  [levels.L3]
+  claude = { model = "claude-opus-5-6", effort = "xhigh" }
+  ```
+
+- `child-rules.md` の表は、人と AI が読むための写し。手で直しても道具には効かない（上書きがあれば、`pjp child rules` が効いている表を出す）
+- `agy` の model は名前が effort を含む。`hub.toml` の `max_effort` の上限などで effort が下がるときは、名前も同じ水準に替えて起こす
+  （`gemini-4-neon-xhigh` → `gemini-4-neon-high`）
+- 表を変えるのは、正本と `child-rules.md` の表を一緒に直す PR で。2 つが同じかと、`L2` の model が agent-selector の既定と同じかは、試験が見る
+- わけは dotfiles-private の ADR 191 の §10（`docs/adr/191_*`）
+
 ### 子の運用ルールの既定 (child-rules.md)
 
-ハブの会話が子を立てる前に読むルール（性能レベルと CLI 別 `(model, effort)` の選定表・CLI・アカウント・マシンの既定）は、PC ごとに書き換えてよい
+ハブの会話が子を立てる前に読むルール（作業ごとの性能レベルの選び方・CLI・アカウント・マシンの既定）は、PC ごとに書き換えてよい
 `~/.config/pjp/child-rules.md` にある。その既定を repo の 1 ファイル
 （[`child-rules.md`](pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md)）に置き、setup の `bootstrap-child-rules` と Windows の runner の
 手順 `child-rules` が `pjp child rules sync` で配る。前に配った版・repo の既定・手元の 3 つを比べて決める。
@@ -6393,18 +6426,24 @@ pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|a
   `hc run --cwd <dir>` の両方へ渡す（`pjp mq doctor <repo>` で解決済み `dir` と由来を確認できる）。
   `hc` バックエンドの `cli`（`claude`/`agy`/`codex`）は、repo の `.pjp/mq.toml` → このホストだけの値 `~/.config/pjp/mq.host.toml` → 手元の共通の
   `~/.config/pjp/mq.toml` → `~/.config/pjp/hub.toml` の `[child].default_cli`（`"inherit"` 以外。`pjp child` と共通）の順に、最初に書いてあるものを使う。
-  `model` は `cli` と**組で**決め、同じ `cli` を書いた所の値だけを使う（別の `cli` を書いた所の `model` と、`cli` の無い表の `model` は使わない。
-  `"default"`（`--model` なしの CLI 既定モデル）だけは、`cli` の無い表に書いても効く）。無ければ `hub.toml` の `[child.<cli>].model`。使わなかった値のわけは
-  `pjp mq doctor <repo>` に出る。
+  ワーカーの強さは `level`（[性能レベル](#性能レベルの対応表-pjp-agent-level) `L1`〜`L4`）だけを書けばよく、`model` と `effort` は起こす CLI の列から引く。
+  どこにも無ければ `L2`。レベルは CLI によらないので、`cli` と別の所に書いてよい（共通の `mq.toml` に `level`、`mq.host.toml` に `cli` だけ、など）。
+  手元の `mq.toml` の `level` は、`effort` と同じく**下げる方だけ**効く（`L2` と書けば、repo の `L3` も `L2` になる。既定の `L2` より上げるなら、
+  repo の `.pjp/mq.toml` か `mq.host.toml` に書く）。
+  レベルの代わりに `model` と `effort` を直に書いてもよい（`level` と同じ表には書けない）。`model` は `cli` と**組で**決め、同じ `cli` を書いた所の値だけを
+  使う（別の `cli` を書いた所の `model` と、`cli` の無い表の `model` は使わない。`"default"`（`--model` なしの CLI 既定モデル）だけは、`cli` の無い表に
+  書いても効く）。強い所から見て、最初に `level` か `model` を書いた所で決まり、どこにも無ければ `hub.toml` の `[child.<cli>].model`、それも無ければ `L2` の
+  model。使わなかった値のわけは `pjp mq doctor <repo>` に出る。
   `cli` がどこにも無ければ、ワーカーを起こすマシンで `claude` → `agy` → `codex` の順に、入っていてログイン済みの最初の 1 つを探して使う（`claude` は素の
-  `claude` だけを見る。ログインは印の有る無しだけを見て、中身は読まない）。`model` が無ければ agent-selector の既定にする。
+  `claude` だけを見る。ログインは印の有る無しだけを見て、中身は読まない）。
   起こした後にログインが切れていると分かったら（端末がログインを求めて止まる。`codex` は hc に様子を報せないので見分けられない）、端末を片付けて次の
-  候補で起こし直す（日次の回数は増やさない）。使える CLI が無いときと、指定した `cli` のログインが切れていたとき（ほかの CLI へは移らない）は、わけと、
+  候補で起こし直す（日次の回数は増やさない。model と effort は、新しい CLI の列から引き直す）。使える CLI が無いときと、指定した `cli` のログインが切れていたとき（ほかの CLI へは移らない）は、わけと、
   元の会話が自分で merge・release を進める手順を添えて `escalated` で返す。版上げ PR を作る前にワーカーの端末が終わっていたとき（CLI がすぐ落ちた・人が閉じた）も、
   期限まで待たずに返す。
-  `effort`（`low`/`medium`/`high`/`xhigh`/`max`）は、`mq.host.toml` の `cli` で起こすならその値（repo が書いていれば低い方）、ほかは `mq.toml` の明示値 →
-  `hub.toml` の `[child.<cli>].default_effort` → `[child].default_effort` → 既定 `high`。どれにも `hub.toml` の `max_effort` 上限キャップと `agy`/`codex` の
-  `max → xhigh` 丸めを適用する（`machine` は任意）。指定した `cli` の `model` がどこにも無いとき、および `hub.toml` が構文エラーのときは、
+  直に書いた `effort`（`low`/`medium`/`high`/`xhigh`/`max`）は、`mq.host.toml` の `cli` で起こすならその値（repo が書いていれば低い方）、ほかは `mq.toml` の
+  明示値。別の所の `level` も効くときは低い方で、`agy` の model の名前もその effort に合わせる。どこにも無ければ、`hub.toml` の
+  `[child.<cli>].default_effort` → `[child].default_effort` → `L2` の effort（`model` を直に書いたときは `high`）。どれにも `hub.toml` の `max_effort`
+  上限キャップと `agy`/`codex` の `max → xhigh` 丸めを適用する（`machine` は任意）。`hub.toml` が構文エラーのときは、
   日次上限や占有札を消費せず fail-closed に `escalated` で元会話へ返して確認を促す。`orca` では登録済み repo に可視 worktree を作成して `claude` で起動する
   （`machine` は Orca の `--environment` に渡す）。
   プロンプトには検証済みデータ（repo・既定 branch・PR 番号整数・`max_level`・基準 SemVer タグ・`bump_pr_patterns`）のみを渡し、PR タイトルや本文・`evidence` 生文字列は注入しない。
@@ -6429,21 +6468,24 @@ pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|a
   3. **repo 個別の上限（Stage 3）**: `[repos."owner/repo"]` でさらに安全側に絞る（緊急ブレーキ）
 - **`[[defaults]]` の 4 層安全弁**:
   1. **パターン制限**: `match` に書けるのは `owner/*`（または `host/owner/*`）と `owner/repo`（または `host/owner/repo`）の 2 種類のみ。`*`・`*/*`・部分ワイルドカード（`owner/app-*`）・空 `match`・1 ルール内での広域と完全一致の混在・空 `visibility = []` はパース時に拒否する
-  2. **安全上限**: 広域（`owner/*`）は `merge.mode`・`method`・`approval_ttl_seconds`・`allowed_pr_authors`、`release.strategy`（`"none"` / `"ai"` のみ）・`debounce_seconds`・`max_hold_seconds`・`bump_pr_auto_merge`・`skip_main_ci_on_same_tree`・`allowed_pr_authors`、`release.worker` の環境既定（`enabled = false` のままの `cli` / `model` / `effort` / `machine` / `daily_limit` / `backend`）だけを許可し、`allow_no_checks`・`advisory_checks`・機械 release は拒否する。完全一致（`owner/repo`）はそれに加えて `allow_no_checks`・`advisory_checks`・機械 `release.strategy` と付随キーまで許可する。`release.worker.enabled = true` と `mirror.*` は完全一致でも拒否し、repo 側の `.pjp/mq.toml` 明示必須を保つ
+  2. **安全上限**: 広域（`owner/*`）は `merge.mode`・`method`・`approval_ttl_seconds`・`allowed_pr_authors`、`release.strategy`（`"none"` / `"ai"` のみ）・`debounce_seconds`・`max_hold_seconds`・`bump_pr_auto_merge`・`skip_main_ci_on_same_tree`・`allowed_pr_authors`、`release.worker` の環境既定（`enabled = false` のままの `cli` / `level` / `model` / `effort` / `machine` / `daily_limit` / `backend`）だけを許可し、`allow_no_checks`・`advisory_checks`・機械 release は拒否する。完全一致（`owner/repo`）はそれに加えて `allow_no_checks`・`advisory_checks`・機械 `release.strategy` と付随キーまで許可する。`release.worker.enabled = true` と `mirror.*` は完全一致でも拒否し、repo 側の `.pjp/mq.toml` 明示必須を保つ
   3. **fork・公開範囲・除外フィルタ**: `include_forks` の既定は広域ルールが `false`・完全一致ルールが `true`（`is_fork` が観測できないときは安全側＝fork 扱い）。`visibility`（`"public"` / `"private"` / `"internal"`）を指定したルールは公開範囲が観測できないとき不一致に倒し、`exclude` で特定 repo を外せる
   4. **由来の可視化**: `pjp mq doctor <repo>` が `.pjp/mq.toml` の有無（`visibility`・`fork`）・適用/除外された `[[defaults]]`・各項目の由来・手元での厳格化を出す（`submit` の `--ttl` 省略時の既定値も対象 repo の `[[defaults]]` と厳格化上限を反映する）
 - **手元設定 `~/.config/pjp/mq.toml` の配布と専用ワーカーディレクトリの事前作成**: Linux の `bootstrap-mq-config.sh`（order 60）と Windows runner の手順 `mq-config`（order 60）が全ホストへ `mq.toml` を配り、あわせて専用ワーカーディレクトリ `~/.local/state/pjp/mq/worker`（`XDG_STATE_HOME` が絶対パスなら `<XDG_STATE_HOME>/pjp/mq/worker`、相対パス・空なら既定へフォールバック）を事前作成する。
   `dotfiles-private` の clone に `pjp/mq.toml` があるホストではそれを正本として配り（Linux は symlink、Windows は記録つきコピー。未編集の既定テンプレートがあれば自動で切り替え、手書き変更があれば上書きせず警告し `--force` で `.dotfiles-bak-<日時>` に退避）、
   `dotfiles-private` にアクセスできないホストでは同梱の既定テンプレート（[`crates/pjp-mq/assets/user-mq.toml`](pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml)）を初期配置して、その後の手元編集を残す。
-- **このホストだけのワーカーの値 `~/.config/pjp/mq.host.toml`**: release 専用ワーカーの `cli`・`model`・`effort` を、共通の `mq.toml` と別の値にしたいホストは、
-  ホストの値に 3 つを組で書く（どれかが無ければ、評価か `dotfiles check` が止める）。書いていないホストは共通の `mq.toml` に従う。
+- **このホストだけのワーカーの値 `~/.config/pjp/mq.host.toml`**: release 専用ワーカーの CLI や強さを、共通の `mq.toml` と別の値にしたいホストは、ホストの値に
+  書く。`cli` は要る。強さは、書かない（共通の設定に従う）・`level`・`model` と `effort` の両方のどれか（ほかの組は、評価か `dotfiles check` が止める）。
+  書いていないホストは共通の `mq.toml` に従う。
 
   ```nix
   # dotfiles-private の nix/hosts/<user>@<hostname>.nix の modules
   dotfiles.mq.worker = {
-    cli = "claude";              # claude・agy・codex
-    model = "claude-opus-5-6";   # その CLI のモデル（"default" なら CLI の既定）
-    effort = "high";             # low・medium・high・xhigh・max
+    cli = "claude";                # claude・agy・codex
+    level = "L2";                  # L1〜L4。書かなければ共通の設定の level（無ければ L2）
+    # level の代わりに直に書くなら、2 つとも:
+    # model = "claude-opus-5-6";   # その CLI のモデル（"default" なら CLI の既定）
+    # effort = "high";             # low・medium・high・xhigh・max
   };
   ```
 
@@ -6483,7 +6525,7 @@ pjp mq doctor owner/repo                     # gh・hc・設定を確かめ、�
 
 claude-skills は skill の script を Rust に移している (Windows のハブでも同じ道具を動かすため。claude-skills の
 `docs/superpowers/specs/2026-11-15-windows-herdr-app-hc-design.md`)。道具は `pjp <道具> …` で打つ。入口の `pjp` は公開の道具
-([前の節](#ハブと子の道具-pjp-tools)) で、`hub`・`child`・`mark`・`pack`・`render` のほかは claude-skills の shim (`pjp-skills`) に渡す。shim は clone の
+([前の節](#ハブと子の道具-pjp-tools)) で、`hub`・`child`・`mark`・`pack`・`render`・`mq`・`agent` のほかは claude-skills の shim (`pjp-skills`) に渡す。shim は clone の
 `rust-toolchain.toml` の版で `cargo build` してから道具を起こす (clone を pull すれば、次の呼び出しから新しいコードで動く)。Linux で
 それを動かすための用意を、agent-skills-private の clone を持つホスト (`dotfiles.privateSkills.enable`。既定はグループ all だけ on で、
 minimum のホストは使うときに足す) に 3 つ置く。

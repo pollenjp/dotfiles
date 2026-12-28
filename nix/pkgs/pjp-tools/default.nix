@@ -14,8 +14,8 @@
 #   - 直すときの道具は flake の devShells.pjp-tools (cargo・rustc・clippy・rustfmt・git)
 #
 # src は nix/ を root にし、workspace と、pjp-hc-hub の試験が読む skill の図の雛形 (files/claude/skills/pjp-hc-hub/assets/panel) と、
-# 雛形の細かさの倍率を書いた panel-figures.md と、pjp-mq の試験が読む agent-selector の選択肢 (pkgs/agent-selector/src/choice.rs。CLI の
-# 並びと既定の model を突き合わせる) だけを入れる (cargoRoot・buildAndTestSubdir で workspace に入って作る)。workspace の外のものと git
+# 雛形の細かさの倍率を書いた panel-figures.md と、試験が読む agent-selector の選択肢 (pkgs/agent-selector/src/choice.rs。CLI の並びと
+# 既定の model を突き合わせる) だけを入れる (cargoRoot・buildAndTestSubdir で workspace に入って作る)。workspace の外のものと git
 # (ハブを一時ディレクトリに作る) は試験 (pjp-tools-test) だけが使う
 #
 # crate を渡すと、その crate (と、それが読む crate) だけを作り・試験する package になる (cargo の -p。exe もその crate のものだけ。workspace の
@@ -63,7 +63,7 @@ rustPlatform.buildRustPackage {
   meta = {
     description =
       if crate == null then
-        "ハブと子の道具 (pjp hub・child・mark・pack・render・mq) と入口 pjp"
+        "ハブと子の道具 (pjp hub・child・mark・pack・render・mq・agent) と入口 pjp"
       else
         "pjp-tools の crate ${crate}";
     mainProgram = if crate == null then "pjp" else crate;

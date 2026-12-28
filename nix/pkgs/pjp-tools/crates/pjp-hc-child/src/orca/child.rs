@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use super::{Orca, absolute, terminal_handle, text};
 use crate::args::{self, Spec};
-use crate::child::{CMDLINE_LIMIT, Cli, cli_effort, read_text_file, rules};
+use crate::child::{CMDLINE_LIMIT, Cli, Picked, cli_effort, level_flag, read_text_file, rules};
 use crate::hc::Runner;
 use crate::ledger::{Ledger, Row, state};
 
@@ -29,8 +29,8 @@ pjp child (Orca の会話。ORCA_WORKTREE_ID があり HC_TERMINAL_ID が無い)
 
 使い方:
   pjp child new --label '<repo>: <一言>' --brief <依頼のファイル> --repo <id:…|name:…|path:…|owner/repo> [--environment <名前>]
-                [--name <worktree の名前>] [--base <branch>] [--cli claude|agy|codex] [--model <id>]
-                [--effort low|medium|high|xhigh|max] [--no-effort-cap] [--ticket <TKT-n>] [--dry-run]
+                [--name <worktree の名前>] [--base <branch>] [--cli claude|agy|codex]
+                [--level L1|L2|L3|L4 | --model <id> [--effort low|medium|high|xhigh|max]] [--no-effort-cap] [--ticket <TKT-n>] [--dry-run]
   pjp child rules [--path] [--init] [--ticket <TKT-n>]
   pjp child rules sync [--check | --dry-run] [--force | --accept-local] [--source <既定の child-rules.md>]
   pjp child ls [--all] [--ticket <TKT-n>]
@@ -43,7 +43,8 @@ new      子の worktree を Orca に作り (この会話の worktree の子)、
          中身を渡す。このマシンの子には、依頼文のファイルを読ませる 1 行を渡す)。立てた直後に報告の宛先の dispatch の mail
          (件名 '<英字>: 報告の宛先') を子へ送る。子は、その mail の id への orca orchestration reply で報告する。
          --cli を省くと hub.toml の [child].default_cli、それも無ければこの端末と同じ agent (分からなければ claude)。
-         --effort は --model (または hub.toml の [child.<cli>].model) と組む。hub.toml の [child] / [child.<cli>] の
+         --level は、性能レベルの対応表 (pjp agent level) の、選ばれた CLI の列から model と effort の両方を引く (--model・--effort とは
+         一緒に渡せない)。--effort は --model (または hub.toml の [child.<cli>].model) と組む。hub.toml の [child] / [child.<cli>] の
          default_effort・max_effort (--no-effort-cap で外せる)・model と、child-rules.md の鮮度ガードが効く。effort は hc の子と同じに
          丸める (codex の max は xhigh など)。agy に Orca が受けるのは high までで、xhigh は、--model の名前が -xhigh で終われば
          --effort を渡さずにその水準で立て、ほかは high に丸める。
@@ -230,6 +231,7 @@ fn new(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
                 "--base",
                 "--model",
                 "--effort",
+                "--level",
                 "--ticket",
                 "--cli",
             ],
@@ -256,6 +258,7 @@ fn new(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
     let environment = p.value("--environment")?;
     let no_effort_cap = p.flag("--no-effort-cap");
     let dry = p.flag("--dry-run");
+    let level = level_flag(&p)?;
     let explicit_model = match p.value("--model")? {
         Some(v) => Some(rules::validate_model(v, "--model")?),
         None => None,
@@ -289,9 +292,11 @@ fn new(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
         (None, Some(c)) => (c, "hub.toml の [child].default_cli から"),
         (None, None) => cli_of_parent(r, &orca, err),
     };
-    let (model, model_why) = match explicit_model {
-        Some(m) => (Some(m.to_owned()), Some("--model から".to_owned())),
-        None => match hub_rules.model_for(cli) {
+    let leveled = level.map(|l| Picked::new(&hub_rules.levels, l, cli));
+    let (mut model, mut model_why) = match (&leveled, explicit_model) {
+        (Some(p), _) => (Some(p.strength().model.clone()), Some(p.why())),
+        (None, Some(m)) => (Some(m.to_owned()), Some("--model から".to_owned())),
+        (None, None) => match hub_rules.model_for(cli) {
             Some((m, why)) => (Some(m.to_owned()), Some(format!("{why} から"))),
             None => (None, None),
         },
@@ -302,9 +307,10 @@ fn new(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
             cli.name()
         )));
     }
-    let (desired_effort, mut effort_why) = match explicit_effort {
-        Some(e) => (Some(e.to_owned()), Some("--effort から".to_owned())),
-        None => match hub_rules.default_effort_for(cli) {
+    let (desired_effort, mut effort_why) = match (&leveled, explicit_effort) {
+        (Some(p), _) => (Some(p.strength().effort.clone()), Some(p.why())),
+        (None, Some(e)) => (Some(e.to_owned()), Some("--effort から".to_owned())),
+        (None, None) => match hub_rules.default_effort_for(cli) {
             Some((e, why)) if model.is_some() => (Some(e.to_owned()), Some(format!("{why} から"))),
             Some((e, why)) => {
                 let _ = writeln!(
@@ -334,6 +340,10 @@ fn new(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
         },
         other => other,
     };
+    if let (Some(p), Some(e)) = (&leveled, &capped_effort) {
+        let (m, why) = p.model_for(e);
+        (model, model_why) = (Some(m), Some(why));
+    }
     // 立つ effort と、それを --effort で渡すか (effort があれば model もある)
     let (effort, effort_flag) = match (&capped_effort, &model) {
         (Some(e), Some(m)) => {
@@ -371,6 +381,9 @@ fn new(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
     // 何で立てるか (--dry-run でも、立てた後でも同じ行)
     let write_launch = |out: &mut dyn Write| {
         let _ = writeln!(out, "  CLI: {} ({cli_why})", cli.name());
+        if let Some(p) = &leveled {
+            let _ = writeln!(out, "  性能レベル: {} (--level から)", p.label());
+        }
         for (what, value, why) in [
             ("model", &model, &model_why),
             ("effort", &effort, &effort_why),
@@ -390,7 +403,7 @@ fn new(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
             prompt.chars().count()
         );
         write_launch(out);
-        rules::write_dry_run_rules(r, &rules_scope, out)?;
+        rules::write_dry_run_rules(r, &rules_scope, &hub_rules, out)?;
         return Ok(exit::OK);
     }
 

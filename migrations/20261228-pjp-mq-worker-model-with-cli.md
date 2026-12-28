@@ -11,7 +11,7 @@ condition: "~/.config/pjp/mq.toml に、cli の無い [release.worker] の表で
 
 手元の `~/.config/pjp/mq.toml` (Windows は `%USERPROFILE%\.config\pjp\mq.toml`) の `[release.worker]`・`[defaults.release.worker]`・`[repos."<repo>".release.worker]` のうち、`cli` を書かずに `model` だけを書いている表があるホスト。`model = "default"` はそのまま効くので当たらない。dotfiles が配った既定テンプレートのままのホストも当たらない。
 
-この版から、`model` は、決まった `cli` と同じ `cli` を書いた表の値だけを使う。`cli` の無い表の `model` は使わないので、`hub.toml` の `[child.<cli>].model` も無ければ、ワーカーを起こさずに元の会話へ返す。
+この版から、`model` は、決まった `cli` と同じ `cli` を書いた表の値だけを使う。`cli` の無い表の `model` は使わないので、`hub.toml` の `[child.<cli>].model` も無ければ、狙った model でなく性能レベル `L2` の model で起こす。
 
 ## 手順
 

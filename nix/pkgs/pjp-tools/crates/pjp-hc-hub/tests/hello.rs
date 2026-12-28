@@ -615,6 +615,33 @@ fn local_rules_line_reports_hub_toml_and_child_rules_md() {
         r#"{"mode":"auto","cli":"claude","argv":["agent-selector","--yes","--account","work","--effort","high","--prompt","即起動","claude"]}"#
     );
 
+    // 3c. 性能レベルの対応表の上書き (それだけでも、ほかの節と一緒でも)。使えない書き方は !!
+    let level = "[levels.L3]\nclaude = { model = \"claude-opus-5-6\", effort = \"xhigh\" }\n";
+    sb.write(&cfg.join("hub.toml"), level);
+    let o = stdout(&hello(&sb, &wt));
+    assert!(
+        line(&o, "ok  ローカルルール:").contains("hub.toml [levels] あり ([levels.L3].claude)"),
+        "{o}"
+    );
+    sb.write(
+        &cfg.join("hub.toml"),
+        format!("[child]\nmax_effort = \"high\"\n{level}"),
+    );
+    let o = stdout(&hello(&sb, &wt));
+    assert!(
+        line(&o, "ok  ローカルルール:").contains(
+            "hub.toml [child] あり (max_effort=high)・[levels] あり ([levels.L3].claude)"
+        ),
+        "{o}"
+    );
+    sb.write(&cfg.join("hub.toml"), "[levels.L9]\n");
+    let o = stdout(&hello(&sb, &wt));
+    let l = line(&o, "!!  ローカルルール:");
+    assert!(
+        l.contains("hub.toml の設定エラー") && l.contains("L9"),
+        "{l}"
+    );
+
     // 4. hub.toml が壊れているときは !! (Warn)
     sb.write(&cfg.join("hub.toml"), "[child\n");
     let o = stdout(&hello(&sb, &wt));

@@ -924,7 +924,7 @@ mod tests {
         let sample = crate::model::HOST_CONFIG_SAMPLE;
         write("mq.host.toml", &format!("\u{feff}{sample}"));
         let host = store.user_config().unwrap().host.unwrap();
-        assert_eq!(host.model, "claude-opus-5-6");
+        assert_eq!(host.cli, crate::model::WorkerCli::Claude);
         assert!(host.deployed);
         write("mq.toml", "schema = 1\n[worker]\nidle_seconds = 60\n");
         let both = store.user_config().unwrap();
@@ -933,7 +933,7 @@ mod tests {
         // 壊れていれば、共通の設定が壊れているときと同じく失敗にする
         write(
             "mq.host.toml",
-            "schema = 1\n[release.worker]\ncli = \"claude\"\n",
+            "schema = 1\n[release.worker]\nlevel = \"L2\"\n",
         );
         let e = store.user_config().unwrap_err();
         assert!(e.message().contains("mq.host.toml"), "{e}");

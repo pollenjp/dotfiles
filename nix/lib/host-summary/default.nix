@@ -59,6 +59,7 @@
 
 let
   groups = import ../groups.nix;
+  mqWorker = import ../mq-worker.nix { inherit lib; };
 
   dotted = lib.concatStringsSep ".";
   onoff = b: if b then "on" else "off";
@@ -1101,19 +1102,10 @@ let
           v = toml.agents.prAssignee;
         }
         ++ lib.optional ((toml.mq or { }) ? worker) {
-          k = "pjp mq の release 専用ワーカーの CLI・model・effort ([mq.worker])";
-          v =
-            lib.concatMapStringsSep "・"
-              (
-                k:
-                toml.mq.worker.${k}
-                  or (throw "host-summary: ${name} の [mq.worker] に ${k} がありません (cli・model・effort は 3 つとも書く)")
-              )
-              [
-                "cli"
-                "model"
-                "effort"
-              ];
+          k = "pjp mq の release 専用ワーカーの CLI と強さ ([mq.worker])";
+          v = lib.concatMapStringsSep "・" (x: x.value) (
+            mqWorker.values "host-summary: ${name} の [mq.worker]" toml.mq.worker
+          );
         }
         ++ lib.optional (((toml.github or { }).tokens or { }) != { }) {
           k = "GitHub の token の宣言 ([github.tokens])";

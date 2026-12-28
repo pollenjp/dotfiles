@@ -32,6 +32,9 @@ grep -nE '^pub const (CLAUDE|AGY|CODEX)_' nix/pkgs/agent-selector/src/choice.rs
 | codex (`x`) | `CODEX_EFFORTS`・`CODEX_MODELS` | `CODEX_DEFAULT_EFFORT`・`CODEX_DEFAULT_MODEL` |
 | agy (`a`) | `AGY_EFFORTS`・`AGY_MODELS` | `AGY_DEFAULT_MODEL` だけ (モデル名が effort を含むので、effort の既定は「付けない」) |
 
+性能レベルの対応表 (子と `pjp mq` のワーカーを起こす model と effort。`nix/README.md` の「性能レベルの対応表 (pjp agent level)」) も手で書いた
+値なので、一緒に見る: `cat nix/pkgs/pjp-tools/crates/pjp-core/assets/agent-levels.toml`
+
 ## 2. 各 CLI の今の一覧を引く
 
 `nix/README.md` の「モデルの選択肢と既定を直す」の、確かめ方の表のとおりに引く。
@@ -54,6 +57,8 @@ grep -nE '^pub const (CLAUDE|AGY|CODEX)_' nix/pkgs/agent-selector/src/choice.rs
 | claude | 既定より良さそう | `claude-opus-6` | docs の最新の Opus | 既定を替えるか聞く |
 | codex | effort | `ultra` | 既定のモデルの effort に無い | `CODEX_EFFORTS` から外すか聞く |
 
+- 対応表の model と effort も突き合わせ、一覧に無いもの・既定を替えると合わなくなる `L2` を、「エージェント」の欄に `対応表 L4 agy` のように
+  マスを書いて並べる
 - 種類は「新しい」(一覧にあり選択肢に無い)・「消えた」(選択肢にあり一覧に無い)・「既定より良さそう」(同じ系列の新しい版・
   「most capable」などと書かれた別のモデル)・「effort」(effort の値の増減) のどれか
 - 選択肢は多すぎないよう、CLI ごとに主なもの (今の系列の上位・速いもの・安いもの) を 4〜6 個に保つ。全部は足さない
@@ -85,10 +90,10 @@ AskUserQuestion、指揮役から動かされる子の会話は問いと選択�
 3. claude の既定を変えたら、herdr-app の prefix の mod `win/herdr-app/mods/pjp-prefix/main.js` の `CLAUDE` を同じ並びにする
    (runner の試験 `claude_argv_matches_selector_default` が突き合わせる)。子の claude の引数
    `nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/claude-args.toml` の `--model` も合わせる。
-   claude・agy・codex のいずれかのモデルや既定を変えたら、子の運用ルールの既定
-   `nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md` の CLI 別 `(model, effort)` 対応表と、`pjp mq` のワーカーが自動で選んだ CLI に
-   使う既定 `nix/pkgs/pjp-tools/crates/pjp-mq/src/model.rs` の `WorkerCli::selector_model` (同じ file の試験
-   `selector_defaults_match_choice_rs` が突き合わせる) と、Windows の Orca 向け手順
+   claude・agy・codex のいずれかのモデルや既定を変えたら、性能レベルの対応表の正本
+   `nix/pkgs/pjp-tools/crates/pjp-core/assets/agent-levels.toml` (`L2` の model は既定と同じにする。pjp-core の試験
+   `l2_is_the_selector_default` が突き合わせる) と、その写しの `nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md` の CLI 別
+   `(model, effort)` 対応表 (pjp-hc-child の試験が正本と突き合わせる) と、Windows の Orca 向け手順
    `win/runner/src/steps/orca_agent_models/mod.rs` の
    既定定数 (`CLAUDE_DEFAULT_*`・`AGY_DEFAULT_MODEL`・`CODEX_DEFAULT_*`) も同じ値に揃える (runner の試験
    `orca_agent_models::tests::defaults_match_agent_selector` が突き合わせる)
@@ -105,6 +110,8 @@ AskUserQuestion、指揮役から動かされる子の会話は問いと選択�
    nix develop ../..#agent-selector --command cargo fmt --check
    nix develop ../..#agent-selector --command cargo clippy --all-targets -- -D warnings
    ```
+
+   対応表を直したら `nix/pkgs/pjp-tools` でも `nix develop ../..#pjp-tools --command cargo test -p pjp-core -p pjp-hc-child -p pjp-mq`
 
    main.js や `orca_agent_models` を直したら `win/runner` でも
    `nix develop ../../nix#agent-selector --command cargo test --lib claude_argv_matches_selector_default` と
