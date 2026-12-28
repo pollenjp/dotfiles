@@ -84,6 +84,11 @@ fn hub_toml_rejects_unknown_keys_and_bad_values() {
         ("[handoff]\nmode = \"bad\"\n", "mode"),
         ("[handoff.agy]\neffort = \"max\"\n", "使えません"),
         ("[handoff.codex]\npermission = \"plan\"\n", "使えません"),
+        ("[levels.L5]\n", "知らないレベル"),
+        (
+            "[levels.L3]\nclaude = { model = \"claude-opus-5-6\" }\n",
+            "[levels.L3].claude に effort がありません",
+        ),
     ];
     for (toml_src, want) in cases {
         let w = world(Sc::default());
@@ -652,4 +657,67 @@ fn empty_or_comment_only_child_rules_passes_through() {
         "{}",
         r.out
     );
+}
+
+// ---- 性能レベルの対応表の上書き ([levels])
+
+const LEVEL_OVERRIDE: &str =
+    "[levels.L3]\nclaude = { model = \"claude-opus-5-6\", effort = \"xhigh\" }\n";
+
+/// 効いている表の、上書きした行だけに付く字。
+const OVERRIDE_MARK: &str = "hub.toml の [levels.L3].claude (埋め込みの表は claude-opus-5-6 / max)";
+
+#[test]
+fn rules_shows_the_levels_in_effect_only_when_overridden() {
+    // 上書きが無ければ、child-rules.md の表がそのまま効くので出さない
+    let w = world(Sc::default());
+    write_cfg(&w, "hub.toml", "[child]\nmax_effort = \"high\"\n");
+    write_cfg(&w, "child-rules.md", "- ルール\n");
+    let r = run(&w, &["rules"]);
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    assert!(!r.out.contains("levels"), "{}", r.out);
+
+    // 上書きがあれば、12 マス全部の効いている表を、読ませる 3 つの所に出す
+    let shows = |text: &str| {
+        let rows = text
+            .lines()
+            .filter(|l| l.contains("claude-") || l.contains("gemini-") || l.contains("gpt-"))
+            .count();
+        assert_eq!(rows, 12, "{text}");
+        assert_eq!(text.matches(OVERRIDE_MARK).count(), 1, "{text}");
+    };
+    let w = world(Sc::default());
+    write_cfg(&w, "hub.toml", LEVEL_OVERRIDE);
+    write_cfg(&w, "child-rules.md", "- ルール\n");
+    let r = run(&w, &new_args(&w, &[]));
+    assert_eq!(r.code, FAILURE, "{}\n{}", r.out, r.err);
+    shows(&r.err);
+    let r = run(&w, &["rules"]);
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    shows(&r.out);
+    let r = run(&w, &new_args(&w, &["--dry-run"]));
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    let after = r.out.split_once("hc run").unwrap().1;
+    shows(after.split_once('\n').unwrap().1);
+}
+
+#[test]
+fn the_template_shows_how_to_override_a_level() {
+    let w = world(Sc::default());
+    let r = run(&w, &["rules", "--init"]);
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    let hub = w.fake.base().join("config").join("pjp").join("hub.toml");
+    let text = std::fs::read_to_string(hub).unwrap();
+    // 雛形の例のコメントを外すと、そのまま使える
+    let example: String = text
+        .lines()
+        .skip_while(|l| !l.starts_with("# [levels."))
+        .take_while(|l| !l.is_empty())
+        .map(|l| format!("{}\n", l.trim_start_matches("# ")))
+        .collect();
+    assert!(example.lines().count() >= 2, "{text}");
+    write_cfg(&w, "hub.toml", &example);
+    let r = run(&w, &["rules"]);
+    assert_eq!(r.code, OK, "{}\n{}", r.out, r.err);
+    assert!(r.out.contains("hub.toml の [levels."), "{}", r.out);
 }

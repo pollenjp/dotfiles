@@ -390,7 +390,7 @@ fn new(r: &dyn Runner, args: &[String], out: &mut dyn Write, err: &mut dyn Write
             prompt.chars().count()
         );
         write_launch(out);
-        rules::write_dry_run_rules(r, &rules_scope, out)?;
+        rules::write_dry_run_rules(r, &rules_scope, &hub_rules, out)?;
         return Ok(exit::OK);
     }
 

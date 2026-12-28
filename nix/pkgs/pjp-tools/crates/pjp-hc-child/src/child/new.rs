@@ -855,7 +855,7 @@ pub fn new(
             shown.join(" "),
             brief.chars().count()
         );
-        rules::write_dry_run_rules(r, &rules_scope, out)?;
+        rules::write_dry_run_rules(r, &rules_scope, &hub_rules, out)?;
         return Ok(exit::OK);
     }
 

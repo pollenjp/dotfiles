@@ -166,12 +166,14 @@ impl AgentLevels {
         &self.rows[level as usize].cells[cli as usize]
     }
 
-    /// `hub.toml` で上書きしたマスがあるか。
-    pub fn overridden(&self) -> bool {
-        self.rows
-            .iter()
-            .flat_map(|r| &r.cells)
-            .any(|c| c.builtin.is_some())
+    /// `hub.toml` で上書きしたマスの、ファイルの中の場所 (`[levels.L3].claude`)。
+    pub fn overrides(&self) -> Vec<String> {
+        AgentLevel::ALL
+            .into_iter()
+            .flat_map(|l| HubCli::ALL.map(|c| (l, c)))
+            .filter(|&(l, c)| self.get(l, c).builtin.is_some())
+            .map(|(l, c)| key(l, c))
+            .collect()
     }
 
     /// 組 `from` の effort を `effort` に替えて起こすときの組。
@@ -343,7 +345,7 @@ mod tests {
             assert!(agy.model.ends_with(&format!("-{}", agy.effort)), "{agy:?}");
         }
         assert_eq!(t.label(AgentLevel::DEFAULT), "L2 (standard)");
-        assert!(!t.overridden());
+        assert!(t.overrides().is_empty());
     }
 
     #[test]
@@ -392,7 +394,7 @@ mod tests {
         let builtin = AgentLevels::builtin();
         let t = hub("[levels.L3]\nclaude = { model = \"claude-opus-5-6\", effort = \"xhigh\" }\n")
             .unwrap();
-        assert!(t.overridden());
+        assert_eq!(t.overrides(), ["[levels.L3].claude"]);
         for level in AgentLevel::ALL {
             for cli in HubCli::ALL {
                 let (got, before) = (t.get(level, cli), builtin.get(level, cli));
