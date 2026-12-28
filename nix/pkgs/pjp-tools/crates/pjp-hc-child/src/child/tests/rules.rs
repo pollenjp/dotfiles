@@ -11,7 +11,7 @@ use super::{
 };
 use crate::testutil::{Fake, TempDir, exec_ok};
 
-fn write_cfg(w: &World, name: &str, body: &str) {
+pub(super) fn write_cfg(w: &World, name: &str, body: &str) {
     let dir = w.fake.base().join("config").join("pjp");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(name), body).unwrap();
@@ -48,7 +48,7 @@ fn world_with_work_account(sc: Sc, env: &[(&str, &str)]) -> World {
     World { fake, brief, _t: t }
 }
 
-fn assert_nothing_made(w: &World) {
+pub(super) fn assert_nothing_made(w: &World) {
     for mutating in ["fetch origin", "worktree add", "herdr-app do", "hc run"] {
         assert!(!has_call(w, mutating), "{mutating}: {:#?}", w.fake.lines());
     }

@@ -21,6 +21,7 @@ mod account;
 mod agy;
 mod auto;
 mod codex;
+mod level;
 mod rules;
 mod sync;
 
