@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# .github/workflows/nix.yml の重いチェック (eval-all-systems / check / closure-scan) を
+# .github/workflows/nix.yml の重いチェック (eval-all-systems / check 4 シャード / closure-scan) を
 # 実行すべきかを判定し、GITHUB_OUTPUT (指定時) と stdout へ run_heavy・reason を出力する。
 #
 #   nix-ci-plan.sh [--repo <dir>] [--event <name>] [--base-ref <ref>]
@@ -17,7 +17,7 @@
 #   - push:
 #       - before が有効な HEAD の祖先であり、before..HEAD の変更ファイルが空でなくすべて
 #         版上げ 3 ファイル (VERSION・nix/lib/version.nix・CHANGELOG.md) のみ、かつ
-#         before commit で重い 3 ジョブの最新 CheckRun がすべて completed/success
+#         before commit で重い 6 CheckRun の最新 CheckRun がすべて completed/success
 #         → run_heavy=false (版上げ PR merge 後の二重実行を省略)
 #       - 上記以外 → run_heavy=true
 #   - その他のイベント → run_heavy=true
@@ -76,10 +76,13 @@ done
 # dotfiles-ref.LINT.IfChange(nix-heavy-checks)
 HEAVY_CHECK_NAMES=(
   "flake check (eval all-systems)"
-  "flake check (x86_64-linux)"
+  "flake check (x86_64-linux / home-state)"
+  "flake check (x86_64-linux / pkgs)"
+  "flake check (x86_64-linux / scripts-1)"
+  "flake check (x86_64-linux / scripts-2)"
   "閉包の脆弱性スキャン"
 )
-# dotfiles-ref.LINT.ThenChange(.github/workflows/nix.yml:nix-heavy-check-eval, .github/workflows/nix.yml:nix-heavy-check-linux, .github/workflows/nix.yml:nix-heavy-check-closure)
+# dotfiles-ref.LINT.ThenChange(.github/workflows/nix.yml:nix-heavy-check-eval, .github/workflows/nix.yml:nix-heavy-check-linux, .github/workflows/nix.yml:nix-heavy-check-closure, .github/scripts/nix-check-shard.sh:nix-check-shards)
 
 # dotfiles-ref.LINT.IfChange(bump-pr-patterns)
 BUMP_ONLY_FILES=(

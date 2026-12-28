@@ -22,12 +22,14 @@
 
 set -eu -o pipefail
 
+# dotfiles-ref.LINT.IfChange(nix-check-shards)
 SHARD_NAMES=(
   "home-state"
   "pkgs"
   "scripts-1"
   "scripts-2"
 )
+# dotfiles-ref.LINT.ThenChange(.github/workflows/nix.yml:nix-heavy-check-linux, .github/scripts/nix-ci-plan.sh:nix-heavy-checks)
 
 usage() {
   sed -n '4,21p' "$0" | sed 's/^# \{0,1\}//'

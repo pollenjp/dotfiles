@@ -10,6 +10,8 @@
 #
 # ## 確かめること
 #
+#   - 定義の整合:
+#     - nix-check-shard.sh の SHARD_NAMES・nix.yml の matrix.shard と Magic Nix Cache SHA ピン留め・nix-ci-plan.sh の HEAVY_CHECK_NAMES が一致する
 #   - 合成属性リストと合成 nix/tests/ に対する 4 シャード分割 (home-state / pkgs / scripts-1 / scripts-2):
 #     - 全属性の 4 シャード直和が入力集合と完全一致する (漏れ 0 件・重複 0 件)
 #     - home-* (@を含む属性名も)・*-state・groups-doc・nix/tests/<attr>.nix 付き属性が home-state に入る
@@ -123,6 +125,37 @@ run_shard() {
     FAKE_NIX_BUILD_ARGS="${FAKE_NIX_BUILD_ARGS:-}" \
     bash "${script}" "$@" >"${out_file}" 2>"${err_file}"
 }
+
+# ---------------------------------------------------------------------------
+# 0. nix-check-shard.sh・nix.yml・nix-ci-plan.sh の定義整合
+# ---------------------------------------------------------------------------
+echo "== 定義整合 =="
+
+nix_yml="${repo_root}/.github/workflows/nix.yml"
+plan_script="${repo_root}/.github/scripts/nix-ci-plan.sh"
+
+defs_ok=1
+for s in "home-state" "pkgs" "scripts-1" "scripts-2"; do
+  if ! grep -qF "\"${s}\"" "${script}"; then
+    ng "nix-check-shard.sh に '${s}' がある" "見つからない"
+    defs_ok=0
+  fi
+  if ! grep -qE "^[[:space:]]*-[[:space:]]*${s}$" "${nix_yml}"; then
+    ng "nix.yml の matrix.shard に '${s}' がある" "見つからない"
+    defs_ok=0
+  fi
+  if ! grep -qF "\"flake check (x86_64-linux / ${s})\"" "${plan_script}"; then
+    ng "nix-ci-plan.sh に 'flake check (x86_64-linux / ${s})' がある" "見つからない"
+    defs_ok=0
+  fi
+done
+if ! grep -qF "DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7" "${nix_yml}"; then
+  ng "nix.yml に SHA ピン留めされた magic-nix-cache-action@v15 がある" "見つからない"
+  defs_ok=0
+fi
+if ((defs_ok == 1)); then
+  ok "nix-check-shard.sh・nix.yml・nix-ci-plan.sh の 4 シャード定義とキャッシュ SHA ピン留めが一致"
+fi
 
 # ---------------------------------------------------------------------------
 # 1. 合成 repo・合成属性による 4 シャード分類と排他・網羅性
