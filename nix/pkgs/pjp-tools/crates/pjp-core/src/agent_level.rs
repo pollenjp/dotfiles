@@ -13,6 +13,10 @@ const TABLE: &str = include_str!("../assets/agent-levels.toml");
 /// `hub.toml` の、対応表を上書きする頭の鍵。
 const HUB_KEY: &str = "levels";
 
+/// 1 マスに書く欄。
+const CELL_KEYS: [&str; 2] = ["model", "effort"];
+/// `agy` の model の名前で、水準の前に来る字。
+const EFFORT_SEPARATORS: [char; 2] = ['-', ':'];
 /// 弱い順の effort。
 static EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
@@ -147,6 +151,11 @@ impl AgentLevels {
                 .as_table()
                 .ok_or_else(|| bad(format!("{HUB_KEY}.{name} は表 ([{HUB_KEY}.{name}]) にする")))?;
             for (cli_name, value) in row {
+                if CELL_KEYS.contains(&cli_name.as_str()) {
+                    return Err(bad(format!(
+                        "[{HUB_KEY}.{name}] の {cli_name} は、CLI ごとに書く (claude = {{ model = \"…\", effort = \"…\" }} の形。model と effort の両方が要る)"
+                    )));
+                }
                 let cli = HubCli::parse(cli_name).ok_or_else(|| {
                     bad(format!(
                         "[{HUB_KEY}.{name}] の {cli_name} は知らない CLI です ({} のどれか)",
@@ -191,10 +200,10 @@ impl AgentLevels {
     /// `agy` の model は名前が effort を含むので、名前も同じ水準に替える。低い水準の model はどの系列にもあるが、高い水準は無い系列がある
     /// ので、上げるのは表にある名前になるときだけで、無ければ `from` のまま使う。
     pub fn fit(&self, cli: HubCli, from: &Strength, effort: &str) -> Strength {
-        let model = match family(cli, from) {
+        let model = match stem(cli, from) {
             None => from.model.clone(),
-            Some(family) => {
-                let model = format!("{family}-{effort}");
+            Some(stem) => {
+                let model = format!("{stem}{effort}");
                 let known = || AgentLevel::ALL.map(|l| &self.get(l, cli).strength.model);
                 if rank(effort) > rank(&from.effort) && !known().contains(&&model) {
                     return from.clone();
@@ -249,17 +258,17 @@ fn rank(effort: &str) -> Option<usize> {
     EFFORTS.iter().position(|e| *e == effort)
 }
 
-/// 名前が effort を含む model の、水準を除いた名前 (`gemini-4-neon-high` → `gemini-4-neon`)。名前に含む決まりがあるのは `agy` だけ。
-fn family(cli: HubCli, s: &Strength) -> Option<&str> {
+/// 名前が effort を含む model の、水準より前の字 (`gemini-4-neon-high` → `gemini-4-neon-`)。名前に含む決まりがあるのは `agy` だけ。
+fn stem(cli: HubCli, s: &Strength) -> Option<&str> {
     if cli != HubCli::Agy {
         return None;
     }
-    s.model.strip_suffix(s.effort.as_str())?.strip_suffix('-')
+    let stem = s.model.strip_suffix(s.effort.as_str())?;
+    stem.ends_with(EFFORT_SEPARATORS).then_some(stem)
 }
 
 /// 1 マス (`{ model = "…", effort = "…" }`) を読む。`at` は、誤りの文に出す場所。
 fn read_cell(value: &toml::Value, cli: HubCli, at: &str) -> Result<Strength> {
-    const KEYS: [&str; 2] = ["model", "effort"];
     let bad = |what: String| Error::config(format!("{at} {what}"));
     let table = value.as_table().ok_or_else(|| {
         bad(
@@ -267,10 +276,10 @@ fn read_cell(value: &toml::Value, cli: HubCli, at: &str) -> Result<Strength> {
                 .to_owned(),
         )
     })?;
-    if let Some(k) = table.keys().find(|k| !KEYS.contains(&k.as_str())) {
+    if let Some(k) = table.keys().find(|k| !CELL_KEYS.contains(&k.as_str())) {
         return Err(bad(format!(
             "の {k} は知らない鍵です (書けるのは {})",
-            KEYS.join("・")
+            CELL_KEYS.join("・")
         )));
     }
     let text = |k: &str| {
@@ -291,13 +300,21 @@ fn read_cell(value: &toml::Value, cli: HubCli, at: &str) -> Result<Strength> {
             "の model に使えない名前です ({model:?}。空・- で始まる・空白や制御文字を含むものは不可)"
         )));
     }
+    if model == "default" {
+        return Err(bad(
+            "の model に default は書けません (レベルごとに model を名指しする)".to_owned(),
+        ));
+    }
     if !efforts(cli).contains(&effort) {
         return Err(bad(format!(
             "の effort は {} のどれか ({effort})",
             efforts(cli).join("・")
         )));
     }
-    let named = model.rsplit('-').next().filter(|e| rank(e).is_some());
+    let named = model
+        .rsplit(EFFORT_SEPARATORS)
+        .next()
+        .filter(|e| rank(e).is_some());
     if cli == HubCli::Agy && named.is_some_and(|e| e != effort) {
         return Err(bad(format!(
             "の model ({model}) と effort ({effort}) の水準が違います (agy の model は名前が effort を含む)"
@@ -439,6 +456,15 @@ mod tests {
                 cell("gemini", "model = \"x\", effort = \"high\""),
                 &["[levels.L3] の gemini", "claude・agy・codex"],
             ),
+            // CLI を挟まずに書いた model と effort には、書く形を言う
+            (
+                "[levels.L3]\nmodel = \"claude-opus-5-6\"\n".to_owned(),
+                &["[levels.L3] の model", "claude = { model", "両方"],
+            ),
+            (
+                "[levels.L3]\neffort = \"max\"\n".to_owned(),
+                &["[levels.L3] の effort", "claude = { model", "両方"],
+            ),
             (
                 "[levels.L3]\nclaude = \"claude-opus-5-6\"\n".to_owned(),
                 &["[levels.L3].claude", "model と effort"],
@@ -487,8 +513,16 @@ mod tests {
                 &["[levels.L3].claude の model", "空白"],
             ),
             (
+                cell("claude", "model = \"default\", effort = \"max\""),
+                &["[levels.L3].claude の model", "default"],
+            ),
+            (
                 cell("agy", "model = \"gemini-4-neon-high\", effort = \"medium\""),
                 &["[levels.L3].agy", "gemini-4-neon-high", "medium"],
+            ),
+            (
+                cell("agy", "model = \"gemini-4-neon:xhigh\", effort = \"low\""),
+                &["[levels.L3].agy", "gemini-4-neon:xhigh", "low"],
             ),
         ] {
             let e = hub(&text).unwrap_err();
@@ -520,6 +554,12 @@ mod tests {
                 pair("gemini-4-carbon-high", "high"),
                 "medium",
                 pair("gemini-4-carbon-medium", "medium"),
+            ),
+            (
+                HubCli::Agy,
+                pair("gemini-4-neon:xhigh", "xhigh"),
+                "high",
+                pair("gemini-4-neon:high", "high"),
             ),
             // 上げるのは、表にある名前だけ
             (

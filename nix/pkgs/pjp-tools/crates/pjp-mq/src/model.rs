@@ -3098,13 +3098,15 @@ fn settle_worker(
                         if limit.is_some_and(|limit| e > limit) {
                             unused(EFFORT, "repo の effort より高い");
                         } else if effort != Some(e) {
-                            let before = limit.filter(|limit| e < *limit);
-                            won(
-                                EFFORT,
-                                s,
-                                before.map_or(UNSET, WorkerEffort::name),
-                                e.name(),
-                            );
+                            let (before, value) = match (limit.filter(|limit| e < *limit), now) {
+                                (Some(limit), _) => (limit.name().to_owned(), e.name().to_owned()),
+                                (None, Some(l)) if effort.is_none() => (
+                                    format!("level={} の effort", l.name()),
+                                    format!("{} との低い方", e.name()),
+                                ),
+                                _ => (UNSET.to_owned(), e.name().to_owned()),
+                            };
+                            won(EFFORT, s, &before, &value);
                             effort = Some(e);
                         }
                     }
@@ -5905,6 +5907,16 @@ cli = "codex"
         assert_eq!(
             r.tightened,
             ["手元の全体の設定: release.worker.level (L3 → L2)"]
+        );
+        // どちらが低いかは CLI が決まるまで分からないので、下げたとは言い切らない
+        let r = resolve_worker(
+            Some("level = \"L1\"\n"),
+            None,
+            "[release.worker]\neffort = \"max\"\n",
+        );
+        assert_eq!(
+            r.tightened,
+            ["手元の全体の設定: release.worker.effort (level=L1 の effort → max との低い方)"]
         );
     }
 

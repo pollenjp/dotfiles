@@ -15,7 +15,7 @@ condition: "~/.config/pjp/child-rules.md の CLI 別 (model, effort) 対応表�
 
 ## 手順
 
-1. 直した組があるかを見る。左が効いている表、右が手元の写し
+1. 直した組があるかを見る。1 つ目が効いている表で、2 つ目が出す本文の表が手元の写し
 
    ```sh
    pjp agent level

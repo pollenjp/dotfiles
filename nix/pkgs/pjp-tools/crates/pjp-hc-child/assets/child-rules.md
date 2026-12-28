@@ -34,7 +34,7 @@ dotfiles の既定。dotfiles apply (Windows) と ~/dotfiles/setup --update (Lin
 
 道具が引くのは `pjp` に入っている表で、下はその写し (**ここを直しても効かない**)。効いている表は `pjp agent level` で見る。この PC だけ替えるなら、
 `~/.config/pjp/hub.toml` に、替える組だけを `[levels.L3]` の `claude = { model = "…", effort = "…" }` の形で書く (`pjp child rules` が、効いている表を
-この本文の後ろに出す)。
+この本文の前に出す)。
 
 | 性能レベル | `claude` (`--model` / `--effort`) | `agy` (`--model` / `--effort`) | `codex` (`--model` / `--effort`) |
 | --- | --- | --- | --- |
