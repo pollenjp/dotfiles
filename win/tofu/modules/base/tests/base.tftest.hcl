@@ -653,6 +653,30 @@ run "phase3c_msi_packages_respect_gates_and_default_features" {
   }
 }
 
+run "phase3c_msi_packages_on_by_default_in_almost_group" {
+  command = apply
+
+  variables {
+    group       = "almost"
+    pilot_steps = ["ask-reason", "cua-driver", "link-picker", "pjpd"]
+  }
+
+  assert {
+    condition     = output.active_pilot_steps == tolist(["ask-reason", "link-picker", "pjpd"])
+    error_message = "almost では ask-reason・link-picker・pjpd が既定で on、all だけの cua-driver は off のはず"
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_msi_package.ask_reason) == 1
+      && length(windotfiles_msi_package.link_picker) == 1
+      && length(windotfiles_msi_package.pjpd) == 1
+      && length(windotfiles_release_binary.cua_driver) == 0
+    )
+    error_message = "almost では 3 つの MSI が 1 件ずつ構成され、cua-driver のリソースは 0 件のはず"
+  }
+}
+
 run "phase3c_hkcu_registry_values_and_gates" {
   command = apply
 

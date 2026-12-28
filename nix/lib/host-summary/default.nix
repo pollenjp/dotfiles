@@ -77,18 +77,18 @@ let
       id = "almost";
       label = "almost";
       short = "ほぼ全部";
-      sub = "all から all だけの Windows 道具 (windowsClaudeDesktop・windowsCuaDriver・windowsPjpd) を除いたもの";
+      sub = "all から all だけの Windows 道具 (windowsClaudeDesktop・windowsCuaDriver) を除いたもの";
     }
     {
       id = "all";
       label = "all";
       short = "道具を全部";
-      sub = "道具を全部 (minimum・almost の全部と、windowsClaudeDesktop・windowsCuaDriver・windowsPjpd を含むほかの道具の switch の全部)";
+      sub = "道具を全部 (minimum・almost の全部と、windowsClaudeDesktop・windowsCuaDriver を含むほかの道具の switch の全部)";
     }
   ];
 
   # 図の列。minimum の領域に基本の道具 (switch なし) と minimum の道具の switch、almost の領域にほかの道具を 2 列と Windows の道具を 1 列、
-  # all の領域に all だけの道具 (windowsClaudeDesktop・windowsCuaDriver・windowsPjpd) を 1 列。
+  # all の領域に all だけの道具 (windowsClaudeDesktop・windowsCuaDriver) を 1 列。
   # 列は箱を並べる場所で、道具の種類のラベルではない (Windows の道具の列だけ、効く環境 (Windows の runner) で分け、見出しを
   # 「Windows のアプリ」にする。Windows の道具は Windows のホストのページにだけ出る)
   columnsFor =
@@ -687,7 +687,7 @@ let
 
   readingList = winNote: ''
     <ul class="reading">
-    <li>灰色の入れ子の領域がグループ: 内が minimum (どの PC にも初めからあってほしいもの)、中が almost (windowsClaudeDesktop・windowsCuaDriver・windowsPjpd を除くほぼ全部)、外が all (道具を全部)。グループに入る道具は全部既定で on。領域の線が点線なら、そのホストのグループの外 (中の道具はホストで 1 つずつ足せる)</li>
+    <li>灰色の入れ子の領域がグループ: 内が minimum (どの PC にも初めからあってほしいもの)、中が almost (windowsClaudeDesktop・windowsCuaDriver を除くほぼ全部)、外が all (道具を全部)。グループに入る道具は全部既定で on。領域の線が点線なら、そのホストのグループの外 (中の道具はホストで 1 つずつ足せる)</li>
     <li>箱が道具。実線の箱は on、点線の箱は off、細かい点線の箱は効かない (値は on か、グループに入るが、環境の条件か効く条件が合わない。–)。minimum の「常に入る」の箱は switch の無い基本の道具。箱の右上の ● はホストで決めた値、○ は dotfiles-private の nix/shared/ で決めた値</li>
     <li>色の線がホスト。線の中の箱が、そのホストで入る道具</li>
     <li>箱やグループの名前を押すと、option・値・どこで決まったかが出る。タブは ← → でも替えられる</li>
@@ -1251,7 +1251,7 @@ let
         + lib.concatMapStrings winRow winEntries
     )
     + "\n## 図の読み方\n\n"
-    + "- 灰色の入れ子の領域がグループ: 内が minimum (どの PC にも初めからあってほしいもの)、中が almost (windowsClaudeDesktop・windowsCuaDriver・windowsPjpd を除くほぼ全部)、外が all (道具を全部)。グループに入る道具は全部既定で on\n"
+    + "- 灰色の入れ子の領域がグループ: 内が minimum (どの PC にも初めからあってほしいもの)、中が almost (windowsClaudeDesktop・windowsCuaDriver を除くほぼ全部)、外が all (道具を全部)。グループに入る道具は全部既定で on\n"
     + "- 箱が道具。実線の箱は on、点線の箱は off、細かい点線の箱は効かない (値は on か、グループに入るが、環境の条件か効く条件が合わない)\n"
     + "- 色の線がホスト。線の中の箱が、そのホストで入る道具\n"
     + "- 同じ PC は、ホストの名前の @ の後ろ (PC の名前) を小文字にして比べた\n\n"
