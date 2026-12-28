@@ -6461,6 +6461,14 @@ pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|a
   プロンプトには検証済みデータ（repo・既定 branch・PR 番号整数・`max_level`・基準 SemVer タグ・`bump_pr_patterns`）のみを渡し、PR タイトルや本文・`evidence` 生文字列は注入しない。
   ワーカーは版上げ PR 作成と push までを行い、以降の自動 merge・タグ作成は `bump-pr` 後半機械化が引き取る。起動上限超過や起動失敗時は `escalated` で元会話へ返し、自己修正 PR は自動起動しない
 <!-- dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml:mq-release-worker) -->
+- **release 専用ワーカーの自動片付けと `pjp mq prune`**: 版上げ PR 作成で占有札を外す際（`DropLease`・`lease release`）はワーカーを即削除せず、
+  ワーカー情報（端末・space・`space.new` が生成した初期空シェル端末 ID・Orca worktree 等）を per-repo ストア（`workers.json`）へ引き継ぐ。
+  release 完了（`released`、`release_workflow` 指定時はその通過後）または `canceled`・`expired`・`withdrawn` の後に、安全ガード付きで端末と
+  space（Orca は `--delete-branch`・`--force` 無しの worktree 削除）を自動片付けする（`escalated` / `blocked` で終わったワーカーは調査用に自動削除せず
+  残す）。安全ガードとして、active な占有札・`pjp.asking`（Orca は `comment` の `答え待ち: `）・`working`・`blocked`・生きた子端末・端末住所再利用・
+  2 タブ以上やユーザー追加ペイン／使用中シェルのある space を保護し、未操作の初期空シェル 1 枚だけを安全に除外して `space.close` する（ログイン切れ交代
+  `replace` でも同じ初期空シェル除外を適用）。過去バージョンや異常終了で残った孤児ワーカーも `pjp mq prune [<R>] [--terminal <住所>] [--dry-run] [--json]`
+  で同じ安全ガード付きで一括・単体片付けできる
 <!-- dotfiles-ref.LINT.IfChange(mq-mirror) -->
 - **PR ラベル承認ミラーリング（`[mirror]`）**: `enabled = true`（既定 `false`・明示オプトイン。手元設定では `false` への厳格化のみ）のとき、
   ローカルの承認を `<label_prefix>merge`・`<label_prefix>release-train`・`<label_prefix>release-now`（既定の接頭辞 `pjp-mq:`。repo 設定を優先）の
@@ -6523,6 +6531,7 @@ pjp mq wait owner/repo --mine                # 知らせを待つ。終了コー
 pjp mq lease release owner/repo --purpose release         # 番の札を返す（済んだときも、できずに止めるときも）
 pjp mq status [owner/repo] [--compact] [--all] [--json]  # キューの実行順・占有札の作業状況 (URL・CI)・待ち理由 (--compact で簡潔表示、--all で idle も展開)
 pjp mq pause owner/repo                      # 止める（動かすのは resume。遮断器・ワーカー日次カウンタも解除）
+pjp mq prune [owner/repo] [--terminal <住所>] [--dry-run] [--json]  # 完了済み・孤児の release 専用ワーカーを安全ガード付きで片付ける
 pjp mq doctor owner/repo                     # gh・hc・設定を確かめ、効いている設定・ワーカーに使える CLI・ワーカー日次起動回数を出す
 ```
 
@@ -6533,7 +6542,7 @@ pjp mq doctor owner/repo                     # gh・hc・設定を確かめ、�
 - 会話の側の手順は、agent-skills の skill `pjp-merge-pr`・`pjp-release` が持つ（打つ形は `crates/pjp-mq` の試験が見る）。使わないときは、
   端末に `PJP_MQ=off` を立てると依頼を断る（前からの手順で進める）
 - 同じ失敗が 2 回続くと止まって知らせる。直したら `pjp mq resume`（`pause`・遮断器とあわせて release 専用ワーカーの日次起動カウンタも 0 にリセットする）
-- 設計は dotfiles-private の ADR 183（`docs/adr/183_*`）・ADR 191（`docs/adr/191_*`）
+- 設計は dotfiles-private の ADR 183（`docs/adr/183_*`）・ADR 191（`docs/adr/191_*`）・ADR 198（`docs/adr/198_*`）
 
 ## claude-skills の Rust の道具 (shim の pjp)
 

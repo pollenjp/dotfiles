@@ -3335,3 +3335,524 @@ bump_pr_patterns = ["VERSION", "CHANGELOG.md"]
     assert_eq!(w.with(|s| s.created_tags.len()), 1);
     assert_eq!(w.with(|s| s.created_tags[0].0.clone()), "v1.3.0");
 }
+
+/// `space.new` が生成する未操作の初期空シェル端末を `World` に配置する。
+fn put_initial_shell(w: &World, addr: &str, space: &str, cwd: &str) {
+    w.with(|s| {
+        s.space_new_terminal = Some(addr.to_owned());
+        s.space_folder = Some(cwd.to_owned());
+        s.terminals.insert(
+            addr.to_owned(),
+            json!({
+                "address": addr,
+                "state": "live",
+                "name": null,
+                "reported": false,
+                "turn": 0,
+                "status": null,
+                "labels": {"herdr.space": space, "herdr.tab": "tb99"},
+                "foreground": {
+                    "name": "bash",
+                    "argv": ["-bash"],
+                    "cwd": cwd,
+                    "pid": 1000
+                }
+            }),
+        );
+    });
+}
+
+/// `bump-pr` + `hc` 専用ワーカーが起動済みで PR #12 が merge 済みの状態を作る。
+fn setup_hc_worker_release(extra_release_toml: &str) -> (World, Fake, Bench) {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    let worker_dir = f.state().join("mq/worker").display().to_string();
+    put_initial_shell(&w, "t98", "sp99", &worker_dir);
+    w.clis(Some(true), None, None);
+    w.with(|s| {
+        s.config = Some(format!(
+            "schema = 1\n[merge]\nmode = \"mechanical\"\n[release]\nstrategy = \"bump-pr\"\nbump_pr_patterns = [\"VERSION\", \"CHANGELOG.md\"]\n{extra_release_toml}[release.worker]\nenabled = true\ncli = \"claude\"\nmodel = \"default\"\n"
+        ));
+        s.do_tag("v1.2.0");
+    });
+    w.put(12, 'a');
+    w.merge_by_hand(12, 0);
+    b.submit("r1", 0, 1, release(&[12], ReleaseMode::Now, DAY));
+    (w, f, b)
+}
+
+#[test]
+fn bump_pr_worker_auto_cleans_after_release_with_initial_empty_shell() {
+    let (w, f, b) = setup_hc_worker_release("");
+
+    // 1. ワーカー起動 (t99) + initial_terminal (t98) を lease に記録
+    b.tick(&f);
+    let lease = b.repo.lease().unwrap().unwrap();
+    assert_eq!(lease.owner, "mq-worker:t99");
+    assert_eq!(
+        lease.worker.as_ref().unwrap().initial_terminal.as_deref(),
+        Some("t98")
+    );
+    assert!(b.repo.tracked_workers().unwrap().is_empty());
+
+    // 2. ワーカーが版上げ PR #30 を作成 → DropLease 時に workers.json へ引き継ぎ、まだ殺さない
+    w.put(30, 'e');
+    w.edit(30, |p| {
+        p.title = "chore: release v1.3.0".to_owned();
+        p.branch = "chore/release-v1-3-0".to_owned();
+        p.files = vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()];
+    });
+    w.agent("t99", Some("done"));
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(b.repo.lease().unwrap(), None);
+    assert_eq!(w.with(|s| s.merges.len()), 1);
+    assert_eq!(b.repo.tracked_workers().unwrap().len(), 1);
+    assert!(
+        w.with(|s| s.terminals.contains_key("t99") && s.terminals.contains_key("t98")),
+        "release 完了前 (DropLease 直後) はまだ片付けない"
+    );
+    assert!(w.with(|s| s.spaces_closed.is_empty()));
+
+    // 3. タグ作成 (Released) → ワーカー端末 (t99) + 未操作の初期空シェル (t98) + space (sp99) を自動片付け
+    f.advance(15);
+    let rep = b.tick(&f);
+    assert_eq!(b.kinds(), ["released"]);
+    assert!(
+        !w.with(|s| s.terminals.contains_key("t99")),
+        "ワーカー端末が削除された"
+    );
+    assert!(
+        !w.with(|s| s.terminals.contains_key("t98")),
+        "未操作の初期空シェルも削除された"
+    );
+    assert_eq!(w.with(|s| s.spaces_closed.len()), 1, "space も閉じた");
+    assert_eq!(w.with(|s| s.spaces_closed[0]["id"].clone()), "sp99");
+    assert!(
+        b.repo.tracked_workers().unwrap().is_empty(),
+        "追跡レコードも消える"
+    );
+    assert!(
+        rep.lines
+            .iter()
+            .any(|l| l.contains("release 専用ワーカー t99 と space を片付けた")),
+        "{:?}",
+        rep.lines
+    );
+}
+
+#[test]
+fn bump_pr_worker_waits_for_release_workflow_before_auto_cleanup() {
+    use crate::testutil::FakeWorkflowRun;
+
+    let (w, f, b) = setup_hc_worker_release("release_workflow = \"release.yml\"\n");
+    b.tick(&f);
+    w.put(30, 'e');
+    w.edit(30, |p| {
+        p.title = "chore: release v1.3.0".to_owned();
+        p.branch = "chore/release-v1-3-0".to_owned();
+        p.files = vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()];
+    });
+    w.agent("t99", Some("done"));
+
+    // 版上げ PR を merge → タグ作成 (release_workflow 待ちのためまだ Released にならない)
+    f.advance(15);
+    b.tick(&f);
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(w.with(|s| s.created_tags.len()), 1);
+    assert!(
+        b.kinds().is_empty(),
+        "workflow 完了前なのでまだ released でない"
+    );
+    let tag_commit = w.with(|s| s.created_tags[0].1.clone());
+
+    // workflow 実行中: まだ片付けない
+    w.with(|s| {
+        s.workflow_runs.push(FakeWorkflowRun {
+            workflow: "release.yml".to_owned(),
+            head_branch: Some("v1.3.0".to_owned()),
+            head_sha: Some(tag_commit.clone()),
+            event: "push".to_owned(),
+            status: "in_progress",
+            conclusion: None,
+            created_at: 30,
+            url: "https://github.com/owner/demo-repo/actions/runs/1".to_owned(),
+        });
+    });
+    f.advance(15);
+    b.tick(&f);
+    assert!(w.with(|s| s.terminals.contains_key("t99")));
+    assert_eq!(b.repo.tracked_workers().unwrap().len(), 1);
+
+    // workflow 成功 → Released と同時に自動片付け
+    w.with(|s| {
+        s.workflow_runs[0].status = "completed";
+        s.workflow_runs[0].conclusion = Some("success");
+    });
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(b.kinds(), ["released"]);
+    assert!(!w.with(|s| s.terminals.contains_key("t99")));
+    assert!(!w.with(|s| s.terminals.contains_key("t98")));
+    assert_eq!(w.with(|s| s.spaces_closed.len()), 1);
+    assert!(b.repo.tracked_workers().unwrap().is_empty());
+}
+
+#[test]
+fn bump_pr_worker_auto_cleans_on_cancel() {
+    let (w, f, b) = setup_hc_worker_release("");
+    b.tick(&f);
+    w.agent("t99", Some("done"));
+    // 依頼を取り消す → 次の tick で DropLease + Canceled → 自動片付け
+    b.submit(
+        "c1",
+        10,
+        1,
+        Intent::Cancel {
+            intent_ids: vec!["r1".to_owned()],
+        },
+    );
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(b.kinds(), ["canceled"]);
+    assert!(!w.with(|s| s.terminals.contains_key("t99")));
+    assert!(!w.with(|s| s.terminals.contains_key("t98")));
+    assert_eq!(w.with(|s| s.spaces_closed.len()), 1);
+    assert!(b.repo.tracked_workers().unwrap().is_empty());
+}
+
+#[test]
+fn bump_pr_worker_auto_cleanup_safety_guards() {
+    // 1. pjp.asking が付いていれば自動片付けせず保護し、外れた後に自動片付けする
+    let (w, f, b) = setup_hc_worker_release("");
+    b.tick(&f);
+    w.put(30, 'e');
+    w.edit(30, |p| {
+        p.title = "chore: release v1.3.0".to_owned();
+        p.branch = "chore/release-v1-3-0".to_owned();
+        p.files = vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()];
+    });
+    w.agent("t99", Some("done"));
+    w.with(|s| {
+        s.terminals.get_mut("t99").unwrap()["labels"]["pjp.asking"] = json!("major 変更の判断待ち");
+    });
+    f.advance(15);
+    b.tick(&f);
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(b.kinds(), ["released"]);
+    assert!(
+        w.with(|s| s.terminals.contains_key("t99")),
+        "pjp.asking 付きは自動片付けしない"
+    );
+    assert_eq!(b.repo.tracked_workers().unwrap().len(), 1);
+    // pjp.asking を外すと次の tick で安全に自動片付けされる
+    w.with(|s| {
+        s.terminals.get_mut("t99").unwrap()["labels"]
+            .as_object_mut()
+            .unwrap()
+            .remove("pjp.asking");
+    });
+    f.advance(15);
+    b.tick(&f);
+    assert!(!w.with(|s| s.terminals.contains_key("t99")));
+    assert_eq!(w.with(|s| s.spaces_closed.len()), 1);
+    assert!(b.repo.tracked_workers().unwrap().is_empty());
+
+    // 2. release 完了時にまだ status=working → 一時見送り (busy=true) し、done になった次 tick で自動片付け
+    let (w, f, b) = setup_hc_worker_release("");
+    b.tick(&f);
+    w.put(30, 'e');
+    w.edit(30, |p| {
+        p.title = "chore: release v1.3.0".to_owned();
+        p.branch = "chore/release-v1-3-0".to_owned();
+        p.files = vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()];
+    });
+    // t99 はまだ working のまま
+    f.advance(15);
+    b.tick(&f);
+    f.advance(15);
+    let rep = b.tick(&f);
+    assert_eq!(b.kinds(), ["released"]);
+    assert!(
+        w.with(|s| s.terminals.contains_key("t99")),
+        "working 中は殺さない"
+    );
+    assert!(rep.busy, "一時見送りのため常駐を継続する");
+    w.agent("t99", Some("done"));
+    f.advance(15);
+    let rep2 = b.tick(&f);
+    assert!(!w.with(|s| s.terminals.contains_key("t99")));
+    assert_eq!(w.with(|s| s.spaces_closed.len()), 1);
+    assert!(!rep2.busy);
+
+    // 3. 2 タブ目を追加した space → ワーカー端末は終了するが space.close はスキップして保護
+    let (w, f, b) = setup_hc_worker_release("");
+    b.tick(&f);
+    w.put(30, 'e');
+    w.edit(30, |p| {
+        p.title = "chore: release v1.3.0".to_owned();
+        p.branch = "chore/release-v1-3-0".to_owned();
+        p.files = vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()];
+    });
+    w.agent("t99", Some("done"));
+    w.with(|s| {
+        s.appdoc_spaces = Some(vec![json!({
+            "id": "sp99",
+            "folder": s.space_folder.clone(),
+            "tabs": [
+                {"id": "tb99", "root": {"children": [
+                    {"type": "block", "content": {"terminal": "t98"}},
+                    {"type": "block", "content": {"terminal": "t99"}}
+                ]}},
+                {"id": "tb2", "root": {"children": []}}
+            ]
+        })]);
+    });
+    f.advance(15);
+    b.tick(&f);
+    f.advance(15);
+    b.tick(&f);
+    assert!(
+        !w.with(|s| s.terminals.contains_key("t99")),
+        "ワーカー端末は終了"
+    );
+    assert!(
+        w.with(|s| s.terminals.contains_key("t98")),
+        "複数タブの space は初期シェルにも触れず保護"
+    );
+    assert!(
+        w.with(|s| s.spaces_closed.is_empty()),
+        "複数タブの space は閉じない"
+    );
+
+    // 4. 初期空シェルでユーザーが別ディレクトリへ cd 済み → 初期シェルも space も保護
+    let (w, f, b) = setup_hc_worker_release("");
+    b.tick(&f);
+    w.put(30, 'e');
+    w.edit(30, |p| {
+        p.title = "chore: release v1.3.0".to_owned();
+        p.branch = "chore/release-v1-3-0".to_owned();
+        p.files = vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()];
+    });
+    w.agent("t99", Some("done"));
+    w.with(|s| {
+        s.terminals.get_mut("t98").unwrap()["foreground"]["cwd"] = json!("/home/u/work-repo");
+    });
+    f.advance(15);
+    b.tick(&f);
+    f.advance(15);
+    b.tick(&f);
+    assert!(!w.with(|s| s.terminals.contains_key("t99")));
+    assert!(
+        w.with(|s| s.terminals.contains_key("t98")),
+        "使用中のシェルは殺さない"
+    );
+    assert!(w.with(|s| s.spaces_closed.is_empty()), "space も保護する");
+
+    // 5. 端末住所が別端末に再利用された場合は絶対に殺さない
+    let (w, f, b) = setup_hc_worker_release("");
+    b.tick(&f);
+    w.put(30, 'e');
+    w.edit(30, |p| {
+        p.title = "chore: release v1.3.0".to_owned();
+        p.branch = "chore/release-v1-3-0".to_owned();
+        p.files = vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()];
+    });
+    f.advance(15);
+    b.tick(&f);
+    w.with(|s| {
+        s.terminals.insert(
+            "t99".to_owned(),
+            json!({
+                "address": "t99",
+                "name": "user-other-session",
+                "state": "live",
+                "labels": {"pjp.role": "hub"},
+            }),
+        );
+    });
+    f.advance(15);
+    b.tick(&f);
+    assert!(
+        w.with(|s| s.terminals.contains_key("t99")),
+        "別端末に再利用された住所は絶対に殺さない"
+    );
+    assert!(w.with(|s| s.spaces_closed.is_empty()));
+    assert!(b.repo.tracked_workers().unwrap().is_empty());
+
+    // 6. 生きている子端末 (孫) があるワーカーは自動片付けしない
+    let (w, f, b) = setup_hc_worker_release("");
+    b.tick(&f);
+    w.put(30, 'e');
+    w.edit(30, |p| {
+        p.title = "chore: release v1.3.0".to_owned();
+        p.branch = "chore/release-v1-3-0".to_owned();
+        p.files = vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()];
+    });
+    w.agent("t99", Some("done"));
+    w.with(|s| {
+        s.terminals.insert(
+            "t200".to_owned(),
+            json!({"address": "t200", "parent": "t99", "state": "live", "labels": {}}),
+        );
+    });
+    f.advance(15);
+    b.tick(&f);
+    f.advance(15);
+    b.tick(&f);
+    assert!(
+        w.with(|s| s.terminals.contains_key("t99")),
+        "生きている子端末があるワーカーは保護"
+    );
+}
+
+#[test]
+fn replacement_closes_space_with_untouched_initial_shell_and_protects_extra_tab() {
+    // 1. replace (ログイン切れ交代) でも、未操作の初期空シェル (t98) を除外して space ごと閉じられる
+    let (w, f, b) = release_without_cli();
+    let worker_dir = f.state().join("mq/worker").display().to_string();
+    put_initial_shell(&w, "t98", "sp99", &worker_dir);
+    w.clis(Some(true), Some(true), None);
+    w.with(|s| s.signed_out.insert("claude", u32::MAX));
+    b.tick(&f);
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(
+        worker_steps(&f),
+        [
+            "run claude",
+            "kill t99",
+            "rm t99",
+            "kill t98",
+            "rm t98",
+            "close",
+            "run agy"
+        ]
+    );
+    assert_eq!(w.with(|s| s.spaces_closed.len()), 1);
+
+    // 2. replace 時に 2 タブ目が開いていれば space は閉じるのをスキップして保護
+    let (w, f, b) = release_without_cli();
+    let worker_dir = f.state().join("mq/worker").display().to_string();
+    put_initial_shell(&w, "t98", "sp99", &worker_dir);
+    w.clis(Some(true), Some(true), None);
+    w.with(|s| s.signed_out.insert("claude", u32::MAX));
+    b.tick(&f);
+    w.with(|s| {
+        s.appdoc_spaces = Some(vec![json!({
+            "id": "sp99",
+            "folder": s.space_folder.clone(),
+            "tabs": [
+                {"id": "tb99", "root": {"children": [
+                    {"type": "block", "content": {"terminal": "t98"}},
+                    {"type": "block", "content": {"terminal": "t99"}}
+                ]}},
+                {"id": "tb2", "root": {"children": []}}
+            ]
+        })]);
+    });
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(
+        worker_steps(&f),
+        ["run claude", "kill t99", "rm t99", "run agy"]
+    );
+    assert!(w.with(|s| s.spaces_closed.is_empty()));
+}
+
+#[test]
+fn bump_pr_release_worker_orca_auto_cleanup_and_guards() {
+    let run_orca_release = |mutate: Box<dyn FnOnce(&World)>| -> (World, Fake, Bench) {
+        let w = World::default();
+        let f = w.fake();
+        let b = bench(&f, &w);
+        w.orca_terminal("term_hub", "ABC-1", "done");
+        w.with(|s| {
+            s.config = Some(
+                "schema = 1\n[merge]\nmode = \"mechanical\"\n[release]\nstrategy = \"bump-pr\"\nbump_pr_patterns = [\"VERSION\", \"CHANGELOG.md\"]\n[release.worker]\nenabled = true\n"
+                    .to_owned(),
+            );
+            s.do_tag("v1.2.0");
+        });
+        w.put(12, 'a');
+        w.merge_by_hand(12, 0);
+        b.repo
+            .append_intent(&record(
+                "r1",
+                0,
+                orca_caller(Some("ABC-1"), Some("term_hub")),
+                release(&[12], ReleaseMode::Now, DAY),
+            ))
+            .unwrap();
+        b.tick(&f);
+        w.put(30, 'e');
+        w.edit(30, |p| {
+            p.title = "chore: release v1.3.0".to_owned();
+            p.branch = "chore/release-v1-3-0".to_owned();
+            p.files = vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()];
+        });
+        f.advance(15);
+        b.tick(&f);
+        mutate(&w);
+        f.advance(15);
+        b.tick(&f);
+        (w, f, b)
+    };
+
+    // 1. 正常な release 完了後: orca worktree rm --worktree id:repo-1::/w/rel1 --delete-branch が自動実行される
+    let (w, _f, b) = run_orca_release(Box::new(|_| {}));
+    assert_eq!(b.kinds(), ["released"]);
+    let removed = w.with(|s| s.orca_worktrees_removed.clone());
+    assert_eq!(removed.len(), 1, "{removed:?}");
+    assert!(
+        removed[0]
+            .windows(2)
+            .any(|p| p == ["--worktree", "id:repo-1::/w/rel1"])
+            && removed[0].iter().any(|a| a == "--delete-branch")
+            && !removed[0].iter().any(|a| a == "--force"),
+        "{:?}",
+        removed[0]
+    );
+    assert!(b.repo.tracked_workers().unwrap().is_empty());
+
+    // 2. Orca の pjp mark asking (comment = "答え待ち: …") があると自動削除しない
+    let (w, _f, b) = run_orca_release(Box::new(|w| {
+        w.with(|s| {
+            s.orca_worktrees_list[0]["comment"] = json!("答え待ち: major 版の確認");
+        });
+    }));
+    assert!(w.with(|s| s.orca_worktrees_removed.is_empty()));
+    assert_eq!(b.repo.tracked_workers().unwrap().len(), 1);
+
+    // 3. ユーザーが worktree 内に別端末を追加している場合は自動削除しない
+    let (w, _f, _b) = run_orca_release(Box::new(|w| {
+        w.with(|s| {
+            s.orca_worktree_terminals
+                .get_mut("repo-1::/w/rel1")
+                .unwrap()
+                .push(json!({"handle": "term_user_shell"}));
+        });
+    }));
+    assert!(w.with(|s| s.orca_worktrees_removed.is_empty()));
+
+    // 4. worktree 内でエージェントが working 中は自動削除を先送りする
+    let (w, f, b) = run_orca_release(Box::new(|w| {
+        w.with(|s| {
+            s.orca_worktrees_ps.push(json!({
+                "worktreeId": "repo-1::/w/rel1",
+                "agents": [{"address": "term_rel", "state": "working"}]
+            }));
+        });
+    }));
+    assert!(w.with(|s| s.orca_worktrees_removed.is_empty()));
+    // done に変われば次の tick で削除される
+    w.with(|s| {
+        s.orca_worktrees_ps.last_mut().unwrap()["agents"][0]["state"] = json!("done");
+    });
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(w.with(|s| s.orca_worktrees_removed.len()), 1);
+}

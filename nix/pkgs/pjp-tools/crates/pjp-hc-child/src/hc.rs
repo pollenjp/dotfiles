@@ -697,6 +697,18 @@ impl<'a> HerdrApp<'a> {
         machine: Option<&str>,
         focus: &SpaceFocus,
     ) -> Result<(Option<String>, Option<String>)> {
+        let created = self.space_new_with_terminal(name, folder, machine, focus)?;
+        Ok((created.space, created.tab))
+    }
+
+    /// space を作り、space・tab に加えて初期の空シェル端末の住所 (`terminal`) も返す (`space.new` が省いた版では None)。
+    pub fn space_new_with_terminal(
+        &self,
+        name: &str,
+        folder: &str,
+        machine: Option<&str>,
+        focus: &SpaceFocus,
+    ) -> Result<CreatedSpace> {
         let mut args = json!({ "name": name, "folder": folder });
         if let Some(m) = machine {
             args["machine"] = json!(m);
@@ -705,9 +717,27 @@ impl<'a> HerdrApp<'a> {
             args["focus"] = json!(false);
         }
         let v = self.run("space.new", &args)?;
-        let pick = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
-        Ok((pick("space"), pick("tab")))
+        let pick = |k: &str| {
+            v.get(k)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        Ok(CreatedSpace {
+            space: pick("space"),
+            tab: pick("tab"),
+            terminal: pick("terminal"),
+        })
     }
+}
+
+/// `herdr-app do space.new` の返り値。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CreatedSpace {
+    pub space: Option<String>,
+    pub tab: Option<String>,
+    /// `space.new` が自動で開いた初期の空シェル端末の住所 (herdr-app の形のまま)。
+    pub terminal: Option<String>,
 }
 
 /// `space.new` が引数 `focus` を知っているか ([`HerdrApp::space_focus`])。

@@ -21,11 +21,12 @@ use pjp_core::agent_level::{self, AgentLevel};
 use pjp_core::hub_config::HubCli;
 use pjp_core::time::Timestamp;
 use pjp_core::{Error, Result};
-use pjp_hc_child::appdoc;
 use pjp_hc_child::child::login::{self, Login};
 use pjp_hc_child::child::rules::{ChildRules, cap_effort, load_hub_child};
 use pjp_hc_child::child::{Account, Cli as ChildCli, end_terminal};
-use pjp_hc_child::hc::{Hc, HerdrApp, Runner, app_id, finished, local_id, split_addr};
+use pjp_hc_child::hc::{
+    CreatedSpace, Hc, HerdrApp, Runner, app_id, finished, local_id, split_addr,
+};
 use pjp_hc_child::mark::LABEL_ROLE;
 use pjp_hc_child::orca::{self, JsonError, Orca};
 use serde_json::{Value, json};
@@ -1094,8 +1095,10 @@ pub fn spawn(
         name: worker_terminal_name(&plan.repo, now),
         terminal: None,
         space: None,
+        initial_terminal: None,
         worktree: None,
         backend: Some(backend.name().to_owned()),
+        machine: plan.worker.machine.clone(),
         cli: hc_resolved.as_ref().map(|c| c.cli),
         account: hc_resolved
             .as_ref()
@@ -1248,22 +1251,30 @@ fn spawn_hc(
             );
         }
     };
-    let (space, tab) = if app.available() {
+    let created_space = if app.available() {
         let focus = app.space_focus();
-        match app.space_new(&worker_space_name(&plan.repo), &worker_dir, machine, &focus) {
-            Ok(ids) => ids,
+        match app.space_new_with_terminal(
+            &worker_space_name(&plan.repo),
+            &worker_dir,
+            machine,
+            &focus,
+        ) {
+            Ok(cs) => cs,
             Err(e) => {
                 lines.push(format!(
                     "{}: 可視 space を作れないため space なしで起動する ({})",
                     repo.key,
                     clean(e.message(), 120)
                 ));
-                (None, None)
+                CreatedSpace::default()
             }
         }
     } else {
-        (None, None)
+        CreatedSpace::default()
     };
+    let space = created_space.space;
+    let tab = created_space.tab;
+    let initial_terminal = created_space.terminal;
 
     let mut cli_argv = worker_cli_argv(
         resolved.cli,
@@ -1311,6 +1322,7 @@ fn spawn_hc(
                 worker: Some(WorkerLeaseRecord {
                     terminal: Some(addr.clone()),
                     space: space.clone(),
+                    initial_terminal: initial_terminal.clone(),
                     ..record.clone()
                 }),
             };
@@ -1342,7 +1354,20 @@ fn spawn_hc(
             ));
         }
         SpawnOutcome::TimedOut => {
-            // hc 側で起動された可能性があるため、二重起動を防ぐため札は残す
+            // hc 側で起動された可能性があるため、二重起動を防ぐため札は残し、作成した space / 初期シェル ID も控えておく
+            if space.is_some() || initial_terminal.is_some() {
+                let mut updated = starting_lease(
+                    plan,
+                    &WorkerLeaseRecord {
+                        space: space.clone(),
+                        initial_terminal: initial_terminal.clone(),
+                        ..record.clone()
+                    },
+                    now,
+                );
+                updated.expires_at = expires_at;
+                let _ = repo.replace_lease(updated);
+            }
             store.audit(
                 now,
                 Some(&repo.key),
@@ -1353,6 +1378,7 @@ fn spawn_hc(
                     "backend": ResolvedBackend::Hc.name(),
                     "name": name,
                     "space": space,
+                    "initial_terminal": initial_terminal,
                     "cwd": worker_dir,
                     "daily_count": daily_count,
                     "daily_limit": limit,
@@ -1513,8 +1539,10 @@ fn spawn_orca(
                     name: name.to_owned(),
                     terminal: handle.clone(),
                     space: None,
+                    initial_terminal: None,
                     worktree: worktree_id.clone(),
                     backend: Some(ResolvedBackend::Orca.name().to_owned()),
+                    machine: plan.worker.machine.clone(),
                     cli: None,
                     account: None,
                     signed_out: Vec::new(),
@@ -1773,8 +1801,10 @@ pub fn replace(
         name: worker_terminal_name(&plan.repo, now),
         terminal: None,
         space: None,
+        initial_terminal: None,
         worktree: None,
         backend: old.backend,
+        machine: plan.worker.machine.clone(),
         cli: Some(resolved.cli),
         account: resolved.account_name(),
         signed_out: old.signed_out,
@@ -1831,18 +1861,23 @@ fn end_worker(r: &dyn Runner, old: &WorkerLeaseRecord, addr: &str) -> Result<()>
         end_terminal(r, &hc, addr)?;
     }
     // space.close は中の端末も終わらせるので、ほかの端末 (ユーザーが開いた shell や、住所の主が替わった端末) がいないと確かめられたときだけ閉じる
+    // (ただし space.new が自動生成した未操作の初期空シェル 1 枚だけは安全に除外・終了して space ごと閉じる)
     let (machine, local) = split_addr(addr);
     let ended = (!reassigned).then_some(local);
-    if let Some(space) = &old.space
-        && appdoc::others(&hc, machine, space, ended).is_ok_and(|o| o.is_empty())
-    {
-        close_space(&HerdrApp::new(r), space, machine);
-    }
+    let _ = crate::worker_cleanup::close_worker_space(
+        r,
+        &hc,
+        old.space.as_deref(),
+        machine.or(old.machine.as_deref()),
+        ended,
+        old.initial_terminal.as_deref(),
+        false,
+    );
     Ok(())
 }
 
 /// ワーカーのために作った space を閉じる (もう無ければ何もしない)。
-fn close_space(app: &HerdrApp<'_>, space: &str, machine: Option<&str>) {
+pub(crate) fn close_space(app: &HerdrApp<'_>, space: &str, machine: Option<&str>) {
     let body = json!({ "id": app_id(space, machine), "confirmed": true });
     let _ = app.run("space.close", &body);
 }

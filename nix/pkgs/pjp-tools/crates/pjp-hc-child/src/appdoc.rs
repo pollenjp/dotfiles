@@ -524,6 +524,58 @@ enum Live {
     Unknown,
 }
 
+/// space 1 つの構成の点検結果 ([`inspect_space`])。
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SpaceInfo {
+    /// doc にその space が存在するか。
+    pub exists: bool,
+    /// 同じ id の space が 2 つ以上あるか (想定外なので安全側に倒す)。
+    pub duplicate: bool,
+    /// space の `tabs` の総数 (2 以上ならユーザーが手動でタブを追加している)。
+    pub tab_count: usize,
+    /// space の `folder` (空なら None)。
+    pub folder: Option<String>,
+    /// `ended` を除いた、space 内のほかの端末。
+    pub others: Others,
+}
+
+/// space (`space`) の構成 (存在・タブ数・folder・`ended` 以外の端末) を doc `herdr-app` から点検する。
+/// space が無ければ `exists: false`。doc を読めなければ、わけを返す。
+pub fn inspect_space(
+    hc: &Hc<'_>,
+    on: Option<&str>,
+    space: &str,
+    ended: Option<&str>,
+) -> std::result::Result<SpaceInfo, String> {
+    let doc = read_doc(hc, on).map_err(ReadErr::why)?;
+    let hits = with_id(&doc.value, local_id(space));
+    if hits.is_empty() {
+        return Ok(SpaceInfo::default());
+    }
+    let tab_count: usize = hits
+        .iter()
+        .map(|sp| sp["tabs"].as_array().map_or(0, Vec::len))
+        .sum();
+    let folder = hits[0]["folder"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let others = others_of(
+        hc,
+        on,
+        &hits,
+        ended.map(|t| split_addr(t).1),
+        &mut HashMap::new(),
+    );
+    Ok(SpaceInfo {
+        exists: true,
+        duplicate: hits.len() > 1,
+        tab_count,
+        folder,
+        others,
+    })
+}
+
 /// 子の space (`space`) にいる、子 (`ended`) のほかの端末 (`pjp child cleanup` が子を終える前に確かめる)。space が無ければ空。
 /// doc を読めなければ、わけを返す。
 pub fn others(
@@ -532,15 +584,7 @@ pub fn others(
     space: &str,
     ended: Option<&str>,
 ) -> std::result::Result<Others, String> {
-    let doc = read_doc(hc, on).map_err(ReadErr::why)?;
-    let hits = with_id(&doc.value, local_id(space));
-    Ok(others_of(
-        hc,
-        on,
-        &hits,
-        ended.map(|t| split_addr(t).1),
-        &mut HashMap::new(),
-    ))
+    inspect_space(hc, on, space, ended).map(|info| info.others)
 }
 
 /// space のペインの端末のうち、`ended` のほかで生きている (確かめられない) もの。終わった・消えた端末のペインは数えない。
