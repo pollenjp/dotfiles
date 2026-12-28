@@ -60,6 +60,10 @@ jobs:
 
       # osv-scanner を repo の flake が固定している nixpkgs から借りる
       - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+        # step レベル env で OTLP と default: "-" の診断テレメトリ両系統を遮断する
+        env:
+          OTEL_SDK_DISABLED: "true"
+          INPUT_DIAGNOSTIC-ENDPOINT: ""
 
       - name: 照らす
         run: nix shell --inputs-from ./nix nixpkgs#osv-scanner --command ./nix/scripts/check-cargo-lock-vulns.sh --out-dir ./cargo-lock-vulns-out
