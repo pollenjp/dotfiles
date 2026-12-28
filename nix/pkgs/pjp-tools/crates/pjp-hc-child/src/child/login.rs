@@ -8,7 +8,7 @@
 use pjp_core::Result;
 
 use super::account::{self, Account};
-use super::{Cli, probe};
+use super::{Cli, Probe, probe};
 use crate::hc::{Hc, Runner};
 
 /// 1 つの CLI が使えるか。
@@ -16,6 +16,8 @@ use crate::hc::{Hc, Runner};
 pub enum Login {
     /// 入っていてログイン済み (起こす実行ファイル。名前付きのアカウントなら launcher)。
     Ready(String),
+    /// 入っているが、ログインの印が無く、確かめる手も無い (起こす実行ファイル。[`look_claude`] だけが返す)。
+    Unchecked(String),
     /// 実行ファイルが無い (名前付きのアカウントなら、launcher か登録が無い)。
     Missing,
     /// 入っているが、ログインの印が無い。
@@ -46,12 +48,9 @@ impl Logins {
 pub fn look(r: &dyn Runner, machine: Option<&str>, account: &Account) -> Result<Logins> {
     let hc = Hc::new(r);
     let pr = probe(r, &hc, machine, "")?;
-    let claude = match account::ready(r, &hc, machine, &pr, account) {
-        Ok(ready) if ready.checked => Login::Ready(ready.program),
-        // 用意を聞けない素の claude は、/login の資格情報のファイルの有無で決める。宣言で素の claude を token で起こすホストにはそのファイルが
-        // 無いので、claude-account の答えを先にする
-        Ok(ready) => by_mark(&ready.program, pr.claude_login),
-        Err(why) => why.login,
+    let claude = match claude_login(r, &hc, machine, &pr, account) {
+        Login::Unchecked(_) => Login::SignedOut,
+        login => login,
     };
     Ok(Logins {
         claude,
@@ -60,15 +59,28 @@ pub fn look(r: &dyn Runner, machine: Option<&str>, account: &Account) -> Result<
     })
 }
 
-/// 使うと決まっている claude (`account` のもの) だけを見る。[`look`] と違い、確かめる手が無いだけの素の claude は使えるとみる (`pjp child new` と同じ。
-/// ログインしていなければ、起こせば分かる)。
+/// 使うと決まっている claude (`account` のもの) だけを見る。用意を聞けず、ログインの印も無い素の claude は [`Login::Unchecked`] で返す (`pjp child new` は、
+/// そのまま起こす。ログインしていなければ、起こせば分かる)。
 pub fn look_claude(r: &dyn Runner, machine: Option<&str>, account: &Account) -> Result<Login> {
     let hc = Hc::new(r);
     let pr = probe(r, &hc, machine, "")?;
-    Ok(match account::ready(r, &hc, machine, &pr, account) {
-        Ok(ready) => Login::Ready(ready.program),
+    Ok(claude_login(r, &hc, machine, &pr, account))
+}
+
+fn claude_login(
+    r: &dyn Runner,
+    hc: &Hc<'_>,
+    machine: Option<&str>,
+    pr: &Probe,
+    account: &Account,
+) -> Login {
+    match account::ready(r, hc, machine, pr, account) {
+        // 用意を聞けない素の claude は、/login の資格情報のファイルの有無で決める。宣言で素の claude を token で起こすホストにはこのファイルが無い
+        // ので、聞けるなら、その答えを先にする
+        Ok(ready) if ready.checked || pr.claude_login => Login::Ready(ready.program),
+        Ok(ready) => Login::Unchecked(ready.program),
         Err(why) => why.login,
-    })
+    }
 }
 
 /// ログインの印の有無で決める。
@@ -109,7 +121,7 @@ mod tests {
     //! - 素の claude は claude-account の答え (0 使える・1 用意が無い) に従い、default を知らない版 (2) と claude-account の無いマシンでは
     //!   `~/.claude/.credentials.json` の有無で決める。ほかの終わり方は「使えない」とわけで、claude-account の出した文は写さない
     //! - 名前付きのアカウントは、その launcher と用意だけで決まり、素の claude が使えても使えなくても変わらない
-    //! - 指定した claude (`look_claude`) は、確かめる手が無いだけなら使えるとみる
+    //! - 使うと決まっている claude (`look_claude`) は、確かめる手が無いだけなら、使えないとは言わない
     //! - 探るのは、渡されたマシンの側。Windows の手元では sh を使わない
     //! - 探る script を本物の sh で流しても、認証のファイルの中身は出ない (有る無しだけが出る)
     //! - claude を起こす argv は、アカウントの env を外す
@@ -291,16 +303,23 @@ mod tests {
         let given = |lines: &'static str, code: i32| {
             look_claude(&machine(lines, (code, "", "")), None, &Account::Default).unwrap()
         };
-        let ready = Login::Ready(CLAUDE.to_owned());
-        // 確かめる手 (claude-account) も /login の資格情報のファイルも無い。探すときは使わないが、指定なら起こす
+        let unchecked = Login::Unchecked(CLAUDE.to_owned());
+        // 確かめる手 (claude-account) も /login の資格情報のファイルも無い。探すときは使わない
         assert_eq!(
             plain(&machine(BARE, (0, "", "")), None).claude,
             Login::SignedOut
         );
-        assert_eq!(given(BARE, 0), ready);
-        assert_eq!(given(ASKED, 2), ready, "default を知らない版");
-        // 使えないと分かれば、指定でも起こさない
-        assert_eq!(given(ASKED, 0), ready);
+        assert_eq!(given(BARE, 0), unchecked);
+        assert_eq!(given(ASKED, 2), unchecked, "default を知らない版");
+        assert_eq!(
+            given(
+                "claude=/home/u/.nix-profile/bin/claude\nclaude_login=1\n",
+                0
+            ),
+            Login::Ready(CLAUDE.to_owned())
+        );
+        // 聞けたなら、その答え
+        assert_eq!(given(ASKED, 0), Login::Ready(CLAUDE.to_owned()));
         assert_eq!(given(ASKED, 1), Login::SignedOut);
         assert!(matches!(given(ASKED, 3), Login::Unusable(_)));
         assert_eq!(given("claude=\n", 0), Login::Missing);

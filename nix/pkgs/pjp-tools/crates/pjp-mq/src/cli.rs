@@ -17,15 +17,15 @@ use crate::execute::{
 };
 use crate::model::{
     BaseKind, CallerInfo, EventKind, HostWorker, Intent, IntentRecord, Lease, LeasePurpose, Level,
-    MergeMethod, OutboxEvent, ReleaseMode, ReleaseWorkerConfig, RepoConfigSource, RepoKey,
-    RepoVisibility, ResolvedConfig, WORKER_MODEL_DEFAULT, WorkerBackend, WorkerCli,
-    WorkerDailyView, exit_code, iso, short,
+    MergeMethod, OutboxEvent, ReleaseMode, RepoConfigSource, RepoKey, RepoVisibility,
+    ResolvedConfig, WORKER_MODEL_DEFAULT, WorkerBackend, WorkerCli, WorkerDailyView, exit_code,
+    iso, short,
 };
 use crate::observe::{Contains, clean};
 use crate::release_worker::{
-    Candidate, REMOTE_DEFAULT_WORKER_DIR_DISPLAY, ResolvedBackend, inspect_found_worker,
-    inspect_hc_worker_with_rules, list_candidates, resolve_backend_for, resolve_local_worker_dir,
-    search_clis,
+    REMOTE_DEFAULT_WORKER_DIR_DISPLAY, ResolvedBackend, ResolvedHcWorker, check_given,
+    inspect_found_worker, inspect_hc_worker_with_rules, list_candidates, resolve_backend_for,
+    resolve_local_worker_dir, search_clis,
 };
 use crate::store::{RepoStore, Store, new_id};
 use crate::who::{self, Me, OFF_ENV};
@@ -1432,15 +1432,15 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
                         ),
                     );
                 }
-                let found = search_for_doctor(r, &c.release.worker, &hub_rules);
-                if let Some(found) = &found {
+                let (looked, picked) = look_for_doctor(r, &resolved, &hub_rules);
+                if let Some((what, ok, text)) = looked {
                     let what = match &c.release.worker.machine {
-                        Some(m) => format!("使える CLI ({m})"),
-                        None => "使える CLI".to_owned(),
+                        Some(m) => format!("{what} ({m})"),
+                        None => what.to_owned(),
                     };
-                    let (ok, text) = search_text(found);
                     line(ok, &what, &text);
                 }
+                let unused = unused_account(r, &resolved, picked.as_ref());
                 let (worker_ok, worker_desc) = format_doctor_worker(
                     r,
                     &store,
@@ -1448,14 +1448,14 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
                     state.circuit.worker_daily_count(now),
                     &resolved,
                     &hub_rules,
-                    found.as_ref().and_then(first_usable),
+                    picked,
                 );
                 line(worker_ok, "release 専用ワーカー", &worker_desc);
                 line(true, "項目の由来", &resolved.origin_summary());
                 for t in &resolved.tightened {
                     line(true, "手元での厳格化", t);
                 }
-                for why in &resolved.unused_notes {
+                for why in resolved.unused_notes.iter().chain(&unused) {
                     line(true, "使わない手元の値", why);
                 }
             }
@@ -1470,6 +1470,7 @@ fn host_worker_text(host: Option<&HostWorker>) -> String {
         || "なし (共通の設定だけを使う)".to_owned(),
         |h| {
             let mut parts = vec![format!("cli={}", h.cli.name())];
+            parts.extend(h.account.as_ref().map(|a| format!("account={}", a.name())));
             parts.extend(h.level.map(|l| format!("level={}", l.name())));
             parts.extend(h.model.as_ref().map(|m| format!("model={m}")));
             parts.extend(h.effort.map(|e| format!("effort={}", e.name())));
@@ -1483,50 +1484,78 @@ fn host_worker_text(host: Option<&HostWorker>) -> String {
     )
 }
 
-/// 使える CLI を探した結果 (Err は、探せなかったわけ)。
-type Search = std::result::Result<Vec<Candidate>, String>;
+/// `doctor` の 1 行 (見出し・使えるか・文)。
+type Looked = (&'static str, bool, String);
 
-/// release 専用ワーカーを起こすときに CLI を探す repo なら、いま探してみた結果。ワーカーを使わない・CLI が決まっている・`hub.toml` を読めない
-/// repo では探さない。
-fn search_for_doctor(
+/// release 専用ワーカーを起こすときの確かめを、いましてみた結果 (使える CLI を探すか、使うと決まっている claude を見る) と、起こす設定。ワーカーを
+/// 使わない・確かめるもの (claude) でない CLI に決まっている・`hub.toml` を読めない repo では、確かめない。
+fn look_for_doctor(
     r: &dyn Runner,
-    w: &ReleaseWorkerConfig,
+    resolved: &ResolvedConfig,
     hub_rules: &std::result::Result<ChildRules, String>,
-) -> Option<Search> {
-    let rules = hub_rules.as_ref().ok()?;
-    let searches = w.enabled
-        && resolve_backend_for(r, w.backend, &[]) == ResolvedBackend::Hc
-        && inspect_hc_worker_with_rules(w, None, rules).is_none();
-    searches.then(|| search_clis(r, w.machine.as_deref(), &[]).map_err(|e| clean(e.message(), 200)))
-}
-
-fn first_usable(found: &Search) -> Option<WorkerCli> {
-    let usable = found
-        .as_ref()
-        .ok()?
-        .iter()
-        .find(|c| c.program().is_some())?;
-    Some(usable.cli)
-}
-
-fn search_text(found: &Search) -> (bool, String) {
-    let list = match found {
-        Ok(list) => list_candidates(list),
-        Err(why) => return (false, format!("探せない ({why})")),
+) -> (Option<Looked>, Option<ResolvedHcWorker>) {
+    let (w, origins) = (&resolved.config.release.worker, Some(&resolved.origins));
+    let Ok(rules) = hub_rules else {
+        return (None, None);
     };
-    match first_usable(found) {
-        Some(cli) => (
-            true,
-            format!(
-                "{list} → {} で起こす (ログインの印で見た。切れていたら、起こした後に次の CLI へ替える)",
-                cli.name()
-            ),
-        ),
-        None => (
-            false,
-            format!("{list} → どれも使えない (release の依頼は、元の会話へ返す)"),
-        ),
+    let given = inspect_hc_worker_with_rules(w, origins, rules);
+    if !w.enabled || resolve_backend_for(r, w.backend, &[]) != ResolvedBackend::Hc {
+        return (None, given);
     }
+    let failed = |e: &Error| clean(e.message(), 200);
+    if let Some(given) = given {
+        let looked = check_given(r, w, &given).map(|looked| {
+            let (ok, text) = match &looked {
+                Err(e) => (false, format!("確かめられない ({})", failed(e))),
+                Ok(c) if c.program().is_some() => (true, c.to_string()),
+                Ok(c) => {
+                    let fix = c.fix().map_or_else(String::new, |f| format!("。手は、{f}"));
+                    let text = format!("{c} → 起こせない (release の依頼は、元の会話へ返す{fix})");
+                    (false, text)
+                }
+            };
+            ("指定した CLI", ok, text)
+        });
+        return (looked, Some(given));
+    }
+    let (found, ok, text) = match search_clis(r, w, &[]) {
+        Err(e) => (None, false, format!("探せない ({})", failed(&e))),
+        Ok(list) => {
+            let usable = list.iter().find(|c| c.program().is_some()).map(|c| c.cli);
+            let then = usable.map_or_else(
+                || "どれも使えない (release の依頼は、元の会話へ返す)".to_owned(),
+                |cli| {
+                    format!(
+                        "{} で起こす (ログインの印で見た。切れていたら、起こした後に次の CLI へ替える)",
+                        cli.name()
+                    )
+                },
+            );
+            let text = format!("{} → {then}", list_candidates(&list));
+            (usable, usable.is_some(), text)
+        }
+    };
+    let picked = found.map(|cli| inspect_found_worker(w, origins, rules, cli));
+    (Some(("使える CLI", ok, text)), picked)
+}
+
+/// 起こす CLI (`picked`) が claude でないので、設定の `account` を使わないとき、そのわけ。
+fn unused_account(
+    r: &dyn Runner,
+    resolved: &ResolvedConfig,
+    picked: Option<&ResolvedHcWorker>,
+) -> Option<String> {
+    const KEY: &str = "release.worker.account";
+    let w = &resolved.config.release.worker;
+    let picked = picked.filter(|p| p.cli != WorkerCli::Claude)?;
+    let hc = resolve_backend_for(r, w.backend, &[]) == ResolvedBackend::Hc;
+    (hc && w.account.is_some()).then(|| {
+        format!(
+            "{}の {KEY} は使わない (起こす CLI が {}。アカウントは claude だけのもの)",
+            resolved.origins[KEY],
+            picked.cli.name()
+        )
+    })
 }
 
 fn format_doctor_daily_limit(used: u32, limit: u32, repo: &RepoKey) -> String {
@@ -1546,7 +1575,7 @@ fn format_doctor_worker(
     daily_used: u32,
     resolved: &ResolvedConfig,
     hub_rules: &std::result::Result<ChildRules, String>,
-    found: Option<WorkerCli>,
+    picked: Option<ResolvedHcWorker>,
 ) -> (bool, String) {
     let w = &resolved.config.release.worker;
     let enabled_str = if w.enabled { "on" } else { "off" };
@@ -1574,10 +1603,16 @@ fn format_doctor_worker(
                 ),
             );
         }
-        return (
-            true,
+        let account_part = w.account.as_ref().map_or_else(String::new, |a| {
             format!(
-                "{enabled_str}・backend={backend_str}・cli=claude (Orca 固定)・{daily_part}{machine_part}"
+                "・account={} (警告: Orca ではアカウントを選べないため起動時は escalated)",
+                a.name()
+            )
+        });
+        return (
+            !w.enabled || w.account.is_none(),
+            format!(
+                "{enabled_str}・backend={backend_str}・cli=claude (Orca 固定){account_part}・{daily_part}{machine_part}"
             ),
         );
     }
@@ -1610,13 +1645,8 @@ fn format_doctor_worker(
             ),
         ),
         Ok(rules) => {
-            let origins = Some(&resolved.origins);
-            let picked = match found {
-                Some(cli) => Some(inspect_found_worker(w, origins, rules, cli)),
-                None => inspect_hc_worker_with_rules(w, origins, rules),
-            };
             let ready = picked.is_some();
-            // CLI が決まっていなければ、最初に試す CLI で起こすときの強さを見せる
+            // CLI が決まっていなければ、最初に試す CLI で起こすときのアカウントと強さを見せる
             let (cli_part, shown) = match picked {
                 Some(p) => (format!("{} ({})・", p.cli.name(), p.cli_origin), p),
                 None => {
@@ -1625,10 +1655,14 @@ fn format_doctor_worker(
                     } else {
                         "自動で探す (claude → agy → codex の順に、ログイン済みの最初の 1 つ)"
                     };
+                    let origins = Some(&resolved.origins);
                     let first = inspect_found_worker(w, origins, rules, WorkerCli::ALL[0]);
                     (format!("{why}・{} なら ", first.cli.name()), first)
                 }
             };
+            let account_part = shown
+                .account_text()
+                .map_or_else(String::new, |a| format!("{a}・"));
             let level_part = shown
                 .level
                 .as_ref()
@@ -1654,7 +1688,7 @@ fn format_doctor_worker(
             (
                 !w.enabled || ready,
                 format!(
-                    "{enabled_str}・backend={backend_str}・cli={cli_part}{level_part}model={model_desc}・effort={effort_desc}・{daily_part}{machine_part}・dir={dir_desc}"
+                    "{enabled_str}・backend={backend_str}・cli={cli_part}{account_part}{level_part}model={model_desc}・effort={effort_desc}・{daily_part}{machine_part}・dir={dir_desc}"
                 ),
             )
         }

@@ -13,6 +13,8 @@
 //!   自分で進めるよう返す
 //! - 起こしたワーカーのログインが切れていたら、端末を片付けてから次の CLI を起こす。落ちても・終えられなくても、2 つ同時に動かさず、日次の数も
 //!   増やさない。ほかの端末には触らない
+//! - ワーカーの claude は、設定の account のもの。使えない・起こした後にログインが切れていたとき、ほかのアカウントでは起こさない。Orca のように
+//!   アカウントを選べない所では、起こさずに返す
 //! - ターンの途中の会話には、ターンが終わるまで (長くても 120 秒) 送らずに残す
 //! - 端末へ送る文は `<hc from="pjp-mq">` で包む
 
@@ -1588,11 +1590,10 @@ fn signed_out_worker_of_a_given_cli_goes_back() {
     });
     w.clis(Some(true), Some(true), Some(true));
     b.tick(&f);
-    assert_eq!(
-        started(&w, 0)[0],
-        "claude",
-        "指定した CLI は名前のまま起こす"
-    );
+    let argv = started(&w, 0);
+    assert_eq!(&argv[..3], ["env", "-u", "CLAUDE_CONFIG_DIR"], "{argv:?}");
+    assert!(argv.contains(&"/opt/bin/claude".to_owned()), "{argv:?}");
+    let probes = w.with(|s| s.hc_exec_calls.len());
     f.advance(15);
     b.tick(&f);
     assert_eq!(
@@ -1607,10 +1608,202 @@ fn signed_out_worker_of_a_given_cli_goes_back() {
         "{:?}",
         told[0]
     );
-    assert!(
-        w.with(|s| s.hc_exec_calls.is_empty()),
+    assert_eq!(
+        w.with(|s| s.hc_exec_calls.len()),
+        probes,
         "ほかの CLI を探らない"
     );
+}
+
+/// 手元の設定のファイル `name` を書く。
+fn write_local(f: &Fake, name: &str, body: &str) {
+    std::fs::create_dir_all(f.config()).unwrap();
+    std::fs::write(f.config().join(name), body).unwrap();
+}
+
+/// このホストの値で、claude を `account` のアカウントで起こすようにした所。
+fn release_with_account(account: &str) -> (World, Fake, Bench) {
+    let (w, f, b) = release_without_cli();
+    let body = format!("cli = \"claude\"\naccount = \"{account}\"\n");
+    write_local(
+        &f,
+        "mq.host.toml",
+        &format!("schema = 1\n[release.worker]\n{body}"),
+    );
+    // 素の claude も agy も使えるマシン
+    w.clis(Some(true), Some(true), None);
+    (w, f, b)
+}
+
+/// [`release_with_account`] の `work` を起こした・起こせなかった控えに残る、アカウントと由来。
+const WORK_FROM_HOST: &str =
+    r#""account":"work","account_origin":"このホストの設定 (mq.host.toml)""#;
+
+/// 控え (`spawn-release-worker` の最後の 1 件) の、アカウントと由来の欄。
+fn noted_account(b: &Bench) -> String {
+    let log = std::fs::read_to_string(b.store.log_file(None).unwrap()).unwrap();
+    let last = log
+        .lines()
+        .rfind(|l| l.contains("\"spawn-release-worker\""))
+        .expect("起こした・起こせなかった控え");
+    let v: Value = serde_json::from_str(last).unwrap();
+    let d = &v["detail"];
+    format!(
+        "\"account\":{},\"account_origin\":{}",
+        d["account"], d["account_origin"]
+    )
+}
+
+#[test]
+fn a_rule_can_choose_the_account_of_the_worker() {
+    // .pjp/mq.toml のある repo (ワーカーの起きる repo) でも、[[defaults]] の account は効く
+    let (w, f, b) = release_without_cli();
+    write_local(
+        &f,
+        "mq.toml",
+        "schema = 1\n[release.worker]\naccount = \"personal\"\n\
+         [[defaults]]\nmatch = [\"owner/*\"]\n[defaults.release.worker]\naccount = \"work\"\n",
+    );
+    w.clis(Some(true), Some(true), None);
+    w.account("work", true);
+    w.account("personal", true);
+    b.tick(&f);
+    assert_eq!(worker_steps(&f), ["run claude-work"]);
+    assert_eq!(
+        noted_account(&b),
+        r#""account":"work","account_origin":"[[defaults]] #1 (owner/*)""#
+    );
+}
+
+#[test]
+fn release_worker_starts_with_the_written_account() {
+    let (w, f, b) = release_with_account("work");
+    w.account("work", true);
+    let rep = b.tick(&f);
+    let argv = started(&w, 0);
+    assert_eq!(&argv[..3], ["env", "-u", "CLAUDE_CONFIG_DIR"], "{argv:?}");
+    let program = argv.iter().position(|a| a == "/opt/bin/claude-work");
+    let args = &argv[program.expect("launcher で起こす") + 1..];
+    assert_eq!(args[0], "--dangerously-skip-permissions", "{args:?}");
+    assert!(
+        rep.lines.iter().any(|l| l
+            .contains("(cli=claude・account=work (このホストの設定 (mq.host.toml))・level=L2・")),
+        "{rep:?}"
+    );
+    assert_eq!(noted_account(&b), WORK_FROM_HOST);
+    assert_eq!(worker_record(&b).account.as_deref(), Some("work"));
+}
+
+#[test]
+fn an_unusable_account_goes_back_without_another_one() {
+    // 起こす前に分かった: 札も日次の回数も使わず、素の claude でも agy でも起こさない
+    let (w, f, b) = release_with_account("work");
+    w.account("work", false);
+    b.tick(&f);
+    assert!(w.with(|s| s.runs.is_empty() && s.spaces_created.is_empty()));
+    assert_eq!(b.repo.lease().unwrap(), None);
+    assert_eq!(b.repo.circuit().unwrap().worker_daily_count(at(10)), 0);
+    assert_eq!(b.kinds(), ["escalated"]);
+    let told = b.repo.files.events(None).unwrap().0;
+    assert!(
+        told[0]
+            .summary
+            .contains("指定した CLI (claude・account=work) を起こせない (未ログイン)"),
+        "{:?}",
+        told[0]
+    );
+    let detail = told[0].detail.as_deref().unwrap();
+    assert!(
+        detail.starts_with("この会話で自分で merge・release を進める"),
+        "{detail}"
+    );
+    assert_eq!(noted_account(&b), WORK_FROM_HOST);
+
+    // 起こした後に、ログインが切れていると分かった
+    let (w, f, b) = release_with_account("work");
+    w.account("work", true);
+    w.with(|s| s.signed_out.insert("claude-work", u32::MAX));
+    b.tick(&f);
+    f.advance(15);
+    let rep = b.tick(&f);
+    assert_eq!(
+        worker_steps(&f),
+        ["run claude-work", "kill t99", "rm t99", "close"]
+    );
+    assert!(
+        rep.lines
+            .iter()
+            .any(|l| l.contains("t99 (claude・account=work) はログインが切れていたので")),
+        "{rep:?}"
+    );
+    assert_eq!(b.kinds(), ["escalated"]);
+    let told = b.repo.files.events(None).unwrap().0;
+    assert!(
+        told[0].summary.contains(
+            "指定した CLI (claude・account=work) は、起動した後にログインが切れていると分かった"
+        ),
+        "{:?}",
+        told[0]
+    );
+}
+
+#[test]
+fn a_searched_account_hands_over_to_the_next_cli() {
+    let (w, f, b) = release_without_cli();
+    write_local(
+        &f,
+        "mq.toml",
+        "schema = 1\n[release.worker]\naccount = \"work\"\n",
+    );
+    w.clis(Some(true), Some(true), None);
+    w.account("work", true);
+    w.with(|s| s.signed_out.insert("claude-work", u32::MAX));
+    b.tick(&f);
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(
+        worker_steps(&f),
+        ["run claude-work", "kill t99", "rm t99", "close", "run agy"],
+        "素の claude は試さない"
+    );
+    let log = std::fs::read_to_string(b.store.log_file(None).unwrap()).unwrap();
+    let retired = log
+        .lines()
+        .find(|l| l.contains("retire-release-worker"))
+        .unwrap();
+    assert!(retired.contains(r#""account":"work""#), "{retired}");
+    assert_eq!(worker_record(&b).account, None);
+}
+
+#[test]
+fn orca_cannot_choose_an_account() {
+    // Orca は Orca の環境のアカウントで claude を起こす。素の claude の明示も守れないので、同じく返す
+    for account in ["work", "default"] {
+        let (w, f, b) = release_with_account(account);
+        w.account("work", true);
+        w.with(|s| {
+            let config = s.config.as_mut().unwrap();
+            config.push_str("backend = \"orca\"\n");
+        });
+        b.tick(&f);
+        assert!(w.with(|s| s.orca_worktrees_created.is_empty() && s.runs.is_empty()));
+        assert_eq!(b.repo.lease().unwrap(), None);
+        assert_eq!(b.repo.circuit().unwrap().worker_daily_count(at(10)), 0);
+        assert_eq!(b.kinds(), ["escalated"]);
+        let told = b.repo.files.events(None).unwrap().0;
+        assert!(
+            told[0].summary.contains(&format!(
+                "Orca バックエンドの release 専用ワーカーは、アカウントを選べない (指定: {account})"
+            )),
+            "{:?}",
+            told[0]
+        );
+        assert_eq!(
+            noted_account(&b),
+            WORK_FROM_HOST.replace("work", account),
+            "起こさなかった控えにも残る"
+        );
+    }
 }
 
 #[test]
@@ -2999,6 +3192,7 @@ fn bump_pr_release_worker_orca_failures_timeouts_and_explicit_backend() {
         );
         s.do_tag("v1.2.0");
     });
+    w5.clis(Some(true), None, None);
     w5.put(12, 'a');
     w5.merge_by_hand(12, 10);
     b5.repo

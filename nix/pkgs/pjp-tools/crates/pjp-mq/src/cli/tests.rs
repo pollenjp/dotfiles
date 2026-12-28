@@ -929,6 +929,7 @@ fn doctor_reports_release_worker_hub_toml_and_missing_warnings() {
     );
 
     // 2b. level を書いたら、どこの設定の level かが出る。既定より高い手元の level は、使わないわけと書く所
+    w.clis(Some(true), None, None);
     std::fs::write(
         &mq_path,
         "schema = 1\n[release.worker]\ncli = \"claude\"\nlevel = \"L1\"\n",
@@ -1100,23 +1101,25 @@ fn doctor_shows_the_host_file_and_the_search() {
     assert_eq!(code, 0, "{out}");
     assert!(
         !out.contains("使える CLI")
-            && out.contains("cli=自動で探す (claude → agy → codex の順に、ログイン済みの最初の 1 つ)・claude なら level=L2 (既定)・model=claude-opus-5-6 (level=L2 から、対応表で引いた)・"),
+            && out.contains("cli=自動で探す (claude → agy → codex の順に、ログイン済みの最初の 1 つ)・claude なら account=default (既定)・level=L2 (既定)・model=claude-opus-5-6 (level=L2 から、対応表で引いた)・"),
         "{out}"
     );
 
-    // このホストだけの値があれば、中身と由来を出し、探さない
+    // このホストだけの値があれば、中身と由来を出し、探さない。claude なら、起こせるかだけを見る
     worker(true);
+    w.with(|s| s.hc_exec_error = None);
     std::fs::write(&host_path, crate::model::HOST_CONFIG_SAMPLE).unwrap();
     let (code, out, _) = pjp(&f, &format!("doctor {R}"));
     assert_eq!(code, 0, "{out}");
     for want in [
         "OK ホスト別の設定: cli=claude・model=claude-opus-5-6・effort=high (dotfiles がホストの値から配ったもの)",
-        "cli=claude (このホストの設定 (mq.host.toml))・model=claude-opus-5-6 (このホストの設定 (mq.host.toml))・effort=high (このホストの設定 (mq.host.toml))",
+        "OK 指定した CLI: claude: 入っている (ログインは確かめていない)\n",
+        "cli=claude (このホストの設定 (mq.host.toml))・account=default (既定)・model=claude-opus-5-6 (このホストの設定 (mq.host.toml))・effort=high (このホストの設定 (mq.host.toml))",
     ] {
         assert!(out.contains(want), "{want}: {out}");
     }
     assert!(!out.contains("使える CLI"), "{out}");
-    assert_eq!(w.with(|s| s.hc_exec_calls.len()), before, "探らない");
+    assert_eq!(w.with(|s| s.hc_exec_calls.len()), before + 1);
 
     // 手で書いたもの・壊れたもの
     std::fs::write(
@@ -1149,6 +1152,184 @@ fn doctor_shows_the_host_file_and_the_search() {
     assert!(
         out.contains("NG 手元の設定: ") && out.contains("mq.host.toml"),
         "{out}"
+    );
+}
+
+#[test]
+fn doctor_shows_the_account_and_checks_the_given_claude() {
+    const HOST: &str = "このホストの設定 (mq.host.toml)";
+    let w = world();
+    let f = shell(&w, 1);
+    std::fs::create_dir_all(f.config()).unwrap();
+    let local = |name: &str, body: &str| {
+        let text = format!("schema = 1\n[release.worker]\n{body}");
+        std::fs::write(f.config().join(name), text).unwrap();
+    };
+    let repo = |more: &str| {
+        w.with(|s| {
+            s.config = Some(format!(
+                "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\n{more}"
+            ));
+        });
+    };
+    let doctor = |want: u8, has: &[&str], lacks: &[&str]| {
+        let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+        assert_eq!(code, want, "{out}");
+        for text in has {
+            assert!(out.contains(text), "{text}: {out}");
+        }
+        for text in lacks {
+            assert!(!out.contains(text), "{text}: {out}");
+        }
+    };
+    repo("enabled = true\n");
+    w.clis(Some(true), Some(true), None);
+    w.account("work", true);
+
+    // 指定した claude: アカウントと由来と、起こせるか
+    local("mq.host.toml", "cli = \"claude\"\naccount = \"work\"\n");
+    doctor(
+        0,
+        &[
+            "OK ホスト別の設定: cli=claude・account=work (手で書いたもの)\n",
+            "OK 指定した CLI: claude (account=work): 使える\n",
+            &format!("cli=claude ({HOST})・account=work ({HOST})・level=L2 (既定)・"),
+            &format!("release.worker.account ← {HOST}"),
+        ],
+        &["使える CLI", "使わない手元の値"],
+    );
+    w.account("work", false);
+    doctor(
+        1,
+        &[
+            "NG 指定した CLI: claude (account=work): 未ログイン → 起こせない (release の依頼は、元の会話へ返す。手は、ワーカーを起こすマシンの claude-account check work で出る)\n",
+        ],
+        &[],
+    );
+    // 手は、わけごとに違う (claude-account check は「使える」と答えることがある)
+    w.account_off_path("tok");
+    local("mq.host.toml", "cli = \"claude\"\naccount = \"tok\"\n");
+    doctor(
+        1,
+        &[
+            "NG 指定した CLI: claude (account=tok): 使えない (claude-tok が hc の core の PATH に無い",
+            "hc server restart --fresh",
+            "→ 起こせない (release の依頼は、元の会話へ返す)\n",
+        ],
+        &["claude-account check tok"],
+    );
+    local("mq.host.toml", "cli = \"claude\"\naccount = \"nobody\"\n");
+    doctor(
+        1,
+        &[
+            "NG 指定した CLI: claude (account=nobody): 無い → 起こせない (",
+            "claude-account check nobody で出る (claude-account も無ければ、dotfiles を新しくする)",
+        ],
+        &[],
+    );
+    // 書いていなければ素の claude
+    local("mq.host.toml", "cli = \"claude\"\n");
+    doctor(
+        0,
+        &[
+            "OK 指定した CLI: claude: 使える\n",
+            &format!("cli=claude ({HOST})・account=default (既定)・"),
+        ],
+        &["release.worker.account"],
+    );
+    w.clis(None, Some(true), None);
+    doctor(
+        1,
+        &[
+            "NG 指定した CLI: claude: 無い → 起こせない (release の依頼は、元の会話へ返す。手は、ワーカーを起こすマシンに Claude Code を入れる)\n",
+        ],
+        &["claude-account check"],
+    );
+    w.with(|s| s.hc_exec_error = Some("no route to host".to_owned()));
+    doctor(
+        1,
+        &["NG 指定した CLI: 確かめられない (", "no route to host"],
+        &[],
+    );
+    w.with(|s| s.hc_exec_error = None);
+
+    // 起こす CLI が claude でなければ、使わないわけを出す (指定・hub.toml・自動で探した)
+    let unused = |from: &str, cli: &str| {
+        format!(
+            "OK 使わない手元の値: {from}の release.worker.account は使わない (起こす CLI が {cli}。アカウントは claude だけのもの)\n"
+        )
+    };
+    local("mq.host.toml", "cli = \"agy\"\naccount = \"work\"\n");
+    doctor(
+        0,
+        &[&unused(HOST, "agy")],
+        &["account=work (このホスト", "指定した CLI"],
+    );
+    std::fs::remove_file(f.config().join("mq.host.toml")).unwrap();
+    local("mq.toml", "account = \"work\"\n");
+    let hub = f.config().join("hub.toml");
+    std::fs::write(&hub, "[child]\ndefault_cli = \"codex\"\n").unwrap();
+    doctor(0, &[&unused("手元の全体の設定", "codex")], &[]);
+    std::fs::remove_file(&hub).unwrap();
+    w.clis(Some(true), Some(true), None);
+    doctor(
+        0,
+        &[
+            "OK 使える CLI: claude (account=work): 未ログイン・agy: 使える・codex: 無い → agy で起こす",
+            &unused("手元の全体の設定", "agy"),
+        ],
+        &[],
+    );
+    w.account("work", true);
+    doctor(
+        0,
+        &[
+            "→ claude で起こす",
+            "cli=claude (自動で探した)・account=work (手元の全体の設定)・",
+        ],
+        &["使わない手元の値"],
+    );
+
+    // [[defaults]] の account は、.pjp/mq.toml のある repo でも効く。土台の行にも、それだけを使うと出す
+    std::fs::write(
+        f.config().join("mq.toml"),
+        "schema = 1\n[[defaults]]\nmatch = [\"owner/*\"]\n[defaults.release.worker]\naccount = \"work\"\n",
+    )
+    .unwrap();
+    doctor(
+        0,
+        &[
+            "cli=claude (自動で探した)・account=work ([[defaults]] #1 (owner/*))・",
+            "OK 設定の土台: repo の .pjp/mq.toml (不適用: [[defaults]] #1 (owner/*) [repo に .pjp/mq.toml があるため、release.worker.account のほかは使わない])",
+        ],
+        &["使わない手元の値"],
+    );
+    local("mq.toml", "account = \"work\"\n");
+
+    // ワーカーを使わない repo では、確かめずに、claude で起こすときの値を見せる
+    let before = w.with(|s| s.hc_exec_calls.len());
+    repo("enabled = false\n");
+    doctor(
+        0,
+        &["・claude なら account=work (手元の全体の設定)・level=L2 (既定)・"],
+        &["使わない手元の値"],
+    );
+    assert_eq!(w.with(|s| s.hc_exec_calls.len()), before);
+
+    // Orca ではアカウントを選べない
+    repo("enabled = true\nbackend = \"orca\"\n");
+    doctor(
+        1,
+        &[
+            "NG release 専用ワーカー: on・backend=orca・cli=claude (Orca 固定)・account=work (警告: Orca ではアカウントを選べないため起動時は escalated)・",
+        ],
+        &["使わない手元の値"],
+    );
+    repo("enabled = true\nbackend = \"orca\"\ncli = \"agy\"\n");
+    doctor(
+        1,
+        &["cli=agy (警告: Orca は claude のみ対応のため起動時は escalated)・"],
+        &[],
     );
 }
 
