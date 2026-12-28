@@ -4,6 +4,22 @@
 
 ## Unreleased
 
+## 2.7.0 — 2026-12-28
+
+**反映のときにすること**
+
+- 反映は、Windows で `dotfiles --self-update apply` です (`win-tofu-provider` と `tofu` だけなら `dotfiles apply --steps tofu-provider,tofu`) (#691)。
+  - `win-tofu-provider-release` CI が公開する新しい Pre-release (`win-tofu-provider-84a0aa43af76`) の反映後、2 回目の `dotfiles check --steps tofu` で差分ゼロを確認してください。
+  - Linux・WSL・macOS での追加の反映作業は不要です。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません。
+
+**変わったこと**
+
+- **OpenTofu 層 (`win/tofu/provider/`・`win/tofu/modules/base/`) の `agy` と `cc-pages` を現行 Windows runner 仕様に整合させました (#691)。**
+  - `windotfiles_winget_package`: 任意属性 `version_command` (シェル非経由の `exec.CommandContext` 実行・タイムアウト付き) を追加しました。`winget list` で導入済みを確認したうえで `version_command` の出力から実バイナリ版を優先採用し、実行・解析失敗時のみ `winget list` へフォールバックします (`version_command` 未設定の既存リソースには影響なし)。`win/tofu/modules/base/` の `agy` に `version_command = ["agy", "--version"]` を設定し、自己更新済みの `agy.exe` に対する誤ダウングレードを防ぎます。
+  - `windotfiles_release_binary`: 共有ディレクトリ共存用の任意属性 `shared_dir` (既定 `false`) を追加しました。`shared_dir = true` では `expected_files` を必須とし、対象ファイルとツール固有メタファイル (`.dotfiles-release-meta-<name>.json`) のみを配置・追跡・削除し、同居する他ファイルや共有ディレクトリ自体には触れません。既存の未管理バイナリはダウンロード・上書きを行わず `origin = "adopted"` で取り込み、`win/tofu/modules/base/` の `cc_pages_install_dir` を `${var.local_app_data}\dotfiles\bin`・`shared_dir = true` に変更しました。
+  - `windotfiles_scheduled_task`: 任意属性 `append_user_sid` (現在ユーザーの Win32 Token SID 自動付与・算出値 `resolved_task_name`)、複合トリガー `logon_and_interval` (`Get` 側も全トリガー走査に対応)、常駐設定 (`multiple_instances`・`execution_time_limit`・`hidden`・`priority`・`allow_start_if_on_batteries`・`dont_stop_if_going_on_batteries`)、および `SpecSHA256` の `Execute`・`WorkingDir` の大文字小文字非依存比較を追加しました。`cc_pages_task_description` を `win/runner/src/steps/cc_pages.rs` の `TASK_DESCRIPTION` と `dotfiles-ref.LINT.IfChange` で連動し、`win/tofu/modules/base/` の `cc_pages` タスクをルート `\`・`cc-pages-serve-<USER_SID>`・`logon_and_interval` (1 分)・`IgnoreNew`・`PT0S`・`Hidden = true`・`Priority = 5`・バッテリー駆動時も起動/継続に揃えました。
+
 ## 2.6.0 — 2026-12-28
 
 **反映のときにすること**
