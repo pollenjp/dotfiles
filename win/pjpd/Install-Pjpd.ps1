@@ -23,7 +23,7 @@ Smart App Control (SAC) などで未署名の MSI 自体が止められる環境
 pjpd.exe register (-JsonDispatcher が $true なら --json-dispatcher を追加) を実行して拡張子関連付けを登録する。
 
 入っている版は、置き場所の中身の Tree (全部のファイルの SHA-256 と相対パスから作る値。Get-PjpdTreeHash) を表と突き合わせて決める
-(MSI と zip の展開中身 30 ファイルは完全 1:1 のため同じ Tree になる)。MSI 登録は Windows Installer の API (UpgradeCode から。COM を
+(MSI と zip の展開中身は完全 1:1 のため同じ Tree になる)。MSI 登録は Windows Installer の API (UpgradeCode から。COM を
 使えなければ Uninstall の情報) から、Feature の状態は HKCU\Software\pollenjp\pJPD から読む。置き場所を入れ替える必要があるときに
 置き場所の pjpd-app.exe または pjpd-open.exe が動いていれば、止めずに安全に中断して知らせる。
 
