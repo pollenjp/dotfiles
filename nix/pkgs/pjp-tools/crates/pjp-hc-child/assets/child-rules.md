@@ -38,7 +38,7 @@ dotfiles の既定。dotfiles apply (Windows) と ~/dotfiles/setup --update (Lin
 
 | 性能レベル | `claude` (`--model` / `--effort`) | `agy` (`--model` / `--effort`) | `codex` (`--model` / `--effort`) |
 | --- | --- | --- | --- |
-| `L1 (light)` | `claude-opus-5-6` / `medium` | `gemini-4-neon-medium` / `medium` | `gpt-6.3-astra` / `low` |
+| `L1 (light)` | `claude-opus-5-6` / `medium` | `gemini-helium-high` / `high` | `gpt-6.2-sol` / `medium` |
 | `L2 (standard)` (既定) | `claude-opus-5-6` / `high` | `gemini-4-neon-high` / `high` | `gpt-6.3-astra` / `medium` |
 | `L3 (deep)` | `claude-opus-5-6` / `max` | `gemini-4-neon-xhigh` / `xhigh` | `gpt-6.3-astra` / `high` |
 | `L4 (top)` | `claude-fable-5-2` / `max` | `gemini-4-carbon-high` / `high` | `gpt-6.3-astra` / `xhigh` |

@@ -182,8 +182,8 @@ mod tests {
         let clis: Vec<&str> = out.lines().map(|l| words(l)[2]).collect();
         assert_eq!(clis, ["claude", "agy", "codex"]);
         let (_, out, _) = pjp_agent("", &["level", "--cli", "codex"]);
-        let efforts: Vec<&str> = out.lines().map(|l| words(l)[4]).collect();
-        assert_eq!(efforts, ["low", "medium", "high", "xhigh"]);
+        let rows: Vec<(&str, &str)> = out.lines().map(|l| (words(l)[0], words(l)[2])).collect();
+        assert_eq!(rows, ["L1", "L2", "L3", "L4"].map(|l| (l, "codex")));
     }
 
     #[test]

@@ -742,8 +742,8 @@ fn child_new_level_fits_what_orca_accepts() {
         (
             "",
             &["--cli", "codex", "--level", "1"],
-            "--model gpt-6.3-astra --effort low",
-            ("gpt-6.3-astra", "low"),
+            "--model gpt-6.2-sol --effort medium",
+            ("gpt-6.2-sol", "medium"),
         ),
         // Orca は agy の --effort に xhigh を受けないので、名前だけで渡す
         (

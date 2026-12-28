@@ -35,8 +35,8 @@ fn pair(model: &str, effort: &str) -> (String, String) {
 fn new_level_picks_the_column_of_the_cli() {
     for (arg, label, cli, model, effort) in [
         ("L1", "L1 (light)", "claude", "claude-opus-5-6", "medium"),
-        ("L1", "L1 (light)", "agy", "gemini-4-neon-medium", "medium"),
-        ("L1", "L1 (light)", "codex", "gpt-6.3-astra", "low"),
+        ("L1", "L1 (light)", "agy", "gemini-helium-high", "high"),
+        ("L1", "L1 (light)", "codex", "gpt-6.2-sol", "medium"),
         ("2", "L2 (standard)", "claude", "claude-opus-5-6", "high"),
         ("2", "L2 (standard)", "agy", "gemini-4-neon-high", "high"),
         ("2", "L2 (standard)", "codex", "gpt-6.3-astra", "medium"),
@@ -103,6 +103,12 @@ fn level_beats_the_hub_defaults_and_obeys_the_cap() {
             "[child]\nmax_effort = \"medium\"\n",
             &["--cli", "agy", "--level", "L4"],
             pair("gemini-4-carbon-medium", "medium"),
+            true,
+        ),
+        (
+            "[child]\nmax_effort = \"medium\"\n",
+            &["--cli", "agy", "--level", "L1"],
+            pair("gemini-helium-medium", "medium"),
             true,
         ),
         (
