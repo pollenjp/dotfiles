@@ -893,6 +893,9 @@ name = "u24"                  # 登録する名前 (wsl --install --name。書�
 [ccPages]                     # cc-pages の待ち受けの port (Nix の dotfiles.ccPages.port と同じ名前と形)
 port = 7778                   # 1〜65535 (書かなければ null で、cc-pages の既定の 7777)。status line の 📄top と footer の規則も同じ値
 
+[herdr]                       # hc の core の起こし方 (true を書けるのは [tools] windowsHerdr が on のホストだけ)
+coreAtLogon = true            # ログオンのときに hc の core を普段の権限で起こすか: false (既定)・true
+
 [mq.worker]                   # pjp mq が自動で起こす release 専用ワーカーの、この PC だけの値 (Nix の dotfiles.mq.worker と同じ名前と形。書かなければ共通の mq.toml に従う)
 cli = "claude"                # claude・agy・codex (書くなら要る)
 account = "work"              # claude で起こすときのアカウント (claude-work。default は素の claude)。書かなければ共通の設定に従い、そこにも無ければ素の claude
@@ -925,7 +928,7 @@ label = "bot-user"                           # token の呼び名 (書かなけ�
 item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Password の参照 (欄まで。値ではない)。書かなければ null
 ```
 
-- 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[linkPicker]` (`installMethod`・`desktopShortcut`・`userPath`)・`[pjpd]` (`installMethod`・`jsonDispatcher`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`・`tailnetTcpPorts`)・`[t3Code] clearClaudeEntrypoint`・`[tailscale] unattended`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[mq.worker]` (`cli`・`account`・`level`・`model`・`effort`)・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`)・`[agents]` (`prAssignee`・`gitViaGh`)・`[github.tokens]` (`account`・`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
+- 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[linkPicker]` (`installMethod`・`desktopShortcut`・`userPath`)・`[pjpd]` (`installMethod`・`jsonDispatcher`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`・`tailnetTcpPorts`)・`[t3Code] clearClaudeEntrypoint`・`[tailscale] unattended`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[herdr] coreAtLogon`・`[mq.worker]` (`cli`・`account`・`level`・`model`・`effort`)・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`)・`[agents]` (`prAssignee`・`gitViaGh`)・`[github.tokens]` (`account`・`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
   (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsGlab`・`windowsAwsCli`・`windowsGcloud`・`windowsMupdf`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsAskReason`・`windowsLinkPicker`・`windowsPjpd`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsGoogleDrive`・`windowsGeminiDesktop`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsTreeSize`・`windowsLine`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy`・画面自動操作の `windowsCuaDriver` と、
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`[linkPicker]` の知らない値 (zip で `desktopShortcut`・`userPath` を true にしたものも)・`[pjpd]` の知らない値・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値・`[sshd.tailnetTcpPorts]` の書けないポートと送り元・`[mq.worker]` の書けない値と組 (`cli` が無い・アカウントの名前の形でない `account`・`level` と `model` か `effort`・`model` と `effort` の片方だけ) は runner が止める (終了コード 2)
@@ -978,6 +981,9 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   `dotfiles.ccPages.port`。1〜65535 の整数。書かなければ null で cc-pages の既定の 7777。0 と範囲の外・数でない値・知らないキーは runner が止める)。
   port は `windowsCcPages` によらず、status line の 📄top (`claude-statusline`・`agy-settings`) と footer の cc-page の規則 (`claude-footer-links`) にも
   入る (Linux と同じ)。7777 がほかと重なる PC (WSL の cc-pages を wslrelay が Windows の localhost に出している、など) だけ書く ([cc-pages](#cc-pages))
+- `[herdr] coreAtLogon` は、ログオンのときに hc の core を起こすか (書かなければ false)。どのグループでも既定は false で、書いたホストでだけ効く
+  (道具の switch にすると、all・almost の PC で勝手に on になる)。`true` は `windowsHerdr` が on のホストでだけ書け、off なら runner がわけを出して
+  止める。`true`・`false` でない値と知らないキーも止める ([ログオンのときに hc の core を起こす](#ログオンのときに-hc-の-core-を起こす))
 - `windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsTypeClipboard` を書かなければ、`openssh`・`tailscale`・`sshd`・`type-clipboard` の行は off
   ([OpenSSH](#openssh)・[Tailscale](#tailscale)・[sshd](#sshd)・[type-clipboard](#type-clipboard))。`openssh` が off なら Windows に初めからある OpenSSH の
   まま使う (固定した版に入れ替えない)
@@ -1170,6 +1176,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 98 | `agy-hc-skill`・`agy-herdr-app-skill` | `hc --skill`・`herdr-app --skill` に頭を足して `%USERPROFILE%\.gemini\config\skills\{hc,herdr-app}\SKILL.md` を作る | `windowsAgy` と `windowsHerdr` | 有る |
 | 98 | `discord-settings` | Discord の「起動時に自動で開く」と「システムトレイに最小化」を off にする。自動起動は `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` と `…\Explorer\StartupApproved\Run` の値 `Discord` を消し (あるものだけ。PowerShell の本文で。Discord が動いていても消す)、トレイは `%APPDATA%\discord\settings.json` の `MINIMIZE_TO_TRAY` を `false` にする (ほかのキーと順は残し、Discord と同じ 2 字下げの形で書く。無ければそのキーだけで作る。前の中身は `%LOCALAPPDATA%\dotfiles\state\discord-settings\backup\` へ)。Discord が動いていれば settings.json は書かずに知らせる (Discord を終えてから流し直す)。check と dry-run は読むだけ ([Discord の自動起動とトレイ](#discord-の自動起動とトレイ)) | `windowsDiscord` | 有る |
 | 98 | `google-ime` | Google 日本語入力の設定 (`config1.db`) とユーザー辞書 (`user_dictionary.db`) を、`google-japanese-input/` と公開の辞書 (`google-japanese-input/dictionaries/`)・dotfiles-private の非公開の辞書のテキストから組み立てて置く ([Google 日本語入力](#google-日本語入力) と同じ判定・pjp-google-ime と同じバイト列と digest。protobuf は runner が手で読み書きする)。置いたら `taskkill /F` で変換サーバーを落とし、落とせなければ印を残して次の apply が落とし直す。apply は設定画面・辞書ツールが開いていれば置かない (`tasklist` で見る)。衝突は触らない (辞書は行の数だけ出す。語の diff は `--show-words`)。`--force` は退避して置き直す。取り込みは worktree を切って `dotfiles import google-ime --into <worktree>` で写し、PR にする (公開の側に同じ名前の TSV がある辞書は worktree へ、ほかの辞書は dotfiles-private の clone へ)。`pjpPrivateRepos` が off のホストは、公開の辞書の語を Windows の辞書に無ければ足すだけにする。check と dry-run は読むだけ (tasklist・taskkill も打たない)。記録と印と退避 (10 回分) は `%LOCALAPPDATA%\dotfiles\state\google-japanese-input\` | いつも (非公開の辞書は `pjpPrivateRepos`) | 有る |
+| 98 | `hc-core-at-logon` | ホストの値の `[herdr] coreAtLogon = true` のホストで、ログオンのときに hc の core を普段の権限で起こす task `hc-core-at-logon-<SID>` を 1 つ置く (形が違えば置き直す)。書いていないホストでは、前にこの手順が置いた task だけを消す (説明に印の無い task には触らない)。core は起こさない・止めない。check と dry-run は task を読むだけ ([ログオンのときに hc の core を起こす](#ログオンのときに-hc-の-core-を起こす)) | いつも (置くのは `[herdr] coreAtLogon` のホストだけ) | 有る |
 | 98 | `hc-skill`・`herdr-app-skill` | `hc --skill`・`herdr-app --skill` に頭を足して `%USERPROFILE%\.claude\skills\{hc,herdr-app}\SKILL.md` を作る | `windowsClaudeCode` と `windowsHerdr` | 有る |
 | 98 | `herdr-app-mods` | `herdr-app/mods/<名前>/` を herdr-app の home の `mods\<名前>\` へ記録つきのコピーで置く (ハブの mod `pjp-spaces` は配らない。herdr-app が mod のフォルダに書くファイルと、home のほかの場所には触らない。[後述](#herdr-app-の-mod)) | `windowsHerdr` | 有る |
 | 98 | `herdr-app-pjp-spaces` | dotfiles のハブの mod `herdr-app/mods/pjp-spaces/` を herdr-app の home の `mods\pjp-spaces\` へ記録つきのコピーで置き、同梱の layout `main` を写した `layouts\pjp-main.json` の spaces を pjp-spaces に替え、`pjp-sidebar-tabs` が置けていれば sidebar の Spaces と Agents をタブで切り替える stack にする (初めては `herdr-app do layout.clone` で写し、表示する layout が pjp-main に替わる。main が変わったら作り直す。[後述](#herdr-app-の印-pjp-spaces)) | `herdrHub` | 有る |
@@ -4038,11 +4045,53 @@ hc の core (`herdr-core serve`) は、起こしたプロセスの今のフォ�
     `--cwd` (か `git -C <絶対パス>`) を渡す (hc は `--on` も `--cwd` も無い `hc run`・`hc exec`・`hc file` に、自分の今のフォルダを既定の cwd として送る)
   - `Install-HerdrApp.ps1` は `herdr-core.exe update --from` を `%USERPROFILE%` で打つ (`dotfiles apply` を会話の worktree で打っても、update が起こす
     core をそこに置かない)
+  - ログオンのときに core を起こす task ([次の節](#ログオンのときに-hc-の-core-を起こす)) は、作業フォルダを `%USERPROFILE%` にして起こす
   - `pjp hub hello` (Windows のハブ) は、core の今のフォルダが worktree の中 (`~/.herdr/worktrees/`・`~/.t3/worktrees/`・`~/orca/workspaces/` の下か、git の linked worktree)
     なら「hc の core」の行に !! を出す。今のフォルダは、`hc connect` で cwd を渡さずに API の `machine.exec` (`cmd.exe /d /u /c cd`) を頼んで読む
     (`machine.exec` は cwd を省くと core の今のフォルダで動く)。hold の今のフォルダは見えない
 - 防げないもの: 会話 (Claude Code) が Bash で直に打つ `hc` と、人が端末で打つ `hc` は、その今のフォルダで core を起こす。core が止まっている間
   (起こし直し・更新の最中) に worktree で打つと、そこに居つく。気づいたら (hello の !!・小窓の警告)、上の「起こし直しても消えない」のとおり控えに任せる
+
+### ログオンのときに hc の core を起こす
+
+hc の core は、herdr-app を開くか hc を打つまで起きない。止まっている間、ほかのマシンの hc からはこの PC につなげないことがある
+([Herdr のアプリと hc からつなぐ](#herdr-のアプリと-hc-からつなぐ))。つながる側にしておく PC では、ホストの値に書くと、runner の手順
+`hc-core-at-logon` がタスク スケジューラに task を 1 つ置き、ログオンのたびに core を起こす。
+
+```toml
+[herdr]
+coreAtLogon = true   # 書かなければ、どのグループでも false。[tools] windowsHerdr が on のホストでだけ書ける
+```
+
+| task の欄 | 値 | わけ |
+| --- | --- | --- |
+| 名前 | root のフォルダの `hc-core-at-logon-<ユーザーの SID>` | 同じ PC のほかのユーザーの task と重ならない |
+| trigger | 今のユーザーのログオンだけ (繰り返さない) | 自分で `hc server stop` した core を、次のログオンまで起こし直さない |
+| 権限 | 普段の権限 (Interactive・Limited) | 昇格した core は herdr-app から使えない |
+| 動作 | `conhost.exe --headless "%LOCALAPPDATA%\Programs\herdr-core\herdr-core.exe" server start` | 窓を出さない。`hc server start` と同じもので、core がもう動いていれば、つなぐだけで終わる |
+| 作業フォルダ | `%USERPROFILE%` | core は、起こした hc の今のフォルダに居つく ([前の節](#hc-の-core-の今のフォルダ)) |
+| 優先度 | 4 | core と、端末の中のプログラムの全部が受け継ぐ。4 なら herdr-app から起こしたときと同じ。task の既定の 7 だと、全部が通常より低い優先度で動く |
+| 上限 | 時間の上限なし・電池でも起こす | task の側から止めるきっかけを持たせない |
+| 表示 | 隠しタスク | タスク スケジューラの画面では、「表示」→「隠しタスクを表示」で出る |
+
+- `dotfiles apply` は task を置くだけで、core を起こさない・止めない。効くのは次のログオンから。今すぐ起こすなら、デスクトップの普段の (管理者でない)
+  端末で `hc server start` を打つ。SSH の会話では打たない (hc が断るのは、つなぎに来たときの暗黙の起動だけで、明示の `hc server start` は昇格した
+  会話からも core を起こし、herdr-app がつなげなくなる)
+- やめるとき: ホストの値から `coreAtLogon` を消して (か `false` にして) `dotfiles apply` を流す。前にこの手順が置いた task を消し、動いている core は
+  止めない。タスク スケジューラで無効にしただけだと、次の apply が形の違いとして置き直す
+- 自分が置いた task かは、task の説明に書いた印で見分ける。手で作った task は、同じ名前でも置き直さず、消さない
+- task から起きた core は、task が終わった後も、task を止めた・消した後も動き続ける。環境変数は、herdr-app が起こしたときと同じく、ログオンした
+  ユーザーとシステムのもの (hc 0.1.23 で確かめた)
+- core が起きると、登録した machine (`hc machine ls`) へのつなぎと、`hc keep` の端末の立て直しも始まる (herdr-app を開いたときと同じ)
+- 効かないとき: conhost は中の終了コードを伝えないので、task の「前回の実行結果」は、core を起こせなくても 0 になる。デスクトップの普段の端末で
+  `hc server start` を打つと、わけが出る
+- **ログオンより前に昇格した core が起きていると、効かない。** hc は、このユーザーがデスクトップにログオンしていない間 (PC を再起動した後・サインアウト
+  した後) は、昇格した SSH の会話からも core を起こす。ほかのマシンの hc は、登録した machine に 30 秒までの間隔でつなぎ直し続けるので、ログオンするまでの
+  間につながると、昇格した core が先に起き、この task も herdr-app もその core につなげない。[sshd](#sshd) と [Tailscale の無人運転](#tailscale-の無人運転)
+  (既定で on) を使う PC はログオンの前からつながるので、再起動の後のログオンが遅れるたびに起こりうる。そのときは、管理者の PowerShell で
+  `hc server stop` を打ってから (その core の端末は終わる)、普段の端末で `hc server start` を打つ
+- OpenTofu の層には移せない ([`pilot_steps` で移管できる手順](#pilot_steps-で移管できる手順)に入れていない)。`main.tf` のあるホストでも、task を
+  置く・消すのは runner だけ
 
 ### 固定した版を上げる
 
@@ -4137,6 +4186,8 @@ manifest が合わなければ落ちる (新しい版があっても落ちない
 - 消すときはリンク (junction・symlink) の先をたどらない (リンクだけを消す)。公式の置き場所の外は消さない
 - PATH は外した行のほかは変えない。ただし入れるときに、前からあった末尾の `;` は落ちている (公式と同じ足し方)
 - 外したものと残したものを出し、読み直して外しきれたかを確かめる (残っていれば終了コード 1)
+- `[herdr] coreAtLogon` を書いたホストでは、先にその値を消して `dotfiles apply` を流す (残した task は、ログオンのたびに、もう無い
+  `herdr-core.exe` を起こそうとする)
 - dotfiles が管理する間は、外した後の `dotfiles apply` が入れ直す (runner の手順 `herdr-app` は app が無ければ入れる)。入れ直させたくないとき
   (winget に移るなど) は、次の「winget に載ったら」の順で進める
 - `Install-HerdrApp` は隣の固定した版のファイル (`herdr-releases.json`) を読むので、それが無いと `-Uninstall` も終了コード 2 で止まる。配り直すか
@@ -8427,7 +8478,8 @@ Windows のホストの値の `[sshd.tailnetTcpPorts]` に、ポートと、そ�
 
 - Windows の管理者のユーザーで SSH で入ると、その会話は昇格する (UAC の確認なしに管理者になる)。昇格した SSH の会話から herdr-core を起こすと、
   同じユーザーのデスクトップの会話をふさぎうるので、herdr-core は SSH からは起こさない。つなぐ前に、この PC で Herdr (herdr-app) を開いたままにして
-  おく (か、ふつうのデスクトップの端末で `hc server start`)。スリープしているとつながらない
+  おく (か、ふつうのデスクトップの端末で `hc server start`。SSH の会話では打たない)。ログオンのたびに core を起こしておくなら、ホストの値の `[herdr] coreAtLogon`
+  ([ログオンのときに hc の core を起こす](#ログオンのときに-hc-の-core-を起こす))。スリープしているとつながらない
 - 既定の shell (cmd.exe) のままでつながる。hc は Windows の相手に `cmd /d /c "if exist .\AppData\Local\Programs\herdr-core\herdr-core.exe (…)"` の形で、
   ホームからの相対パスで herdr-core を呼び、`hc connect` は sh・cmd・PowerShell で同じに読める形にしてある (`DefaultShell` を変えない)
 - OpenSSH 10.4.0.0 は、SSH の会話の PATH にユーザーの PATH (HKCU) が入らない (Win32-OpenSSH の既知の不具合)。hc は PATH を使わないので当たらない。

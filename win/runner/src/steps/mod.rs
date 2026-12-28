@@ -46,6 +46,7 @@ pub mod git_config;
 pub mod git_gh;
 pub mod github_tokens;
 pub mod google_ime;
+pub mod hc_core_at_logon;
 pub mod hc_hub;
 pub mod herdr_app_keys;
 pub mod herdr_app_mods;
@@ -513,6 +514,9 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // dotfiles の herdr-app のキーを herdr-app の home の keys.json に書き足す (Windows にしか無い手順。dotfiles-private の
         // docs/adr/070_win_herdr_app_keys_*)
         Box::new(herdr_app_keys::HerdrAppKeys),
+        // ログオンのときに hc の core を普段の権限で起こす task を、ホストの値の [herdr] coreAtLogon を書いたホストに置く (Windows にしか無い
+        // 手順。dotfiles-private の docs/adr/199_win_hc_core_at_logon_*)
+        Box::new(hc_core_at_logon::HcCoreAtLogon),
         // Windows の claude-personal・claude-work の ~/.claude-<名前> と launcher (Windows にしか無い手順。dotfiles-private の
         // docs/adr/081_win_claude_accounts_*)
         Box::new(claude_accounts::ClaudeAccounts),
@@ -739,6 +743,7 @@ mod tests {
                 (98, "codex-op-reason-skill"),
                 (98, "discord-settings"),
                 (98, "google-ime"),
+                (98, "hc-core-at-logon"),
                 (98, "hc-skill"),
                 (98, "herdr-app-mods"),
                 (98, "herdr-app-pjp-spaces"),
@@ -1045,7 +1050,11 @@ mod tests {
         }
 
         // 3a. t3-hub は hc-hub と同じく pjp-hub.exe を置く pjp-tools の後、mise-tools は
-        //     dotfiles-tools.toml を置く files と mise を入れる mise の後で確かめ直す
+        //     dotfiles-tools.toml を置く files と mise を入れる mise の後、hc-core-at-logon は herdr-core.exe を入れる herdr-app の後で確かめ直す
+        assert_eq!(
+            step_of("hc-core-at-logon").apply_after_steps(),
+            &["herdr-app"]
+        );
         assert_eq!(
             step_of("t3-hub").apply_after_steps(),
             step_of("hc-hub").apply_after_steps()
@@ -1104,6 +1113,7 @@ mod tests {
 
         // 3c. bootstrap は継続的な Manual を Skip とし、-Upgrade 対象 (Git/gh) の版未取得注記付き Manual のみ Run、
         //     power は Ok のみ Skip (powercfg 一時読み取り失敗で Manual に化けた場合に Run)、
+        //     hc-core-at-logon も Ok のみ Skip (使わないホストで task を読めなかった Info でも、読み直して残っていれば消す)、
         //     claude-hook / codex-hooks / agy-hooks は注記あり (ask-reason NotReady 等) なら Run
         let bs = step_of("bootstrap");
         assert_eq!(bs.apply_decision(&ctx, false, &ok), ApplyDecision::Skip);
@@ -1128,6 +1138,17 @@ mod tests {
         let pwr = step_of("power");
         assert_eq!(pwr.apply_decision(&ctx, false, &ok), ApplyDecision::Skip);
         assert_eq!(pwr.apply_decision(&ctx, false, &manual), ApplyDecision::Run);
+
+        let logon = step_of("hc-core-at-logon");
+        assert_eq!(logon.apply_decision(&ctx, false, &ok), ApplyDecision::Skip);
+        assert_eq!(logon.apply_decision(&ctx, true, &ok), ApplyDecision::Skip);
+        for outcomes in [&info_out[..], &manual, &fix, &missing, &failed, &[]] {
+            assert_eq!(
+                logon.apply_decision(&ctx, false, outcomes),
+                ApplyDecision::Run,
+                "{outcomes:?}"
+            );
+        }
 
         let ok_with_ask_note =
             [Outcome::new(Kind::Ok, "ok").note("ask-reason の hook を登録しない")];
