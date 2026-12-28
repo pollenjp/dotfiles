@@ -789,7 +789,7 @@ dotfiles apply --steps mq-config --force    # 正本または既定テンプレ�
 
 - `dotfiles-private` の clone に `pjp/mq.toml` があるホストでは、それを正本として配る。前に配った未編集の既定テンプレートがあれば自動で切り替え、PC の側に手書きの変更があれば衝突 (`⚠`) として diff と解決方法を出す (`--force` は `mq.toml.dotfiles-bak-<日時>` に退避して上書き)
 - `dotfiles-private` にアクセスできないホストでは、clone の既定テンプレート (`nix/pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml`) を初期配置する。置いた後にそのホスト向けに手で書き換えたファイルは衝突にせずそのまま残し (`--force` は退避して既定テンプレートに戻す)、未編集のままテンプレートだけ更新されたときは追従する
-- release 専用ワーカーの CLI や強さをこの PC だけ変えるなら、ホストの値の `[mq.worker]` に `cli` と、要れば `level` (か `model` と `effort` の両方) を書く ([ホストの値](#ホストの値))。`mq-config` が `mq.host.toml` に書き、
+- release 専用ワーカーの CLI・アカウント・強さをこの PC だけ変えるなら、ホストの値の `[mq.worker]` に `cli` と、要れば `account` と `level` (か `model` と `effort` の両方) を書く ([ホストの値](#ホストの値))。`mq-config` が `mq.host.toml` に書き、
   `pjp mq` は共通の `mq.toml` より先に読む。`[mq.worker]` を消すと、次の `apply` で配ったものだけを消す。手で書いたもの・配った後に変えたものは衝突 (`⚠`) として残し (`--force` は
   `mq.host.toml.dotfiles-bak-<日時>` に退避して上書き・消す)、`[mq.worker]` を書いたことの無い PC の手書きのファイルには触らない。どこにも CLI を書かなければ、ワーカーは
   使える CLI を順に探して起こす ([`nix/README.md`](../nix/README.md#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq))
@@ -895,6 +895,7 @@ port = 7778                   # 1〜65535 (書かなければ null で、cc-page
 
 [mq.worker]                   # pjp mq が自動で起こす release 専用ワーカーの、この PC だけの値 (Nix の dotfiles.mq.worker と同じ名前と形。書かなければ共通の mq.toml に従う)
 cli = "claude"                # claude・agy・codex (書くなら要る)
+account = "work"              # claude で起こすときのアカウント (claude-work。default は素の claude)。書かなければ共通の設定に従い、そこにも無ければ素の claude
 level = "L2"                  # 性能レベル L1〜L4 (書かなければ共通の設定の level、無ければ L2)。model と effort は対応表 (pjp agent level) から引く
 # model = "claude-opus-5-6"   # level の代わりに直に書くなら、model と effort を 2 つとも ("default" なら CLI の既定のモデル)
 # effort = "high"             # low・medium・high・xhigh・max
@@ -924,10 +925,10 @@ label = "bot-user"                           # token の呼び名 (書かなけ�
 item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Password の参照 (欄まで。値ではない)。書かなければ null
 ```
 
-- 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[linkPicker]` (`installMethod`・`desktopShortcut`・`userPath`)・`[pjpd]` (`installMethod`・`jsonDispatcher`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`・`tailnetTcpPorts`)・`[t3Code] clearClaudeEntrypoint`・`[tailscale] unattended`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[mq.worker]` (`cli`・`level`・`model`・`effort`)・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`)・`[agents]` (`prAssignee`・`gitViaGh`)・`[github.tokens]` (`account`・`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
+- 書けるのは `group`・`[tools]`・`[runner] min_version`・`[opReason]` (`sshRelayMode`・`installMethod`・`powershellEntry`)・`[linkPicker]` (`installMethod`・`desktopShortcut`・`userPath`)・`[pjpd]` (`installMethod`・`jsonDispatcher`)・`[sshd]` (`authorizedKeys`・`allowUsers`・`allowFrom`・`tailnetTcpPorts`)・`[t3Code] clearClaudeEntrypoint`・`[tailscale] unattended`・`[power]` (`monitorOffMinutes`・`sleepMinutes`・`hibernateMinutes`・`screenSaver`)・`[wsl]` (`distribution`・`name`)・`[ccPages] port`・`[mq.worker]` (`cli`・`account`・`level`・`model`・`effort`)・`[notion]` (`profile`・`routes`・`override`・`tokens`。旧 `[claude.notion]` も後方互換エイリアスとして受理するが両方同時指定はエラー)・`[claude.tokens]` (`label`・`item`)・`[agents]` (`prAssignee`・`gitViaGh`)・`[github.tokens]` (`account`・`label`・`item`) だけ。道具の名前は `group.json` の `tools` と同じ
   (runner が使うのは `windowsClaudeCode`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`windowsHerdr`・`windowsNtn`・`windowsGlab`・`windowsAwsCli`・`windowsGcloud`・`windowsMupdf`・`windowsCodex`・`windowsAgy`・`windowsTypeClipboard`・`windowsAskReason`・`windowsLinkPicker`・`windowsPjpd`・`windowsOpenssh`・`windowsTailscale`・`windowsSshd`・`windowsCcPages`・`windowsT3Code`・`windowsThorium`・`windowsOrca`・`windowsChrome`・`windowsOnePassword`・`privateSkills` (旧 `claudePrivateSkills` も後方互換エイリアスとして受理)・`herdrHub`・`devTracker`・`gitIdentity`・winget のアプリの `windowsEverything`・`windowsSevenZip`・`windowsNotionApp`・`windowsDiscord`・`windowsObsStudio`・`windowsSlack`・`windowsFirefox`・`windowsGoogleDrive`・`windowsGeminiDesktop`・`windowsScreenToGif`・`windowsVoicemeeter`・`windowsRufus`・`windowsTreeSize`・`windowsLine`・Windows の設定の `windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsWsl`・`windowsPrivacy`・画面自動操作の `windowsCuaDriver` と、
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`[linkPicker]` の知らない値 (zip で `desktopShortcut`・`userPath` を true にしたものも)・`[pjpd]` の知らない値・`authorizedKeys` の読めない値・
-  `allowUsers`・`allowFrom` の書けない値・`[sshd.tailnetTcpPorts]` の書けないポートと送り元・`[mq.worker]` の書けない値と組 (`cli` が無い・`level` と `model` か `effort`・`model` と `effort` の片方だけ) は runner が止める (終了コード 2)
+  `allowUsers`・`allowFrom` の書けない値・`[sshd.tailnetTcpPorts]` の書けないポートと送り元・`[mq.worker]` の書けない値と組 (`cli` が無い・アカウントの名前の形でない `account`・`level` と `model` か `effort`・`model` と `effort` の片方だけ) は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は全部 false、
   `almost` では `all` だけの道具 (`windowsClaudeDesktop`・`windowsCuaDriver`) だけ false で残りは全部 true、`all` では全部 true。ほとんどのホストは `group = "minimum"` にして、使う道具を `[tools]` に 1 つずつ `true` で書く (何に頼っているかが TOML で分かる)。`all` だけの道具を入れずに他の全部を入れたい PC は `group = "almost"` を選ぶ。
   前のグループ (`personal`・`company`・`client`) は、書き直すよう案内して runner が止める (終了コード 2)。前と同じにする行は、`personal` なら

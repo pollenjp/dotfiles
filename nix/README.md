@@ -1575,7 +1575,7 @@ WSL の PC で描いた雛形なら、例の `windowsUserName` にはその PC �
 | `agents.videoOffer.autoStart.enable` | `false` | 解説動画の短尺を聞かずに作り始めたいマシンだけ `true`（旧 `claude.videoOffer.autoStart.enable` も後方互換エイリアスあり。[解説動画を作る場面を知らせるフック](#解説動画を作る場面を知らせるフック)） |
 | `agents.heavyJobs.limitPercent` | `70` | 重い処理（動画の書き出し・推論など）に使わせる CPU とメモリの割合（整数 1〜100）を変えたいマシン（旧 `claude.heavyJobs.limitPercent` も後方互換エイリアスあり。[重い処理の資源の上限を host ごとに決める](#重い処理の資源の上限を-host-ごとに決める)） |
 | `dotfiles.ccPages.port`（`modules`） | `null`（7777） | 7777 がほかと衝突するマシンだけ（[待ち受けの port を変える](#待ち受けの-port-を変える)） |
-| `dotfiles.mq.worker`（`modules`） | `null`（共通の `mq.toml` に従う） | `pjp mq` の release 専用ワーカーを、共通の設定と別の CLI や強さで起こしたいマシンだけ（`cli` は要る。強さは、書かない・`level`・`model` と `effort` の両方のどれか。[PR の merge と release を 1 本ずつ進める](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
+| `dotfiles.mq.worker`（`modules`） | `null`（共通の `mq.toml` に従う） | `pjp mq` の release 専用ワーカーを、共通の設定と別の CLI・アカウント・強さで起こしたいマシンだけ（`cli` は要る。`account` は claude で起こすときのアカウントで、どこにも書かなければ素の claude。強さは、書かない・`level`・`model` と `effort` の両方のどれか。[PR の merge と release を 1 本ずつ進める](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
 | `dotfiles.osCaBundle.enable`（`modules`） | `true` | 証明書の束を OS の信頼ストアに寄せる 4 つの環境変数を入れたくないマシンだけ `false`（[入れる変数を選ぶ](#入れる変数を選ぶ)） |
 | `dotfiles.osCaBundle.requestsCaBundle.enable`（`modules`） | `true` | そのうち `REQUESTS_CA_BUNDLE` だけを外したいマシンは `false`（同上） |
 | `dotfiles.ntn.keyring`（`modules`） | `null`（触らない） | ntn の token を keychain でなくファイル（`auth.json`）に置くマシンは `false`（[ntn (Notion CLI) の token をファイルに置く](#ntn-notion-cli-の-token-をファイルに置く-keyring)） |
@@ -6434,10 +6434,21 @@ pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|a
   使う（別の `cli` を書いた所の `model` と、`cli` の無い表の `model` は使わない。`"default"`（`--model` なしの CLI 既定モデル）だけは、`cli` の無い表に
   書いても効く）。強い所から見て、最初に `level` か `model` を書いた所で決まり、どこにも無ければ `hub.toml` の `[child.<cli>].model`、それも無ければ `L2` の
   model。使わなかった値のわけは `pjp mq doctor <repo>` に出る。
-  `cli` がどこにも無ければ、ワーカーを起こすマシンで `claude` → `agy` → `codex` の順に、入っていてログイン済みの最初の 1 つを探して使う（`claude` は素の
-  `claude` だけを見る。ログインは印の有る無しだけを見て、中身は読まない）。
+  `cli` がどこにも無ければ、ワーカーを起こすマシンで `claude` → `agy` → `codex` の順に、入っていてログイン済みの最初の 1 つを探して使う（ログインは印の
+  有る無しだけを見て、中身は読まない）。
+  `claude` で起こすときのアカウントは `account`（[claude-account の名前](#claude-code-のアカウントを分ける-claude-personal--claude-work)。`claude-work` なら
+  `work`。`default` は素の `claude`）で決める。書けるのは手元の設定だけで、`mq.host.toml` → `mq.toml` の `[repos."…"]` → `[[defaults]]`（完全一致 →
+  広域）→ トップレベルの順に、最初に書いてあるものを使う（PC ごとに違うので、repo 側 `.pjp/mq.toml` での指定は `dir` と同じく設定エラーで拒否する。子を
+  立てるときの `hub.toml` の `default_account` は見ない）。どこにも無ければ、いつも素の `claude`（`~/.claude`）で起こす（`hc` バックエンドのとき。`orca` は下）。
+  `[[defaults]]` のほかのキーは `.pjp/mq.toml` の無い repo だけのものだが、`account` は `.pjp/mq.toml` のある repo にも効く（ワーカーが起きるのはそちらだけのため）。
+  `claude` は、`cli` で指定しても自動で探しても、起こすマシンで `pjp child new --account` と同じ用意の確かめをしてから、アカウントの環境変数
+  （`CLAUDE_CONFIG_DIR`・token・API キー）を外して起こすので、名前付きのアカウントの会話から hc の core を立てていても、そのアカウントは混ざらない。
+  使えなければ、ほかのアカウントには替えない（指定した `cli` なら、わけを添えて元の会話へ返し、自動で探すときは次の CLI へ進む）。起こす CLI が
+  `claude` でなければ `account` は使わない（わけは `pjp mq doctor <repo>` に出る）。
+  初めて使うアカウントは、先に一度起こしてから `setup --update` を流しておく（起動ディレクトリの事前 trust は、もうある `.claude.json` にだけ書く）。
+  token を 1Password から読むアカウントは、起こすたびに承認が要るので、人のいないときに起きるワーカーには向かない。
   起こした後にログインが切れていると分かったら（端末がログインを求めて止まる。`codex` は hc に様子を報せないので見分けられない）、端末を片付けて次の
-  候補で起こし直す（日次の回数は増やさない。model と effort は、新しい CLI の列から引き直す）。使える CLI が無いときと、指定した `cli` のログインが切れていたとき（ほかの CLI へは移らない）は、わけと、
+  候補で起こし直す（日次の回数は増やさない。model と effort は、新しい CLI の列から引き直す）。使える CLI が無いときと、指定した `cli` を起こせない・ログインが切れていたとき（ほかの CLI へは移らない）は、わけと、
   元の会話が自分で merge・release を進める手順を添えて `escalated` で返す。版上げ PR を作る前にワーカーの端末が終わっていたとき（CLI がすぐ落ちた・人が閉じた）も、
   期限まで待たずに返す。
   直に書いた `effort`（`low`/`medium`/`high`/`xhigh`/`max`）は、`mq.host.toml` の `cli` で起こすならその値（repo が書いていれば低い方）、ほかは `mq.toml` の
@@ -6445,7 +6456,8 @@ pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|a
   `[child.<cli>].default_effort` → `[child].default_effort` → `L2` の effort（`model` を直に書いたときは `high`）。どれにも `hub.toml` の `max_effort`
   上限キャップと `agy`/`codex` の `max → xhigh` 丸めを適用する（`machine` は任意）。`hub.toml` が構文エラーのときは、
   日次上限や占有札を消費せず fail-closed に `escalated` で元会話へ返して確認を促す。`orca` では登録済み repo に可視 worktree を作成して `claude` で起動する
-  （`machine` は Orca の `--environment` に渡す）。
+  （`machine` は Orca の `--environment` に渡す。Orca ではアカウントを選べず、Orca の環境のアカウントで起きる。`account` を書いてあれば、違うアカウントで動かないよう、起こさずに `escalated` で返す。
+  アカウントを決めて起こすなら `backend = "hc"` にする）。
   プロンプトには検証済みデータ（repo・既定 branch・PR 番号整数・`max_level`・基準 SemVer タグ・`bump_pr_patterns`）のみを渡し、PR タイトルや本文・`evidence` 生文字列は注入しない。
   ワーカーは版上げ PR 作成と push までを行い、以降の自動 merge・タグ作成は `bump-pr` 後半機械化が引き取る。起動上限超過や起動失敗時は `escalated` で元会話へ返し、自己修正 PR は自動起動しない
 <!-- dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml:mq-release-worker) -->
@@ -6463,25 +6475,27 @@ pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|a
   [`crates/pjp-mq/assets/mq.toml`](pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml)
 - **`.pjp/mq.toml` 未配置 repo 向けの既定ルール（`[[defaults]]`）と 3 段階解決**: 手元の `~/.config/pjp/mq.toml`（`schema = 1`）に `[[defaults]]` を書くと、
   `.pjp/mq.toml` を置いていない repo にだけ既定の設定を当てられる（`example-user/*` や `example-org/managed-app` など）。解決は 3 段階で行う:
-  1. **土台（Stage 1）**: repo に `.pjp/mq.toml` があるときはその値だけを使い、省略キーを含め `[[defaults]]` は一切混ぜない（空ファイルや非 Blob は設定エラーとして fail-closed に止め、未配置扱いしない）。`.pjp/mq.toml` が無いときだけ、一致した `[[defaults]]` を広域（`owner/*`・`host/owner/*`）→ 完全一致（`owner/repo`・`host/owner/repo`）の具体度順（同じ具体度なら記述順）に組み込み既定へ重ねる
+  1. **土台（Stage 1）**: repo に `.pjp/mq.toml` があるときはその値だけを使い、省略キーを含め `[[defaults]]` は混ぜない（`release.worker.account` だけは除く。空ファイルや非 Blob は設定エラーとして fail-closed に止め、未配置扱いしない）。`.pjp/mq.toml` が無いときだけ、一致した `[[defaults]]` を広域（`owner/*`・`host/owner/*`）→ 完全一致（`owner/repo`・`host/owner/repo`）の具体度順（同じ具体度なら記述順）に組み込み既定へ重ねる
   2. **手元全体の上限（Stage 2）**: トップレベルの `[merge]`・`[release]`・`[mirror]` で安全側に絞る（`tighten` 専用）
   3. **repo 個別の上限（Stage 3）**: `[repos."owner/repo"]` でさらに安全側に絞る（緊急ブレーキ）
 - **`[[defaults]]` の 4 層安全弁**:
   1. **パターン制限**: `match` に書けるのは `owner/*`（または `host/owner/*`）と `owner/repo`（または `host/owner/repo`）の 2 種類のみ。`*`・`*/*`・部分ワイルドカード（`owner/app-*`）・空 `match`・1 ルール内での広域と完全一致の混在・空 `visibility = []` はパース時に拒否する
-  2. **安全上限**: 広域（`owner/*`）は `merge.mode`・`method`・`approval_ttl_seconds`・`allowed_pr_authors`、`release.strategy`（`"none"` / `"ai"` のみ）・`debounce_seconds`・`max_hold_seconds`・`bump_pr_auto_merge`・`skip_main_ci_on_same_tree`・`allowed_pr_authors`、`release.worker` の環境既定（`enabled = false` のままの `cli` / `level` / `model` / `effort` / `machine` / `daily_limit` / `backend`）だけを許可し、`allow_no_checks`・`advisory_checks`・機械 release は拒否する。完全一致（`owner/repo`）はそれに加えて `allow_no_checks`・`advisory_checks`・機械 `release.strategy` と付随キーまで許可する。`release.worker.enabled = true` と `mirror.*` は完全一致でも拒否し、repo 側の `.pjp/mq.toml` 明示必須を保つ
+  2. **安全上限**: 広域（`owner/*`）は `merge.mode`・`method`・`approval_ttl_seconds`・`allowed_pr_authors`、`release.strategy`（`"none"` / `"ai"` のみ）・`debounce_seconds`・`max_hold_seconds`・`bump_pr_auto_merge`・`skip_main_ci_on_same_tree`・`allowed_pr_authors`、`release.worker` の環境既定（`enabled = false` のままの `cli` / `account` / `level` / `model` / `effort` / `machine` / `daily_limit` / `backend`）だけを許可し、`allow_no_checks`・`advisory_checks`・機械 release は拒否する。完全一致（`owner/repo`）はそれに加えて `allow_no_checks`・`advisory_checks`・機械 `release.strategy` と付随キーまで許可する。`release.worker.enabled = true` と `mirror.*` は完全一致でも拒否し、repo 側の `.pjp/mq.toml` 明示必須を保つ
   3. **fork・公開範囲・除外フィルタ**: `include_forks` の既定は広域ルールが `false`・完全一致ルールが `true`（`is_fork` が観測できないときは安全側＝fork 扱い）。`visibility`（`"public"` / `"private"` / `"internal"`）を指定したルールは公開範囲が観測できないとき不一致に倒し、`exclude` で特定 repo を外せる
   4. **由来の可視化**: `pjp mq doctor <repo>` が `.pjp/mq.toml` の有無（`visibility`・`fork`）・適用/除外された `[[defaults]]`・各項目の由来・手元での厳格化を出す（`submit` の `--ttl` 省略時の既定値も対象 repo の `[[defaults]]` と厳格化上限を反映する）
 - **手元設定 `~/.config/pjp/mq.toml` の配布と専用ワーカーディレクトリの事前作成**: Linux の `bootstrap-mq-config.sh`（order 60）と Windows runner の手順 `mq-config`（order 60）が全ホストへ `mq.toml` を配り、あわせて専用ワーカーディレクトリ `~/.local/state/pjp/mq/worker`（`XDG_STATE_HOME` が絶対パスなら `<XDG_STATE_HOME>/pjp/mq/worker`、相対パス・空なら既定へフォールバック）を事前作成する。
   `dotfiles-private` の clone に `pjp/mq.toml` があるホストではそれを正本として配り（Linux は symlink、Windows は記録つきコピー。未編集の既定テンプレートがあれば自動で切り替え、手書き変更があれば上書きせず警告し `--force` で `.dotfiles-bak-<日時>` に退避）、
   `dotfiles-private` にアクセスできないホストでは同梱の既定テンプレート（[`crates/pjp-mq/assets/user-mq.toml`](pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml)）を初期配置して、その後の手元編集を残す。
-- **このホストだけのワーカーの値 `~/.config/pjp/mq.host.toml`**: release 専用ワーカーの CLI や強さを、共通の `mq.toml` と別の値にしたいホストは、ホストの値に
+- **このホストだけのワーカーの値 `~/.config/pjp/mq.host.toml`**: release 専用ワーカーの CLI・アカウント・強さを、共通の `mq.toml` と別の値にしたいホストは、ホストの値に
   書く。`cli` は要る。強さは、書かない（共通の設定に従う）・`level`・`model` と `effort` の両方のどれか（ほかの組は、評価か `dotfiles check` が止める）。
+  `account` は、`cli` が `claude` でなくても書ける（`cli = "claude"` を決めている repo のワーカーに効く）。
   書いていないホストは共通の `mq.toml` に従う。
 
   ```nix
   # dotfiles-private の nix/hosts/<user>@<hostname>.nix の modules
   dotfiles.mq.worker = {
     cli = "claude";                # claude・agy・codex
+    account = "work";              # claude で起こすときのアカウント（claude-work）。書かなければ共通の設定に従い、そこにも無ければ素の claude
     level = "L2";                  # L1〜L4。書かなければ共通の設定の level（無ければ L2）
     # level の代わりに直に書くなら、2 つとも:
     # model = "claude-opus-5-6";   # その CLI のモデル（"default" なら CLI の既定）
@@ -6627,7 +6641,8 @@ process の env を写し、SSH で立った Linux の core だけが login 環�
   (`pjp child new` も、子に渡す env から同じ名前を外す。[旧 herdr をやめた](#旧-herdr-をやめた))。hook は `HERDR_ENV` を見ず、子は hc の
   端末で見分ける ([前述](#1password-の-ssh-承認を知らせるフック))
 - 包みが外すのは上の名前だけ。対話のシェルや Claude Code の会話から core を立てると、ほかの固有の値 (mise の go の `GOROOT`・会話の
-  `CLAUDECODE` など) は子に付くので、core は login の環境で立てる・立て直す (下)
+  `CLAUDECODE` など) は子に付くので、core は login の環境で立てる・立て直す (下)。名前付きのアカウントの会話から立てれば、アカウントの印
+  (`CLAUDE_CONFIG_DIR`・token) も付く。`pjp child new` の子と `pjp mq` の release 専用ワーカーの claude は、これを外して起こすので影響を受けない
 - `dotfiles.agents.gitViaGh.enable` のホストでは、包みが GitHub を gh の資格情報 (HTTPS) で通す組 (`lib/git-via-gh.nix` の insteadOf の 2 つと
   gh の credential helper) を `GIT_CONFIG_KEY_<n>` / `GIT_CONFIG_VALUE_<n>` で core の env に足す (`pkgs/herdr-core/default.nix` の「GitHub を
   gh の資格情報 (HTTPS) で通す組」)。Claude の会話の env (settings.json) の組は `hc exec`・`hc run` の子に付かないので、ハブが
