@@ -37,7 +37,7 @@ use crate::observe::{
     PrObs, PrState, Review, TagObs, WorkflowRunObs, clean, summarize_checks,
 };
 use crate::release_worker::{is_safe_branch, is_safe_pattern, is_safe_tag};
-use crate::store::{LocalState, MergeRequest, ReleaseRequest};
+use crate::store::{LocalState, MergeRequest, ReleaseRequest, WorkerStuck};
 
 /// check も保護の状態も落ち着くのを待つ長さ (秒)。push の直後は check がまだ並んでいないので、無い・止められているとすぐには決めない。
 const SETTLE_SECS: i64 = 180;
@@ -94,6 +94,9 @@ pub enum Action {
     },
     /// `strategy = "bump-pr"` で可視 space 付き release 専用ワーカーを自動起動する。
     SpawnReleaseWorker(ReleaseWorkerPlan),
+    /// ログインの切れていた release 専用ワーカーを片付け、残りの CLI で起こし直す。None は、もう起こせない (片付けて札を外し、次の回が今の設定で
+    /// 決め直す)。
+    ReplaceReleaseWorker(Option<ReleaseWorkerPlan>),
     /// 機械ならこう merge した、と控えるだけ。
     LogShadowMerge {
         pr: u64,
@@ -124,9 +127,20 @@ pub struct ReleaseWorkerPlan {
     /// 検証済みの基準 SemVer タグ (例: `"v1.2.0"`)。
     pub base_tag: String,
     pub bump_pr_patterns: Vec<String>,
+    /// 版上げ PR の merge も、release の承認に含むか。
+    pub bump_pr_auto_merge: bool,
     pub worker: ReleaseWorkerConfig,
     pub intent_ids: Vec<String>,
     pub targets: Vec<CallerInfo>,
+}
+
+/// 会話が自分で release するときの文に入れる、版上げ PR の merge が承認の範囲か (`bump_pr_auto_merge`)。
+pub fn bump_merge_note(included: bool) -> &'static str {
+    if included {
+        "版上げ PR の merge も、この承認に含む"
+    } else {
+        "版上げ PR の merge は、別にユーザーに聞く"
+    }
 }
 
 /// これから書く知らせ (id と時刻は書くときに付ける)。
@@ -259,6 +273,10 @@ pub fn decide(
     // 2. 済んだこと・直すこと
     let left = d.tell(&round, lease.as_ref());
     if let Some(why) = d.blocked_by_lease() {
+        // ワーカーを替えるのはこの回のうちに済むので、待つわけに残さない (次の回が来なくても、写しに古いわけが残らないように)
+        if state.worker_stuck.is_some() {
+            d.view.waiting_reason = None;
+        }
         d.sync_mirror_labels(&round, &left);
         d.describe(&round, &left, &why);
         return d.finish();
@@ -1041,6 +1059,35 @@ impl<'a> Deciding<'a> {
             return None;
         }
         self.look_again(l.expires_at);
+        match &self.state.worker_stuck {
+            Some(WorkerStuck::SignedOut) => {
+                let release = &r.config.release;
+                let startable = release.strategy == ReleaseStrategy::BumpPr
+                    && release.worker.enabled
+                    && release.worker.daily_limit > 0;
+                let plan = startable
+                    .then(|| self.release_worker_plan(r, &batch).ok())
+                    .flatten();
+                self.actions.push(Action::ReplaceReleaseWorker(plan));
+                self.lease_reason = Some(format!(
+                    "release 専用ワーカー ({}) のログインが切れている。端末を片付けて、ほかの CLI を探す",
+                    l.owner
+                ));
+                return Some(l.clone());
+            }
+            // 期限まで待っても版上げ PR はできず、その間この repo が止まるので、返す。起こし直さない (人が端末を閉じたのかもしれない)
+            Some(WorkerStuck::Ended(how)) => {
+                let why = format!(
+                    "release 専用ワーカー ({}) が、版上げ PR を作る前に終わった ({how})",
+                    l.owner
+                );
+                drop(self, "release 専用ワーカーが終わっていた");
+                self.escalate_batch(&batch, &why);
+                self.lease_reason = Some(why);
+                return None;
+            }
+            None => {}
+        }
         self.lease_reason = Some(format!(
             "release 専用ワーカー ({}) が版上げ PR を作成中 ({} まで)",
             l.owner,
@@ -1648,46 +1695,48 @@ impl<'a> Deciding<'a> {
             );
             return false;
         }
+        match self.release_worker_plan(r, batch) {
+            Ok(plan) => {
+                self.actions.push(Action::SpawnReleaseWorker(plan));
+                true
+            }
+            Err(why) => {
+                self.escalate_batch(batch, &why);
+                false
+            }
+        }
+    }
+
+    /// release 専用ワーカーの計画を、検証済みの値だけで立てる。立てられなければ、わけ。
+    fn release_worker_plan(
+        &self,
+        r: &Round<'_>,
+        batch: &[&ReleaseRequest],
+    ) -> std::result::Result<ReleaseWorkerPlan, String> {
+        let release = &r.config.release;
         let prs = merged_union(batch);
         if !r.all_on_default_branch(&prs) {
-            self.escalate_batch(
-                batch,
-                &format!(
-                    "{} の merge commit が既定の branch ({}) の祖先でないため release 専用ワーカーを起動できない",
-                    numbers(&prs),
-                    clean(&r.obs.default_branch, 60)
-                ),
-            );
-            return false;
+            return Err(format!(
+                "{} の merge commit が既定の branch ({}) の祖先でないため release 専用ワーカーを起動できない",
+                numbers(&prs),
+                clean(&r.obs.default_branch, 60)
+            ));
         }
         if !is_safe_branch(&r.obs.default_branch) {
-            self.escalate_batch(
-                batch,
-                "既定の branch 名が安全な文字セットを満たさないため release 専用ワーカーを起動できない",
+            return Err(
+                "既定の branch 名が安全な文字セットを満たさないため release 専用ワーカーを起動できない".to_owned(),
             );
-            return false;
         }
-        if r.config.release.bump_pr_patterns.is_empty()
-            || !r
-                .config
-                .release
-                .bump_pr_patterns
-                .iter()
-                .all(|p| is_safe_pattern(p))
+        if release.bump_pr_patterns.is_empty()
+            || !release.bump_pr_patterns.iter().all(|p| is_safe_pattern(p))
         {
-            self.escalate_batch(
-                batch,
-                "bump_pr_patterns が空か不正なため release 専用ワーカーを起動できない",
+            return Err(
+                "bump_pr_patterns が空か不正なため release 専用ワーカーを起動できない".to_owned(),
             );
-            return false;
         }
         let requested_max = max_level_of(batch);
         if requested_max == Some(Level::Major) {
-            self.escalate_batch(
-                batch,
-                "major 上げは release 専用ワーカーでは自動起動できない",
-            );
-            return false;
+            return Err("major 上げは release 専用ワーカーでは自動起動できない".to_owned());
         }
         let needed = prs
             .iter()
@@ -1696,62 +1745,51 @@ impl<'a> Deciding<'a> {
             .max()
             .unwrap_or(Level::Patch);
         if needed == Level::Major {
-            self.escalate_batch(
-                batch,
-                "major 上げが含まれるため release 専用ワーカーを自動起動できない",
+            return Err(
+                "major 上げが含まれるため release 専用ワーカーを自動起動できない".to_owned(),
             );
-            return false;
         }
         if let Some(max) = requested_max
             && needed > max
         {
-            self.escalate_batch(
-                batch,
-                &format!(
-                    "必要な上げ幅 ({}) が --max-level {} を超えるため release 専用ワーカーを起動できない",
-                    needed.name(),
-                    max.name()
-                ),
-            );
-            return false;
+            return Err(format!(
+                "必要な上げ幅 ({}) が --max-level {} を超えるため release 専用ワーカーを起動できない",
+                needed.name(),
+                max.name()
+            ));
         }
-        let prefix = &r.config.release.tag_prefix;
+        let prefix = &release.tag_prefix;
         let Some(current) = latest_semver(r.obs, prefix) else {
-            self.escalate_batch(
-                batch,
-                "初回 release (既存の版タグが無い) のため release 専用ワーカーを自動起動できない",
+            return Err(
+                "初回 release (既存の版タグが無い) のため release 専用ワーカーを自動起動できない"
+                    .to_owned(),
             );
-            return false;
         };
         if has_newer_prerelease(r.obs, prefix, current) {
-            self.escalate_batch(
-                batch,
-                "pre-release のタグまたは Release があるため release 専用ワーカーを自動起動できない",
+            return Err(
+                "pre-release のタグまたは Release があるため release 専用ワーカーを自動起動できない"
+                    .to_owned(),
             );
-            return false;
         }
         let base_tag = format!("{prefix}{current}");
         if !is_safe_tag(&base_tag) {
-            self.escalate_batch(
-                batch,
-                "基準 tag 名が安全な文字セットを満たさないため release 専用ワーカーを起動できない",
+            return Err(
+                "基準 tag 名が安全な文字セットを満たさないため release 専用ワーカーを起動できない"
+                    .to_owned(),
             );
-            return false;
         }
-        let max_level = requested_max.unwrap_or(Level::Minor);
-        self.actions
-            .push(Action::SpawnReleaseWorker(ReleaseWorkerPlan {
-                repo: self.repo().clone(),
-                default_branch: r.obs.default_branch.clone(),
-                prs,
-                max_level,
-                base_tag,
-                bump_pr_patterns: r.config.release.bump_pr_patterns.clone(),
-                worker: r.config.release.worker.clone(),
-                intent_ids: batch.iter().map(|q| q.id.clone()).collect(),
-                targets: callers(batch),
-            }));
-        true
+        Ok(ReleaseWorkerPlan {
+            repo: self.repo().clone(),
+            default_branch: r.obs.default_branch.clone(),
+            prs,
+            max_level: requested_max.unwrap_or(Level::Minor),
+            base_tag,
+            bump_pr_patterns: release.bump_pr_patterns.clone(),
+            bump_pr_auto_merge: release.bump_pr_auto_merge,
+            worker: release.worker.clone(),
+            intent_ids: batch.iter().map(|q| q.id.clone()).collect(),
+            targets: callers(batch),
+        })
     }
 
     /// `strategy = "tag"`: 既定の branch へ注釈つきタグを機械作成する。
@@ -2306,11 +2344,7 @@ impl<'a> Deciding<'a> {
         let repo = self.repo();
         let until = clock(plus(self.now, lease.ttl_seconds));
         let prs = merged_union(batch);
-        let bump = if r.config.release.bump_pr_auto_merge {
-            "版上げ PR の merge も、この承認に含む"
-        } else {
-            "版上げ PR の merge は、別にユーザーに聞く"
-        };
+        let bump = bump_merge_note(r.config.release.bump_pr_auto_merge);
         // まとめた承認のうち、いちばん低い上限に合わせる
         let level = batch
             .iter()

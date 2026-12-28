@@ -27,7 +27,7 @@
 #   - winData: グループ・[tools] の上書き (host) とグループの既定 (group)・効く条件 (opReasonSshRelay は onePassword と pjpPrivateRepos、
 #     pjpPrivateRepos は windowsGh) で効かない道具・runner の道具だけ (runner だけが読む pjpPrivateRepos・windowsGh の行は最後)・図に描けない値
 #     (やめた設定 [runner] enable の印・鍵の本数とコメント (鍵そのものは出さない)・ユーザー・送り元の数・Tailscale の無人運転のポリシーを書くか (グループ all
-#     でも、書かなければ書かない))。group を書かないホストは minimum で unset。やめたグループ
+#     でも、書かなければ書かない)・pjp mq の release 専用ワーカーの値 (書いたホストにだけ出す。3 つのどれかが無ければ止める))。group を書かないホストは minimum で unset。やめたグループ
 #     (company など)・知らないグループ・知らない道具・bool でない道具の値と、runner の止める条件 (groups.nix の runnerDeps) の要る道具が
 #     off なのにそれが要る道具が on のホスト (pjpPrivateRepos が off で privateSkills・opReasonSshRelay が on、windowsGh が off で
 #     pjpPrivateRepos が on。all に pjpPrivateRepos = false や windowsGh = false だけを書いたホストも。herdrHub が on で windowsClaudeCode か
@@ -411,7 +411,7 @@ let
         && dave.retiredRunnerEnable;
     }
     {
-      name = "winData: 図に描けない値 (やめた設定 [runner] enable が残っていればその印・鍵の本数とコメントだけ・ユーザー・送り元の数・tailnet から開けるポートと送り元の数 (ポートの数の順)・Tailscale の無人運転のポリシーを書くか)。group を書かなければ minimum で unset";
+      name = "winData: 図に描けない値 (やめた設定 [runner] enable が残っていればその印・鍵の本数とコメントだけ・ユーザー・送り元の数・tailnet から開けるポートと送り元の数 (ポートの数の順)・Tailscale の無人運転のポリシーを書くか・pjp mq のワーカーの値)。group を書かなければ minimum で unset";
       ok =
         let
           vOf = d: k: (builtins.head (builtins.filter (x: hasInfix k x.k) d.extras)).v;
@@ -426,6 +426,18 @@ let
             tailscale.unattended = false;
           };
           allOnly = hostSummary.winData windowsGroups "x@y" { group = "all"; };
+          # [mq.worker] は、書いたホストにだけ出す
+          mq =
+            worker:
+            hostSummary.winData windowsGroups "x@y" {
+              group = "all";
+              mq = { inherit worker; };
+            };
+          worker = {
+            cli = "claude";
+            model = "claude-opus-5-6";
+            effort = "high";
+          };
         in
         lib.hasPrefix "書いてある" (v "[runner] enable")
         && v "authorizedKeys" == "1 本 (コメント: dave@example)"
@@ -439,6 +451,9 @@ let
         && vOf allOnly "[tailscale] unattended" == "書く (always。効くのは windowsTailscale が効くとき)"
         && vOf unattended "[tailscale] unattended" == "書く (always。効くのは windowsTailscale が効くとき)"
         && vOf optOut "[tailscale] unattended" == "書かない (dotfiles が書いた値は外す)"
+        && vOf (mq worker) "[mq.worker]" == "claude・claude-opus-5-6・high"
+        && throws (mq (builtins.removeAttrs worker [ "effort" ])).extras
+        && !(builtins.any (x: hasInfix "[mq.worker]" x.k) allOnly.extras)
         &&
           erin.group == {
             value = "minimum";

@@ -8,17 +8,22 @@
 //! - `dotfiles-private` にアクセスできない (clone または `pjp/mq.toml` が無い) ホストでは、この repo 同梱の既定テンプレート (`TEMPLATE_REL`) を
 //!   初期配置する。置いた後にそのホスト向けに手で書き換えたファイル (および前に private から配ったファイル) は上書きせず維持し (`Ok`)、
 //!   未編集のまま既定テンプレート側だけ更新されたときは追従する (`--force` は退避して既定テンプレートに戻す)
+//! - この PC だけの値 (ホストの値の `[mq.worker]`) があれば、見本 (`HOST_SAMPLE_REL`) の値の行を替えて `mq.host.toml` (`mq.toml` の隣) に書く。
+//!   `[mq.worker]` を外したら、前に配ったものだけを消す。手で書いたもの・配った後に変わったものは衝突 (`Manual`) として残し (`--force` は退避して
+//!   上書き・消す)、`[mq.worker]` を書いたことの無いホストの手書きのファイルには触らない
 //! - 専用ワーカーディレクトリは `Check` / `DryRun` では作成せず (`Missing`)、`Apply` で冪等に `create_dir_all` する。
 //!   置き先または親パスに通常ファイル等の非ディレクトリがある場合は壊さずに `Failed` を返す。
 //!   `XDG_STATE_HOME` が相対パスまたは空のときは XDG 仕様および `pjp-core::paths::resolve_xdg` と同じく既定の `%USERPROFILE%\.local\state\pjp\mq\worker` へフォールバックする
-//! - 記録は `%LOCALAPPDATA%\dotfiles\state\mq-config.deployed.json` (`Records`: `mq.toml` の SHA-256 と `source` = `private` | `template`)
+//! - 記録は `%LOCALAPPDATA%\dotfiles\state\mq-config.deployed.json` (`Records`: `mq.toml`・`mq.host.toml` の SHA-256 と、`mq.toml` の
+//!   `source` = `private` | `template`)
 
-use super::deploy::{self, Action, Problem};
+use super::deploy::{self, Action, Gone, Problem};
 use super::{
     ApplyDecision, Gate, Mode, Outcome, Step, StepInfo, record_update_outcome, skip_if_no_action,
 };
 use crate::context::{Ctx, join_segments};
 use crate::fsutil;
+use crate::host::{MqWorker, Source};
 use crate::record::Records;
 use crate::report::Kind;
 use std::borrow::Cow;
@@ -33,6 +38,10 @@ pub const TEMPLATE_REL: &str = "nix/pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.
 pub const PRIVATE_REL: &str = "pjp/mq.toml";
 /// 置き先 (`%USERPROFILE%` からの相対。`XDG_CONFIG_HOME` が無いとき)
 pub const DST_REL: &str = ".config/pjp/mq.toml";
+/// この PC だけの値の置き先の名前 (`DST_REL` と同じディレクトリ)
+pub const HOST_NAME: &str = "mq.host.toml";
+/// その見本 (dotfiles の clone からの相対。値の行だけをホストの値に替えて書く)
+pub const HOST_SAMPLE_REL: &str = "nix/pkgs/pjp-tools/crates/pjp-mq/assets/host-mq.toml";
 // dotfiles-ref.LINT.ThenChange(nix/scripts/bootstrap-mq-config.sh:mq-config-sync)
 
 // dotfiles-ref.LINT.IfChange(mq-worker-dir)
@@ -768,13 +777,213 @@ fn sync_template(
     )]
 }
 
+/// この PC だけの値 (ホストの値の `[mq.worker]`) から `mq.host.toml` を揃える。書いてもおらず、前に配ってもいないホストでは行を足さない
+/// (手で書いたファイルがあっても、その PC のもの)。
+fn sync_host(ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
+    // 相対パスの XDG_CONFIG_HOME は sync が知らせた
+    let Ok(dst) = dst_path(ctx).map(|p| p.with_file_name(HOST_NAME)) else {
+        return Vec::new();
+    };
+    // ホストの値がどこにも無ければ、値を外したのかは決まらない
+    if matches!(ctx.host.source, Source::Missing(_)) {
+        return Vec::new();
+    }
+    let mut records = match Records::load(&ctx.state_dir.join(RECORD_FILE)) {
+        Ok(r) => r,
+        Err(e) => {
+            return vec![
+                Outcome::new(
+                    Kind::Failed,
+                    format!("配った記録が壊れているので、{HOST_NAME} を揃えない"),
+                )
+                .note(e),
+            ];
+        }
+    };
+    let mut outcomes = match ctx.host.mq_worker.clone() {
+        Some(worker) => put_host(ctx, mode, &dst, &worker, &mut records),
+        None => drop_host(ctx, mode, &dst, &mut records),
+    };
+    save_records(ctx, mode, &records, &mut outcomes);
+    outcomes
+}
+
+fn put_host(
+    ctx: &mut Ctx,
+    mode: Mode,
+    dst: &Path,
+    worker: &MqWorker,
+    records: &mut Records,
+) -> Vec<Outcome> {
+    let sample_path = ctx.repo_path(HOST_SAMPLE_REL);
+    let Ok(sample) = std::fs::read_to_string(&sample_path) else {
+        return vec![Outcome::new(
+            Kind::Failed,
+            format!(
+                "{HOST_NAME} の見本が clone に無い ({}) → dotfiles --self-update で clone を新しくする",
+                sample_path.display()
+            ),
+        )];
+    };
+    let want = worker.host_toml(&sample);
+    let want_sha = fsutil::sha256_bytes(want.as_bytes());
+    let action = match deploy::judge(
+        dst,
+        &want_sha,
+        records.get(HOST_NAME),
+        mode.force(),
+        &deploy::never,
+    ) {
+        Ok(a) => a,
+        Err(e) => return vec![unjudged(dst, &e)],
+    };
+    let shown = dst.display().to_string();
+    let (kind, what) = match action {
+        Action::Same => {
+            ctx.say(format!("同じです: {shown}"));
+            records.set(HOST_NAME, &want_sha);
+            return vec![Outcome::new(
+                Kind::Ok,
+                format!("{HOST_NAME} はホストの値の [mq.worker] と同じ"),
+            )];
+        }
+        Action::Conflict => {
+            ctx.say(format!(
+                "!! 衝突: {shown} は手で書いたか、配った後に変わっているので、書き換えません。"
+            ));
+            deploy::show_diff_bytes(ctx, dst, want.as_bytes(), HOST_NAME);
+            return vec![
+                Outcome::new(
+                    Kind::Manual,
+                    format!(
+                        "衝突: ローカルの {HOST_NAME} がホストの値の [mq.worker] と違うので、書き換えない"
+                    ),
+                )
+                .note(deploy::conflict_note(
+                    ID,
+                    "ローカルの値をホストの値の [mq.worker] へ移す",
+                )),
+            ];
+        }
+        Action::Copy => (Kind::Missing, "無い → ホストの値の [mq.worker] から書く"),
+        Action::Update | Action::Replace => (
+            Kind::Fix,
+            "ホストの値の [mq.worker] が変わった → 書き換える",
+        ),
+        Action::Force => (
+            Kind::Fix,
+            "ローカルを退避して、ホストの値の [mq.worker] で上書きする",
+        ),
+    };
+    if !mode.writes() {
+        ctx.say(format!("{}書きます: {shown}", mark(mode)));
+        return vec![Outcome::new(
+            kind,
+            format!("{}{HOST_NAME}: {what}", mark(mode)),
+        )];
+    }
+    match deploy::write(dst, want.as_bytes(), action == Action::Force) {
+        Ok(bak) => {
+            if let Some(bak) = &bak {
+                ctx.say(format!("退避しました: {}", bak.display()));
+            }
+            ctx.say(format!("書きました: {shown}"));
+            records.set(HOST_NAME, &want_sha);
+            vec![Outcome::new(
+                Kind::Ok,
+                format!("ホストの値の [mq.worker] から {HOST_NAME} を書いた"),
+            )]
+        }
+        Err(e) => {
+            ctx.say(format!("!! 書けません: {shown} ({e})"));
+            vec![Outcome::new(
+                Kind::Failed,
+                format!("{HOST_NAME} を書けない ({e})"),
+            )]
+        }
+    }
+}
+
+/// `[mq.worker]` の無いホスト: 前に配ったもの (記録と同じ中身) だけを消す。
+fn drop_host(ctx: &mut Ctx, mode: Mode, dst: &Path, records: &mut Records) -> Vec<Outcome> {
+    let Some(recorded) = records.get(HOST_NAME).map(str::to_string) else {
+        return Vec::new();
+    };
+    let gone = match deploy::judge_gone(dst, Some(&recorded), mode.force()) {
+        Ok(g) => g,
+        Err(e) => return vec![unjudged(dst, &e)],
+    };
+    let shown = dst.display().to_string();
+    match gone {
+        Gone::Missing => {
+            records.remove(HOST_NAME);
+            Vec::new()
+        }
+        Gone::Conflict => {
+            ctx.say(format!(
+                "!! 衝突: {shown} は配った後に変わっているので、消しません。"
+            ));
+            vec![
+                Outcome::new(
+                    Kind::Manual,
+                    format!(
+                        "衝突: ホストの値から [mq.worker] が無くなったが、{HOST_NAME} は配った後に変わっているので消さない"
+                    ),
+                )
+                .note(deploy::conflict_note(ID, "中身を確かめて手で消す")),
+            ]
+        }
+        Gone::Remove | Gone::Force if !mode.writes() => {
+            ctx.say(format!("{}消します: {shown}", mark(mode)));
+            vec![Outcome::new(
+                Kind::Fix,
+                format!(
+                    "{}{HOST_NAME}: ホストの値から [mq.worker] が無くなった → 消す",
+                    mark(mode)
+                ),
+            )]
+        }
+        Gone::Remove | Gone::Force => match deploy::remove(dst, gone == Gone::Force) {
+            Ok(bak) => {
+                if let Some(bak) = &bak {
+                    ctx.say(format!("退避しました: {}", bak.display()));
+                }
+                ctx.say(format!("消しました: {shown}"));
+                records.remove(HOST_NAME);
+                vec![Outcome::new(
+                    Kind::Ok,
+                    format!("ホストの値から [mq.worker] が無くなったので、{HOST_NAME} を消した"),
+                )]
+            }
+            Err(e) => {
+                ctx.say(format!("!! 消せません: {shown} ({e})"));
+                vec![Outcome::new(
+                    Kind::Failed,
+                    format!("{HOST_NAME} を消せない ({e})"),
+                )]
+            }
+        },
+    }
+}
+
+/// 置き先を判定できなかった行。
+fn unjudged(dst: &Path, e: &Problem) -> Outcome {
+    let shown = dst.display();
+    match e {
+        Problem::Directory => Outcome::new(Kind::Failed, format!("置き先がディレクトリ ({shown})")),
+        Problem::Unreadable(e) => {
+            Outcome::new(Kind::Failed, format!("置き先が読めない ({shown})")).note(e.to_string())
+        }
+    }
+}
+
 impl Step for MqConfigStep {
     fn info(&self) -> StepInfo {
         StepInfo {
             id: ID,
             // Linux の bootstrap-mq-config.sh と同じ数。dotfiles-private を取る bootstrap (5) の後
             order: 60,
-            title: "pjp mq の手元設定 (dotfiles-private の pjp/mq.toml、無ければ既定テンプレート) を ~/.config/pjp/mq.toml へ配り、専用ワーカーディレクトリ (~/.local/state/pjp/mq/worker) を事前作成する",
+            title: "pjp mq の手元設定 (dotfiles-private の pjp/mq.toml、無ければ既定テンプレート) を ~/.config/pjp/mq.toml へ、この PC だけの値 (ホストの値の [mq.worker]) を mq.host.toml へ配り、専用ワーカーディレクトリ (~/.local/state/pjp/mq/worker) を事前作成する",
             // private にアクセスできないホストでも既定テンプレートと専用ディレクトリを配置するため、いつも流す
             gate: Gate::Always,
             ported: true,
@@ -783,6 +992,7 @@ impl Step for MqConfigStep {
 
     fn run(&self, ctx: &mut Ctx, mode: Mode) -> Vec<Outcome> {
         let mut outcomes = sync(ctx, mode);
+        outcomes.extend(sync_host(ctx, mode));
         outcomes.push(sync_worker_dir(ctx, mode));
         outcomes
     }
@@ -809,6 +1019,8 @@ mod tests {
     //! - 非 private で置いた未編集の既定テンプレート (記録あり・記録なしとも) は、後から `dotfiles-private/pjp/mq.toml` が現れたときに衝突せず正本へ切り替わる
     //! - 非 private ホストでの手書き編集 (および以前 private から置いた設定) は `Ok` で維持され、`--force` で `.dotfiles-bak-*` に退避して既定テンプレートへ戻せる
     //! - private ホストでの手書き変更は衝突 (`Manual`) として保護し、`--force` で `.dotfiles-bak-*` に退避して正本で上書きする
+    //! - ホストの値に `[mq.worker]` があれば `mq.host.toml` を書き (値が変われば書き換え)、外したら配ったものだけを消す。手で書いたもの・配った後に
+    //!   手で直したものは残し (`--force` で `.dotfiles-bak-*` に退避)、ホストの値を読めなかった回は触らない
     //! - 2 フェーズ apply: `Ok` と `Manual` は飛ばし、記録更新 (`Info`)・`Missing`・`Fix`・`--force` は流す。`bootstrap` の後に確かめ直す
     //! - `TEMPLATE_REL` の既定テンプレートがこの repo に実在して空でない
     //! - `pjp mq` 専用ワーカーディレクトリは `Check` / `DryRun` で `Missing` (未作成)、`Apply` で冪等に作成し、ファイル衝突や親パスの非ディレクトリ衝突は `Failed` で保護する
@@ -843,6 +1055,22 @@ mod tests {
             join_segments(&self.t.path().join("home"), DST_REL)
         }
 
+        fn host_dst(&self) -> PathBuf {
+            self.dst().with_file_name(HOST_NAME)
+        }
+
+        /// ホストの値 `text` で流したときの、mq.host.toml の行 (mq.toml と専用ワーカーディレクトリはもう揃えてある)。
+        fn host_rows(&self, text: &str, mode: Mode) -> Vec<Outcome> {
+            let groups = Groups::embedded().unwrap();
+            let host = crate::host::parse(text, Path::new("h.toml"), groups).unwrap();
+            let mut rows = self.run_as(host, mode, &[]);
+            assert_eq!(rows.first().map(|o| o.kind), Some(Kind::Ok), "mq.toml");
+            assert_eq!(rows.last().map(|o| o.kind), Some(Kind::Ok), "ディレクトリ");
+            rows.remove(0);
+            rows.pop();
+            rows
+        }
+
         fn worker_dir(&self) -> PathBuf {
             join_segments(&self.t.path().join("home"), WORKER_DIR_REL)
         }
@@ -857,6 +1085,11 @@ mod tests {
         }
 
         fn run_with_env(&self, mode: Mode, envs: &[(&str, &str)]) -> Vec<Outcome> {
+            let host = HostValues::missing(Path::new("h.toml"), Groups::embedded().unwrap());
+            self.run_as(host, mode, envs)
+        }
+
+        fn run_as(&self, host: HostValues, mode: Mode, envs: &[(&str, &str)]) -> Vec<Outcome> {
             let mut sys = FakeSys::new(|_| crate::process::RunResult {
                 exit: crate::process::Exit::Code(1),
                 output: vec!["-old".to_string(), "+new".to_string()],
@@ -870,7 +1103,7 @@ mod tests {
                 repo: self.t.path().join("g").join("dotfiles"),
                 roots: Roots::from_home(&self.t.path().join("home")),
                 state_dir: self.t.path().join("state"),
-                host: HostValues::missing(Path::new("h.toml"), Groups::embedded().unwrap()),
+                host,
                 sys: &sys,
                 out: &mut out,
             };
@@ -987,6 +1220,128 @@ mod tests {
 
         assert_eq!(kinds(&w.run(FORCE)), [Kind::Ok, Kind::Ok]);
         assert_eq!(std::fs::read_to_string(w.dst()).unwrap(), priv_body);
+    }
+
+    /// `[mq.worker]` を書いたホストの値。
+    fn declared(effort: &str) -> String {
+        format!(
+            "[mq.worker]\ncli = \"claude\"\nmodel = \"claude-opus-5-6\"\neffort = \"{effort}\"\n"
+        )
+    }
+
+    /// mq.toml と専用ワーカーディレクトリを揃え、この repo の本物の見本を置いた所。
+    fn world_with_sample() -> World {
+        let w = World::new();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap();
+        let sample = std::fs::read_to_string(join_segments(root, HOST_SAMPLE_REL)).unwrap();
+        w.t.write(&format!("g/dotfiles/{HOST_SAMPLE_REL}"), &sample);
+        assert_eq!(kinds(&w.run(APPLY)), [Kind::Ok, Kind::Ok]);
+        w
+    }
+
+    #[test]
+    fn host_file_follows_the_declaration() {
+        let w = world_with_sample();
+        let read = || std::fs::read_to_string(w.host_dst()).unwrap();
+
+        // 書いていないホストには、行も足さない
+        assert_eq!(w.host_rows("", CHECK), []);
+        assert_eq!(w.host_rows("", APPLY), []);
+        assert!(!w.host_dst().exists());
+
+        // 書いたら置き、2 回目は同じ
+        for mode in [CHECK, DRY_RUN] {
+            assert_eq!(
+                kinds(&w.host_rows(&declared("high"), mode)),
+                [Kind::Missing]
+            );
+            assert!(!w.host_dst().exists());
+        }
+        assert_eq!(kinds(&w.host_rows(&declared("high"), APPLY)), [Kind::Ok]);
+        assert!(read().contains("cli = \"claude\"") && read().contains("effort = \"high\""));
+        assert_eq!(kinds(&w.host_rows(&declared("high"), CHECK)), [Kind::Ok]);
+
+        // 値を変えたら書き換える
+        for mode in [CHECK, DRY_RUN] {
+            assert_eq!(kinds(&w.host_rows(&declared("low"), mode)), [Kind::Fix]);
+        }
+        assert_eq!(kinds(&w.host_rows(&declared("low"), APPLY)), [Kind::Ok]);
+        assert!(read().contains("effort = \"low\""));
+
+        // ホストの値を読めなかった回 (どこにも無い) は、外したとみなさない
+        for mode in [CHECK, APPLY] {
+            assert_eq!(kinds(&w.run(mode)), [Kind::Ok, Kind::Ok], "{mode:?}");
+        }
+        assert!(w.host_dst().exists());
+
+        // 外したら、配ったものを消す
+        for mode in [CHECK, DRY_RUN] {
+            assert_eq!(kinds(&w.host_rows("", mode)), [Kind::Fix]);
+            assert!(w.host_dst().exists());
+        }
+        assert_eq!(kinds(&w.host_rows("", APPLY)), [Kind::Ok]);
+        assert!(!w.host_dst().exists());
+        assert_eq!(w.host_rows("", CHECK), []);
+    }
+
+    #[test]
+    fn hand_written_host_file_is_kept() {
+        let hand = "schema = 1\n[release.worker]\ncli = \"agy\"\n";
+        let backups = |w: &World| -> Vec<String> {
+            std::fs::read_dir(w.host_dst().parent().unwrap())
+                .unwrap()
+                .filter_map(|e| Some(e.ok()?.path()))
+                .filter(|p| p.to_string_lossy().contains("mq.host.toml.dotfiles-bak-"))
+                .map(|p| std::fs::read_to_string(p).unwrap())
+                .collect()
+        };
+
+        // 書いていないホスト: --force でも触らず、何も言わない
+        let w = world_with_sample();
+        std::fs::write(w.host_dst(), hand).unwrap();
+        for mode in [CHECK, APPLY, FORCE] {
+            assert_eq!(w.host_rows("", mode), [], "{mode:?}");
+        }
+        assert_eq!(std::fs::read_to_string(w.host_dst()).unwrap(), hand);
+
+        // 書いたホスト: 衝突として残し、--force で退避して書く
+        for mode in [CHECK, DRY_RUN, APPLY] {
+            assert_eq!(
+                kinds(&w.host_rows(&declared("high"), mode)),
+                [Kind::Manual],
+                "{mode:?}"
+            );
+        }
+        assert_eq!(std::fs::read_to_string(w.host_dst()).unwrap(), hand);
+        assert_eq!(
+            kinds(&w.host_rows(&declared("high"), DRY_FORCE)),
+            [Kind::Fix]
+        );
+        assert_eq!(kinds(&w.host_rows(&declared("high"), FORCE)), [Kind::Ok]);
+        assert_eq!(backups(&w), [hand]);
+
+        // 配った後に手で直し、値を外した: 消さずに知らせ、--force で退避して消す
+        let w = world_with_sample();
+        assert_eq!(kinds(&w.host_rows(&declared("high"), APPLY)), [Kind::Ok]);
+        std::fs::write(w.host_dst(), hand).unwrap();
+        for mode in [CHECK, DRY_RUN, APPLY] {
+            assert_eq!(kinds(&w.host_rows("", mode)), [Kind::Manual], "{mode:?}");
+        }
+        assert_eq!(std::fs::read_to_string(w.host_dst()).unwrap(), hand);
+        assert_eq!(kinds(&w.host_rows("", FORCE)), [Kind::Ok]);
+        assert!(!w.host_dst().exists());
+        assert_eq!(backups(&w), [hand]);
+
+        // 配った後に手で消し、値も外した: 記録だけを片付ける
+        let w = world_with_sample();
+        assert_eq!(kinds(&w.host_rows(&declared("high"), APPLY)), [Kind::Ok]);
+        std::fs::remove_file(w.host_dst()).unwrap();
+        assert_eq!(w.host_rows("", CHECK), [record_update_outcome()]);
+        assert_eq!(w.host_rows("", APPLY), []);
+        assert_eq!(w.host_rows("", CHECK), []);
     }
 
     #[test]

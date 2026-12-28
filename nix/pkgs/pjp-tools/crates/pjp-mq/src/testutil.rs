@@ -87,6 +87,8 @@ pub struct Fake {
     /// PATH の `pjp` の場所 (置いた exe が替わるのを見る試験)。
     entry: Option<PathBuf>,
     env: RefCell<HashMap<String, String>>,
+    /// このマシンが Windows であることにするか (既定は false。試験を流す OS によらず同じ道を通す)。
+    windows: bool,
     clock: Rc<Cell<i64>>,
     dir: Rc<TempDir>,
 }
@@ -103,6 +105,7 @@ impl Fake {
                 "HOSTNAME".to_owned(),
                 "host-a".to_owned(),
             )])),
+            windows: false,
             clock: Rc::default(),
             dir: Rc::new(TempDir::new("fake")),
         }
@@ -135,6 +138,12 @@ impl Fake {
         self.env
             .borrow_mut()
             .insert(key.to_owned(), value.to_owned());
+        self
+    }
+
+    /// このマシンが Windows であることにする。
+    pub fn windows(mut self) -> Self {
+        self.windows = true;
         self
     }
 
@@ -250,6 +259,10 @@ impl Runner for Fake {
 
     fn extras(&self) -> bool {
         false
+    }
+
+    fn windows(&self) -> bool {
+        self.windows
     }
 }
 
@@ -567,8 +580,18 @@ pub struct State {
     pub hc_exec_stdout: Option<String>,
     /// `hc exec` のコマンド失敗 stderr (Some なら code=1 で失敗を返す)。
     pub hc_exec_error: Option<String>,
+    /// 使う CLI を探る `hc exec` の答え (HOME のほかの行。[`World::clis`])。
+    pub probe: String,
     /// `hc run` が落ちる文 (None なら通る)。
     pub hc_run_error: Option<String>,
+    /// 起こすとすぐ終わる CLI と、その終了コード。
+    pub exits: BTreeMap<&'static str, i32>,
+    /// 起こすとログインを求める CLI と、`hc get` がその様子を見せる残りの回数。
+    pub signed_out: BTreeMap<&'static str, u32>,
+    /// `hc kill` が落ちる文 (None なら通る)。
+    pub hc_kill_error: Option<String>,
+    /// `hc rm` の直後に、道具の process が落ちる。
+    pub crash_after_hc_rm: bool,
     /// `hc label` が落ちる文 (None なら通る)。
     pub hc_label_error: Option<String>,
     /// `hc run` が時間切れになる。
@@ -587,9 +610,34 @@ pub struct State {
     pub later: Vec<(i64, Later)>,
     /// GraphQL に答える直前に起きること (道具が GitHub を読んでいる間の、ほかの process の動き)。
     pub during_read: Option<Box<dyn FnOnce()>>,
+    /// 使える CLI を探る `hc exec` に答える直前に起きること。
+    pub during_probe: Option<Box<dyn FnOnce()>>,
     /// REST で作成した注釈つきタグ object (tag_sha -> commit_sha)。
     tag_objects: HashMap<String, String>,
     commits: u32,
+    /// `hc run` で立った端末の数 (住所は t99 から順に)。
+    started: u32,
+}
+
+/// `hc run` の argv が起こすエージェントの CLI (`env` などを挟んでいても。無ければ空)。
+pub fn worker_program(argv: &[String]) -> &str {
+    argv.iter()
+        .skip_while(|a| *a != "--")
+        .filter_map(|a| a.rsplit('/').next())
+        .find(|a| matches!(*a, "claude" | "agy" | "codex"))
+        .unwrap_or_default()
+}
+
+/// 使える CLI を探る `hc exec` か。
+fn is_probe(argv: &[String]) -> bool {
+    argv.iter().any(|a| a.starts_with("printf 'home="))
+}
+
+fn no_such_terminal() -> Output {
+    fail(
+        3,
+        r#"{"error":{"kind":"not_found","message":"no such terminal"}}"#,
+    )
 }
 
 /// 後で起きること。
@@ -731,6 +779,26 @@ impl World {
                 }),
             );
         });
+    }
+
+    /// ワーカーを起こすマシンの CLI。None は入っていない、Some はログイン済みか。
+    pub fn clis(&self, claude: Option<bool>, agy: Option<bool>, codex: Option<bool>) {
+        let lines = [
+            ("claude", "claude_login", claude),
+            ("agy", "agy_auth", agy),
+            ("codex", "codex_auth", codex),
+        ]
+        .into_iter()
+        .filter_map(|(name, mark, login)| {
+            let mark = if login? {
+                format!("{mark}=1\n")
+            } else {
+                String::new()
+            };
+            Some(format!("{name}=/opt/bin/{name}\n{mark}"))
+        })
+        .collect();
+        self.with(|s| s.probe = lines);
     }
 
     /// 端末のエージェントの様子を替える (`hc get` の `status.state`。None は、様子を報せていない)。
@@ -1074,6 +1142,12 @@ impl State {
                 f();
             }
         }
+        if is_probe(argv) {
+            let during = cell.borrow_mut().during_probe.take();
+            if let Some(f) = during {
+                f();
+            }
+        }
         let mut s = cell.borrow_mut();
         match a.as_slice() {
             ["gh", "api", "graphql", "--input", "-", body] => s.graphql(body),
@@ -1297,13 +1371,62 @@ impl State {
                     .to_string()),
                 }
             }
-            ["hc", "get", addr, "--json"] => match s.terminals.get(*addr) {
-                Some(t) => ok(&t.to_string()),
-                None => fail(
-                    3,
-                    r#"{"error":{"kind":"not_found","message":"no such terminal"}}"#,
-                ),
+            ["hc", "get", addr, "--json"] => match s.terminals.get(*addr).cloned() {
+                Some(mut t) => {
+                    let program = t["program"].as_str().unwrap_or_default();
+                    if let Some(left) = s.signed_out.get_mut(program)
+                        && *left > 0
+                        && t["state"] == "live"
+                    {
+                        *left -= 1;
+                        t["status"] = json!({"state": "blocked", "kind": "auth"});
+                    }
+                    ok(&t.to_string())
+                }
+                None => no_such_terminal(),
             },
+            ["hc", "kill", addr, "--json"] => {
+                if let Some(e) = &s.hc_kill_error {
+                    let e = json!({"error": {"kind": "failed", "message": e}});
+                    return fail(1, &e.to_string());
+                }
+                let Some(t) = s.terminals.get_mut(*addr) else {
+                    return no_such_terminal();
+                };
+                t["state"] = json!("finished");
+                t["reason"] = json!("killed");
+                t["status"] = Value::Null;
+                ok("{}")
+            }
+            ["hc", "wait", _, "--timeout", _, "--json"] => ok("{}"),
+            ["hc", "rm", addr, "--json"] => {
+                match s.terminals.get(*addr).map(|t| t["state"] == "live") {
+                    None => return no_such_terminal(),
+                    Some(true) => {
+                        return fail(1, r#"{"error":{"kind":"live","message":"still running"}}"#);
+                    }
+                    Some(false) => s.terminals.remove(*addr),
+                };
+                if s.crash_after_hc_rm {
+                    s.crash_after_hc_rm = false;
+                    drop(s);
+                    panic!("偽の落下: hc rm の直後");
+                }
+                ok("{}")
+            }
+            // core の doc herdr-app (space と、その中の端末)
+            ["hc", "connect", request] if request.contains("\"doc.get\"") => {
+                let panes: Vec<Value> = s
+                    .terminals
+                    .iter()
+                    .filter(|(_, t)| t["labels"]["herdr.space"] == "sp99")
+                    .map(|(addr, _)| json!({"type": "block", "content": {"terminal": addr}}))
+                    .collect();
+                let spaces =
+                    json!([{"id": "sp99", "tabs": [{"id": "tb99", "root": {"children": panes}}]}]);
+                let doc = json!({"value": {"spaces": spaces}, "version": 3});
+                ok(&json!({"jsonrpc": "2.0", "id": 1, "result": doc}).to_string())
+            }
             ["hc", "label", addr, pairs @ .., "--json"] => {
                 if let Some(e) = &s.hc_label_error {
                     return fail(
@@ -1350,10 +1473,13 @@ impl State {
                             .to_string(),
                     );
                 }
-                let stdout = s
-                    .hc_exec_stdout
-                    .as_deref()
-                    .unwrap_or("/remote/home/.local/state/pjp/mq/worker\n");
+                let stdout = if is_probe(argv) {
+                    format!("home=/home/u\n{}", s.probe)
+                } else {
+                    s.hc_exec_stdout
+                        .clone()
+                        .unwrap_or_else(|| "/remote/home/.local/state/pjp/mq/worker\n".to_owned())
+                };
                 let b64_out = b64_encode(stdout.as_bytes());
                 ok(
                     &json!({"code": 0, "stdout": b64_out, "stderr": "", "timed_out": false})
@@ -1376,7 +1502,8 @@ impl State {
                         &json!({"error": {"kind": "failed", "message": e}}).to_string(),
                     );
                 }
-                let name = a.iter().position(|x| *x == "--name").map(|i| a[i + 1]);
+                let after = |key: &str| a.iter().position(|x| *x == key).map(|i| a[i + 1]);
+                let name = after("--name");
                 if name.is_some_and(|n| s.names.iter().any(|x| x == n)) {
                     return fail(
                         1,
@@ -1388,7 +1515,29 @@ impl State {
                     drop(s);
                     panic!("偽の落下: hc run の直後");
                 }
-                ok(r#"{"address":"t99"}"#)
+                let labels: serde_json::Map<String, Value> = a
+                    .windows(2)
+                    .filter(|p| p[0] == "--label")
+                    .filter_map(|p| p[1].split_once('='))
+                    .map(|(k, v)| (k.to_owned(), json!(v)))
+                    .collect();
+                let on = after("--on").map_or_else(String::new, |m| format!("{m}/"));
+                let address = format!("{on}t{}", 99 + s.started);
+                s.started += 1;
+                let program = worker_program(argv);
+                let exit = s.exits.get(program).copied();
+                let term = json!({
+                    "address": address,
+                    "name": name,
+                    "state": if exit.is_some() { "finished" } else { "live" },
+                    "reason": exit.map(|_| "exited"),
+                    "exit_code": exit,
+                    "program": program,
+                    "status": exit.is_none().then(|| json!({"state": "working"})),
+                    "labels": labels,
+                });
+                s.terminals.insert(address.clone(), term);
+                ok(&json!({"address": address}).to_string())
             }
             ["herdr-app", "commands"] => ok(
                 r#"[{"name":"space.new","args":[{"name":"name","required":false},{"name":"folder","required":false},{"name":"machine","required":false},{"name":"focus","required":false}]}]"#,

@@ -7,6 +7,10 @@
 # 設定グループ minimum にエージェントを足したホストにも入る)。agent-skills-private の道具 (pjp ticket など) も、入口の pjp から
 # agent-skills-private の shim (pjp-skills。scripts/bootstrap-pjp.sh が ~/.cargo/bin に入れる) へ渡る。入口は公開の pjp の 1 つだけ
 # (ホストによって pjp の中身が違う形にしない)
+#
+# pjp mq の、このホストだけの値 (dotfiles.mq.worker) を書いたホストには、~/.local/state/dotfiles/mq.host.toml も置く。
+# ~/.config/pjp/mq.host.toml には scripts/bootstrap-mq-config.sh が張る (手で書いたファイルがあるかもしれない所を、home-manager に
+# 上書きさせない)
 {
   config,
   lib,
@@ -17,6 +21,7 @@
 let
   cfg = config.dotfiles;
   pjpTools = pkgs.callPackage ../../pkgs/pjp-tools { };
+  mqWorker = import ../../lib/mq-worker.nix { inherit lib; };
 in
 {
   config =
@@ -30,5 +35,10 @@ in
       )
       {
         home.packages = [ pjpTools ];
+        # dotfiles-ref.LINT.IfChange(mq-host-state-file)
+        home.file.".local/state/dotfiles/mq.host.toml" = lib.mkIf (cfg.mq.worker != null) {
+          # dotfiles-ref.LINT.ThenChange(nix/scripts/bootstrap-mq-config.sh:mq-host-state-file)
+          text = mqWorker.hostToml cfg.mq.worker;
+        };
       };
 }

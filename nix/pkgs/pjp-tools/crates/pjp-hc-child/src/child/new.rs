@@ -1624,8 +1624,9 @@ fn rescue_videos(hc: &Hc<'_>, home: &str, videos: &[Video], row: &Row, err: &mut
     }
 }
 
-/// 子の端末を終えて消す (`hc kill` → `hc wait` → `hc rm`)。hc send の `/exit` は札で包まれて効かないので送らない。
-pub(super) fn end_terminal(r: &dyn Runner, hc: &Hc<'_>, addr: &str) -> Result<()> {
+/// 端末を終えて消す (`hc kill` → `hc wait` → `hc rm`)。消せるのは終わった端末だけなので、通れば、中の program が終わったのは確か。
+/// hc send の `/exit` は札で包まれて効かないので送らない。
+pub fn end_terminal(r: &dyn Runner, hc: &Hc<'_>, addr: &str) -> Result<()> {
     stop_terminal(hc, addr)?;
     remove_terminal(r, hc, addr)
 }

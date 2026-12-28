@@ -86,7 +86,9 @@ AskUserQuestion、指揮役から動かされる子の会話は問いと選択�
    (runner の試験 `claude_argv_matches_selector_default` が突き合わせる)。子の claude の引数
    `nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/claude-args.toml` の `--model` も合わせる。
    claude・agy・codex のいずれかのモデルや既定を変えたら、子の運用ルールの既定
-   `nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md` の CLI 別 `(model, effort)` 対応表と、Windows の Orca 向け手順
+   `nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md` の CLI 別 `(model, effort)` 対応表と、`pjp mq` のワーカーが自動で選んだ CLI に
+   使う既定 `nix/pkgs/pjp-tools/crates/pjp-mq/src/model.rs` の `WorkerCli::selector_model` (同じ file の試験
+   `selector_defaults_match_choice_rs` が突き合わせる) と、Windows の Orca 向け手順
    `win/runner/src/steps/orca_agent_models/mod.rs` の
    既定定数 (`CLAUDE_DEFAULT_*`・`AGY_DEFAULT_MODEL`・`CODEX_DEFAULT_*`) も同じ値に揃える (runner の試験
    `orca_agent_models::tests::defaults_match_agent_selector` が突き合わせる)

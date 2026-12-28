@@ -6,6 +6,7 @@ use std::time::Duration;
 use pjp_core::time::Timestamp;
 use pjp_core::{Error, Result, exit};
 use pjp_hc_child::args::{self, Parsed, Spec};
+use pjp_hc_child::child::rules::{ChildRules, load_hub_child};
 use pjp_hc_child::hc::Runner;
 use pjp_hc_child::mqbox::{Reader, read_jsonl};
 use serde_json::{Value, json};
@@ -15,14 +16,16 @@ use crate::execute::{
     Tick, emit, look_pr, look_resolved, message, preview_with_observe, tick, tick_with_observe,
 };
 use crate::model::{
-    BaseKind, CallerInfo, EventKind, Intent, IntentRecord, Lease, LeasePurpose, Level, MergeMethod,
-    OutboxEvent, ReleaseMode, RepoConfigSource, RepoKey, RepoVisibility, ResolvedConfig,
-    WORKER_MODEL_DEFAULT, WorkerBackend, WorkerCli, WorkerDailyView, exit_code, iso, short,
+    BaseKind, CallerInfo, EventKind, HostWorker, Intent, IntentRecord, Lease, LeasePurpose, Level,
+    MergeMethod, OutboxEvent, ReleaseMode, ReleaseWorkerConfig, RepoConfigSource, RepoKey,
+    RepoVisibility, ResolvedConfig, WORKER_MODEL_DEFAULT, WorkerBackend, WorkerCli,
+    WorkerDailyView, exit_code, iso, short,
 };
-use crate::observe::Contains;
+use crate::observe::{Contains, clean};
 use crate::release_worker::{
-    REMOTE_DEFAULT_WORKER_DIR_DISPLAY, ResolvedBackend, inspect_hc_worker_with_rules,
-    resolve_backend_for, resolve_local_worker_dir,
+    Candidate, REMOTE_DEFAULT_WORKER_DIR_DISPLAY, ResolvedBackend, inspect_found_worker,
+    inspect_hc_worker_with_rules, list_candidates, resolve_backend_for, resolve_local_worker_dir,
+    search_clis,
 };
 use crate::store::{RepoStore, Store, new_id};
 use crate::who::{self, Me, OFF_ENV};
@@ -1293,10 +1296,17 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
         },
     );
     match store.user_config() {
-        Ok(_) => line(true, "手元の設定", "読めた (無ければ既定)"),
+        Ok(user) => {
+            line(true, "手元の設定", "読めた (無ければ既定)");
+            line(
+                true,
+                "ホスト別の設定",
+                &host_worker_text(user.host.as_ref()),
+            );
+        }
         Err(e) => line(false, "手元の設定", e.message()),
     }
-    let hub_rules = match pjp_hc_child::child::rules::load_hub_child(r) {
+    let hub_rules = match load_hub_child(r) {
         Ok((_, Some(_), rules)) => {
             line(true, "hub.toml", "読めた");
             Ok(rules)
@@ -1422,6 +1432,15 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
                         ),
                     );
                 }
+                let found = search_for_doctor(r, &c.release.worker, &hub_rules);
+                if let Some(found) = &found {
+                    let what = match &c.release.worker.machine {
+                        Some(m) => format!("使える CLI ({m})"),
+                        None => "使える CLI".to_owned(),
+                    };
+                    let (ok, text) = search_text(found);
+                    line(ok, &what, &text);
+                }
                 let (worker_ok, worker_desc) = format_doctor_worker(
                     r,
                     &store,
@@ -1429,6 +1448,7 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
                     state.circuit.worker_daily_count(now),
                     &resolved,
                     &hub_rules,
+                    found.as_ref().and_then(first_usable),
                 );
                 line(worker_ok, "release 専用ワーカー", &worker_desc);
                 line(true, "項目の由来", &resolved.origin_summary());
@@ -1442,6 +1462,72 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
         }
     }
     Ok(if bad { exit::FAILURE } else { exit::OK })
+}
+
+/// `mq.host.toml` の中身と、どこから来たものか。
+fn host_worker_text(host: Option<&HostWorker>) -> String {
+    host.map_or_else(
+        || "なし (共通の設定だけを使う)".to_owned(),
+        |h| {
+            format!(
+                "cli={}・model={}・effort={} ({})",
+                h.cli.name(),
+                h.model,
+                h.effort.name(),
+                if h.deployed {
+                    "dotfiles がホストの値から配ったもの"
+                } else {
+                    "手で書いたもの"
+                }
+            )
+        },
+    )
+}
+
+/// 使える CLI を探した結果 (Err は、探せなかったわけ)。
+type Search = std::result::Result<Vec<Candidate>, String>;
+
+/// release 専用ワーカーを起こすときに CLI を探す repo なら、いま探してみた結果。ワーカーを使わない・CLI が決まっている・`hub.toml` を読めない
+/// repo では探さない。
+fn search_for_doctor(
+    r: &dyn Runner,
+    w: &ReleaseWorkerConfig,
+    hub_rules: &std::result::Result<ChildRules, String>,
+) -> Option<Search> {
+    let rules = hub_rules.as_ref().ok()?;
+    let searches = w.enabled
+        && resolve_backend_for(r, w.backend, &[]) == ResolvedBackend::Hc
+        && inspect_hc_worker_with_rules(w, None, rules).cli.is_none();
+    searches.then(|| search_clis(r, w.machine.as_deref(), &[]).map_err(|e| clean(e.message(), 200)))
+}
+
+fn first_usable(found: &Search) -> Option<WorkerCli> {
+    let usable = found
+        .as_ref()
+        .ok()?
+        .iter()
+        .find(|c| c.program().is_some())?;
+    Some(usable.cli)
+}
+
+fn search_text(found: &Search) -> (bool, String) {
+    let list = match found {
+        Ok(list) => list_candidates(list),
+        Err(why) => return (false, format!("探せない ({why})")),
+    };
+    match first_usable(found) {
+        Some(cli) => (
+            true,
+            format!(
+                "{list} → {} で起こす (ログインの印で見た。切れていたら、起こした後に次の CLI へ替える)",
+                cli.name()
+            ),
+        ),
+        None => (
+            false,
+            format!("{list} → どれも使えない (release の依頼は、元の会話へ返す)"),
+        ),
+    }
 }
 
 fn format_doctor_daily_limit(used: u32, limit: u32, repo: &RepoKey) -> String {
@@ -1460,7 +1546,8 @@ fn format_doctor_worker(
     repo_key: &RepoKey,
     daily_used: u32,
     resolved: &ResolvedConfig,
-    hub_rules: &std::result::Result<pjp_hc_child::child::rules::ChildRules, String>,
+    hub_rules: &std::result::Result<ChildRules, String>,
+    found: Option<WorkerCli>,
 ) -> (bool, String) {
     let w = &resolved.config.release.worker;
     let enabled_str = if w.enabled { "on" } else { "off" };
@@ -1524,10 +1611,15 @@ fn format_doctor_worker(
             ),
         ),
         Ok(rules) => {
-            let insp = inspect_hc_worker_with_rules(w, Some(&resolved.origins), rules);
+            let origins = Some(&resolved.origins);
+            let insp = match found {
+                Some(cli) => inspect_found_worker(w, origins, rules, cli),
+                None => inspect_hc_worker_with_rules(w, origins, rules),
+            };
             let cli_desc = match &insp.cli {
                 Some((c, origin)) => format!("{} ({origin})", c.name()),
-                None => "未指定 (要設定: ~/.config/pjp/mq.toml の [release.worker].cli または ~/.config/pjp/hub.toml の [child].default_cli。未指定のままでは起動時は escalated)".to_owned(),
+                None if w.enabled => "使えるものが無い (使う CLI にログインするか、~/.config/pjp/mq.toml の [release.worker] か ~/.config/pjp/hub.toml の [child].default_cli で決める)".to_owned(),
+                None => "自動で探す (claude → agy → codex の順に、ログイン済みの最初の 1 つ)".to_owned(),
             };
             let model_desc = match &insp.model {
                 Some((m, origin)) if m == WORKER_MODEL_DEFAULT => {
@@ -1536,10 +1628,10 @@ fn format_doctor_worker(
                 Some((m, origin)) => format!("{m} ({origin})"),
                 None => match &insp.cli {
                     Some((c, _)) => format!(
-                        "未指定 (要設定: ~/.config/pjp/mq.toml の [release.worker].model または ~/.config/pjp/hub.toml の [child.{}].model。CLI 既定モデルなら \"{WORKER_MODEL_DEFAULT}\" を明示。未指定のままでは起動時は escalated)",
+                        "未指定 (要設定: ~/.config/pjp/mq.toml の [release.worker] に cli と同じ表で model を書くか、~/.config/pjp/hub.toml の [child.{}].model。CLI 既定モデルなら \"{WORKER_MODEL_DEFAULT}\" を明示。未指定のままでは起動時は escalated)",
                         c.name()
                     ),
-                    None => "未指定 (CLI 決定後に [release.worker].model または hub.toml の [child.<cli>].model で解決。未指定のままでは起動時は escalated)".to_owned(),
+                    None => "CLI が決まってから (hub.toml の [child.<cli>].model、無ければ agent-selector の既定)".to_owned(),
                 },
             };
             let effort_desc = if insp.effective_effort != insp.effort.name() {

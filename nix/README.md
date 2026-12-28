@@ -916,7 +916,7 @@ DOTFILES_BACKUP_EXT=bak ~/dotfiles/setup --update
 | `bootstrap-claude-accounts.sh` | 60 | `bootstrap-claude-skills.sh`（50）・`bootstrap-agent-skills.sh`（56）が `~/.claude/skills` へ置いた skill を写す |
 | `bootstrap-claude-mq-trust.sh` | 60 | Claude Code の既存 `.claude.json`（`~/.claude.json` と全アカウントの `~/.claude-<名前>/.claude.json` の既存通常ファイルのみ）へ `pjp mq` 専用ワーカーディレクトリの事前 trust を追記する（`dotfiles.claude.enable` のホストだけ） |
 | `bootstrap-claude-skill-overrides.sh` | 60 | `bootstrap-claude-skills.sh`（50）・`bootstrap-agent-skills.sh`（56）が置いた skill の `SKILL.md`（pack の割り当て）と入口の skill（`pjp-pack-<pack>`）を読む（[後述](#skill-の一覧を枠に収める-pack-と同期された-skill)） |
-| `bootstrap-mq-config.sh` | 60 | dotfiles-private（50）に `pjp/mq.toml` があれば `~/.config/pjp/mq.toml` へ張り、無ければ既定テンプレートを手元の変更を残して置き、あわせて専用ワーカーディレクトリ（`~/.local/state/pjp/mq/worker`）を事前作成する（[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
+| `bootstrap-mq-config.sh` | 60 | dotfiles-private（50）に `pjp/mq.toml` があれば `~/.config/pjp/mq.toml` へ張り、無ければ既定テンプレートを手元の変更を残して置き、このホストだけの値（`mq.host.toml`）を宣言していればそれも張り、あわせて専用ワーカーディレクトリ（`~/.local/state/pjp/mq/worker`）を事前作成する（[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
 | `bootstrap-ssh-config.sh` | 60 | dotfiles-private（50）の `ssh/*.ssh_config` を `~/.ssh/config.d/` へ張る（[後述](#ssh-について)） |
 | `bootstrap-t3-code.sh` | 70 | `bootstrap-claude-accounts.sh`（60）が claude のアカウント `t3`（`~/.claude-t3`）を用意した後に、T3 Code の settings.json の決めたキーを合わせ、状態（service・nix-ld・linger・claude-t3 のログイン・T3 Connect）を出す（`dotfiles.t3Code.enable = true` のマシンだけ（`# tool: t3Code`。minimum では既定で false）。[後述](#t3-code)） |
 
@@ -1025,7 +1025,7 @@ clone がまだ無かったので stub を指している。setup はこれを�
 | 6.5.2 | `./nix/scripts/bootstrap-pjp.sh` | `bootstrap-pjp` | claude-skills の Rust の道具の shim を `pjp-skills` として入れ、道具を作る (`pjp-skills --build`)。6.5 の後に走る（[後述](#claude-skills-の-rust-の道具-shim-の-pjp)） |
 | 6.5.3 | `./nix/scripts/bootstrap-agent-skills.sh` | `bootstrap-agent-skills` | public な skill 置き場 agent-skills の取得と、Claude Code・Antigravity・Codex CLI への配置（`claude.enable`・`agy.enable`・`codex.enable` のいずれかのマシンだけ。`privateSkills.enable` によらない。[後述](#公開の-skill-置き場-agent-skills)） |
 | 6.5.4 | `./nix/scripts/bootstrap-child-rules.sh` | `bootstrap-child-rules` | 子の運用ルールの既定を、手元の変更を残して `~/.config/pjp/child-rules.md` に配る（`dotfiles.herdrCore.enable` のマシンだけ。[後述](#子の運用ルールの既定-child-rulesmd)） |
-| 6.5.5 | `./nix/scripts/bootstrap-mq-config.sh` | `bootstrap-mq-config` | `pjp mq` の手元設定を `~/.config/pjp/mq.toml` に配り（dotfiles-private に `pjp/mq.toml` があれば張り、アクセスできないホストでは既定テンプレートを手元の変更を残して置く）、専用ワーカーディレクトリ `~/.local/state/pjp/mq/worker` を事前作成する（[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
+| 6.5.5 | `./nix/scripts/bootstrap-mq-config.sh` | `bootstrap-mq-config` | `pjp mq` の手元設定を `~/.config/pjp/mq.toml` に配り（dotfiles-private に `pjp/mq.toml` があれば張り、アクセスできないホストでは既定テンプレートを手元の変更を残して置く）、このホストだけの値（`dotfiles.mq.worker`）を宣言していれば `~/.config/pjp/mq.host.toml` も張り、専用ワーカーディレクトリ `~/.local/state/pjp/mq/worker` を事前作成する（[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
 | 6.5.6 | `./nix/scripts/bootstrap-claude-mq-trust.sh` | `bootstrap-claude-mq-trust` | Claude Code の既存 `.claude.json`（`~/.claude.json` と各アカウント `~/.claude-<名前>/.claude.json` の既存通常ファイルのみ）へ `pjp mq` 専用ワーカーディレクトリの事前 trust を追記する（`dotfiles.claude.enable` のホストだけ。[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
 | 6.6 | `./nix/scripts/bootstrap-local-env.sh` | `bootstrap-local-env` | `~/.config/pjp/env` を置き、頭の「dotfiles が書く欄」を書き直す（[後述](#マシンローカルの環境変数-configpjpenv)） |
 | 6.6.1 | `./nix/scripts/bootstrap-notion-tokens.sh` | `bootstrap-notion-tokens` | Notion の API キーを宣言したプロファイル（`dotfiles.notion.tokens`）ごとに、`~/.config/pjp/env` に変数の行があるかと権限を、値を出さずに確かめて知らせる（書き換えない。`claude.enable`・`agy.enable`・`codex.enable`・`privateSkills.enable` のいずれかのマシンだけ。[後述](#notion-の-api-キーの種類を宣言する)） |
@@ -1575,6 +1575,7 @@ WSL の PC で描いた雛形なら、例の `windowsUserName` にはその PC �
 | `agents.videoOffer.autoStart.enable` | `false` | 解説動画の短尺を聞かずに作り始めたいマシンだけ `true`（旧 `claude.videoOffer.autoStart.enable` も後方互換エイリアスあり。[解説動画を作る場面を知らせるフック](#解説動画を作る場面を知らせるフック)） |
 | `agents.heavyJobs.limitPercent` | `70` | 重い処理（動画の書き出し・推論など）に使わせる CPU とメモリの割合（整数 1〜100）を変えたいマシン（旧 `claude.heavyJobs.limitPercent` も後方互換エイリアスあり。[重い処理の資源の上限を host ごとに決める](#重い処理の資源の上限を-host-ごとに決める)） |
 | `dotfiles.ccPages.port`（`modules`） | `null`（7777） | 7777 がほかと衝突するマシンだけ（[待ち受けの port を変える](#待ち受けの-port-を変える)） |
+| `dotfiles.mq.worker`（`modules`） | `null`（共通の `mq.toml` に従う） | `pjp mq` の release 専用ワーカーを、共通の設定と別の CLI・model・effort で起こしたいマシンだけ（3 つを組で書く。[PR の merge と release を 1 本ずつ進める](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
 | `dotfiles.osCaBundle.enable`（`modules`） | `true` | 証明書の束を OS の信頼ストアに寄せる 4 つの環境変数を入れたくないマシンだけ `false`（[入れる変数を選ぶ](#入れる変数を選ぶ)） |
 | `dotfiles.osCaBundle.requestsCaBundle.enable`（`modules`） | `true` | そのうち `REQUESTS_CA_BUNDLE` だけを外したいマシンは `false`（同上） |
 | `dotfiles.ntn.keyring`（`modules`） | `null`（触らない） | ntn の token を keychain でなくファイル（`auth.json`）に置くマシンは `false`（[ntn (Notion CLI) の token をファイルに置く](#ntn-notion-cli-の-token-をファイルに置く-keyring)） |
@@ -1920,6 +1921,7 @@ darwin では同じものが launchd の agent (`org.nix-community.home.nix-gc` 
 | `pjp`・`pjp-hub`・`pjp-child`・`pjp-mark`・`pjp-pack`・`pjp-render`・`pjp-mq` (PATH) | `nix/pkgs/pjp-tools/` (`dotfiles.herdrCore.enable`・`dotfiles.privateSkills.enable`・`claude.enable`・`agy.enable`・`codex.enable` のどれかが on のマシン。Rust。ハブと子の道具・merge と release の中央調停・skill と共通指示の render と入口。[後述](#ハブと子の道具-pjp-tools)) |
 | `~/.config/pjp/child-rules.md`・`~/.local/state/pjp/child-rules-sync/` | `nix/scripts/bootstrap-child-rules.sh` (`nix/pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md` を `pjp child rules sync` で配ったもの。手で書き換えてよいファイルで、Nix 管理ではない。`dotfiles.herdrCore.enable` のマシン。[後述](#子の運用ルールの既定-child-rulesmd)) |
 | `~/.config/pjp/mq.toml`・`~/.local/state/dotfiles/mq-config.template-sha256` | `nix/scripts/bootstrap-mq-config.sh` (dotfiles-private に `pjp/mq.toml` があれば symlink で張り、アクセスできないホストでは `nix/pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml` を手元の変更を残して置く。Nix 管理ではない。全ホスト。[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)) |
+| `~/.config/pjp/mq.host.toml`・`~/.local/state/dotfiles/mq.host.toml` | `dotfiles.mq.worker` を書いたマシンだけ。後者は `nix/home/modules/pjp-tools.nix` が生成し、前者は `nix/scripts/bootstrap-mq-config.sh` がそこへ symlink で張る（宣言が無くなれば外す。手で書いたファイルは残す。[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
 | `~/.claude/skills/pjp-hc-hub` などハブと子の土台の skill・`~/.local/state/dotfiles/claude-base-skills.tsv` | `nix/files/claude/skills/` と `nix/home/modules/claude.nix` (`nix/lib/groups.nix` の `skills` の表の道具のマシン。claude-skills を使うマシンは張らずに tsv に書き、`bootstrap-claude-skills.sh` が張る。[後述](#ハブと子の土台の-skillclaude-skills-に同じ名前がある間は譲る)) |
 | `~/.claude/skills/<名前>/`・`~/.gemini/config/skills/<名前>/`・`~/.codex/skills/<名前>/` のうち agent-skills の skill（`pjp-drawio` など）・`~/.local/state/dotfiles/agent-skills-dir`・`<エージェント>-agent-skills.deployed.json` | `nix/scripts/bootstrap-agent-skills.sh` (public な agent-skills の clone から実体展開したもの。Nix 管理ではない。`claude.enable`・`agy.enable`・`codex.enable` のマシン。[後述](#公開の-skill-置き場-agent-skills)) |
 | `~/.cargo/bin/pjp-skills` | `nix/scripts/bootstrap-pjp.sh` (agent-skills-private の `crates/pjp-shim` を使い捨ての root に `cargo install` して、`pjp-skills` の名前で置いたもの。Nix 管理ではない。`dotfiles.privateSkills.enable` のマシン。前の手順が入れた `~/.cargo/bin/pjp` は外す。[後述](#claude-skills-の-rust-の道具-shim-の-pjp)) |
@@ -6389,11 +6391,20 @@ pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|a
   手元 `~/.config/pjp/mq.toml` の `[release.worker].dir`（絶対パスまたは `~/…` のみ許可、repo 側 `.pjp/mq.toml` での指定は設定エラーで拒否）で上書きできる。
   起動時にローカルは `create_dir_all`、リモート（`--on <machine>`）は `hc exec --on <machine>` で自動作成した絶対パスを `app.space_new` の `folder` と
   `hc run --cwd <dir>` の両方へ渡す（`pjp mq doctor <repo>` で解決済み `dir` と由来を確認できる）。
-  `hc` バックエンドの起動設定は `pjp child` と同じく `~/.config/pjp/hub.toml` の `[child]` / `[child.<cli>]` と連携して解決する:
-  `cli`（`claude`/`agy`/`codex`）は `mq.toml` → `hub.toml` の `[child].default_cli`（`"inherit"` 以外）、`model` は `mq.toml` → `hub.toml` の
-  `[child.<cli>].model`（`"default"` で `--model` なしの CLI 既定モデルを明示）、`effort`（`low`/`medium`/`high`/`xhigh`/`max`）は `mq.toml` 明示値 →
-  `hub.toml` の `[child.<cli>].default_effort` → `[child].default_effort` → 既定 `high` に `hub.toml` の `max_effort` 上限キャップと `agy`/`codex` の
-  `max → xhigh` 丸めを適用する（`machine` は任意）。`cli` または `model` がどこにも未指定のとき、および `hub.toml` が構文エラーのときは、
+  `hc` バックエンドの `cli`（`claude`/`agy`/`codex`）は、repo の `.pjp/mq.toml` → このホストだけの値 `~/.config/pjp/mq.host.toml` → 手元の共通の
+  `~/.config/pjp/mq.toml` → `~/.config/pjp/hub.toml` の `[child].default_cli`（`"inherit"` 以外。`pjp child` と共通）の順に、最初に書いてあるものを使う。
+  `model` は `cli` と**組で**決め、同じ `cli` を書いた所の値だけを使う（別の `cli` を書いた所の `model` と、`cli` の無い表の `model` は使わない。
+  `"default"`（`--model` なしの CLI 既定モデル）だけは、`cli` の無い表に書いても効く）。無ければ `hub.toml` の `[child.<cli>].model`。使わなかった値のわけは
+  `pjp mq doctor <repo>` に出る。
+  `cli` がどこにも無ければ、ワーカーを起こすマシンで `claude` → `agy` → `codex` の順に、入っていてログイン済みの最初の 1 つを探して使う（`claude` は素の
+  `claude` だけを見る。ログインは印の有る無しだけを見て、中身は読まない）。`model` が無ければ agent-selector の既定にする。
+  起こした後にログインが切れていると分かったら（端末がログインを求めて止まる。`codex` は hc に様子を報せないので見分けられない）、端末を片付けて次の
+  候補で起こし直す（日次の回数は増やさない）。使える CLI が無いときと、指定した `cli` のログインが切れていたとき（ほかの CLI へは移らない）は、わけと、
+  元の会話が自分で merge・release を進める手順を添えて `escalated` で返す。版上げ PR を作る前にワーカーの端末が終わっていたとき（CLI がすぐ落ちた・人が閉じた）も、
+  期限まで待たずに返す。
+  `effort`（`low`/`medium`/`high`/`xhigh`/`max`）は、`mq.host.toml` の `cli` で起こすならその値（repo が書いていれば低い方）、ほかは `mq.toml` の明示値 →
+  `hub.toml` の `[child.<cli>].default_effort` → `[child].default_effort` → 既定 `high`。どれにも `hub.toml` の `max_effort` 上限キャップと `agy`/`codex` の
+  `max → xhigh` 丸めを適用する（`machine` は任意）。指定した `cli` の `model` がどこにも無いとき、および `hub.toml` が構文エラーのときは、
   日次上限や占有札を消費せず fail-closed に `escalated` で元会話へ返して確認を促す。`orca` では登録済み repo に可視 worktree を作成して `claude` で起動する
   （`machine` は Orca の `--environment` に渡す）。
   プロンプトには検証済みデータ（repo・既定 branch・PR 番号整数・`max_level`・基準 SemVer タグ・`bump_pr_patterns`）のみを渡し、PR タイトルや本文・`evidence` 生文字列は注入しない。
@@ -6421,10 +6432,25 @@ pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|a
   2. **安全上限**: 広域（`owner/*`）は `merge.mode`・`method`・`approval_ttl_seconds`・`allowed_pr_authors`、`release.strategy`（`"none"` / `"ai"` のみ）・`debounce_seconds`・`max_hold_seconds`・`bump_pr_auto_merge`・`skip_main_ci_on_same_tree`・`allowed_pr_authors`、`release.worker` の環境既定（`enabled = false` のままの `cli` / `model` / `effort` / `machine` / `daily_limit` / `backend`）だけを許可し、`allow_no_checks`・`advisory_checks`・機械 release は拒否する。完全一致（`owner/repo`）はそれに加えて `allow_no_checks`・`advisory_checks`・機械 `release.strategy` と付随キーまで許可する。`release.worker.enabled = true` と `mirror.*` は完全一致でも拒否し、repo 側の `.pjp/mq.toml` 明示必須を保つ
   3. **fork・公開範囲・除外フィルタ**: `include_forks` の既定は広域ルールが `false`・完全一致ルールが `true`（`is_fork` が観測できないときは安全側＝fork 扱い）。`visibility`（`"public"` / `"private"` / `"internal"`）を指定したルールは公開範囲が観測できないとき不一致に倒し、`exclude` で特定 repo を外せる
   4. **由来の可視化**: `pjp mq doctor <repo>` が `.pjp/mq.toml` の有無（`visibility`・`fork`）・適用/除外された `[[defaults]]`・各項目の由来・手元での厳格化を出す（`submit` の `--ttl` 省略時の既定値も対象 repo の `[[defaults]]` と厳格化上限を反映する）
-- **手元設定 `~/.config/pjp/mq.toml` の配布と専用ワーカーディレクトリの事前作成・事前 trust**: Linux の `bootstrap-mq-config.sh`（order 60）と Windows runner の手順 `mq-config`（order 60）が全ホストへ `mq.toml` を配り、あわせて専用ワーカーディレクトリ `~/.local/state/pjp/mq/worker`（`XDG_STATE_HOME` が絶対パスなら `<XDG_STATE_HOME>/pjp/mq/worker`、相対パス・空なら既定へフォールバック）を事前作成する。
+- **手元設定 `~/.config/pjp/mq.toml` の配布と専用ワーカーディレクトリの事前作成**: Linux の `bootstrap-mq-config.sh`（order 60）と Windows runner の手順 `mq-config`（order 60）が全ホストへ `mq.toml` を配り、あわせて専用ワーカーディレクトリ `~/.local/state/pjp/mq/worker`（`XDG_STATE_HOME` が絶対パスなら `<XDG_STATE_HOME>/pjp/mq/worker`、相対パス・空なら既定へフォールバック）を事前作成する。
   `dotfiles-private` の clone に `pjp/mq.toml` があるホストではそれを正本として配り（Linux は symlink、Windows は記録つきコピー。未編集の既定テンプレートがあれば自動で切り替え、手書き変更があれば上書きせず警告し `--force` で `.dotfiles-bak-<日時>` に退避）、
   `dotfiles-private` にアクセスできないホストでは同梱の既定テンプレート（[`crates/pjp-mq/assets/user-mq.toml`](pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml)）を初期配置して、その後の手元編集を残す。
-  初回起動時のディレクトリ信頼確認を省くため、この専用ワーカーディレクトリ 1 件のみを対象に 3 CLI へ事前 trust を追記する（Antigravity は `bootstrap-agy-settings.sh` / `agy-settings` で `trustedWorkspaces`、Codex CLI は `bootstrap-codex-config.sh` / `codex-config` で `[projects."<path>"]` `trust_level = "trusted"`、Claude Code は `bootstrap-claude-mq-trust.sh` / `claude-mq-trust` で既存通常ファイルの `.claude.json` のみへ `projects["<path>"].hasTrustDialogAccepted = true`）
+- **このホストだけのワーカーの値 `~/.config/pjp/mq.host.toml`**: release 専用ワーカーの `cli`・`model`・`effort` を、共通の `mq.toml` と別の値にしたいホストは、
+  ホストの値に 3 つを組で書く（どれかが無ければ、評価か `dotfiles check` が止める）。書いていないホストは共通の `mq.toml` に従う。
+
+  ```nix
+  # dotfiles-private の nix/hosts/<user>@<hostname>.nix の modules
+  dotfiles.mq.worker = {
+    cli = "claude";              # claude・agy・codex
+    model = "claude-opus-5-6";   # その CLI のモデル（"default" なら CLI の既定）
+    effort = "high";             # low・medium・high・xhigh・max
+  };
+  ```
+
+  Linux は `~/dotfiles/setup --update` で `bootstrap-mq-config.sh` が張り、Windows は[ホストの値の `[mq.worker]`](../win/README.md#pjp-mq-の手元設定-mqtoml) から runner の
+  手順 `mq-config` が書く。宣言を外せば、次の配布で配ったものだけを消す。手で書いた `mq.host.toml` は、宣言の無いホストでは残し、宣言のあるホストでは上書きせずに
+  知らせる（`--force` で `.dotfiles-bak-<日時>` に退避して置き換える）。中身と由来は `pjp mq doctor` の「ホスト別の設定」に出る
+- **専用ワーカーディレクトリの事前 trust**: 初回起動時のディレクトリ信頼確認を省くため、この専用ワーカーディレクトリ 1 件のみを対象に 3 CLI へ事前 trust を追記する（Antigravity は `bootstrap-agy-settings.sh` / `agy-settings` で `trustedWorkspaces`、Codex CLI は `bootstrap-codex-config.sh` / `codex-config` で `[projects."<path>"]` `trust_level = "trusted"`、Claude Code は `bootstrap-claude-mq-trust.sh` / `claude-mq-trust` で既存通常ファイルの `.claude.json` のみへ `projects["<path>"].hasTrustDialogAccepted = true`）
 - **知らせ**: `pjp mq wait` で待っている会話が読む。待っていなければ、hc の端末の会話には 1 件 1 回だけ文を送る（頭は
   `<hc from="pjp-mq">`。ターンの途中なら、終わるのをしばらく待ってから）。Orca の端末の会話には `orca terminal show`・`orca worktree ps` で
   接続・書き込み可否・チケット一致・稼働状態を確認し（ターン中・確認待ちはしばらく待ってから）、`orca terminal send --enter --wait-submit 5` で
@@ -6441,7 +6467,7 @@ pjp mq wait owner/repo --mine                # 知らせを待つ。終了コー
 pjp mq lease release owner/repo --purpose release         # 番の札を返す（済んだときも、できずに止めるときも）
 pjp mq status [owner/repo] [--compact] [--all] [--json]  # キューの実行順・占有札の作業状況 (URL・CI)・待ち理由 (--compact で簡潔表示、--all で idle も展開)
 pjp mq pause owner/repo                      # 止める（動かすのは resume。遮断器・ワーカー日次カウンタも解除）
-pjp mq doctor owner/repo                     # gh・hc・設定を確かめ、効いている設定とワーカー日次起動回数を出す
+pjp mq doctor owner/repo                     # gh・hc・設定を確かめ、効いている設定・ワーカーに使える CLI・ワーカー日次起動回数を出す
 ```
 
 - 進み具合の正は GitHub。手元（`~/.local/state/pjp/mq/`。Windows も同じ相対パス）には、承認の追記・占有札・知らせ・したことの控え

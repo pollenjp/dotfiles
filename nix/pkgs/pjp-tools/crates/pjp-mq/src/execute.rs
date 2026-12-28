@@ -111,7 +111,7 @@ fn tick_inner(
         return Ok(Tick::Busy);
     };
     let now = r.now()?;
-    let state = repo.load(store, now)?;
+    let state = load_and_look(r, store, repo, now)?;
     let (decision, config, trouble) = plan(r, store, repo, &state, known, now, force_observe)?;
     let mut report = Report {
         waiting: decision.view.waiting_reason.clone(),
@@ -162,9 +162,23 @@ pub fn preview_with_observe(
     force_observe: bool,
 ) -> Result<(Decision, Option<String>)> {
     let now = r.now()?;
-    let state = repo.load(store, now)?;
+    let state = load_and_look(r, store, repo, now)?;
     let (decision, _, trouble) = plan(r, store, repo, &state, known, now, force_observe)?;
     Ok((decision, trouble))
+}
+
+/// 手元の今に、ワーカーの端末を見て分かることを足したもの (止めてある間は端末を見ない)。
+fn load_and_look(
+    r: &dyn Runner,
+    store: &Store,
+    repo: &RepoStore,
+    now: Timestamp,
+) -> Result<LocalState> {
+    let mut s = repo.load(store, now)?;
+    if !s.circuit.paused {
+        s.worker_stuck = crate::release_worker::stuck(r, s.lease.as_ref(), now);
+    }
+    Ok(s)
 }
 
 /// 決める。GitHub か設定を読めなければ、することの無い判断と、そのわけ。
@@ -400,6 +414,9 @@ fn apply(
             }
             Action::SpawnReleaseWorker(plan) => {
                 crate::release_worker::spawn(r, store, repo, &plan, now, lines)?;
+            }
+            Action::ReplaceReleaseWorker(plan) => {
+                crate::release_worker::replace(r, store, repo, plan.as_ref(), lines)?;
             }
             Action::LogShadowMerge { pr, head, method } => {
                 store.audit(

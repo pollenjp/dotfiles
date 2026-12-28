@@ -7,6 +7,7 @@ mod account;
 mod agent;
 mod cleanup;
 mod grand;
+pub mod login;
 mod machine;
 mod misc;
 mod new;
@@ -25,6 +26,7 @@ use crate::ledger::{Ledger, Row};
 pub use agent::not_typeable;
 pub use machine::WSL_ADD;
 pub(crate) use new::cli_effort;
+pub use new::end_terminal;
 
 const USAGE: &str = "\
 pjp child — hc と herdr-app で子のエージェント (Claude Code・Antigravity agy・Codex CLI codex) を立てる・読む・送る・片付ける (ハブの会話から打つ)
@@ -493,7 +495,7 @@ fn remote_path(path: &str, home: &str, windows: bool) -> Result<String> {
 /// agy の skill の置き場 (子のマシンの HOME からの相対)。
 const AGY_SKILLS: &str = ".gemini/config/skills";
 
-/// 子のマシンで、HOME・claude・agy・codex・~/.gemini・agy の一覧に戻せる pack・認証・ghq・git-gh・PR の既定の Assignee・claude-account・(repo の) checkout を 1 回で探る `sh` の script の頭。$1 は `owner/repo` (無ければ空)。
+/// 子のマシンで、HOME・claude と素の claude の資格情報の有無・agy・codex・~/.gemini・agy の一覧に戻せる pack・認証・ghq・git-gh・PR の既定の Assignee・claude-account・(repo の) checkout を 1 回で探る `sh` の script の頭。$1 は `owner/repo` (無ければ空)。
 const PROBE_HEAD: &str = r#"printf 'home=%s\n' "$HOME"
 c=$(command -v claude 2>/dev/null) || c=
 if [ -z "$c" ]; then
@@ -508,6 +510,7 @@ if [ -z "$c" ]; then
   done
 fi
 printf 'claude=%s\n' "$c"
+if [ -s "$HOME/.claude/.credentials.json" ]; then printf 'claude_login=1\n'; fi
 a=$(command -v agy 2>/dev/null) || a=
 if [ -z "$a" ]; then
   for cand in \
@@ -574,6 +577,8 @@ fn probe_script() -> String {
 struct Probe {
     home: String,
     claude: String,
+    /// 素の claude の `/login` の資格情報 (`~/.claude/.credentials.json`) があるか。
+    claude_login: bool,
     /// `agy` の実行ファイル。無ければ空。
     agy: String,
     /// `~/.gemini` ディレクトリがあるか。
@@ -727,6 +732,14 @@ pub(super) fn has_local_codex(r: &dyn Runner) -> bool {
     has_bin && local_codex_auth(r, &home)
 }
 
+/// ハブ手元 (`local`) に、素の claude の `/login` の資格情報があるか。
+fn local_claude_login(home: &str) -> bool {
+    let file = std::path::Path::new(home)
+        .join(".claude")
+        .join(".credentials.json");
+    std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
 /// ハブ手元 (`local`) に `agy` のログイン済みの印 (`jetski_state.pbtxt`・`GEMINI_API_KEY`・`AGY_ADC_AUTH`) があるか。
 fn local_agy_auth(r: &dyn Runner, home: &str) -> bool {
     if r.env("GEMINI_API_KEY").is_some() || r.env("AGY_ADC_AUTH").is_some() {
@@ -821,6 +834,7 @@ fn probe(r: &dyn Runner, hc: &Hc<'_>, machine: Option<&str>, repo: &str) -> Resu
             match k {
                 "home" => p.home = v,
                 "claude" => p.claude = v,
+                "claude_login" => p.claude_login = v == "1",
                 "agy" => p.agy = v,
                 "gemini_dir" => p.gemini_dir = v == "1",
                 "agy_pack" => p.agy_packs.push(v),
@@ -871,6 +885,7 @@ fn probe_local_windows(r: &dyn Runner, hc: &Hc<'_>, repo: &str) -> Result<Probe>
     };
     Ok(Probe {
         claude: path_str("claude"),
+        claude_login: local_claude_login(&home),
         agy: local_windows_agy(r, &home),
         gemini_dir: std::path::Path::new(&home).join(".gemini").is_dir(),
         agy_packs: local_agy_packs(&home),
