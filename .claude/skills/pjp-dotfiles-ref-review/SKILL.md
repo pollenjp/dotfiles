@@ -53,17 +53,17 @@ repo の root で流す。比べる起点は、毎回 `origin/main` と書く (s
    `<name>.LINT.ThenChange(<パス>:<塊の名前>, …)` で、組の塊は互いを指す (md・html は `<!-- … -->` に書く)。`<name>` は
    `.claude/skills/pjp-dotfiles-ref-review/scripts/cmd/check_ifchange/main.go` の `Name` (空なら、この skill の名前)。文の中では
    `<name>` の置き字のまま書く
-7. **機械で確かめる。** 印の検査はいつも流し、ほかは触った所の分を流す (どれも CI と同じもの。重いものは CI に任せてよいが、
-   落ちたら直す。下のコマンドと CI がずれていたら、`.github/workflows/` の方が正)。Go の無い PC では、印の検査は CI の
-   `ref-review` に任せる
+7. **機械で確かめる。** 印の検査はいつも流し、ほかは触った所の分だけを流す (どれも CI と同じもの)。全部をまとめて流す重いものは、
+   手元で流さず CI に任せ、落ちたら、落ちた所だけを手元で再現して直す。nix の重い check は、ふだんの PR では流れず、merge の後の main で
+   流れる (先に見る手は `nix/README.md` の「CI」)。下のコマンドと CI がずれていたら、`.github/workflows/` の方が正。Go の無い PC では、
+   印の検査は CI の `ref-review` に任せる
 
    ```sh
    # いつも: 印の書き方と、片方だけの変更 (CI の ref-review)
    go -C .claude/skills/pjp-dotfiles-ref-review/scripts tool check_ifchange --base origin/main
    # Go の module (git が追う go.mod の全部。CI の go。道具は mise が入れる)
    ./nix/scripts/check-go.sh
-   # nix/: flake の checks と home の build・activate (CI の nix の check)。1 本だけなら次の行
-   ./nix/scripts/verify.sh
+   # nix/: 触った所の flake の check を、名前で 1 本ずつ (全部と home の build・activate は、CI の nix の check。手元なら nix/scripts/verify.sh)
    nix build --no-link -L './nix#checks.x86_64-linux.<check の名前>'
    # nix/ の *.nix・*.sh と、テスト・skill の決まり (CI の nix の lint)
    nix develop ./nix --command nixfmt --check <変えた .nix>
@@ -76,9 +76,9 @@ repo の root で流す。比べる起点は、毎回 `origin/main` と書く (s
    ./nix/scripts/check-skill-docs.sh
    # win/ の PowerShell (CI の nix の win-ps-tests)
    nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -NonInteractive -File win/<dir>/<名前>.Tests.ps1
-   # win/runner と、それが突き合わせる元 (CI の win-runner。Nix・bash・Go の版との突き合わせは DOTFILES_WIN_NIX_PARITY=1・
-   # DOTFILES_WIN_BASH_PARITY=1・DOTFILES_WIN_GO_PARITY=1)
-   cargo test --locked --manifest-path win/runner/Cargo.toml
+   # win/runner と、それが突き合わせる元は、触った所の試験だけ (全部は CI の win-runner。Nix・bash・Go の版との突き合わせは
+   # DOTFILES_WIN_NIX_PARITY=1・DOTFILES_WIN_BASH_PARITY=1・DOTFILES_WIN_GO_PARITY=1)
+   cargo test --locked --manifest-path win/runner/Cargo.toml -- <試験の名前の一部>…
    # nix/pkgs/pjp-tools (CI の nix の check の pjp-tools-test・pjp-tools-lint)
    nix build --no-link -L './nix#checks.x86_64-linux.pjp-tools-test' './nix#checks.x86_64-linux.pjp-tools-lint'
    # win/herdr-app の mod (CI の pjp-spaces)

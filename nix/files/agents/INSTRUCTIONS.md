@@ -27,6 +27,14 @@ superpowers の流れ (brainstorming → writing-plans → 実行 → finishing)
 - 承認のあとに書く spec は承認済みの設計の書き写しなので、解説動画の対象にしない
 - 自分で決めたこと (builder check の判断・実行中の ruling) は、PR を返すときに並べる
 
+## 重いテストは CI に任せる
+
+重いテスト (E2E・フルスイートなど) の全体は、対象 repo の CI で同じものが走るなら、手元で流さず push して CI に任せる。
+superpowers などの skill が「全部のテストを流す」と言っても、この節を優先する。
+
+- 手元で流すのは、触った所に当たる試験と、CI で走らない確かめだけ。重いものは同時に何本も並べない
+- CI の結果まで見る。落ちたら、落ちた所だけを手元で再現して直し、まとめて push する (private な repo の Actions は分に上限がある)
+
 ## public な repo へ出す
 
 public な repo (GitHub・GitLab) に一度出した語と画像は、force push や編集で消しても、古い commit と本文の編集の履歴から引ける。
@@ -34,9 +42,7 @@ public な repo (GitHub・GitLab) に一度出した語と画像は、force push
 
 - 依頼文・fixture・試験の図・PR の本文と画像・commit の message・branch の名前に、ユーザーの業務の素材 (スクショのラベル・顧客や案件や
   社内の名前) を書き写さない。形だけ借り、語は一般的な架空の語にする
-- **各 push の前に必ずローカルで**、業務語・private 情報・秘密・チケット ID や URL が混ざっていないかを確かめる
-- それ以外の自動テスト (特に重い E2E やフルスイート) は、対象 repo の CI で同じものが走るなら、ローカルでの完走を待たずに push・PR 作成して
-  CI に任せてよい
+- **各 push の前に必ずローカルで**、業務語・private 情報・秘密・チケット ID や URL が混ざっていないかを確かめる (これは CI に任せない)
 - push はまとめる。commit は手元に積み、PR を出すときと、CI やレビューの直しを出すときに push する
 <!-- @agent: claude -->
 - hook (public-vocab-guard) は、確かめの印の無い push・PR などを、PR の後の push も毎回止める。止められたら、返る文のとおり、聞かずに
