@@ -87,6 +87,9 @@ Test-Case '0.1.0 の Tree は Release の展開中身 30 ファイルの Tree SH
 Test-Case '0.1.1 の Msi は Release の pjpd-windows-x86_64.msi の SHA-256' '7f114944704097adf76dc6568dbb88ad6093e8b1ed9f975fffbaa7252c2afb6e' { (Get-PjpdReleases)['0.1.1'].Msi }
 Test-Case '0.1.1 の Zip は Release の pjpd-windows-x86_64.zip の SHA-256' '22a1a229f19229dcb448fa7cf74d920c13beac06b836fa2a89f485d7203de594' { (Get-PjpdReleases)['0.1.1'].Zip }
 Test-Case '0.1.1 の Tree は Release の展開中身 30 ファイルの Tree SHA-256' 'c5eb775d2db2b7d53ce9c4ead0af57b1957988681ba5f667959e6bdd1587e66f' { (Get-PjpdReleases)['0.1.1'].Tree }
+Test-Case '0.3.0 の Msi は Release の pjpd-windows-x86_64.msi の SHA-256' 'ba3aa22d3888eb332afffb2e57392db4b74996a159f490c6fd28ca26a767d3f4' { (Get-PjpdReleases)['0.3.0'].Msi }
+Test-Case '0.3.0 の Zip は Release の pjpd-windows-x86_64.zip の SHA-256' 'd64508c17691961ac563d482910747e9138fc7412769c709f86d686e6d8a62f6' { (Get-PjpdReleases)['0.3.0'].Zip }
+Test-Case '0.3.0 の Tree は Release の展開中身 36 ファイルの Tree SHA-256' 'd7cc54698714a43fea521c166dbf16555f0503102c3e172bd6c5456c1aaa0bb9' { (Get-PjpdReleases)['0.3.0'].Tree }
 Test-Case '表のどの版にも Msi・Zip・Tree がある' 0 { @((Get-PjpdReleases).Values | Where-Object { -not ($_.Msi -and $_.Zip -and $_.Tree) }).Count }
 Test-Case '表の値はどれも 64 桁の小文字の 16 進' 0 { @((Get-PjpdReleases).Values | ForEach-Object { $_.Msi; $_.Zip; $_.Tree } | Where-Object { "$_" -cnotmatch '^[0-9a-f]{64}$' }).Count }
 Test-Case '表の版はどれも X.Y.Z' 0 { @((Get-PjpdReleases).Keys | Where-Object { "$_" -notmatch '^\d+\.\d+\.\d+$' }).Count }
@@ -98,7 +101,7 @@ function Get-ParamDefault {
     $param = $ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq $Name }
     $param.DefaultValue.Extent.Text
 }
-Test-Case 'win/pins.json の固定版は 0.1.1 で表にある' 'True 0.1.1' {
+Test-Case 'win/pins.json の固定版は 0.3.0 で表にある' 'True 0.3.0' {
     $val = Get-PjpdDefaultVersion
     (Get-PjpdReleases).Contains($val)
     $val
