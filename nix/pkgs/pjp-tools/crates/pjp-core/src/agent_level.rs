@@ -38,6 +38,7 @@ impl AgentLevel {
     /// 何も書いていないときのレベル。
     pub const DEFAULT: Self = Self::L2;
 
+    // dotfiles-ref.LINT.IfChange(agent-level-names)
     pub fn name(self) -> &'static str {
         match self {
             Self::L1 => "L1",
@@ -46,6 +47,7 @@ impl AgentLevel {
             Self::L4 => "L4",
         }
     }
+    // dotfiles-ref.LINT.ThenChange(nix/home/options.nix:agent-level-names, win/runner/src/host.rs:agent-level-names)
 
     /// 設定ファイルの字 (`L2`) から。
     pub fn from_name(name: &str) -> Option<Self> {
