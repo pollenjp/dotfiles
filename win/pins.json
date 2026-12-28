@@ -94,7 +94,7 @@
     },
     "link-picker": {
       "kind": "release",
-      "version": "0.1.3",
+      "version": "0.1.5",
       "releases": {
         "0.1.0": {
           "msi": "a6e9931030722cdc32e3ca083f71eb0c699d26a0cd6c889549fb41988df50c73",
@@ -113,6 +113,12 @@
           "zip": "5632315d1f2a785a0fe9efa339c0281e706ae665068664640a0d2e32ef1aac21",
           "exe": "8325e4a468fed577924f903c0aae23b5fa46143821c67a3b77348518f3a13c62",
           "product_code": "{1BA47C68-6C18-4BCA-8F00-0255DAA8E5B1}"
+        },
+        "0.1.5": {
+          "msi": "4547392d24384db513970ac7a2e97b9c5b2303f1455c9b79e3db86ac9f0f0ee2",
+          "zip": "e8a330ef1d3ff05c9b6c5de8949fc2bd13b5e0d74bb38baa69c72e8dcae3fade",
+          "exe": "c1461c38a3b86c25ecb3744bc2cc4d80a72981419ffa240efda5dab1ddef4c99",
+          "product_code": "{3582EBEF-11EF-404F-B516-B2242C1ABD43}"
         }
       }
     },
