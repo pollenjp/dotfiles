@@ -4,6 +4,26 @@
 
 ## Unreleased
 
+## 2.9.1 — 2026-12-28
+
+**反映のときにすること**
+
+- 反映は、Windows で `dotfiles --self-update apply` です (#709)。
+  - `pjpd-app.exe`・`pjpd-open.exe` が動いていると何も変えずに止まるため、窓を閉じてから打ち直してください (#709)。
+  - Linux・WSL・macOS での反映は不要です (#709・#704)。
+  - #704 は CI workflow のみの変更のため、各マシンでの反映作業は不要です。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません。
+
+**変わったこと**
+
+- **Windows の `pJPD` の固定版を `0.1.1` から `0.3.0` へ更新しました (#709)。**
+  - `win/pins.json`: `tools.pjpd.releases` に `0.3.0` の `msi`・`zip`・`tree` の SHA-256 を追加し、`version` を `0.3.0` に更新しました (既存の `0.1.0`・`0.1.1` の行は入っている版を名前で出すために維持。間の版 `0.1.2`・`0.2.0`・`0.2.1`・`0.2.2` は固定したことが無いため追加なし)。
+  - `win/pjpd/Install-Pjpd.Tests.ps1`: `0.3.0` の値の試験 3 件 (展開中身 36 ファイル) を追加し、固定版の期待値を `0.3.0` に更新しました。
+  - `win/README.md`・`win/pjpd/Install-Pjpd.ps1` (コメント): 固定版の表記を `0.3.0` に更新し、`0.3.0` で展開中身が 30 から 36 ファイルに増えたため、文書とコメントからファイル数の固定表記を外しました (版ごとの数は試験の名前に残ります)。
+- **全 `DeterminateSystems/nix-installer-action` step に外部テレメトリ遮断用の `env` を追加しました (#704)。**
+  - `.github/workflows/` 配下の全 9 箇所 (`nix.yml` 7 箇所・`cargo-lock-vulns.yml` 1 箇所・`win-runner.yml` 1 箇所) に step レベル `env` として `OTEL_SDK_DISABLED: "true"` と `INPUT_DIAGNOSTIC-ENDPOINT: ""` を追加しました (`magic-nix-cache-action` 2 箇所と同じ形式)。
+  - `with: { diagnostic-endpoint: "" }` は GitHub Actions Runner が `action.yml` の `default: "-"` で上書きするため、step レベル `env` 併用で OTLP と診断バッチの両系統を遮断します。
+
 ## 2.9.0 — 2026-12-28
 
 **反映のときにすること**
