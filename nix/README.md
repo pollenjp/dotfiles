@@ -1575,7 +1575,7 @@ WSL の PC で描いた雛形なら、例の `windowsUserName` にはその PC �
 | `agents.videoOffer.autoStart.enable` | `false` | 解説動画の短尺を聞かずに作り始めたいマシンだけ `true`（旧 `claude.videoOffer.autoStart.enable` も後方互換エイリアスあり。[解説動画を作る場面を知らせるフック](#解説動画を作る場面を知らせるフック)） |
 | `agents.heavyJobs.limitPercent` | `70` | 重い処理（動画の書き出し・推論など）に使わせる CPU とメモリの割合（整数 1〜100）を変えたいマシン（旧 `claude.heavyJobs.limitPercent` も後方互換エイリアスあり。[重い処理の資源の上限を host ごとに決める](#重い処理の資源の上限を-host-ごとに決める)） |
 | `dotfiles.ccPages.port`（`modules`） | `null`（7777） | 7777 がほかと衝突するマシンだけ（[待ち受けの port を変える](#待ち受けの-port-を変える)） |
-| `dotfiles.mq.worker`（`modules`） | `null`（共通の `mq.toml` に従う） | `pjp mq` の release 専用ワーカーを、共通の設定と別の CLI・model・effort で起こしたいマシンだけ（3 つを組で書く。[PR の merge と release を 1 本ずつ進める](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
+| `dotfiles.mq.worker`（`modules`） | `null`（共通の `mq.toml` に従う） | `pjp mq` の release 専用ワーカーを、共通の設定と別の CLI や強さで起こしたいマシンだけ（`cli` は要る。強さは、書かない・`level`・`model` と `effort` の両方のどれか。[PR の merge と release を 1 本ずつ進める](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
 | `dotfiles.osCaBundle.enable`（`modules`） | `true` | 証明書の束を OS の信頼ストアに寄せる 4 つの環境変数を入れたくないマシンだけ `false`（[入れる変数を選ぶ](#入れる変数を選ぶ)） |
 | `dotfiles.osCaBundle.requestsCaBundle.enable`（`modules`） | `true` | そのうち `REQUESTS_CA_BUNDLE` だけを外したいマシンは `false`（同上） |
 | `dotfiles.ntn.keyring`（`modules`） | `null`（触らない） | ntn の token を keychain でなくファイル（`auth.json`）に置くマシンは `false`（[ntn (Notion CLI) の token をファイルに置く](#ntn-notion-cli-の-token-をファイルに置く-keyring)） |
@@ -6331,7 +6331,7 @@ pjp agent level --json           # 道具で読む形
 
 ### 子の運用ルールの既定 (child-rules.md)
 
-ハブの会話が子を立てる前に読むルール（性能レベルと CLI 別 `(model, effort)` の選定表・CLI・アカウント・マシンの既定）は、PC ごとに書き換えてよい
+ハブの会話が子を立てる前に読むルール（作業ごとの性能レベルの選び方・CLI・アカウント・マシンの既定）は、PC ごとに書き換えてよい
 `~/.config/pjp/child-rules.md` にある。その既定を repo の 1 ファイル
 （[`child-rules.md`](pkgs/pjp-tools/crates/pjp-hc-child/assets/child-rules.md)）に置き、setup の `bootstrap-child-rules` と Windows の runner の
 手順 `child-rules` が `pjp child rules sync` で配る。前に配った版・repo の既定・手元の 3 つを比べて決める。
@@ -6468,21 +6468,24 @@ pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|a
   3. **repo 個別の上限（Stage 3）**: `[repos."owner/repo"]` でさらに安全側に絞る（緊急ブレーキ）
 - **`[[defaults]]` の 4 層安全弁**:
   1. **パターン制限**: `match` に書けるのは `owner/*`（または `host/owner/*`）と `owner/repo`（または `host/owner/repo`）の 2 種類のみ。`*`・`*/*`・部分ワイルドカード（`owner/app-*`）・空 `match`・1 ルール内での広域と完全一致の混在・空 `visibility = []` はパース時に拒否する
-  2. **安全上限**: 広域（`owner/*`）は `merge.mode`・`method`・`approval_ttl_seconds`・`allowed_pr_authors`、`release.strategy`（`"none"` / `"ai"` のみ）・`debounce_seconds`・`max_hold_seconds`・`bump_pr_auto_merge`・`skip_main_ci_on_same_tree`・`allowed_pr_authors`、`release.worker` の環境既定（`enabled = false` のままの `cli` / `model` / `effort` / `machine` / `daily_limit` / `backend`）だけを許可し、`allow_no_checks`・`advisory_checks`・機械 release は拒否する。完全一致（`owner/repo`）はそれに加えて `allow_no_checks`・`advisory_checks`・機械 `release.strategy` と付随キーまで許可する。`release.worker.enabled = true` と `mirror.*` は完全一致でも拒否し、repo 側の `.pjp/mq.toml` 明示必須を保つ
+  2. **安全上限**: 広域（`owner/*`）は `merge.mode`・`method`・`approval_ttl_seconds`・`allowed_pr_authors`、`release.strategy`（`"none"` / `"ai"` のみ）・`debounce_seconds`・`max_hold_seconds`・`bump_pr_auto_merge`・`skip_main_ci_on_same_tree`・`allowed_pr_authors`、`release.worker` の環境既定（`enabled = false` のままの `cli` / `level` / `model` / `effort` / `machine` / `daily_limit` / `backend`）だけを許可し、`allow_no_checks`・`advisory_checks`・機械 release は拒否する。完全一致（`owner/repo`）はそれに加えて `allow_no_checks`・`advisory_checks`・機械 `release.strategy` と付随キーまで許可する。`release.worker.enabled = true` と `mirror.*` は完全一致でも拒否し、repo 側の `.pjp/mq.toml` 明示必須を保つ
   3. **fork・公開範囲・除外フィルタ**: `include_forks` の既定は広域ルールが `false`・完全一致ルールが `true`（`is_fork` が観測できないときは安全側＝fork 扱い）。`visibility`（`"public"` / `"private"` / `"internal"`）を指定したルールは公開範囲が観測できないとき不一致に倒し、`exclude` で特定 repo を外せる
   4. **由来の可視化**: `pjp mq doctor <repo>` が `.pjp/mq.toml` の有無（`visibility`・`fork`）・適用/除外された `[[defaults]]`・各項目の由来・手元での厳格化を出す（`submit` の `--ttl` 省略時の既定値も対象 repo の `[[defaults]]` と厳格化上限を反映する）
 - **手元設定 `~/.config/pjp/mq.toml` の配布と専用ワーカーディレクトリの事前作成**: Linux の `bootstrap-mq-config.sh`（order 60）と Windows runner の手順 `mq-config`（order 60）が全ホストへ `mq.toml` を配り、あわせて専用ワーカーディレクトリ `~/.local/state/pjp/mq/worker`（`XDG_STATE_HOME` が絶対パスなら `<XDG_STATE_HOME>/pjp/mq/worker`、相対パス・空なら既定へフォールバック）を事前作成する。
   `dotfiles-private` の clone に `pjp/mq.toml` があるホストではそれを正本として配り（Linux は symlink、Windows は記録つきコピー。未編集の既定テンプレートがあれば自動で切り替え、手書き変更があれば上書きせず警告し `--force` で `.dotfiles-bak-<日時>` に退避）、
   `dotfiles-private` にアクセスできないホストでは同梱の既定テンプレート（[`crates/pjp-mq/assets/user-mq.toml`](pkgs/pjp-tools/crates/pjp-mq/assets/user-mq.toml)）を初期配置して、その後の手元編集を残す。
-- **このホストだけのワーカーの値 `~/.config/pjp/mq.host.toml`**: release 専用ワーカーの `cli`・`model`・`effort` を、共通の `mq.toml` と別の値にしたいホストは、
-  ホストの値に 3 つを組で書く（どれかが無ければ、評価か `dotfiles check` が止める）。書いていないホストは共通の `mq.toml` に従う。
+- **このホストだけのワーカーの値 `~/.config/pjp/mq.host.toml`**: release 専用ワーカーの CLI や強さを、共通の `mq.toml` と別の値にしたいホストは、ホストの値に
+  書く。`cli` は要る。強さは、書かない（共通の設定に従う）・`level`・`model` と `effort` の両方のどれか（ほかの組は、評価か `dotfiles check` が止める）。
+  書いていないホストは共通の `mq.toml` に従う。
 
   ```nix
   # dotfiles-private の nix/hosts/<user>@<hostname>.nix の modules
   dotfiles.mq.worker = {
-    cli = "claude";              # claude・agy・codex
-    model = "claude-opus-5-6";   # その CLI のモデル（"default" なら CLI の既定）
-    effort = "high";             # low・medium・high・xhigh・max
+    cli = "claude";                # claude・agy・codex
+    level = "L2";                  # L1〜L4。書かなければ共通の設定の level（無ければ L2）
+    # level の代わりに直に書くなら、2 つとも:
+    # model = "claude-opus-5-6";   # その CLI のモデル（"default" なら CLI の既定）
+    # effort = "high";             # low・medium・high・xhigh・max
   };
   ```
 

@@ -84,6 +84,17 @@ let
   # dotfiles の現在の版番号 (リポジトリ直下の VERSION と一致させる)
   currentVersion = import ../lib/version.nix;
 
+  # 書かなければ null になる option (type は、書いたときの値の型)
+  orNull =
+    option:
+    lib.mkOption (
+      option
+      // {
+        type = lib.types.nullOr option.type;
+        default = null;
+      }
+    );
+
   # やめた段の switch (ADR 057 の ② AI の道具・③ 個人の道具)。書いたホストは評価で止め、道具の switch を書くよう案内する
   removedTier =
     name: tools:
@@ -767,43 +778,34 @@ in
             example = "claude";
             description = "ワーカーに使う CLI。";
           };
-          level = lib.mkOption {
+          level = orNull {
             # dotfiles-ref.LINT.IfChange(agent-level-names)
-            type = lib.types.nullOr (
-              lib.types.enum [
-                "L1"
-                "L2"
-                "L3"
-                "L4"
-              ]
-            );
+            type = lib.types.enum [
+              "L1"
+              "L2"
+              "L3"
+              "L4"
+            ];
             # dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-core/src/agent_level.rs:agent-level-names, win/runner/src/host.rs:agent-level-names)
-            default = null;
             example = "L2";
             description = "性能レベル (弱い順に L1〜L4)。model と effort は、対応表 (`pjp agent level`) のその CLI の列から引く。";
           };
-          model = lib.mkOption {
+          model = orNull {
             # pjp mq の読み方 (空・- で始まる・空白・制御文字は不可) に、TOML の字の囲みを壊す " と \ を足して断る
-            type = lib.types.nullOr (
-              lib.types.strMatching ''[^-[:space:][:cntrl:]"\][^[:space:][:cntrl:]"\]*''
-            );
-            default = null;
+            type = lib.types.strMatching ''[^-[:space:][:cntrl:]"\][^[:space:][:cntrl:]"\]*'';
             example = "claude-opus-5-6";
             description = "その CLI に渡す model。`default` なら CLI の既定のモデル。";
           };
-          effort = lib.mkOption {
+          effort = orNull {
             # dotfiles-ref.LINT.IfChange(mq-worker-effort)
-            type = lib.types.nullOr (
-              lib.types.enum [
-                "low"
-                "medium"
-                "high"
-                "xhigh"
-                "max"
-              ]
-            );
+            type = lib.types.enum [
+              "low"
+              "medium"
+              "high"
+              "xhigh"
+              "max"
+            ];
             # dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/src/model.rs:mq-worker-effort, win/runner/src/host.rs:mq-worker-effort)
-            default = null;
             example = "high";
             description = "その CLI に渡す effort。";
           };
