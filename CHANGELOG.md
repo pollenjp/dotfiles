@@ -4,6 +4,24 @@
 
 ## Unreleased
 
+## 2.7.1 — 2026-12-28
+
+**反映のときにすること**
+
+- 反映は、Windows で `dotfiles --self-update apply --steps link-picker` (`dotfiles --self-update apply` でも同じ) です (#701)。
+  - `link-picker.exe` が動いていて入れ替えられないときは、開いている窓を閉じてから `Install-LinkPicker` を打ち直してください。システムトレイに常駐させている (設定 `tray` が `on`。既定は `off`) ときは、先にトレイのアイコンの右クリックメニューで終了してください (次のサインインでまた立ち上がります)。
+  - Linux・WSL・macOS での反映は不要です。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません。
+
+**変わったこと**
+
+- **Windows の `link-picker` の固定版を `0.1.5` から `0.1.6` へ更新しました (#701)。**
+  - `win/pins.json`: `tools.link-picker.releases` に `0.1.6` の `msi`・`zip`・`exe` の SHA-256 と MSI の `product_code` を追加し、`version` を `0.1.6` に更新しました (既存の `0.1.0`・`0.1.2`・`0.1.3`・`0.1.5` の行は維持)。
+  - `win/link-picker/Install-LinkPicker.Tests.ps1`: `0.1.6` のテストケースを追加し、`-Version` の既定値の期待を `0.1.6` に更新しました (UTF-8 BOM 維持)。
+  - `win/README.md`: `link-picker` の節の固定版の表記を `0.1.6` に更新し、設定の窓のボタンの名前を `0.1.6` の画面に合わせました (「登録を外す」→「登録を解除する」)。
+  - `win/link-picker/Install-LinkPicker.ps1`: コメントのみ変更し、`link-picker` の README の見出しの名前を `0.1.6` に合わせました (「コマンドで」→「コマンドで設定する」)。
+  - `link-picker` 側 (`0.1.6`) では、画面・コマンドの出力・README の日本語を Windows アプリで一般的な言い回しに直しています (例: 「選ぶ窓」→「選択ウィンドウ」、「やめる」→「キャンセル」)。英語の表示・コマンドと設定の名前・`--json` の出力・終了コード・動きおよび入れ方に変更はありません (`Install-LinkPicker.ps1` のコードと runner は変更なし)。
+
 ## 2.7.0 — 2026-12-28
 
 **反映のときにすること**
