@@ -4,6 +4,33 @@
 
 ## Unreleased
 
+## 2.10.0 — 2026-12-29
+
+**反映のときにすること**
+
+- 反映は、Windows で `dotfiles --self-update apply` です (#710・#711)。
+  - #711 の辞書反映だけなら、clone を最新にして `dotfiles apply --steps google-ime` でも反映できます。
+  - #710 の新設定 `[herdr]` (`coreAtLogon`・`denySshCoreStart`) は既定 off です。既にある PC では追加作業は不要です (手順の行が `hc-core-at-logon`・`hc-core-deny-ssh-start` の 2 つ増え、「使わない」と表示されます)。
+  - `[herdr]` を使う PC では、この版が入った後にホストの値へ `[herdr]` のキーを書き、`[runner] min_version` を `2.10.0` 以上にして `dotfiles --self-update apply` を流します (前の版の runner は知らないキーで止まります)。
+    - `coreAtLogon` が効くのは次のログオンからです。`denySshCoreStart` はすぐに効きます。
+    - SSH の会話から起きた core が動いている間は、`denySshCoreStart` は権限を付けずに ⚠ を出します。デスクトップにログオンし、管理者の PowerShell で `hc server stop`、普段の端末で `hc server start` を打ってから、もう一度 `dotfiles apply` を流してください。
+  - `denySshCoreStart` を有効にした PC では、だれもログオンしていない間はほかの PC の `hc` / `herdr-app` からつながりません (通常の SSH は使えます)。
+- Linux・WSL・macOS での反映は不要です (#710・#711)。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません。
+
+**変わったこと**
+
+- **Windows で `hc` の core (`herdr-core`) をログオンのときに普段の権限で起こし、SSH の会話からは起こせないようにする手順を、ホストの値 `[herdr]` で選んで有効化できるようにしました (#710)。**
+  - `win/runner/src/host.rs`: ホストの値に `[herdr]` セクション (`coreAtLogon`・`denySshCoreStart`、どの設定グループでも既定 off) を追加しました。`[tools] windowsHerdr` が off のホストで `true` にするとエラーで停止します。
+  - `win/runner/src/steps/hc_core_at_logon.rs` (手順 `hc-core-at-logon`、order 98): `coreAtLogon = true` のホストに、ログオン時に今のユーザーの普段の権限 (Interactive・Limited・優先度 4・窓なし) で core を起こすタスクを 1 つ置きます。未設定のホストでは、説明の印が一致するこの手順作成のタスクのみを削除します。
+  - `win/runner/src/steps/hc_core_deny_ssh_start.rs` (手順 `hc-core-deny-ssh-start`、order 98): `denySshCoreStart = true` のホストで、`hc` の状態のフォルダ (`%LOCALAPPDATA%\herdr-core\default`) に SSH の会話 (`NETWORK`) からの書き込み拒否を 1 つ付けます (起こすことだけが断られ、動いている core への接続は維持)。未設定のホストでは、記録と形が一致する場合のみ外します。別の `NETWORK` 権限・リンク・DACL 不在・錠ファイルの非継承・SSH 起動の core が稼働中の場合は触れずに ⚠ で知らせます。
+  - `win/herdr-app/Install-HerdrApp.ps1`: SSH の会話で `herdr-core.exe update --from` を実行し、core 起動の拒否 (`refusing to start an elevated` / `cannot open core (start )?lock`) だけで失敗して実行ファイルの差し替えが済んでいる場合は失敗にせず知らせるようにしました (`Install-HerdrApp.Tests.ps1` に試験を追加)。
+  - `.github/workflows/herdr-app-installers.yml`: 固定版の `hc` が状態のフォルダに書けない会話から core を起こせず稼働中 core にはつながる作りのままかを Windows で確かめる job `deny-start` (`win/herdr-app/Test-HerdrCoreDenyStart.ps1`) を追加しました。
+  - `nix/lib/host-summary/default.nix`: `[herdr]` の `coreAtLogon` / `denySshCoreStart` が `true` の行のみを出し、`windowsHerdr` が off なら停止するようにしました (`nix/tests/host-summary.nix` に試験を追加)。
+  - `win/README.md`・`nix/README.md`・`.claude/skills/pjp-dotfiles-deps/references/windows-pins.md`: ホストの値・手順の表・運用手順・CI の説明を更新しました。
+- **Windows の Google 日本語入力の公開ユーザー辞書に「あーきず → アーキ図」を追加しました (#711)。**
+  - `win/google-japanese-input/dictionaries/Public.tsv` の末尾に `あーきず` → `アーキ図` (品詞: `名詞`、コメント空) を 1 行追加しました。
+
 ## 2.9.1 — 2026-12-28
 
 **反映のときにすること**
