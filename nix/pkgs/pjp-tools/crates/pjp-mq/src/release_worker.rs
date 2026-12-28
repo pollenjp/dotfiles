@@ -2388,7 +2388,7 @@ default_effort = "medium"
 
     #[test]
     fn the_lower_of_effort_and_level_wins_and_the_name_follows() {
-        use WorkerEffort::{High, Low, Max, Medium};
+        use WorkerEffort::{High, Max, Medium};
 
         for (name, worker, hub, cli, want) in [
             (
@@ -2421,6 +2421,13 @@ default_effort = "medium"
                 "[child]\nmax_effort = \"medium\"\n",
                 WorkerCli::Agy,
                 ("gemini-4-carbon-medium", "medium"),
+            ),
+            (
+                "L1 の agy も、上限に名前を合わせる",
+                at_level(AgentLevel::L1),
+                "[child]\nmax_effort = \"medium\"\n",
+                WorkerCli::Agy,
+                ("gemini-helium-medium", "medium"),
             ),
             (
                 "既定のレベルから引いた model も、上限に合わせる",
@@ -2475,10 +2482,10 @@ default_effort = "medium"
             ),
             (
                 "直の effort が同じなら、そのまま",
-                with_effort(Low, at_level(AgentLevel::L1)),
+                with_effort(Medium, at_level(AgentLevel::L1)),
                 "",
                 WorkerCli::Codex,
-                ("gpt-6.3-astra", "low"),
+                ("gpt-6.2-sol", "medium"),
             ),
         ] {
             let w = resolved(&worker, hub, cli);

@@ -358,7 +358,8 @@ mod tests {
         for (level, cli, model, effort) in [
             (AgentLevel::L2, HubCli::Claude, "claude-opus-5-6", "high"),
             (AgentLevel::L4, HubCli::Agy, "gemini-4-carbon-high", "high"),
-            (AgentLevel::L1, HubCli::Codex, "gpt-6.3-astra", "low"),
+            (AgentLevel::L1, HubCli::Agy, "gemini-helium-high", "high"),
+            (AgentLevel::L1, HubCli::Codex, "gpt-6.2-sol", "medium"),
         ] {
             assert_eq!(t.get(level, cli).strength, pair(model, effort));
         }
@@ -554,6 +555,12 @@ mod tests {
                 pair("gemini-4-carbon-high", "high"),
                 "medium",
                 pair("gemini-4-carbon-medium", "medium"),
+            ),
+            (
+                HubCli::Agy,
+                pair("gemini-helium-high", "high"),
+                "medium",
+                pair("gemini-helium-medium", "medium"),
             ),
             (
                 HubCli::Agy,

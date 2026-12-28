@@ -1196,7 +1196,10 @@ fn bump_pr_release_worker_hub_toml_integration_and_default_level() {
     let argv2b = w2b.with(|s| s.runs[0].clone());
     assert!(
         argv2b.iter().any(|a| a == "codex")
-            && argv2b.iter().any(|a| a == "model_reasoning_effort=\"low\""),
+            && argv2b.windows(2).any(|p| p == ["--model", "gpt-6.2-sol"])
+            && argv2b
+                .iter()
+                .any(|a| a == "model_reasoning_effort=\"medium\""),
         "{argv2b:?}"
     );
     let log2b = std::fs::read_to_string(b2b.store.log_file(None).unwrap()).unwrap();

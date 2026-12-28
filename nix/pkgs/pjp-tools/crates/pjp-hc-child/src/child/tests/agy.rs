@@ -226,7 +226,7 @@ fn new_agy_clamps_effort_max_to_xhigh_and_keeps_xhigh() {
 fn new_agy_passes_model_and_effort_pairs() {
     // child-rules.md の 4 段階性能レベルの (model, effort) ペアが丸められずにそのまま argv と控えに渡る
     for (model, effort) in [
-        ("gemini-4-neon-medium", "medium"),
+        ("gemini-helium-high", "high"),
         ("gemini-4-neon-high", "high"),
         ("gemini-4-neon-xhigh", "xhigh"),
         ("gemini-4-carbon-high", "high"),
