@@ -3430,7 +3430,7 @@ impl<'a> Vocab<'a> {
                 if self.has_fix("text") {
                     msg.push_str("\n- 本文はファイルに書いて --body-file で渡すと、skill がそのファイルを確かめて印を付けられる");
                 }
-                msg.push_str("\n- public な repo への push は、不要な細かい push を避け、commit を手元に積んで PR を出すとき (と CI やレビューの直しを出すとき) にまとめて押す (印の無い push のたびに、検査の時間と費用がかかる。重い自動テストは CI に同じテストがあれば任せてよいが、語彙・秘密の確かめは各 push の前に毎回行う)");
+                msg.push_str("\n- public な repo への push は、不要な細かい push を避け、commit を手元に積んで PR を出すとき (と CI やレビューの直しを出すとき) にまとめて押す (印の無い push のたびに、検査の時間と費用がかかる。重いテストの全体は、CI で同じものが走るなら手元で流さず CI に任せ、語彙・秘密の確かめは各 push の前に毎回手元で行う)");
             }
             if self.has_fix("ask") {
                 msg.push_str(&format!(

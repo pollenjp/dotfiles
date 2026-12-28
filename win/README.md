@@ -1252,8 +1252,8 @@ dry-run では聞かない)。書き直すものが無ければ false を返す 
   そのファイルを変えても古い中身の exe が選ばれる。外のファイルは動くときに clone から読む (`runner/tests/embeds.rs` が見る)
 - C ランタイムは `runner/.cargo/config.toml` で静的にリンクする (MSVC の target だけ。環境変数 `RUSTFLAGS` を置くと無視される)。Release の exe の CI が
   `dumpbin /dependents` で確かめる
-- `win/runner` で `cargo fmt`・`cargo clippy --all-targets -- -D warnings`・`cargo test`。CI
-  ([`.github/workflows/win-runner.yml`](../.github/workflows/win-runner.yml)) は Linux と `windows-latest` (MSVC) で流す
+- `win/runner` で `cargo fmt`・`cargo clippy --all-targets -- -D warnings` と、直した所の `cargo test -- <試験の名前の一部>`。試験の全部は CI
+  ([`.github/workflows/win-runner.yml`](../.github/workflows/win-runner.yml)) が Linux と `windows-latest` (MSVC) で流す
 - WSL や Linux で build するには C のリンカ (`cc`) が要る。無ければ flake の nixpkgs の gcc を借りる:
   `nix shell --inputs-from ../../nix nixpkgs#gcc --command cargo test`
 - toolchain は `runner/rust-toolchain.toml` (1.99.1。claude-skills と同じ)、crate は `toml`・`serde_json`・`sha2`・`winquote` と、trait だけを使う `serde`
@@ -6581,7 +6581,7 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
    算出する (`Get-PjpdTreeHash`)
 2. `win/pins.json` の `tools.pjpd` (`releases.<版>` に `msi`・`zip`・`tree` を足し、古い版の行は入っている版を名前で出すために残す) と
    `version`・上の「今は」を新しい版にする。`Install-Pjpd.Tests.ps1` の表の値の行と既定値の行も更新する
-3. `pwsh -NoProfile -NonInteractive -File win/pjpd/Install-Pjpd.Tests.ps1` と `cargo test --locked --manifest-path win/runner/Cargo.toml` を流して PR を出す
+3. `pwsh -NoProfile -NonInteractive -File win/pjpd/Install-Pjpd.Tests.ps1` と `cargo test --locked --manifest-path win/runner/Cargo.toml -- pins pjpd` を流して PR を出す
 4. merge したら、Windows で `dotfiles --self-update apply` (手順 `pjpd`) を流す (`pjpd-app.exe` / `pjpd-open.exe` が動いていれば閉じてから)
 
 ### Install-Pjpd.ps1 を書くときの注意
