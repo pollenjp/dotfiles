@@ -458,10 +458,17 @@ let
             level = "L2";
           }) "[mq.worker]" == "agy・L2"
         && vOf (mq { cli = "codex"; }) "[mq.worker]" == "codex"
+        &&
+          vOf (mq {
+            cli = "claude";
+            account = "work";
+            level = "L3";
+          }) "[mq.worker]" == "claude・アカウント work・L3"
         && builtins.all (w: throws (mq w).extras) [
           (builtins.removeAttrs worker [ "cli" ])
           (builtins.removeAttrs worker [ "effort" ])
           (worker // { level = "L2"; })
+          (worker // { account = "claude-work"; })
         ]
         && !(builtins.any (x: hasInfix "[mq.worker]" x.k) allOnly.extras)
         &&

@@ -1102,8 +1102,8 @@ let
           v = toml.agents.prAssignee;
         }
         ++ lib.optional ((toml.mq or { }) ? worker) {
-          k = "pjp mq の release 専用ワーカーの CLI と強さ ([mq.worker])";
-          v = lib.concatMapStringsSep "・" (x: x.value) (
+          k = "pjp mq の release 専用ワーカーの CLI・アカウント・強さ ([mq.worker])";
+          v = lib.concatMapStringsSep "・" (x: lib.optionalString (x.name == "account") "アカウント " + x.value) (
             mqWorker.values "host-summary: ${name} の [mq.worker]" toml.mq.worker
           );
         }
