@@ -4,6 +4,24 @@
 
 ## Unreleased
 
+## 2.13.0 — 2026-12-30
+
+**反映のときにすること**
+
+- **Windows runner を使うホスト**: 反映は、Windows の PowerShell で `dotfiles --self-update apply` (VS Code のみなら `dotfiles --self-update apply --steps vscode`) です (#723)。
+  - 設定グループ `group = "all"` では既定で on、`almost`・`minimum` のホストで入れる場合はホスト設定の `[tools]` に `windowsVsCode = true` を明示してください。
+- **OpenTofu 層を使うホスト**: ホスト別 `main.tf` の `pilot_steps` に `"vscode"` を追加し (`almost`・`minimum` の場合は `tools = { windowsVsCode = true }` も追加)、`dotfiles check` / `dotfiles apply` を実行してください (#723)。
+- **Nix 側のホスト要約・設定文書**: Linux・WSL・macOS で `~/dotfiles/setup --self-update --update` を実行すると、`pjp-dotfiles-register-win-host` などの更新が反映されます (#723)。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません。
+
+**変わったこと**
+
+- **Windows に Visual Studio Code を winget (`Microsoft.VisualStudioCode`) でインストールする手順 `vscode` (道具の switch は `windowsVsCode`) と OpenTofu 層対応を追加しました (#723)。**
+  - `win/runner/src/steps/ensure.rs`: `SPECS` に `winget_app!("vscode", "windowsVsCode", "Visual Studio Code", "Microsoft.VisualStudioCode", uac: false, reboot: false)` を追加しました (winget 既定の `user` スコープで入るため UAC なし。VS Code 自身の自動更新に任せるため版は固定せず、インストールのみを対象とし `settings.json` や拡張機能の同期は含めません)。`steps/mod.rs`・`host.rs`・`steps/tofu.rs` の手順一覧・道具一覧・OpenTofu 契約テストを追従しました。
+  - `nix/lib/groups.nix`: `runnerOnlyTools` に `windowsVsCode` を `allOnly = true` (`all` のみ既定 on、`almost`・`minimum` では既定 off) として追加し、`win/runner/groups.json` と `nix/groups.md` を再生成しました。`allOnly` の道具を列挙する記述 (`nix/lib/host-summary/default.nix`・`nix/lib/group-examples.nix`・`nix/home/options.nix`) とテスト (`nix/tests/groups.nix`・`nix/tests/host-summary.nix`) も更新しました。
+  - `win/tofu/modules/base/locals.tf`: `supported_pilot_steps`・`step_gates`・`winget_package_specs` に `"vscode"` (`Microsoft.VisualStudioCode`, `version = null`, `source = "winget"`, `scope = ""`) を追加し、`tests/base.tftest.hcl` に `all` / `almost` / `minimum` と `tools = { windowsVsCode = true }` 上書きの検証を追加しました。
+  - `win/README.md`・`nix/README.md`・`nix/files/claude/skills/pjp-dotfiles-register-win-host/SKILL.md`: 手順一覧・winget アプリ一覧・`allOnly` の説明・OpenTofu `pilot_steps` の表を更新しました。
+
 ## 2.12.2 — 2026-12-29
 
 **反映のときにすること**
