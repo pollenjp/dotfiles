@@ -4,6 +4,22 @@
 
 ## Unreleased
 
+## 2.12.2 — 2026-12-29
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です (#720)。設定の書き換えは要りません。
+- この版 (`v2.12.2`) の tag を打つ時点では、まだ前の版の `pjp mq` が動くため、既定の branch の CI が終わってから tag が付いているかを手で確かめてください。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません。
+
+**変わったこと**
+
+- **`pjp mq` で、順番待ち (`concurrency`) の workflow の run も済むまで待ってから、tag の作成と PR の merge を進めるように修正しました (#720)。**
+  - `nix/pkgs/pjp-tools/crates/pjp-mq/src/observe.rs`: 同じ 1 回の GraphQL 問い合わせに `checkSuites` を追加し、check のまとめ (`statusCheckRollup`) にまだ現れない workflow の run (順番待ち・job の合間・job を出さずに終わったもの) を `<workflow> / 順番待ち`・`<workflow> / 取り消し` のような名前の check 1 つとして数えるようにしました。始まる前の取り消しや workflow の誤りで始まらなかった run は失敗した check と同じに扱い、第 1 親がそうなっていれば同じ tree の近道 (`skip_main_ci_on_same_tree`) は使いません。
+  - GitHub が commit の合否に入れるイベントの run だけを対象にし (`schedule`・`workflow_run`・`workflow_dispatch` などや、Actions でない app の check suite は待たない)、`pull_request_target` の run は済むのを待つだけで job を出さずに終わっても失敗扱いにしません。終了済みの run は同じ workflow・イベントの最後のものだけを見て、check や run が 100 件を超えて読み切れない場合は通さずに会話へ返します。
+  - `nix/pkgs/pjp-tools/crates/pjp-mq/src/decide.rs`: 既定の branch の先頭は、作成から 60 秒間は push の workflow run が出そろうのを待つようにし、承認した PR・版上げ PR の merge 判定にも同じ待ち方を適用しました。
+  - `nix/README.md` の「pjp mq」に「CI の待ち方」を追記し、`nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml` の `advisory_checks` の説明を合わせ、`decide/tests.rs`・`execute/tests.rs`・`testutil.rs` に回帰テストを追加しました。
+
 ## 2.12.1 — 2026-12-29
 
 **反映のときにすること**
