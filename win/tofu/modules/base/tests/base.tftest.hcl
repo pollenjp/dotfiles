@@ -25,6 +25,11 @@ run "minimum_defaults_leave_pilots_inactive" {
   }
 
   assert {
+    condition     = output.effective_tools["windowsOneDriveRemoval"] == false
+    error_message = "minimum グループで windowsOneDriveRemoval は false のはず"
+  }
+
+  assert {
     condition     = length(output.supported_pilot_steps) == 40
     error_message = "supported_pilot_steps は 40 件のはず"
   }
@@ -405,6 +410,11 @@ run "pilot_cua_driver_creates_binary_path_and_manifest_in_all_group" {
   }
 
   assert {
+    condition     = output.effective_tools["windowsOneDriveRemoval"] == true
+    error_message = "all グループで windowsOneDriveRemoval は true のはず"
+  }
+
+  assert {
     condition = (
       length(windotfiles_release_binary.cua_driver) == 1
       && can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", windotfiles_release_binary.cua_driver[0].version))
@@ -675,6 +685,11 @@ run "phase3c_msi_packages_on_by_default_in_almost_group" {
   assert {
     condition     = output.active_pilot_steps == tolist(["ask-reason", "link-picker", "pjpd"])
     error_message = "almost では ask-reason・link-picker・pjpd が既定で on、all だけの cua-driver は off のはず"
+  }
+
+  assert {
+    condition     = output.effective_tools["windowsOneDriveRemoval"] == false
+    error_message = "almost グループで all だけの windowsOneDriveRemoval は false のはず"
   }
 
   assert {

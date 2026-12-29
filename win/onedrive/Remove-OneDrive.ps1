@@ -5,7 +5,7 @@ Windows の OneDrive を外す (winget の Microsoft.OneDrive を uninstall す�
 
 .DESCRIPTION
 dotfiles の win/onedrive/Remove-OneDrive.ps1 を %USERPROFILE%\.config\powershell\ へ配り、PowerShell では dotfiles.ps1 の Remove-OneDrive
-から呼ぶ (win/README.md の「OneDrive を外す」)。runner の手順 onedrive-removal が流す (道具の switch windowsOneDriveRemoval)。
+から呼ぶ (win/README.md の「OneDrive を外す」)。runner の手順 onedrive-removal が流す (道具の switch windowsOneDriveRemoval。既定はグループ all のみ on、almost・minimum では off)。
 
   - 入っているかは OneDrive.exe の置き場所で見る (このユーザーの %LOCALAPPDATA%\Microsoft\OneDrive・PC 全体の Program Files\Microsoft OneDrive)
   - リンクしているかは HKCU\Software\Microsoft\OneDrive\Accounts の下の UserFolder (同期するフォルダー) で、フォルダーのバックアップ

@@ -287,7 +287,7 @@ pub const SPECS: &[EnsureSpec] = &[
             "[段 1: コマンド] 入れるには PowerShell で Install-WingetApp -Id AgileBits.1Password.CLI -Command op を打つか、dotfiles apply --steps op-cli を流し直す (昇格した PowerShell では winget が portable を入れない。普通の PowerShell で流す)",
         ],
     },
-    // Windows の設定 (新しい PC の手順の手作業を移したもの。alt-tab はどのホストでも (Gate::Always)、ほかは道具の switch が all で on、minimum では off)。
+    // Windows の設定 (新しい PC の手順の手作業を移したもの。alt-tab はどのホストでも (Gate::Always)、windowsOneDriveRemoval は all だけ既定 on (almost・minimum では off)、ほかは almost・all で既定 on・minimum では off)。
     // 差があれば 1 を返し、締めの行が「→ <command> で揃える」なら apply が引数なし (と手順ごとの引数) で揃える
     //
     // Alt+Tab に Microsoft Edge のタブを表示しない設定 (HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced の
@@ -2045,6 +2045,32 @@ mod tests {
             assert_eq!(s.order, 99, "{id}");
             assert!(!s.sync_notice.is_empty(), "{id}");
         }
+        // onedrive-removal は all だけ既定 on (almost・minimum では off。明示すれば on)
+        let groups = Groups::embedded().unwrap();
+        let onedrive = spec("onedrive-removal");
+        let host_of =
+            |toml: &str| crate::host::parse(toml, Path::new("h.toml"), groups.clone()).unwrap();
+        assert!(onedrive.gate.off_reason(&host_of("")).is_some());
+        assert!(
+            onedrive
+                .gate
+                .off_reason(&host_of("group = \"almost\"\n"))
+                .is_some()
+        );
+        assert!(
+            onedrive
+                .gate
+                .off_reason(&host_of("group = \"all\"\n"))
+                .is_none()
+        );
+        assert!(
+            onedrive
+                .gate
+                .off_reason(&host_of(
+                    "group = \"almost\"\n[tools]\nwindowsOneDriveRemoval = true\n"
+                ))
+                .is_none()
+        );
     }
 
     /// wsl: ホストの値の [wsl] (書かなければ Ubuntu-24.04 を u24 で) を渡し、3 (入っていない) は -IfMissing で入れる (UAC を先に知らせる)。
