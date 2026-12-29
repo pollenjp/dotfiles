@@ -6396,6 +6396,20 @@ pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|a
 
 - **merge**: 承認の順に 1 本ずつ。check を待つ PR は、後ろの進められる PR が追い越す。merge するのは承認したときの head のままの PR だけで、
   後から push された PR は聞き直しになる。競合した・check が落ちた PR はすぐ会話に返し、ほかを待たせない
+- **CI の待ち方**: merge と機械の release は、見る commit の check が全部通り、Actions の run も全部済むまで待つ。見る commit は、merge なら PR の head、
+  release なら既定の branch の先頭（同じ tree の近道が使えるときは、版上げ PR の head と第 1 親）。run も見るのは、順番待ち（`concurrency`）の run が、
+  job を出すまで check に現れず、GitHub の check のまとめ（`statusCheckRollup`）では、先に済んだ check だけで通って見えるため
+  <!-- dotfiles-ref.LINT.IfChange(mq-run-states) -->
+  - check に現れない run は、`<workflow> / 順番待ち` のような名前の check 1 つとして数える（ほかに `実行中`・`取り消し`・`承認待ち`・`失敗`）。job を出さずに
+    終わった run（始まる前の取り消し・workflow の誤り）は、落ちた check と同じに扱う
+  <!-- dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/src/observe.rs:mq-run-states, nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml:mq-run-states) -->
+  - 数えるのは、GitHub が commit の合否に入れるイベント（`push`・`pull_request` など）の run だけ。`schedule`・`workflow_run`・`workflow_dispatch` などの
+    run と、Actions でない app の check suite は待たない。`pull_request_target` の run は、済むのを待つだけで、job を出さずに終わっても落ちたとはみない
+    （workflow が base の側のものなので）
+  <!-- dotfiles-ref.LINT.IfChange(mq-head-runs-secs) -->
+  - 既定の branch の先頭は、できてから 60 秒は、run がまだ並びきっていないとみて待つ
+  <!-- dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/src/decide.rs:mq-head-runs-secs) -->
+  - check か run が 100 件を超えて全部は読めなければ、通さずに会話へ返す。いつまでも済まない run は、承認の期限まで待って知らせる
 <!-- dotfiles-ref.LINT.IfChange(mq-release-rules) -->
 - **release**: 「まとめて出す」（`submit release`）は、続く依頼が 60 秒無ければ、最新の main で 1 回だけ出す。check を待つ承認済みの PR が
   あれば最初の merge（前に merge した PR なら依頼）から 15 分まで待つ（`pjp mq flush` で待たずに出す）。「単独で今すぐ出す」（`--mode now`）は

@@ -16,7 +16,11 @@ schema = 1
 mode = "delegate"
 # merge の方法 (merge・squash・rebase)。書かなければ GitHub の既定
 # method = "squash"
-# 落ちていても merge を止めない check (`<workflow> / <名前>` か `<名前>`)。ここに無い check は、1 つでも落ちていれば merge しない
+# 落ちていても merge を止めない check (`<workflow> / <名前>` か `<名前>`)。ここに無い check は、1 つでも落ちていれば merge しない。
+# dotfiles-ref.LINT.IfChange(mq-run-states)
+# job をまだ出していない・出さずに終わった workflow の run は、`<workflow> / 順番待ち`・`<workflow> / 取り消し` のような名前の check 1 つとして数える。
+# どの check が出るか分からないので、ここに書いた check の workflow のものでも待つ (それも止めないなら、その名前も書く)
+# dotfiles-ref.LINT.ThenChange(nix/README.md:mq-run-states, nix/pkgs/pjp-tools/crates/pjp-mq/src/observe.rs:mq-run-states)
 advisory_checks = []
 # check が 1 つも報告されない PR も、mechanical で merge してよいか (false なら会話に番を渡す)
 allow_no_checks = false
