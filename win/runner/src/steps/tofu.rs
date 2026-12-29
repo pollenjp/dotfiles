@@ -64,6 +64,7 @@ pub const SUPPORTED_PILOT_STEPS: &[&str] = &[
     "terminal",
     "thorium",
     "treesize",
+    "vscode",
 ];
 // dotfiles-ref.LINT.ThenChange(win/tofu/modules/base/locals.tf:supported-pilot-steps)
 
@@ -2627,7 +2628,7 @@ module "base" {
     #[test]
     fn supported_pilot_steps_match_base_module_and_runner_contracts() {
         // 1. SUPPORTED_PILOT_STEPS 自体の昇順ソート・重複なし・件数
-        assert_eq!(SUPPORTED_PILOT_STEPS.len(), 40);
+        assert_eq!(SUPPORTED_PILOT_STEPS.len(), 41);
         for pair in SUPPORTED_PILOT_STEPS.windows(2) {
             assert!(
                 pair[0] < pair[1],
@@ -2787,6 +2788,7 @@ module "base" {
             ("gemini-desktop", "Google.GeminiDesktop", None),
             ("treesize", "JAMSoftware.TreeSize.Free", None),
             ("line", "XPFCC4CD725961", Some("msstore")),
+            ("vscode", "Microsoft.VisualStudioCode", None),
         ];
         for (id, pkg_id, src_opt) in unpinned_winget {
             let spec = crate::steps::ensure::SPECS

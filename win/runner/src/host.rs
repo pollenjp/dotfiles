@@ -2676,7 +2676,7 @@ pub fn parse_with_version(
 mod tests {
     //! ## 確かめること
     //!
-    //! - 埋めた groups.json が読め、グループは minimum・almost・all の 3 つ。runner が読む道具は、minimum では全部 off、almost は windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval だけ off でほかは on、all では全部 on
+    //! - 埋めた groups.json が読め、グループは minimum・almost・all の 3 つ。runner が読む道具は、minimum では全部 off、almost は windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval・windowsVsCode だけ off でほかは on、all では全部 on
     //! - group を書かなければ minimum、上書きはグループの既定より先に効く
     //! - [runner] enable はやめた設定: 値によらず読めて、知らせ (retired) を 1 つ足す。[runner] の min_version は今までどおり、知らないキーは誤り
     //! - 前のグループの名前 (personal・company・client) は、書き直し方 (group = "minimum" と [tools]) を案内して止まる
@@ -2725,7 +2725,7 @@ mod tests {
     }
 
     /// runner が手順の gate で読む道具 (Nix の lib/groups.nix の runnerTools と同じ。最後の pjpPrivateRepos・windowsGh は runner だけが読む道具)
-    const RUNNER_TOOLS: [&str; 53] = [
+    const RUNNER_TOOLS: [&str; 54] = [
         "windowsClaudeCode",
         "windowsHerdr",
         "windowsT3Code",
@@ -2767,6 +2767,7 @@ mod tests {
         "windowsRufus",
         "windowsTreeSize",
         "windowsLine",
+        "windowsVsCode",
         "windowsGoogleDrive",
         "windowsGeminiDesktop",
         "windowsPower",
@@ -2789,12 +2790,15 @@ mod tests {
         let tool =
             |group: &str, key: &str| host(&format!("group = \"{group}\"")).unwrap().tool(key);
         // グループは道具の集合: runner が読む道具は minimum に入らず (使うホストが [tools] に書く。Windows の Chrome (windowsChrome) も)、
-        // almost には windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval を除く全部が入り、all には全部入る
+        // almost には windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval・windowsVsCode を除く全部が入り、all には全部入る
         for key in RUNNER_TOOLS {
             assert!(!tool("minimum", key), "{key}");
             if matches!(
                 key,
-                "windowsClaudeDesktop" | "windowsCuaDriver" | "windowsOneDriveRemoval"
+                "windowsClaudeDesktop"
+                    | "windowsCuaDriver"
+                    | "windowsOneDriveRemoval"
+                    | "windowsVsCode"
             ) {
                 assert!(!tool("almost", key), "{key}");
             } else {
