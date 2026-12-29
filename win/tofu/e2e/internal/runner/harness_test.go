@@ -128,3 +128,24 @@ func TestBuildIsolatedEnvAndOverlayCopy(t *testing.T) {
 		t.Fatalf("expected different SHA-256 after overlay append, both %s", h1)
 	}
 }
+
+func TestExtractBaseModuleSourceIgnoresRequiredProviders(t *testing.T) {
+	tf := `terraform {
+  required_providers {
+    windotfiles = {
+      source  = "registry.opentofu.org/pollenjp/windotfiles"
+      version = "0.1.0"
+    }
+  }
+}
+
+module "base" {
+  source         = "../../../../dotfiles/dotfiles/win/tofu/modules/base"
+  repo_root      = "D:/a/dotfiles/dotfiles"
+}
+`
+	got, ok := extractBaseModuleSource(tf)
+	if !ok || got != "../../../../dotfiles/dotfiles/win/tofu/modules/base" {
+		t.Fatalf("extractBaseModuleSource = (%q, %v), want relative base module path", got, ok)
+	}
+}

@@ -15,9 +15,17 @@ import (
 )
 
 var (
-	moduleSourceAttrRe = regexp.MustCompile(`(?m)^\s*source\s*=\s*"([^"]+)"`)
+	baseModuleSourceRe = regexp.MustCompile(`(?s)module\s+"base"\s*\{[^}]*?\bsource\s*=\s*"([^"]+)"`)
 	winDrivePrefixRe   = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 )
+
+func extractBaseModuleSource(mainTF string) (string, bool) {
+	m := baseModuleSourceRe.FindStringSubmatch(mainTF)
+	if len(m) < 2 {
+		return "", false
+	}
+	return m[1], true
+}
 
 // T1: 基盤導入・冪等性
 func runT1(ctx context.Context, c *CaseContext) error {
@@ -53,11 +61,10 @@ func runT1(ctx context.Context, c *CaseContext) error {
 	if err != nil {
 		return fmt.Errorf("read generated main.tf %s: %w", mainTFPath, err)
 	}
-	m := moduleSourceAttrRe.FindStringSubmatch(string(rawTF))
-	if len(m) < 2 {
-		return fmt.Errorf("generated main.tf missing module source attribute:\n%s", string(rawTF))
+	gotSource, ok := extractBaseModuleSource(string(rawTF))
+	if !ok {
+		return fmt.Errorf("generated main.tf missing module \"base\" source attribute:\n%s", string(rawTF))
 	}
-	gotSource := m[1]
 	if winDrivePrefixRe.MatchString(gotSource) {
 		return fmt.Errorf("generated main.tf used raw Windows drive path in module.source: %q", gotSource)
 	}
