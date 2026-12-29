@@ -318,7 +318,7 @@ hint = "PowerShell で Set-Utf8Locale -Check を打つと、既定の文字コ�
 [[files]]
 src = "onedrive/Remove-OneDrive.ps1"
 dst = "%USERPROFILE%/.config/powershell/Remove-OneDrive.ps1"
-hint = "PowerShell で Remove-OneDrive -Check を打つと、OneDrive が入っているか・リンクしているかが分かる (runner の dotfiles apply が外すのはホストの値の [tools] windowsOneDriveRemoval が on のマシンだけで、リンクしていれば外さない)"
+hint = "PowerShell で Remove-OneDrive -Check を打つと、OneDrive が入っているか・リンクしているかが分かる (runner の dotfiles apply が外すのはホストの値の [tools] windowsOneDriveRemoval が on のマシン (既定はグループ all だけ on、almost・minimum では off) だけで、リンクしていれば外さない)"
 
 [[files]]
 src = "wsl/Install-Wsl.ps1"

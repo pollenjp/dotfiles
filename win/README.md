@@ -59,7 +59,7 @@ PowerShell の `Install-*`。
 | `power/Set-Power.ps1` | `%USERPROFILE%\.config\powershell\Set-Power.ps1` | 電源 (電源につないだときの画面を消す・スリープ・休止状態までの時間) とスクリーンセーバーを、渡した値 (runner はホストの値の `[power]`) に揃える (管理者の権限は要らない)。PowerShell の `Set-Power` から呼ぶ。揃えるのは runner の `power` で、ホストの値の `[tools] windowsPower` が on (all で on) のマシンだけ ([後述](#電源とスクリーンセーバー)) |
 | `google-japanese-input/Set-GoogleImeOnly.ps1` | `%USERPROFILE%\.config\powershell\Set-GoogleImeOnly.ps1` | 言語の一覧の日本語の入力方式を Google 日本語入力だけにする (Microsoft IME を外す。Google 日本語入力が入っていなければ外さない)。PowerShell の `Set-GoogleImeOnly` から呼ぶ。揃えるのは runner の `google-ime-only` で、`[tools] windowsGoogleImeOnly` が on (all で on) のマシンだけ ([後述](#microsoft-ime-を外す)) |
 | `utf8-locale/Set-Utf8Locale.ps1` | `%USERPROFILE%\.config\powershell\Set-Utf8Locale.ps1` | 既定の文字コード (システム ロケールの ACP・OEMCP・MACCP) を UTF-8 (65001) にする (HKLM。UAC の確認が 1 回出る。効くのは再起動の後)。PowerShell の `Set-Utf8Locale` から呼ぶ。揃えるのは runner の `utf8-locale` で、`[tools] windowsUtf8Locale` が on (all で on) のマシンだけ ([後述](#utf-8-の既定の文字コード)) |
-| `onedrive/Remove-OneDrive.ps1` | `%USERPROFILE%\.config\powershell\Remove-OneDrive.ps1` | このユーザーに入った OneDrive を外す (winget uninstall。アカウントをリンクしている・フォルダーをバックアップしている・PC 全体に入っているときは外さずに知らせる)。PowerShell の `Remove-OneDrive` から呼ぶ。外すのは runner の `onedrive-removal` で、`[tools] windowsOneDriveRemoval` が on (all で on) のマシンだけ ([後述](#onedrive-を外す)) |
+| `onedrive/Remove-OneDrive.ps1` | `%USERPROFILE%\.config\powershell\Remove-OneDrive.ps1` | このユーザーに入った OneDrive を外す (winget uninstall。アカウントをリンクしている・フォルダーをバックアップしている・PC 全体に入っているときは外さずに知らせる)。PowerShell の `Remove-OneDrive` から呼ぶ。外すのは runner の `onedrive-removal` で、`[tools] windowsOneDriveRemoval` が on (グループ `all` のみ既定 on、`almost`・`minimum` では off) のマシンだけ ([後述](#onedrive-を外す)) |
 | `wsl/Install-Wsl.ps1` | `%USERPROFILE%\.config\powershell\Install-Wsl.ps1` | WSL と distro (runner はホストの値の `[wsl]`。既定は `Ubuntu-24.04` を `u24` の名前で) が入っていなければ入れる (WSL の機能は UAC の確認が出て、効くのは再起動の後。distro は `--no-launch` で入れ、初めてのユーザーは手で作る)。PowerShell の `Install-Wsl` から呼ぶ。入れるのは runner の `wsl` で、`[tools] windowsWsl` が on (all で on) のマシンだけ ([後述](#wsl)) |
 | `privacy/Set-Privacy.ps1` | `%USERPROFILE%\.config\powershell\Set-Privacy.ps1` | プライバシーの設定 (新しい PC のセットアップの「デバイスのプライバシー設定の選択」で選ぶものと、オンライン音声認識) を共有しない側に揃える (このユーザーの値は HKCU。PC 全体の値は HKLM で、UAC の確認が 1 回出る。組織の管理で決まっている値は書かない)。PowerShell の `Set-Privacy` から呼ぶ。揃えるのは runner の `privacy-user`・`privacy-machine` で、`[tools] windowsPrivacy` が on (all で on) のマシンだけ ([後述](#プライバシーの設定)) |
 | `alt-tab/Set-AltTab.ps1` | `%USERPROFILE%\.config\powershell\Set-AltTab.ps1` | Alt+Tab に Microsoft Edge のタブを表示しない設定 (`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced` の `MultiTaskingAltTabFilter` = `3`) に揃える (管理者の権限は要らない。組織の管理で決まっている値は書かない)。PowerShell の `Set-AltTab` から呼ぶ。揃えるのは runner の `alt-tab` (いつも。minimum でも) ([後述](#alttab-のタブ表示)) |
@@ -934,7 +934,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   `op-reason` の on/off の `onePassword`、SSH の中継の `opReasonSshRelay`、runner だけが読む `pjpPrivateRepos`・`windowsGh`)。知らないキー・名前・`sshRelayMode` / `installMethod` / `powershellEntry` の知らない値・`[linkPicker]` の知らない値 (zip で `desktopShortcut`・`userPath` を true にしたものも)・`[pjpd]` の知らない値・`authorizedKeys` の読めない値・
   `allowUsers`・`allowFrom` の書けない値・`[sshd.tailnetTcpPorts]` の書けないポートと送り元・`[mq.worker]` の書けない値と組 (`cli` が無い・アカウントの名前の形でない `account`・`level` と `model` か `effort`・`model` と `effort` の片方だけ) は runner が止める (終了コード 2)
 - 道具の既定は設定グループで決まる (dotfiles-private の ADR 109)。グループは道具の集合で、`minimum` (既定) では runner が使う道具は全部 false、
-  `almost` では `all` だけの道具 (`windowsClaudeDesktop`・`windowsCuaDriver`) だけ false で残りは全部 true、`all` では全部 true。ほとんどのホストは `group = "minimum"` にして、使う道具を `[tools]` に 1 つずつ `true` で書く (何に頼っているかが TOML で分かる)。`all` だけの道具を入れずに他の全部を入れたい PC は `group = "almost"` を選ぶ。
+  `almost` では `all` だけの道具 (`windowsClaudeDesktop`・`windowsCuaDriver`・`windowsOneDriveRemoval`) だけ false で残りは全部 true、`all` では全部 true。ほとんどのホストは `group = "minimum"` にして、使う道具を `[tools]` に 1 つずつ `true` で書く (何に頼っているかが TOML で分かる)。`all` だけの道具を入れずに他の全部を入れたい PC は `group = "almost"` を選ぶ。
   前のグループ (`personal`・`company`・`client`) は、書き直すよう案内して runner が止める (終了コード 2)。前と同じにする行は、`personal` なら
   `windowsClaudeCode`・`windowsHerdr`・`windowsNtn`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`privateSkills`・`herdrHub`・`gitIdentity`、
   `company` なら `windowsClaudeCode`・`windowsHerdr` と、足していた道具 ([`nix/README.md` の「前のグループから移す」](../nix/README.md#前のグループから移す))
@@ -1025,8 +1025,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   アプリは `false` で書く。1Password CLI (`op`) は、別の switch を持たず `onePassword`
   (op-reason と同じ。WSL の op の wrapper が Windows の `op.exe` を起こす) で入れる ([後述](#winget-のアプリ))。`windowsDiscord` は、Discord の
   自動起動とシステムトレイへの最小化を off にする手順 `discord-settings` も on/off する ([後述](#discord-の自動起動とトレイ))
-- Windows の設定の switch (`windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsOneDriveRemoval`・`windowsPrivacy`) も all で on、minimum では off
-  (新しい PC の手順の手作業を移したもの)。`windowsUtf8Locale` は揃えるときに
+- Windows の設定の switch (`windowsPower`・`windowsGoogleImeOnly`・`windowsUtf8Locale`・`windowsPrivacy`) は `almost`・`all` で on、`minimum` では off (`windowsOneDriveRemoval` のみグループ `all` だけで既定 on、`almost`・`minimum` では off。いずれも新しい PC の手順の手作業を移したもの)。`windowsUtf8Locale` は揃えるときに
   UAC の確認が出て、効くのは再起動の後 (runner は再起動しない)。`windowsPrivacy` は、PC 全体の値 (`privacy-machine`) を揃えるときに UAC の確認が出る。電源の値は `[power]` (書かなければ画面を消すのは 120 分後・スリープは
   300 分後・休止状態にしない・スクリーンセーバーなし。分は 0〜10080 の整数で、ほかの値・知らないキーは runner が止める)。[電源とスクリーンセーバー](#電源とスクリーンセーバー)・
   [Microsoft IME を外す](#microsoft-ime-を外す)・[UTF-8 の既定の文字コード](#utf-8-の既定の文字コード)・[OneDrive を外す](#onedrive-を外す)・
@@ -5558,7 +5557,7 @@ all で on) が流す。
 ## OneDrive を外す
 
 `onedrive/Remove-OneDrive.ps1` は、OneDrive が入っていれば外す (`winget uninstall --id Microsoft.OneDrive`)。runner の手順 `onedrive-removal` (道具の switch
-`windowsOneDriveRemoval`。all で on) が流す。
+`windowsOneDriveRemoval`。グループ `all` のみ既定 on、`almost`・`minimum` では off。`almost`・`minimum` のホストで流すなら `[tools]` に `windowsOneDriveRemoval = true` を書く) が流す。
 
 - 入っているかは `OneDrive.exe` の置き場所 (このユーザーの `%LOCALAPPDATA%\Microsoft\OneDrive\`・PC 全体の `Program Files\Microsoft OneDrive\`) で見る
 - **リンクしていれば外さない。** アカウントをリンクしている (`HKCU\Software\Microsoft\OneDrive\Accounts` の下の `UserFolder`) か、フォルダーのバックアップ
@@ -8273,7 +8272,7 @@ Cua Driver ([trycua/cua](https://github.com/trycua/cua) の `cua-driver-rs`、MI
 `docs/superpowers/specs/2026-12-20-win-cua-driver-mcp-design.md`・`docs/adr/168_win_cua_driver_mcp_*`)。
 
 - 入れて揃えるのはホストの値の `[tools] windowsCuaDriver = true` のマシンだけ。既定は設定グループ `all` のみ `true` で、`almost`・`minimum` では `false`。
-  `all` だけの道具 (ほかに `windowsClaudeDesktop`) を入れずに他の全部を入れたい PC は `group = "almost"` を選ぶ ([ホストの値](#ホストの値))
+  `all` だけの道具 (ほかに `windowsClaudeDesktop`・`windowsOneDriveRemoval`) を入れずに他の全部を入れたい PC は `group = "almost"` を選ぶ ([ホストの値](#ホストの値))
 - 固定した版は `win/pins.json` の `tools.cua-driver` (`version` は今は `0.73.7`、`releases.<版>.zip` に SHA-256)。
   GitHub の Release (`cua-driver-rs-v<版>` の `cua-driver-rs-<版>-windows-x86_64-binary.zip`) を落として SHA-256 を検証し、
   6 ファイル (`cua-driver.exe`・`cua-driver-uia.exe`・`cua-cursor-theme.exe`・`cua_driver_sdk.dll`・`cua_driver_node_runtime.node`・`cua_driver_abi.h`) を
