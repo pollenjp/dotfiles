@@ -1,4 +1,4 @@
-//! mise-tools (order 98): mise で全体に入れる道具 (`win/mise/dotfiles-tools.toml` の `[tools]`。bottom・go・node) を、固定した版で入れる。Windows にしか
+//! mise-tools (order 98): mise で全体に入れる道具 (`win/mise/dotfiles-tools.toml` の `[tools]`。bottom・go・jq・node) を、固定した版で入れる。Windows にしか
 //! 無い手順で、mise を入れるのは ps1 の手順 mise (order 97。`Install-Mise.ps1`)、`dotfiles-tools.toml` を mise の conf.d に置くのは手順 files
 //! (order 90)。
 //!
@@ -45,7 +45,7 @@ const QUERY_SECS: u64 = 60;
 /// `mise install` を待つ上限 (go は落として解くのに 20 秒ほど)
 const INSTALL_SECS: u64 = 900;
 /// 入れた後の ※ の行
-pub const INSTALLED_NOTE: &str = "shims (mise-shims-path がユーザーの PATH の頭に置く) から引ける。新しく開く端末で node -v・go version・btm --version などを打って確かめる (mise.toml で別の版を決めたディレクトリでは、その版になる)";
+pub const INSTALLED_NOTE: &str = "shims (mise-shims-path がユーザーの PATH の頭に置く) から引ける。新しく開く端末で node -v・go version・jq --version・btm --version などを打って確かめる (mise.toml で別の版を決めたディレクトリでは、その版になる)";
 
 pub struct MiseTools;
 
@@ -54,7 +54,7 @@ impl Step for MiseTools {
         StepInfo {
             id: ID,
             order: 98,
-            title: "mise で全体に入れる道具 (win/mise/dotfiles-tools.toml の bottom・go・node など) を固定した版で入れる",
+            title: "mise で全体に入れる道具 (win/mise/dotfiles-tools.toml の bottom・go・jq・node など) を固定した版で入れる",
             gate: Gate::Always,
             ported: true,
         }
@@ -677,7 +677,7 @@ mod tests {
     fn real_repo_tools_are_pinned_and_deployed_to_the_mise_conf_d() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
         let tools = read_tools(&repo.join("win").join("mise").join("dotfiles-tools.toml")).unwrap();
-        for want in ["bottom", "go", "node"] {
+        for want in ["bottom", "go", "jq", "node"] {
             assert!(
                 tools.iter().any(|(n, _)| n == want),
                 "{want} を入れる: {tools:?}"
