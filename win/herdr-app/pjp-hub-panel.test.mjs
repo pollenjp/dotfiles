@@ -2383,6 +2383,28 @@ test("欄の検査: skill の雛形 (assets/panel/sections.json) は誤りも警
   assert.deepEqual(pc.checkPanel(PANEL_SCHEMA, sample).map(pc.problemLine), []);
 });
 
+// 段 merge に書く選択肢の字の源は panel-steps.md の表で、panel.md の例はその写し。字がずれると、ハブが何を承認されたかを読み違える。mod は
+// 形の違う選択肢を黙って捨てるので、表の字が捨てられずにそのまま届くことも見る
+test("結合: merge と release を 1 つの問いで聞く選択肢の字が、skill の表と panel.md の例で同じで、mod がそのまま選択肢にする", () => {
+  const read = (name) => readFileSync(join(SKILL_DIR, "references", name), "utf8");
+  const steps = read("panel-steps.md");
+  const from = steps.indexOf("\n### merge と release を 1 つの問いで聞く\n");
+  assert.ok(from >= 0);
+  const section = steps.slice(from, steps.indexOf("\n### ", from + 1));
+  const table = [...section.matchAll(/^\| `([^`]+)` \| `<PR の id> (-> [^`]+)` \|/gm)].map(([, label, answer]) => ({ label, answer: `dotfiles#12 ${answer}` }));
+  assert.equal(table.length, 4, inspect(table));
+  assert.deepEqual(sc.choicesOf(table), table);
+  // 段の choices に書くのは、merge する 3 つ (4 つ目の「まだ merge しない」は問いのペインと返答の文だけ)。どれも release の可否まで書いてある
+  const merges = table.slice(0, 3);
+  for (const c of merges) assert.match(c.answer, /-> merge .*release は/);
+  assert.doesNotMatch(table[3].answer, /release/);
+
+  const example = JSON.parse(/\n### 例\n[\s\S]*?\n```json\n([\s\S]*?)\n```\n/.exec(read("panel.md"))[1]);
+  assert.deepEqual(pc.checkPanel(PANEL_SCHEMA, example).map(pc.problemLine), []);
+  const step = example.sections[0].rows[0].children[0].steps.find((st) => st.label === "merge");
+  assert.deepEqual(step, { label: "merge", state: "active", choices: merges });
+});
+
 test("欄の検査: problemBanner は誤りを先に 3 行まで出し、残りを数だけの 1 行にする", () => {
   assert.deepEqual(pc.problemBanner([]), []);
   const p = (level, path) => ({ level, path, msg: "m" });
