@@ -21,6 +21,8 @@ name: pjp-spaces
 # - pjp-hub-panel の欄の検査 (panel-check.js・panel-schema.js) は、Rust の crate pjp-panel-schema の決まり (panel.schema.json) と見本
 #   (tests/cases.json) を読んで、写しが同じか・同じ行を出すかを確かめるので、その 2 つを変えた PR でも流す。merge の段の answer
 #   (merge-step.js) も、押した印を拾う Rust (同じ crate の src/marks.rs) と同じ見本 (tests/merge-answer.json) で確かめる
+# - 段 merge に書く選択肢の字は、skill pjp-hc-hub の references/panel-steps.md の表が源。panel.md の例が同じ字か・mod がその字のまま選択肢に
+#   するかを確かめるので、panel-steps.md を変えた PR でも流す
 on:
   push:
     branches: [main]
@@ -44,6 +46,7 @@ on:
       - "nix/pkgs/pjp-tools/crates/pjp-panel-schema/tests/cases.json"
       - "nix/pkgs/pjp-tools/crates/pjp-panel-schema/tests/merge-answer.json"
       - "nix/files/claude/skills/pjp-hc-hub/references/panel.md"
+      - "nix/files/claude/skills/pjp-hc-hub/references/panel-steps.md"
       - "nix/files/claude/skills/pjp-hc-hub/references/panel-figures.md"
       - "nix/files/claude/skills/pjp-hc-hub/assets/panel/sections.json"
       - ".github/workflows/pjp-spaces.yml"
@@ -68,6 +71,7 @@ on:
       - "nix/pkgs/pjp-tools/crates/pjp-panel-schema/tests/cases.json"
       - "nix/pkgs/pjp-tools/crates/pjp-panel-schema/tests/merge-answer.json"
       - "nix/files/claude/skills/pjp-hc-hub/references/panel.md"
+      - "nix/files/claude/skills/pjp-hc-hub/references/panel-steps.md"
       - "nix/files/claude/skills/pjp-hc-hub/references/panel-figures.md"
       - "nix/files/claude/skills/pjp-hc-hub/assets/panel/sections.json"
       - ".github/workflows/pjp-spaces.yml"

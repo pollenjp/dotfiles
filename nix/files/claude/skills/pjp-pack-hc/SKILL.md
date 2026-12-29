@@ -1,6 +1,6 @@
 ---
 name: pjp-pack-hc
-description: herdr-app と hc のハブ (pjp-hc-hub) の会話で、panel (herdr-app の mod pjp-hub-panel) を開き忘れた・開き直す・今の状況に書き直すとき、本筋の横からの問いに panel の Q&A だけで答えるとき、子の PR・MR の merge を頼まれたとき、merge の後に release まで行うときに、最初に読む
+description: herdr-app と hc のハブ (pjp-hc-hub) の会話で、panel (herdr-app の mod pjp-hub-panel) を開き忘れた・開き直す・今の状況に書き直すとき、本筋の横からの問いに panel の Q&A だけで答えるとき、子の PR・MR の merge を聞く前・頼まれたとき、release まで行うときに、最初に読む
 metadata:
   pjp-targets: claude agy
 ---
@@ -35,7 +35,8 @@ metadata:
 
 ## pjp-release
 
-- いつ: release の要る repo の子の PR を merge した後に、「release まで行うか」の問いに「まとめて出す」「単独で出す」(前の形の「する」も) と
-  答えが届いた
-- 中身・使い分け: 主の入口 `pjp-pack-repo` の `pjp-release` の節を読む。release は repo を変えるので、ハブは自分でせず子に頼む
-  (`pjp-hc-hub` の `references/panel-steps.md` の「merge の後の release の問い」)。呼び方は pjp-release の SKILL.md の frontmatter に従う
+- いつ: 子の PR の merge を聞く前 (release の要る repo かと次の版の見込みを見て、release するかも同じ問いで聞く)・release を出す答え
+  (`… -> merge して release は…`・`… release -> …`) が届いた
+- 中身・使い分け: 主の入口 `pjp-pack-repo` の `pjp-release` の節を読む。聞き方は `pjp-hc-hub` の `references/panel-steps.md` の
+  「merge と release を 1 つの問いで聞く」。release は repo を変えるので、ハブは自分でせず子に頼む (`pjp-hc-hub` の
+  `references/panel-steps.md` の「release を進める」)。呼び方は pjp-release の SKILL.md の frontmatter に従う

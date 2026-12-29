@@ -114,7 +114,9 @@ orca orchestration send --to <子の handle> --type dispatch --subject '<英字>
 
 ## 5. 終わったら
 
-- merge してよいかはユーザーに聞く。merge されたら、「merge の後にすること」のうち子がするものを 4. の send で頼み、ユーザーがするものは伝える
+- merge してよいかはユーザーに聞く。release の要る repo の PR なら、release するかも 1 つの問いで聞く (選択肢は pjp-hc-hub の
+  `references/panel-steps.md` の「merge と release を 1 つの問いで聞く」。返答の文に並べる)
+- merge されたら、「merge の後にすること」のうち子がするものを 4. の send で頼み、ユーザーがするものは伝える
 - Dev Tracker のあるハブでは、子のチケットを `sync` で閉じ、ハブのチケットに `rollup` する
 - どれも済んだら、ハブが子の worktree を閉じる (役目を終えた子の worktree を残さない)
 

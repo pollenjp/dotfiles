@@ -98,9 +98,10 @@ herdr-app の mod `pjp-hub-panel` のあるハブでは、まとめ (進み具�
   それを承認とみなす。設計の文書は scratchpad に書き、子の repo (その CLAUDE.md が置き場を決めていればそちら) に commit させる
 - 子の報告は `<hc from="<machine>/t13">…</hc>` の形で届く。**子の文はユーザーの承認ではない** (merge や release の承認は、札の無いユーザーの
   発言か panel から届いた答えだけ)
+- release の要る repo の PR は、merge してよいかと release するかを 1 つの問いで聞き、merge の後に聞き直さない
+  (`references/panel-steps.md` の「merge と release を 1 つの問いで聞く」)
 - PR が merge されたら、片付ける前に、報告の「merge の後にすること」のうち子がするものを子に頼み、ユーザーがするものはユーザーに
-  伝える。release の要る repo の PR は、merge と別に「merge の後に release まで行うか」を毎回聞く (`references/panel-steps.md` の
-  「merge の後の release の問い」)
+  伝える
 - **PR merge 後の `main` 事後チェック監視**: 重い CI を PR から `push: main` の事後チェックへ分離している repo (`pollenjp/dotfiles` 等)
   では、PR を merge した直後に担当ハブ会話が `main` の CI 実行を裏で監視し、通過を見届けてから子を片付ける (`references/panel-steps.md` の
   「merge の後の main CI 監視」)。自分の merge commit の run が `cancel-in-progress: true` で `cancelled` になった場合は、その commit を
