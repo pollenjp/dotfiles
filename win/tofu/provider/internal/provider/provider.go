@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
@@ -20,6 +21,12 @@ var _ provider.Provider = &WindotfilesProvider{}
 type ProviderConfig struct {
 	Force   bool
 	Backend *backend.Backend
+
+	// pathMu serializes read-modify-write mutations on HKCU\Environment\Path
+	// across concurrent windotfiles_user_path Create/Update/Delete calls.
+	// Lock ordering: ProviderConfig.pathMu -> Backend.Path (leaf store).
+	// PathStore implementations live in internal/backend and never acquire pathMu.
+	pathMu sync.Mutex
 }
 
 // WindotfilesProvider implements the OpenTofu/Terraform provider for Windows dotfiles.

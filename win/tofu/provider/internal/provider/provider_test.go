@@ -349,6 +349,124 @@ func TestUserPathInstalledAndAdopted(t *testing.T) {
 	}
 }
 
+// slowPathStore injects brief delays in Read/Write so unserialized concurrent
+// read-modify-write calls reliably collide and lose updates.
+type slowPathStore struct {
+	inner *backend.MemoryPathStore
+	delay time.Duration
+}
+
+func (s *slowPathStore) Read(ctx context.Context) (backend.RawPath, error) {
+	v, err := s.inner.Read(ctx)
+	time.Sleep(s.delay)
+	return v, err
+}
+
+func (s *slowPathStore) Write(ctx context.Context, value backend.RawPath) error {
+	time.Sleep(s.delay)
+	return s.inner.Write(ctx, value)
+}
+
+func TestUserPathConcurrentCreateAndDeleteNoLostUpdates(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	mem := backend.NewMemoryPathStore(backend.RawPath{
+		Raw:  `%USERPROFILE%\bin;C:\ExistingTool`,
+		Kind: "ExpandString",
+	})
+	slow := &slowPathStore{inner: mem, delay: 5 * time.Millisecond}
+	b := &backend.Backend{Path: slow}
+	cfg := &provider.ProviderConfig{Force: false, Backend: b}
+
+	const count = 8
+	entries := make([]string, count)
+	resources := make([]resource.Resource, count)
+	schemas := make([]resource.SchemaResponse, count)
+	for i := 0; i < count; i++ {
+		entries[i] = fmt.Sprintf(`C:\Tools\Tool%d`, i)
+		resources[i] = provider.NewUserPathResource()
+		schemas[i] = configureResource(t, resources[i], cfg)
+	}
+
+	buildVal := func(sc resource.SchemaResponse, entry string) tftypes.Value {
+		return tftypes.NewValue(sc.Schema.Type().TerraformType(ctx), map[string]tftypes.Value{
+			"id":                    tftypes.NewValue(tftypes.String, tftypes.UnknownValue),
+			"entry":                 tftypes.NewValue(tftypes.String, entry),
+			"position":              tftypes.NewValue(tftypes.String, "append"),
+			"force_destroy_adopted": tftypes.NewValue(tftypes.Bool, false),
+			"origin":                tftypes.NewValue(tftypes.String, tftypes.UnknownValue),
+			"present":               tftypes.NewValue(tftypes.Bool, true),
+		})
+	}
+
+	// 1. Concurrent Create across all entries must not lose any entry.
+	states := make([]tfsdk.State, count)
+	createErrs := make([]error, count)
+	var wg sync.WaitGroup
+	for i := 0; i < count; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			var resp resource.CreateResponse
+			resp.State = tfsdk.State{Schema: schemas[idx].Schema}
+			resources[idx].Create(ctx, resource.CreateRequest{
+				Plan: tfsdk.Plan{Schema: schemas[idx].Schema, Raw: buildVal(schemas[idx], entries[idx])},
+			}, &resp)
+			if resp.Diagnostics.HasError() {
+				createErrs[idx] = fmt.Errorf("create[%d] failed: %v", idx, resp.Diagnostics)
+				return
+			}
+			states[idx] = resp.State
+		}(i)
+	}
+	wg.Wait()
+
+	for i, err := range createErrs {
+		if err != nil {
+			t.Fatalf("concurrent create[%d]: %v", i, err)
+		}
+	}
+	cur, err := mem.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if !backend.PathContains(cur.Raw, entry, os.LookupEnv) {
+			t.Fatalf("expected %q present after concurrent create, got PATH=%q", entry, cur.Raw)
+		}
+	}
+
+	// 2. Concurrent Delete across all entries must remove every created entry
+	//    while leaving pre-existing entries intact.
+	deleteErrs := make([]error, count)
+	for i := 0; i < count; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			var resp resource.DeleteResponse
+			resources[idx].Delete(ctx, resource.DeleteRequest{State: states[idx]}, &resp)
+			if resp.Diagnostics.HasError() {
+				deleteErrs[idx] = fmt.Errorf("delete[%d] failed: %v", idx, resp.Diagnostics)
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	for i, err := range deleteErrs {
+		if err != nil {
+			t.Fatalf("concurrent delete[%d]: %v", i, err)
+		}
+	}
+	cur, err = mem.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cur.Raw != `%USERPROFILE%\bin;C:\ExistingTool` {
+		t.Fatalf("expected original PATH restored after concurrent delete, got %q", cur.Raw)
+	}
+}
+
 func TestReleaseBinaryVerifyExtractShimAndDestroy(t *testing.T) {
 	ctx := context.Background()
 	zipBytes := makeZipBytes(t, map[string]string{

@@ -71,11 +71,22 @@ func MatchMsiProduct(prod MsiProduct, query MsiQuery) bool {
 	return true
 }
 
+const (
+	// Serialize msiexec.exe invocations within the provider process to avoid
+	// Windows Installer ERROR_INSTALL_ALREADY_RUNNING (1618) when OpenTofu applies
+	// or destroys multiple MSI resources concurrently.
+	msiMaxConcurrency = 1
+)
+
 // ExecMsiClient invokes msiexec.exe via argument arrays (never through a shell) and queries
 // installed per-user MSI packages via lookup.
+//
+// Concurrency: Install and Uninstall acquire sem (capacity 1, context-cancelable) before
+// invoking runner. sem is a leaf semaphore and is never held while calling FindInstalled.
 type ExecMsiClient struct {
 	runner MsiRunner
 	lookup MsiLookupFunc
+	sem    chan struct{}
 }
 
 // NewExecMsiClient constructs an ExecMsiClient with optional runner/lookup overrides.
@@ -89,7 +100,27 @@ func NewExecMsiClient(runner MsiRunner, lookup MsiLookupFunc) *ExecMsiClient {
 	return &ExecMsiClient{
 		runner: runner,
 		lookup: lookup,
+		sem:    make(chan struct{}, msiMaxConcurrency),
 	}
+}
+
+func (c *ExecMsiClient) acquireSem(ctx context.Context) error {
+	if c.sem == nil {
+		return nil
+	}
+	select {
+	case c.sem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (c *ExecMsiClient) releaseSem() {
+	if c.sem == nil {
+		return
+	}
+	<-c.sem
 }
 
 func defaultMsiRunner(ctx context.Context, args ...string) (string, int, error) {
@@ -146,6 +177,11 @@ func (c *ExecMsiClient) FindInstalled(ctx context.Context, query MsiQuery) (MsiP
 // Install runs `msiexec /i <msiPath> /qn /norestart [extraArgs...]`.
 // Exit codes 0 (ERROR_SUCCESS) and 3010 (ERROR_SUCCESS_REBOOT_REQUIRED) are treated as success.
 func (c *ExecMsiClient) Install(ctx context.Context, msiPath string, extraArgs []string) error {
+	if err := c.acquireSem(ctx); err != nil {
+		return fmt.Errorf("msiexec install %s canceled while waiting for lock: %w", msiPath, err)
+	}
+	defer c.releaseSem()
+
 	args := make([]string, 0, 4+len(extraArgs))
 	args = append(args, "/i", msiPath, "/qn", "/norestart")
 	args = append(args, extraArgs...)
@@ -163,6 +199,11 @@ func (c *ExecMsiClient) Uninstall(ctx context.Context, productCode string) error
 	if norm == "" {
 		return errors.New("product_code is required for msiexec uninstall")
 	}
+	if err := c.acquireSem(ctx); err != nil {
+		return fmt.Errorf("msiexec uninstall %s canceled while waiting for lock: %w", norm, err)
+	}
+	defer c.releaseSem()
+
 	out, code, err := c.runner(ctx, "/x", norm, "/qn", "/norestart")
 	if err == nil || code == 0 || code == 3010 || code == 1605 {
 		return nil
