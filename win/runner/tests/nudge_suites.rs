@@ -7,7 +7,7 @@
 //! - 3 つの試験が、どれも Rust の口で全部通る (知らせる文の中身・黙るとき・skill の有る無しと skillOverrides・`PJP_HOOK_AGENT`・
 //!   「このセッションでは作らない」の印・autoStart・同じ会話で 1 回だけの印)
 //!
-//! bash・jq が PATH に無ければ飛ばす (Windows の CI など)。`DOTFILES_WIN_BASH_PARITY=1` なら飛ばさずに落ちる (CI の Linux の job)。
+//! Windows と、bash・jq のどちらかが PATH に無いマシンでは飛ばす。`DOTFILES_WIN_BASH_PARITY=1` なら飛ばさずに落ちる (CI の Linux の job)。
 
 mod common;
 

@@ -13,5 +13,8 @@
 bottom = "0.15.0"
 # ちょっとした script を go run で流す (cgo を使わなければ MSVC も Windows SDK も要らない)
 go = "1.27.5"
+# JSON を読む・組む (Git for Windows は同梱しない。Linux と同じく minimum 含む全グループで入れ、Git Bash に打つコマンドで jq を使えるようにする。
+# 出力の改行は CRLF で、-b を付けると LF になる)
+jq = "1.8.2"
 # Node.js (LTS。minimum 含む全グループで UAC なし・版固定で入れる。Antigravity (agy) の /browser の npx にも使う)
 node = "26.15.1"

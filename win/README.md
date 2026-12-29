@@ -82,7 +82,7 @@ PowerShell の `Install-*`。
 | `starship/Install-Starship.ps1` | `%USERPROFILE%\.config\powershell\Install-Starship.ps1` | starship (プロンプト) を winget の `Starship.Starship` の portable で、Linux と同じ固定した版に揃える (MSI の starship が入っていれば、何も入れずに外し方を出す)。PowerShell の `Install-Starship` から呼ぶ。入れて揃えるのは runner の `starship` (いつも)。`$PROFILE` の init の 1 行は runner の `starship-init` が足す ([後述](#starship)) |
 | `mise/Install-Mise.ps1` | `%USERPROFILE%\.config\powershell\Install-Mise.ps1` | mise (言語のランタイムと道具の版を `mise.toml` で決めて入れる CLI) を winget の `jdx.mise` の portable で固定した版に揃える (manifest の依存の VCRedist は入れない)。PowerShell の `Install-Mise` から呼ぶ。入れて揃えるのは runner の `mise` (いつも)。shims の置き場をユーザーの PATH の頭に置くのは runner の `mise-shims-path` ([後述](#mise)) |
 | `mise/dotfiles-settings.toml` | `%USERPROFILE%\.config\mise\conf.d\dotfiles-settings.toml` | mise の設定のうち dotfiles が決める既定 (`minimum_release_age` などは Linux の mise と同じ値。mise は `config.toml` より弱い設定として読む) ([後述](#mise-の設定)) |
-| `mise/dotfiles-tools.toml` | `%USERPROFILE%\.config\mise\conf.d\dotfiles-tools.toml` | mise で全体に入れる道具 (bottom・go・node) と固定した版の `[tools]` (mise は `config.toml` より弱いグローバルの設定として読む)。入れるのは runner の `mise-tools` (いつも) ([後述](#mise-で入れる道具)) |
+| `mise/dotfiles-tools.toml` | `%USERPROFILE%\.config\mise\conf.d\dotfiles-tools.toml` | mise で全体に入れる道具 (bottom・go・jq・node) と固定した版の `[tools]` (mise は `config.toml` より弱いグローバルの設定として読む)。入れるのは runner の `mise-tools` (いつも) ([後述](#mise-で入れる道具)) |
 | `openssh/Install-Sshd.ps1` | `%USERPROFILE%\.config\powershell\Install-Sshd.ps1` | dotfiles が winget で固定した OpenSSH の MSI に sshd (Server の機能) を足し、Tailscale (tailnet) と localhost からだけ、鍵でだけ SSH で入れる形 (sshd_config・Windows Firewall の拒否の規則・`administrators_authorized_keys`・自動の起動) に揃える。PowerShell の `Install-Sshd` から呼ぶ。入れるのは runner の `sshd` で、ホストの値の `[tools] windowsSshd` が on (minimum では既定で off) のマシンだけ ([後述](#sshd)) |
 | `tailscale/Install-Tailscale.ps1` | `%USERPROFILE%\.config\powershell\Install-Tailscale.ps1` | Tailscale を winget の `Tailscale.Tailscale` (machine スコープの MSI) で、固定した版で入れる (入っていないときだけ。入れた後は Tailscale の自動更新に任せる)。PowerShell の `Install-Tailscale` から呼ぶ。入れるのは runner の `tailscale` で、ホストの値の `[tools] windowsTailscale` が on (minimum では既定で off) のマシンだけ ([後述](#tailscale)) |
 | `tailscale/Set-TailscaleUnattended.ps1` | `%USERPROFILE%\.config\powershell\Set-TailscaleUnattended.ps1` | Tailscale を無人運転 (Run unattended) にするシステムポリシー (`HKLM\SOFTWARE\Policies\Tailscale` の `UnattendedMode` = `always`) を書く・dotfiles が書いた値を外す (UAC の確認が 1 回出る)。PowerShell の `Set-TailscaleUnattended` から呼ぶ。書くのは runner の `tailscale-unattended` で、`[tools] windowsTailscale` が on のマシンは既定で書く (`[tailscale] unattended` の既定は true。外したいホストだけ `unattended = false` と明示する。[後述](#tailscale-の無人運転)) |
@@ -1185,7 +1185,7 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 98 | `herdr-app-mods` | `herdr-app/mods/<名前>/` を herdr-app の home の `mods\<名前>\` へ記録つきのコピーで置く (ハブの mod `pjp-spaces` は配らない。herdr-app が mod のフォルダに書くファイルと、home のほかの場所には触らない。[後述](#herdr-app-の-mod)) | `windowsHerdr` | 有る |
 | 98 | `herdr-app-pjp-spaces` | dotfiles のハブの mod `herdr-app/mods/pjp-spaces/` を herdr-app の home の `mods\pjp-spaces\` へ記録つきのコピーで置き、同梱の layout `main` を写した `layouts\pjp-main.json` の spaces を pjp-spaces に替え、`pjp-sidebar-tabs` が置けていれば sidebar の Spaces と Agents をタブで切り替える stack にする (初めては `herdr-app do layout.clone` で写し、表示する layout が pjp-main に替わる。main が変わったら作り直す。[後述](#herdr-app-の印-pjp-spaces)) | `herdrHub` | 有る |
 | 98 | `mise-shims-path` | mise の shims の置き場 (`%LOCALAPPDATA%\mise\shims`。環境変数 `MISE_DATA_DIR`・`XDG_DATA_HOME` があれば mise と同じくその下) を、ユーザーの PATH の頭 (最初の要素) に置く (無ければ頭に足し、ほかの所にあれば同じものを指す要素を全部抜いて頭へ移す。展開した絶対パスで、値の型と、ほかの要素の並びと `%VAR%` の書き方は変えない。`%VAR%` を展開して大文字小文字を見ずに比べる)。置き場がまだ無くても足す (mise が初めて道具を入れたときに作る)。足したら、新しく開く端末から効くことを ※ で出す。check と dry-run は読むだけ ([shims の置き場](#shims-の置き場)) | いつも | 有る |
-| 98 | `mise-tools` | `mise/dotfiles-tools.toml` の `[tools]` の道具 (bottom・go・node) を、固定した版で入れる。`mise where <道具>@<版>` で入っているかを見て、無ければ apply で `mise install <道具>@<版>` を打ち、読み直して確かめる (mise は `%USERPROFILE%` で起こす。PATH に無ければ winget の置き場の `mise.exe`)。版が全部の桁まで数字で書かれていなければ読まずに ⚠。mise のグローバルの設定の版が違う (`config.toml` が勝っている)・PATH で mise の shims 以外の実行ファイル (旧 winget 版の `C:\Program Files\nodejs\node.exe` 等) が優先されている・mise の `minimum_release_age` を過ぎた新しい版があるときは ※ で知らせる。check と dry-run は入れない ([mise で入れる道具](#mise-で入れる道具)) | いつも | 有る |
+| 98 | `mise-tools` | `mise/dotfiles-tools.toml` の `[tools]` の道具 (bottom・go・jq・node) を、固定した版で入れる。`mise where <道具>@<版>` で入っているかを見て、無ければ apply で `mise install <道具>@<版>` を打ち、読み直して確かめる (mise は `%USERPROFILE%` で起こす。PATH に無ければ winget の置き場の `mise.exe`)。版が全部の桁まで数字で書かれていなければ読まずに ⚠。mise のグローバルの設定の版が違う (`config.toml` が勝っている)・PATH で mise の shims 以外の実行ファイル (旧 winget 版の `C:\Program Files\nodejs\node.exe` 等) が優先されている・mise の `minimum_release_age` を過ぎた新しい版があるときは ※ で知らせる。check と dry-run は入れない ([mise で入れる道具](#mise-で入れる道具)) | いつも | 有る |
 | 98 | `op-reason-skill`・`agy-op-reason-skill`・`codex-op-reason-skill` | 手順 `op-reason` が入れた `%LOCALAPPDATA%\Programs\op-reason\SKILL.md` (op-reason の手引き。`op-reason --skill` と同じ中身) を、Claude Code・agy・Codex の skill の置き場の `op-reason\SKILL.md` に置く。違えば書き直す (op-reason を上げると写し直る)。claude-<名前> のアカウントへは `claude-accounts` が写す ([op-reason の手引き (skill)](#op-reason-の手引き-skill)) | `onePassword` と、`windowsClaudeCode`・`windowsAgy`・`windowsCodex` | 有る |
 | 98 | `orca-agent-models` | Orca の起動時デフォルトモデルと effort (TUI・Native Chat 共通の `agentLaunchChoices`) を、`agent-selector` (`nix/pkgs/agent-selector/src/choice.rs`) の既定 (`claude`・`antigravity`・`codex`) と同期する。Orca の profile の SQLite (`%APPDATA%\orca\profiles\<profile>\profile-state.db`) の settings の `agentLaunchChoices` を、`orca-update-delay` と共通の排他 (`%APPDATA%\orca\.profile-state-access` の `maintenance`)・二重チェック・バックアップ (`%LOCALAPPDATA%\dotfiles\state\orca-agent-models\backup\`) で、Orca が閉じているときだけ書く (権限設定・`defaultTuiAgent`・他エージェント・`fastMode` 等の他オプションはそのまま保持する)。Orca が動いていれば書かず、`[段 2: 画面]` の ※ で Orca を終えて流し直すよう出す。check と dry-run は読むだけ ([Orca の既定モデルと effort](#orca-の既定モデルと-effort)) | `windowsOrca` | 有る |
 | 98 | `orca-cli-path` | Orca の CLI (`orca.exe`) の置き場 `%LOCALAPPDATA%\Programs\orca\resources\bin` を、ユーザーの PATH の末尾に足す (展開した絶対パスで、値の型と、ほかの要素の `%VAR%` の書き方は変えない。`%VAR%` を展開して大文字小文字を見ずに比べ、入っていれば何もしない。`orca.exe` が無ければ足さない)。足したら、新しく開く端末から効くことを ※ で出す。check と dry-run は読むだけ ([Orca の CLI を PATH に足す](#orca-の-cli-を-path-に足す)) | `windowsOrca` | 有る |
@@ -1285,7 +1285,7 @@ dry-run では聞かない)。書き直すものが無ければ false を返す 
   `nix/home/modules/git.toml` を直す (git.nix に直に書いた値は Windows に届かず、この突き合わせが落ちる)
 - Rust に写した Claude Code の hook・status line (`src/hooks/`) と skillOverrides (`src/steps/claude_skill_overrides.rs`) は、Linux の CI が同じ入力で
   bash の版 (`nix/files/claude/hooks/*.sh`・`statusline-command.sh`・`nix/scripts/bootstrap-claude-skill-overrides.sh`) と突き合わせる
-  (`DOTFILES_WIN_BASH_PARITY=1`。手元でも bash と jq があれば流れる)。コマンドを読む 4 つの guard は、bash の版の試験 (`nix/tests/<名前>.test.sh`)
+  (`DOTFILES_WIN_BASH_PARITY=1`。手元の Linux でも bash と jq があれば流れる)。コマンドを読む 4 つの guard は、bash の版の試験 (`nix/tests/<名前>.test.sh`)
   に exe の `claude-hook <名前>` を呼ぶ包みを渡して流し (`tests/guard_suites.rs`。public-vocab-guard は、引数のある呼び出しを検査の CLI の
   `public-vocab <引数>` に渡す)、lexer (`src/hooks/guard/lex.rs`) は awk と突き合わせる。hook の
   登録 (`src/steps/claude_hook.rs` の `REGISTRATIONS`) は、`bootstrap-claude-hook.sh` の `register` の行と入口 `bash-hooks.sh` の並びに突き合わせる
@@ -1533,9 +1533,10 @@ dotfiles apply                                                                  
   1 件だけが当たるようにまとめる (`runner/src/steps/hook_groups.rs`)
 
 Windows に入れる hook と status line (Linux の `nix/files/claude/hooks/` の hook と `statusline-command.sh`、repo の ref-review の skill の PR の
-関門 `pr_gate`)。Windows の Git Bash には jq が無く
-(Git for Windows が同梱しない)、bash の hook は黙って何もしないので、入れるものは Rust に写した (`runner/src/hooks/`。ふるまいと文は bash の版と同じで、
-Linux の CI が同じ入力で突き合わせる)。Windows の Claude Code は PowerShell の tool を主の shell にする (Bash だけの matcher の hook は走らない) ので、
+関門 `pr_gate`)。bash の hook は jq が PATH に無いと黙って何もせず、Git for Windows は jq を同梱しないので、入れるものは Rust に写した
+(`runner/src/hooks/`。ふるまいと文は bash の版と同じで、Linux の CI が同じ入力で突き合わせる)。手順 `mise-tools` が入れる jq には頼らない (mise の
+shims の jq は、`mise trust` の要る `mise.toml` をまだ信頼していないディレクトリでは失敗する)。
+Windows の Claude Code は PowerShell の tool を主の shell にする (Bash だけの matcher の hook は走らない) ので、
 コマンドを読む hook は PowerShell の tool のコマンドも PowerShell の書き方で読む (`runner/src/hooks/guard/pslex.rs`。通す口は `$env:PJP_ALLOW_XREF='1';`
 のように PowerShell の形。決めたことは dotfiles-private の `docs/adr/067_win_hook_guards_*`):
 
@@ -3302,7 +3303,7 @@ Orca が自分で書く形 (`JSON.stringify(…, null, 2)` + 改行。欄の並�
 書き直してもバイト列が変わらず、衝突にならない。
 
 ```sh
-jq --indent 2 . win/orca/keybindings.json | cmp - win/orca/keybindings.json   # 何も出なければ揃っている
+jq -b --indent 2 . win/orca/keybindings.json | cmp - win/orca/keybindings.json   # 何も出なければ揃っている (-b は Windows の jq にも LF で書かせる)
 ```
 
 `null` はその操作の割り当てを外す。Ctrl+W をターミナルへ渡すため、`tab.close` と
@@ -7005,7 +7006,7 @@ WSL・Linux の ghq と fzf は別に home-manager (`nix/home/modules/packages.n
 `mise/Install-Mise.ps1` は、mise (言語のランタイムと道具の版を `mise.toml` で決めて入れる CLI。`jdx/mise`) を、winget の `jdx.mise` の
 portable で固定した版に揃える。Linux では mise は基本の道具 (home-manager が入れる) で、言語のランタイムは mise で入れる (dotfiles-private の
 ADR 001 の決定 6)。Windows には Nix が無いので、repo や script に閉じた依存 (python と uv など) は mise で用意する (設計は dotfiles-private の
-`docs/superpowers/specs/2026-12-14-win-mise-design.md`)。入れて揃えるのは runner の手順 `mise` (いつも)。bottom・go・node は mise のグローバルの設定で、
+`docs/superpowers/specs/2026-12-14-win-mise-design.md`)。入れて揃えるのは runner の手順 `mise` (いつも)。bottom・go・jq・node は mise のグローバルの設定で、
 固定した版で入れる ([mise で入れる道具](#mise-で入れる道具))。
 
 | 道具 | winget の ID | 固定した版 | 置き場所 |
@@ -7088,26 +7089,27 @@ uv venv              # uv も mise.toml の版。uv は mise の python を見�
 
 - `"latest"` や `"3.12"` は、`minimum_release_age` を過ぎた版の中の最新になる
 - 道具の置き場は `%LOCALAPPDATA%\mise\installs\<道具>\<版>` (python は python-build-standalone の build)
-- 全体で使う道具は、dotfiles が `mise/dotfiles-tools.toml` で決めるもの (bottom・go・node) だけを入れる ([mise で入れる道具](#mise-で入れる道具))。
+- 全体で使う道具は、dotfiles が `mise/dotfiles-tools.toml` で決めるもの (bottom・go・jq・node) だけを入れる ([mise で入れる道具](#mise-で入れる道具))。
   Linux の setup が mise で入れるほかの道具 (agy など) は、Windows では入れないか、winget・bootstrap が入れる
 
 ### mise で入れる道具
 
 `mise/dotfiles-tools.toml` を `%USERPROFILE%\.config\mise\conf.d\dotfiles-tools.toml` に配り (manifest。手順 `files`)、runner の手順
 `mise-tools` (order 98。いつも on、`minimum` 含む全グループ) が、その `[tools]` の道具を固定した版で入れる。今は bottom (リソースモニタ。コマンド名は
-`btm`。Linux と同じく全グループで入れる)・go (ちょっとした script を `go run` で流す。cgo を使わなければ MSVC も Windows SDK も要らない)・node (Node.js LTS。UAC なし・版固定・9 日猶予付きで入れ、Antigravity (`agy`) の `/browser` の `npx` にも使う)。
+`btm`。Linux と同じく全グループで入れる)・go (ちょっとした script を `go run` で流す。cgo を使わなければ MSVC も Windows SDK も要らない)・jq (JSON を読む・組む。Git for Windows は同梱しない。Linux と同じく全グループで入れる)・node (Node.js LTS。UAC なし・版固定・9 日猶予付きで入れ、Antigravity (`agy`) の `/browser` の `npx` にも使う)。
 仕組みの設計は dotfiles-private の `docs/superpowers/specs/2026-12-16-win-go-mise-design.md`。
 
 | 道具 | 版を書く所 | 入る所 |
 | --- | --- | --- |
 | bottom (`btm`) | `mise/dotfiles-tools.toml` の `bottom` | `%LOCALAPPDATA%\mise\installs\bottom\<版>` (shims の `btm.exe` から引ける) |
 | go | `mise/dotfiles-tools.toml` の `go` | `%LOCALAPPDATA%\mise\installs\go\<版>` (shims の `go.exe`・`gofmt.exe` から引ける) |
+| jq | `mise/dotfiles-tools.toml` の `jq` | `%LOCALAPPDATA%\mise\installs\jq\<版>` (shims の `jq.exe` から引ける)。出力の改行は CRLF で、Git Bash の `read`・`mapfile` や 2 行以上の `$(…)` で受けると `\r` が残る (`jq -b` なら LF になる) |
 | node (`node`・`npm`・`npx`) | `mise/dotfiles-tools.toml` の `node` | `%LOCALAPPDATA%\mise\installs\node\<版>` (shims の `node.exe`・`npm.cmd`・`npx.cmd` から引ける) |
 
 - mise は conf.d の `[tools]` もグローバルの設定として読む (mise.toml の無いディレクトリでは、この版になる)。`mise install` は conf.d の
   ファイルに lock (`mise.lock`) を書かない
 - 版は全部の桁まで書く (`1.27` や `latest` は mise が入れる版を決めるので、版がずれたかを確かめられない。手順は読まずに ⚠ で止まる)。Linux の
-  setup は go・node を版を書かずに `mise use -g` で入れ (入っている版のまま。上げるのは `mise up go node`)、bottom は Nix で入れるので、版は Linux とは揃えない
+  setup は go・node を版を書かずに `mise use -g` で入れ (入っている版のまま。上げるのは `mise up go node`)、bottom・jq は Nix で入れるので、版は Linux とは揃えない
 - `mise-tools` がすること: 道具ごとに `mise where <道具>@<版>` で入っているかを見て、無ければ apply で `mise install <道具>@<版>` を打ち、読み直して確かめる。
   mise は `%USERPROFILE%` で起こす (clone などの `mise.toml` を読まない)。同じ apply で手順 `mise` が mise を入れた直後で PATH に無ければ、
   winget の置き場 (`%LOCALAPPDATA%\Microsoft\WinGet\Packages\jdx.mise_…\mise\bin\mise.exe`) を見る
@@ -7125,9 +7127,9 @@ uv venv              # uv も mise.toml の版。uv は mise の python を見�
 上げるとき:
 
 1. Windows で `mise latest <道具>` を打ち、猶予を過ぎた版の中の最新を見る (`mise ls-remote <道具>` に版の一覧)。release notes
-   (bottom は `https://github.com/ClementTsang/bottom/releases`、go は `https://go.dev/doc/devel/release`、node は `https://nodejs.org/en/about/previous-releases`) を見る
+   (bottom は `https://github.com/ClementTsang/bottom/releases`、go は `https://go.dev/doc/devel/release`、jq は `https://github.com/jqlang/jq/releases`、node は `https://nodejs.org/en/about/previous-releases`) を見る
 2. `mise/dotfiles-tools.toml` の版を書き換えて PR を出す
-3. merge したら、Windows で `dotfiles --self-update apply` (`--steps files,mise-tools` で絞れる) を流し、`btm --version`・`go version`・`node -v` などが新しい版を出すことを確かめる
+3. merge したら、Windows で `dotfiles --self-update apply` (`--steps files,mise-tools` で絞れる) を流し、`btm --version`・`go version`・`jq --version`・`node -v` などが新しい版を出すことを確かめる
 
 ### mise の新しい版が出たとき
 

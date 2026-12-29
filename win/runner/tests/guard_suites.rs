@@ -7,7 +7,7 @@
 //!
 //! - 4 つの試験が、どれも Rust の口で全部通る (止めるもの・通すもの・返す文の中身・黙るとき。public-vocab-guard は CLI の出力と終了コードも)
 //!
-//! bash・jq・git が PATH に無ければ飛ばす (Windows の CI など)。`DOTFILES_WIN_BASH_PARITY=1` なら飛ばさずに落ちる (CI の Linux の job)。
+//! Windows と、bash・jq・git のどれかが PATH に無いマシンでは飛ばす。`DOTFILES_WIN_BASH_PARITY=1` なら飛ばさずに落ちる (CI の Linux の job)。
 
 mod common;
 

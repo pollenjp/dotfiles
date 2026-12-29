@@ -16,7 +16,7 @@
 #
 # hc exec が返らない・知らない出力を返した (lost the line など) ときは、hc machine ls --json の state が connected に戻るのを
 # 待って打ち直す (state を読めなければ、DOTFILES_APPLY_POLL 秒待って打ち直す)。全体は DOTFILES_APPLY_LIMIT 秒で打ち切る。
-# state を読むのは jq、無ければ pwsh (Windows の Git Bash には jq が無い)。
+# state を読むのは jq、無ければ pwsh (Git for Windows は jq を同梱せず、Windows では runner の手順 mise-tools が入れるまで無い)。
 #
 # 環境変数 (試験と、待ち方を変えたいとき):
 #   DOTFILES_APPLY_HC     hc のコマンド (既定 hc)
@@ -133,6 +133,7 @@ machine_state() {
     return
   }
   if command -v jq >/dev/null 2>&1; then
+    # Windows の jq は CRLF で書くが、Git Bash の $(…) が末尾の CRLF を落とす
     st=$(printf '%s' "${js}" | jq -r --arg m "${machine}" '[.machines[]? | select(.name == $m) | .state][0] // empty' 2>/dev/null)
   elif command -v pwsh >/dev/null 2>&1; then
     # shellcheck disable=SC2016  # $input・$_・$env:M は pwsh が読む

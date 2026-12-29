@@ -1,9 +1,10 @@
 //! Windows の Claude Code の hook と status line の口 (`dotfiles-win claude-hook <名前>…`・`dotfiles-win claude-statusline`)。
 //!
-//! Linux の `nix/files/claude/hooks/<名前>.sh` と `nix/files/claude/statusline-command.sh` (bash と jq) を写したもの。Windows の Git Bash には jq が
-//! 無く (Git for Windows が同梱しない)、bash の hook は黙って何もしない。そこで runner の claude-files が runner の exe を
+//! Linux の `nix/files/claude/hooks/<名前>.sh` と `nix/files/claude/statusline-command.sh` (bash と jq) を写したもの。bash の hook は jq が PATH に
+//! 無いと黙って何もせず、Git for Windows は jq を同梱しない。そこで runner の claude-files が runner の exe を
 //! `%USERPROFILE%\.claude\hooks\dotfiles-claude.exe` に写し、claude-hook と claude-statusline が settings.json にこの口を登録する
-//! (dotfiles-private の docs/adr/065_win_claude_config_*)。
+//! (dotfiles-private の docs/adr/065_win_claude_config_*)。手順 mise-tools が入れる jq には頼らない (mise の shims の jq は、`mise trust` の要る
+//! `mise.toml` をまだ信頼していないディレクトリでは失敗する)。
 //!
 //! ふるまいは bash の版と同じにする。bash の版を直したら、ここも同じに直す (Linux の試験が bash の版と突き合わせる。bash と jq が無い
 //! マシンでは飛ばし、`DOTFILES_WIN_BASH_PARITY=1` なら落ちる)。hook はいつも終了コード 0 で終える (止めるときは JSON の permissionDecision。
@@ -210,7 +211,7 @@ pub(crate) mod parity {
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
 
-    /// 突き合わせを流せるか (Windows では流さない: Git Bash の bash は jq を持たず、bash の版は Linux の形)。
+    /// 突き合わせを流せるか (Windows では、bash と jq が PATH にあっても流さない: bash の版は Linux の形)。
     pub fn available() -> bool {
         let must = std::env::var("DOTFILES_WIN_BASH_PARITY").is_ok_and(|v| v == "1");
         let found = cfg!(unix) && which("bash").is_some() && which("jq").is_some();
