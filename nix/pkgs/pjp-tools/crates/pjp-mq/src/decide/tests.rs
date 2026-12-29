@@ -8,6 +8,7 @@
 //! - 3. 単独の release は待たずに始め、後から承認された PR は、その release が済むまで入れない (見込みの無い単独の release は止めない)
 //! - 4. check を待つ PR を追い越し、承認の順に 1 本。積んだ PR は下の PR の後。merge.mode ごとに、機械・控え・番に分かれる
 //! - 5. まとめの release は、最後の依頼・merge から 60 秒・最初の merge から 900 秒・flush で始まり、依頼を 1 回に合わせる
+//! - 既定の branch の先頭の check は、先頭ができてから 60 秒は、通っていても通ったと決めない (run がまだ並んでいない)。全部は読めなければ返す
 //! - 版のタグが依頼の PR を全部含めば、release せずに全部の会話へ済んだと知らせる
 //! - 番は待っている会話を先に選び、届かない会話には渡さない。2 回実らない番は人に回す
 
@@ -1165,7 +1166,7 @@ fn strategy_tag_table() {
             who(1),
             release_with_level(&[12], ReleaseMode::Now, tc.max_level),
         )]);
-        let mut p = merged_pr(12, 'a', 'c', 10);
+        let mut p = merged_pr(12, 'a', 'c', -300);
         p.title = tc.title.to_owned();
         p.head_ref = tc.head_ref.to_owned();
         let mut obs = observation(vec![p]);
@@ -1179,6 +1180,79 @@ fn strategy_tag_table() {
         let got = acts.join(";");
         assert_eq!(got, tc.want, "{}", tc.name);
     }
+}
+
+#[test]
+fn a_fresh_head_is_not_judged_before_its_runs_are_listed() {
+    let c = release_cfg(ReleaseStrategy::Tag);
+    let s = state(vec![record(
+        "r1",
+        0,
+        who(1),
+        release(&[12], ReleaseMode::Now, DAY),
+    )]);
+    let mut obs = observation(vec![merged_pr(12, 'a', 'c', 100)]);
+    obs.tags = vec![tag("v1.2.0", '9')];
+    let tagged = ["create-tag v1.2.1 0"];
+    let waits = |c: &MqConfig, obs: &Observation, now: i64, until: i64| {
+        let (acts, view) = run(now, c, &s, obs);
+        assert!(acts.is_empty(), "{now}: {acts:?}");
+        assert_eq!(view.next_eval_at, Some(at(until)), "{now}");
+    };
+    // 出ている check は通っているが、merge したばかり
+    waits(&c, &obs, 101, 160);
+    waits(&c, &obs, 159, 160);
+    assert_eq!(run(160, &c, &s, &obs).0, tagged);
+    // check が無くてよい repo でも、まだ並んでいないだけかもしれない
+    let mut free = c.clone();
+    free.merge.allow_no_checks = true;
+    let mut none = obs.clone();
+    none.head_checks.clear();
+    waits(&free, &none, 101, 160);
+    assert_eq!(run(160, &free, &s, &none).0, tagged);
+    // 依頼の PR の後の merge で、先頭が新しくなっている
+    obs.head_committed_at = Some(at(500));
+    waits(&c, &obs, 501, 560);
+    assert_eq!(run(560, &c, &s, &obs).0, tagged);
+    // こちらの時計が少し遅れていても (GitHub を読んでいる間に先頭が替わっても)、できたばかりとみる
+    waits(&c, &obs, 495, 560);
+    // 未来の日付の commit では待ち続けない
+    obs.head_committed_at = Some(at(DAY));
+    assert_eq!(run(560, &c, &s, &obs).0, tagged);
+}
+
+#[test]
+fn checks_that_cannot_all_be_read_never_pass() {
+    // 既定の branch の先頭
+    let c = release_cfg(ReleaseStrategy::Tag);
+    let s = state(vec![record(
+        "r1",
+        0,
+        who(1),
+        release(&[12], ReleaseMode::Now, DAY),
+    )]);
+    let mut obs = observation(vec![merged_pr(12, 'a', 'c', 10)]);
+    obs.tags = vec![tag("v1.2.0", '9')];
+    let mut head = obs.clone();
+    head.head_checks_truncated = true;
+    assert_eq!(run(600, &c, &s, &head).0, ["escalated r1 → ABC-1"]);
+    // 版上げ PR
+    let mut bump = other_pr(30, "chore/release-v1-3-0", &["VERSION"]);
+    bump.title = "chore: release v1.3.0".to_owned();
+    bump.checks_truncated = true;
+    let mut open = obs.clone();
+    open.open_prs = vec![bump];
+    let c = release_cfg(ReleaseStrategy::BumpPr);
+    assert_eq!(run(600, &c, &s, &open).0, ["escalated r1 → ABC-1"]);
+    // PR (機械では merge せず、番を渡す)
+    let s = state(vec![record("m1", 0, who(1), merge(13, 'b', DAY))]);
+    let mut pr = open_pr(13, 'b');
+    pr.checks_truncated = true;
+    let (acts, _) = run(600, &mechanical(), &s, &observation(vec![pr]));
+    assert_eq!(
+        acts,
+        ["take merge hc:host-a/t1 m1", "merge-turn m1 → ABC-1"]
+    );
 }
 
 #[test]
@@ -1311,7 +1385,7 @@ fn strategy_workflow_dispatch_and_no_double_fire() {
         who(1),
         release(&[12], ReleaseMode::Now, DAY),
     )]);
-    let obs = observation(vec![merged_pr(12, 'a', 'c', 10)]);
+    let obs = observation(vec![merged_pr(12, 'a', 'c', -300)]);
     // workflow 未設定は escalated
     assert_eq!(run(20, &c, &s, &obs).0, ["escalated r1 → ABC-1"]);
     // workflow 設定済みなら 1 回起動 (workflow_ref 省略時は defaultBranch)
@@ -1400,7 +1474,7 @@ fn strategy_bump_pr_open_and_same_tree_vs_diff_tree() {
     )]);
 
     // 1. 版上げ PR が無ければ従来どおり代表会話へ release-turn
-    let mut obs = observation(vec![merged_pr(12, 'a', 'c', 10)]);
+    let mut obs = observation(vec![merged_pr(12, 'a', 'c', -300)]);
     obs.tags = vec![tag("v1.2.0", '9')];
     let (acts, _) = run(20, &c, &s, &obs);
     assert_eq!(
@@ -1489,7 +1563,7 @@ fn strategy_bump_pr_open_and_same_tree_vs_diff_tree() {
         head_tree_oid: Some(sha('7')),
         author: None,
         labels: Vec::new(),
-        merged_at: Some(at(15)),
+        merged_at: Some(at(-100)),
         files: vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()],
         files_truncated: false,
         head_checks: vec![check("test", CheckResult::Pass)],

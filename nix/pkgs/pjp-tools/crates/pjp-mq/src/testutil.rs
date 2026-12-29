@@ -487,7 +487,7 @@ impl FakePr {
     }
 }
 
-/// 偽の workflow run。
+/// 偽の workflow run (`gh run list` と、`head_sha` の commit の check suite の両方に出る)。
 #[derive(Debug, Clone)]
 pub struct FakeWorkflowRun {
     pub workflow: String,
@@ -522,6 +522,8 @@ pub struct State {
     pub label_remove_error: Option<String>,
     /// 既定 branch の head SHA (空なら `sha('0')`)。
     pub head_oid: String,
+    /// 既定 branch の先頭の commit の時刻 (始まりからの秒。merge が入れる)。
+    pub head_committed_at: Option<i64>,
     /// 既定 branch の check (`""` は `"SUCCESS"` と同じ)。
     pub head_check: &'static str,
     /// 版のタグと、その commit が含む merge の commit。
@@ -541,7 +543,7 @@ pub struct State {
     pub created_tags: Vec<(String, String)>,
     /// 起動した workflow (workflow, ref)。
     pub dispatches: Vec<(String, String)>,
-    /// `gh run list` が返す run 一覧。
+    /// workflow run (古い順)。
     pub workflow_runs: Vec<FakeWorkflowRun>,
     /// `gh pr merge` が落ちる文 (None なら通る)。
     pub merge_error: Option<String>,
@@ -654,6 +656,8 @@ pub struct State {
     pub during_probe: Option<Box<dyn FnOnce()>>,
     /// REST で作成した注釈つきタグ object (tag_sha -> commit_sha)。
     tag_objects: HashMap<String, String>,
+    /// 今の GraphQL の問いに `checkSuites` があるか。
+    asked_suites: bool,
     commits: u32,
     /// `hc run` で立った端末の数 (住所は t99 から順に)。
     started: u32,
@@ -902,6 +906,7 @@ impl State {
         }
         p.merged_at = Some(now);
         self.head_oid = commit.clone();
+        self.head_committed_at = Some(now);
         commit
     }
 
@@ -925,18 +930,63 @@ impl State {
         self.tags.insert(0, (name.to_owned(), commit, all));
     }
 
-    fn checks_json(state: &str) -> Vec<Value> {
-        let run = |status: &str, conclusion: Value| {
-            json!({"__typename": "CheckRun", "name": "test", "status": status, "conclusion": conclusion,
-                   "startedAt": iso(at(-600)), "completedAt": iso(at(-300)),
-                   "checkSuite": {"workflowRun": {"event": "pull_request", "workflow": {"name": "ci"}}}})
+    /// `commit` の欄に、check と workflow の run を足す: `check` の状態の `ci / test` と、`workflow_runs` のうちこの commit のもの。run の job
+    /// (check) は出さない。Actions でない app の suite は、check を 1 つも出さないまま、いつも QUEUED で混ざる。
+    fn with_ci(&self, mut commit: Value, oid: &str, check: &str) -> Value {
+        let ci = match check {
+            "PENDING" => Some(("IN_PROGRESS", Value::Null)),
+            "NONE" => None,
+            "" => Some(("COMPLETED", json!("SUCCESS"))),
+            done => Some(("COMPLETED", json!(done))),
         };
-        match state {
-            "PENDING" => vec![run("IN_PROGRESS", Value::Null)],
-            "NONE" => Vec::new(),
-            "" => vec![run("COMPLETED", json!("SUCCESS"))],
-            done => vec![run("COMPLETED", json!(done))],
+        let suite = |id: String, status: String, conclusion: Value, run: Value| json!({"id": id, "status": status, "conclusion": conclusion, "workflowRun": run});
+        let run = |event: &str, number: usize, workflow: &str| {
+            json!({"event": event, "runNumber": number,
+                   "workflow": {"id": format!("WF_{workflow}"), "name": workflow}})
+        };
+        let mut checks = Vec::new();
+        let mut suites = vec![suite(
+            "CS_app".to_owned(),
+            "QUEUED".to_owned(),
+            Value::Null,
+            Value::Null,
+        )];
+        if let Some((status, conclusion)) = ci {
+            let of = run("pull_request", 1, "ci");
+            checks.push(json!({
+                "__typename": "CheckRun", "name": "test", "status": status, "conclusion": conclusion,
+                "startedAt": iso(at(-600)), "completedAt": iso(at(-300)),
+                "checkSuite": {"id": "CS_ci", "workflowRun": of},
+            }));
+            suites.push(suite("CS_ci".to_owned(), status.to_owned(), conclusion, of));
         }
+        for (i, r) in self.workflow_runs.iter().enumerate() {
+            if r.head_sha.as_deref() == Some(oid) {
+                suites.push(suite(
+                    format!("CS_{i}"),
+                    r.status.to_ascii_uppercase(),
+                    json!(r.conclusion.map(str::to_ascii_uppercase)),
+                    run(&r.event, i + 2, &r.workflow),
+                ));
+            }
+        }
+        let page = json!({"hasNextPage": false});
+        commit["statusCheckRollup"] = json!({"contexts": {"pageInfo": page, "nodes": checks}});
+        // 問いに無い欄は、本物と同じく答えに出ない
+        if self.asked_suites {
+            commit["checkSuites"] = json!({"pageInfo": page, "nodes": suites});
+        }
+        commit
+    }
+
+    /// PR の最後の commit。
+    fn last_commit_json(&self, p: &FakePr) -> Value {
+        let commit = json!({
+            "tree": {"oid": p.head_tree},
+            "committedDate": p.commit_committed_at.map(|t| iso(at(t))),
+            "pushedDate": p.commit_pushed_at.map(|t| iso(at(t))),
+        });
+        json!({"nodes": [{"commit": self.with_ci(commit, &p.head, p.check)}]})
     }
 
     fn author_json(author: &Option<(String, bool)>) -> Value {
@@ -975,7 +1025,7 @@ impl State {
         json!({"nodes": nodes})
     }
 
-    fn open_pr_json(n: u64, p: &FakePr) -> Value {
+    fn open_pr_json(&self, n: u64, p: &FakePr) -> Value {
         json!({
             "number": n,
             "url": format!("https://github.com/owner/demo-repo/pull/{n}"),
@@ -992,19 +1042,15 @@ impl State {
             "labels": {"nodes": p.labels.iter().map(|l| json!({"name": l})).collect::<Vec<_>>()},
             "timelineItems": Self::timeline_json(p),
             "files": {"pageInfo": {"hasNextPage": false}, "nodes": p.files.iter().map(|f| json!({"path": f})).collect::<Vec<_>>()},
-            "commits": {"nodes": [{"commit": {
-                "tree": {"oid": p.head_tree},
-                "committedDate": p.commit_committed_at.map(|t| iso(at(t))),
-                "pushedDate": p.commit_pushed_at.map(|t| iso(at(t))),
-                "statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": Self::checks_json(p.check)}}
-            }}]},
+            "commits": self.last_commit_json(p),
         })
     }
 
-    fn merged_pr_json(n: u64, p: &FakePr) -> Value {
+    fn merged_pr_json(&self, n: u64, p: &FakePr) -> Value {
         let mc_oid = p.merge_commit.clone().unwrap_or_else(|| sha('c'));
         let mc_tree = p.merge_tree.clone().unwrap_or_else(|| p.head_tree.clone());
         let p1_oid = p.first_parent_oid.clone().unwrap_or_else(|| sha('0'));
+        let parent = json!({"oid": p1_oid, "tree": {"oid": p1_oid}});
         json!({
             "number": n,
             "url": format!("https://github.com/owner/demo-repo/pull/{n}"),
@@ -1018,20 +1064,11 @@ impl State {
             "labels": {"nodes": p.labels.iter().map(|l| json!({"name": l})).collect::<Vec<_>>()},
             "timelineItems": Self::timeline_json(p),
             "files": {"pageInfo": {"hasNextPage": false}, "nodes": p.files.iter().map(|f| json!({"path": f})).collect::<Vec<_>>()},
-            "commits": {"nodes": [{"commit": {
-                "tree": {"oid": p.head_tree},
-                "committedDate": p.commit_committed_at.map(|t| iso(at(t))),
-                "pushedDate": p.commit_pushed_at.map(|t| iso(at(t))),
-                "statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": Self::checks_json(p.check)}}
-            }}]},
+            "commits": self.last_commit_json(p),
             "mergeCommit": {
                 "oid": mc_oid,
                 "tree": {"oid": mc_tree},
-                "parents": {"nodes": [{
-                    "oid": p1_oid,
-                    "tree": {"oid": p1_oid},
-                    "statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": Self::checks_json(p.first_parent_check)}}
-                }]}
+                "parents": {"nodes": [self.with_ci(parent, &p1_oid, p.first_parent_check)]}
             }
         })
     }
@@ -1040,7 +1077,6 @@ impl State {
         let Some(p) = self.prs.get(&n) else {
             return Value::Null;
         };
-        let checks = Self::checks_json(p.check);
         json!({
             "number": n,
             "url": format!("https://github.com/owner/demo-repo/pull/{n}"),
@@ -1059,14 +1095,7 @@ impl State {
             "mergeCommit": p.merge_commit.as_ref().map(|c| json!({"oid": c})),
             "labels": {"nodes": p.labels.iter().map(|l| json!({"name": l})).collect::<Vec<_>>()},
             "timelineItems": Self::timeline_json(p),
-            "commits": {"nodes": [{"commit": {
-                "tree": {"oid": p.head_tree},
-                "committedDate": p.commit_committed_at.map(|t| iso(at(t))),
-                "pushedDate": p.commit_pushed_at.map(|t| iso(at(t))),
-                "statusCheckRollup": {"contexts": {
-                    "pageInfo": {"hasNextPage": false}, "nodes": checks,
-                }}
-            }}]},
+            "commits": self.last_commit_json(p),
         })
     }
 
@@ -1100,6 +1129,7 @@ impl State {
             }
             return ok(&json!({"data": {"repository": repo}}).to_string());
         }
+        self.asked_suites = q.contains("checkSuites(first:");
         let tags: Vec<Value> = self
             .tags
             .iter()
@@ -1111,7 +1141,9 @@ impl State {
             .map(|(tag_name, is_pre)| json!({"tagName": tag_name, "isDraft": false, "isPrerelease": is_pre}))
             .collect();
         let head_oid = self.current_head();
-        let head_checks = Self::checks_json(self.head_check);
+        let head = json!({"__typename": "Commit", "oid": head_oid, "tree": {"oid": head_oid},
+                          "committedDate": self.head_committed_at.map(|t| iso(at(t)))});
+        let head = self.with_ci(head, &head_oid, self.head_check);
         let config_json = match &self.raw_config_json {
             Some(raw) => raw.clone(),
             None => self
@@ -1133,15 +1165,7 @@ impl State {
             "url": "https://github.com/owner/demo-repo",
             "visibility": visibility_json,
             "isFork": is_fork_json,
-            "defaultBranchRef": {
-                "name": "main",
-                "target": {
-                    "__typename": "Commit",
-                    "oid": head_oid,
-                    "tree": {"oid": head_oid},
-                    "statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": head_checks}},
-                }
-            },
+            "defaultBranchRef": {"name": "main", "target": head},
             "viewerDefaultMergeMethod": "SQUASH",
             "mergeCommitAllowed": true,
             "squashMergeAllowed": true,
@@ -1149,8 +1173,8 @@ impl State {
             "tags": {"nodes": tags},
             "versions": {"nodes": tags},
             "releases": {"nodes": releases},
-            "open": {"nodes": self.prs.iter().filter(|(_, p)| p.state == "OPEN").map(|(n, p)| Self::open_pr_json(*n, p)).collect::<Vec<_>>()},
-            "recentMerged": {"nodes": self.prs.iter().filter(|(_, p)| p.state == "MERGED").map(|(n, p)| Self::merged_pr_json(*n, p)).collect::<Vec<_>>()},
+            "open": {"nodes": self.prs.iter().filter(|(_, p)| p.state == "OPEN").map(|(n, p)| self.open_pr_json(*n, p)).collect::<Vec<_>>()},
+            "recentMerged": {"nodes": self.prs.iter().filter(|(_, p)| p.state == "MERGED").map(|(n, p)| self.merged_pr_json(*n, p)).collect::<Vec<_>>()},
             "config": config_json,
         });
         let mut errors = Vec::new();

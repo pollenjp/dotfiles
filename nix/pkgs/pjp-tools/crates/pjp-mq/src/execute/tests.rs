@@ -15,6 +15,8 @@
 //!   増やさない。ほかの端末には触らない
 //! - ワーカーの claude は、設定の account のもの。使えない・起こした後にログインが切れていたとき、ほかのアカウントでは起こさない。Orca のように
 //!   アカウントを選べない所では、起こさずに返す
+//! - job (check) をまだ出していない workflow の run があれば、tag も merge も始めない。始まる前に取り消された run は、待たずに返す。Actions
+//!   でない app の suite と、commit の合否に入らないイベントの run は待たない
 //! - ターンの途中の会話には、ターンが終わるまで (長くても 120 秒) 送らずに残す
 //! - 端末へ送る文は `<hc from="pjp-mq">` で包む
 
@@ -23,7 +25,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use super::*;
 use crate::model::{Intent, IntentRecord, Level, ReleaseMode, WorkerCli};
 use crate::testutil::{
-    Fake, World, at, caller, merge as merge_intent, record, release, sha, worker_program,
+    Fake, FakeWorkflowRun, State, World, at, caller, merge as merge_intent, record, release, sha,
+    worker_program,
 };
 
 const DAY: i64 = 86_400;
@@ -582,7 +585,7 @@ fn tag_strategy_creates_tag_and_survives_crash_without_double_tag() {
     });
     w.put(12, 'a');
     w.edit(12, |p| p.title = "feat: mechanical tag".to_owned());
-    w.merge_by_hand(12, 10);
+    w.merge_by_hand(12, -300);
     b.submit("r1", 10, 1, release(&[12], ReleaseMode::Now, DAY));
     // タグ作成直後に落ちる
     w.with(|s| s.crash_after_tag = true);
@@ -611,7 +614,7 @@ fn tag_protection_error_trips_breaker_and_escalates_at_once() {
         s.tag_error = Some("gh: Repository rule violations found (HTTP 422)".to_owned());
     });
     w.put(12, 'a');
-    w.merge_by_hand(12, 10);
+    w.merge_by_hand(12, -300);
     b.submit("r1", 10, 1, release(&[12], ReleaseMode::Now, DAY));
     b.tick(&f);
     assert!(b.repo.circuit().unwrap().release_breaker.open);
@@ -681,7 +684,7 @@ fn workflow_dispatch_runs_once_even_after_crash_or_timeout() {
         );
     });
     w.put(12, 'a');
-    w.merge_by_hand(12, 10);
+    w.merge_by_hand(12, -300);
     b.submit("r1", 10, 1, release(&[12], ReleaseMode::Now, DAY));
     // gh workflow run 直後にクラッシュしても、write-ahead lease が残っている
     w.with(|s| s.crash_after_dispatch = true);
@@ -724,7 +727,7 @@ fn workflow_dispatch_runs_once_even_after_crash_or_timeout() {
         s.dispatch_error = Some("gh: workflow not found".to_owned());
     });
     w2.put(12, 'a');
-    w2.merge_by_hand(12, 10);
+    w2.merge_by_hand(12, -300);
     b2.submit("r1", 10, 1, release(&[12], ReleaseMode::Now, DAY));
     b2.tick(&f2);
     assert!(!b2.repo.circuit().unwrap().release_breaker.open);
@@ -786,7 +789,7 @@ fn bump_pr_diff_tree_waits_for_main_ci_and_release_workflow() {
         s.head_check = "PENDING";
     });
     w.put(12, 'a');
-    w.merge_by_hand(12, 10);
+    w.merge_by_hand(12, -300);
     w.put(30, 'e');
     w.edit(30, |p| {
         p.title = "chore: release v1.3.0".to_owned();
@@ -795,7 +798,7 @@ fn bump_pr_diff_tree_waits_for_main_ci_and_release_workflow() {
         // merge 時に他 commit と結合した想定で tree が異なる
         p.merge_tree = Some(sha('9'));
     });
-    w.merge_by_hand(30, 15);
+    w.merge_by_hand(30, -100);
     b.submit("r1", 10, 1, release(&[12], ReleaseMode::Now, DAY));
     // 異 tree のため main CI が PENDING の間はタグ作成せず待機
     let rep = b.tick(&f);
@@ -831,6 +834,285 @@ fn bump_pr_diff_tree_waits_for_main_ci_and_release_workflow() {
     assert_eq!(w.with(|s| s.created_tags.len()), 1);
 }
 
+/// `commit` の workflow `heavy` の run。job (check) は 1 つも出していない。
+fn heavy_run(
+    commit: &str,
+    event: &str,
+    status: &'static str,
+    conclusion: Option<&'static str>,
+) -> FakeWorkflowRun {
+    FakeWorkflowRun {
+        workflow: "heavy".to_owned(),
+        head_branch: None,
+        head_sha: Some(commit.to_owned()),
+        event: event.to_owned(),
+        status,
+        conclusion,
+        created_at: -98,
+        url: String::new(),
+    }
+}
+
+fn finish_the_last_run(w: &World) {
+    w.with(|s| {
+        let run = s.workflow_runs.last_mut().unwrap();
+        run.status = "completed";
+        run.conclusion = Some("success");
+    });
+}
+
+/// #12 の release の依頼があり、版上げ PR #30 が 100 秒前に merge されている。どの commit も、出ている check (`ci / test`) は通っている。
+/// 返すのは、既定の branch の先頭 (#30 の merge) と、その第 1 親 (#12 の merge)。
+fn merged_bump(w: &World, b: &Bench) -> (String, String) {
+    w.with(|s| {
+        s.config = Some("schema = 1\n[release]\nstrategy = \"bump-pr\"\n".to_owned());
+        s.do_tag("v1.2.0");
+    });
+    w.put(12, 'a');
+    let parent = w.merge_by_hand(12, -900);
+    b.submit("r1", -800, 1, release(&[12], ReleaseMode::Train, DAY));
+    w.put(30, 'e');
+    w.edit(30, |p| {
+        p.title = "chore: release v1.3.0".to_owned();
+        p.branch = "chore/release-v1-3-0".to_owned();
+        p.files = vec!["VERSION".to_owned()];
+    });
+    (w.merge_by_hand(30, -100), parent)
+}
+
+#[test]
+fn a_tag_waits_for_a_queued_run_that_has_no_check_yet() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    let (head, _) = merged_bump(&w, &b);
+    // 第 1 親の workflow がまだ走っているので、先頭の同じ workflow は順番待ち (concurrency)
+    w.edit(30, |p| p.first_parent_check = "PENDING");
+    w.with(|s| {
+        s.workflow_runs
+            .push(heavy_run(&head, "push", "pending", None));
+    });
+    let rep = b.tick(&f);
+    assert!(w.with(|s| s.created_tags.is_empty()), "{rep:?}");
+    assert!(
+        rep.waiting.as_deref().is_some_and(|m| m.contains("heavy")),
+        "{rep:?}"
+    );
+    // 走り切ったら打つ
+    finish_the_last_run(&w);
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(
+        w.with(|s| s.created_tags.clone()),
+        [("v1.3.0".to_owned(), head)]
+    );
+    assert_eq!(b.kinds(), ["released"]);
+}
+
+#[test]
+fn the_same_tree_shortcut_needs_every_run_of_both_commits() {
+    for on_parent in [true, false] {
+        let w = World::default();
+        let f = w.fake();
+        let b = bench(&f, &w);
+        // 見える check は、版上げ PR の head も第 1 親も先頭も、通ったものだけ
+        let (head, parent) = merged_bump(&w, &b);
+        let unseen = if on_parent {
+            // 第 1 親の workflow は、始まる前に次の merge で取り消された
+            heavy_run(&parent, "push", "completed", Some("cancelled"))
+        } else {
+            heavy_run(&sha('e'), "pull_request", "queued", None)
+        };
+        w.with(|s| {
+            s.workflow_runs.push(unseen);
+            s.workflow_runs
+                .push(heavy_run(&head, "push", "queued", None));
+        });
+        let rep = b.tick(&f);
+        assert!(
+            w.with(|s| s.created_tags.is_empty()),
+            "{on_parent}: {rep:?}"
+        );
+        // 近道を使わず、先頭の CI が済んだら打つ
+        finish_the_last_run(&w);
+        f.advance(15);
+        b.tick(&f);
+        assert_eq!(w.with(|s| s.created_tags.len()), 1, "{on_parent}");
+    }
+}
+
+#[test]
+fn a_run_that_ended_before_it_started_is_handed_back_at_once() {
+    for conclusion in ["cancelled", "startup_failure"] {
+        let w = World::default();
+        let f = w.fake();
+        let b = bench(&f, &w);
+        let (head, _) = merged_bump(&w, &b);
+        w.edit(30, |p| p.first_parent_check = "PENDING");
+        w.with(|s| {
+            s.workflow_runs
+                .push(heavy_run(&head, "push", "completed", Some(conclusion)));
+        });
+        b.tick(&f);
+        assert!(w.with(|s| s.created_tags.is_empty()), "{conclusion}");
+        assert_eq!(b.kinds(), ["escalated"], "{conclusion}");
+    }
+}
+
+#[test]
+fn a_run_stuck_in_the_queue_ends_with_the_approval() {
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    let (head, _) = merged_bump(&w, &b);
+    w.edit(30, |p| p.first_parent_check = "PENDING");
+    w.with(|s| {
+        s.workflow_runs
+            .push(heavy_run(&head, "push", "queued", None));
+    });
+    b.tick(&f);
+    assert!(b.kinds().is_empty());
+    // 承認の期限 (既定 6 時間)
+    f.advance(21_600);
+    b.tick(&f);
+    assert_eq!(b.kinds(), ["expired"]);
+    assert!(w.with(|s| s.created_tags.is_empty()));
+}
+
+#[test]
+fn runs_that_do_not_count_for_the_commit_are_not_waited_for() {
+    for event in [
+        "schedule",
+        "workflow_run",
+        "workflow_dispatch",
+        "issue_comment",
+        "dynamic",
+    ] {
+        for (status, conclusion) in [("queued", None), ("completed", Some("failure"))] {
+            let w = World::default();
+            let f = w.fake();
+            let b = bench(&f, &w);
+            let (head, _) = merged_bump(&w, &b);
+            w.edit(30, |p| p.first_parent_check = "PENDING");
+            w.with(|s| {
+                s.workflow_runs
+                    .push(heavy_run(&head, event, status, conclusion));
+            });
+            b.tick(&f);
+            assert_eq!(
+                w.with(|s| s.created_tags.len()),
+                1,
+                "{event} {status}: {:?}",
+                b.kinds()
+            );
+        }
+    }
+}
+
+#[test]
+fn no_machine_step_starts_while_a_run_of_its_commit_is_queued() {
+    struct Step {
+        name: &'static str,
+        config: &'static str,
+        /// 用意して、見る commit を返す。
+        set_up: fn(&World, &Bench) -> String,
+        /// その commit に run を出すイベント。
+        event: &'static str,
+        done: fn(&State) -> usize,
+    }
+    fn release_of_12(w: &World, b: &Bench) -> String {
+        w.with(|s| s.do_tag("v1.2.0"));
+        w.put(12, 'a');
+        b.submit("r1", -100, 1, release(&[12], ReleaseMode::Now, DAY));
+        w.merge_by_hand(12, -100)
+    }
+    let steps = [
+        Step {
+            name: "承認した PR の merge",
+            config: "",
+            set_up: |w, b| {
+                w.put(13, 'b');
+                b.submit("m1", -100, 1, merge_intent(13, 'b', DAY));
+                sha('b')
+            },
+            event: "pull_request",
+            done: |s| s.merges.len(),
+        },
+        Step {
+            name: "版上げ PR の merge",
+            config: "[release]\nstrategy = \"bump-pr\"\n",
+            set_up: |w, b| {
+                release_of_12(w, b);
+                w.put(30, 'e');
+                w.edit(30, |p| {
+                    p.title = "chore: release v1.3.0".to_owned();
+                    p.branch = "chore/release-v1-3-0".to_owned();
+                    p.files = vec!["VERSION".to_owned()];
+                });
+                sha('e')
+            },
+            event: "pull_request",
+            done: |s| s.merges.len(),
+        },
+        Step {
+            name: "bot の release PR の merge",
+            config: "[release]\nstrategy = \"release-pr-bot\"\n",
+            set_up: |w, b| {
+                release_of_12(w, b);
+                w.put(50, 'e');
+                w.edit(50, |p| {
+                    p.title = "chore(main): release 1.3.0".to_owned();
+                    p.branch = "release-please--branches--main".to_owned();
+                    p.author = Some(("release-please".to_owned(), true));
+                    p.labels = vec!["autorelease: pending".to_owned()];
+                    p.files = vec!["CHANGELOG.md".to_owned()];
+                });
+                sha('e')
+            },
+            event: "pull_request",
+            done: |s| s.merges.len(),
+        },
+        Step {
+            name: "既定の branch の tag",
+            config: "[release]\nstrategy = \"tag\"\n",
+            set_up: release_of_12,
+            event: "push",
+            done: |s| s.created_tags.len(),
+        },
+        Step {
+            name: "release の workflow の起動",
+            config: "[release]\nstrategy = \"workflow-dispatch\"\nworkflow = \"release.yml\"\n",
+            set_up: release_of_12,
+            event: "push",
+            done: |s| s.dispatches.len(),
+        },
+    ];
+    for step in steps {
+        let name = step.name;
+        let w = World::default();
+        let f = w.fake();
+        let b = bench(&f, &w);
+        w.with(|s| {
+            s.config = Some(format!(
+                "schema = 1\n[merge]\nmode = \"mechanical\"\n{}",
+                step.config
+            ));
+        });
+        let commit = (step.set_up)(&w, &b);
+        w.with(|s| {
+            s.workflow_runs
+                .push(heavy_run(&commit, step.event, "queued", None));
+        });
+        let rep = b.tick(&f);
+        assert_eq!(w.with(|s| (step.done)(s)), 0, "{name}: {rep:?}");
+        assert!(b.kinds().is_empty(), "{name}: {:?}", b.kinds());
+        finish_the_last_run(&w);
+        f.advance(15);
+        let rep = b.tick(&f);
+        assert_eq!(w.with(|s| (step.done)(s)), 1, "{name}: {rep:?}");
+    }
+}
+
 #[test]
 fn workflow_dispatch_timeout_keeps_lease_and_avoids_double_dispatch() {
     let w = World::default();
@@ -844,7 +1126,7 @@ fn workflow_dispatch_timeout_keeps_lease_and_avoids_double_dispatch() {
         s.dispatch_timeout = true;
     });
     w.put(12, 'a');
-    w.merge_by_hand(12, 10);
+    w.merge_by_hand(12, -300);
     b.submit("r1", 10, 1, release(&[12], ReleaseMode::Now, DAY));
     b.tick(&f);
     assert!(
@@ -2393,7 +2675,7 @@ fn deliver_to_orca_flattens_multiline_notices_and_formats_result_notes() {
             s.orca_send_result = Some(res);
         });
         w.put(12, 'a');
-        w.merge_by_hand(12, 10);
+        w.merge_by_hand(12, -300);
         let me = orca_caller(Some("ABC-1"), Some("term_hub"));
         b.repo
             .append_intent(&record("r1", 10, me, release(&[12], ReleaseMode::Now, DAY)))

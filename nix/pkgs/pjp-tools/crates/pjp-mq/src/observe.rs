@@ -4,7 +4,7 @@
 //! 問いは stdin から渡す (`--input -`。見る PR が増えてもコマンド行の長さに当たらない)。読めなければ全部を失敗にし、一部だけ読めた
 //! 答え (権限の足りない欄・上限) で決めない。無い PR だけは「見つからない」として読む。
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::time::Duration;
 
@@ -65,14 +65,14 @@ pub enum Review {
 }
 
 /// check 1 つの結果。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CheckResult {
     Pass,
     Pending,
     Fail,
 }
 
-/// check 1 つ。
+/// check 1 つ。check に現れない workflow の run も、`name` をその今 (「順番待ち」など) にして 1 つと数える。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckObs {
     /// Actions の workflow の名前 (Actions でない check と commit status は None)。
@@ -315,6 +315,8 @@ pub struct Observation {
     pub default_branch: String,
     pub head_oid: String,
     pub head_tree_oid: Option<String>,
+    /// 先頭の commit の時刻 (GitHub での merge なら、merge の時刻)。
+    pub head_committed_at: Option<Timestamp>,
     pub head_checks: Vec<CheckObs>,
     pub head_checks_truncated: bool,
     /// GitHub で許されている merge の方法と、この人の既定。
@@ -494,22 +496,36 @@ impl Observation {
 /// 比べた結果の控え ((基準の commit, merge の commit) → 含むか)。commit の祖先は変わらないので、process の間使い回せる。
 pub type Contains = HashMap<(String, String), bool>;
 
-const CHECKS_FRAGMENT: &str = "fragment Checks on StatusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state createdAt}}}}";
+/// commit の check (`statusCheckRollup`) と、workflow の run (`checkSuites`)。suite の中の check は問わない (suite の数だけ費用が増える)。
+const CHECKS_FRAGMENT: &str = "fragment Checks on Commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt checkSuite{id workflowRun{event workflow{name}}}} ... on StatusContext{context state createdAt}}}} checkSuites(first:100){pageInfo{hasNextPage} nodes{id status conclusion workflowRun{event runNumber workflow{id name}}}}}";
+
+/// GitHub が run の check を commit の合否 (`statusCheckRollup`) に数えるイベント (2026-12 に公開の repo で確かめた)。
+///
+/// ほかのイベント (`schedule`・`workflow_run`・`workflow_dispatch`・`issue_comment` など) の run も既定の branch の先頭に付くが、check が出ても合否に
+/// 入らない。落ちたまま・止まったままのものもあるので、待つ相手にも落ちたものにも数えない。`dynamic` は、GitHub の用意する CodeQL だけが合否に入り、
+/// 入らない Dependabot などとイベントでは見分けられないので、数えない側にする。
+const ROLLUP_EVENTS: [&str; 5] = [
+    "push",
+    "pull_request",
+    "pull_request_target",
+    "pull_request_review",
+    "merge_group",
+];
 
 const TIMELINE_FRAGMENT: &str = "fragment MirrorTimeline on PullRequest{timelineItems(last:20,itemTypes:[LABELED_EVENT,HEAD_REF_FORCE_PUSHED_EVENT]){nodes{__typename ... on LabeledEvent{createdAt actor{__typename login} label{name}} ... on HeadRefForcePushedEvent{createdAt}}}}";
 
-const PR_FRAGMENT: &str = "fragment Pr on PullRequest{number url title state isDraft isCrossRepository baseRefName headRefName headRefOid mergeable mergeStateStatus reviewDecision mergedAt mergeCommit{oid} author{__typename login} labels(first:20){nodes{name}} ...MirrorTimeline commits(last:1){nodes{commit{tree{oid} committedDate pushedDate statusCheckRollup{...Checks}}}}}";
+const PR_FRAGMENT: &str = "fragment Pr on PullRequest{number url title state isDraft isCrossRepository baseRefName headRefName headRefOid mergeable mergeStateStatus reviewDecision mergedAt mergeCommit{oid} author{__typename login} labels(first:20){nodes{name}} ...MirrorTimeline commits(last:1){nodes{commit{tree{oid} committedDate pushedDate ...Checks}}}}";
 
 /// 観測の問い (GraphQL の要求の本体)。
 pub fn request(repo: &RepoKey, prs: &BTreeSet<u64>) -> Value {
     let mut q = format!(
-        "query($owner:String!,$name:String!){{viewer{{login}} repository(owner:$owner,name:$name){{url visibility isFork defaultBranchRef{{name target{{__typename oid ... on Commit{{tree{{oid}} statusCheckRollup{{...Checks}}}}}}}} \
+        "query($owner:String!,$name:String!){{viewer{{login}} repository(owner:$owner,name:$name){{url visibility isFork defaultBranchRef{{name target{{__typename oid ... on Commit{{tree{{oid}} committedDate ...Checks}}}}}} \
 viewerDefaultMergeMethod mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed \
 tags:refs(refPrefix:\"refs/tags/\",first:10,orderBy:{{field:TAG_COMMIT_DATE,direction:DESC}}){{nodes{{...Tag}}}} \
 versions:refs(refPrefix:\"refs/tags/\",query:\".\",first:10,orderBy:{{field:TAG_COMMIT_DATE,direction:DESC}}){{nodes{{...Tag}}}} \
 releases(first:10,orderBy:{{field:CREATED_AT,direction:DESC}}){{nodes{{tagName isDraft isPrerelease}}}} \
-open:pullRequests(states:OPEN,first:20,orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{number url title isDraft isCrossRepository baseRefName headRefName headRefOid mergeable mergeStateStatus reviewDecision author{{__typename login}} labels(first:20){{nodes{{name}}}} ...MirrorTimeline files(first:100){{pageInfo{{hasNextPage}} nodes{{path}}}} commits(last:1){{nodes{{commit{{tree{{oid}} committedDate pushedDate statusCheckRollup{{...Checks}}}}}}}}}}}} \
-recentMerged:pullRequests(states:MERGED,first:10,orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{number url title isCrossRepository baseRefName headRefName headRefOid mergedAt author{{__typename login}} labels(first:20){{nodes{{name}}}} ...MirrorTimeline files(first:100){{pageInfo{{hasNextPage}} nodes{{path}}}} commits(last:1){{nodes{{commit{{tree{{oid}} committedDate pushedDate statusCheckRollup{{...Checks}}}}}}}} mergeCommit{{oid tree{{oid}} parents(first:2){{nodes{{oid tree{{oid}} statusCheckRollup{{...Checks}}}}}}}}}}}} \
+open:pullRequests(states:OPEN,first:20,orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{number url title isDraft isCrossRepository baseRefName headRefName headRefOid mergeable mergeStateStatus reviewDecision author{{__typename login}} labels(first:20){{nodes{{name}}}} ...MirrorTimeline files(first:100){{pageInfo{{hasNextPage}} nodes{{path}}}} commits(last:1){{nodes{{commit{{tree{{oid}} committedDate pushedDate ...Checks}}}}}}}}}} \
+recentMerged:pullRequests(states:MERGED,first:10,orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{number url title isCrossRepository baseRefName headRefName headRefOid mergedAt author{{__typename login}} labels(first:20){{nodes{{name}}}} ...MirrorTimeline files(first:100){{pageInfo{{hasNextPage}} nodes{{path}}}} commits(last:1){{nodes{{commit{{tree{{oid}} committedDate pushedDate ...Checks}}}}}} mergeCommit{{oid tree{{oid}} parents(first:2){{nodes{{oid tree{{oid}} ...Checks}}}}}}}}}} \
 config:object(expression:\"HEAD:{REPO_CONFIG}\"){{__typename ... on Blob{{text isTruncated}}}}"
     );
     for n in prs {
@@ -727,7 +743,7 @@ pub fn parse(root: &Value) -> Result<Observation> {
     let need = |what: &str| Error::failure(format!("GitHub の答えに {what} がありません"));
     let head = &v["defaultBranchRef"];
     let head_target = &head["target"];
-    let (head_checks, head_checks_truncated) = parse_rollup(&head_target["statusCheckRollup"]);
+    let (head_checks, head_checks_truncated) = parse_checks(head_target);
     let config = if v["config"].is_null() {
         RepoConfigSource::Absent
     } else if v["config"]["isTruncated"].as_bool() == Some(true) {
@@ -750,6 +766,7 @@ pub fn parse(root: &Value) -> Result<Observation> {
         default_branch: text(&head["name"]).ok_or_else(|| need("既定の branch"))?,
         head_oid: text(&head_target["oid"]).ok_or_else(|| need("既定の branch の commit"))?,
         head_tree_oid: text(&head_target["tree"]["oid"]),
+        head_committed_at: time(&head_target["committedDate"]),
         head_checks,
         head_checks_truncated,
         default_method: match v["viewerDefaultMergeMethod"].as_str() {
@@ -808,7 +825,7 @@ pub fn parse(root: &Value) -> Result<Observation> {
     }
     for p in nodes(&v["open"]) {
         let last_commit = nodes(&p["commits"]).next().unwrap_or(&Value::Null);
-        let (checks, checks_truncated) = parse_rollup(&last_commit["commit"]["statusCheckRollup"]);
+        let (checks, checks_truncated) = parse_checks(&last_commit["commit"]);
         obs.open_prs.push(OpenPr {
             number: p["number"].as_u64().ok_or_else(|| need("PR の番号"))?,
             url: text(&p["url"]).unwrap_or_default(),
@@ -891,25 +908,98 @@ fn parse_review(v: &Value) -> Review {
     }
 }
 
-fn parse_rollup(rollup: &Value) -> (Vec<CheckObs>, bool) {
-    let contexts = &rollup["contexts"];
+/// commit の check (check に現れない workflow の run も) と、全部は読めていないか。
+fn parse_checks(commit: &Value) -> (Vec<CheckObs>, bool) {
+    let contexts = &commit["statusCheckRollup"]["contexts"];
+    let suites = &commit["checkSuites"];
+    let shown = latest(nodes(contexts).filter_map(parse_check));
+    let hidden = hidden_runs(suites, &shown);
+    let more = |v: &Value| v["pageInfo"]["hasNextPage"].as_bool() == Some(true);
     (
-        latest(nodes(contexts).filter_map(parse_check)),
-        contexts["pageInfo"]["hasNextPage"].as_bool() == Some(true),
+        shown.into_iter().map(|(_, c)| c).chain(hidden).collect(),
+        more(contexts) || more(suites) || !suites["nodes"].is_array(),
     )
+}
+
+/// check に現れない workflow の run を、check 1 つの形にする。`shown` は、数える check とその suite の id。
+///
+/// `statusCheckRollup` は出ている check だけを数えるので、順番待ち (concurrency) で job がまだ無い run・次の job を出す前の run・job を出さずに
+/// 終わった run (始まる前の取り消し・workflow の誤り) があっても、ほかの check が通っていれば通って見える。
+///
+/// - run の check がもう同じこと (済んでいない・落ちた) を言っていれば足さない。止めない check (`advisory_checks`) は check の名前で見分けるので、
+///   run の結果を足すと止まってしまう
+/// - 済んでいない run は全部数える。後から来た run (関係の無い label で起きて、job を全部飛ばしたものなど) が先に済んでも、前の run は済んでいない
+/// - 終わった run は、同じ workflow とイベントの最後のものだけを見る (取り消された前の run に引きずられない)。`pull_request_target` は見ない:
+///   workflow が base の側のもの (label 付けなど) なので、job を出さずに終わっても、この commit の CI が走らなかったことにはならない
+/// - Actions でない app の suite (`workflowRun` が null) は見ない。check を出さない app の suite は、ずっと終わらない
+fn hidden_runs(suites: &Value, shown: &[(Option<&str>, CheckObs)]) -> Vec<CheckObs> {
+    let counted: Vec<&Value> = nodes(suites)
+        .filter(|s| {
+            let event = s["workflowRun"]["event"].as_str();
+            event.is_some_and(|e| ROLLUP_EVENTS.contains(&e))
+        })
+        .collect();
+    let told: HashSet<(Option<&str>, CheckResult)> =
+        shown.iter().map(|(id, c)| (*id, c.result)).collect();
+    counted
+        .iter()
+        .filter(|suite| match result_of(suite) {
+            CheckResult::Pass => false,
+            CheckResult::Pending => true,
+            CheckResult::Fail => {
+                let run = &suite["workflowRun"];
+                let replaced = counted.iter().map(|s| &s["workflowRun"]).any(|r| {
+                    r["workflow"]["id"] == run["workflow"]["id"]
+                        && r["event"] == run["event"]
+                        && r["runNumber"].as_u64() > run["runNumber"].as_u64()
+                });
+                run["event"] != "pull_request_target" && !replaced
+            }
+        })
+        .filter(|suite| !told.contains(&(suite["id"].as_str(), result_of(suite))))
+        .map(|suite| CheckObs {
+            workflow: text(&suite["workflowRun"]["workflow"]["name"]),
+            name: run_state(suite).to_owned(),
+            result: result_of(suite),
+            started_at: None,
+            finished_at: None,
+        })
+        .collect()
+}
+
+// dotfiles-ref.LINT.IfChange(mq-run-states)
+/// check に現れない run の今。人に見せる字で、`advisory_checks` に書ける check の名前でもある (`<workflow> / 取り消し`)。
+fn run_state(suite: &Value) -> &'static str {
+    match (suite["status"].as_str(), suite["conclusion"].as_str()) {
+        (Some("IN_PROGRESS"), _) => "実行中",
+        (Some("COMPLETED"), Some("CANCELLED")) => "取り消し",
+        (Some("COMPLETED"), Some("ACTION_REQUIRED")) => "承認待ち",
+        (Some("COMPLETED"), _) => "失敗",
+        _ => "順番待ち",
+    }
+}
+// dotfiles-ref.LINT.ThenChange(nix/README.md:mq-run-states, nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml:mq-run-states)
+
+/// check run か check suite の結果。
+fn result_of(v: &Value) -> CheckResult {
+    match (v["status"].as_str(), v["conclusion"].as_str()) {
+        (Some("COMPLETED"), Some("SUCCESS" | "SKIPPED" | "NEUTRAL")) => CheckResult::Pass,
+        // 失敗・時間切れ・取り消し・人の手待ちなど
+        (Some("COMPLETED"), _) => CheckResult::Fail,
+        _ => CheckResult::Pending,
+    }
 }
 
 fn parse_merged_pr(p: &Value) -> Option<MergedPr> {
     let last_commit = nodes(&p["commits"]).next().unwrap_or(&Value::Null);
-    let (head_checks, head_checks_truncated) =
-        parse_rollup(&last_commit["commit"]["statusCheckRollup"]);
+    let (head_checks, head_checks_truncated) = parse_checks(&last_commit["commit"]);
     let mc = &p["mergeCommit"];
     let merge_commit = text(&mc["oid"]).map(|oid| MergeCommitObs {
         oid,
         tree_oid: text(&mc["tree"]["oid"]),
         parents: nodes(&mc["parents"])
             .filter_map(|par| {
-                let (checks, checks_truncated) = parse_rollup(&par["statusCheckRollup"]);
+                let (checks, checks_truncated) = parse_checks(par);
                 Some(ParentCommitObs {
                     oid: text(&par["oid"])?,
                     tree_oid: text(&par["tree"]["oid"]),
@@ -984,7 +1074,7 @@ fn parse_timeline(pr: &Value, last_commit: &Value) -> MirrorTimeline {
 
 fn parse_pr(p: &Value) -> Option<PrObs> {
     let last_commit = nodes(&p["commits"]).next().unwrap_or(&Value::Null);
-    let (checks, checks_truncated) = parse_rollup(&last_commit["commit"]["statusCheckRollup"]);
+    let (checks, checks_truncated) = parse_checks(&last_commit["commit"]);
     Some(PrObs {
         number: p["number"].as_u64()?,
         url: text(&p["url"]).unwrap_or_default(),
@@ -1015,8 +1105,8 @@ fn parse_pr(p: &Value) -> Option<PrObs> {
     })
 }
 
-/// check 1 つと、重なりを見る鍵 (workflow・起こしたイベント・名前)。
-fn parse_check(c: &Value) -> Option<(String, CheckObs)> {
+/// check 1 つと、重なりを見る鍵 (workflow・起こしたイベント・名前)・suite の id。
+fn parse_check(c: &Value) -> Option<(String, Option<&str>, CheckObs)> {
     if c["__typename"] == "StatusContext" {
         let name = text(&c["context"])?;
         let result = match c["state"].as_str() {
@@ -1027,6 +1117,7 @@ fn parse_check(c: &Value) -> Option<(String, CheckObs)> {
         let at = time(&c["createdAt"]);
         return Some((
             format!("status//{name}"),
+            None,
             CheckObs {
                 workflow: None,
                 name,
@@ -1039,12 +1130,6 @@ fn parse_check(c: &Value) -> Option<(String, CheckObs)> {
     let name = text(&c["name"])?;
     let run = &c["checkSuite"]["workflowRun"];
     let workflow = text(&run["workflow"]["name"]);
-    let result = match (c["status"].as_str(), c["conclusion"].as_str()) {
-        (Some("COMPLETED"), Some("SUCCESS" | "SKIPPED" | "NEUTRAL")) => CheckResult::Pass,
-        // 失敗・時間切れ・取り消し・人の手待ちなど
-        (Some("COMPLETED"), _) => CheckResult::Fail,
-        _ => CheckResult::Pending,
-    };
     let key = format!(
         "run/{}/{}/{name}",
         workflow.as_deref().unwrap_or_default(),
@@ -1052,33 +1137,35 @@ fn parse_check(c: &Value) -> Option<(String, CheckObs)> {
     );
     Some((
         key,
+        c["checkSuite"]["id"].as_str(),
         CheckObs {
             workflow,
             name,
-            result,
+            result: result_of(c),
             started_at: time(&c["startedAt"]),
             finished_at: time(&c["completedAt"]),
         },
     ))
 }
 
-/// 同じ鍵の check は最後に始まったものだけを残す (流し直した・取り消された前の回で落とさない)。順は初めに出た順。
-fn latest(checks: impl Iterator<Item = (String, CheckObs)>) -> Vec<CheckObs> {
+/// 同じ鍵の check は最後に始まったものだけを残す (流し直した・取り消された前の回で落とさない)。順は初めに出た順。`T` は check に添えた値で、
+/// check と一緒に残る。
+fn latest<T>(checks: impl Iterator<Item = (String, T, CheckObs)>) -> Vec<(T, CheckObs)> {
     // 始まりの時刻の無い待ちは、これから流す回なので、いちばん新しい
     let start = |c: &CheckObs| match (c.started_at, c.result) {
         (Some(t), _) => (1, t.secs, t.nanos),
         (None, CheckResult::Pending) => (2, 0, 0),
         (None, _) => (0, 0, 0),
     };
-    let mut out: Vec<(String, CheckObs)> = Vec::new();
-    for (key, c) in checks {
+    let mut out: Vec<(String, (T, CheckObs))> = Vec::new();
+    for (key, with, c) in checks {
         match out.iter_mut().find(|(k, _)| *k == key) {
-            None => out.push((key, c)),
-            Some((_, old)) if start(&c) >= start(old) => *old = c,
+            None => out.push((key, (with, c))),
+            Some((_, old)) if start(&c) >= start(&old.1) => *old = (with, c),
             Some(_) => {}
         }
     }
-    out.into_iter().map(|(_, c)| c).collect()
+    out.into_iter().map(|(_, kept)| kept).collect()
 }
 
 /// PR の check のまとめ (`advisory` の失敗は数えない)。
@@ -1168,6 +1255,8 @@ mod tests {
     //! - 無い PR は入らず、ほかの誤り (権限・上限・repo が無い) は全体の失敗にする
     //! - 版のタグは注釈つき・軽いタグのどちらも commit にし、CI の付けるタグを落とす
     //! - check は workflow と名前で見分け、流し直しは最後の回だけを見る。SKIPPED・NEUTRAL は通り、取り消しは落ちた扱い
+    //! - 出ている check に現れない workflow の run (順番待ち・job の合間・始まる前の取り消し) を、check 1 つとして足す。check に現れている run・
+    //!   Actions でない app の suite・commit の合否に入らないイベントの run は足さない。全部は読めなければ、そう印を付ける
     //! - タグが commit を含むかは、知らない組だけを 1 回で聞く。タグがまだ見えなかった組は控えず、次に聞き直す
 
     use super::*;
@@ -1184,7 +1273,7 @@ mod tests {
     /// 2026-12 に github.com の public な repo で受けた答えの形 (値は作り物。`~x` は字 x を 40 個並べた SHA)。
     const ANSWER: &str = r#"{
         "url": "https://github.com/owner/demo-repo",
-        "defaultBranchRef": {"name": "main", "target": {"oid": "~f"}},
+        "defaultBranchRef": {"name": "main", "target": {"oid": "~f", "committedDate": "2026-11-16T00:59:00Z"}},
         "viewerDefaultMergeMethod": "SQUASH",
         "mergeCommitAllowed": false,
         "squashMergeAllowed": true,
@@ -1214,22 +1303,35 @@ mod tests {
                 "nodes": [
                     {"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "CANCELLED",
                      "startedAt": "2026-11-16T01:00:00Z", "completedAt": "2026-11-16T01:01:00Z",
-                     "checkSuite": {"workflowRun": {"event": "pull_request", "workflow": {"name": "ci"}}}},
+                     "checkSuite": {"id": "CS_1", "workflowRun": {"event": "pull_request", "workflow": {"name": "ci"}}}},
                     {"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "SUCCESS",
                      "startedAt": "2026-11-16T01:02:00Z", "completedAt": "2026-11-16T01:03:00Z",
-                     "checkSuite": {"workflowRun": {"event": "pull_request", "workflow": {"name": "ci"}}}},
+                     "checkSuite": {"id": "CS_2", "workflowRun": {"event": "pull_request", "workflow": {"name": "ci"}}}},
                     {"__typename": "CheckRun", "name": "docs", "status": "COMPLETED", "conclusion": "SKIPPED",
                      "startedAt": "2026-11-16T01:00:00Z", "completedAt": "2026-11-16T01:00:00Z",
-                     "checkSuite": {"workflowRun": {"event": "pull_request", "workflow": {"name": "ci"}}}},
+                     "checkSuite": {"id": "CS_2", "workflowRun": {"event": "pull_request", "workflow": {"name": "ci"}}}},
                     {"__typename": "CheckRun", "name": "scan", "status": "COMPLETED", "conclusion": "FAILURE",
                      "startedAt": "2026-11-16T01:00:00Z", "completedAt": "2026-11-16T01:00:30Z",
-                     "checkSuite": {"workflowRun": {"event": "schedule", "workflow": {"name": "audit"}}}},
+                     "checkSuite": {"id": "CS_3", "workflowRun": {"event": "pull_request_target", "workflow": {"name": "audit"}}}},
                     {"__typename": "CheckRun", "name": "build", "status": "IN_PROGRESS", "conclusion": null,
-                     "startedAt": "2026-11-16T01:00:00Z", "completedAt": null, "checkSuite": null},
+                     "startedAt": "2026-11-16T01:00:00Z", "completedAt": null,
+                     "checkSuite": {"id": "CS_4", "workflowRun": null}},
                     {"__typename": "StatusContext", "context": "deploy/preview", "state": "PENDING",
                      "createdAt": "2026-11-16T01:00:00Z"}
                 ]
-            }}}}]}
+            }}, "checkSuites": {
+                "pageInfo": {"hasNextPage": false},
+                "nodes": [
+                    {"id": "CS_0", "status": "QUEUED", "conclusion": null, "workflowRun": null},
+                    {"id": "CS_1", "status": "COMPLETED", "conclusion": "CANCELLED",
+                     "workflowRun": {"event": "pull_request", "runNumber": 1, "workflow": {"id": "W_1", "name": "ci"}}},
+                    {"id": "CS_2", "status": "COMPLETED", "conclusion": "SUCCESS",
+                     "workflowRun": {"event": "pull_request", "runNumber": 2, "workflow": {"id": "W_1", "name": "ci"}}},
+                    {"id": "CS_3", "status": "COMPLETED", "conclusion": "FAILURE",
+                     "workflowRun": {"event": "pull_request_target", "runNumber": 7, "workflow": {"id": "W_2", "name": "audit"}}},
+                    {"id": "CS_4", "status": "IN_PROGRESS", "conclusion": null, "workflowRun": null}
+                ]
+            }}}]}
         }
     }"#;
 
@@ -1272,6 +1374,10 @@ mod tests {
             ("main", "f".repeat(40))
         );
         assert_eq!(
+            obs.head_committed_at,
+            parse_time("2026-11-16T00:59:00Z").ok()
+        );
+        assert_eq!(
             obs.allowed_methods,
             [MergeMethod::Squash, MergeMethod::Rebase]
         );
@@ -1312,6 +1418,328 @@ mod tests {
         assert!(pr.check_summary(&["scan".to_owned()]).failed.is_empty());
         assert_eq!(pr.check_summary(&[]).failed, ["audit / scan"]);
         assert_eq!(sum.last_finished, parse_time("2026-11-16T01:03:00Z").ok());
+        assert!(!pr.checks_truncated);
+    }
+
+    /// 出ている check: run の番号・名前・status・conclusion (null は空の字)。
+    type Shown = (u64, &'static str, &'static str, &'static str);
+    /// workflow の run: 番号 (suite の id と、workflow ごとの通し番号を兼ねる)・workflow・イベント・status・conclusion (null は空の字)。
+    type Run = (u64, &'static str, &'static str, &'static str, &'static str);
+
+    /// 既定の branch の先頭の commit に、check と run を置いて読む。
+    fn head_with(checks: &[Shown], runs: &[Run]) -> Observation {
+        let or_null = |s: &str| {
+            if s.is_empty() { Value::Null } else { json!(s) }
+        };
+        let run = |n: u64| {
+            let (_, workflow, event, ..) = runs.iter().find(|r| r.0 == n).unwrap();
+            json!({"event": event, "runNumber": n, "workflow": {"id": format!("W_{workflow}"), "name": workflow}})
+        };
+        let mut a = answer();
+        let head = &mut a["defaultBranchRef"]["target"];
+        head["statusCheckRollup"]["contexts"] = json!({
+            "pageInfo": {"hasNextPage": false},
+            "nodes": checks.iter().map(|(n, name, status, conclusion)| json!({
+                "__typename": "CheckRun", "name": name, "status": status, "conclusion": or_null(conclusion),
+                "startedAt": "2026-11-16T01:00:00Z", "completedAt": null,
+                "checkSuite": {"id": format!("CS_{n}"), "workflowRun": run(*n)},
+            })).collect::<Vec<_>>(),
+        });
+        head["checkSuites"] = json!({
+            "pageInfo": {"hasNextPage": false},
+            "nodes": runs.iter().map(|(n, _, _, status, conclusion)| json!({
+                "id": format!("CS_{n}"), "status": status, "conclusion": or_null(conclusion), "workflowRun": run(*n),
+            })).collect::<Vec<_>>(),
+        });
+        let obs = parse(&a).unwrap();
+        assert!(!obs.head_checks_truncated);
+        obs
+    }
+
+    /// 待っている check と、落ちた check の名前。
+    fn open_checks(obs: &Observation, advisory: &[&str]) -> (Vec<String>, Vec<String>) {
+        let sum = obs.head_check_summary(&own(advisory));
+        (sum.pending, sum.failed)
+    }
+
+    fn own(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn runs_that_no_check_shows_are_added_as_one_check() {
+        struct Case {
+            name: &'static str,
+            checks: &'static [Shown],
+            runs: &'static [Run],
+            pending: &'static [&'static str],
+            failed: &'static [&'static str],
+        }
+        let cases = [
+            Case {
+                name: "順番待ちで、check がまだ 1 つも無い",
+                checks: &[(1, "docs", "COMPLETED", "SUCCESS")],
+                runs: &[
+                    (1, "light", "push", "COMPLETED", "SUCCESS"),
+                    (2, "heavy", "push", "PENDING", ""),
+                    (3, "slow", "push", "QUEUED", ""),
+                    (4, "gated", "push", "WAITING", ""),
+                    (5, "asked", "push", "REQUESTED", ""),
+                ],
+                pending: &[
+                    "heavy / 順番待ち",
+                    "slow / 順番待ち",
+                    "gated / 順番待ち",
+                    "asked / 順番待ち",
+                ],
+                failed: &[],
+            },
+            Case {
+                name: "前の job は済み、次の job の check がまだ出ていない",
+                checks: &[(2, "plan", "COMPLETED", "SUCCESS")],
+                runs: &[(2, "heavy", "push", "IN_PROGRESS", "")],
+                pending: &["heavy / 実行中"],
+                failed: &[],
+            },
+            Case {
+                name: "済んでいない check が出ていれば、その check だけで待つ",
+                checks: &[
+                    (2, "plan", "COMPLETED", "SUCCESS"),
+                    (2, "build", "IN_PROGRESS", ""),
+                ],
+                runs: &[(2, "heavy", "push", "IN_PROGRESS", "")],
+                pending: &["heavy / build"],
+                failed: &[],
+            },
+            Case {
+                name: "落ちた check が出ていれば、その check だけで落ちたとみる",
+                checks: &[(2, "build", "COMPLETED", "FAILURE")],
+                runs: &[(2, "heavy", "push", "COMPLETED", "FAILURE")],
+                pending: &[],
+                failed: &["heavy / build"],
+            },
+            Case {
+                name: "同じ名前の job のうち、後から始まった方だけが済んでいる",
+                checks: &[
+                    (2, "build", "IN_PROGRESS", ""),
+                    (2, "build", "COMPLETED", "SUCCESS"),
+                ],
+                runs: &[(2, "heavy", "push", "IN_PROGRESS", "")],
+                pending: &["heavy / 実行中"],
+                failed: &[],
+            },
+            Case {
+                name: "同じ名前の job のうち、後から始まった方だけが通っている",
+                checks: &[
+                    (2, "build", "COMPLETED", "FAILURE"),
+                    (2, "build", "COMPLETED", "SUCCESS"),
+                ],
+                runs: &[(2, "heavy", "push", "COMPLETED", "FAILURE")],
+                pending: &[],
+                failed: &["heavy / 失敗"],
+            },
+            Case {
+                name: "済んだ run は待たない",
+                checks: &[],
+                runs: &[
+                    (1, "a", "push", "COMPLETED", "SUCCESS"),
+                    (2, "b", "push", "COMPLETED", "SKIPPED"),
+                    (3, "c", "push", "COMPLETED", "NEUTRAL"),
+                ],
+                pending: &[],
+                failed: &[],
+            },
+            Case {
+                name: "check を出さないまま終わった run は、落ちたとみる",
+                checks: &[],
+                runs: &[
+                    (1, "a", "push", "COMPLETED", "CANCELLED"),
+                    (2, "b", "push", "COMPLETED", "STARTUP_FAILURE"),
+                    (3, "c", "pull_request", "COMPLETED", "ACTION_REQUIRED"),
+                ],
+                pending: &[],
+                failed: &["a / 取り消し", "b / 失敗", "c / 承認待ち"],
+            },
+            Case {
+                name: "終わった run は、同じ workflow とイベントの最後のものだけを見る (並びの順によらない)",
+                checks: &[(3, "build", "COMPLETED", "SUCCESS")],
+                runs: &[
+                    (3, "heavy", "push", "COMPLETED", "SUCCESS"),
+                    (1, "heavy", "push", "COMPLETED", "CANCELLED"),
+                    (2, "heavy", "push", "COMPLETED", "STARTUP_FAILURE"),
+                ],
+                pending: &[],
+                failed: &[],
+            },
+            Case {
+                name: "順番待ちの run は、後の run が先に済んでいても待つ",
+                checks: &[(2, "build", "COMPLETED", "SKIPPED")],
+                runs: &[
+                    (1, "heavy", "pull_request", "QUEUED", ""),
+                    (2, "heavy", "pull_request", "COMPLETED", "SKIPPED"),
+                ],
+                pending: &["heavy / 順番待ち"],
+                failed: &[],
+            },
+            Case {
+                name: "走っている run は、後の run の同じ名前の check が済んでいても待つ",
+                checks: &[
+                    (1, "build", "IN_PROGRESS", ""),
+                    (2, "build", "COMPLETED", "SKIPPED"),
+                ],
+                runs: &[
+                    (1, "heavy", "pull_request", "IN_PROGRESS", ""),
+                    (2, "heavy", "pull_request", "COMPLETED", "SKIPPED"),
+                ],
+                pending: &["heavy / 実行中"],
+                failed: &[],
+            },
+            Case {
+                name: "次の run が順番待ちなら、前の run が通っていても待つ",
+                checks: &[(1, "build", "COMPLETED", "SUCCESS")],
+                runs: &[
+                    (1, "heavy", "push", "COMPLETED", "SUCCESS"),
+                    (2, "heavy", "push", "QUEUED", ""),
+                ],
+                pending: &["heavy / 順番待ち"],
+                failed: &[],
+            },
+            Case {
+                name: "イベントの違う後の run は、終わった run の代わりにならない",
+                checks: &[],
+                runs: &[
+                    (1, "heavy", "push", "COMPLETED", "CANCELLED"),
+                    (2, "heavy", "pull_request", "COMPLETED", "SUCCESS"),
+                ],
+                pending: &[],
+                failed: &["heavy / 取り消し"],
+            },
+            Case {
+                name: "commit の合否に入るイベントの run は、どれも待つ",
+                checks: &[],
+                runs: &[
+                    (1, "a", "push", "QUEUED", ""),
+                    (2, "b", "pull_request", "QUEUED", ""),
+                    (3, "c", "pull_request_target", "QUEUED", ""),
+                    (4, "d", "pull_request_review", "QUEUED", ""),
+                    (5, "e", "merge_group", "QUEUED", ""),
+                ],
+                pending: &[
+                    "a / 順番待ち",
+                    "b / 順番待ち",
+                    "c / 順番待ち",
+                    "d / 順番待ち",
+                    "e / 順番待ち",
+                ],
+                failed: &[],
+            },
+            Case {
+                name: "base の側の workflow は、job を出さずに終わっても、落ちたとはみない",
+                checks: &[],
+                runs: &[
+                    (
+                        1,
+                        "label",
+                        "pull_request_target",
+                        "COMPLETED",
+                        "STARTUP_FAILURE",
+                    ),
+                    (2, "greet", "pull_request_target", "COMPLETED", "CANCELLED"),
+                ],
+                pending: &[],
+                failed: &[],
+            },
+            Case {
+                name: "commit の合否に入らないイベントの run は、待たず、落ちたともみない",
+                checks: &[],
+                runs: &[
+                    (1, "a", "schedule", "QUEUED", ""),
+                    (2, "b", "workflow_run", "IN_PROGRESS", ""),
+                    (3, "c", "workflow_dispatch", "PENDING", ""),
+                    (4, "d", "issue_comment", "COMPLETED", "FAILURE"),
+                    (5, "e", "dynamic", "COMPLETED", "CANCELLED"),
+                ],
+                pending: &[],
+                failed: &[],
+            },
+        ];
+        for c in cases {
+            assert_eq!(
+                open_checks(&head_with(c.checks, c.runs), &[]),
+                (own(c.pending), own(c.failed)),
+                "{}",
+                c.name
+            );
+        }
+    }
+
+    #[test]
+    fn an_advisory_check_is_told_by_its_name_once_it_shows_up() {
+        // 走っている run で済んでいないのが止めない check だけなら、run が済むのを待たない
+        let running = head_with(
+            &[(1, "scan", "IN_PROGRESS", "")],
+            &[(1, "audit", "push", "IN_PROGRESS", "")],
+        );
+        assert_eq!(
+            open_checks(&running, &["audit / scan"]),
+            (own(&[]), own(&[]))
+        );
+        // 落ちても止めない
+        let red = head_with(
+            &[(1, "scan", "COMPLETED", "FAILURE")],
+            &[(1, "audit", "push", "COMPLETED", "FAILURE")],
+        );
+        assert_eq!(open_checks(&red, &["audit / scan"]), (own(&[]), own(&[])));
+        // check がまだ無ければ、どの check が出るか分からないので待つ
+        let queued = head_with(&[], &[(1, "audit", "push", "QUEUED", "")]);
+        assert_eq!(
+            open_checks(&queued, &["audit / scan"]),
+            (own(&["audit / 順番待ち"]), own(&[]))
+        );
+        // run の今の名前を書けば、その run でも止めない
+        let cancelled = head_with(&[], &[(1, "audit", "push", "COMPLETED", "CANCELLED")]);
+        for (obs, name) in [
+            (&queued, "audit / 順番待ち"),
+            (&cancelled, "audit / 取り消し"),
+        ] {
+            assert_eq!(open_checks(obs, &[name]), (own(&[]), own(&[])), "{name}");
+        }
+    }
+
+    #[test]
+    fn workflows_of_the_same_name_are_told_apart() {
+        let mut a = answer();
+        a["defaultBranchRef"]["target"]["checkSuites"] = json!({"pageInfo": {"hasNextPage": false}, "nodes": [
+            {"id": "CS_1", "status": "COMPLETED", "conclusion": "CANCELLED",
+             "workflowRun": {"event": "push", "runNumber": 1, "workflow": {"id": "W_1", "name": "ci"}}},
+            {"id": "CS_2", "status": "COMPLETED", "conclusion": "SUCCESS",
+             "workflowRun": {"event": "push", "runNumber": 9, "workflow": {"id": "W_2", "name": "ci"}}},
+        ]});
+        let obs = parse(&a).unwrap();
+        assert_eq!(open_checks(&obs, &[]).1, ["ci / 取り消し"]);
+    }
+
+    #[test]
+    fn runs_that_cannot_all_be_read_are_marked() {
+        let read = |edit: fn(&mut Value)| {
+            let mut a = answer();
+            let head = &mut a["defaultBranchRef"]["target"];
+            head["statusCheckRollup"]["contexts"] =
+                json!({"pageInfo": {"hasNextPage": false}, "nodes": []});
+            head["checkSuites"] = json!({"pageInfo": {"hasNextPage": false}, "nodes": []});
+            edit(head);
+            parse(&a).unwrap().head_checks_truncated
+        };
+        assert!(!read(|_| {}));
+        // check も run も 1 つも無い commit
+        assert!(!read(|h| h["statusCheckRollup"] = Value::Null));
+        assert!(read(
+            |h| h["statusCheckRollup"]["contexts"]["pageInfo"]["hasNextPage"] = json!(true)
+        ));
+        assert!(read(
+            |h| h["checkSuites"]["pageInfo"]["hasNextPage"] = json!(true)
+        ));
+        assert!(read(|h| h["checkSuites"] = Value::Null));
     }
 
     #[test]
@@ -1487,6 +1915,7 @@ mod tests {
         let run = |result, started: Option<i64>| {
             (
                 "run/ci/pull_request/test".to_owned(),
+                (),
                 CheckObs {
                     workflow: Some("ci".to_owned()),
                     name: "test".to_owned(),
@@ -1512,7 +1941,7 @@ mod tests {
         ] {
             let left = latest(order.into_iter());
             assert_eq!(left.len(), 1);
-            assert_eq!(left[0].result, CheckResult::Pending);
+            assert_eq!(left[0].1.result, CheckResult::Pending);
         }
     }
 
@@ -1530,7 +1959,7 @@ mod tests {
         let q = v["query"].as_str().unwrap();
         for want in [
             "tree{oid}",
-            "statusCheckRollup{...Checks}",
+            "target{__typename oid ... on Commit{tree{oid} committedDate ...Checks}}",
             "releases(first:10",
             "recentMerged:pullRequests",
             "parents(first:2)",
@@ -1539,6 +1968,11 @@ mod tests {
         ] {
             assert!(q.contains(want), "{want}: {q}");
         }
+        assert_eq!(
+            q.matches(" ...Checks}").count(),
+            5,
+            "先頭・open・recentMerged の head と第 1 親・PR_FRAGMENT の 5 か所で、check と run を読む: {q}"
+        );
         let mut a = answer();
         a["defaultBranchRef"]["target"]["__typename"] = json!("Commit");
         a["defaultBranchRef"]["target"]["tree"] = json!({"oid": "1".repeat(40)});

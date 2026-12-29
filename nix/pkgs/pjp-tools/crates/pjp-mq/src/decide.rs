@@ -41,10 +41,17 @@ use crate::store::{LocalState, MergeRequest, ReleaseRequest, WorkerStuck};
 
 /// check も保護の状態も落ち着くのを待つ長さ (秒)。push の直後は check がまだ並んでいないので、無い・止められているとすぐには決めない。
 const SETTLE_SECS: i64 = 180;
+// dotfiles-ref.LINT.IfChange(mq-head-runs-secs)
+/// 既定の branch の先頭ができてから、その push の workflow の run が並びきるまで待つ長さ (秒)。ふだんは数秒で並ぶが、その間は、check が無いか、先に
+/// 出た check だけが通って見える。
+const HEAD_RUNS_SECS: i64 = 60;
+// dotfiles-ref.LINT.ThenChange(nix/README.md:mq-head-runs-secs)
 /// bot release PR が merge された後、bot が版のタグを付けるのを待つ上限 (秒)。
 const BOT_TAG_WAIT_SECS: i64 = 600;
 /// workflow-dispatch 起動直後の時計ズレ許容幅 (秒)。
 const DISPATCH_CLOCK_SKEW_SECS: i64 = 30;
+/// check を全部は読めていないときの、人に見せるわけ。
+const UNREADABLE_CHECKS: &str = "check か workflow の run が 100 件を超え、全部は確かめられない";
 /// 同じ依頼に番を渡す回数の上限 (札の期限が切れても進んでいなければ、人の判断に回す)。
 const MAX_TURNS: usize = 2;
 /// `view.json` に保存する pending / failed check 名の最大件数。
@@ -749,7 +756,7 @@ fn health(
         ));
     }
     if pr.checks_truncated {
-        return Health::ReadyByHand("check が 100 件を超え、全部は確かめられない".to_owned());
+        return Health::ReadyByHand(UNREADABLE_CHECKS.to_owned());
     }
     if checks.total == 0 && !config.merge.allow_no_checks {
         return if now < settled {
@@ -3506,12 +3513,16 @@ fn verify_extracted_version(
     Ok(tag_name)
 }
 
-/// 既定 branch head の非 advisory check の合否判定。
+/// 既定 branch head の非 advisory check の合否判定。`since` は、この release の PR が merge された時刻。
 fn check_head_ci(obs: &Observation, config: &MqConfig, now: Timestamp, since: Timestamp) -> CiGate {
+    // 後の merge で先頭が新しくなっていれば、そこから数える。`now` は GitHub を読む前の時刻なので、少し先の時刻もできたばかりとみるが、ずっと先の
+    // 日付の commit では待ち続けない
+    let since = obs
+        .head_committed_at
+        .filter(|t| *t <= plus(now, HEAD_RUNS_SECS))
+        .map_or(since, |t| t.max(since));
     if obs.head_checks_truncated {
-        return CiGate::Escalate(
-            "既定の branch の check が 100 件を超え、全部は確かめられない".to_owned(),
-        );
+        return CiGate::Escalate(format!("既定の branch の {UNREADABLE_CHECKS}"));
     }
     let sum = obs.head_check_summary(&config.merge.advisory_checks);
     if !sum.failed.is_empty() {
@@ -3536,6 +3547,13 @@ fn check_head_ci(obs: &Observation, config: &MqConfig, now: Timestamp, since: Ti
         } else {
             CiGate::Escalate("既定の branch に check が 1 つも無い".to_owned())
         };
+    }
+    let listed = plus(since, HEAD_RUNS_SECS);
+    if now < listed {
+        return CiGate::Wait(
+            "既定の branch の workflow が出そろうのを待つ".to_owned(),
+            Some(listed),
+        );
     }
     CiGate::Pass
 }
@@ -3582,10 +3600,7 @@ fn check_release_pr_ready(
         Review::Fine => {}
     }
     if pr.checks_truncated {
-        return CiGate::Escalate(format!(
-            "release PR #{} の check が 100 件を超え、全部は確かめられない",
-            pr.number
-        ));
+        return CiGate::Escalate(format!("release PR #{} の {UNREADABLE_CHECKS}", pr.number));
     }
     let sum = pr.check_summary(&config.merge.advisory_checks);
     if !sum.failed.is_empty() {
