@@ -5,7 +5,7 @@
 #
 #   minimum   どの PC にも初めからあってほしいもの。switch の無い基本の道具 (下の base。常に入る) と、minimum = true の道具の switch
 #             (証明書の束・掃除)。グループを書かないホストもこれ。ほとんどのホストは minimum にして、使う道具をホストのファイルで足す
-#   almost    all から all だけの Windows 道具 (windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval) を除いたもの (Linux の道具は all と同じ、Windows は allOnly の道具だけ既定で off)
+#   almost    all から all だけの Windows 道具 (windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval・windowsVsCode) を除いたもの (Linux の道具は all と同じ、Windows は allOnly の道具だけ既定で off)
 #   all       道具を全部 (minimum・almost の全部と、allOnly = true の道具を含むほかの道具の switch の全部)
 #
 # 道具の既定は「グループに入る && そのマシンで効く」。効くかは 2 つで決まる:
@@ -56,12 +56,12 @@ let
     {
       name = "almost";
       label = "ほぼ全部";
-      description = "all から all だけの Windows 道具 (windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval) を除いたもの (Linux の道具は all と同じ、Windows はこれらだけ既定で off)。これらを入れずに他の全部を揃えたい PC で選ぶ";
+      description = "all から all だけの Windows 道具 (windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval・windowsVsCode) を除いたもの (Linux の道具は all と同じ、Windows はこれらだけ既定で off)。これらを入れずに他の全部を揃えたい PC で選ぶ";
     }
     {
       name = "all";
       label = "全部";
-      description = "道具を全部入れる (minimum・almost の全部と、windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval を含むほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」)";
+      description = "道具を全部入れる (minimum・almost の全部と、windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval・windowsVsCode を含むほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」)";
     }
   ];
 
@@ -181,6 +181,7 @@ let
     windowsRufus = "Win の Rufus";
     windowsTreeSize = "Win の TreeSize";
     windowsLine = "Win の LINE";
+    windowsVsCode = "Win の VS Code";
     windowsPower = "Win の電源";
     windowsGoogleImeOnly = "Win の IME (Google だけ)";
     windowsUtf8Locale = "Win の UTF-8";
@@ -238,6 +239,7 @@ let
     "windowsRufus"
     "windowsTreeSize"
     "windowsLine"
+    "windowsVsCode"
     "windowsPower"
     "windowsGoogleImeOnly"
     "windowsUtf8Locale"
@@ -323,8 +325,9 @@ let
     # (1Password が自分で上げる)。Windows の runner の手順 1password だけが読む switch。1Password を使う設定
     # (onePassword。WSL の op の wrapper・git の署名・SSH の agent) とは別の switch (アプリを入れるだけで、設定には触らない)
     (winTool "windowsOnePassword" "Windows の 1Password (デスクトップアプリ)" { })
-    # winget のアプリ (版を固定しない。入っていなければ入れるだけ。win/README.md の「winget のアプリ」)。アプリごとの switch で、all で on、
-    # minimum では off。Windows の runner の手順 (アプリごとに 1 つ。runner の steps/ensure.rs) だけが読む switch
+    # winget のアプリ (版を固定しない。入っていなければ入れるだけ。win/README.md の「winget のアプリ」)。アプリごとの switch で、
+    # windowsVsCode は all だけ既定 on (almost・minimum では off)、ほかは almost・all で既定 on・minimum では off。
+    # Windows の runner の手順 (アプリごとに 1 つ。runner の steps/ensure.rs) だけが読む switch
     (winTool "windowsEverything" "Windows の Everything" { })
     (winTool "windowsSevenZip" "Windows の 7-Zip" { })
     (winTool "windowsNotionApp" "Windows の Notion (デスクトップ版)" { })
@@ -346,6 +349,12 @@ let
     (winTool "windowsTreeSize" "Windows の TreeSize Free" { })
     # LINE のデスクトップ版。winget の source に無く、Microsoft Store の source (msstore) の XPFCC4CD725961 から入れる (このユーザーに入り、UAC は出ない)
     (winTool "windowsLine" "Windows の LINE" { })
+    # Visual Studio Code (winget の Microsoft.VisualStudioCode)。manifest は inno で Scope に user と machine があり、
+    # winget は既定で user を選ぶので、このユーザーに入る (UAC は出ない)。入れた後は自動更新するため版は固定しない。
+    # インストールのみ (設定・拡張機能の同期は含めない)。all でだけ既定 on (almost・minimum では off)
+    (winTool "windowsVsCode" "Windows の Visual Studio Code" {
+      allOnly = true;
+    })
     # Windows の設定 (新しい PC の手順の手作業を移したもの)。電源の値はホストの値の [power]。
     # windowsOneDriveRemoval 以外は almost・all で既定 on・minimum で off
     (winTool "windowsPower" "Windows の電源とスクリーンセーバー (ホストの値の [power])" { })
@@ -663,7 +672,7 @@ in
       ) skills.${name}.linux;
 
   # グループ group に道具 t (tools・runnerOnlyTools の行) が入るか (follows の道具も、グループの集合としては同じ決まり)。
-  # minimum ⊂ almost ⊂ all。allOnly = true の道具 (windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval) は all にだけ入る
+  # minimum ⊂ almost ⊂ all。allOnly = true の道具 (windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval・windowsVsCode) は all にだけ入る
   inGroup =
     group: t:
     if group == "all" then
