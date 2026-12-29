@@ -4,6 +4,25 @@
 
 ## Unreleased
 
+## 2.11.0 — 2026-12-29
+
+**反映のときにすること**
+
+- 反映は、Windows の昇格していない PowerShell で `dotfiles --self-update apply` です (#714。絞るなら `--steps files,mise-tools`)。ほかに手でする手順はありません。
+  - 新しく開く端末で `jq --version` が `jq-1.8.2` を返すことを確かめてください。
+  - 別の `jq` (winget で入れたものなど) が PC 全体の PATH にあるマシンでは、そちらが先に引かれ、手順 `mise-tools` が ※ で知らせます。
+- Linux・WSL・macOS での反映は不要です (#714)。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません。
+
+**変わったこと**
+
+- **Windows の mise グローバルツールに `jq` (`1.8.2`) を追加しました (#714)。**
+  - `win/mise/dotfiles-tools.toml`: `jq = "1.8.2"` を追加しました (`minimum` を含む全グループで UAC なし・版固定で導入し、Git for Windows に同梱されない `jq` を Git Bash などから使えるようにします)。
+  - `win/README.md`・`win/manifest.toml`・`win/runner/src/steps/mise_tools.rs`・`win/runner/src/steps/mod.rs`・`.claude/skills/pjp-dotfiles-deps/SKILL.md`: 対象ツール一覧 (`bottom・go・jq・node`)、release notes URL、確認コマンド (`jq --version`)、および試験を追従させました。
+  - Windows の `jq` は出力の改行が CRLF のため、Git Bash の `read`・`mapfile` や 2 行以上の `$(…)` で受ける場合は `\r` が残ることと `jq -b` で LF になることを `win/README.md` に追記しました。Orca の `keybindings.json` 確認コマンドにも `-b` を付けました。
+  - Windows に `jq` が無い前提だった説明を現状に合わせて更新しました (`win/README.md`・`win/runner/src/hooks/mod.rs`・`win/runner/tests/guard_suites.rs`・`win/runner/tests/nudge_suites.rs`・`nix/files/claude/skills/pjp-dotfiles-apply-all/scripts/detached-apply.sh`)。hook は引き続き Rust 実装を使い、mise の shims の `jq` には依存しません (`mise trust` 未完了ディレクトリで失敗するため)。
+  - `detached-apply.sh` は `jq` が入った環境では pwsh の代わりに `jq` で接続先 state を読むようになります (返す値は同じ)。bash 版との突き合わせ試験は引き続き Windows では実行しません (`cfg!(unix)`)。
+
 ## 2.10.0 — 2026-12-29
 
 **反映のときにすること**
