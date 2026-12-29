@@ -4,6 +4,24 @@
 
 ## Unreleased
 
+## 2.12.0 — 2026-12-29
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です (#715)。
+  - Linux・WSL・macOS: ふつうの反映だけで、追加の手順はありません。
+  - Windows: `group = "almost"` で、ホストの値の `[tools]` に `windowsOneDriveRemoval` を書いていない PC は、手順 `onedrive-removal` が off になります (すでに入っている OneDrive やアカウントのリンク状態には一切触れません)。
+    - `almost`・`minimum` のホストで引き続き OneDrive の削除手順を流す場合は、ホストの値の `[tools]` に `windowsOneDriveRemoval = true` を書いてください。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません。
+
+**変わったこと**
+
+- **Windows の OneDrive 削除 (`windowsOneDriveRemoval`・手順 `onedrive-removal`) を設定グループ `all` だけの既定 (`allOnly = true`) にし、`almost` では既定で off にしました (#715)。**
+  - `nix/lib/groups.nix` の `windowsOneDriveRemoval` に `allOnly = true` を付け、`minimum` = off・`almost` = off (旧: on)・`all` = on にしました (`windowsClaudeDesktop`・`windowsCuaDriver` と同じ扱い。ほかの道具の既定と Linux の道具の既定は変わりません)。
+  - 生成物の `win/runner/groups.json` (差は `almost` の `windowsOneDriveRemoval` が `true` → `false` になった 1 つだけ) と `nix/groups.md` を出し直しました。
+  - `almost` を「`all` だけの Windows 道具を除いたもの」と書いている箇所 (`nix/README.md`・`win/README.md`・`nix/home/options.nix`・`nix/lib/group-examples.nix`・`nix/lib/host-summary/default.nix`・skill `pjp-dotfiles-register-win-host`) を `windowsClaudeDesktop`・`windowsCuaDriver`・`windowsOneDriveRemoval` の 3 つに揃え、`win/README.md`・`win/manifest.toml`・`win/onedrive/Remove-OneDrive.ps1` の OneDrive 削除の既定の説明も合わせました。
+  - `nix/tests/groups.nix`・`nix/tests/host-summary.nix`・`win/runner/src/host.rs` の期待値を更新し、`win/runner/src/steps/ensure.rs` と `win/tofu/modules/base/tests/base.tftest.hcl` に `windowsOneDriveRemoval` のグループ既定 (`minimum` = off / `almost` = off / `all` = on) を検証するテストを追加しました。
+
 ## 2.11.0 — 2026-12-29
 
 **反映のときにすること**
