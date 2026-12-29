@@ -4,6 +4,23 @@
 
 ## Unreleased
 
+## 2.12.1 — 2026-12-29
+
+**反映のときにすること**
+
+- 反映は、Linux・WSL・macOS で `~/dotfiles/setup --self-update --update`、Windows で `dotfiles --self-update apply` です (#717)。
+  - `agent-skills` の skill `pjp-merge-pr`・`pjp-release` の同じ直しが入ってから反映してください (片方だけだと、聞き方の決まりが食い違います)。
+  - 動いている会話は、skill を読み直すまで前の形で聞きます。前の形の答え (`… release -> まとめて出す`・`… release -> する` など) も今までどおり受けるので、そのまま答えて構いません。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません。
+
+**変わったこと**
+
+- **release の要る repo の PR について、ハブの会話が merge と release の可否を 1 つの問いで聞く形に skill の文書と `win/README.md` を更新しました (#717)。**
+  - `nix/files/claude/skills/pjp-hc-hub/references/panel-steps.md`: 「merge の段」を、release の要る repo (見分けがつかない repo も) と要らない repo で分けました。要る repo では段 `merge` に `choices` を書いて `merge + まとめて release`・`merge + 単独で release`・`merge だけ` を提示し、要らない repo では今までどおり何も書かない形 (mod が answer を作成) にしています。
+  - merge する選択肢の `answer` には常に release の可否まで含めるようにし (例: `<PR の id> -> merge して release はまとめて出す`)、merge できなければ release もしないこと、release の可否が無いまま merge だけを頼まれたときは merge の後に 1 回だけ release を聞くこと、前の形の answer も引き続き受けることを明記しました。
+  - `nix/files/claude/skills/pjp-hc-hub/SKILL.md`・`references/panel.md`・`nix/files/claude/skills/pjp-pack-hc/SKILL.md`・`nix/files/claude/skills/pjp-orca-hub/references/children.md`・`win/README.md` を同じ決まりに揃えました (mod `win/herdr-app/mods/pjp-hub-panel` と `pjp mq` のコードは変更なし)。
+  - `win/herdr-app/pjp-hub-panel.test.mjs` に、`panel-steps.md` の表と `panel.md` の例の JSON の選択肢の字が一致し、mod が捨てずにそのまま選択肢にすることを確かめるテストを追加し、`.github/workflows/pjp-spaces.yml` の `paths` に `nix/files/claude/skills/pjp-hc-hub/references/panel-steps.md` を追加しました。
+
 ## 2.12.0 — 2026-12-29
 
 **反映のときにすること**
