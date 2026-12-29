@@ -2288,7 +2288,8 @@ herdr-app do pane.close --pane '<問いのペイン>' | Out-String
   すぐ下に選択肢のボタンと `やめる` の箱を出す。ボタンを押す (②) と、確かめを挟まずにその `answer` を `hc send` でハブの端末へ送り、「「<label>」を
   送った (<answer>)」と出す。`choices` のある段は `answer` を見ない (merge の段の `answer` も作らない)。押した印には `choices` (選択肢の `answer` の
   並び) を足し、`answer` は送れたときだけ選んだもの (ほかは空の字。ハブは選ばずに離れた印を拾わない)。ハブは dotfiles を当てる段に
-  `apply-all`・`apply-single`・`apply済み` を書く。`/` で始まる `answer` (`/pjp-dotfiles-apply-all`) は札の無い発言として届き、slash command として流れる。
+  `apply-all`・`apply-single`・`apply済み` を、release の要る repo の PR の merge の段に、merge と release の可否を組にした選択肢を書く。
+  `/` で始まる `answer` (`/pjp-dotfiles-apply-all`) は札の無い発言として届き、slash command として流れる。
   欄の意味の正本は `main.js` の頭のコメントの「段の選択肢」、ハブの決まりは pjp-hc-hub の `references/panel-steps.md` の「段の選択肢 (選んで送る)」
 - 段を押すと、panel は props の file (写し) の隣の `<名前>.steps.json` (名前の `.json` を `.steps.json` に替えたもの。`panel.json` なら
   `panel.steps.json`) に押した印を書く (ハブは `pjp hub panel marks` で読む)。`送る` を押さずに置いた印もハブが拾えるように、押した時に書く:

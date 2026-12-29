@@ -75,18 +75,23 @@ panel は、ハブの端末の横に開く herdr-app の mod `pjp-hub-panel`。�
 {
   "version": 1, "title": "ハブ: panel の × を直す", "updated": "11/17 15:20",
   "questions": [
-    { "id": "merge-12", "short": "#12", "title": "dotfiles #12 を merge してよいか (CI が 1 つ落ちている)",
-      "body": "子 E の [dotfiles#12](https://github.com/pollenjp/dotfiles/pull/12)。**落ちたのは main でも落ちる試験**",
+    { "id": "next", "short": "次", "title": "次にどちらを直すか",
+      "body": "子 E の [dotfiles#12](https://github.com/pollenjp/dotfiles/pull/12) の後に頼むもの。**A は毎日使う・B は月に数回**",
       "options": [
-        { "label": "merge する", "recommended": true, "answer": "#12 -> merge する" },
-        { "label": "まだしない", "desc": "試験を直してから", "answer": "#12 -> まだ merge しない" } ] } ],
+        { "label": "A: メモの並べ替え", "recommended": true, "answer": "次に直すもの -> A: メモの並べ替え" },
+        { "label": "B: 図の拡大", "desc": "時間がかかる", "answer": "次に直すもの -> B: 図の拡大" } ] } ],
   "sections": [
     { "type": "work", "id": "work", "title": "チケット・進み具合・PR", "rows": [
       { "title": "panel の × を直す (この会話)", "who": "ハブ", "children": [
         { "id": "E", "title": "panel の mod を直す", "who": "子 E · <machine>/t13",
-          "steps": [ { "label": "PR", "state": "done" }, { "label": "merge", "state": "active" }, { "label": "当てる", "state": "todo" } ],
-          "children": [ { "kind": "pr", "id": "dotfiles#12", "title": "panel の mod を直す", "url": "https://github.com/pollenjp/dotfiles/pull/12", "state": "open", "ci": "fail", "note": "merge を聞いている" } ] } ] } ] },
-    { "type": "markdown", "id": "now", "title": "いま", "text": "- **待っていること**\n  - 子 E の **#12** の merge" }
+          "steps": [ { "label": "PR", "state": "done" },
+            { "label": "merge", "state": "active", "choices": [
+              { "label": "merge + まとめて release", "answer": "dotfiles#12 -> merge して release はまとめて出す" },
+              { "label": "merge + 単独で release", "answer": "dotfiles#12 -> merge して release は単独で出す" },
+              { "label": "merge だけ", "answer": "dotfiles#12 -> merge だけして release はしない" } ] },
+            { "label": "当てる", "state": "todo" } ],
+          "children": [ { "kind": "pr", "id": "dotfiles#12", "title": "panel の mod を直す", "url": "https://github.com/pollenjp/dotfiles/pull/12", "state": "open", "ci": "pass", "note": "merge と release を聞いている" } ] } ] } ] },
+    { "type": "markdown", "id": "now", "title": "いま", "text": "- **待っていること**\n  - 子 E の **#12** の merge と release" }
   ]
 }
 ```
@@ -97,7 +102,7 @@ panel は、ハブの端末の横に開く herdr-app の mod `pjp-hub-panel`。�
   節)。`work` はいつも置き (× で外された後を除く)、`qa` は初めて問いに答えるときから、`memo` は 1 件目から置く
 - 節・問い・項目と、id のある行 (子・PR など) には id を付け、後で変えない (mod は選んだ答え・開け閉め・× を id で覚え、id の無い節には × が出ない)
 - 推す選択肢は先頭に置いて `recommended: true` を付ける (ユーザーは「全部推奨」でまとめて選べる)
-- answer は「何を -> どうする」の形の、それだけで読める 1 行 (例 `#12 -> merge する`。無いと `<short> -> <label>` になる)
+- answer は「何を -> どうする」の形の、それだけで読める 1 行 (例は上の `次に直すもの -> …`。無いと `<short> -> <label>` になる)
 - markdown で使えるのは太字・箇条書き (入れ子は空白 2 つ)・code の span・リンク (http と https だけが開く)。HTML は使えない。
   PR は `[dotfiles#12](<PR の URL>)` と書く。図の caption にはリンクを書かない
 - 箇条書きは、太字の見出しの項目を親にし、詳細を一段下げた子の項目にする (`"- **見出し**\n  - 詳細"`。数と形は `panel-figures.md` の
@@ -180,10 +185,10 @@ mod は、トグル (節・木の行・Q&A の項目・メモの詳細) の開�
 
 ## 問いを出す
 
-merge してよいかだけなら、問いでなく段 `merge` の札で聞く (下の「段 (steps)」)。
+merge してよいか (release の要る repo なら release するかも) だけなら、問いでなく段 `merge` の札で聞く (下の「段 (steps)」)。
 
-1. questions に問いを書いて push する。body の PR はリンクで書く。release の要る repo の PR の merge を聞くなら、2 つ目の問いで release
-   まで行うかも聞く (`panel-steps.md` の「merge の後の release の問い」)
+1. questions に問いを書いて push する。body の PR はリンクで書く。release の要る repo の PR の merge を聞くなら、release するかも同じ問いで
+   聞く (`panel-steps.md` の「merge と release を 1 つの問いで聞く」)
 2. 問いのペインを開く: `pjp hub panel questions --scratchpad '<scratchpad>' --open` (開いていれば開かない。書き足した問いは、開いて
    いるペインが読み直して出す。`--open`・`--close` を付けずに打つと、今の問いのペインを引いて控えを合わせるだけ。`問いのペインが N 個ある` と
    出たら `--close` してから `--open`)
@@ -199,7 +204,7 @@ merge してよいかだけなら、問いでなく段 `merge` の札で聞く (
 
 ## 答えが届いたら
 
-答えは、`<hc>` の札の無いユーザーの発言として、問いごとに 1 行で届く (どの問いかは頭の `#12 -> …` で読む。端末で直に答えることもある)。
+答えは、`<hc>` の札の無いユーザーの発言として、問いごとに 1 行で届く (どの問いかは `->` の前の字で読む。端末で直に答えることもある)。
 
 1. 答えた問いを questions から消して push する
 2. `pjp hub panel questions --scratchpad '<scratchpad>' --close` で閉じる (`… はもう無い` はそのままでよい。`!! … を閉じられない` は
@@ -265,7 +270,8 @@ Bash では、ファイルに書かずに `--a-file - <<'EOF'` で渡しても�
   `active` にする。ハブの行には付けない
 - 子の報告が来るたびに進める: `active` は今 (ユーザーの答えを待つ段も)、`blocked` は止まった (失敗・子が問いや確認の画面で止まった)
 - ユーザーの番の段を `active` にするときは、押して済んだと送れる字を付ける。確かめてもらう段は `answer`、選んでもらう段は `choices`、
-  段 `merge` は何も付けない (mod が下の open の PR から作る)。字の決まりと、届いたときの手は `panel-steps.md`
+  段 `merge` は、release の要る repo の PR なら `choices`、要らない repo なら何も付けない (mod が下の open の PR から作る)。字の決まりと、
+  届いたときの手は `panel-steps.md`
 - 済んだ子の段も消さずに残す
 
 ### 行を足す・状態を進める
@@ -276,7 +282,7 @@ Bash では、ファイルに書かずに `--a-file - <<'EOF'` で渡しても�
 | 子を立てた | ハブの行の `children` に、子の行 (id・title・who・steps) |
 | 子が PR を出した | 子の行の `children` に PR の行 (ふつう `state` は `open`、`ci` は `pending`)。段を進める |
 | CI の結果が分かった | PR の行の `ci` |
-| merge してよいかをユーザーに委ねる | 段 `merge` を `active` にし、返答に押して頼めると書く (`panel-steps.md` の「merge の段」) |
+| merge してよいかをユーザーに委ねる | 段 `merge` を `active` にし (release の要る repo の PR なら `choices` も)、返答に押して頼めると書く (`panel-steps.md` の「merge の段」) |
 | ユーザーに実機で確かめてもらう | その段を `active` にして `answer` を付ける |
 | 確かめた・済んだと言われた (段から・端末で直に) | その段を `done` にして `answer`・`choices` を外し、次の段を進める |
 | merge した・閉じた | PR の行の `state`。段を進める |
