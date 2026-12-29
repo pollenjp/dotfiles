@@ -25,6 +25,10 @@ on:
       - "nix/home/modules/exe-exec-trace.nix"
       - "nix/scripts/check-go.sh"
       - "migrations/**"
+      - "win/tofu/modules/base/locals.tf"
+      - "win/tofu/modules/base/versions.tf"
+      - "win/pins.json"
+      - "win/runner/groups.json"
       - ".github/workflows/go.yml"
   pull_request:
     paths:
@@ -42,6 +46,10 @@ on:
       - "nix/home/modules/exe-exec-trace.nix"
       - "nix/scripts/check-go.sh"
       - "migrations/**"
+      - "win/tofu/modules/base/locals.tf"
+      - "win/tofu/modules/base/versions.tf"
+      - "win/pins.json"
+      - "win/runner/groups.json"
       - ".github/workflows/go.yml"
   schedule:
     # 毎週月曜 6:27 (JST)

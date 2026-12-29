@@ -1,0 +1,261 @@
+name: win-tofu-e2e
+
+# Windows OpenTofu 層 (dotfiles-win.exe + tofu.exe + terraform-provider-windotfiles.exe) の自動 E2E テストスイート
+# (`win/tofu/e2e/`) を GitHub-hosted windows-latest runner 上で実 OS 機能 (実 msiexec・実 Task Scheduler・実 HKCU レジストリ・
+# 実ファイル/PATH/env) を使って検証する。
+#
+# - PR / push (main): 対象パスの変更時に全 9 ケース (T1〜T9・-winget-mode stub) を自動実行する
+# - workflow_dispatch / workflow_call: 手元 (`gh workflow run`) や他 workflow から cases / pilot_steps / suite /
+#   winget_mode / shell / ref / upload_logs を柔軟に指定して試行できる
+# - ユーザー入力 (`inputs.*`) はすべて `env:` 経由で渡し、`run:` スクリプトへの `${{ inputs.* }}` 直接埋め込みを禁止する
+on:
+  push:
+    branches: [main]
+    paths:
+      - "win/tofu/**"
+      - "win/opentofu/**"
+      - "win/pins.json"
+      - "win/pins/**"
+      - "win/runner/groups.json"
+      - "win/runner/src/steps/tofu.rs"
+      - "win/runner/src/steps/tofu_provider.rs"
+      - "win/runner/src/steps/opentofu.rs"
+      - "win/runner/src/cli.rs"
+      - "win/runner/src/runner.rs"
+      - "win/claude-code/t3/**"
+      - "win/windows-terminal/managed.json"
+      - "win/herdr-app/keys.json"
+      - "win/herdr-app/mods/**"
+      - "win/international/managed.json"
+      - "nix/files/t3-code/managed-settings.json"
+      - ".github/mise.toml"
+      - ".github/mise.lock"
+      - ".github/workflows/win-tofu-e2e.yml"
+  pull_request:
+    paths:
+      - "win/tofu/**"
+      - "win/opentofu/**"
+      - "win/pins.json"
+      - "win/pins/**"
+      - "win/runner/groups.json"
+      - "win/runner/src/steps/tofu.rs"
+      - "win/runner/src/steps/tofu_provider.rs"
+      - "win/runner/src/steps/opentofu.rs"
+      - "win/runner/src/cli.rs"
+      - "win/runner/src/runner.rs"
+      - "win/claude-code/t3/**"
+      - "win/windows-terminal/managed.json"
+      - "win/herdr-app/keys.json"
+      - "win/herdr-app/mods/**"
+      - "win/international/managed.json"
+      - "nix/files/t3-code/managed-settings.json"
+      - ".github/mise.toml"
+      - ".github/mise.lock"
+      - ".github/workflows/win-tofu-e2e.yml"
+  # dotfiles-ref.LINT.IfChange(win-tofu-e2e-inputs)
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: "実行ケース (空: pilot_steps 未指定時は all [T1..T9]、指定時は CUSTOM。例: all / T1,T4,T5 / T1,CUSTOM)"
+        type: string
+        default: ""
+      pilot_steps:
+        description: "任意サブセット往復試行 (CUSTOM ケース。例: cc-pages,ask-reason,terminal)"
+        type: string
+        default: ""
+      suite:
+        description: "winget 実機モードのスイート (standard / full)"
+        type: choice
+        options:
+          - standard
+          - full
+        default: standard
+      winget_mode:
+        description: "T6 / CUSTOM の winget 実行方式 (stub / skip / real)"
+        type: choice
+        options:
+          - stub
+          - skip
+          - real
+        default: stub
+      shell:
+        description: "検証に使う PowerShell ホスト (pwsh / powershell)"
+        type: choice
+        options:
+          - pwsh
+          - powershell
+        default: pwsh
+      ref:
+        description: "チェックアウトする git ref (空ならトリガー元の ref)"
+        type: string
+        default: ""
+      upload_logs:
+        description: "レポートとケース別ログを artifact へアップロードする"
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      cases:
+        description: "実行ケース (空: pilot_steps 未指定時は all [T1..T9]、指定時は CUSTOM。例: all / T1,T4,T5 / T1,CUSTOM)"
+        type: string
+        required: false
+        default: ""
+      pilot_steps:
+        description: "任意サブセット往復試行 (CUSTOM ケース。例: cc-pages,ask-reason,terminal)"
+        type: string
+        required: false
+        default: ""
+      suite:
+        description: "winget 実機モードのスイート (standard / full)"
+        type: string
+        required: false
+        default: standard
+      winget_mode:
+        description: "T6 / CUSTOM の winget 実行方式 (stub / skip / real)"
+        type: string
+        required: false
+        default: stub
+      shell:
+        description: "検証に使う PowerShell ホスト (pwsh / powershell)"
+        type: string
+        required: false
+        default: pwsh
+      ref:
+        description: "チェックアウトする git ref (空ならトリガー元の ref)"
+        type: string
+        required: false
+        default: ""
+      upload_logs:
+        description: "レポートとケース別ログを artifact へアップロードする"
+        type: boolean
+        required: false
+        default: true
+    outputs:
+      passed:
+        description: "PASS したテストケース数"
+        value: ${{ jobs.e2e.outputs.passed }}
+      failed:
+        description: "FAIL したテストケース数"
+        value: ${{ jobs.e2e.outputs.failed }}
+      skipped:
+        description: "SKIP したテストケース数"
+        value: ${{ jobs.e2e.outputs.skipped }}
+  # dotfiles-ref.LINT.ThenChange(win/tofu/e2e/internal/config/config.go:win-tofu-e2e-inputs)
+
+# PR は同じ branch の古い run をキャンセルし、手動試行 (workflow_dispatch / workflow_call) は並走を妨げない
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: Windows OpenTofu E2E (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    outputs:
+      passed: ${{ steps.run.outputs.passed }}
+      failed: ${{ steps.run.outputs.failed }}
+      skipped: ${{ steps.run.outputs.skipped }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref || '' }}
+
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          working_directory: .github
+          install_args: --locked go
+          minimum_release_age: "7d"
+
+      - name: Rust toolchain (win/runner/rust-toolchain.toml)
+        working-directory: win/runner
+        run: rustup toolchain install
+
+      - name: Build dotfiles-win.exe
+        working-directory: win/runner
+        run: cargo build --locked
+
+      - name: Build terraform-provider-windotfiles.exe & win-tofu-e2e.exe
+        shell: pwsh
+        env:
+          CGO_ENABLED: "0"
+          GOOS: "windows"
+          GOARCH: "amd64"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $goExe = (& mise which -C (Join-Path $PWD '.github') go).Trim()
+          if (-not $goExe -or -not (Test-Path -LiteralPath $goExe -PathType Leaf)) {
+            throw "mise から go の実行ファイルを引けない: '$goExe'"
+          }
+          & $goExe version
+          $binDir = Join-Path $env:RUNNER_TEMP 'e2e-bin'
+          $null = New-Item -ItemType Directory -Force -Path $binDir
+
+          $providerExe = Join-Path $binDir 'terraform-provider-windotfiles.exe'
+          & $goExe -C (Join-Path $PWD 'win/tofu/provider') build -trimpath -o $providerExe .
+          if ($LASTEXITCODE -ne 0) { throw "provider build failed (exit $LASTEXITCODE)" }
+
+          $e2eExe = Join-Path $binDir 'win-tofu-e2e.exe'
+          & $goExe -C (Join-Path $PWD 'win/tofu/e2e') build -trimpath -o $e2eExe .
+          if ($LASTEXITCODE -ne 0) { throw "e2e build failed (exit $LASTEXITCODE)" }
+
+      - name: Run Windows OpenTofu E2E suite
+        id: run
+        shell: pwsh
+        env:
+          E2E_CASES: ${{ inputs.cases }}
+          E2E_PILOT_STEPS: ${{ inputs.pilot_steps }}
+          E2E_SUITE: ${{ inputs.suite || 'standard' }}
+          E2E_WINGET_MODE: ${{ inputs.winget_mode || 'stub' }}
+          E2E_SHELL: ${{ inputs.shell || 'pwsh' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $e2eExe = Join-Path $env:RUNNER_TEMP 'e2e-bin\win-tofu-e2e.exe'
+          $providerExe = Join-Path $env:RUNNER_TEMP 'e2e-bin\terraform-provider-windotfiles.exe'
+          $runnerExe = Join-Path $PWD.Path 'win\runner\target\debug\dotfiles-win.exe'
+          $workDir = Join-Path $env:RUNNER_TEMP 'win-tofu-e2e-work'
+          $outDir = Join-Path $env:RUNNER_TEMP 'win-tofu-e2e-out'
+
+          $argsList = @(
+            '-repo', $PWD.Path,
+            '-runner-bin', $runnerExe,
+            '-provider-bin', $providerExe,
+            '-work-dir', $workDir,
+            '-out-dir', $outDir,
+            '-summary-file', $env:GITHUB_STEP_SUMMARY,
+            '-suite', $env:E2E_SUITE,
+            '-winget-mode', $env:E2E_WINGET_MODE,
+            '-shell', $env:E2E_SHELL
+          )
+          if (-not [string]::IsNullOrWhiteSpace($env:E2E_CASES)) {
+            $argsList += @('-cases', $env:E2E_CASES)
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:E2E_PILOT_STEPS)) {
+            $argsList += @('-pilot-steps', $env:E2E_PILOT_STEPS)
+          }
+
+          $PSNativeCommandUseErrorActionPreference = $false
+          & $e2eExe @argsList
+          $exitCode = $LASTEXITCODE
+
+          $reportPath = Join-Path $outDir 'e2e-report.json'
+          if (Test-Path -LiteralPath $reportPath -PathType Leaf) {
+            $rep = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
+            "passed=$($rep.summary.passed)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+            "failed=$($rep.summary.failed)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+            "skipped=$($rep.summary.skipped)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          }
+          exit $exitCode
+
+      - name: Upload E2E report and logs
+        if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'push' || inputs.upload_logs) }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: win-tofu-e2e-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/win-tofu-e2e-out
+          if-no-files-found: warn
+          retention-days: 14

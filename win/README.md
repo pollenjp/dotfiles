@@ -68,7 +68,7 @@ PowerShell の `Install-*`。
 | `type-clipboard/Install-TypeClipboard.ps1` | `%USERPROFILE%\.config\powershell\Install-TypeClipboard.ps1` | 自作の type-clipboard を、GitHub の Release から固定した版 (SHA-256 も固定) で入れる。PowerShell の `Install-TypeClipboard` から呼ぶ。入れるのは runner の `type-clipboard` で、ホストの値の `[tools] windowsTypeClipboard` が on のマシンだけ ([後述](#type-clipboard)) |
 | `cua-driver/Install-CuaDriver.ps1` | `%USERPROFILE%\.config\powershell\Install-CuaDriver.ps1` | Cua Driver (`trycua/cua` の `cua-driver-rs-v<版>`) を GitHub の Release の binary zip から固定した版 (SHA-256 も固定) で `%LOCALAPPDATA%\Programs\cua-driver` に展開し、ユーザー PATH に足す (UAC・常駐タスク・AGPL 拡張なし)。PowerShell の `Install-CuaDriver` から呼ぶ。入れて揃えるのは runner の `cua-driver` で、ホストの値の `[tools] windowsCuaDriver` が on (グループ `all` の既定。`almost`・`minimum` では off) のマシンだけ ([後述](#cua-driver)) |
 | `opentofu/Install-OpenTofu.ps1` | `%USERPROFILE%\.config\powershell\Install-OpenTofu.ps1` | OpenTofu (`opentofu/opentofu` の `v<版>`) を GitHub Release の zip から固定した版 (SHA-256 も固定、公開 7 日猶予遵守) で `%LOCALAPPDATA%\Programs\opentofu` に展開し、ユーザー PATH に足す (UAC なし)。PowerShell の `Install-OpenTofu` から呼ぶ。ホスト別 `main.tf` を配置したマシンで runner の `opentofu` が揃える ([後述](#opentofu)) |
-| `tofu/` | (配らない。runner の `tofu-provider` / `tofu` と `dotfiles tofu init` が読む) | Windows dotfiles の OpenTofu + 自前 Go Provider ハイブリッド層 (`provider/` の `terraform-provider-windotfiles`、`modules/base/` の共通モジュール、`templates/minimum/main.tf.tmpl` の雛形。[後述](#opentofu)) |
+| `tofu/` | (配らない。runner の `tofu-provider` / `tofu` と `dotfiles tofu init` が読む) | Windows dotfiles の OpenTofu + 自前 Go Provider ハイブリッド層 (`provider/` の `terraform-provider-windotfiles`、`modules/base/` の共通モジュール、`templates/minimum/main.tf.tmpl` の雛形、`e2e/` の自動 E2E テストスイート。[後述](#opentofu)) |
 | `op-reason/Install-OpReason.ps1` | `%USERPROFILE%\.config\powershell\Install-OpReason.ps1` | Windows の op-reason (自作の OSS。1Password CLI の wrapper) を、GitHub の Release から固定した版 (SHA-256 も固定) で `%LOCALAPPDATA%\Programs\op-reason` に入れる (v0.11.0 から既定は Per-User MSI インストーラー `op-reason-windows.msi` で、ユーザーの `PATH` とスタートメニューも登録。既存 zip 環境からの自動移行と Smart App Control 向けの `-Method zip` フォールバックを持つ)。PowerShell の `Install-OpReason` から呼ぶ。入れて揃えるのは runner の `op-reason` で、ホストの値の `[tools] onePassword` が on のマシンだけ ([後述](#op-reason)) |
 | `ask-reason/Install-AskReason.ps1` | `%USERPROFILE%\.config\powershell\Install-AskReason.ps1` | Windows の ask-reason (自作の OSS。エージェントが人に何かを求めるコマンドの前に理由の窓を出す) を、GitHub の Release から固定した版 (SHA-256 も固定) の per-user の MSI で `%LOCALAPPDATA%\Programs\ask-reason` に入れる (ユーザーの `PATH` とスタートメニューにも登録。UAC は出ない)。PowerShell の `Install-AskReason` から呼ぶ。入れて揃えるのは runner の `ask-reason` で、ホストの値の `[tools] windowsAskReason` が on のマシンだけ ([後述](#ask-reason)) |
 | (`nix/files/ask-reason/rules.json`) | `%LOCALAPPDATA%\ask-reason\rules.json` | ask-reason の追加の規則 (Playwright Extension 接続許可の 2 段階承認 `playwright-cli-attach` など)。Linux (WSL) の home-manager も同じファイルを `~/.config/ask-reason/rules.json` に置くので `nix/` に置き、manifest の `base = "nix"` で配る ([後述](#ask-reason)) |
@@ -8605,6 +8605,7 @@ Windows dotfiles に宣言的な設定削除 → 自動撤去 (uninstall) を取
   - 全 10 リソース: `windotfiles_release_binary`・`windotfiles_managed_file`・`windotfiles_env_var`・`windotfiles_user_path`・`windotfiles_winget_package` (`version_policy = "exact" | "at_least"`)・`windotfiles_registry_value`・`windotfiles_msi_package`・`windotfiles_scheduled_task`・`windotfiles_skill_deploy`・`windotfiles_json_merge`。
 - `tofu/modules/base/`: `win/runner/groups.json` を `jsondecode` で読み込み、グループ (`minimum` / `almost` / `all`) と `[tools]` 上書きを扱う共通モジュール。
 - `tofu/templates/minimum/main.tf.tmpl`: `dotfiles-private` を持たない PC (`minimum`) 向けの薄いホスト別 `main.tf` 雛形。
+- `tofu/e2e/`: 純 Go (`CGO_ENABLED=0`) の自動 E2E テストスイート。実 `dotfiles-win.exe`・実 `tofu.exe`・実 `terraform-provider-windotfiles.exe` と一時隔離 `USERPROFILE` / `LOCALAPPDATA` / `tofu-dir` を使い、全 9 ケース (`T1`〜`T9`) および任意の `pilot_steps` サブセット往復試行 (`CUSTOM`) を実行して構造化レポート (`e2e-report.json`・`summary.md`・ケース別ログ) を出力する。
 
 ### 使い方
 
@@ -8710,3 +8711,77 @@ git -C $wt push -u origin HEAD
 Push-Location $wt; gh pr create --fill; Pop-Location
 git -C $clone worktree remove $wt
 ```
+
+### 自動 E2E テストスイート (`win/tofu/e2e/`・`win-tofu-e2e.yml`)
+
+`win/tofu/e2e/` は、Windows OpenTofu 層の実機挙動（実 `msiexec`・実 Windows Task Scheduler・実 HKCU レジストリ・実ファイル/PATH/env）を独立・冪等に検証する純 Go (`CGO_ENABLED=0`) の自動 E2E テストスイート。PR・`main` push 時および手動 (`workflow_dispatch`)・再利用可能 (`workflow_call`) 呼び出し時に [`.github/workflows/win-tofu-e2e.yml`](../.github/workflows/win-tofu-e2e.yml) が GitHub-hosted `windows-latest` runner 上で自動実行する。
+
+#### テストケース一覧 (`T1`〜`T9` + `CUSTOM`)
+
+| ケース | 検証内容 |
+| --- | --- |
+| `T1` | 基盤導入・冪等性 (`dotfiles tofu init` の相対パス `source` 生成 → `dotfiles apply --steps opentofu,tofu-provider,tofu` → 2 回目 `check` 差分ゼロ) |
+| `T2` | Tier 1 軽量設定 (`orca-settings`・`mise-shims-path`・`orca-cli-path`・`pr-assignee`・`claude-tokens`・`github-tokens`・`claude-t3`・`alt-tab`・`privacy-user`・`international`・`herdr-app-mods`・`op-reason-skill`) の `origin=installed` 導入 → 差分ゼロ → 自動撤去 & 元値復元 |
+| `T3` | `json_merge` 4 手順 (`terminal`・`herdr-app-keys`・`t3-code-settings`・`claude-env`) の管理外キー保持 → 現地編集による `[DOTFILES_CONFLICT_3WAY]` (`Kind::Manual`) 停止 → `--force` による `.dotfiles-bak-*` 退避上書き → `removed { lifecycle { destroy = false } }` の実物保持離脱 → 削除時の管理キー元値復元 |
+| `T4` | Release バイナリ + Scheduled Task (`cua-driver` の展開・Manifest・PATH 往復、`cc-pages` の `dotfiles\bin` 共存・`\cc-pages-serve-<SID>` 登録・PS5.1 非ハング冪等性・撤去) |
+| `T5` | per-user MSI 3 種 (`ask-reason`・`link-picker`・`pjpd`) の実 `msiexec` 導入 → 2 回目 `check` 差分ゼロ (HKCU/HKLM/UserData 走査の回帰検証) → 実 `msiexec /x` アンインストール |
+| `T6` | `winget_package` 往復 (`-winget-mode stub` 既定: 純 Go スタブ `winget.exe` / `agy.exe` で `exact`・`at_least` + `version_command`・未固定・`adopted` 保護を検証。`-winget-mode real` で実機 `winget`、`-winget-mode skip` でスキップ) |
+| `T7` | `origin=adopted` 保護 (事前配置したファイル・PATH・レジストリ・スタブ winget が撤去時に保護されること) および `dotfiles tofu state list` / `dotfiles tofu state rm` |
+| `T8` | `[段 2: 画面]` 撤去前提ガード (`LinkPickerDefaultBrowserGuard` が `LinkPickerURL` 検知時および読み取り失敗時に `check`・`apply --force` ともフェイルクローズ停止し、解除後に撤去を許可すること) |
+| `T9` | 二重管理防止スキップ (`pilot_steps` 指定手順が `win/runner` の直列・並列両経路で `Kind::Info` 自動スキップされること) と Provider バイナリ差し替え (SHA-256 変更)・ロック不一致時の `.terraform.lock.hcl` 自動追従・復旧 |
+| `CUSTOM` | `-pilot-steps` (`supported_pilot_steps` の任意サブセット) を「導入 (`apply`) → 冪等 (`check` 差分ゼロ) → 撤去 (`pilot_steps = []`)」で 1 往復試行 |
+
+#### 手元からの実行・`gh workflow run` による試行例
+
+```powershell
+# ローカル Windows 実機 / VM でビルドして直接実行する例
+$env:CGO_ENABLED = '0'
+go -C win/tofu/provider build -o "$env:TEMP\terraform-provider-windotfiles.exe" .
+go -C win/tofu/e2e build -o "$env:TEMP\win-tofu-e2e.exe" .
+cargo build --manifest-path win/runner/Cargo.toml --locked
+
+# 全 9 ケースをスタブ winget で実行
+& "$env:TEMP\win-tofu-e2e.exe" `
+  -repo $PWD.Path `
+  -runner-bin "$PWD\win\runner\target\debug\dotfiles-win.exe" `
+  -provider-bin "$env:TEMP\terraform-provider-windotfiles.exe" `
+  -out-dir "$env:TEMP\win-tofu-e2e-out" `
+  -winget-mode stub
+
+# 実機 winget (-winget-mode real) で T6 (standard / full) を検証
+& "$env:TEMP\win-tofu-e2e.exe" `
+  -repo $PWD.Path `
+  -runner-bin "$PWD\win\runner\target\debug\dotfiles-win.exe" `
+  -provider-bin "$env:TEMP\terraform-provider-windotfiles.exe" `
+  -cases T6 -winget-mode real -suite standard
+```
+
+GitHub Actions (`windows-latest`) 上で手元から柔軟に試行する例:
+
+```sh
+# 任意の pilot_steps サブセットだけを CUSTOM ケースで往復試行 (cases 省略時は自動で CUSTOM のみ実行)
+gh workflow run win-tofu-e2e.yml -f pilot_steps="cc-pages,ask-reason,terminal"
+
+# ケースと PowerShell ホスト (Windows PowerShell 5.1) を指定して実行
+gh workflow run win-tofu-e2e.yml -f cases="T1,T4,T5,T8" -f shell="powershell"
+
+# 特定ブランチ (ref) で全 9 ケース + CUSTOM を実行し、レポートとログを artifact 保存
+gh workflow run win-tofu-e2e.yml -f ref="feat/win-tofu-e2e" -f cases="all" -f pilot_steps="cua-driver" -f upload_logs=true
+```
+
+他 workflow から `workflow_call` で呼び出す例:
+
+```yaml
+jobs:
+  verify-win-tofu:
+    uses: pollenjp/dotfiles/.github/workflows/win-tofu-e2e.yml@main
+    with:
+      cases: "T1,T2,T3,T4,T5"
+      winget_mode: "stub"
+      shell: "pwsh"
+      upload_logs: true
+```
+
+#### 単体テスト・静的解析 (Linux / Windows 共通)
+
+`win/tofu/e2e/` は `./nix/scripts/check-go.sh` および CI (`.github/workflows/go.yml`) の自動対象に含まれており、Linux 上で入力バリデーション・`locals.tf` / `pins.json` / `groups.json` 照合・HCL 生成・スタブ動作・レポート集計の単体テストおよび `GOOS=windows GOARCH=amd64 CGO_ENABLED=0` クロスビルドが検証される。
