@@ -240,8 +240,7 @@ fn a_merge_by_hand_is_absorbed() {
 
 /// GitHub を読んだ後、次の gh (merge) が打たれる直前に `f` を起こす。
 fn after_the_read(w: &World, f: impl FnOnce(&mut crate::testutil::State) + 'static) {
-    let world = w.clone();
-    w.with(|s| s.during_read = Some(Box::new(move || world.later(0, f))));
+    w.with(|s| s.before_merge = Some(Box::new(f)));
 }
 
 #[test]
@@ -339,12 +338,15 @@ fn the_same_failure_twice_opens_the_breaker_until_resume() {
     assert!(events[0].summary.contains("Repository rule violations"));
     assert_eq!(events[0].targets.len(), 2, "待っている会話の全部に");
     assert!(b.repo.circuit().unwrap().merge_breaker.open);
-    // 依頼は残っていて、resume で続く
+    // 依頼は残っていて、resume で続く (#12 merge 後に #13 は最新 main へ自動 update-branch → settle 後に merge)
     w.with(|s| s.merge_error = None);
     b.repo
         .update_circuit(|c| c.merge_breaker.resume(at(60)))
         .unwrap();
     b.tick(&f);
+    b.tick(&f);
+    b.tick(&f);
+    f.advance(30);
     b.tick(&f);
     assert_eq!(b.kinds(), ["escalated", "merged", "merged"]);
 }
@@ -384,8 +386,11 @@ fn an_open_bump_pr_waits_and_trouble_changes_nothing() {
     assert!(rep.busy);
     assert!(rep.trouble.as_deref().unwrap().contains("error connecting"));
     assert!(b.kinds().is_empty());
-    // 版上げ PR が merge されたら進む
+    // 版上げ PR が merge されたら進む (main が進んだため #12 は自動 update-branch → settle 後に merge)
     w.merge_by_hand(30, 30);
+    b.tick(&f);
+    b.tick(&f);
+    f.advance(30);
     b.tick(&f);
     assert_eq!(b.kinds(), ["merged"]);
 }
@@ -434,6 +439,10 @@ fn waiting_conversations_read_and_others_get_a_push() {
     b.submit("b1", 1, 2, merge_intent(13, 'b', DAY));
     let standing = b.store.register_waiter(&who(1).key()).unwrap();
     b.tick(&f);
+    // #12 merge で main が進むため、#13 は自動 update-branch → 検証 → settle を経て merge される
+    b.tick(&f);
+    b.tick(&f);
+    f.advance(30);
     b.tick(&f);
     let to: Vec<String> = w.sent().into_iter().map(|(a, _)| a).collect();
     assert_eq!(to, ["t2"], "待っている t1 には送らない");
@@ -2419,9 +2428,9 @@ fn mirror_end_to_end_label_sync_join_dedup_and_fault_tolerance() {
     b.submit("a1", 0, 1, merge_intent(10, 'a', DAY));
     b.submit("a2", 0, 1, release(&[10], ReleaseMode::Train, DAY));
 
-    b.run_until(&f, 120);
+    b.run_until(&f, 135);
 
-    // #10 -> #11 が直列で merge され、1 回のタグ v1.3.0 でまとめ release された
+    // #10 -> #11 (自動 update-branch 経由) が直列で merge され、1 回のタグ v1.3.0 でまとめ release された
     assert_eq!(
         w.with(|s| s.merges.iter().map(|m| m.0).collect::<Vec<_>>()),
         [10, 11]
@@ -4137,4 +4146,159 @@ fn bump_pr_release_worker_orca_auto_cleanup_and_guards() {
     f.advance(15);
     b.tick(&f);
     assert_eq!(w.with(|s| s.orca_worktrees_removed.len()), 1);
+}
+
+#[test]
+fn auto_update_branch_end_to_end_crash_recovery_chain_and_errors() {
+    // 1. 正常フロー (遅延反映 → ゼロトラスト検証 → CI 登録ラグ猶予 → CI 合格 → --match-head-commit <new_head> で merge)
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.put(12, 'a');
+    w.with(|s| {
+        s.advance_base(sha('1'), 0);
+        s.update_branch_defer_reflect = true;
+        s.update_branch_post_check = Some("PENDING");
+    });
+    b.submit("m1", 0, 1, merge_intent(12, 'a', DAY));
+
+    // tick 1: PUT .../update-branch 発火 (expected_head_sha = sha('a'))
+    let rep1 = b.tick(&f);
+    assert!(
+        rep1.lines
+            .iter()
+            .any(|l| l.contains("update-branch を実行した")),
+        "{rep1:?}"
+    );
+    assert_eq!(
+        w.with(|s| s.branch_updates_called.clone()),
+        [(12, sha('a'))]
+    );
+    let rec = b.repo.branch_updates().unwrap().remove(&12).unwrap();
+    assert_eq!(rec.pending_from_head.as_deref(), Some(sha('a').as_str()));
+    assert_eq!(rec.attempts, 1);
+
+    // tick 2 (10 秒後): まだ反映されていない間は二重に update-branch を叩かない
+    f.advance(10);
+    b.tick(&f);
+    assert_eq!(w.with(|s| s.branch_updates_called.len()), 1);
+
+    // GitHub 側に 2 親 merge commit が反映される (check は PENDING)
+    let h1 = w.with(|s| s.apply_update_branch(12, 15));
+    f.advance(5);
+    let rep3 = b.tick(&f);
+    assert!(
+        rep3.lines.iter().any(|l| l.contains("承認を引き継いだ")),
+        "{rep3:?}"
+    );
+    let rec = b.repo.branch_updates().unwrap().remove(&12).unwrap();
+    assert_eq!(rec.accepted_head, h1);
+    assert_eq!(rec.head_chain, [sha('a'), h1.clone()]);
+    assert_eq!(rec.pending_from_head, None);
+    assert_eq!(rec.new_head_seen_at, Some(at(15)));
+
+    // 10 秒後 (CI 登録ラグ猶予内) に check が SUCCESS になっても即 merge せず待つ
+    w.edit(12, |p| p.check = "SUCCESS");
+    f.advance(10);
+    b.tick(&f);
+    assert!(w.with(|s| s.merges.is_empty()));
+
+    // 30 秒猶予の経過後に --match-head-commit <h1 (new_head)> で merge される
+    f.advance(20);
+    b.tick(&f);
+    assert_eq!(b.kinds(), ["merged"]);
+    assert_eq!(
+        w.with(|s| s.merges.clone()),
+        [(12, "squash".to_owned(), h1)]
+    );
+    assert!(b.repo.branch_updates().unwrap().is_empty(), "完了後に掃除");
+    let log = std::fs::read_to_string(b.store.log_file(None).unwrap()).unwrap();
+    assert!(log.contains("\"what\":\"update-branch\""), "{log}");
+    assert!(log.contains("\"what\":\"update-branch-accepted\""), "{log}");
+
+    // 2. update-branch 直後のクラッシュ復旧 + 連続 main 進行による 2 回目追従チェーン
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.put(12, 'a');
+    w.with(|s| {
+        s.advance_base(sha('1'), 0);
+        s.crash_after_update_branch = true;
+    });
+    b.submit("m1", 0, 1, merge_intent(12, 'a', DAY));
+    assert!(catch_unwind(AssertUnwindSafe(|| b.tick(&f))).is_err());
+    // 別プロセスが引き継ぎ: write-ahead 記録のおかげで新 head (h1) を検証して引き継ぐ
+    let next = w.fake_after(&f);
+    // 引き継ぎ観測前にさらに main が進んでも、第 2 親 (sha('1')) は base_history 上にあるので h1 が通り、次に 2 回目 update-branch
+    w.with(|s| s.advance_base(sha('2'), 5));
+    b.tick(&next);
+    let h1 = b.repo.branch_updates().unwrap()[&12].accepted_head.clone();
+    assert_ne!(h1, sha('a'));
+    // 2 回目の update-branch (h1 -> h2)
+    b.tick(&next);
+    assert_eq!(w.with(|s| s.branch_updates_called.len()), 2);
+    assert_eq!(w.with(|s| s.branch_updates_called[1].1.clone()), h1);
+    b.tick(&next);
+    let rec2 = b.repo.branch_updates().unwrap().remove(&12).unwrap();
+    assert_eq!(rec2.attempts, 2);
+    assert_eq!(rec2.head_chain.len(), 3);
+    next.advance(30);
+    b.tick(&next);
+    assert_eq!(b.kinds(), ["merged"]);
+    assert_eq!(w.with(|s| s.merges[0].2.clone()), rec2.accepted_head);
+
+    // 3. HTTP 422 競合: needs-fix で返し、merge 遮断器は誤発火しない
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.put(12, 'a');
+    w.with(|s| {
+        s.advance_base(sha('1'), 0);
+        s.update_branch_error =
+            Some("gh: merge conflict between base and head (HTTP 422)\n".to_owned());
+    });
+    b.submit("m1", 0, 1, merge_intent(12, 'a', DAY));
+    b.tick(&f);
+    assert_eq!(b.kinds(), ["needs-fix"]);
+    assert_eq!(b.repo.circuit().unwrap().merge_breaker.count, 0);
+    assert!(!b.repo.circuit().unwrap().merge_breaker.open);
+
+    // 4. HTTP 422 expected_head_sha 不一致 (直前の外部 push): 遮断器は開かずロールバックし、次回 stale-approval (21)
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.put(12, 'a');
+    w.with(|s| {
+        s.advance_base(sha('1'), 0);
+        s.update_branch_error =
+            Some("gh: expected head sha didn't match current head ref (HTTP 422)\n".to_owned());
+    });
+    b.submit("m1", 0, 1, merge_intent(12, 'a', DAY));
+    b.tick(&f);
+    assert!(b.kinds().is_empty());
+    assert_eq!(b.repo.circuit().unwrap().merge_breaker.count, 0);
+    assert!(b.repo.branch_updates().unwrap().is_empty());
+    w.with(|s| {
+        s.update_branch_error = None;
+        s.prs.get_mut(&12).unwrap().head = sha('e');
+    });
+    b.tick(&f);
+    assert_eq!(b.kinds(), ["stale-approval"]);
+
+    // 5. 権限不足・予期せぬ API エラー (403 等): 2 回連続で merge 遮断器が開き escalated
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    w.put(12, 'a');
+    w.with(|s| {
+        s.advance_base(sha('1'), 0);
+        s.update_branch_error =
+            Some("gh: Resource not accessible by integration (HTTP 403)\n".to_owned());
+    });
+    b.submit("m1", 0, 1, merge_intent(12, 'a', DAY));
+    b.tick(&f);
+    assert!(!b.repo.circuit().unwrap().merge_breaker.open);
+    b.tick(&f);
+    assert!(b.repo.circuit().unwrap().merge_breaker.open);
+    assert_eq!(b.kinds(), ["escalated"]);
 }

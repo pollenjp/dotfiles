@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 
 use crate::model::{CallerInfo, Intent, IntentRecord, MergeMethod, ReleaseMode, iso};
 use crate::observe::{
-    CheckObs, CheckResult, MergeState, Mergeable, MirrorTimeline, Observation, OpenPr, PrObs,
-    PrState, Review, TagObs,
+    BaseSync, CheckObs, CheckResult, MergeState, Mergeable, MirrorTimeline, Observation, OpenPr,
+    PrObs, PrState, Review, TagObs,
 };
 
 /// 偽の時計の始まり (2026-11-16T10:05:00+09:00)。
@@ -347,8 +347,12 @@ pub fn open_pr(number: u64, head: char) -> PrObs {
         is_draft: false,
         is_cross_repository: Some(false),
         base_ref: "main".to_owned(),
+        base_head_oid: Some(sha('0')),
         head_ref: format!("feat/{number}"),
         head_oid: sha(head),
+        head_commit_oid: Some(sha(head)),
+        head_parent_count: Some(1),
+        head_parents: vec![sha('0')],
         head_tree_oid: Some(sha(head)),
         mergeable: Mergeable::Yes,
         merge_state: MergeState::Open,
@@ -360,6 +364,7 @@ pub fn open_pr(number: u64, head: char) -> PrObs {
         checks_truncated: false,
         labels: Vec::new(),
         timeline: MirrorTimeline::default(),
+        base_sync: BaseSync::UpToDate,
     }
 }
 
@@ -424,8 +429,12 @@ pub fn other_pr(number: u64, head_ref: &str, files: &[&str]) -> OpenPr {
         is_draft: false,
         is_cross_repository: Some(false),
         base_ref: "main".to_owned(),
+        base_head_oid: Some(sha('0')),
         head_ref: head_ref.to_owned(),
         head_oid: sha('e'),
+        head_commit_oid: Some(sha('e')),
+        head_parent_count: Some(1),
+        head_parents: vec![sha('0')],
         head_tree_oid: Some(sha('e')),
         mergeable: Mergeable::Yes,
         merge_state: MergeState::Open,
@@ -437,6 +446,7 @@ pub fn other_pr(number: u64, head_ref: &str, files: &[&str]) -> OpenPr {
         checks: vec![check("test", CheckResult::Pass)],
         checks_truncated: false,
         timeline: MirrorTimeline::default(),
+        base_sync: BaseSync::UpToDate,
     }
 }
 
@@ -456,6 +466,16 @@ pub struct FakePr {
     pub title: String,
     pub head: String,
     pub head_tree: String,
+    /// PR の head が取り込んでいる base commit OID (Some なら `current_head()` と一致で追従済み・不一致で未追従)。
+    pub base_oid: Option<String>,
+    /// 明示的に未追従扱いするか (`base_oid` より優先)。
+    pub behind_base: bool,
+    /// `commits(last:1).commit.oid` の上書き (None なら `head` と同じ)。
+    pub head_commit_oid: Option<String>,
+    /// `commits(last:1).commit.parents.nodes` の上書き (None なら `[base_oid または sha('0')]`)。
+    pub head_parents: Option<Vec<String>>,
+    /// `commits(last:1).commit.parents.totalCount` の上書き (None なら `head_parents.len()`)。
+    pub head_parent_count: Option<u64>,
     pub state: &'static str,
     pub draft: bool,
     /// 外部 fork からの PR か (既定 `Some(false)`。`None` で観測不能、`Some(true)` で外部 fork)。
@@ -500,6 +520,9 @@ pub struct FakeWorkflowRun {
     pub url: String,
 }
 
+/// `gh pr merge` 実行直前に状態を差し替えるフック。
+pub type BeforeMergeHook = Box<dyn FnOnce(&mut State)>;
+
 /// 偽の GitHub と hc の core の今。
 #[derive(Default)]
 pub struct State {
@@ -522,6 +545,20 @@ pub struct State {
     pub label_remove_error: Option<String>,
     /// 既定 branch の head SHA (空なら `sha('0')`)。
     pub head_oid: String,
+    /// 既定 branch の履歴に含まれる commit 一覧 (ゼロトラスト第 2 親検証用)。
+    pub base_history: Vec<String>,
+    /// `PUT .../update-branch` が呼ばれた `(pr, expected_head_sha)`。
+    pub branch_updates_called: Vec<(u64, String)>,
+    /// `PUT .../update-branch` が落ちる文 (None なら通る)。
+    pub update_branch_error: Option<String>,
+    /// `PUT .../update-branch` が時間切れになる。
+    pub update_branch_timeout: bool,
+    /// `PUT .../update-branch` 成功後すぐには `headRefOid` を変えない (反映ラグ試験用)。
+    pub update_branch_defer_reflect: bool,
+    /// `PUT .../update-branch` 成功後に PR の `check` を切り替える値 (None なら据え置き)。
+    pub update_branch_post_check: Option<&'static str>,
+    /// `PUT .../update-branch` 成功直後に process が落ちる。
+    pub crash_after_update_branch: bool,
     /// 既定 branch の先頭の commit の時刻 (始まりからの秒。merge が入れる)。
     pub head_committed_at: Option<i64>,
     /// 既定 branch の check (`""` は `"SUCCESS"` と同じ)。
@@ -652,6 +689,8 @@ pub struct State {
     pub later: Vec<(i64, Later)>,
     /// GraphQL に答える直前に起きること (道具が GitHub を読んでいる間の、ほかの process の動き)。
     pub during_read: Option<Box<dyn FnOnce()>>,
+    /// `gh pr merge` を実行する直前に起きること (観測完了後・merge 実行直前のレース再現用)。
+    pub before_merge: Option<BeforeMergeHook>,
     /// 使える CLI を探る `hc exec` に答える直前に起きること。
     pub during_probe: Option<Box<dyn FnOnce()>>,
     /// REST で作成した注釈つきタグ object (tag_sha -> commit_sha)。
@@ -706,12 +745,18 @@ impl World {
     /// check の通った開いている PR を置く (head は `head` の SHA)。
     pub fn put(&self, number: u64, head: char) {
         self.with(|s| {
+            let cur_base = s.current_head();
             s.prs.insert(
                 number,
                 FakePr {
                     title: format!("fix: pr {number}"),
                     head: sha(head),
                     head_tree: sha(head),
+                    base_oid: Some(cur_base),
+                    behind_base: false,
+                    head_commit_oid: None,
+                    head_parents: None,
+                    head_parent_count: None,
                     state: "OPEN",
                     draft: false,
                     is_cross_repository: Some(false),
@@ -893,6 +938,9 @@ impl World {
 impl State {
     pub fn do_merge(&mut self, number: u64, now: i64) -> String {
         let prev_head = self.current_head();
+        if !self.base_history.contains(&prev_head) {
+            self.base_history.push(prev_head.clone());
+        }
         self.commits += 1;
         let commit = format!("{:040x}", 0xc000 + self.commits);
         let p = self.prs.get_mut(&number).expect("無い PR");
@@ -907,7 +955,48 @@ impl State {
         p.merged_at = Some(now);
         self.head_oid = commit.clone();
         self.head_committed_at = Some(now);
+        self.base_history.push(commit.clone());
         commit
+    }
+
+    /// 既定 branch の先端に外部 commit を 1 つ進める (先行 merge / 直接 push の再現用)。
+    pub fn advance_base(&mut self, oid: String, now: i64) {
+        let prev = self.current_head();
+        if !self.base_history.contains(&prev) {
+            self.base_history.push(prev);
+        }
+        self.head_oid = oid.clone();
+        self.head_committed_at = Some(now);
+        if !self.base_history.contains(&oid) {
+            self.base_history.push(oid);
+        }
+    }
+
+    /// PR `number` に `update-branch` 相当の 2 親 merge commit を作成する。
+    pub fn apply_update_branch(&mut self, number: u64, now: i64) -> String {
+        let base_head = self.current_head();
+        if !self.base_history.contains(&base_head) {
+            self.base_history.push(base_head.clone());
+        }
+        self.commits += 1;
+        let new_head = format!("{:040x}", 0x000b_0000 + self.commits);
+        let post_check = self.update_branch_post_check;
+        let p = self.prs.get_mut(&number).expect("無い PR");
+        let old_head = p.head.clone();
+        p.head = new_head.clone();
+        p.head_tree = new_head.clone();
+        p.head_commit_oid = Some(new_head.clone());
+        p.head_parents = Some(vec![old_head, base_head.clone()]);
+        p.head_parent_count = Some(2);
+        p.base_oid = Some(base_head);
+        p.behind_base = false;
+        p.merge_state = "CLEAN";
+        p.commit_pushed_at = Some(now);
+        p.commit_committed_at = Some(now);
+        if let Some(chk) = post_check {
+            p.check = chk;
+        }
+        new_head
     }
 
     pub fn current_head(&self) -> String {
@@ -981,7 +1070,17 @@ impl State {
 
     /// PR の最後の commit。
     fn last_commit_json(&self, p: &FakePr) -> Value {
+        let commit_oid = p.head_commit_oid.as_deref().unwrap_or(&p.head);
+        let default_parent = p.base_oid.clone().unwrap_or_else(|| sha('0'));
+        let parents: Vec<String> = p
+            .head_parents
+            .clone()
+            .unwrap_or_else(|| vec![default_parent]);
+        let parent_count = p.head_parent_count.unwrap_or(parents.len() as u64);
+        let parent_nodes: Vec<Value> = parents.iter().map(|oid| json!({"oid": oid})).collect();
         let commit = json!({
+            "oid": commit_oid,
+            "parents": {"totalCount": parent_count, "nodes": parent_nodes},
             "tree": {"oid": p.head_tree},
             "committedDate": p.commit_committed_at.map(|t| iso(at(t))),
             "pushedDate": p.commit_pushed_at.map(|t| iso(at(t))),
@@ -1033,6 +1132,7 @@ impl State {
             "isDraft": p.draft,
             "isCrossRepository": p.is_cross_repository,
             "baseRefName": "main",
+            "baseRef": {"target": {"oid": self.current_head()}},
             "headRefName": p.branch,
             "headRefOid": p.head,
             "mergeable": p.mergeable,
@@ -1085,6 +1185,7 @@ impl State {
             "isDraft": p.draft,
             "isCrossRepository": p.is_cross_repository,
             "baseRefName": "main",
+            "baseRef": {"target": {"oid": self.current_head()}},
             "headRefName": p.branch,
             "headRefOid": p.head,
             "mergeable": if p.state == "OPEN" { p.mergeable } else { "UNKNOWN" },
@@ -1108,24 +1209,50 @@ impl State {
         let q = v["query"].as_str().expect("query が無い").to_owned();
         let mut repo = json!({});
         if q.contains("compare(headRef:") {
+            let cur_head = self.current_head();
             for part in q.split("ref(qualifiedName:").skip(1).enumerate() {
                 let (i, text) = part;
                 let words: Vec<&str> = text.split('"').collect();
                 let (qref, commit) = (words[1], words[3]);
-                let has = if let Some(tag) = qref.strip_prefix("refs/tags/") {
-                    self.tags
+                let (status, base_target) = if let Some(tag) = qref.strip_prefix("refs/tags/") {
+                    let has = self
+                        .tags
                         .iter()
-                        .any(|(t, _, all)| t == tag && all.iter().any(|c| c == commit))
+                        .any(|(t, _, all)| t == tag && all.iter().any(|c| c == commit));
+                    let tag_oid = self
+                        .tags
+                        .iter()
+                        .find(|(t, _, _)| t == tag)
+                        .map(|(_, c, _)| c.clone())
+                        .unwrap_or_else(|| cur_head.clone());
+                    (if has { "BEHIND" } else { "AHEAD" }, tag_oid)
                 } else if qref.starts_with("refs/heads/") {
-                    self.current_head() == commit
+                    let st = if cur_head == commit {
+                        "IDENTICAL"
+                    } else if self.base_history.iter().any(|c| c == commit)
                         || self.prs.values().any(|p| {
                             p.state == "MERGED" && p.merge_commit.as_deref() == Some(commit)
                         })
+                    {
+                        "BEHIND"
+                    } else if let Some(p) = self.prs.values().find(|p| p.head == commit) {
+                        let up_to_date = !p.behind_base
+                            && p.base_oid.as_deref().is_none_or(|b| b == cur_head.as_str());
+                        if up_to_date { "AHEAD" } else { "DIVERGED" }
+                    } else {
+                        "DIVERGED"
+                    };
+                    (st, cur_head.clone())
                 } else {
-                    false
+                    ("DIVERGED", cur_head.clone())
                 };
-                repo[format!("c{i}")] =
-                    json!({"compare": {"status": if has { "BEHIND" } else { "AHEAD" }}});
+                repo[format!("c{i}")] = json!({
+                    "compare": {
+                        "status": status,
+                        "baseTarget": {"oid": base_target},
+                        "headTarget": {"oid": commit},
+                    }
+                });
             }
             return ok(&json!({"data": {"repository": repo}}).to_string());
         }
@@ -1255,6 +1382,51 @@ impl State {
                     None => fail(1, "gh: Not Found (HTTP 404)\n"),
                 }
             }
+            ["gh", "api", "--method", "PUT", ep, ..] if ep.ends_with("/update-branch") => {
+                if s.update_branch_timeout {
+                    return Output {
+                        code: None,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        timed_out: true,
+                    };
+                }
+                if let Some(e) = &s.update_branch_error {
+                    return fail(1, e);
+                }
+                let pr_num: u64 = ep
+                    .strip_suffix("/update-branch")
+                    .and_then(|rest| rest.rsplit('/').next())
+                    .and_then(|n| n.parse().ok())
+                    .expect("update-branch の PR 番号");
+                let expected = a
+                    .iter()
+                    .find_map(|x| x.strip_prefix("expected_head_sha="))
+                    .unwrap_or_default()
+                    .to_owned();
+                let Some(p) = s.prs.get(&pr_num) else {
+                    return fail(1, "gh: Not Found (HTTP 404)\n");
+                };
+                if p.head != expected {
+                    return fail(
+                        1,
+                        "gh: expected head sha didn't match current head ref (HTTP 422)\n",
+                    );
+                }
+                if p.mergeable == "CONFLICTING" || p.merge_state == "DIRTY" {
+                    return fail(1, "gh: merge conflict between base and head (HTTP 422)\n");
+                }
+                s.branch_updates_called.push((pr_num, expected));
+                if !s.update_branch_defer_reflect {
+                    s.apply_update_branch(pr_num, now);
+                }
+                if s.crash_after_update_branch {
+                    s.crash_after_update_branch = false;
+                    drop(s);
+                    panic!("偽の落下: update-branch の直後");
+                }
+                ok(&json!({"message": "Updating pull request branch."}).to_string())
+            }
             ["gh", "api", "--method", "POST", ep, ..] if ep.ends_with("/git/tags") => {
                 if let Some(e) = &s.tag_error {
                     return fail(1, e);
@@ -1367,6 +1539,9 @@ impl State {
                 "--match-head-commit",
                 head,
             ] => {
+                if let Some(f) = s.before_merge.take() {
+                    f(&mut s);
+                }
                 let n: u64 = n.parse().unwrap();
                 if let Some(e) = &s.merge_error {
                     return fail(1, e);

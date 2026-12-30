@@ -227,7 +227,10 @@ fn trouble_backs_off_and_is_told_once() {
     run_work(&f);
     assert_eq!(kinds(&f), ["escalated", "merged"]);
     let reads = f.lines("gh api graphql").len();
-    assert_eq!(reads, 9, "間を空けて読む (15 秒ごとなら何十回にもなる)");
+    assert_eq!(
+        reads, 10,
+        "間を空けて読む (8 失敗 + 観測 1 + base 比較 1。15 秒ごとなら何十回にもなる)"
+    );
     let sent = w.sent();
     assert!(sent[0].1.contains("GitHub か設定を読めず"), "{sent:?}");
 }
@@ -316,7 +319,18 @@ fn wait_returns_the_code_of_what_arrived() {
     let other = f.state().join("mq/repos/github.com/owner/newer");
     std::fs::create_dir_all(&other).unwrap();
     std::fs::write(other.join("intents.jsonl"), "{\"schema\":2}\n").unwrap();
-    submit(&f, "c1", 1, merge_intent(13, 'b', DAY));
+    let pr13_head = w.with(|s| s.prs[&13].head.clone());
+    submit(
+        &f,
+        "c1",
+        1,
+        Intent::Merge {
+            pr: 13,
+            head: pr13_head,
+            method: None,
+            expires_at: at(DAY),
+        },
+    );
     let (code, text) = run_wait(&f, 1, &opts(&["c1"], 500));
     assert_eq!(code.unwrap(), 20, "{text}");
     let mut named = opts(&[], 5);

@@ -2266,3 +2266,67 @@ fn prune_cleans_tracked_and_orphan_workers_and_enforces_guards() {
         assert!(w.with(|s| s.terminals.contains_key(kept)), "{kept} を保護");
     }
 }
+
+#[test]
+fn doctor_and_status_display_up_to_date_settings_and_branch_update_progress() {
+    let w = world();
+    let f = shell(&w, 1).env("PJP_MQ_WORKER", "off");
+    w.put(12, 'a');
+    w.with(|s| {
+        s.config = Some(
+            "schema = 1\n[merge]\nmode = \"mechanical\"\nrequire_up_to_date = false\nauto_update_branch = true\nmax_update_branch_attempts = 5\n"
+                .to_owned(),
+        );
+    });
+    std::fs::create_dir_all(f.config()).unwrap();
+    std::fs::write(
+        f.config().join("mq.toml"),
+        "schema = 1\n[merge]\nrequire_up_to_date = true\nauto_update_branch = false\nmax_update_branch_attempts = 2\n",
+    )
+    .unwrap();
+
+    // doctor: 効いている設定・項目の由来・手元での厳格化に 3 項目すべて出る
+    let (code, out, err) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    for want in [
+        "require_up_to_date=true・auto_update_branch=false (上限 2 回)",
+        "merge.require_up_to_date ← 手元の全体の設定 (厳格化)",
+        "merge.auto_update_branch ← 手元の全体の設定 (厳格化)",
+        "merge.max_update_branch_attempts ← 手元の全体の設定 (厳格化)",
+        "OK 手元での厳格化: 手元の全体の設定: merge.require_up_to_date (false → true)",
+        "OK 手元での厳格化: 手元の全体の設定: merge.auto_update_branch (true → false)",
+        "OK 手元での厳格化: 手元の全体の設定: merge.max_update_branch_attempts (5 → 2)",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+
+    // status: 自動 update-branch 後の CI 再待機中が ⏳ + 元 head・更新回数つきで表示される
+    std::fs::remove_file(f.config().join("mq.toml")).unwrap();
+    w.with(|s| {
+        s.config = Some("schema = 1\n[merge]\nmode = \"mechanical\"\n".to_owned());
+        s.advance_base(sha('1'), 0);
+        s.update_branch_post_check = Some("PENDING");
+    });
+    let (code, _, err) = pjp(&f, &format!("submit merge 12 {R}"));
+    assert_eq!((code, err.as_str()), (0, ""));
+    // submit 内の 1 手で update-branch 実行済み。次の tick で新 head 承認引き継ぎ (CI 登録待ち)
+    let (code, _, err) = pjp(&f, &format!("tick {R}"));
+    assert_eq!((code, err.as_str()), (0, ""));
+
+    let (code, rich, err) = pjp(&f, &format!("status {R}"));
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(rich.contains("⏳ merge #12"), "{rich}");
+    assert!(
+        rich.contains("最新 main 取り込み後の CI 登録を待つ"),
+        "{rich}"
+    );
+    assert!(rich.contains("(元 aaaaaaa・base 更新 1 回)"), "{rich}");
+
+    let (code, raw_json, err) = pjp(&f, &format!("status {R} --json"));
+    assert_eq!((code, err.as_str()), (0, ""));
+    let v: Value = serde_json::from_str(raw_json.trim()).unwrap();
+    let m = &v["repos"][0]["pending_merges"][0];
+    assert_eq!(m["approved_head"], sha('a'));
+    assert_eq!(m["update_branch_attempts"], 1);
+    assert_ne!(m["head"], sha('a'));
+}

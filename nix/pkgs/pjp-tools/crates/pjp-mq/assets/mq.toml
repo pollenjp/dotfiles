@@ -28,6 +28,14 @@ allow_no_checks = false
 approval_ttl_seconds = 21600
 # 機械 merge (mode = "mechanical") を許す PR 作成者の login 一覧 (省略時は無制限、[] は全員拒否、ASCII 小文字で比較、[bot] 付きも可。手元は縮小・積集合のみ)
 # allowed_pr_authors = ["example-user"]
+# dotfiles-ref.LINT.IfChange(mq-up-to-date)
+# PR が base branch の先端 commit を含んでいないと merge しない (既定 true。個別 repo で false にして外せる。手元キャップは true 強制のみ)
+require_up_to_date = true
+# mode = "mechanical" かつ require_up_to_date = true のとき、未追従の非 fork PR に自動で GitHub update-branch API を実行して最新 base を取り込み、ゼロトラスト検証と CI 再通過後に merge する (既定 true。false なら自動更新せず needs-fix で返す。手元キャップは false のみ)
+auto_update_branch = true
+# 自動 update-branch の試行回数上限 (既定 3。1〜20。上限超過は escalated で元会話へ返す。手元キャップは小さい値のみ)
+max_update_branch_attempts = 3
+# dotfiles-ref.LINT.ThenChange(nix/README.md:mq-up-to-date, nix/pkgs/pjp-tools/crates/pjp-mq/src/decide.rs:mq-up-to-date)
 
 [release]
 # release を誰がどう出すか

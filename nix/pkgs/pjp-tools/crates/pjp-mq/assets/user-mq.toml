@@ -13,7 +13,7 @@
 #
 # 組み込み既定値 (.pjp/mq.toml も一致する [[defaults]] も無いときの値):
 #   merge:   mode = "delegate"・method = GitHub 既定・advisory_checks = []・allow_no_checks = false・approval_ttl_seconds = 21600・
-#            allowed_pr_authors = 未指定 (無制限)
+#            allowed_pr_authors = 未指定 (無制限)・require_up_to_date = true・auto_update_branch = true・max_update_branch_attempts = 3
 #   release: strategy = "ai"・debounce_seconds = 60・max_hold_seconds = 900・bump_pr_auto_merge = true・
 #            bump_pr_patterns = ["VERSION"]・tag_prefix = "v"・skip_main_ci_on_same_tree = true・
 #            worker.enabled = false・worker.cli = 未指定 (hub.toml の [child] にも無ければ、ログイン済みの CLI を claude → agy → codex の順に探す)・
@@ -35,7 +35,7 @@ idle_seconds = 600
 #   - include_forks の既定は false (外部 OSS の fork への誤適用を防ぐ)
 #   - visibility = ["private", "internal"] 等で公開範囲を絞れる (省略時は全公開範囲)
 #   - exclude = ["example-user/legacy-app"] で特定の repo を除外できる
-#   - 安全上限: allow_no_checks・advisory_checks・機械 release (tag / bump-pr / release-pr-bot / workflow-dispatch)・
+#   - 安全上限: allow_no_checks・advisory_checks・require_up_to_date = false・機械 release (tag / bump-pr / release-pr-bot / workflow-dispatch)・
 #     release.worker.enabled = true・mirror.* は広域ルールでは使えない
 #
 # [[defaults]]
@@ -55,7 +55,7 @@ idle_seconds = 600
 # 完全一致ルール (owner/repo または host/owner/repo):
 #   - include_forks の既定は true (個別名指しのため fork にも効く)
 #   - 広域ルールより後に重ねられるため、特定の未配置 repo だけ設定を上書きできる
-#   - 安全上限: advisory_checks・allow_no_checks・機械 release とその付随キーまで使える。
+#   - 安全上限: advisory_checks・allow_no_checks・require_up_to_date = false・機械 release とその付随キーまで使える。
 #     release.worker.enabled = true と mirror.* は完全一致でも使えない (repo の .pjp/mq.toml で明示する)
 #
 # [[defaults]]
@@ -77,6 +77,9 @@ idle_seconds = 600
 # [merge]
 # mode = "shadow"
 # allowed_pr_authors = ["example-user"]
+# require_up_to_date = true          # 手元では false → true の厳格化のみ効く
+# auto_update_branch = false         # 手元では true → false (自動 push 停止ブレーキ) のみ効く
+# max_update_branch_attempts = 2     # 手元ではより小さい値のみ効く
 #
 # [release]
 # allowed_pr_authors = ["example-user", "release-please[bot]"]

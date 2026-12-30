@@ -61,6 +61,8 @@ pub(super) fn run(
             .iter()
             .map(|m| {
                 let vm = view_merge(m.pr);
+                let bu = state.branch_update_for(m);
+                let effective_head = bu.map_or(m.head.as_str(), |u| u.accepted_head.as_str());
                 let url = vm
                     .and_then(|v| non_empty_str(&v["url"]))
                     .map(ToOwned::to_owned)
@@ -74,18 +76,23 @@ pub(super) fn run(
                 let st = vm
                     .and_then(|v| v["state"].as_str())
                     .unwrap_or("まだ見ていない");
-                json!({
+                let mut item = json!({
                     "pr": m.pr,
                     "url": url,
                     "title": title,
-                    "head": m.head,
+                    "head": effective_head,
                     "approved_at": iso(m.approved_at),
                     "expires_at": iso(m.expires_at),
                     "intent_ids": m.intent_ids,
                     "callers": m.callers.iter().map(CallerInfo::label).collect::<Vec<_>>(),
                     "state": st,
                     "checks": checks,
-                })
+                });
+                if let Some(u) = bu {
+                    item["approved_head"] = json!(u.approved_head);
+                    item["update_branch_attempts"] = json!(u.attempts);
+                }
+                item
             })
             .collect();
         let releases: Vec<Value> = state
@@ -1131,6 +1138,19 @@ fn render_merge_item(
         (None, None) => {}
     }
     let head = short(m["head"].as_str().unwrap_or_default());
+    let update_part = match (
+        m["approved_head"].as_str(),
+        m["update_branch_attempts"].as_u64(),
+    ) {
+        (Some(orig), Some(n)) if n > 0 => {
+            if short(orig) != head {
+                format!(" (元 {}・base 更新 {n} 回)", short(orig))
+            } else {
+                format!(" (base 更新 {n} 回)")
+            }
+        }
+        _ => String::new(),
+    };
     let approved = hhmm(&m["approved_at"]);
     let callers: Vec<&str> = m["callers"]
         .as_array()
@@ -1138,7 +1158,10 @@ fn render_merge_item(
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    let meta = format!("head {head}  ・  承認: {approved} {}", callers.join("・"));
+    let meta = format!(
+        "head {head}{update_part}  ・  承認: {approved} {}",
+        callers.join("・")
+    );
     let _ = writeln!(out, "{bar}      {}", st.dim(&meta));
 }
 
@@ -1193,6 +1216,9 @@ fn merge_icon(state: &str, checks: Option<&Value>, blocked_by_prev: bool) -> &'s
     }
     let has_pending = checks.is_some_and(|c| c["pending"].as_u64().unwrap_or(0) > 0)
         || state.contains("check を待つ")
+        || state.contains("取り込み")
+        || state.contains("CI 登録を待つ")
+        || state.contains("更新する")
         || state.contains("計算");
     if has_pending {
         return "⏳";
