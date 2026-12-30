@@ -160,9 +160,8 @@ macro_rules! winget_app {
 
 /// 手順の表。並びは order と名前の順に関係しない (`steps::all` が並べる)。
 pub const SPECS: &[EnsureSpec] = &[
-    // winget のアプリ (道具の switch はアプリごと。windowsVsCode は all だけ既定 on (almost・minimum では off)、ほかは almost・all で既定 on・
-    // minimum では off。版は固定しない)。machine スコープのインストーラー (wix・nullsoft・exe) のものは、入れるときに UAC の確認が出る。
-    // user スコープ (Notion・Discord・Slack・Gemini・TreeSize Free・LINE・Visual Studio Code) は出ない
+    // winget のアプリ (道具の switch はアプリごと。almost・all で既定 on、minimum では off。版は固定しない)。machine スコープのインストーラー
+    // (wix・nullsoft・exe) のものは、入れるときに UAC の確認が出る。user スコープ (Notion・Discord・Slack・Gemini・TreeSize Free・LINE) は出ない
     winget_app!("everything", "windowsEverything", "Everything", "voidtools.Everything", uac: true, reboot: false),
     winget_app!("7zip", "windowsSevenZip", "7-Zip", "7zip.7zip", uac: true, reboot: false),
     winget_app!("notion-app", "windowsNotionApp", "Notion", "Notion.Notion", uac: false, reboot: false),
@@ -227,10 +226,6 @@ pub const SPECS: &[EnsureSpec] = &[
     // x64 は requestedExecutionLevel が asInvoker の NSIS、x86 は manifest の Scope が user なので、このユーザーに入る (UAC は出ない)。入れた後は
     // LINE が自分で上がる
     winget_app!("line", "windowsLine", "LINE", "XPFCC4CD725961", source: "msstore", uac: false, reboot: false),
-    // Visual Studio Code。manifest は InstallerType が inno で、Scope が user (VSCodeUserSetup-x64-*.exe) と machine
-    // (VSCodeSetup-x64-*.exe) の 2 つのインストーラーを持つ。winget は既定で user を選ぶので、このユーザーに入り UAC は出ない。
-    // 入れた後は VS Code 自身が自動更新するため版は固定しない (設定ファイルや拡張機能の同期は行わず、インストールのみ)
-    winget_app!("vscode", "windowsVsCode", "Visual Studio Code", "Microsoft.VisualStudioCode", uac: false, reboot: false),
     // MesloLGM Nerd Font (Nerd Fonts の Release の Meslo.zip の 4 つ)。starship のプロンプトの記号に要り、starship はいつも入るので、どのホストでも
     // (minimum でも) このユーザーに入れる (UAC は出ない)。Windows Terminal の字体にするのは手順 terminal (win/windows-terminal/managed.json の
     // profiles.defaults.font.face。order 99 で、この手順の後)。版と SHA-256 (zip と中の 4 つ) は ps1 の表に固定する
@@ -1884,7 +1879,7 @@ mod tests {
         // ps1 が受ける source (既定の winget と msstore)
         assert!(text.contains("$SourceName -in @('winget', 'msstore')"));
         let apps: Vec<&EnsureSpec> = SPECS.iter().filter(|s| s.script == WINGET_APP).collect();
-        assert_eq!(apps.len(), 16);
+        assert_eq!(apps.len(), 15);
         for s in apps {
             let get = |k: &str| {
                 s.params
@@ -1997,26 +1992,6 @@ mod tests {
         assert_eq!(line.header, "LINE (winget の XPFCC4CD725961");
         assert!(!line.uac);
         assert!(!line.reboot);
-        // Visual Studio Code は inno で Scope が user と machine の 2 つ。winget は既定で user を選ぶので、このユーザーに入る (UAC の確認は出ない)
-        let vscode = spec("vscode");
-        assert_eq!(vscode.gate, Gate::Tool("windowsVsCode"));
-        assert_eq!(
-            vscode.params,
-            &[
-                ("Id", "Microsoft.VisualStudioCode"),
-                ("Name", "Visual Studio Code")
-            ]
-        );
-        assert_eq!(
-            vscode.command,
-            "Install-WingetApp -Id Microsoft.VisualStudioCode"
-        );
-        assert_eq!(
-            vscode.header,
-            "Visual Studio Code (winget の Microsoft.VisualStudioCode"
-        );
-        assert!(!vscode.uac);
-        assert!(!vscode.reboot);
         // Firefox (日本語版) は machine スコープの nullsoft だけなので、入れるときに UAC の確認が出る
         let firefox = spec("firefox");
         assert_eq!(firefox.gate, Gate::Tool("windowsFirefox"));
@@ -2070,35 +2045,32 @@ mod tests {
             assert_eq!(s.order, 99, "{id}");
             assert!(!s.sync_notice.is_empty(), "{id}");
         }
-        // onedrive-removal・vscode は all だけ既定 on (almost・minimum では off。明示すれば on)
+        // onedrive-removal は all だけ既定 on (almost・minimum では off。明示すれば on)
         let groups = Groups::embedded().unwrap();
+        let onedrive = spec("onedrive-removal");
         let host_of =
             |toml: &str| crate::host::parse(toml, Path::new("h.toml"), groups.clone()).unwrap();
-        for (id, switch) in [
-            ("onedrive-removal", "windowsOneDriveRemoval"),
-            ("vscode", "windowsVsCode"),
-        ] {
-            let s = spec(id);
-            assert!(s.gate.off_reason(&host_of("")).is_some(), "{id}");
-            assert!(
-                s.gate
-                    .off_reason(&host_of("group = \"almost\"\n"))
-                    .is_some(),
-                "{id}"
-            );
-            assert!(
-                s.gate.off_reason(&host_of("group = \"all\"\n")).is_none(),
-                "{id}"
-            );
-            assert!(
-                s.gate
-                    .off_reason(&host_of(&format!(
-                        "group = \"almost\"\n[tools]\n{switch} = true\n"
-                    )))
-                    .is_none(),
-                "{id}"
-            );
-        }
+        assert!(onedrive.gate.off_reason(&host_of("")).is_some());
+        assert!(
+            onedrive
+                .gate
+                .off_reason(&host_of("group = \"almost\"\n"))
+                .is_some()
+        );
+        assert!(
+            onedrive
+                .gate
+                .off_reason(&host_of("group = \"all\"\n"))
+                .is_none()
+        );
+        assert!(
+            onedrive
+                .gate
+                .off_reason(&host_of(
+                    "group = \"almost\"\n[tools]\nwindowsOneDriveRemoval = true\n"
+                ))
+                .is_none()
+        );
     }
 
     /// wsl: ホストの値の [wsl] (書かなければ Ubuntu-24.04 を u24 で) を渡し、3 (入っていない) は -IfMissing で入れる (UAC を先に知らせる)。

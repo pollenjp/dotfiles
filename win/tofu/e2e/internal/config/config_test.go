@@ -84,8 +84,8 @@ func TestLoadSupportedPilotStepsMatchesRepo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSupportedPilotSteps: %v", err)
 	}
-	if len(steps) < 41 {
-		t.Fatalf("expected at least 41 supported_pilot_steps, got %d: %v", len(steps), steps)
+	if len(steps) < 40 {
+		t.Fatalf("expected at least 40 supported_pilot_steps, got %d: %v", len(steps), steps)
 	}
 	groups, err := LoadGroups(root)
 	if err != nil {
@@ -155,8 +155,8 @@ func TestRequiredToolsExpandsTransitiveDependencies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadGroups: %v", err)
 	}
-	tools := RequiredToolsForSteps([]string{"agy", "orca-settings", "op-reason-skill", "vscode"}, groups)
-	for _, want := range []string{"windowsAgy", "windowsChrome", "windowsOrca", "onePassword", "windowsClaudeCode", "windowsVsCode"} {
+	tools := RequiredToolsForSteps([]string{"agy", "orca-settings", "op-reason-skill", "treesize"}, groups)
+	for _, want := range []string{"windowsAgy", "windowsChrome", "windowsOrca", "onePassword", "windowsClaudeCode", "windowsTreeSize"} {
 		if !tools[want] {
 			t.Errorf("expected tool %q to be enabled, got %v", want, tools)
 		}
@@ -176,14 +176,14 @@ func TestParseCasesAndValidation(t *testing.T) {
 	}
 
 	// Default cases with -pilot-steps -> CUSTOM only
-	opts, err = ParseArgs([]string{"-repo", root, "-pilot-steps", "cc-pages,ask-reason,terminal,vscode"}, nil)
+	opts, err = ParseArgs([]string{"-repo", root, "-pilot-steps", "cc-pages,ask-reason,terminal,treesize"}, nil)
 	if err != nil {
 		t.Fatalf("pilot-steps ParseArgs: %v", err)
 	}
 	if !slices.Equal(opts.Cases, []string{CaseCustom}) {
 		t.Fatalf("expected [CUSTOM], got %v", opts.Cases)
 	}
-	if !slices.Equal(opts.PilotSteps, []string{"cc-pages", "ask-reason", "terminal", "vscode"}) {
+	if !slices.Equal(opts.PilotSteps, []string{"cc-pages", "ask-reason", "terminal", "treesize"}) {
 		t.Fatalf("unexpected pilot steps: %v", opts.PilotSteps)
 	}
 
@@ -220,7 +220,8 @@ func TestParseCasesAndValidation(t *testing.T) {
 		{"-repo", root, "-winget-mode", "mock"},
 		{"-repo", root, "-shell", "cmd"},
 		{"-repo", root, "-pilot-steps", "fzf", "-winget-mode", "skip"},
-		{"-repo", root, "-pilot-steps", "vscode", "-winget-mode", "skip"},
+		{"-repo", root, "-pilot-steps", "treesize", "-winget-mode", "skip"},
+		{"-repo", root, "-pilot-steps", "vscode"},
 		{"-repo", root, "unexpected-positional"},
 	}
 	for _, argv := range badArgs {

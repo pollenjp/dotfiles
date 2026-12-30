@@ -78,16 +78,30 @@ locals {
   )
 }
 
+resource "windotfiles_winget_package" "vscode" {
+  count           = var.enabled && var.manage_package ? 1 : 0
+  package_id      = "Microsoft.VisualStudioCode"
+  version         = null
+  version_policy  = "exact"
+  version_command = null
+  source          = "winget"
+  scope           = ""
+}
+
 resource "windotfiles_managed_file" "settings" {
   count  = var.enabled ? 1 : 0
   path   = local.settings_path
   source = var.settings_source
+
+  depends_on = [windotfiles_winget_package.vscode]
 }
 
 resource "windotfiles_managed_file" "keybindings" {
   count  = var.enabled && var.keybindings_source != null ? 1 : 0
   path   = local.keybindings_path
   source = var.keybindings_source
+
+  depends_on = [windotfiles_winget_package.vscode]
 }
 
 resource "windotfiles_vscode_extensions" "managed" {
@@ -96,7 +110,10 @@ resource "windotfiles_vscode_extensions" "managed" {
   prune_unmanaged = var.prune_unmanaged
   code_command    = var.code_command
 
-  depends_on = [windotfiles_managed_file.settings]
+  depends_on = [
+    windotfiles_winget_package.vscode,
+    windotfiles_managed_file.settings,
+  ]
 
   lifecycle {
     precondition {
