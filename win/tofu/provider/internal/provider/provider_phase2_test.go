@@ -67,6 +67,7 @@ func TestProviderRegistersAllResources(t *testing.T) {
 		"windotfiles_scheduled_task",
 		"windotfiles_skill_deploy",
 		"windotfiles_json_merge",
+		"windotfiles_vscode_extensions",
 	}
 	for _, name := range want {
 		if !got[name] {
