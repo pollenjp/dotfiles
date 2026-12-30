@@ -52,6 +52,11 @@
 //!   初期 `hidden: true`、`size: { px: 68 }`、`content: { mod: "pjp-attention-tray" }`) を足す。0 件時は `pjp-sidebar-tabs` が `layout.hide` で
 //!   縦幅 0px に保ち、1 件以上で `layout.show` + `layout.resize` で自動表示・伸縮する。置けていなければ ※ でわけを添える (dotfiles-private の
 //!   docs/adr/196_*)
+//! - 履歴ナビゲーション: タブの有無によらず、herdr-app の home に `mods\pjp-nav-history\` が置けていれば (main.js があり、mod.json の place が none。
+//!   置くのは herdr-app-mods)、`work` 末尾の既存 8px 空行 `work-bottom` の子に透明・無枠の block (id は `nav-history`、`content: { mod: "pjp-nav-history" }`)
+//!   を足す (旧版 main.json で `work-bottom` が無い場合は `work` column 末尾に `size: { px: 0 }` で足す)。サイドバーの外に常時マウントされるため、
+//!   サイドバー完全非表示 (`Ctrl+Shift+B`) 時も見た目変化 0px のままマウスサイドボタン (back/forward) で Space 履歴を戻る・進むできる。
+//!   置けていなければ ※ でわけを添える (dotfiles-private の docs/superpowers/specs/2026-12-30-herdr-nav-history-design.md)
 //! - タブの選んだ子は herdr-app が clicks (`layouts\.state\`) に残す。runner はファイルの active をいつも同じ値 (ConvTree があれば convo、
 //!   無ければ spaces) にし (子の並びが替わっても)、clicks に触らない。herdr-app はファイルの active が前と同じなら clicks の active を残すので、
 //!   main が変わって書き直しても MQ タブを増減してもユーザーが選んだタブが残る (herdr-app 0.1.16 の src/layout_sync.rs の forget_edited)。ConvTree を
@@ -116,6 +121,17 @@ pub const ATTENTION: &str = "pjp-attention-tray";
 /// 全サイドバー共通「要判断」トレイのブロック id (sidebar の子)
 pub const ATTENTION_NODE: &str = "sidebar-attention";
 // dotfiles-ref.LINT.ThenChange(nix/scripts/bootstrap-herdr-app.sh:attention-node-id, win/herdr-app/mods/pjp-attention-tray/attention.js:attention-node-id, win/herdr-app/mods/pjp-sidebar-tabs/attention.js:attention-node-id)
+/// 履歴ナビゲーション mod を差し込む既存の余白コンテナの id (同梱の main (0.1.19+) の work 末尾にある 8px 空行)
+pub const WORK_BOTTOM: &str = "work-bottom";
+/// 旧版 main (work-bottom 不在) で 0px フォールバックブロックを末尾に足す column の id
+pub const WORK: &str = "work";
+/// マウスサイドボタン (back/forward) の Space 履歴ナビゲーション mod (dotfiles の `win/herdr-app/mods/pjp-nav-history/`。
+/// herdr-app-mods が置く)。置けていれば work-bottom (無ければ work 末尾に 0px) に常駐配置する
+pub const NAV_HISTORY: &str = "pjp-nav-history";
+// dotfiles-ref.LINT.IfChange(nav-history-node-id)
+/// 履歴ナビゲーション mod のブロック id (work-bottom または work の子)
+pub const NAV_HISTORY_NODE: &str = "nav-history";
+// dotfiles-ref.LINT.ThenChange(nix/scripts/bootstrap-herdr-app.sh:nav-history-node-id)
 /// 要判断トレイの初期高さ (px。1 件表示時の高さ。ファイル上は hidden: true で 0px 非表示)
 const ATTENTION_INITIAL_PX: u32 = 68;
 /// タブの帯の高さ (px。herdr-app の header の既定は 30)
@@ -382,6 +398,8 @@ fn sync_layout(ctx: &mut Ctx, w: &mut Linker, home: &Path, mod_ok: bool) -> Outc
     let mq = tabs && mq_unfit.is_none();
     let attention_unfit = mod_unfit(home, ATTENTION);
     let attention = tabs && attention_unfit.is_none();
+    let nav_unfit = mod_unfit(home, NAV_HISTORY);
+    let nav_history = nav_unfit.is_none();
     if tabs && !stack_lists(&mut wanted, tree, mq) {
         return say_out(
             ctx,
@@ -401,69 +419,90 @@ fn sync_layout(ctx: &mut Ctx, w: &mut Linker, home: &Path, mod_ok: bool) -> Outc
             ),
         );
     }
+    if nav_history && !attach_nav_history(&mut wanted) {
+        return say_out(
+            ctx,
+            Kind::Manual,
+            format!(
+                "同梱の layout {BASE} に {WORK_BOTTOM} (または {WORK} の column) が無い (herdr-app の形が変わった) → {label} は前のまま。履歴ナビゲーション ({NAV_HISTORY_NODE}) を置く所を決め直す"
+            ),
+        );
+    }
     let wanted = Wanted {
         layout: wanted,
         tabs,
         tree,
         mq,
         attention,
+        nav_history,
     };
-    let (o, stuck, tree_stuck, mq_stuck, attention_stuck) = match std::fs::read(&dest) {
+    let (o, stuck) = match std::fs::read(&dest) {
         Ok(bytes) => {
-            let pointed = points_to_tabs(&bytes);
-            let tree_pointed = points_to_tree(&bytes);
-            let mq_pointed = points_to_mq(&bytes);
-            let attention_pointed = points_to_attention(&bytes);
+            let pointed = Stuck {
+                tabs: points_to_tabs(&bytes),
+                tree: points_to_tree(&bytes),
+                mq: points_to_mq(&bytes),
+                attention: points_to_attention(&bytes),
+                nav_history: points_to_nav_history(&bytes),
+            };
             match update_layout(ctx, w, &dest, &label, wanted, &bytes) {
-                (o, _) if o.kind == Kind::Failed => {
-                    (o, pointed, tree_pointed, mq_pointed, attention_pointed)
-                }
+                (o, _) if o.kind == Kind::Failed => (o, pointed),
                 (o, wrote) => {
                     let kept = !wrote && o.kind == Kind::Manual;
                     (
                         annotate(home, o, wrote),
-                        pointed && kept,
-                        tree_pointed && kept,
-                        mq_pointed && kept,
-                        attention_pointed && kept,
+                        Stuck {
+                            tabs: pointed.tabs && kept,
+                            tree: pointed.tree && kept,
+                            mq: pointed.mq && kept,
+                            attention: pointed.attention && kept,
+                            nav_history: pointed.nav_history && kept,
+                        },
                     )
                 }
             }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (
             create_layout(ctx, w, home, &dest, &label, wanted, mod_ok),
-            false,
-            false,
-            false,
-            false,
+            Stuck::default(),
         ),
         Err(e) => (
             say_out(ctx, Kind::Failed, format!("{label} が読めない ({e})")),
-            false,
-            false,
-            false,
-            false,
+            Stuck::default(),
         ),
     };
-    let o = tabs_note(o, unfit.as_deref(), stuck);
+    let o = tabs_note(o, unfit.as_deref(), stuck.tabs);
     // タブにしないときは、ConvTree・MQ・要判断トレイもタブの ※ に含まれる (stack にしない)
-    if tabs {
-        let o = tree_note(o, tree_unfit.as_deref(), tree_stuck);
-        let o = mq_note(o, mq_unfit.as_deref(), mq_stuck);
-        attention_note(o, attention_unfit.as_deref(), attention_stuck)
+    let o = if tabs {
+        let o = tree_note(o, tree_unfit.as_deref(), stuck.tree);
+        let o = mq_note(o, mq_unfit.as_deref(), stuck.mq);
+        attention_note(o, attention_unfit.as_deref(), stuck.attention)
     } else {
         o
-    }
+    };
+    // 履歴ナビゲーションはサイドバー外 (work-bottom) のためタブの有無によらず独立して案内する
+    nav_history_note(o, nav_unfit.as_deref(), stuck.nav_history)
+}
+
+/// 衝突や書込失敗で今の layout を書き直せなかったとき、無い mod を指したまま残っているか。
+#[derive(Default)]
+struct Stuck {
+    tabs: bool,
+    tree: bool,
+    mq: bool,
+    attention: bool,
+    nav_history: bool,
 }
 
 /// 書きたい layout (今の main に、この手順の差し替えをした形。cloned_from は除く) と、sidebar-lists をタブの stack にしたか・ConvTree・MQ・
-/// 要判断トレイ (sidebar-attention) を足したか。
+/// 要判断トレイ (sidebar-attention)・履歴ナビゲーション (nav-history) を足したか。
 struct Wanted {
     layout: OValue,
     tabs: bool,
     tree: bool,
     mq: bool,
     attention: bool,
+    nav_history: bool,
 }
 
 /// layout が無いとき (初めて。前に作って外したものは run が先に止める): main を clone して表示を替え、spaces を指す block を pjp-spaces に
@@ -477,7 +516,13 @@ fn create_layout(
     wanted: Wanted,
     mod_ok: bool,
 ) -> Outcome {
-    let shape = shape_label(wanted.tabs, wanted.tree, wanted.mq, wanted.attention);
+    let shape = shape_label(
+        wanted.tabs,
+        wanted.tree,
+        wanted.mq,
+        wanted.attention,
+        wanted.nav_history,
+    );
     let mode = w.mode;
     match shown_layout(home) {
         Ok(name) if name == BASE => {}
@@ -634,6 +679,7 @@ fn update_layout(
     let tree = wanted.tree;
     let mq = wanted.mq;
     let attention = wanted.attention;
+    let nav_history = wanted.nav_history;
     let key_now = dest.to_string_lossy().into_owned();
     let found = record_key(&w.records, dest);
     let have = fsutil::sha256_bytes(bytes);
@@ -661,7 +707,7 @@ fn update_layout(
             Kind::Ok,
             format!(
                 "layout {LAYOUT} は今の {BASE} と同じ形 ({})",
-                shape_label(tabs, tree, mq, attention)
+                shape_label(tabs, tree, mq, attention, nav_history)
             ),
         );
         return (o, false);
@@ -673,20 +719,25 @@ fn update_layout(
             changed_nodes(c, &desired_value)
         )),
         // 差し替えると今の形になる: 人が clone し直した (逃げ道のキーの後など)・clone の後で書けなかった・保存し直した
-        Some(c) if same(&shaped(c, tabs, tree, mq, attention), &desired_value) => {
+        Some(c)
+            if same(
+                &shaped(c, tabs, tree, mq, attention, nav_history),
+                &desired_value,
+            ) =>
+        {
             Some(if same(c, &desired_value) {
                 "中身は同じで書き方だけが違う (保存し直された) ので、runner の形に書き直す"
                     .to_string()
-            } else if same(&shaped(c, false, false, false, false), c) {
+            } else if same(&shaped(c, false, false, false, false, false), c) {
                 // spaces はもう pjp-spaces: 前の runner が書いた形 (記録が消えた・別の綴りの home)
                 format!(
                     "前に runner が書いた形 ({SHIPPED} → {MOD}) を引き取り、差し替える ({})",
-                    shape_label(tabs, tree, mq, attention)
+                    shape_label(tabs, tree, mq, attention, nav_history)
                 )
             } else {
                 format!(
                     "{BASE} の写し (layout.clone) を引き取り、差し替える ({})",
-                    shape_label(tabs, tree, mq, attention)
+                    shape_label(tabs, tree, mq, attention, nav_history)
                 )
             })
         }
@@ -1078,9 +1129,64 @@ fn attach_attention(v: &mut OValue) -> bool {
     true
 }
 
+/// `v` の `work-bottom` (既存 8px 空行の row/column) の子に履歴ナビゲーション mod (`nav-history`・
+/// `content: { mod: "pjp-nav-history" }`) を足す。`work-bottom` が無い旧版 main.json では `work` (`type: "column"`) の末尾に
+/// `size: { px: 0 }` でフォールバック挿入する。既に `nav-history` がある・`work-bottom` と `work` のどちらも適さないなら何もせず false。
+fn attach_nav_history(v: &mut OValue) -> bool {
+    if find_node_mut(v, NAV_HISTORY_NODE).is_some() {
+        return false;
+    }
+    if let Some(OValue::Object(entries)) = find_node_mut(v, WORK_BOTTOM) {
+        let is_container = entries
+            .iter()
+            .find(|(k, _)| k == "type")
+            .is_some_and(|(_, t)| matches!(t, OValue::String(s) if s == "row" || s == "column"));
+        if !is_container {
+            return false;
+        }
+        let Some((_, OValue::Array(items))) = entries.iter_mut().find(|(k, _)| k == "children")
+        else {
+            return false;
+        };
+        let block = OValue::parse(&format!(
+            r#"{{"id":"{NAV_HISTORY_NODE}","type":"block","content":{{"mod":"{NAV_HISTORY}"}}}}"#
+        ))
+        .expect("nav-history block の JSON");
+        items.push(block);
+        return true;
+    }
+    let Some(OValue::Object(entries)) = find_node_mut(v, WORK) else {
+        return false;
+    };
+    let is_column = entries
+        .iter()
+        .find(|(k, _)| k == "type")
+        .is_some_and(|(_, t)| matches!(t, OValue::String(s) if s == "column"));
+    if !is_column {
+        return false;
+    }
+    let Some((_, OValue::Array(items))) = entries.iter_mut().find(|(k, _)| k == "children") else {
+        return false;
+    };
+    let block = OValue::parse(&format!(
+        r#"{{"id":"{NAV_HISTORY_NODE}","type":"block","size":{{"px":0}},"content":{{"mod":"{NAV_HISTORY}"}}}}"#
+    ))
+    .expect("nav-history fallback block の JSON");
+    items.push(block);
+    true
+}
+
 /// 同梱の main の写しに、この手順の差し替えをした写し: spaces を指す block を pjp-spaces に替え (point_spaces)、`tabs` なら sidebar-lists を
 /// タブの stack にする (`tree` なら ConvTree、`mq` なら MQ のタブも足す)。`attention` なら sidebar の sidebar-lists 直下に要判断トレイを足す。
-fn shaped(v: &OValue, tabs: bool, tree: bool, mq: bool, attention: bool) -> OValue {
+/// `nav_history` ならタブの有無によらず work-bottom (無ければ work 末尾に 0px) へ履歴ナビゲーション mod を足す。
+fn shaped(
+    v: &OValue,
+    tabs: bool,
+    tree: bool,
+    mq: bool,
+    attention: bool,
+    nav_history: bool,
+) -> OValue {
     let mut p = v.clone();
     point_spaces(&mut p);
     if tabs {
@@ -1089,12 +1195,15 @@ fn shaped(v: &OValue, tabs: bool, tree: bool, mq: bool, attention: bool) -> OVal
             attach_attention(&mut p);
         }
     }
+    if nav_history {
+        attach_nav_history(&mut p);
+    }
     p
 }
 
 /// 差し替えの中身 (行に出す)。
-fn shape_label(tabs: bool, tree: bool, mq: bool, attention: bool) -> String {
-    let base = match (tabs, tree, mq) {
+fn shape_label(tabs: bool, tree: bool, mq: bool, attention: bool, nav_history: bool) -> String {
+    let mut out = match (tabs, tree, mq) {
         (true, true, true) => format!(
             "{SHIPPED} → {MOD}・{LISTS} → {TABS} のタブ (左から {TREE} の ConvTree・{MQ} の MQ)"
         ),
@@ -1108,10 +1217,12 @@ fn shape_label(tabs: bool, tree: bool, mq: bool, attention: bool) -> String {
         (false, _, _) => format!("{SHIPPED} → {MOD}"),
     };
     if tabs && attention {
-        format!("{base}・{ATTENTION_NODE} ({ATTENTION})")
-    } else {
-        base
+        out.push_str(&format!("・{ATTENTION_NODE} ({ATTENTION})"));
     }
+    if nav_history {
+        out.push_str(&format!("・{NAV_HISTORY_NODE} ({NAV_HISTORY})"));
+    }
+    out
 }
 
 /// herdr-app-mods が置く mod (タブの pjp-sidebar-tabs・ConvTree の pjp-convo-tree・MQ の pjp-mq-sidebar) を layout から指してよいか:
@@ -1188,6 +1299,32 @@ fn attention_note(o: Outcome, unfit: Option<&str>, stuck: bool) -> Outcome {
         )),
         None => o,
     }
+}
+
+/// 履歴ナビゲーション (`nav-history`) を足さなかった行に、わけと戻し方を ※ で添える。
+fn nav_history_note(o: Outcome, unfit: Option<&str>, stuck: bool) -> Outcome {
+    match unfit {
+        Some(why) if stuck => o.note(format!(
+            "layouts/{LAYOUT}.json は {NAV_HISTORY_NODE} に今も {NAV_HISTORY} を指したまま ({why}。上の行のとおり書かなかった) → {NAV_HISTORY} を置き直すか (dotfiles apply --steps herdr-app-mods)、dotfiles apply --steps herdr-app-pjp-spaces --force で履歴ナビゲーションを外す"
+        )),
+        Some(why) => o.note(format!(
+            "{WORK_BOTTOM} に履歴ナビゲーション ({NAV_HISTORY_NODE}) を足さない ({why}。layout から無い mod を指すと画面が壊れる) → herdr-app-mods (windowsHerdr) が {NAV_HISTORY} を置けば、同じ dotfiles apply の続きで足す"
+        )),
+        None => o,
+    }
+}
+
+/// layout のファイルの中身が、nav-history に NAV_HISTORY を指しているか。
+fn points_to_nav_history(bytes: &[u8]) -> bool {
+    let Ok(v) = OValue::parse(&String::from_utf8_lossy(bytes)) else {
+        return false;
+    };
+    let node = nodes(&v).remove(NAV_HISTORY_NODE);
+    let mod_name = node
+        .as_ref()
+        .and_then(|n| n.get("content"))
+        .and_then(|c| c.get("mod"));
+    matches!(mod_name, Some(OValue::String(m)) if m == NAV_HISTORY)
 }
 
 /// layout のファイルの中身が、sidebar-attention に ATTENTION を指しているか。
@@ -1696,6 +1833,129 @@ mod tests {
   ]
 }
 "#;
+    /// 同梱の main (0.1.19・0.1.20) で work と末尾 8px 余白 work-bottom を含む形
+    const SIDE_WORK_JSON: &str = r#"{
+  "id": "root",
+  "type": "row",
+  "options": {
+    "space_marks": { "kind": "choice", "label": "Space marks", "default": "color", "choices": [ { "value": "color", "label": "Color" }, { "value": "letter", "label": "Letter" } ] }
+  },
+  "titlebar": "none",
+  "children": [
+    {
+      "id": "sidebar",
+      "type": "column",
+      "size": { "px": 268 },
+      "children": [
+        { "id": "sidebar-top", "type": "block", "size": { "px": 46 }, "content": { "mod": "sheet-side", "props": { "part": "top" } } },
+        {
+          "id": "sidebar-lists",
+          "type": "column",
+          "divider": { "width": 1, "color": "border", "hover": "accent", "active": "accent" },
+          "children": [
+            { "id": "spaces", "type": "block", "size": { "weight": 1 }, "min": 90, "content": { "mod": "sheet-side", "props": { "part": "spaces" } } },
+            { "id": "agents", "type": "block", "size": { "weight": 1 }, "min": 90, "content": { "mod": "sheet-side", "props": { "part": "agents" } } }
+          ]
+        },
+        { "id": "sidebar-footer", "type": "block", "size": { "px": 32 }, "content": { "mod": "sheet-side", "props": { "part": "foot" } } }
+      ]
+    },
+    {
+      "id": "work",
+      "type": "column",
+      "resizable": false,
+      "children": [
+        { "id": "main", "type": "block", "content": { "tab": "active", "pane": { "header": { "content": { "mod": "sheet-pane" } } } } },
+        { "id": "work-bottom", "type": "row", "size": { "px": 8 }, "children": [] }
+      ]
+    }
+  ]
+}
+"#;
+    /// SIDE_WORK_JSON に 4 タブ + 要判断トレイ + work-bottom 内 nav-history を入れた形
+    const SIDE_WORK_ALL_JSON: &str = r#"{
+  "id": "root",
+  "type": "row",
+  "options": {
+    "space_marks": { "kind": "choice", "label": "Space marks", "default": "color", "choices": [ { "value": "color", "label": "Color" }, { "value": "letter", "label": "Letter" } ] }
+  },
+  "titlebar": "none",
+  "children": [
+    {
+      "id": "sidebar",
+      "type": "column",
+      "size": { "px": 268 },
+      "children": [
+        { "id": "sidebar-top", "type": "block", "size": { "px": 46 }, "content": { "mod": "sheet-side", "props": { "part": "top" } } },
+        {
+          "id": "sidebar-lists",
+          "type": "stack",
+          "active": "convo",
+          "header": { "content": { "mod": "pjp-sidebar-tabs", "props": { "stack": "sidebar-lists" } }, "height": 36 },
+          "divider": { "width": 1, "color": "border", "hover": "accent", "active": "accent" },
+          "children": [
+            { "id": "convo", "type": "block", "size": { "weight": 1 }, "min": 90, "content": { "mod": "pjp-convo-tree" } },
+            { "id": "mq", "type": "block", "size": { "weight": 1 }, "min": 90, "content": { "mod": "pjp-mq-sidebar" } },
+            { "id": "spaces", "type": "block", "size": { "weight": 1 }, "min": 90, "content": { "mod": "pjp-spaces" } },
+            { "id": "agents", "type": "block", "size": { "weight": 1 }, "min": 90, "content": { "mod": "sheet-side", "props": { "part": "agents" } } }
+          ]
+        },
+        { "id": "sidebar-attention", "type": "block", "size": { "px": 68 }, "hidden": true, "content": { "mod": "pjp-attention-tray" } },
+        { "id": "sidebar-footer", "type": "block", "size": { "px": 32 }, "content": { "mod": "sheet-side", "props": { "part": "foot" } } }
+      ]
+    },
+    {
+      "id": "work",
+      "type": "column",
+      "resizable": false,
+      "children": [
+        { "id": "main", "type": "block", "content": { "tab": "active", "pane": { "header": { "content": { "mod": "sheet-pane" } } } } },
+        {
+          "id": "work-bottom",
+          "type": "row",
+          "size": { "px": 8 },
+          "children": [
+            { "id": "nav-history", "type": "block", "content": { "mod": "pjp-nav-history" } }
+          ]
+        }
+      ]
+    }
+  ]
+}
+"#;
+    /// 旧版 main (0.1.18。work-bottom が無く work column のみ) の縮約形
+    const WORK_FALLBACK_JSON: &str = r#"{
+  "id": "root",
+  "type": "row",
+  "titlebar": "none",
+  "children": [
+    {
+      "id": "sidebar",
+      "type": "column",
+      "size": { "px": 268 },
+      "children": [
+        {
+          "id": "sidebar-lists",
+          "type": "column",
+          "children": [
+            { "id": "spaces", "type": "block", "size": { "weight": 1 }, "min": 90, "content": { "mod": "spaces" } },
+            { "id": "agents", "type": "block", "size": { "weight": 1 }, "min": 90, "content": { "mod": "agents" } }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "work",
+      "type": "column",
+      "resizable": false,
+      "children": [
+        { "id": "main", "type": "block", "content": { "tab": "active" } },
+        { "id": "status", "type": "block", "size": { "px": 28 }, "content": { "mod": "workspace-status" } }
+      ]
+    }
+  ]
+}
+"#;
     const CLONED_FROM: &str = r#"{"name":"main","version":"0.1.15"}"#;
     const CLONE_ARGS: &str = "do layout.clone {\"name\":\"main\",\"as\":\"pjp-main\"}";
     /// mod の元 (dotfiles の repo の中)
@@ -1780,6 +2040,23 @@ mod tests {
         /// herdr-app の home から pjp-attention-tray を外す
         fn remove_attention(&self) {
             std::fs::remove_dir_all(self.home("mods/pjp-attention-tray")).unwrap();
+        }
+
+        /// herdr-app の home に pjp-nav-history を置く (herdr-app-mods の代わり)
+        fn place_nav_history(&self, mod_json: &str) {
+            self.t.write(
+                "home/.config/herdr-app/mods/pjp-nav-history/main.js",
+                "// pjp-nav-history\n",
+            );
+            self.t.write(
+                "home/.config/herdr-app/mods/pjp-nav-history/mod.json",
+                mod_json,
+            );
+        }
+
+        /// herdr-app の home から pjp-nav-history を外す
+        fn remove_nav_history(&self) {
+            std::fs::remove_dir_all(self.home("mods/pjp-nav-history")).unwrap();
         }
 
         /// herdr-app の home から pjp-sidebar-tabs を外す (herdr-app-mods が流れていない・repo から消えた)
@@ -2007,8 +2284,9 @@ mod tests {
                     .iter()
                     .all(|n| n.contains("ConvTree のタブを足さない")
                         || n.contains("MQ のタブを足さない")
-                        || n.contains("要判断トレイ (sidebar-attention) を足さない")),
-                "表示は pjp-main (ConvTree・MQ・要判断トレイの mod は置いていない): {o:?}"
+                        || n.contains("要判断トレイ (sidebar-attention) を足さない")
+                        || n.contains("履歴ナビゲーション (nav-history) を足さない")),
+                "表示は pjp-main (ConvTree・MQ・要判断トレイ・履歴ナビゲーションの mod は置いていない): {o:?}"
             );
         }
     }
@@ -2450,7 +2728,8 @@ mod tests {
                 .iter()
                 .all(|n| n.contains("ConvTree のタブを足さない")
                     || n.contains("MQ のタブを足さない")
-                    || n.contains("要判断トレイ (sidebar-attention) を足さない")),
+                    || n.contains("要判断トレイ (sidebar-attention) を足さない")
+                    || n.contains("履歴ナビゲーション (nav-history) を足さない")),
             "{o:?}"
         );
         // pjp-main を表示している間は、home の layout.error も見る
@@ -2594,7 +2873,12 @@ mod tests {
         let (o, out, calls) = e.run(Mode::Check);
         assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
         assert!(calls.is_empty());
-        assert!(o[1].notes.is_empty(), "{o:?}");
+        assert!(
+            o[1].notes
+                .iter()
+                .all(|n| n.contains("履歴ナビゲーション (nav-history) を足さない")),
+            "{o:?}"
+        );
         let e = Env::new();
         e.t.write("home/.config/herdr-app/layouts/main.json", SIDE_JSON);
         e.remove_tabs();
@@ -2703,7 +2987,8 @@ mod tests {
                 .iter()
                 .all(|n| n.contains("ConvTree のタブを足さない")
                     || n.contains("MQ のタブを足さない")
-                    || n.contains("要判断トレイ (sidebar-attention) を足さない")),
+                    || n.contains("要判断トレイ (sidebar-attention) を足さない")
+                    || n.contains("履歴ナビゲーション (nav-history) を足さない")),
             "{o:?}"
         );
         let (o, _, _) = e.run(Mode::Check);
@@ -2923,7 +3208,8 @@ mod tests {
         );
         assert!(
             o[1].notes.iter().all(|n| n.contains("MQ のタブを足さない")
-                || n.contains("要判断トレイ (sidebar-attention) を足さない")),
+                || n.contains("要判断トレイ (sidebar-attention) を足さない")
+                || n.contains("履歴ナビゲーション (nav-history) を足さない")),
             "{o:?}"
         );
         let (o, _, calls) = e.run(Mode::Check);
@@ -3039,9 +3325,10 @@ mod tests {
         assert!(calls.is_empty());
         assert_eq!(e.layout(), expected(TREE_MQ_JSON));
         assert!(
-            o[1].notes
-                .iter()
-                .all(|n| n.contains("要判断トレイ (sidebar-attention) を足さない")),
+            o[1].notes.iter().all(
+                |n| n.contains("要判断トレイ (sidebar-attention) を足さない")
+                    || n.contains("履歴ナビゲーション (nav-history) を足さない")
+            ),
             "{o:?}"
         );
         assert_eq!(mod_of(&e.layout(), "mq").as_deref(), Some("pjp-mq-sidebar"));
@@ -3100,7 +3387,12 @@ mod tests {
         assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
         assert!(calls.is_empty());
         assert_eq!(e.layout(), expected(SIDE_TREE_MQ_ATTENTION_JSON));
-        assert!(o[1].notes.is_empty(), "{o:?}");
+        assert!(
+            o[1].notes
+                .iter()
+                .all(|n| n.contains("履歴ナビゲーション (nav-history) を足さない")),
+            "{o:?}"
+        );
         let sb = node(&e.layout(), "sidebar").unwrap();
         let sb_ids: Vec<&str> = match sb.get("children") {
             Some(OValue::Array(items)) => items
@@ -3207,6 +3499,167 @@ mod tests {
             let mut v = OValue::parse(json).unwrap();
             let before = v.clone();
             assert!(!attach_attention(&mut v), "{json}");
+            assert_eq!(v, before, "{json}");
+        }
+    }
+
+    /// 履歴ナビゲーション (pjp-nav-history) が置けていれば、work-bottom の子として nav-history を差し込む。
+    /// 旧版 main (work-bottom 無し) は work column 末尾へ size: {px: 0} でフォールバック挿入し、タブ無し環境でも独立して動作する。
+    /// place != none・衝突時の stuck 警告・記録なし前形からの引き取り・work-bottom/work 両方不在の Manual 警告も安全に扱う
+    #[test]
+    fn adds_and_drops_the_nav_history() {
+        let e = Env::new();
+        e.t.write("home/.config/herdr-app/layouts/main.json", SIDE_WORK_JSON);
+        e.place_tree(TABS_MOD_JSON);
+        e.place_mq(TABS_MOD_JSON);
+        e.place_attention(TABS_MOD_JSON);
+        e.run(APPLY);
+        assert!(mod_of(&e.layout(), "nav-history").is_none());
+
+        // 後から pjp-nav-history が置かれた場合: clone せず work-bottom に nav-history を差し込む
+        e.place_nav_history(TABS_MOD_JSON);
+        let (o, out, calls) = e.run(Mode::Check);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Fix], "{o:?}\n{out}");
+        assert!(o[1].text.contains("増えた node: nav-history"), "{o:?}");
+        assert!(calls.is_empty());
+        let (o, out, calls) = e.run(APPLY);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
+        assert!(calls.is_empty());
+        assert_eq!(e.layout(), expected(SIDE_WORK_ALL_JSON));
+        assert!(o[1].notes.is_empty(), "{o:?}");
+        assert_eq!(
+            mod_of(&e.layout(), "nav-history").as_deref(),
+            Some("pjp-nav-history")
+        );
+
+        // 2 回目は揃っていて、note も空
+        let (o, _, calls) = e.run(Mode::Check);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}");
+        assert!(calls.is_empty());
+        assert!(o[1].notes.is_empty(), "{o:?}");
+        assert!(o[1].text.contains("nav-history (pjp-nav-history)"), "{o:?}");
+
+        // place が none でない pjp-nav-history は指さない
+        e.place_nav_history("{ \"place\": \"left\" }\n");
+        let (o, _, _) = e.run(APPLY);
+        assert!(mod_of(&e.layout(), "nav-history").is_none());
+        assert!(
+            o[1].notes.iter().any(
+                |n| n.contains("履歴ナビゲーション (nav-history) を足さない")
+                    && n.contains("place が none でない (left)")
+            ),
+            "{o:?}"
+        );
+
+        // 手で直した pjp-main で pjp-nav-history を失うと stuck 警告が出て、--force で外す
+        e.place_nav_history(TABS_MOD_JSON);
+        e.run(APPLY);
+        let mut edited = e.layout();
+        edited.set("theme", OValue::String("graphite".into()));
+        std::fs::write(e.home("layouts/pjp-main.json"), edited.to_pretty()).unwrap();
+        e.remove_nav_history();
+        let (o, _, _) = e.run(APPLY);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Manual], "{o:?}");
+        assert!(
+            o[1].notes
+                .iter()
+                .any(|n| n.contains("pjp-nav-history を指したまま") && n.contains("--force")),
+            "{o:?}"
+        );
+        let (o, _, _) = e.run(FORCE);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}");
+        assert!(mod_of(&e.layout(), "nav-history").is_none());
+
+        // 記録が消えた前の形も引き取って nav-history を足す
+        std::fs::remove_file(e.t.path().join("state").join(RECORD_FILE)).unwrap();
+        e.place_nav_history(TABS_MOD_JSON);
+        let (o, out, calls) = e.run(Mode::Check);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Fix], "{o:?}\n{out}");
+        assert!(
+            o[1].text
+                .contains("前に runner が書いた形 (spaces → pjp-spaces) を引き取り"),
+            "{o:?}"
+        );
+        assert!(calls.is_empty());
+        let (o, _, _) = e.run(APPLY);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}");
+        assert_eq!(e.layout(), expected(SIDE_WORK_ALL_JSON));
+
+        // main に work-bottom も work も無くなったら前のまま Manual 警告
+        e.t.write("home/.config/herdr-app/layouts/main.json", SIDE_JSON);
+        let (o, _, calls) = e.run(APPLY);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Manual], "{o:?}");
+        assert!(
+            o[1].text.contains("work-bottom") && o[1].text.contains("前のまま"),
+            "{o:?}"
+        );
+        assert!(calls.is_empty());
+        assert_eq!(e.layout(), expected(SIDE_WORK_ALL_JSON));
+
+        // 旧版 main (work-bottom 無し・work のみ) かつタブ無し (column) でも work 末尾に 0px でフォールバック挿入する
+        let e2 = Env::new();
+        e2.t.write(
+            "home/.config/herdr-app/layouts/main.json",
+            WORK_FALLBACK_JSON,
+        );
+        e2.remove_tabs();
+        e2.place_nav_history(TABS_MOD_JSON);
+        let (o, out, _) = e2.run(APPLY);
+        assert_eq!(kinds(&o), vec![Kind::Ok, Kind::Ok], "{o:?}\n{out}");
+        let nav = node(&e2.layout(), "nav-history").expect("nav-history がある");
+        assert_eq!(
+            nav,
+            OValue::parse(
+                r#"{"id":"nav-history","type":"block","size":{"px":0},"content":{"mod":"pjp-nav-history"}}"#
+            )
+            .unwrap()
+        );
+    }
+
+    #[test]
+    fn attach_nav_history_inserts_into_work_bottom_or_falls_back_to_work() {
+        // 1. work-bottom あり: work-bottom の children 末尾へ挿入 (size なし)
+        let mut v = OValue::parse(
+            r#"{"id":"root","children":[{"id":"work","type":"column","children":[{"id":"main"},{"id":"work-bottom","type":"row","size":{"px":8},"children":[]}]}]}"#,
+        )
+        .unwrap();
+        assert!(attach_nav_history(&mut v));
+        assert_eq!(
+            v,
+            OValue::parse(
+                r#"{"id":"root","children":[{"id":"work","type":"column","children":[{"id":"main"},{"id":"work-bottom","type":"row","size":{"px":8},"children":[{"id":"nav-history","type":"block","content":{"mod":"pjp-nav-history"}}]}]}]}"#,
+            )
+            .unwrap()
+        );
+        // 二重挿入しない
+        let once = v.clone();
+        assert!(!attach_nav_history(&mut v));
+        assert_eq!(v, once);
+
+        // 2. work-bottom 無し・work (column) あり: work の children 末尾へ size: {px: 0} でフォールバック挿入
+        let mut v = OValue::parse(
+            r#"{"id":"root","children":[{"id":"work","type":"column","children":[{"id":"main"},{"id":"status"}]}]}"#,
+        )
+        .unwrap();
+        assert!(attach_nav_history(&mut v));
+        assert_eq!(
+            v,
+            OValue::parse(
+                r#"{"id":"root","children":[{"id":"work","type":"column","children":[{"id":"main"},{"id":"status"},{"id":"nav-history","type":"block","size":{"px":0},"content":{"mod":"pjp-nav-history"}}]}]}"#,
+            )
+            .unwrap()
+        );
+        assert!(!attach_nav_history(&mut v));
+
+        // 3. work-bottom が block に変わった・work が row に変わった・どちらも無い → false
+        for json in [
+            r#"{"id":"root","children":[{"id":"work","type":"column","children":[{"id":"work-bottom","type":"block"}]}]}"#,
+            r#"{"id":"root","children":[{"id":"work","type":"row","children":[{"id":"main"}]}]}"#,
+            r#"{"id":"root","children":[{"id":"main","type":"block"}]}"#,
+        ] {
+            let mut v = OValue::parse(json).unwrap();
+            let before = v.clone();
+            assert!(!attach_nav_history(&mut v), "{json}");
             assert_eq!(v, before, "{json}");
         }
     }
@@ -3377,6 +3830,19 @@ mod tests {
         );
     }
 
+    /// dotfiles の repo の pjp-nav-history (herdr-app-mods が置く): layout から指せる形 (main.js・history.js と place が none の mod.json)
+    #[test]
+    fn real_repo_carries_the_nav_history_mod() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let dir = join_segments(&repo, crate::steps::herdr_app_mods::MODS).join(NAV_HISTORY);
+        assert!(dir.join("main.js").is_file());
+        assert!(dir.join("history.js").is_file());
+        assert_eq!(
+            read_place(NAV_HISTORY, &dir).unwrap().as_deref(),
+            Some("none")
+        );
+    }
+
     /// dotfiles の repo の pjp-convo-tree (herdr-app-mods が置く): layout から指せる形 (main.js と place が none の mod.json)・印の計算 (marks.js)
     /// が pjp-spaces の marks.js と同じ中身 (herdr-app は mod のフォルダの外を import させないので写しを置く)
     #[test]
@@ -3398,13 +3864,18 @@ mod tests {
         if !parity::available() {
             return;
         }
-        for (base, tree, mq, attention) in [
-            (BASE_JSON, false, false, false),
-            (SIDE_JSON, true, false, false),
-            (SIDE_JSON, true, true, false),
-            (SIDE_JSON, true, true, true),
+        for (base, tabs, tree, mq, attention, nav_history) in [
+            (BASE_JSON, true, false, false, false, false),
+            (SIDE_JSON, true, true, false, false, false),
+            (SIDE_JSON, true, true, true, false, false),
+            (SIDE_JSON, true, true, true, true, false),
+            (SIDE_WORK_JSON, true, true, true, true, true),
+            (WORK_FALLBACK_JSON, false, false, false, false, true),
         ] {
             let e = Env::new();
+            if !tabs {
+                e.remove_tabs();
+            }
             if tree {
                 e.place_tree(TABS_MOD_JSON);
             }
@@ -3414,6 +3885,9 @@ mod tests {
             if attention {
                 e.place_attention(TABS_MOD_JSON);
             }
+            if nav_history {
+                e.place_nav_history(TABS_MOD_JSON);
+            }
             let dotfiles = e.t.path().join("dotfiles");
             bash_version::copy_tree(
                 &parity::repo_file(&format!("{MODS}/{MOD}")),
@@ -3421,7 +3895,7 @@ mod tests {
             );
             let bash_home = e.t.path().join("bash-home");
             let bash_app = e.t.path().join("bash-app");
-            // bash の版の herdr-app の home も同じ形 (同梱の main・表示は main・herdr-app-mods が置いたタブと ConvTree・MQ の mod)
+            // bash の版の herdr-app の home も同じ形 (同梱の main・表示は main・herdr-app-mods が置いたタブと ConvTree・MQ・要判断トレイ・履歴移動の mod)
             e.t.write("home/.config/herdr-app/layouts/main.json", base);
             bash_version::copy_tree(&e.home("mods"), &bash_app.join("mods"));
             std::fs::create_dir_all(bash_app.join("layouts")).unwrap();
@@ -3460,12 +3934,12 @@ mod tests {
                 assert_eq!(
                     e.layout(),
                     bash_layout,
-                    "pjp-main (tree={tree} mq={mq} attention={attention} {round} 回目)"
+                    "pjp-main (tabs={tabs} tree={tree} mq={mq} attention={attention} nav={nav_history} {round} 回目)"
                 );
                 assert_eq!(
                     bash_version::tree(&e.home("mods").join(MOD)),
                     bash_version::tree(&bash_app.join("mods").join(MOD)),
-                    "pjp-spaces (tree={tree} mq={mq} attention={attention} {round} 回目)"
+                    "pjp-spaces (tabs={tabs} tree={tree} mq={mq} attention={attention} nav={nav_history} {round} 回目)"
                 );
                 let bash_record = match bash_version::record(&bash_home, RECORD_FILE) {
                     serde_json::Value::Object(m) => m,
@@ -3483,7 +3957,7 @@ mod tests {
                 assert_eq!(
                     mods_only(bash_version::relative(&e.record(), &e.home(""))),
                     mods_only(bash_version::relative(&bash_record, &bash_app)),
-                    "記録 (tree={tree} mq={mq} attention={attention} {round} 回目)"
+                    "記録 (tabs={tabs} tree={tree} mq={mq} attention={attention} nav={nav_history} {round} 回目)"
                 );
             }
         }

@@ -6811,14 +6811,14 @@ herdr-app (herdr の desktop app) の公式の Linux 版を、Windows の herdr-
 ### herdr-app (Linux) のキーと mod
 
 Windows の herdr-app と同じ dotfiles のキー (prefix の `Ctrl+K`・space とタブの移動など) と自作の mod (prefix の小窓・worktree を消す小窓・ConvTree・
-MQ サイドバー・サイドパネルのタブ・ハブの panel)、ハブの印 (pjp-spaces) を、Linux の herdr-app の home (`HERDR_APP_HOME` → `$XDG_CONFIG_HOME/herdr-app` →
+MQ サイドバー・要判断トレイ・履歴ナビゲーション・サイドパネルのタブ・ハブの panel)、ハブの印 (pjp-spaces) を、Linux の herdr-app の home (`HERDR_APP_HOME` → `$XDG_CONFIG_HOME/herdr-app` →
 `~/.config/herdr-app`) に配る。配るのは、ホストのファイルで明示したホストだけ (どちらの switch もグループでは on にならない)。herdr-app を手で
 使う desktop のマシンで書き、ヘッドレスのサーバーには書かない。
 
 | switch (`modules`) | 配るもの | Windows の対 |
 | --- | --- | --- |
-| `dotfiles.herdrApp.mods.enable` | `win/herdr-app/mods/` の自作の mod (pjp-prefix・pjp-worktree-remove・pjp-convo-tree・pjp-mq-sidebar・pjp-attention-tray・pjp-sidebar-tabs・pjp-hub-panel) と、`win/herdr-app/keys.json` のキーの `keys.json` への書き足し。GNOME のワークスペースの左右の移動を `Ctrl+Super+←→` に替える (下の GNOME の件) | `windowsHerdr` の手順 `herdr-app-mods`・`herdr-app-keys` |
-| `dotfiles.herdrApp.hub.enable` | ハブの mod pjp-spaces と、同梱の layout main を写した layout pjp-main (sidebar の Spaces を pjp-spaces にし、ConvTree・MQ・Spaces・Agents をタブで切り替え、下部に要判断トレイ `sidebar-attention` を置く)。`mods.enable` も付いてくる | `herdrHub` の手順 `herdr-app-pjp-spaces` |
+| `dotfiles.herdrApp.mods.enable` | `win/herdr-app/mods/` の自作の mod (pjp-prefix・pjp-worktree-remove・pjp-convo-tree・pjp-mq-sidebar・pjp-attention-tray・pjp-nav-history・pjp-sidebar-tabs・pjp-hub-panel) と、`win/herdr-app/keys.json` のキーの `keys.json` への書き足し。GNOME のワークスペースの左右の移動を `Ctrl+Super+←→` に替える (下の GNOME の件) | `windowsHerdr` の手順 `herdr-app-mods`・`herdr-app-keys` |
+| `dotfiles.herdrApp.hub.enable` | ハブの mod pjp-spaces と、同梱の layout main を写した layout pjp-main (sidebar の Spaces を pjp-spaces にし、ConvTree・MQ・Spaces・Agents をタブで切り替え、下部に要判断トレイ `sidebar-attention`、work 末尾に履歴ナビゲーション `nav-history` を置く)。`mods.enable` も付いてくる | `herdrHub` の手順 `herdr-app-pjp-spaces` |
 
 ```nix
 # ホストのファイル (dotfiles-private の nix/hosts/<ホスト>.nix) の modules
