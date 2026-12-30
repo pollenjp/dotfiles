@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pjp_core::time::Timestamp;
 
+use crate::decision_log::{DecisionPhase, DecisionRecord, DecisionTrace};
 use crate::mirror::{
     MirrorKind, RejectCode, RejectedMirrorLabel, is_mirror_intent_id, is_prefixed_label,
     mirror_caller, mirror_merge_intent_id, mirror_release_intent_id, verify_pr_labels,
@@ -214,6 +215,8 @@ pub struct Decision {
     pub view: View,
     /// 次回 tick でも GitHub を観測してミラー承認・ラベル後片付けを続ける必要があるか。
     pub mirror_has_work: bool,
+    /// エッジトリガで監査ログへ追記する意思決定トレース。
+    pub traces: Vec<DecisionTrace>,
 }
 
 /// 待っている merge の PR の今。
@@ -293,9 +296,22 @@ pub fn decide_local(now: Timestamp, state: &LocalState) -> Option<Decision> {
             .pause_reason
             .as_ref()
             .map_or_else(String::new, |r| format!(": {r}"));
-        d.wait(format!(
-            "止めてある (pause{reason})。pjp mq resume で動かす"
-        ));
+        let msg = format!("止めてある (pause{reason})。pjp mq resume で動かす");
+        if state.has_pending() {
+            let prs: Vec<u64> = state.watched_prs().into_iter().collect();
+            let fp = format!(
+                "paused:{}",
+                state.circuit.pause_reason.as_deref().unwrap_or("")
+            );
+            d.trace(DecisionTrace::after(
+                "repo:paused",
+                fp,
+                DecisionRecord::new("wait_paused", DecisionPhase::Control, &msg)
+                    .prs(prs)
+                    .callers(state.pending_callers()),
+            ));
+        }
+        d.wait(msg);
         d.describe_plainly("止めてある");
         return Some(d.finish());
     }
@@ -1100,6 +1116,8 @@ struct Deciding<'a> {
     mirror_has_work: bool,
     /// 今回の tick で無効化・取り消し・完了した (pr, label_kind) のクリーンアップ候補。
     mirror_cleanup_kinds: BTreeSet<(u64, MirrorKind)>,
+    /// エッジトリガで監査ログへ記録する意思決定トレース。
+    traces: Vec<DecisionTrace>,
 }
 
 impl<'a> Deciding<'a> {
@@ -1126,6 +1144,7 @@ impl<'a> Deciding<'a> {
             closed_releases: BTreeSet::new(),
             mirror_has_work: false,
             mirror_cleanup_kinds: BTreeSet::new(),
+            traces: Vec::new(),
         }
     }
 
@@ -1135,6 +1154,13 @@ impl<'a> Deciding<'a> {
             actions: self.actions,
             view: self.view,
             mirror_has_work: self.mirror_has_work,
+            traces: self.traces,
+        }
+    }
+
+    fn trace(&mut self, t: DecisionTrace) {
+        if !self.traces.iter().any(|x| x.slot == t.slot) {
+            self.traces.push(t);
         }
     }
 
@@ -1765,7 +1791,39 @@ impl<'a> Deciding<'a> {
     /// 4. 進められる承認済みの PR を 1 本、merge するか番を渡す。今すぐ merge できる PR が無ければ、未追従の PR を自動更新する。`only` があればその PR だけを見る。
     fn start_merge(&mut self, r: &Round<'_>, left: &Left<'_>, only: Option<u64>) -> bool {
         if self.state.circuit.merge_breaker.open {
-            self.wait(self.breaker_reason(LeasePurpose::Merge));
+            let why = self.breaker_reason(LeasePurpose::Merge);
+            if !left.merges.is_empty() {
+                let prs: Vec<u64> = left.merges.iter().map(|m| m.pr).collect();
+                let ids: Vec<String> = left
+                    .merges
+                    .iter()
+                    .flat_map(|m| m.intent_ids.iter().cloned())
+                    .collect();
+                let mut who = Vec::new();
+                for m in &left.merges {
+                    for c in &m.callers {
+                        if !who.iter().any(|x: &CallerInfo| x.key() == c.key()) {
+                            who.push(c.clone());
+                        }
+                    }
+                }
+                let err_fp = self
+                    .state
+                    .circuit
+                    .merge_breaker
+                    .error
+                    .as_deref()
+                    .unwrap_or("");
+                self.trace(DecisionTrace::after(
+                    "merge:breaker",
+                    format!("breaker:{err_fp}"),
+                    DecisionRecord::new("wait_merge_breaker", DecisionPhase::Error, &why)
+                        .prs(prs)
+                        .intent_ids(ids)
+                        .callers(who),
+                ));
+            }
+            self.wait(why);
             return false;
         }
         for m in &left.merges {
@@ -1777,6 +1835,9 @@ impl<'a> Deciding<'a> {
                 continue;
             }
             if self.merge_or_turn(r, m, h) {
+                if only.is_none() {
+                    self.record_overtake_trace(r, left, m, "merge");
+                }
                 return true;
             }
         }
@@ -1796,6 +1857,7 @@ impl<'a> Deciding<'a> {
             if self.held_back(r, left, m).is_some() {
                 continue;
             }
+            self.record_overtake_trace(r, left, m, "update-branch");
             self.actions.push(Action::UpdateBranch {
                 pr: m.pr,
                 approved_head: m.head.clone(),
@@ -1810,6 +1872,60 @@ impl<'a> Deciding<'a> {
             return true;
         }
         false
+    }
+
+    /// 先行 PR が待機中のため後続 PR `m` が追い越した場合、構造化 `overtake` トレースを記録する。
+    fn record_overtake_trace(
+        &mut self,
+        r: &Round<'_>,
+        left: &Left<'_>,
+        m: &MergeRequest,
+        next_op: &str,
+    ) {
+        let mut overtaken_prs = Vec::new();
+        let mut overtaken_reasons = Vec::new();
+        for prev in &left.merges {
+            if prev.order >= m.order || prev.pr == m.pr {
+                continue;
+            }
+            let why = self
+                .held_back(r, left, prev)
+                .unwrap_or_else(|| match r.of(prev) {
+                    Health::Waiting(w, _) => w.clone(),
+                    Health::NeedsUpdateBranch { base_ref, .. } => {
+                        format!("最新 {} 取り込み待ち", clean(base_ref, 40))
+                    }
+                    Health::AcceptUpdatedHead { .. } => "新 head 検証・CI 登録待ち".to_owned(),
+                    _ => "先行待機中".to_owned(),
+                });
+            overtaken_prs.push(prev.pr);
+            overtaken_reasons.push(format!("#{}: {why}", prev.pr));
+        }
+        if overtaken_prs.is_empty() {
+            return;
+        }
+        let csv = overtaken_prs
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let reason = format!(
+            "先行 {} が待機中のため #{} が追い越して {next_op} を進行 ({})",
+            numbers(&overtaken_prs),
+            m.pr,
+            overtaken_reasons.join("・")
+        );
+        self.trace(DecisionTrace::before(
+            format!("overtake:{}", m.pr),
+            format!("overtake:{}:{next_op}:{csv}", m.pr),
+            DecisionRecord::new("overtake", DecisionPhase::Queue, reason)
+                .pr(m.pr)
+                .overtaken_prs(overtaken_prs)
+                .intent_ids(m.intent_ids.clone())
+                .callers(m.callers.clone())
+                .meta_str("next_op", next_op)
+                .meta_raw("overtaken_reasons", serde_json::json!(overtaken_reasons)),
+        ));
     }
 
     /// `m` を merge するか、番を渡す。どちらも始められなければ false (次の PR を見る)。
@@ -1939,6 +2055,30 @@ impl<'a> Deciding<'a> {
         if batch.is_empty() {
             return false;
         }
+        let batch_prs = merged_union(&batch);
+        let batch_ids: Vec<String> = batch.iter().map(|q| q.id.clone()).collect();
+        let batch_callers = callers(&batch);
+        let ids_fp = batch_ids.join(",");
+        if batch.len() >= 2 {
+            self.trace(DecisionTrace::before(
+                "release:train_join",
+                format!("train_join:{ids_fp}"),
+                DecisionRecord::new(
+                    "release_train_joined",
+                    DecisionPhase::Release,
+                    format!(
+                        "{} 件の release 依頼 ({}) を 1 回の train に合流",
+                        batch.len(),
+                        numbers(&batch_prs)
+                    ),
+                )
+                .prs(batch_prs.clone())
+                .intent_ids(batch_ids.clone())
+                .callers(batch_callers.clone())
+                .meta_str("mode", "train")
+                .meta_u64("batch_size", u64::try_from(batch.len()).unwrap_or(u64::MAX)),
+            ));
+        }
         let rules = &r.config.release;
         let merged: Vec<Timestamp> = batch
             .iter()
@@ -1964,20 +2104,50 @@ impl<'a> Deciding<'a> {
             .map(|m| m.pr)
             .collect();
         if !coming.is_empty() && !self.state.circuit.merge_breaker.open {
-            self.wait(format!(
+            let msg = format!(
                 "{} の merge を待って 1 回で release する (待つのは {} まで)",
                 numbers(&coming),
                 clock(hold)
+            );
+            let coming_fp = coming
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            self.trace(DecisionTrace::after(
+                "release:queue",
+                format!("wait_coming:{ids_fp}:{coming_fp}"),
+                DecisionRecord::new("wait_release_coming_merges", DecisionPhase::Release, &msg)
+                    .prs(batch_prs)
+                    .intent_ids(batch_ids)
+                    .callers(batch_callers)
+                    .meta_str("mode", "train")
+                    .meta_raw("coming_prs", serde_json::json!(coming)),
             ));
+            self.wait(msg);
             return false;
         }
         let quiet = plus(self.last_activity(&merged, &batch), rules.debounce_seconds);
         if self.now < quiet {
             self.look_again(quiet);
-            self.wait(format!(
+            let msg = format!(
                 "ほかの依頼が続くのを {} まで待って 1 回で release する",
                 clock(quiet)
+            );
+            self.trace(DecisionTrace::after(
+                "release:queue",
+                format!("wait_debounce:{ids_fp}"),
+                DecisionRecord::new("wait_release_debounce", DecisionPhase::Release, &msg)
+                    .prs(batch_prs)
+                    .intent_ids(batch_ids)
+                    .callers(batch_callers)
+                    .meta_str("mode", "train")
+                    .meta_u64(
+                        "debounce_seconds",
+                        u64::try_from(rules.debounce_seconds).unwrap_or(0),
+                    ),
             ));
+            self.wait(msg);
             return false;
         }
         self.start_release(r, &batch)
@@ -2029,7 +2199,17 @@ impl<'a> Deciding<'a> {
     fn start_release(&mut self, r: &Round<'_>, batch: &[&ReleaseRequest]) -> bool {
         let breaker = &self.state.circuit.release_breaker;
         if breaker.open {
-            self.wait(self.breaker_reason(LeasePurpose::Release));
+            let why = self.breaker_reason(LeasePurpose::Release);
+            self.trace(DecisionTrace::after(
+                "release:queue",
+                format!("breaker:{}", breaker.error.as_deref().unwrap_or("")),
+                DecisionRecord::new("wait_release_breaker", DecisionPhase::Error, &why)
+                    .prs(merged_union(batch))
+                    .intent_ids(batch.iter().map(|q| q.id.clone()).collect())
+                    .callers(callers(batch))
+                    .meta_str("strategy", r.config.release.strategy.name()),
+            ));
+            self.wait(why);
             return false;
         }
         // すでにタグが出ていて release_workflow 完了待ちなら、二重に release を始めない
@@ -2040,10 +2220,26 @@ impl<'a> Deciding<'a> {
                 .release_workflow
                 .as_deref()
                 .unwrap_or("release");
-            self.wait(format!(
-                "タグ作成後の workflow {} の完了を待つ",
-                clean(wf, 60)
+            let tag_name = batch
+                .first()
+                .and_then(|q| r.released_in(&q.requires))
+                .unwrap_or("");
+            let msg = format!("タグ作成後の workflow {} の完了を待つ", clean(wf, 60));
+            let mut rec =
+                DecisionRecord::new("wait_release_workflow", DecisionPhase::Release, &msg)
+                    .prs(merged_union(batch))
+                    .intent_ids(batch.iter().map(|q| q.id.clone()).collect())
+                    .callers(callers(batch))
+                    .meta_str("workflow", wf);
+            if !tag_name.is_empty() {
+                rec = rec.meta_str("tag", tag_name);
+            }
+            self.trace(DecisionTrace::after(
+                "release:queue",
+                format!("wait_wf:{tag_name}:{wf}"),
+                rec,
             ));
+            self.wait(msg);
             return false;
         }
         match r.config.release.strategy {
@@ -2222,6 +2418,16 @@ impl<'a> Deciding<'a> {
                 if let Some(at) = until {
                     self.look_again(at);
                 }
+                self.trace(DecisionTrace::after(
+                    "release:queue",
+                    format!("wait_tag_ci:{}", short(&r.obs.head_oid)),
+                    DecisionRecord::new("wait_release_main_ci", DecisionPhase::Ci, &why)
+                        .prs(prs)
+                        .intent_ids(batch.iter().map(|q| q.id.clone()).collect())
+                        .callers(callers(batch))
+                        .meta_str("head", &r.obs.head_oid)
+                        .meta_str("strategy", "tag"),
+                ));
                 self.wait(why);
                 false
             }
@@ -2270,10 +2476,21 @@ impl<'a> Deciding<'a> {
                 let deadline = plus(merged_at, BOT_TAG_WAIT_SECS);
                 if self.now < deadline {
                     self.look_again(deadline);
-                    self.wait(format!(
+                    let msg = format!(
                         "bot release PR #{} は merge 済み。版のタグが出るのを待つ",
                         mp.number
+                    );
+                    self.trace(DecisionTrace::after(
+                        "release:queue",
+                        format!("wait_bot_tag:{}", mp.number),
+                        DecisionRecord::new("wait_bot_release_pr", DecisionPhase::Release, &msg)
+                            .pr(mp.number)
+                            .prs(prs)
+                            .intent_ids(batch.iter().map(|q| q.id.clone()).collect())
+                            .callers(callers(batch))
+                            .meta_str("strategy", "release-pr-bot"),
                     ));
+                    self.wait(msg);
                 } else {
                     self.escalate_batch(
                         batch,
@@ -2291,7 +2508,17 @@ impl<'a> Deciding<'a> {
             let settled = plus(base_time, SETTLE_SECS);
             if self.now < settled {
                 self.look_again(settled);
-                self.wait("bot の release PR が開くのを待つ");
+                let msg = "bot の release PR が開くのを待つ";
+                self.trace(DecisionTrace::after(
+                    "release:queue",
+                    "wait_bot_open",
+                    DecisionRecord::new("wait_bot_release_pr", DecisionPhase::Release, msg)
+                        .prs(prs)
+                        .intent_ids(batch.iter().map(|q| q.id.clone()).collect())
+                        .callers(callers(batch))
+                        .meta_str("strategy", "release-pr-bot"),
+                ));
+                self.wait(msg);
             } else {
                 self.escalate_batch(batch, "bot の release PR が見つからない");
             }
@@ -2337,6 +2564,17 @@ impl<'a> Deciding<'a> {
                 if let Some(at) = until {
                     self.look_again(at);
                 }
+                self.trace(DecisionTrace::after(
+                    "release:queue",
+                    format!("wait_bot_ci:{}:{}", bot.number, short(&bot.head_oid)),
+                    DecisionRecord::new("wait_bot_release_pr", DecisionPhase::Ci, &why)
+                        .pr(bot.number)
+                        .prs(prs)
+                        .intent_ids(batch.iter().map(|q| q.id.clone()).collect())
+                        .callers(callers(batch))
+                        .meta_str("head", &bot.head_oid)
+                        .meta_str("strategy", "release-pr-bot"),
+                ));
                 self.wait(why);
                 return false;
             }
@@ -2398,7 +2636,7 @@ impl<'a> Deciding<'a> {
                     .clone()
                     .unwrap_or_else(|| r.obs.default_branch.clone());
                 self.actions.push(Action::DispatchReleaseWorkflow {
-                    workflow,
+                    workflow: workflow.clone(),
                     git_ref,
                     head_oid: r.obs.head_oid.clone(),
                     intent_ids: batch.iter().map(|q| q.id.clone()).collect(),
@@ -2410,6 +2648,17 @@ impl<'a> Deciding<'a> {
                 if let Some(at) = until {
                     self.look_again(at);
                 }
+                self.trace(DecisionTrace::after(
+                    "release:queue",
+                    format!("wait_dispatch_ci:{workflow}:{}", short(&r.obs.head_oid)),
+                    DecisionRecord::new("wait_release_main_ci", DecisionPhase::Ci, &why)
+                        .prs(prs)
+                        .intent_ids(batch.iter().map(|q| q.id.clone()).collect())
+                        .callers(callers(batch))
+                        .meta_str("head", &r.obs.head_oid)
+                        .meta_str("workflow", &workflow)
+                        .meta_str("strategy", "workflow-dispatch"),
+                ));
                 self.wait(why);
                 false
             }
@@ -2514,6 +2763,17 @@ impl<'a> Deciding<'a> {
                 if let Some(at) = until {
                     self.look_again(at);
                 }
+                self.trace(DecisionTrace::after(
+                    "release:queue",
+                    format!("wait_bump_ci:{}:{}", pr.number, short(&pr.head_oid)),
+                    DecisionRecord::new("wait_release_bump_pr", DecisionPhase::Ci, &why)
+                        .pr(pr.number)
+                        .prs(prs)
+                        .intent_ids(batch.iter().map(|q| q.id.clone()).collect())
+                        .callers(callers(&batch))
+                        .meta_str("head", &pr.head_oid)
+                        .meta_str("strategy", "bump-pr"),
+                ));
                 self.wait(why);
                 return false;
             }
@@ -2606,11 +2866,31 @@ impl<'a> Deciding<'a> {
         };
         // 同 tree 最適化: merge commit の tree が版上げ PR head の tree と一致し、PR 時点と第 1 親の CI が全通過なら main CI 二重待ちを省略
         if same_tree_ci_ok(r.obs, mp, r.config) {
+            let ids: Vec<String> = batch.iter().map(|q| q.id.clone()).collect();
+            let who = callers(&batch);
+            self.trace(DecisionTrace::before(
+                format!("release:same_tree:{}", mp.number),
+                format!("same_tree:{}:{next_tag}", mp.number),
+                DecisionRecord::new(
+                    "release_same_tree_shortcut",
+                    DecisionPhase::Release,
+                    format!(
+                        "版上げ PR #{} と main の tree が一致したため main CI 二重待ちを省略して {next_tag} を作成",
+                        mp.number
+                    ),
+                )
+                .pr(mp.number)
+                .prs(prs)
+                .intent_ids(ids.clone())
+                .callers(who.clone())
+                .meta_str("tag", &next_tag)
+                .meta_str("strategy", "bump-pr"),
+            ));
             self.actions.push(Action::CreateTag {
                 tag: next_tag,
                 commit: r.obs.head_oid.clone(),
-                intent_ids: batch.iter().map(|q| q.id.clone()).collect(),
-                targets: callers(&batch),
+                intent_ids: ids,
+                targets: who,
                 release_workflow: r.config.release.release_workflow.clone(),
                 repo_url: r.obs.url.clone(),
             });
@@ -2633,10 +2913,19 @@ impl<'a> Deciding<'a> {
                 if let Some(at) = until {
                     self.look_again(at);
                 }
-                self.wait(format!(
-                    "版上げ PR #{} merge 後の main CI を待つ ({why})",
-                    mp.number
+                let msg = format!("版上げ PR #{} merge 後の main CI を待つ ({why})", mp.number);
+                self.trace(DecisionTrace::after(
+                    "release:queue",
+                    format!("wait_main_ci:{}:{}", mp.number, short(&r.obs.head_oid)),
+                    DecisionRecord::new("wait_release_main_ci", DecisionPhase::Ci, &msg)
+                        .pr(mp.number)
+                        .prs(prs)
+                        .intent_ids(batch.iter().map(|q| q.id.clone()).collect())
+                        .callers(callers(&batch))
+                        .meta_str("head", &r.obs.head_oid)
+                        .meta_str("strategy", "bump-pr"),
                 ));
+                self.wait(msg);
                 true
             }
             CiGate::Escalate(why) => {
@@ -3018,6 +3307,17 @@ impl<'a> Deciding<'a> {
                 _ => None,
             })
             .collect();
+        let acting_merge_prs: BTreeSet<u64> = self
+            .actions
+            .iter()
+            .filter_map(|a| match a {
+                Action::ExecuteMerge { pr, .. }
+                | Action::UpdateBranch { pr, .. }
+                | Action::LogShadowMerge { pr, .. } => Some(*pr),
+                Action::EmitEvent(e) if e.kind == EventKind::MergeTurn => e.pr,
+                _ => None,
+            })
+            .collect();
         let active_updater = self.active_update_branch_pr(r, left);
         for m in &left.merges {
             let mut display_head = self.state.effective_head(m).to_owned();
@@ -3085,6 +3385,18 @@ impl<'a> Deciding<'a> {
             let checks = pr_obs.and_then(|p| {
                 check_summary_view(&p.check_summary(&r.config.merge.advisory_checks))
             });
+            self.record_merge_wait_trace(
+                r,
+                left,
+                m,
+                &display_head,
+                &state,
+                checks.as_ref(),
+                fallback,
+                &updating_now,
+                &acting_merge_prs,
+                active_updater,
+            );
             self.view.pending_merges.push(MergeView {
                 pr: m.pr,
                 url: pr_obs
@@ -3112,6 +3424,65 @@ impl<'a> Deciding<'a> {
             } else {
                 format!("{} の merge を待つ", numbers(&missing))
             };
+            if !missing.is_empty() {
+                let csv = missing
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",");
+                self.trace(DecisionTrace::after(
+                    format!("release:prs:{}", q.id),
+                    format!("wait_prs:{csv}"),
+                    DecisionRecord::new("wait_release_prs", DecisionPhase::Release, &state)
+                        .prs(q.requires.clone())
+                        .intent_ids(vec![q.id.clone()])
+                        .caller(q.caller.clone())
+                        .meta_raw("missing_prs", serde_json::json!(missing))
+                        .meta_str("mode", q.mode.name()),
+                ));
+            } else if let Some(lease) = &self.view.lease {
+                self.trace(DecisionTrace::after(
+                    "release:queue",
+                    format!("wait_lease:{}:{}", lease.purpose.name(), lease.owner),
+                    DecisionRecord::new(
+                        "wait_release_lease",
+                        DecisionPhase::Release,
+                        format!(
+                            "{} の占有札 ({}) の完了を待つ",
+                            lease.purpose.name(),
+                            lease.owner
+                        ),
+                    )
+                    .prs(q.requires.clone())
+                    .intent_ids(vec![q.id.clone()])
+                    .caller(q.caller.clone())
+                    .meta_str("lease_owner", &lease.owner)
+                    .meta_str("lease_purpose", lease.purpose.name())
+                    .meta_str("mode", q.mode.name()),
+                ));
+            } else if !fallback.is_empty() {
+                let open_bumps = r.obs.open_bump_prs(r.config);
+                let fp = if open_bumps.is_empty() {
+                    format!("wait_fallback:{fallback}")
+                } else {
+                    let nums = open_bumps
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    format!("wait_bump_open:{nums}")
+                };
+                self.trace(DecisionTrace::after(
+                    "release:queue",
+                    fp,
+                    DecisionRecord::new("wait_release_bump_pr", DecisionPhase::Release, fallback)
+                        .opt_pr(open_bumps.first().copied())
+                        .prs(q.requires.clone())
+                        .intent_ids(vec![q.id.clone()])
+                        .caller(q.caller.clone())
+                        .meta_str("mode", q.mode.name()),
+                ));
+            }
             let until = expiry(q.approved_at, q.expires_at, r.config);
             self.look_again(until);
             let require_prs = q
@@ -3131,6 +3502,196 @@ impl<'a> Deciding<'a> {
             });
         }
         self.populate_activity(r, left);
+    }
+
+    /// 待機中の merge 依頼 1 件について、エッジトリガ意思決定トレースを組み立てる。
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "describe から 1 か所だけ待機判定の文脈をそのまま渡す"
+    )]
+    fn record_merge_wait_trace(
+        &mut self,
+        r: &Round<'_>,
+        left: &Left<'_>,
+        m: &MergeRequest,
+        display_head: &str,
+        state_text: &str,
+        checks: Option<&CheckSummaryView>,
+        fallback: &str,
+        updating_now: &BTreeSet<u64>,
+        acting_merge_prs: &BTreeSet<u64>,
+        active_updater: Option<u64>,
+    ) {
+        if acting_merge_prs.contains(&m.pr) {
+            return;
+        }
+        let rec = self.state.branch_update_for(m);
+        let eff_head = self.state.effective_head(m);
+        let slot = format!("merge:{}", m.pr);
+        let max_att = u64::from(r.config.merge.max_update_branch_attempts);
+
+        let attach_common = |mut d: DecisionRecord| -> DecisionRecord {
+            d = d
+                .pr(m.pr)
+                .intent_ids(m.intent_ids.clone())
+                .callers(m.callers.clone())
+                .meta_str("head", display_head);
+            if let Some(u) = rec {
+                d = d
+                    .meta_u64("attempt", u64::from(u.attempts))
+                    .meta_u64("max_attempts", max_att);
+            }
+            if let Some(c) = checks {
+                if !c.pending_names.is_empty() {
+                    d = d.meta_raw("checks_pending", serde_json::json!(c.pending_names));
+                }
+                if !c.failed_names.is_empty() {
+                    d = d.meta_raw("checks_failed", serde_json::json!(c.failed_names));
+                }
+            }
+            d
+        };
+
+        match r.of(m) {
+            Health::AcceptUpdatedHead { new_head, .. } => {
+                let d = attach_common(DecisionRecord::new(
+                    "wait_ci_settle",
+                    DecisionPhase::Ci,
+                    state_text,
+                ))
+                .meta_str("new_head", new_head);
+                self.trace(DecisionTrace::after(
+                    slot,
+                    format!("wait_ci_settle:{new_head}"),
+                    d,
+                ));
+            }
+            Health::Waiting(why, _) => {
+                let (decision, phase, fp) = if let Some(u) =
+                    rec.filter(|u| u.pending_from_head.as_deref() == Some(eff_head))
+                {
+                    (
+                        "wait_update_branch_reflect",
+                        DecisionPhase::UpdateBranch,
+                        format!("reflect:{eff_head}:{}", u.attempts),
+                    )
+                } else if why.contains("CI 登録を待つ") {
+                    (
+                        "wait_ci_settle",
+                        DecisionPhase::Ci,
+                        format!("wait_ci_settle:{eff_head}"),
+                    )
+                } else if why.contains("check を待つ") {
+                    ("wait_ci", DecisionPhase::Ci, format!("wait_ci:{eff_head}"))
+                } else if why.contains("競合を計算") {
+                    (
+                        "wait_mergeable",
+                        DecisionPhase::Ci,
+                        format!("wait_mergeable:{eff_head}"),
+                    )
+                } else if why.contains("追従状態を確認") {
+                    (
+                        "wait_base_sync",
+                        DecisionPhase::UpdateBranch,
+                        format!("wait_base_sync:{eff_head}"),
+                    )
+                } else {
+                    (
+                        "wait_checks_appear",
+                        DecisionPhase::Ci,
+                        format!("wait_checks_appear:{eff_head}"),
+                    )
+                };
+                let d = attach_common(DecisionRecord::new(decision, phase, why));
+                let trace = if updating_now.contains(&m.pr) {
+                    DecisionTrace::after(slot, fp, d)
+                } else {
+                    DecisionTrace::before(slot, fp, d)
+                };
+                self.trace(trace);
+            }
+            Health::NeedsUpdateBranch { .. } => {
+                if let Some(other) = active_updater.filter(|&o| o != m.pr) {
+                    let d = attach_common(DecisionRecord::new(
+                        "wait_update_slot",
+                        DecisionPhase::Queue,
+                        state_text,
+                    ))
+                    .meta_u64("blocking_pr", other);
+                    self.trace(DecisionTrace::after(
+                        slot,
+                        format!("wait_update_slot:{other}"),
+                        d,
+                    ));
+                } else if let Some(hb) = self.held_back(r, left, m) {
+                    let d = attach_common(DecisionRecord::new(
+                        "wait_held_back",
+                        DecisionPhase::Queue,
+                        &hb,
+                    ));
+                    self.trace(DecisionTrace::before(
+                        slot,
+                        format!("wait_held_back:{hb}"),
+                        d,
+                    ));
+                } else if !fallback.is_empty() {
+                    let (decision, fp) = self.fallback_block_trace_key(r, eff_head);
+                    let d = attach_common(DecisionRecord::new(
+                        decision,
+                        DecisionPhase::Queue,
+                        fallback,
+                    ));
+                    self.trace(DecisionTrace::after(slot, fp, d));
+                }
+            }
+            h if h.ready() => {
+                if let Some(hb) = self.held_back(r, left, m) {
+                    let d = attach_common(DecisionRecord::new(
+                        "wait_held_back",
+                        DecisionPhase::Queue,
+                        &hb,
+                    ));
+                    self.trace(DecisionTrace::before(
+                        slot,
+                        format!("wait_held_back:{hb}"),
+                        d,
+                    ));
+                } else if !fallback.is_empty() {
+                    let (decision, fp) = self.fallback_block_trace_key(r, eff_head);
+                    let d = attach_common(DecisionRecord::new(
+                        decision,
+                        DecisionPhase::Queue,
+                        fallback,
+                    ));
+                    self.trace(DecisionTrace::after(slot, fp, d));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// 占有札・版上げ PR による待ちの安定な重複抑止キーを返す (時刻文字列に依存しない)。
+    fn fallback_block_trace_key(&self, r: &Round<'_>, eff_head: &str) -> (&'static str, String) {
+        if let Some(lease) = &self.view.lease {
+            return (
+                "wait_lease",
+                format!(
+                    "wait_lease:{eff_head}:{}:{}",
+                    lease.purpose.name(),
+                    lease.owner
+                ),
+            );
+        }
+        let open_bumps = r.obs.open_bump_prs(r.config);
+        if !open_bumps.is_empty() {
+            let nums = open_bumps
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            return ("wait_bump_pr", format!("wait_bump_pr:{eff_head}:{nums}"));
+        }
+        ("wait_lease", format!("wait_block:{eff_head}"))
     }
 
     /// 占有札または札無し自動 release 処理の作業詳細を `self.view` に算出して載せる。

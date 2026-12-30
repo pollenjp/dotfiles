@@ -6554,10 +6554,14 @@ pjp mq status [owner/repo] [--compact] [--all] [--json]  # キューの実行順
 pjp mq pause owner/repo                      # 止める（動かすのは resume。遮断器・ワーカー日次カウンタも解除）
 pjp mq prune [owner/repo] [--terminal <住所>] [--dry-run] [--json]  # 完了済み・孤児の release 専用ワーカーを安全ガード付きで片付ける
 pjp mq doctor owner/repo                     # gh・hc・設定を確かめ、効いている設定・ワーカーに使える CLI・ワーカー日次起動回数を出す
+pjp mq graph [owner/repo] [--date YYYY-MM-DD | --days N] [--pr N] [--format html|mermaid|ascii|json] [--out <path>] [--open]  # 意思決定ログをグラフ可視化
 ```
 
 - 進み具合の正は GitHub。手元（`~/.local/state/pjp/mq/`。Windows も同じ相対パス）には、承認の追記・占有札・知らせ・したことの控え
   （`log/`。`pjp mq log`）だけを置く。人が Web で merge しても、途中で道具が落ちても、次の回が GitHub を見て続ける
+<!-- dotfiles-ref.LINT.IfChange(mq-graph-cli) -->
+- **構造化意思決定ログと `pjp mq graph`**: `log/YYYY-MM-DD.jsonl`（`schema = 1` 後方互換）に、状態・理由が変わったときだけ 1 件追記するエッジトリガの `decision` レコード（受付・追い越し・`update-branch` 実行/反映待ち/新 `head` 4 条件検証通過・CI 登録猶予/CI 待ち・merge・`train` 合流・`debounce`/占有札待ち・release ワーカー起動/版上げ PR 自動 merge/タグ作成/完了・`needs-fix`/`stale-approval`/`blocked`/`escalated` 返却先とメッセージ要旨・`canceled`/`expired`/`withdrawn` 破棄・手動 `pause`/`resume`/`flush`）を記録する。`pjp mq graph [<R>] [--date YYYY-MM-DD | --days N] [--pr N] [--format html|mermaid|ascii|json] [--out <path>] [--open]` で可視化でき、`<R>` 省略時は対象期間に記録のある全 repo を対象とする（既定の `html` は外部 CDN 不要の単一ファイルで `~/.local/state/pjp/mq/graphs/` へ書き出し、`--open` で OS の既定ブラウザで開く。`decision` レコード導入前の旧形式 JSONL もそのまま読み込める）
+<!-- dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/src/graph.rs:mq-graph-cli) -->
 - 調停は既定ではマシンごと（GitHub で見える開いている版上げ PR・merge 済み・タグで噛み合う）。`[mirror] enabled = true` を設定した repo では、
   検証済みの PR ラベル経由で別マシンからの承認も直列 merge・まとめ release に合流できる
 - 会話の側の手順は、agent-skills の skill `pjp-merge-pr`・`pjp-release` が持つ（打つ形は `crates/pjp-mq` の試験が見る）。使わないときは、
