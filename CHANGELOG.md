@@ -22,7 +22,7 @@
 - **`win/tofu/e2e/` を #723 の `vscode` (`windowsVsCode`・`Microsoft.VisualStudioCode`) 追加に追従させ、`supported-pilot-steps` の `IfChange` 連動を 3 ファイル相互に拡張しました (#725)。**
   - `win/tofu/e2e/internal/config/config.go`: `StepGateTools` (`"vscode": {"windowsVsCode"}`) と `wingetPilotSteps` (`"vscode": true`) に `"vscode"` を追加しました。
   - `win/tofu/e2e/internal/config/config_test.go`・`win/tofu/e2e/internal/wingetstub/stub_test.go`: `StepGateTools` と `win/runner/groups.json`、`wingetPilotSteps` と `locals.tf` の `winget_package_specs` の 1:1 整合検証、および `Microsoft.VisualStudioCode` のスタブ試験を追加しました。
-  - `win/tofu/modules/base/locals.tf`・`win/runner/src/steps/tofu.rs`・`win/tofu/e2e/internal/config/config.go`: `supported-pilot-steps` の `dotfiles-ref.LINT.IfChange` / `ThenChange` を 3 ファイル相互連動に拡張し、今後の追従漏れを `ref-review` CI で検知できるようにしました。
+  - `win/tofu/modules/base/locals.tf`・`win/runner/src/steps/tofu.rs`・`win/tofu/e2e/internal/config/config.go`: `supported-pilot-steps` の `LINT.IfChange` / `ThenChange` を 3 ファイル相互連動に拡張し、今後の追従漏れを `ref-review` CI で検知できるようにしました。
 
 ## 2.13.0 — 2026-12-30
 
