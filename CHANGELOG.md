@@ -4,6 +4,22 @@
 
 ## Unreleased
 
+## 2.17.0 — 2026-12-30
+
+**反映のときにすること**
+
+- **Linux / WSL / macOS (`pjp mq` を使うホスト)**: `~/dotfiles/setup --self-update --update`（または `home-manager switch`）を実行し、`pjp-tools`（`pjp-mq`）を更新してください (#729)。
+- **Windows (`pjp mq` を使うホスト)**: merge 後に `pjp-tools-release` workflow の成果物が上がったら、Windows の PowerShell で `dotfiles apply --steps pjp-tools` を実行し、`pjp-mq.exe` を更新してください (#729)。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません (#729)。
+
+**変わったこと**
+
+- **`pjp mq` で明示的に `canceled` となった release 専用ワーカーの `pjp.asking` を監査ログ付きで自動解除・回収できるようにし、`pjp mq prune --include-asking` と `pjp mq cancel` 時の片付け案内を追加しました (#729)。**
+  - `worker_cleanup.rs`: `workers.json` の追跡レコード (`TrackedWorker`) に紐づく全 `intent_ids` が明示的 `canceled` で終わるケース (`all_canceled`) を厳密に判別（空 `intent_ids`・mirror 合成依頼や `released` / `expired` / `withdrawn` / `escalated` / `blocked` の混在は対象外）し、既存の安全ガード（占有札なし・非 `working`・非 `blocked`・生きた子端末なし・Orca の `SelfWorktree` / `OtherTerminals` 保護）をすべて通過した場合のみ、元の問い文字列を監査ログ (`clear-worker-asking`、`reason = "canceled"`) へ write-ahead で記録したうえで `pjp.asking`（Orca は `comment`）を解除し自動回収します（`escalated` / `blocked` や未キャンセル時は従来どおり保護）。
+  - `worker_cleanup.rs`・`cli.rs`: `PruneOptions` / `PruneReport` に `include_asking`、`PruneEntry` に `cleared_asking` を追加し、`pjp mq prune` CLI に `--include-asking` を追加しました（`--dry-run`・`--terminal <addr>`・`--json` に対応し、他の安全ガードを維持したまま `SkipReason::Asking` のみを監査ログ `clear-worker-asking`、`reason = "prune-include-asking"` 付きでバイパス）。未指定・非 `--json` で `SkipReason::Asking` による見送りがある場合は末尾に `pjp mq prune [<R>] [--terminal <addr>] --include-asking` の 1 行案内を出します。`pjp-mq-sidebar` の手動クローズ (`×`) は `pjp.asking` 保護を維持するため変更していません。
+  - `worker_cleanup.rs`・`cli.rs`: `pjp mq cancel` で release 依頼を取り消した直後に、紐づく生存中の release 専用ワーカーを best-effort で確認し、端末名・状態と `pjp mq prune <R> [--terminal <addr>] [--include-asking]` の 1 行案内を出すようにしました。
+  - `nix/README.md`・`pjp mq --help` / `prune --help`・単体 / CLI テストを更新しました。
+
 ## 2.16.0 — 2026-12-30
 
 **反映のときにすること**
