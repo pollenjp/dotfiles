@@ -4,6 +4,39 @@
 
 ## Unreleased
 
+## 2.16.0 — 2026-12-30
+
+**反映のときにすること**
+
+- **Linux / WSL / macOS (`pjp mq` を使うホスト)**: `~/dotfiles/setup --self-update --update` を実行してください（`pjp` バイナリ更新・未編集テンプレート追従。既存設定と後方互換で追加の手動手順は不要） (#727)。
+- **Windows (`pjp mq` を使うホスト)**: Windows の PowerShell で `dotfiles --self-update apply`（または `dotfiles apply --steps pjp-tools,mq-config`）を実行してください (#727)。
+- 個別 repo で最新 `base` 追従ガードや自動 `update-branch` を外したい場合のみ、対象 repo の `.pjp/mq.toml` の `[merge]` に `require_up_to_date = false` または `auto_update_branch = false` を追記してください (#727)。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません (#727)。
+
+**変わったこと**
+
+- **`pjp mq` に最新 `base` 追従ガード (`require_up_to_date` / `auto_update_branch` / `max_update_branch_attempts`) を追加し、テキスト衝突の無い論理コンフリクトによる既定 branch 事後 CI 破損を防ぎます (#727)。**
+  - `[merge]` に `require_up_to_date`（既定 `true`）・`auto_update_branch`（既定 `true`）・`max_update_branch_attempts`（既定 `3`・許容範囲 `1..=20`）を追加し、組み込み既定で全 repo に有効化しました。広域 `[[defaults]]`（`owner/*`）では `require_up_to_date = false` を禁止し、完全一致（`owner/repo`）と `.pjp/mq.toml` でのみオプトアウトできます。手元キャップは厳格化方向のみ反映されます (`require_up_to_date`: `false → true`、`auto_update_branch`: `true → false`、`max_update_branch_attempts`: より小さい値のみ)。
+  - `observe.rs`: GitHub の `mergeStateStatus == BEHIND` に依存せず、GraphQL `compare` で `headRefOid` が `base` 先端を含むかを直接判定し（`headTarget.oid` 不一致・観測失敗時は fail-closed の `Unknown`）、末尾 commit の親情報と `base` 履歴包含判定 (`base_contains`) を追加しました。
+  - `decide.rs`・`execute.rs`・`store.rs`: `mode = "mechanical"` かつ両フラグ `true` で未追従・競合無し・非 draft・非 fork の通常 PR に対し、`PUT /repos/{owner}/{repo}/pulls/{pr}/update-branch` を `expected_head_sha` つきで同時 1 本に直列実行します（追従済み Ready PR を先行 merge、`delegate` / `shadow`・`auto_update_branch = false`・fork PR は `needs-fix` で返却）。新 `head` は 4 条件すべてを検証できた場合のみ承認を引き継ぎ（ラベル承認ミラーも同経路）、欠ければ `stale-approval` (21) で停止します。状態は `branch_updates.json` へ write-ahead 記録（完了時掃除）し、反映待ち 60 秒・CI 登録ラグ猶予 30 秒（`allow_no_checks = true` でも待機）を設けて、競合 HTTP 422 は遮断器を誤発火させず `needs-fix`、回数上限超過は `escalated` で返します。
+  - `cli.rs`・`cli/status.rs`: `pjp mq doctor` に新 3 項目の実効値・由来・手元厳格化を表示し、`pjp mq status` に更新状態と `--json` フィールド (`approved_head` / `update_branch_attempts`) を追加しました。
+  - `nix/README.md`・`assets/{mq,user-mq}.toml`・単体 / 結合テストを更新し、`LINT.IfChange(mq-up-to-date)` で文書・テンプレート・実装を連動させました。
+
+## 2.15.0 — 2026-12-30
+
+**反映のときにすること**
+
+- **Windows (`herdr-app` を使うホスト)**: Windows の PowerShell で `dotfiles --self-update apply` を実行し、`herdr-app check $env:USERPROFILE\.config\herdr-app\mods\pjp-nav-history | Out-String` と `herdr-app status | Out-String` でエラーが無いことを確認してください (#728)。
+- **Linux (`herdr-app` を使うホスト)**: `~/dotfiles/setup --self-update --update` を実行してください (#728)。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません (#728)。
+
+**変わったこと**
+
+- **`herdr-app` でマウスサイドボタン (`back` / `forward`) による Space 単位の会話履歴ナビゲーションを実現する専用 mod `pjp-nav-history` を追加し、`layout:pjp-main` へ常駐組み込みしました (#728)。**
+  - `win/herdr-app/mods/pjp-nav-history/{mod.json,history.js,main.js}`: `place: "none"` の透明・無枠要素に `on_window_mouse_up("back", ...)` / `on_window_mouse_up("forward", ...)` を登録し、`focused()?.space`（ペイン不在時は `spaces()` の `active` 要素）の変化を監視してブラウザ型履歴スタックを管理します。連続クリック時は `inFlight` キュー照合で「進む」履歴を保持し、閉じられた・削除済みの Space は自動スキップします。履歴は `localStorage` (`pjp.navHistory.spaces.v1`) に最大 100 件まで永続化され、`nextCommand()` の `back` / `forward` (`pjp-nav-history.back` / `pjp-nav-history.forward`) にも対応します。
+  - `win/runner/src/steps/herdr_app_pjp_spaces.rs`・`nix/scripts/bootstrap-herdr-app.sh`: `pjp-nav-history` が `place: "none"` で配置されていれば、タブ (`pjp-sidebar-tabs`) の有無によらず `work` 末尾の既存 8px 空行 `work-bottom` へ `nav-history` ブロックを差し込みます（サイドバー外に常時マウントされるため、`Ctrl+Shift+B` でサイドバーを非表示にしても見た目変化 0px で動作します）。`work-bottom` が無い旧版 `main.json` では `work` column 末尾へ `size: { px: 0 }` でフォールバック挿入します。ブロック ID `nav-history` を `LINT.IfChange(nav-history-node-id)` で Windows runner と Linux bootstrap 間で連動させました。
+  - `win/herdr-app/pjp-nav-history.test.mjs`・`.github/workflows/pjp-spaces.yml`・`nix/tests/bootstrap-herdr-app.test.sh`・`win/tofu/modules/base/tests/base.tftest.hcl`・`win/README.md`・`nix/README.md`・`nix/home/options.nix`: テスト・CI・文書を更新しました（OpenTofu テストの mod 数 7 → 8）。
+
 ## 2.14.0 — 2026-12-30
 
 **反映のときにすること**

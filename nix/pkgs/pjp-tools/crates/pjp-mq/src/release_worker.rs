@@ -2016,6 +2016,7 @@ mod tests {
             bad_lines: 0,
             mirror_has_work: false,
             worker_stuck: None,
+            branch_updates: BTreeMap::new(),
         };
 
         let decision = decide(at(20), &cfg, &state, &obs);

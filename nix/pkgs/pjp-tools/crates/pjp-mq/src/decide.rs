@@ -22,19 +22,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use pjp_core::time::Timestamp;
 
 use crate::mirror::{
-    MirrorKind, RejectedMirrorLabel, is_mirror_intent_id, is_prefixed_label, mirror_caller,
-    mirror_merge_intent_id, mirror_release_intent_id, verify_pr_labels,
+    MirrorKind, RejectCode, RejectedMirrorLabel, is_mirror_intent_id, is_prefixed_label,
+    mirror_caller, mirror_merge_intent_id, mirror_release_intent_id, verify_pr_labels,
 };
 use crate::model::{
-    CallerInfo, CheckSummaryView, DispatchRecord, EventKind, ExtractedVersion, Intent,
-    IntentRecord, Lease, LeaseActivityView, LeasePurpose, Level, MergeMethod, MergeMode, MergeView,
-    MqConfig, PrLinkView, ReleaseMode, ReleaseStrategy, ReleaseView, ReleaseWorkerConfig, RepoKey,
-    SemVer, View, WorkerDailyView, extract_version_from_pr, infer_pr_level, is_bot_release_file,
-    iso, path_matches, short,
+    BranchUpdateRecord, CallerInfo, CheckSummaryView, DispatchRecord, EventKind, ExtractedVersion,
+    Intent, IntentRecord, Lease, LeaseActivityView, LeasePurpose, Level, MergeMethod, MergeMode,
+    MergeView, MqConfig, PrLinkView, ReleaseMode, ReleaseStrategy, ReleaseView,
+    ReleaseWorkerConfig, RepoKey, SemVer, View, WorkerDailyView, extract_version_from_pr,
+    infer_pr_level, is_bot_release_file, iso, path_matches, short,
 };
 use crate::observe::{
-    CheckObs, CheckResult, CheckSummary, MergeState, Mergeable, MergedPr, Observation, OpenPr,
-    PrObs, PrState, Review, TagObs, WorkflowRunObs, clean, summarize_checks,
+    BaseSync, CheckObs, CheckResult, CheckSummary, MergeState, Mergeable, MergedPr, Observation,
+    OpenPr, PrObs, PrState, Review, TagObs, WorkflowRunObs, clean, summarize_checks,
 };
 use crate::release_worker::{is_safe_branch, is_safe_pattern, is_safe_tag};
 use crate::store::{LocalState, MergeRequest, ReleaseRequest, WorkerStuck};
@@ -46,6 +46,13 @@ const SETTLE_SECS: i64 = 180;
 /// 出た check だけが通って見える。
 const HEAD_RUNS_SECS: i64 = 60;
 // dotfiles-ref.LINT.ThenChange(nix/README.md:mq-head-runs-secs)
+// dotfiles-ref.LINT.IfChange(mq-up-to-date)
+/// 自動 `update-branch` (202 Accepted) 実行後、GitHub 上で `headRefOid` が新 commit へ切り替わるのを待つ長さ (秒)。
+const UPDATE_BRANCH_REFLECT_SECS: i64 = 60;
+/// 自動 `update-branch` 後の新 `head` を観測してから、GitHub が check run を登録しきるまで最低限待つ猶予 (秒)。
+/// `allow_no_checks = true` や一部 check の先行完了による誤通過を防ぐ。
+const UPDATE_BRANCH_CI_SETTLE_SECS: i64 = 30;
+// dotfiles-ref.LINT.ThenChange(nix/README.md:mq-up-to-date, nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml:mq-up-to-date)
 /// bot release PR が merge された後、bot が版のタグを付けるのを待つ上限 (秒)。
 const BOT_TAG_WAIT_SECS: i64 = 600;
 /// workflow-dispatch 起動直後の時計ズレ許容幅 (秒)。
@@ -71,6 +78,33 @@ pub enum Action {
         pr: u64,
         head: String,
         method: MergeMethod,
+    },
+    /// 最新 `base` を取り込むため、GitHub の `update-branch` API を `expected_head_sha` つきで実行する。
+    UpdateBranch {
+        pr: u64,
+        approved_head: String,
+        expected_head: String,
+        base_ref: String,
+        base_oid: Option<String>,
+        attempt: u32,
+        max_attempts: u32,
+        intent_ids: Vec<String>,
+        targets: Vec<CallerInfo>,
+    },
+    /// 自動 `update-branch` 後の新しい `head` がゼロトラスト検証を通ったことを永続記録する。
+    AcceptUpdatedHead {
+        pr: u64,
+        approved_head: String,
+        prev_head: String,
+        new_head: String,
+        base_parent: String,
+        seen_at: Timestamp,
+    },
+    /// `mode = "shadow"` で、機械なら `update-branch` した所を控えるだけ。
+    LogShadowUpdateBranch {
+        pr: u64,
+        head: String,
+        base_ref: String,
     },
     /// release の承認で版上げ PR または bot release PR を機械 merge する (`--match-head-commit` つき)。
     ExecuteReleasePrMerge {
@@ -194,6 +228,30 @@ enum Health {
     Missing,
     /// 承認の後に head が替わった (今の head)。
     Stale(String),
+    /// 自動 `update-branch` 後の新 head がゼロトラスト検証を通過した (永続化 & CI 登録待ち)。
+    AcceptUpdatedHead {
+        prev_head: String,
+        new_head: String,
+        base_parent: String,
+    },
+    /// 未追従だが自動 `update-branch` で最新 base を取り込める。
+    NeedsUpdateBranch {
+        expected_head: String,
+        base_ref: String,
+        base_oid: Option<String>,
+        next_attempt: u32,
+    },
+    /// `mode = "shadow"` で、機械なら `update-branch` した所 (自動更新せず `needs-fix` を返す)。
+    ShadowNeedsUpdateBranch {
+        head: String,
+        base_ref: String,
+        reason: String,
+    },
+    /// 自動 `update-branch` の試行回数上限を超過した (`escalated`)。
+    UpdateLimitExceeded {
+        attempts: u32,
+        limit: u32,
+    },
     /// 直すまで進めない (競合・check の失敗・base の遅れ)。
     Broken(String),
     /// GitHub の決まりで進めない (draft・レビュー・保護)。
@@ -213,7 +271,11 @@ impl Health {
     fn alive(&self) -> bool {
         matches!(
             self,
-            Health::Waiting(..) | Health::Ready | Health::ReadyByHand(_)
+            Health::Waiting(..)
+                | Health::Ready
+                | Health::ReadyByHand(_)
+                | Health::AcceptUpdatedHead { .. }
+                | Health::NeedsUpdateBranch { .. }
         )
     }
 
@@ -279,6 +341,8 @@ pub fn decide(
     let bump = round.gate_bump_pr();
     // 2. 済んだこと・直すこと
     let left = d.tell(&round, lease.as_ref());
+    // 自動 update-branch 後の検証済み新 head は、札や版上げ PR の有無によらず永続化しておく (CI 登録猶予の起算点を逃さない)
+    d.accept_updated_heads(&round, &left);
     if let Some(why) = d.blocked_by_lease() {
         // ワーカーを替えるのはこの回のうちに済むので、待つわけに残さない (次の回が来なくても、写しに古いわけが残らないように)
         if state.worker_stuck.is_some() {
@@ -435,7 +499,12 @@ impl<'a> Round<'a> {
                     &pr.labels,
                     &pr.timeline,
                 );
-                // ローカル依頼で既にカバーされているラベル種別はローカルが正なので不要な警告を出さない
+                // ローカル依頼で既にカバーされているラベル種別はローカルが正なので不要な警告を出さない。
+                // また、このマシンが自動 update-branch を実行したミラー承認ラベルは、
+                // 4 条件ゼロトラスト検証を通った head のまま維持するため CommitPushed/CommittedAfterLabel を引き継ぐ
+                let mut inherited_mirror_merge: Option<(String, Timestamp, String)> = None;
+                let mut inherited_mirror_releases: Vec<(MirrorKind, String, Timestamp)> =
+                    Vec::new();
                 for rej in ver.rejected {
                     let covered_by_local = match rej.kind {
                         MirrorKind::Merge => local_merge_prs.contains(&rej.pr),
@@ -443,37 +512,98 @@ impl<'a> Round<'a> {
                             local_release_prs.contains(&rej.pr)
                         }
                     };
-                    if !covered_by_local {
-                        mirror_rejected.push(rej);
+                    if covered_by_local {
+                        continue;
                     }
+                    let can_inherit_mirror = matches!(
+                        rej.code,
+                        RejectCode::CommitPushedAfterLabel | RejectCode::CommitCommittedAfterLabel
+                    ) && rej.actor.is_some()
+                        && rej.labeled_at.is_some()
+                        && pr.is_cross_repository == Some(false);
+                    if can_inherit_mirror
+                        && let (Some(actor), Some(labeled_at)) = (&rej.actor, rej.labeled_at)
+                        && canceled_before
+                            .get(&(rej.pr, rej.kind))
+                            .is_none_or(|c| labeled_at > *c)
+                        && now < plus(labeled_at, config.merge.approval_ttl_seconds)
+                        && pr
+                            .timeline
+                            .latest_force_push_at
+                            .is_none_or(|fp| fp < labeled_at)
+                        && let Some(u) = state.branch_updates.get(&pr.number)
+                        && u.last_updated_at >= labeled_at
+                    {
+                        match rej.kind {
+                            MirrorKind::Merge
+                                if pr.state == PrState::Open
+                                    && (pr.head_oid == u.accepted_head
+                                        || u.pending_from_head.as_deref()
+                                            == Some(u.accepted_head.as_str())) =>
+                            {
+                                inherited_mirror_merge =
+                                    Some((actor.clone(), labeled_at, u.approved_head.clone()));
+                                continue;
+                            }
+                            MirrorKind::ReleaseTrain | MirrorKind::ReleaseNow
+                                if pr.head_oid == u.accepted_head
+                                    || (pr.state == PrState::Open
+                                        && u.pending_from_head.as_deref()
+                                            == Some(u.accepted_head.as_str())) =>
+                            {
+                                inherited_mirror_releases.push((
+                                    rej.kind,
+                                    actor.clone(),
+                                    labeled_at,
+                                ));
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
+                    mirror_rejected.push(rej);
                 }
 
-                if pr.state == PrState::Open
-                    && !local_merge_prs.contains(&pr.number)
-                    && let Some(v) = ver.verified.iter().find(|v| {
+                if pr.state == PrState::Open && !local_merge_prs.contains(&pr.number) {
+                    if let Some(v) = ver.verified.iter().find(|v| {
                         v.kind == MirrorKind::Merge
                             && canceled_before
                                 .get(&(v.pr, MirrorKind::Merge))
                                 .is_none_or(|c| v.labeled_at > *c)
-                    })
-                {
-                    merges.push(MergeRequest {
-                        pr: v.pr,
-                        head: v.head_oid.clone(),
-                        method: None,
-                        expires_at: v.expires_at,
-                        order: next_order,
-                        approved_at: v.labeled_at,
-                        latest_at: v.labeled_at,
-                        intent_ids: vec![mirror_merge_intent_id(v.pr, &v.head_oid)],
-                        callers: vec![mirror_caller(&v.actor)],
-                    });
-                    next_order += 1;
+                    }) {
+                        merges.push(MergeRequest {
+                            pr: v.pr,
+                            head: v.head_oid.clone(),
+                            method: None,
+                            expires_at: v.expires_at,
+                            order: next_order,
+                            approved_at: v.labeled_at,
+                            latest_at: v.labeled_at,
+                            intent_ids: vec![mirror_merge_intent_id(v.pr, &v.head_oid)],
+                            callers: vec![mirror_caller(&v.actor)],
+                        });
+                        next_order += 1;
+                    } else if let Some((actor, labeled_at, approved_head)) = inherited_mirror_merge
+                    {
+                        let expires_at = plus(labeled_at, config.merge.approval_ttl_seconds);
+                        merges.push(MergeRequest {
+                            pr: pr.number,
+                            head: approved_head.clone(),
+                            method: None,
+                            expires_at,
+                            order: next_order,
+                            approved_at: labeled_at,
+                            latest_at: labeled_at,
+                            intent_ids: vec![mirror_merge_intent_id(pr.number, &approved_head)],
+                            callers: vec![mirror_caller(&actor)],
+                        });
+                        next_order += 1;
+                    }
                 }
 
                 if !local_release_prs.contains(&pr.number) {
                     // release-train と release-now が両方有効なら新しい方を優先 (同時刻なら安全側の train)
-                    let chosen = ver
+                    let mut candidates: Vec<(MirrorKind, String, Timestamp, Timestamp)> = ver
                         .verified
                         .iter()
                         .filter(|v| {
@@ -482,22 +612,32 @@ impl<'a> Round<'a> {
                                     .get(&(v.pr, v.kind))
                                     .is_none_or(|c| v.labeled_at > *c)
                         })
-                        .max_by_key(|v| (v.labeled_at, v.kind == MirrorKind::ReleaseTrain));
-                    if let Some(v) = chosen {
-                        let mode = match v.kind {
+                        .map(|v| (v.kind, v.actor.clone(), v.labeled_at, v.expires_at))
+                        .collect();
+                    for (kind, actor, labeled_at) in inherited_mirror_releases {
+                        let expires_at = plus(labeled_at, config.merge.approval_ttl_seconds);
+                        candidates.push((kind, actor, labeled_at, expires_at));
+                    }
+                    let chosen = candidates
+                        .into_iter()
+                        .max_by_key(|(kind, _, labeled_at, _)| {
+                            (*labeled_at, *kind == MirrorKind::ReleaseTrain)
+                        });
+                    if let Some((kind, actor, labeled_at, expires_at)) = chosen {
+                        let mode = match kind {
                             MirrorKind::ReleaseNow => ReleaseMode::Now,
                             MirrorKind::ReleaseTrain | MirrorKind::Merge => ReleaseMode::Train,
                         };
                         releases.push(ReleaseRequest {
-                            id: mirror_release_intent_id(mode, v.pr),
+                            id: mirror_release_intent_id(mode, pr.number),
                             mode,
                             // 合成承認の max_level は安全側の既定 minor (major は自動実行しない)
                             max_level: Some(Level::Minor),
-                            requires: vec![v.pr],
-                            expires_at: v.expires_at,
+                            requires: vec![pr.number],
+                            expires_at,
                             order: next_order,
-                            approved_at: v.labeled_at,
-                            caller: mirror_caller(&v.actor),
+                            approved_at: labeled_at,
+                            caller: mirror_caller(&actor),
                         });
                         next_order += 1;
                     }
@@ -507,7 +647,7 @@ impl<'a> Round<'a> {
 
         let health = merges
             .iter()
-            .map(|m| (m.pr, health(now, config, m, obs, &prs)))
+            .map(|m| (m.pr, health(now, config, state, m, obs, &prs)))
             .collect();
         Self {
             config,
@@ -674,10 +814,66 @@ impl<'a> Round<'a> {
     }
 }
 
+/// 自動 `update-branch` 実行後の新しい `head` に対するゼロトラスト承認引き継ぎ検証 (4 条件すべて必須)。
+///
+/// 1. `pjp mq` が `effective_head` から `update-branch` を実行して反映待ち中 (`pending_from_head == Some(effective_head)`) であり、
+///    かつ新 `head` が厳密に 2 親の merge commit (`head_commit_oid == head_oid`・`head_parent_count == Some(2)`・`head_parents.len() == 2`) であること
+/// 2. 第 1 親 = 承認済み `head` (または直前の検証済み自動追従 `head` = `effective_head`) であること
+/// 3. 第 2 親 = `base` branch (`pr.base_ref`) 履歴上の commit であること
+/// 4. `isCrossRepository == Some(false)` (非 fork) かつ承認時刻以降に `HEAD_REF_FORCE_PUSHED_EVENT` が無いこと
+fn verify_auto_updated_head(
+    m: &MergeRequest,
+    pr: &PrObs,
+    rec: Option<&BranchUpdateRecord>,
+    effective_head: &str,
+    obs: &Observation,
+) -> Option<String> {
+    let u = rec?;
+    if u.pending_from_head.as_deref() != Some(effective_head) {
+        return None;
+    }
+    if pr.is_cross_repository != Some(false) {
+        return None;
+    }
+    if pr
+        .timeline
+        .latest_force_push_at
+        .is_some_and(|fp| fp >= m.latest_at)
+    {
+        return None;
+    }
+    if pr.head_commit_oid.as_deref() != Some(pr.head_oid.as_str()) {
+        return None;
+    }
+    if pr.head_parent_count != Some(2) || pr.head_parents.len() != 2 {
+        return None;
+    }
+    if pr.head_parents[0] != effective_head {
+        return None;
+    }
+    let base_parent = &pr.head_parents[1];
+    if !obs.base_branch_contains(&pr.base_ref, base_parent) {
+        return None;
+    }
+    Some(base_parent.clone())
+}
+
+fn behind_reason(pr: &PrObs, behind_by_github: bool, fork_note: bool) -> String {
+    let base = clean(&pr.base_ref, 60);
+    if fork_note {
+        format!("{base} に追いついていない (fork PR は自動更新できない)")
+    } else if behind_by_github {
+        format!("{base} に追いついていない (保護の決まり)")
+    } else {
+        format!("最新の {base} に追いついていない")
+    }
+}
+
 /// PR の今を見分ける。
 fn health(
     now: Timestamp,
     config: &MqConfig,
+    state: &LocalState,
     m: &MergeRequest,
     obs: &Observation,
     prs: &BTreeMap<u64, PrObs>,
@@ -685,11 +881,13 @@ fn health(
     let Some(pr) = prs.get(&m.pr) else {
         return Health::Missing;
     };
+    let rec = state.branch_update_for(m);
+    let effective_head = rec.map_or(m.head.as_str(), |u| u.accepted_head.as_str());
     match pr.state {
         PrState::Merged => {
             return Health::Merged {
                 sha: pr.merge_commit.clone(),
-                other_head: (pr.head_oid != m.head).then(|| pr.head_oid.clone()),
+                other_head: (pr.head_oid != effective_head).then(|| pr.head_oid.clone()),
             };
         }
         PrState::Closed => return Health::Closed,
@@ -700,7 +898,14 @@ fn health(
     {
         return Health::UnauthorizedAuthor(disallowed_merge_author_reason(pr.author.as_deref()));
     }
-    if pr.head_oid != m.head {
+    if pr.head_oid != effective_head {
+        if let Some(base_parent) = verify_auto_updated_head(m, pr, rec, effective_head, obs) {
+            return Health::AcceptUpdatedHead {
+                prev_head: effective_head.to_owned(),
+                new_head: pr.head_oid.clone(),
+                base_parent,
+            };
+        }
         return Health::Stale(pr.head_oid.clone());
     }
     if pr.mergeable == Mergeable::Conflicting || pr.merge_state == MergeState::Dirty {
@@ -709,12 +914,6 @@ fn health(
     let checks = pr.check_summary(&config.merge.advisory_checks);
     if !checks.failed.is_empty() {
         return Health::Broken(format!("check が落ちた ({})", few(&checks.failed)));
-    }
-    if pr.merge_state == MergeState::Behind {
-        return Health::Broken(format!(
-            "{} に追いついていない (保護の決まり)",
-            clean(&pr.base_ref, 60)
-        ));
     }
     if pr.is_draft {
         return Health::Held("draft のまま".to_owned());
@@ -726,17 +925,105 @@ fn health(
         Review::Required => return Health::Held("レビューの承認が要る (保護の決まり)".to_owned()),
         Review::Fine => {}
     }
+    // 自動 update-branch 直後、まだ GitHub の headRefOid が切り替わっていない間は反映を待つ
+    if let Some(u) = rec
+        && u.pending_from_head.as_deref() == Some(effective_head)
+    {
+        let reflect_until = plus(u.last_updated_at, UPDATE_BRANCH_REFLECT_SECS);
+        if now < reflect_until {
+            return Health::Waiting(
+                format!(
+                    "最新 {} の取り込み反映を待つ (試行 {}/{})",
+                    clean(&pr.base_ref, 60),
+                    u.attempts,
+                    config.merge.max_update_branch_attempts
+                ),
+                Some(reflect_until),
+            );
+        }
+    }
+    let is_bump_pr = obs.open_bump_prs(config).contains(&m.pr);
+    let behind_by_github = pr.merge_state == MergeState::Behind;
+    let behind_by_compare =
+        config.merge.require_up_to_date && !is_bump_pr && pr.base_sync == BaseSync::Behind;
+    if behind_by_github || behind_by_compare {
+        let can_auto_base = config.merge.require_up_to_date
+            && config.merge.auto_update_branch
+            && !is_bump_pr
+            && pr.base_ref == obs.default_branch;
+        if can_auto_base && pr.is_cross_repository == Some(false) {
+            if pr.mergeable == Mergeable::Unknown {
+                return Health::Waiting("GitHub が競合を計算している".to_owned(), None);
+            }
+            match config.merge.mode {
+                MergeMode::Mechanical => {
+                    let attempts = rec.map_or(0, |u| u.attempts);
+                    if attempts >= config.merge.max_update_branch_attempts {
+                        return Health::UpdateLimitExceeded {
+                            attempts,
+                            limit: config.merge.max_update_branch_attempts,
+                        };
+                    }
+                    return Health::NeedsUpdateBranch {
+                        expected_head: effective_head.to_owned(),
+                        base_ref: pr.base_ref.clone(),
+                        base_oid: obs.base_oid_for(pr).map(ToOwned::to_owned),
+                        next_attempt: attempts + 1,
+                    };
+                }
+                MergeMode::Shadow => {
+                    return Health::ShadowNeedsUpdateBranch {
+                        head: effective_head.to_owned(),
+                        base_ref: pr.base_ref.clone(),
+                        reason: behind_reason(pr, behind_by_github, false),
+                    };
+                }
+                MergeMode::Delegate => {}
+            }
+        }
+        let fork_note = can_auto_base && pr.is_cross_repository != Some(false);
+        return Health::Broken(behind_reason(pr, behind_by_github, fork_note));
+    }
     if !checks.pending.is_empty() {
-        return Health::Waiting(format!("check を待つ ({})", few(&checks.pending)), None);
+        let msg = if let Some(u) = rec {
+            format!(
+                "最新 {} 取り込み後の check を待つ ({}・試行 {}/{})",
+                clean(&pr.base_ref, 60),
+                few(&checks.pending),
+                u.attempts,
+                config.merge.max_update_branch_attempts
+            )
+        } else {
+            format!("check を待つ ({})", few(&checks.pending))
+        };
+        return Health::Waiting(msg, None);
     }
     if pr.mergeable == Mergeable::Unknown || pr.merge_state == MergeState::Unknown {
         return Health::Waiting("GitHub が競合を計算している".to_owned(), None);
     }
+    // 自動 update-branch 後の新 head は、CI 登録ラグによる誤通過 (allow_no_checks=true 含む) を防ぐため最低 settle 猶予を置く
+    if let Some(u) = rec
+        && let Some(seen_at) = u.new_head_seen_at
+    {
+        let ci_settle = plus(seen_at, UPDATE_BRANCH_CI_SETTLE_SECS);
+        if now < ci_settle {
+            return Health::Waiting(
+                format!(
+                    "最新 {} 取り込み後の CI 登録を待つ (試行 {}/{})",
+                    clean(&pr.base_ref, 60),
+                    u.attempts,
+                    config.merge.max_update_branch_attempts
+                ),
+                Some(ci_settle),
+            );
+        }
+    }
     // check が出そろっていないだけかもしれないので、最後に動いてからしばらく待つ
+    let base_ts = rec
+        .and_then(|u| u.new_head_seen_at)
+        .map_or(m.latest_at, |t| t.max(m.latest_at));
     let settled = plus(
-        checks
-            .last_finished
-            .map_or(m.latest_at, |t| t.max(m.latest_at)),
+        checks.last_finished.map_or(base_ts, |t| t.max(base_ts)),
         SETTLE_SECS,
     );
     if pr.merge_state == MergeState::Blocked {
@@ -747,6 +1034,22 @@ fn health(
             )
         } else {
             Health::Held("保護の決まりが止めている (要る check が報告されないなど)".to_owned())
+        };
+    }
+    if config.merge.require_up_to_date && !is_bump_pr && pr.base_sync == BaseSync::Unknown {
+        return if now < settled {
+            Health::Waiting(
+                format!(
+                    "最新 {} への追従状態を確認している",
+                    clean(&pr.base_ref, 60)
+                ),
+                Some(settled),
+            )
+        } else {
+            Health::ReadyByHand(format!(
+                "最新 {} への追従状態を確かめられない",
+                clean(&pr.base_ref, 60)
+            ))
         };
     }
     if pr.base_ref != obs.default_branch {
@@ -1163,6 +1466,15 @@ impl<'a> Deciding<'a> {
             let is_mirror = m.intent_ids.iter().all(|id| is_mirror_intent_id(id));
             match self.merge_news(r, m, in_turn) {
                 Some(e) => {
+                    if e.kind == EventKind::NeedsFix
+                        && let Health::ShadowNeedsUpdateBranch { head, base_ref, .. } = r.of(m)
+                    {
+                        self.actions.push(Action::LogShadowUpdateBranch {
+                            pr: m.pr,
+                            head: head.clone(),
+                            base_ref: base_ref.clone(),
+                        });
+                    }
                     self.mirror_cleanup_kinds.insert((m.pr, MirrorKind::Merge));
                     if !is_mirror {
                         self.emit(e);
@@ -1195,11 +1507,44 @@ impl<'a> Deciding<'a> {
         left
     }
 
+    /// 自動 `update-branch` 後のゼロトラスト検証を通過した新 head を永続化するアクションを積む。
+    fn accept_updated_heads(&mut self, r: &Round<'_>, left: &Left<'_>) {
+        for m in &left.merges {
+            if let Health::AcceptUpdatedHead {
+                prev_head,
+                new_head,
+                base_parent,
+            } = r.of(m)
+            {
+                self.actions.push(Action::AcceptUpdatedHead {
+                    pr: m.pr,
+                    approved_head: m.head.clone(),
+                    prev_head: prev_head.clone(),
+                    new_head: new_head.clone(),
+                    base_parent: base_parent.clone(),
+                    seen_at: self.now,
+                });
+                self.look_again(plus(self.now, UPDATE_BRANCH_CI_SETTLE_SECS));
+            }
+        }
+    }
+
+    /// 他の未追従 PR の同時 `update-branch` を避けるため、既に自動更新の反映・CI 再待機中の PR があればその番号を返す。
+    fn active_update_branch_pr(&self, r: &Round<'_>, left: &Left<'_>) -> Option<u64> {
+        left.merges.iter().find_map(|m| {
+            let active = matches!(r.of(m), Health::AcceptUpdatedHead { .. })
+                || (self.state.branch_update_for(m).is_some()
+                    && matches!(r.of(m), Health::Waiting(..)));
+            active.then_some(m.pr)
+        })
+    }
+
     /// merge の依頼 1 つを終わらせる知らせ (まだ終わらないなら None)。
     fn merge_news(&self, r: &Round<'_>, m: &MergeRequest, in_turn: bool) -> Option<EventDraft> {
         let repo = self.repo();
         let name = format!("{repo} #{}", m.pr);
         let pr = r.pr(m.pr);
+        let base_head = self.state.effective_head(m);
         let mut e = EventDraft {
             kind: EventKind::Merged,
             pr: Some(m.pr),
@@ -1217,7 +1562,7 @@ impl<'a> Deciding<'a> {
                 e.detail = other_head.as_deref().map(|h| {
                     format!(
                         "承認した head ({}) でなく {} で merge された (人が GitHub で merge した)",
-                        short(&m.head),
+                        short(base_head),
                         short(h)
                     )
                 });
@@ -1253,7 +1598,7 @@ impl<'a> Deciding<'a> {
                 e.kind = EventKind::StaleApproval;
                 e.summary = format!(
                     "{name} は承認の後に head が替わった ({} → {})",
-                    short(&m.head),
+                    short(base_head),
                     short(head)
                 );
                 e.detail = Some(format!(
@@ -1261,7 +1606,7 @@ impl<'a> Deciding<'a> {
                     submit_merge(repo, m.pr)
                 ));
             }
-            Health::Broken(why) => {
+            Health::Broken(why) | Health::ShadowNeedsUpdateBranch { reason: why, .. } => {
                 e.kind = EventKind::NeedsFix;
                 e.summary = format!("{name} は直さないと merge できない: {why}");
                 e.detail = Some(format!(
@@ -1284,6 +1629,16 @@ impl<'a> Deciding<'a> {
                     "PR の作成者が設定の merge.allowed_pr_authors の許可外のため自動で merge しない。内容を確認して手で merge するか、設定を見直す"
                         .to_owned(),
                 );
+            }
+            Health::UpdateLimitExceeded { attempts, limit } => {
+                e.kind = EventKind::Escalated;
+                e.summary = format!(
+                    "{name} は最新 base への自動更新が上限 ({attempts}/{limit} 回) に達した"
+                );
+                e.detail = Some(format!(
+                    "連続 merge 等で自動追従を繰り返したため止めた。状態を確認し、手元で最新 base を取り込んでから {} を打ち直す",
+                    submit_merge(repo, m.pr)
+                ));
             }
             _ => return None,
         }
@@ -1407,7 +1762,7 @@ impl<'a> Deciding<'a> {
         self.start_release(r, &[*q])
     }
 
-    /// 4. 進められる承認済みの PR を 1 本、merge するか番を渡す。`only` があればその PR だけを見る。
+    /// 4. 進められる承認済みの PR を 1 本、merge するか番を渡す。今すぐ merge できる PR が無ければ、未追従の PR を自動更新する。`only` があればその PR だけを見る。
     fn start_merge(&mut self, r: &Round<'_>, left: &Left<'_>, only: Option<u64>) -> bool {
         if self.state.circuit.merge_breaker.open {
             self.wait(self.breaker_reason(LeasePurpose::Merge));
@@ -1424,6 +1779,35 @@ impl<'a> Deciding<'a> {
             if self.merge_or_turn(r, m, h) {
                 return true;
             }
+        }
+        if only.is_some() || self.active_update_branch_pr(r, left).is_some() {
+            return false;
+        }
+        for m in &left.merges {
+            let Health::NeedsUpdateBranch {
+                expected_head,
+                base_ref,
+                base_oid,
+                next_attempt,
+            } = r.of(m)
+            else {
+                continue;
+            };
+            if self.held_back(r, left, m).is_some() {
+                continue;
+            }
+            self.actions.push(Action::UpdateBranch {
+                pr: m.pr,
+                approved_head: m.head.clone(),
+                expected_head: expected_head.clone(),
+                base_ref: base_ref.clone(),
+                base_oid: base_oid.clone(),
+                attempt: *next_attempt,
+                max_attempts: r.config.merge.max_update_branch_attempts,
+                intent_ids: m.intent_ids.clone(),
+                targets: m.callers.clone(),
+            });
+            return true;
         }
         false
     }
@@ -1447,7 +1831,7 @@ impl<'a> Deciding<'a> {
                 return false;
             }
         };
-        let (pr, head) = (m.pr, m.head.clone());
+        let (pr, head) = (m.pr, self.state.effective_head(m).to_owned());
         let by_machine = *h == Health::Ready;
         match r.config.merge.mode {
             MergeMode::Mechanical if by_machine => {
@@ -1517,6 +1901,7 @@ impl<'a> Deciding<'a> {
     ) -> EventDraft {
         let repo = self.repo();
         let until = clock(plus(self.now, lease.ttl_seconds));
+        let head = self.state.effective_head(m);
         EventDraft {
             kind: EventKind::MergeTurn,
             pr: Some(m.pr),
@@ -1525,7 +1910,7 @@ impl<'a> Deciding<'a> {
             summary: format!(
                 "{repo} #{} の merge の番 (この会話が依頼した承認。head {}・札は {until} まで)",
                 m.pr,
-                short(&m.head)
+                short(head)
             ),
             detail: Some(format!(
                 "{}gh pr merge {} --repo {repo} --{} --match-head-commit {} を打ち、済んだら pjp mq lease release {repo} --purpose merge を打つ (merge しないときも返す。続けるときは承認を出し直す)",
@@ -1535,7 +1920,7 @@ impl<'a> Deciding<'a> {
                 },
                 m.pr,
                 method.name(),
-                m.head
+                head
             )),
             tag: None,
             url: None,
@@ -2625,7 +3010,17 @@ impl<'a> Deciding<'a> {
 
     /// 依頼の今を写しに書く (`fallback` は止めているわけ)。
     fn describe(&mut self, r: &Round<'_>, left: &Left<'_>, fallback: &str) {
+        let updating_now: BTreeSet<u64> = self
+            .actions
+            .iter()
+            .filter_map(|a| match a {
+                Action::UpdateBranch { pr, .. } => Some(*pr),
+                _ => None,
+            })
+            .collect();
+        let active_updater = self.active_update_branch_pr(r, left);
         for m in &left.merges {
+            let mut display_head = self.state.effective_head(m).to_owned();
             let state = match r.of(m) {
                 h if h.ready() => self
                     .held_back(r, left, m)
@@ -2636,9 +3031,50 @@ impl<'a> Deciding<'a> {
                     }
                     why.clone()
                 }
+                Health::AcceptUpdatedHead { new_head, .. } => {
+                    display_head.clone_from(new_head);
+                    let base = r
+                        .pr(m.pr)
+                        .map(|p| clean(&p.base_ref, 60))
+                        .unwrap_or_else(|| "base".to_owned());
+                    let att = self.state.branch_update_for(m).map_or(1, |u| u.attempts);
+                    format!(
+                        "最新 {base} 取り込み後の CI 登録を待つ (試行 {att}/{})",
+                        r.config.merge.max_update_branch_attempts
+                    )
+                }
+                Health::NeedsUpdateBranch {
+                    base_ref,
+                    next_attempt,
+                    ..
+                } => {
+                    let base = clean(base_ref, 60);
+                    if updating_now.contains(&m.pr) {
+                        format!(
+                            "最新 {base} を取り込み中 (試行 {next_attempt}/{})",
+                            r.config.merge.max_update_branch_attempts
+                        )
+                    } else if let Some(other) = active_updater.filter(|&o| o != m.pr) {
+                        format!("#{other} の最新 base 取り込み・merge の後に更新する")
+                    } else {
+                        self.held_back(r, left, m).unwrap_or_else(|| {
+                            pick(
+                                fallback,
+                                &format!(
+                                    "最新 {base} の取り込み待ち (試行 {next_attempt}/{})",
+                                    r.config.merge.max_update_branch_attempts
+                                ),
+                            )
+                        })
+                    }
+                }
                 // 札の番に当たる依頼は、直すことがあっても残っている
-                Health::Broken(why) | Health::Held(why) | Health::UnauthorizedAuthor(why) => {
-                    why.clone()
+                Health::Broken(why)
+                | Health::ShadowNeedsUpdateBranch { reason: why, .. }
+                | Health::Held(why)
+                | Health::UnauthorizedAuthor(why) => why.clone(),
+                Health::UpdateLimitExceeded { attempts, limit } => {
+                    format!("最新 base への自動更新が上限 ({attempts}/{limit} 回) に達した")
                 }
                 Health::Stale(h) => format!("head が {} に替わった", short(h)),
                 _ => String::new(),
@@ -2655,7 +3091,7 @@ impl<'a> Deciding<'a> {
                     .and_then(|p| safe_url(&p.url))
                     .or_else(|| Some(fallback_pr_url(&r.obs.url, self.repo(), m.pr))),
                 title: pr_obs.and_then(|p| clean_opt(&p.title, TITLE_MAX)),
-                head: m.head.clone(),
+                head: display_head,
                 state,
                 checks,
                 approved_at: m.approved_at,
@@ -3131,11 +3567,12 @@ impl<'a> Deciding<'a> {
     /// GitHub を読まずに、待っている依頼を写しに書く。
     fn describe_plainly(&mut self, state: &str) {
         for m in self.state.pending_merges() {
+            let head = self.state.effective_head(&m).to_owned();
             self.view.pending_merges.push(MergeView {
                 pr: m.pr,
                 url: None,
                 title: None,
-                head: m.head,
+                head,
                 state: state.to_owned(),
                 checks: None,
                 approved_at: m.approved_at,

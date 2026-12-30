@@ -35,6 +35,7 @@ fn state(intents: Vec<IntentRecord>) -> LocalState {
         bad_lines: 0,
         mirror_has_work: false,
         worker_stuck: None,
+        branch_updates: BTreeMap::new(),
     }
 }
 
@@ -110,6 +111,25 @@ fn brief(a: &Action) -> String {
         Action::ExecuteMerge { pr, head, method } => {
             format!("merge #{pr} {} {}", &head[..1], method.name())
         }
+        Action::UpdateBranch {
+            pr,
+            expected_head,
+            attempt,
+            ..
+        } => {
+            format!("update-branch #{pr} {} #{attempt}", &expected_head[..1])
+        }
+        Action::AcceptUpdatedHead {
+            pr,
+            prev_head,
+            new_head,
+            ..
+        } => {
+            format!("accept-head #{pr} {}→{}", &prev_head[..1], &new_head[..1])
+        }
+        Action::LogShadowUpdateBranch { pr, base_ref, .. } => {
+            format!("shadow-update #{pr} {base_ref}")
+        }
         Action::ExecuteReleasePrMerge {
             pr,
             head,
@@ -150,9 +170,13 @@ fn brief(a: &Action) -> String {
     }
 }
 
+fn actions(d: &Decision) -> Vec<String> {
+    d.actions.iter().map(brief).collect()
+}
+
 fn run(now: i64, config: &MqConfig, s: &LocalState, obs: &Observation) -> (Vec<String>, View) {
     let d = decide(at(now), config, s, obs);
-    (d.actions.iter().map(brief).collect(), d.view)
+    (actions(&d), d.view)
 }
 
 /// 会話 ABC-n (端末 tn)。
@@ -400,9 +424,12 @@ fn each_condition_has_its_own_news() {
             "needs-fix",
         ),
         (
-            "base に遅れた",
+            "base に遅れた (fork PR は自動更新せず needs-fix)",
             1,
-            |p| p.merge_state = MergeState::Behind,
+            |p| {
+                p.merge_state = MergeState::Behind;
+                p.is_cross_repository = Some(true);
+            },
             "needs-fix",
         ),
         ("draft", 1, |p| p.is_draft = true, "blocked"),
@@ -2667,4 +2694,322 @@ fn view_captures_lease_activity_and_pr_details() {
             .map(|c| c.pending),
         Some(1)
     );
+}
+
+#[test]
+fn up_to_date_guard_modes_and_serialization() {
+    let behind_pr = |num: u64, head: char| {
+        let mut p = open_pr(num, head);
+        p.base_sync = BaseSync::Behind;
+        p
+    };
+
+    // 1. require_up_to_date = false: compare が Behind でも mergeStateStatus == Open ならそのまま機械 merge
+    let mut opt_out = mechanical();
+    opt_out.merge.require_up_to_date = false;
+    let s = state(vec![record("i1", 0, who(1), merge(12, 'a', DAY))]);
+    let d = decide(at(10), &opt_out, &s, &observation(vec![behind_pr(12, 'a')]));
+    assert_eq!(actions(&d), ["merge #12 a squash"]);
+
+    // 2. delegate / auto_update_branch = false: 自動更新せず needs-fix
+    let d_del = decide(
+        at(10),
+        &MqConfig::default(),
+        &s,
+        &observation(vec![behind_pr(12, 'a')]),
+    );
+    assert_eq!(actions(&d_del), ["needs-fix i1 → ABC-1"]);
+
+    let mut no_auto = mechanical();
+    no_auto.merge.auto_update_branch = false;
+    let d_no_auto = decide(at(10), &no_auto, &s, &observation(vec![behind_pr(12, 'a')]));
+    assert_eq!(actions(&d_no_auto), ["needs-fix i1 → ABC-1"]);
+
+    // 3. shadow + auto_update_branch = true: 監査ログ用アクションと needs-fix を出す (自動更新しない)
+    let mut shadow = MqConfig::default();
+    shadow.merge.mode = MergeMode::Shadow;
+    let d_shadow = decide(at(10), &shadow, &s, &observation(vec![behind_pr(12, 'a')]));
+    assert_eq!(
+        actions(&d_shadow),
+        ["shadow-update #12 main", "needs-fix i1 → ABC-1"]
+    );
+
+    // 4. mechanical + require_up_to_date + auto_update_branch: 非 fork の未追従 PR は UpdateBranch
+    let d_upd = decide(
+        at(10),
+        &mechanical(),
+        &s,
+        &observation(vec![behind_pr(12, 'a')]),
+    );
+    assert_eq!(actions(&d_upd), ["update-branch #12 a #1"]);
+    assert!(
+        d_upd.view.pending_merges[0].state.contains("取り込み中"),
+        "{:?}",
+        d_upd.view.pending_merges[0]
+    );
+
+    // 5. fork PR (isCrossRepository = true / None) は自動更新せず needs-fix
+    for cross in [Some(true), None] {
+        let mut p = behind_pr(12, 'a');
+        p.is_cross_repository = cross;
+        let d = decide(at(10), &mechanical(), &s, &observation(vec![p]));
+        assert_eq!(actions(&d), ["needs-fix i1 → ABC-1"], "cross={cross:?}");
+    }
+
+    // 6. max_update_branch_attempts 超過 → escalated
+    let mut s_lim = state(vec![record("i1", 0, who(1), merge(12, 'a', DAY))]);
+    s_lim.branch_updates.insert(
+        12,
+        BranchUpdateRecord {
+            pr: 12,
+            approved_head: sha('a'),
+            accepted_head: sha('b'),
+            head_chain: vec![sha('a'), sha('b')],
+            attempts: 3,
+            last_updated_at: at(10),
+            pending_from_head: None,
+            new_head_seen_at: Some(at(20)),
+            target_base_oid: Some(sha('0')),
+        },
+    );
+    let d_lim = decide(
+        at(100),
+        &mechanical(),
+        &s_lim,
+        &observation(vec![behind_pr(12, 'b')]),
+    );
+    assert_eq!(actions(&d_lim), ["escalated i1 → ABC-1"]);
+
+    // 7. 追従済み PR が後ろにあれば先に merge し、未追従 PR へ無駄な update-branch を打たない
+    let s_two = state(vec![
+        record("i1", 0, who(1), merge(12, 'a', DAY)),
+        record("i2", 1, who(2), merge(13, 'b', DAY)),
+    ]);
+    let d_overtake = decide(
+        at(10),
+        &mechanical(),
+        &s_two,
+        &observation(vec![behind_pr(12, 'a'), open_pr(13, 'b')]),
+    );
+    assert_eq!(actions(&d_overtake), ["merge #13 b squash"]);
+
+    // 8. 別の PR が自動 update-branch 後の CI 待機中なら、後続の未追従 PR は同時更新しない
+    let mut s_ser = state(vec![
+        record("i1", 0, who(1), merge(12, 'a', DAY)),
+        record("i2", 1, who(2), merge(13, 'b', DAY)),
+    ]);
+    s_ser.branch_updates.insert(
+        12,
+        BranchUpdateRecord {
+            pr: 12,
+            approved_head: sha('a'),
+            accepted_head: sha('d'),
+            head_chain: vec![sha('a'), sha('d')],
+            attempts: 1,
+            last_updated_at: at(10),
+            pending_from_head: None,
+            new_head_seen_at: Some(at(15)),
+            target_base_oid: Some(sha('0')),
+        },
+    );
+    let mut pr12_ci = open_pr(12, 'd');
+    pr12_ci.checks = vec![check("test", CheckResult::Pending)];
+    let d_ser = decide(
+        at(20),
+        &mechanical(),
+        &s_ser,
+        &observation(vec![pr12_ci, behind_pr(13, 'b')]),
+    );
+    assert!(d_ser.actions.is_empty(), "{:?}", d_ser.actions);
+    assert!(
+        d_ser.view.pending_merges[1]
+            .state
+            .contains("#12 の最新 base 取り込み"),
+        "{:?}",
+        d_ser.view.pending_merges[1]
+    );
+
+    // 9. BaseSync::Unknown は fail-closed (settled までは待機、超過後は手で確認へ)
+    let mut p_unk = open_pr(12, 'a');
+    p_unk.base_sync = BaseSync::Unknown;
+    let d_wait = decide(at(10), &mechanical(), &s, &observation(vec![p_unk.clone()]));
+    assert!(d_wait.actions.is_empty());
+    let d_hand = decide(at(200), &mechanical(), &s, &observation(vec![p_unk]));
+    assert_eq!(
+        actions(&d_hand),
+        ["take merge hc:host-a/t1 i1", "merge-turn i1 → ABC-1"]
+    );
+}
+
+#[test]
+fn zerotrust_approval_inheritance_and_ci_settle_lag_guard() {
+    let base_commit = sha('9');
+    let make_updated_pr = |new_head: char, p1: String, p2: String| {
+        let mut p = open_pr(12, new_head);
+        p.head_commit_oid = Some(sha(new_head));
+        p.head_parent_count = Some(2);
+        p.head_parents = vec![p1, p2];
+        p
+    };
+    let pending_state = |accepted: char| {
+        let mut s = state(vec![record("i1", 0, who(1), merge(12, 'a', DAY))]);
+        let mut chain = vec![sha('a')];
+        if accepted != 'a' {
+            chain.push(sha(accepted));
+        }
+        s.branch_updates.insert(
+            12,
+            BranchUpdateRecord {
+                pr: 12,
+                approved_head: sha('a'),
+                accepted_head: sha(accepted),
+                head_chain: chain,
+                attempts: 1,
+                last_updated_at: at(10),
+                pending_from_head: Some(sha(accepted)),
+                new_head_seen_at: None,
+                target_base_oid: Some(base_commit.clone()),
+            },
+        );
+        s
+    };
+
+    // 1. 4 条件すべて通過 (初回 & 2 回目チェーン) -> AcceptUpdatedHead
+    for (accepted, new_h) in [('a', 'd'), ('d', 'e')] {
+        let mut obs = observation(vec![make_updated_pr(
+            new_h,
+            sha(accepted),
+            base_commit.clone(),
+        )]);
+        obs.base_contains
+            .insert(("main".to_owned(), base_commit.clone()));
+        let d = decide(at(20), &mechanical(), &pending_state(accepted), &obs);
+        assert_eq!(
+            actions(&d),
+            [format!("accept-head #12 {accepted}→{new_h}")],
+            "accepted={accepted}"
+        );
+        assert_eq!(d.view.next_eval_at, Some(at(50)));
+    }
+
+    // 2. 4 条件のどれか 1 つでも欠ければ stale-approval (21)
+    let fail_cases: Vec<(&str, LocalState, PrObs, bool)> = vec![
+        (
+            "pending_from_head なし (pjp mq が実行していない手動 merge commit)",
+            {
+                let mut s = pending_state('a');
+                s.branch_updates.get_mut(&12).unwrap().pending_from_head = None;
+                s
+            },
+            make_updated_pr('d', sha('a'), base_commit.clone()),
+            true,
+        ),
+        (
+            "1 親 commit (通常 push)",
+            pending_state('a'),
+            {
+                let mut p = open_pr(12, 'd');
+                p.head_parent_count = Some(1);
+                p.head_parents = vec![sha('a')];
+                p
+            },
+            true,
+        ),
+        (
+            "3 親 octopus merge",
+            pending_state('a'),
+            {
+                let mut p = make_updated_pr('d', sha('a'), base_commit.clone());
+                p.head_parent_count = Some(3);
+                p.head_parents.push(sha('8'));
+                p
+            },
+            true,
+        ),
+        (
+            "第 1 親が承認済み head と不一致",
+            pending_state('a'),
+            make_updated_pr('d', sha('7'), base_commit.clone()),
+            true,
+        ),
+        (
+            "第 2 親が base 履歴外",
+            pending_state('a'),
+            make_updated_pr('d', sha('a'), sha('6')),
+            false,
+        ),
+        (
+            "fork PR (isCrossRepository = true)",
+            pending_state('a'),
+            {
+                let mut p = make_updated_pr('d', sha('a'), base_commit.clone());
+                p.is_cross_repository = Some(true);
+                p
+            },
+            true,
+        ),
+        (
+            "承認時刻以降の force push あり",
+            pending_state('a'),
+            {
+                let mut p = make_updated_pr('d', sha('a'), base_commit.clone());
+                p.timeline.latest_force_push_at = Some(at(5));
+                p
+            },
+            true,
+        ),
+        (
+            "head_commit_oid 不一致",
+            pending_state('a'),
+            {
+                let mut p = make_updated_pr('d', sha('a'), base_commit.clone());
+                p.head_commit_oid = Some(sha('e'));
+                p
+            },
+            true,
+        ),
+    ];
+    for (name, st, pr, register_base) in fail_cases {
+        let mut obs = observation(vec![pr]);
+        if register_base {
+            obs.base_contains
+                .insert(("main".to_owned(), base_commit.clone()));
+        }
+        let d = decide(at(20), &mechanical(), &st, &obs);
+        assert_eq!(actions(&d), ["stale-approval i1 → ABC-1"], "{name}");
+    }
+
+    // 3. CI 登録ラグ対策: accept 直後の 30 秒間は allow_no_checks = true でも check 0 件で即 merge しない
+    let mut cfg = mechanical();
+    cfg.merge.allow_no_checks = true;
+    let mut s_accepted = state(vec![record("i1", 0, who(1), merge(12, 'a', DAY))]);
+    s_accepted.branch_updates.insert(
+        12,
+        BranchUpdateRecord {
+            pr: 12,
+            approved_head: sha('a'),
+            accepted_head: sha('d'),
+            head_chain: vec![sha('a'), sha('d')],
+            attempts: 1,
+            last_updated_at: at(10),
+            pending_from_head: None,
+            new_head_seen_at: Some(at(20)),
+            target_base_oid: Some(base_commit),
+        },
+    );
+    let mut pr_no_checks = open_pr(12, 'd');
+    pr_no_checks.checks.clear();
+    let d_lag = decide(
+        at(49),
+        &cfg,
+        &s_accepted,
+        &observation(vec![pr_no_checks.clone()]),
+    );
+    assert!(
+        d_lag.actions.is_empty(),
+        "30 秒未満は allow_no_checks でも待つ"
+    );
+    assert_eq!(d_lag.view.next_eval_at, Some(at(50)));
+    let d_go = decide(at(50), &cfg, &s_accepted, &observation(vec![pr_no_checks]));
+    assert_eq!(actions(&d_go), ["merge #12 d squash"]);
 }

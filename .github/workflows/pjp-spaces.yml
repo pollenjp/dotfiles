@@ -10,7 +10,9 @@ name: pjp-spaces
 # 「問いを開く」ボタンの決まり (questions-pane.js) と押したときに打つ command、図の marks が herdr-app に渡す値 (period・色・字)、
 # 字を選んで写す決まり (題を字のまま TextView に渡す形・写す字と知らせ・ドラッグで開け閉めしない)、
 # 外部タスク管理アイテム (work-task.js)・会話メモ節 (memo-item.js)・問いの「全部推奨」(pick-recommended.js) も確かめる
-# (win/herdr-app/pjp-hub-panel.test.mjs)。
+# (win/herdr-app/pjp-hub-panel.test.mjs)。マウスサイドボタン (back/forward) による Space 単位の履歴ナビゲーション mod
+# pjp-nav-history (履歴積み上げ・連続移動・削除済み Space スキップ・自己遷移ガード・永続化) も確かめる
+# (win/herdr-app/pjp-nav-history.test.mjs)。
 #
 # - 試験は gpui-kit・gpui-base・herdr を一時ディレクトリの偽物にして main.js を読むので、herdr-app も npm の依存も要らない。node は
 #   GitHub の ubuntu のランナーに入っているものを使う (actions を足さない)
@@ -31,6 +33,7 @@ on:
       - "win/herdr-app/mods/pjp-attention-tray/**"
       - "win/herdr-app/mods/pjp-convo-tree/**"
       - "win/herdr-app/mods/pjp-mq-sidebar/**"
+      - "win/herdr-app/mods/pjp-nav-history/**"
       - "win/herdr-app/mods/pjp-sidebar-tabs/**"
       - "win/herdr-app/mods/pjp-worktree-remove/**"
       - "win/herdr-app/mods/pjp-hub-panel/**"
@@ -39,6 +42,7 @@ on:
       - "win/herdr-app/pjp-attention-tray.test.mjs"
       - "win/herdr-app/pjp-convo-tree.test.mjs"
       - "win/herdr-app/pjp-mq-sidebar.test.mjs"
+      - "win/herdr-app/pjp-nav-history.test.mjs"
       - "win/herdr-app/pjp-worktree-remove.test.mjs"
       - "win/herdr-app/pjp-hub-panel.test.mjs"
       - "nix/pkgs/pjp-tools/crates/pjp-hc-child/src/deliver/composer.json"
@@ -56,6 +60,7 @@ on:
       - "win/herdr-app/mods/pjp-attention-tray/**"
       - "win/herdr-app/mods/pjp-convo-tree/**"
       - "win/herdr-app/mods/pjp-mq-sidebar/**"
+      - "win/herdr-app/mods/pjp-nav-history/**"
       - "win/herdr-app/mods/pjp-sidebar-tabs/**"
       - "win/herdr-app/mods/pjp-worktree-remove/**"
       - "win/herdr-app/mods/pjp-hub-panel/**"
@@ -64,6 +69,7 @@ on:
       - "win/herdr-app/pjp-attention-tray.test.mjs"
       - "win/herdr-app/pjp-convo-tree.test.mjs"
       - "win/herdr-app/pjp-mq-sidebar.test.mjs"
+      - "win/herdr-app/pjp-nav-history.test.mjs"
       - "win/herdr-app/pjp-worktree-remove.test.mjs"
       - "win/herdr-app/pjp-hub-panel.test.mjs"
       - "nix/pkgs/pjp-tools/crates/pjp-hc-child/src/deliver/composer.json"
@@ -86,7 +92,7 @@ permissions:
 
 jobs:
   test:
-    name: node --test (pjp-spaces・pjp-attention-tray・pjp-convo-tree・pjp-mq-sidebar・pjp-worktree-remove)
+    name: node --test (pjp-spaces・pjp-attention-tray・pjp-convo-tree・pjp-mq-sidebar・pjp-nav-history・pjp-worktree-remove・pjp-hub-panel)
     runs-on: ubuntu-latest
     # 固まったジョブが分を食いつぶさないようにする (既定は 360 分)
     timeout-minutes: 5
@@ -99,4 +105,4 @@ jobs:
         run: node --version
 
       - name: test
-        run: node --test win/herdr-app/pjp-spaces.test.mjs win/herdr-app/pjp-attention-tray.test.mjs win/herdr-app/pjp-convo-tree.test.mjs win/herdr-app/pjp-mq-sidebar.test.mjs win/herdr-app/pjp-worktree-remove.test.mjs win/herdr-app/pjp-hub-panel.test.mjs
+        run: node --test win/herdr-app/pjp-spaces.test.mjs win/herdr-app/pjp-attention-tray.test.mjs win/herdr-app/pjp-convo-tree.test.mjs win/herdr-app/pjp-mq-sidebar.test.mjs win/herdr-app/pjp-nav-history.test.mjs win/herdr-app/pjp-worktree-remove.test.mjs win/herdr-app/pjp-hub-panel.test.mjs

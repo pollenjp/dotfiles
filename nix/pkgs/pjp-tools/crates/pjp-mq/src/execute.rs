@@ -24,15 +24,18 @@ use serde_json::{Value, json};
 
 use crate::decide::{
     Action, Decision, EventDraft, LeaseDraft, after_repair, decide, decide_local, escalation,
-    merged_event, numbers, plus, stalled,
+    merged_event, numbers, plus, stalled, submit_merge,
 };
 use crate::mirror::{self, MirrorKind, is_mirror_intent_id, is_prefixed_label};
 use crate::model::{
-    CallerInfo, DispatchRecord, EventKind, GITHUB, Lease, LeasePurpose, MergeMethod, MirrorConfig,
-    OutboxEvent, ReleaseStrategy, RepoKey, ResolvedConfig, TrackedWorker, WorkerDailyView,
-    is_full_sha,
+    BranchUpdateRecord, CallerInfo, DispatchRecord, EventKind, GITHUB, Lease, LeasePurpose,
+    MergeMethod, MirrorConfig, OutboxEvent, ReleaseStrategy, RepoKey, ResolvedConfig,
+    TrackedWorker, WorkerDailyView, is_full_sha, short,
 };
-use crate::observe::{Contains, Observation, clean, confirm, observe, observe_workflow_runs};
+use crate::observe::{
+    Contains, Observation, PrState, clean, confirm, confirm_pr_bases, observe,
+    observe_workflow_runs,
+};
 use crate::store::{LocalState, RepoStore, Store, new_id};
 
 /// `gh pr merge` を待つ長さ。
@@ -281,6 +284,67 @@ pub fn look_resolved(
     if !commits.is_empty() {
         confirm(r, repo, &mut obs, &commits, known)?;
     }
+    // 通常 PR の最新 base 追従判定と、自動 update-branch 後のゼロトラスト第 2 親検証
+    let pending_merges = state.pending_merges();
+    let mut check_sync_prs: BTreeSet<u64> = BTreeSet::new();
+    if config.merge.require_up_to_date {
+        for m in &pending_merges {
+            check_sync_prs.insert(m.pr);
+        }
+        if config.mirror.enabled {
+            let merge_label = MirrorKind::Merge.label_name(&config.mirror.label_prefix);
+            for p in &obs.open_prs {
+                if p.labels.iter().any(|l| l == &merge_label) {
+                    check_sync_prs.insert(p.number);
+                }
+            }
+        }
+    }
+    let mut parent2_targets: Vec<(String, String, String)> = Vec::new();
+    for u in state.branch_updates.values() {
+        if u.pending_from_head.as_deref() != Some(u.accepted_head.as_str()) {
+            continue;
+        }
+        if let Some(pr) = obs.prs.get(&u.pr) {
+            if pr.state == PrState::Open
+                && pr.head_oid != u.accepted_head
+                && pr.head_parent_count == Some(2)
+                && pr.head_parents.len() == 2
+                && pr.head_parents[0] == u.accepted_head
+                && let Some(base_oid) = obs.base_oid_for(pr)
+            {
+                parent2_targets.push((
+                    pr.base_ref.clone(),
+                    base_oid.to_owned(),
+                    pr.head_parents[1].clone(),
+                ));
+            }
+        } else if let Some(pr) = obs.open_prs.iter().find(|o| o.number == u.pr) {
+            let base_oid = pr
+                .base_head_oid
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    (pr.base_ref == obs.default_branch && !obs.head_oid.is_empty())
+                        .then_some(obs.head_oid.as_str())
+                });
+            if pr.head_oid != u.accepted_head
+                && pr.head_parent_count == Some(2)
+                && pr.head_parents.len() == 2
+                && pr.head_parents[0] == u.accepted_head
+                && let Some(base_oid) = base_oid
+            {
+                parent2_targets.push((
+                    pr.base_ref.clone(),
+                    base_oid.to_owned(),
+                    pr.head_parents[1].clone(),
+                ));
+            }
+        }
+    }
+    if !check_sync_prs.is_empty() || !parent2_targets.is_empty() {
+        confirm_pr_bases(r, repo, &mut obs, &check_sync_prs, &parent2_targets, known)?;
+    }
     // workflow-dispatch の起動済み札があるか、release_workflow 指定時にタグが見えていれば run を観測する
     let mut workflows: BTreeSet<String> = BTreeSet::new();
     if let Some(d) = state.lease.as_ref().and_then(|l| l.dispatch.as_ref()) {
@@ -359,6 +423,68 @@ fn apply(
             }
             Action::ExecuteMerge { pr, head, method } => {
                 merge(r, store, repo, mirror_cfg, pr, &head, method, now, lines)?;
+            }
+            Action::UpdateBranch {
+                pr,
+                approved_head,
+                expected_head,
+                base_ref,
+                base_oid,
+                attempt,
+                max_attempts,
+                intent_ids,
+                targets,
+            } => {
+                update_branch(
+                    r,
+                    store,
+                    repo,
+                    mirror_cfg,
+                    pr,
+                    &approved_head,
+                    &expected_head,
+                    &base_ref,
+                    base_oid.as_deref(),
+                    attempt,
+                    max_attempts,
+                    &intent_ids,
+                    &targets,
+                    now,
+                    lines,
+                )?;
+            }
+            Action::AcceptUpdatedHead {
+                pr,
+                approved_head,
+                prev_head,
+                new_head,
+                base_parent,
+                seen_at,
+            } => {
+                accept_updated_head(
+                    store,
+                    repo,
+                    pr,
+                    &approved_head,
+                    &prev_head,
+                    &new_head,
+                    &base_parent,
+                    seen_at,
+                    lines,
+                )?;
+            }
+            Action::LogShadowUpdateBranch { pr, head, base_ref } => {
+                store.audit(
+                    now,
+                    Some(&repo.key),
+                    "shadow-update-branch",
+                    json!({"pr": pr, "head": head, "base_ref": base_ref}),
+                )?;
+                lines.push(format!(
+                    "{} #{pr}: 機械なら最新 {} を update-branch で取り込んだ所 (shadow)",
+                    repo.key,
+                    clean(&base_ref, 60)
+                ));
             }
             Action::ExecuteReleasePrMerge {
                 pr,
@@ -549,6 +675,32 @@ fn apply(
         }
     }
     repo.update_mirror_state(|ms| ms.has_work = decision.mirror_has_work)?;
+    // 終わった依頼・別 head へ再承認された依頼の自動追従記録を片付ける (稼働中のミラー merge / release は残す)
+    if let Ok(after_state) = repo.load(store, now) {
+        let active: std::collections::BTreeMap<u64, String> = after_state
+            .pending_merges()
+            .into_iter()
+            .map(|m| (m.pr, m.head))
+            .collect();
+        let mut active_mirror_prs: BTreeSet<u64> = decision
+            .view
+            .pending_merges
+            .iter()
+            .filter(|m| m.intent_ids.iter().all(|id| is_mirror_intent_id(id)))
+            .map(|m| m.pr)
+            .collect();
+        for q in &decision.view.pending_releases {
+            if is_mirror_intent_id(&q.intent_id) {
+                active_mirror_prs.extend(q.requires.iter().copied());
+            }
+        }
+        let _ = repo.update_branch_updates(|map| {
+            map.retain(|pr, rec| {
+                active.get(pr).is_some_and(|h| h == &rec.approved_head)
+                    || active_mirror_prs.contains(pr)
+            });
+        });
+    }
     let prev_view = repo.view().ok().flatten();
     let fresh_circuit = repo.circuit().unwrap_or_else(|_| state.circuit.clone());
     let mut view = decision.view;
@@ -654,7 +806,7 @@ fn merge(
     let request = fresh
         .pending_merges()
         .into_iter()
-        .find(|m| m.pr == pr && m.head == head);
+        .find(|m| m.pr == pr && fresh.effective_head(m) == head);
     let allow_mirror = request.is_none() && mirror_cfg.is_some_and(|m| m.enabled);
     if fresh.circuit.paused
         || fresh.circuit.merge_breaker.open
@@ -666,6 +818,7 @@ fn merge(
         ));
         return Ok(());
     }
+    let approved_head = request.as_ref().map(|m| m.head.clone());
     let name = repo.key.to_string();
     let out = r.run(
         &Cmd::new("gh")
@@ -689,15 +842,16 @@ fn merge(
         Ok(o) => Some(clean(first_line(&o.stderr), 200)),
         Err(e) => Some(clean(e.message(), 200)),
     };
-    store.audit(
-        now,
-        Some(&repo.key),
-        "merge",
-        json!({
-            "pr": pr, "head": head, "method": method.name(), "mirror": allow_mirror, "error": error,
-            "seen": seen.as_ref().map_or_else(|e| json!({"error": e.message()}), Clone::clone),
-        }),
-    )?;
+    let mut audit_detail = json!({
+        "pr": pr, "head": head, "method": method.name(), "mirror": allow_mirror, "error": error,
+        "seen": seen.as_ref().map_or_else(|e| json!({"error": e.message()}), Clone::clone),
+    });
+    if let Some(orig) = &approved_head
+        && orig != head
+    {
+        audit_detail["approved_head"] = json!(orig);
+    }
+    store.audit(now, Some(&repo.key), "merge", audit_detail)?;
     let merged = seen
         .as_ref()
         .ok()
@@ -705,6 +859,11 @@ fn merge(
         .map(|v| v["mergeCommit"]["oid"].as_str().map(ToOwned::to_owned));
     if let Some(sha) = merged {
         repo.update_circuit(|c| c.merge_breaker.succeed())?;
+        if !allow_mirror {
+            let _ = repo.update_branch_updates(|map| {
+                map.remove(&pr);
+            });
+        }
         if let Some(request) = request {
             let url = seen
                 .ok()
@@ -755,6 +914,355 @@ fn merge(
         lines.push(emit(store, repo, e, now)?.summary);
     }
     Ok(())
+}
+
+/// 未追従の非 fork PR に対し、GitHub `PUT /repos/{owner}/{repo}/pulls/{pr}/update-branch` を
+/// `expected_head_sha` つきで実行し、write-ahead 永続記録と監査ログを残す。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "1 か所からだけ、行う事柄をそのまま渡す"
+)]
+fn update_branch(
+    r: &dyn Runner,
+    store: &Store,
+    repo: &RepoStore,
+    mirror_cfg: Option<&MirrorConfig>,
+    pr: u64,
+    approved_head: &str,
+    expected_head: &str,
+    base_ref: &str,
+    base_oid: Option<&str>,
+    attempt: u32,
+    max_attempts: u32,
+    intent_ids: &[String],
+    targets: &[CallerInfo],
+    now: Timestamp,
+    lines: &mut Vec<String>,
+) -> Result<()> {
+    let fresh = repo.load(store, now)?;
+    let request = fresh.pending_merges().into_iter().find(|m| {
+        m.pr == pr && m.head == approved_head && fresh.effective_head(m) == expected_head
+    });
+    let is_mirror_only = request.is_none()
+        && !intent_ids.is_empty()
+        && intent_ids.iter().all(|id| is_mirror_intent_id(id));
+    let allow_mirror = is_mirror_only && mirror_cfg.is_some_and(|m| m.enabled);
+    if fresh.circuit.paused
+        || fresh.circuit.merge_breaker.open
+        || (request.is_none() && !allow_mirror)
+    {
+        lines.push(format!(
+            "{} #{pr}: update-branch の直前に止められたか取り消されたので、実行しない",
+            repo.key
+        ));
+        return Ok(());
+    }
+    // 実行直後に落ちても次回ゼロトラスト検証できるよう、API 呼び出し前に write-ahead で控える
+    let prev_rec = repo.update_branch_updates(|map| {
+        let prev = map.get(&pr).cloned();
+        let entry = match map.get(&pr).filter(|u| u.approved_head == approved_head) {
+            Some(cur) => BranchUpdateRecord {
+                attempts: cur.attempts.saturating_add(1),
+                last_updated_at: now,
+                pending_from_head: Some(expected_head.to_owned()),
+                new_head_seen_at: None,
+                target_base_oid: base_oid.map(ToOwned::to_owned),
+                ..cur.clone()
+            },
+            None => BranchUpdateRecord {
+                pr,
+                approved_head: approved_head.to_owned(),
+                accepted_head: expected_head.to_owned(),
+                head_chain: vec![expected_head.to_owned()],
+                attempts: 1,
+                last_updated_at: now,
+                pending_from_head: Some(expected_head.to_owned()),
+                new_head_seen_at: None,
+                target_base_oid: base_oid.map(ToOwned::to_owned),
+            },
+        };
+        map.insert(pr, entry);
+        prev
+    })?;
+    let restore = |repo: &RepoStore, prev: Option<BranchUpdateRecord>| -> Result<()> {
+        repo.update_branch_updates(|map| match prev {
+            Some(p) => {
+                map.insert(pr, p);
+            }
+            None => {
+                map.remove(&pr);
+            }
+        })
+    };
+
+    let ep = format!(
+        "repos/{}/{}/pulls/{pr}/update-branch",
+        repo.key.owner(),
+        repo.key.name()
+    );
+    let out = r.run(
+        &gh_api_cmd(&repo.key)
+            .args([
+                "--method",
+                "PUT",
+                &ep,
+                "-f",
+                &format!("expected_head_sha={expected_head}"),
+            ])
+            .timeout(API_TIMEOUT),
+    );
+    let name = repo.key.to_string();
+    let (ok, timed_out, raw_msg, short_err) = match &out {
+        Ok(o) if o.success() => (true, false, String::new(), None),
+        Ok(o) if o.timed_out => (
+            false,
+            true,
+            String::new(),
+            Some("gh api update-branch が時間切れになった".to_owned()),
+        ),
+        Ok(o) => {
+            let combined = format!("{} {}", o.stderr, o.stdout);
+            let brief = first_line(&o.stderr);
+            let brief = if brief.is_empty() {
+                first_line(&o.stdout)
+            } else {
+                brief
+            };
+            (false, false, combined, Some(clean(brief, 200)))
+        }
+        Err(e) => {
+            let msg = clean(e.message(), 200);
+            (false, false, msg.clone(), Some(msg))
+        }
+    };
+
+    if ok {
+        repo.update_circuit(|c| c.merge_breaker.succeed())?;
+        store.audit(
+            now,
+            Some(&repo.key),
+            "update-branch",
+            json!({
+                "pr": pr,
+                "approved_head": approved_head,
+                "expected_head": expected_head,
+                "base_ref": base_ref,
+                "base_oid": base_oid,
+                "attempt": attempt,
+                "max_attempts": max_attempts,
+                "ok": true,
+            }),
+        )?;
+        lines.push(format!(
+            "{name} #{pr}: 最新 {} を取り込むため update-branch を実行した (試行 {attempt}/{max_attempts}・head {})",
+            clean(base_ref, 60),
+            short(expected_head)
+        ));
+        return Ok(());
+    }
+    if timed_out {
+        // GitHub 側で受理された可能性があるため write-ahead 記録を残して次回の観測で判定する
+        store.audit(
+            now,
+            Some(&repo.key),
+            "update-branch",
+            json!({
+                "pr": pr,
+                "approved_head": approved_head,
+                "expected_head": expected_head,
+                "base_ref": base_ref,
+                "base_oid": base_oid,
+                "attempt": attempt,
+                "max_attempts": max_attempts,
+                "ok": false,
+                "timed_out": true,
+                "error": short_err,
+            }),
+        )?;
+        lines.push(format!(
+            "{name} #{pr}: update-branch の応答が時間切れになった (反映を観測する)"
+        ));
+        return Ok(());
+    }
+
+    let err_text = short_err.unwrap_or_else(|| "update-branch に失敗した".to_owned());
+    if is_update_branch_conflict(&raw_msg) {
+        // 競合 (HTTP 422 等) は遮断器を誤発火させず needs-fix で元会話へ返す
+        let _ = repo.update_branch_updates(|map| {
+            map.remove(&pr);
+        });
+        store.audit(
+            now,
+            Some(&repo.key),
+            "update-branch",
+            json!({
+                "pr": pr,
+                "approved_head": approved_head,
+                "expected_head": expected_head,
+                "base_ref": base_ref,
+                "attempt": attempt,
+                "ok": false,
+                "kind": "conflict",
+                "error": err_text,
+            }),
+        )?;
+        let base_clean = clean(base_ref, 60);
+        if allow_mirror {
+            if let Some(m) = mirror_cfg.filter(|m| m.enabled) {
+                let label = MirrorKind::Merge.label_name(&m.label_prefix);
+                let _ = mirror::remove_label(r, &repo.key, pr, &label);
+            }
+            lines.push(format!(
+                "{name} #{pr}: 最新 {base_clean} の取り込みで競合した (mirror)"
+            ));
+        } else {
+            let ev = EventDraft {
+                kind: EventKind::NeedsFix,
+                pr: Some(pr),
+                intent_ids: intent_ids.to_vec(),
+                targets: targets.to_vec(),
+                summary: format!(
+                    "{name} #{pr} は直さないと merge できない: 最新 {base_clean} の取り込みで競合した"
+                ),
+                detail: Some(format!(
+                    "手元で最新 {base_clean} を取り込んで競合を解消して push し、ユーザーに聞き直してから {} を打つ (ほかの PR は待たずに進む)",
+                    submit_merge(&repo.key, pr)
+                )),
+                tag: None,
+                url: None,
+                merge_sha: None,
+            };
+            lines.push(emit(store, repo, ev, now)?.summary);
+        }
+        return Ok(());
+    }
+    if is_expected_head_mismatch(&raw_msg) {
+        // update-branch 直前に別 commit が push された: 遮断器は開かずロールバックし、次回観測で stale-approval 判定する
+        restore(repo, prev_rec)?;
+        store.audit(
+            now,
+            Some(&repo.key),
+            "update-branch",
+            json!({
+                "pr": pr,
+                "approved_head": approved_head,
+                "expected_head": expected_head,
+                "base_ref": base_ref,
+                "attempt": attempt,
+                "ok": false,
+                "kind": "head-mismatch",
+                "error": err_text,
+            }),
+        )?;
+        lines.push(format!(
+            "{name} #{pr}: update-branch 直前に head が替わっていたため見送った (次の観測で確認する)"
+        ));
+        return Ok(());
+    }
+
+    // 権限不足・予期せぬ API 失敗: 試行回数はロールバックし、既存の merge 遮断器設計に整合させる
+    restore(repo, prev_rec)?;
+    store.audit(
+        now,
+        Some(&repo.key),
+        "update-branch",
+        json!({
+            "pr": pr,
+            "approved_head": approved_head,
+            "expected_head": expected_head,
+            "base_ref": base_ref,
+            "attempt": attempt,
+            "ok": false,
+            "kind": "error",
+            "error": err_text,
+        }),
+    )?;
+    lines.push(format!(
+        "{name} #{pr}: update-branch に失敗した ({err_text})"
+    ));
+    let opened = repo.update_circuit(|c| {
+        c.merge_breaker
+            .fail(&fingerprint(&err_text), &err_text, now)
+    })?;
+    if opened {
+        let why =
+            format!("#{pr} の update-branch が続けて失敗したので、merge を止めた ({err_text})");
+        let e = escalation(&fresh, Some(pr), &why, after_repair(&repo.key));
+        lines.push(emit(store, repo, e, now)?.summary);
+    }
+    Ok(())
+}
+
+/// ゼロトラスト検証を通過した自動 `update-branch` 後の新 `head` を永続化し、監査ログへ記録する。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "1 か所からだけ、検証済みの組をそのまま渡す"
+)]
+fn accept_updated_head(
+    store: &Store,
+    repo: &RepoStore,
+    pr: u64,
+    approved_head: &str,
+    prev_head: &str,
+    new_head: &str,
+    base_parent: &str,
+    seen_at: Timestamp,
+    lines: &mut Vec<String>,
+) -> Result<()> {
+    let updated = repo.update_branch_updates(|map| {
+        let rec = map.get_mut(&pr)?;
+        if rec.approved_head != approved_head
+            || rec.accepted_head != prev_head
+            || rec.pending_from_head.as_deref() != Some(prev_head)
+        {
+            return None;
+        }
+        rec.accepted_head = new_head.to_owned();
+        if rec.head_chain.last().map(String::as_str) != Some(new_head) {
+            rec.head_chain.push(new_head.to_owned());
+        }
+        rec.pending_from_head = None;
+        rec.new_head_seen_at = Some(seen_at);
+        Some(rec.clone())
+    })?;
+    let Some(rec) = updated else {
+        return Ok(());
+    };
+    store.audit(
+        seen_at,
+        Some(&repo.key),
+        "update-branch-accepted",
+        json!({
+            "pr": pr,
+            "approved_head": rec.approved_head,
+            "prev_head": prev_head,
+            "new_head": rec.accepted_head,
+            "base_parent": base_parent,
+            "attempts": rec.attempts,
+            "head_chain": rec.head_chain,
+        }),
+    )?;
+    lines.push(format!(
+        "{} #{pr}: 自動 update-branch の新 head を検証して承認を引き継いだ ({} → {}・試行 {} 回)",
+        repo.key,
+        short(prev_head),
+        short(new_head),
+        rec.attempts
+    ));
+    Ok(())
+}
+
+fn is_update_branch_conflict(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("merge conflict") || lower.contains("conflict")
+}
+
+fn is_expected_head_mismatch(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("expected head sha")
+        || lower.contains("expected_head_sha")
+        || lower.contains("didn't match current head")
+        || lower.contains("head branch was modified")
 }
 
 /// 版上げ PR または bot release PR を `--match-head-commit` つきで機械 merge する。

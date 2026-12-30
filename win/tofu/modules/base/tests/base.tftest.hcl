@@ -933,16 +933,17 @@ run "phase3c_tool_skills_and_herdr_app_mods" {
 
   assert {
     condition = (
-      length(windotfiles_skill_deploy.herdr_app_mods) == 7
+      length(windotfiles_skill_deploy.herdr_app_mods) == 8
       && !contains(keys(windotfiles_skill_deploy.herdr_app_mods), "pjp-spaces")
       && contains(keys(windotfiles_skill_deploy.herdr_app_mods), "pjp-attention-tray")
       && contains(keys(windotfiles_skill_deploy.herdr_app_mods), "pjp-hub-panel")
       && contains(keys(windotfiles_skill_deploy.herdr_app_mods), "pjp-mq-sidebar")
+      && contains(keys(windotfiles_skill_deploy.herdr_app_mods), "pjp-nav-history")
       && windotfiles_skill_deploy.herdr_app_mods["pjp-hub-panel"].dest_dir == "C:\\Users\\example\\.config\\herdr-app\\mods\\pjp-hub-panel"
       && contains(windotfiles_skill_deploy.herdr_app_mods["pjp-hub-panel"].exclude_patterns, "gpui-kit.d.ts")
       && contains(windotfiles_skill_deploy.herdr_app_mods["pjp-hub-panel"].exclude_patterns, "jsconfig.json")
     )
-    error_message = "herdr-app-mods が pjp-spaces を除く 7 mod を windotfiles_skill_deploy で配置するはず"
+    error_message = "herdr-app-mods が pjp-spaces を除く 8 mod を windotfiles_skill_deploy で配置するはず"
   }
 }
 

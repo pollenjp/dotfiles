@@ -34,9 +34,9 @@ use pjp_hc_child::mqbox::{
 use serde_json::Value;
 
 use crate::model::{
-    CallerInfo, CircuitState, EventKind, HOST_CONFIG, HostWorker, Intent, IntentRecord, Lease,
-    LeasePurpose, Level, MergeMethod, OutboxEvent, ReleaseMode, RepoKey, TrackedWorker,
-    USER_CONFIG, UserConfig, View, iso, jst_date,
+    BranchUpdateRecord, CallerInfo, CircuitState, EventKind, HOST_CONFIG, HostWorker, Intent,
+    IntentRecord, Lease, LeasePurpose, Level, MergeMethod, OutboxEvent, ReleaseMode, RepoKey,
+    TrackedWorker, USER_CONFIG, UserConfig, View, iso, jst_date,
 };
 
 const INTENTS: &str = "intents.jsonl";
@@ -44,6 +44,7 @@ const CIRCUIT: &str = "circuit.json";
 const VIEW: &str = "view.json";
 const MIRROR_STATE: &str = "mirror_state.json";
 const WORKERS: &str = "workers.json";
+const BRANCH_UPDATES: &str = "branch_updates.json";
 /// 警告 dedup キーの保持上限 (古いものから落とす)。
 const MAX_MIRROR_WARNED: usize = 200;
 
@@ -341,6 +342,7 @@ impl RepoStore {
         bad += bad_events;
         let circuit = self.circuit()?;
         let mirror_state = self.mirror_state()?;
+        let branch_updates = self.branch_updates()?;
         let mut s = LocalState {
             key: self.key.clone(),
             intents,
@@ -352,6 +354,7 @@ impl RepoStore {
             bad_lines: bad,
             mirror_has_work: mirror_state.has_work,
             worker_stuck: None,
+            branch_updates,
         };
         let live = store.live_waiters();
         for c in s.pending_callers() {
@@ -520,6 +523,47 @@ impl RepoStore {
             }
         })
     }
+
+    /// 自動 `update-branch` の追跡状態 (`branch_updates.json`。PR 番号 → 状態)。
+    pub fn branch_updates(&self) -> Result<BTreeMap<u64, BranchUpdateRecord>> {
+        let Some(v) = read_json(&self.files.dir.join(BRANCH_UPDATES))? else {
+            return Ok(BTreeMap::new());
+        };
+        let mut out = BTreeMap::new();
+        for item in v["prs"].as_array().into_iter().flatten() {
+            if let Some(rec) = BranchUpdateRecord::from_json(item) {
+                out.insert(rec.pr, rec);
+            }
+        }
+        Ok(out)
+    }
+
+    /// `branch_updates.json` を読み直して `change` で変え、必要時だけ書く (空かつ未作成ならファイルを作らない)。
+    pub fn update_branch_updates<T>(
+        &self,
+        change: impl FnOnce(&mut BTreeMap<u64, BranchUpdateRecord>) -> T,
+    ) -> Result<T> {
+        let _held = self.files.state_lock()?;
+        let path = self.files.dir.join(BRANCH_UPDATES);
+        let existed = path.exists();
+        let mut map = self.branch_updates()?;
+        let out = change(&mut map);
+        if map.is_empty() {
+            if existed {
+                let _ = std::fs::remove_file(&path);
+            }
+        } else {
+            let items: Vec<Value> = map.values().map(BranchUpdateRecord::to_json).collect();
+            write_json(
+                &path,
+                &serde_json::json!({
+                    "schema": crate::model::SCHEMA,
+                    "prs": items,
+                }),
+            )?;
+        }
+        Ok(out)
+    }
 }
 
 /// 番の知らせを送れなかった宛先に、番を渡さない長さ (秒)。過ぎたら、もう一度渡してみる。
@@ -544,6 +588,8 @@ pub struct LocalState {
     /// release 専用ワーカーの端末を見て分かった、待っても版上げ PR ができないわけ。置き場からは分からないので [`RepoStore::load`] では None で、
     /// 端末を見る側 ([`crate::release_worker::stuck`]) が入れる。
     pub worker_stuck: Option<WorkerStuck>,
+    /// 自動 `update-branch` の追跡状態 (`branch_updates.json`)。
+    pub branch_updates: BTreeMap<u64, BranchUpdateRecord>,
 }
 
 /// release 専用ワーカーが、待っても版上げ PR を作らないわけ。
@@ -749,6 +795,19 @@ impl LocalState {
         };
         self.events.iter().filter(move |e| e.kind == kind)
     }
+
+    /// `m` の現在の自動 `update-branch` 追跡状態 (`approved_head == m.head` のものだけ有効)。
+    pub fn branch_update_for(&self, m: &MergeRequest) -> Option<&BranchUpdateRecord> {
+        self.branch_updates
+            .get(&m.pr)
+            .filter(|u| u.approved_head == m.head)
+    }
+
+    /// `m` で現在承認済みの有効 head (自動追従でゼロトラスト検証済みの head があればそれ、無ければ承認時の `m.head`)。
+    pub fn effective_head<'a>(&'a self, m: &'a MergeRequest) -> &'a str {
+        self.branch_update_for(m)
+            .map_or(m.head.as_str(), |u| u.accepted_head.as_str())
+    }
 }
 
 #[cfg(test)]
@@ -777,6 +836,7 @@ mod tests {
             bad_lines: 0,
             mirror_has_work: false,
             worker_stuck: None,
+            branch_updates: BTreeMap::new(),
         }
     }
 
