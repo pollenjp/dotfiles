@@ -33,6 +33,7 @@ use pjp_hc_child::mqbox::{
 };
 use serde_json::Value;
 
+use crate::decision_log::DecisionState;
 use crate::model::{
     BranchUpdateRecord, CallerInfo, CircuitState, EventKind, HOST_CONFIG, HostWorker, Intent,
     IntentRecord, Lease, LeasePurpose, Level, MergeMethod, OutboxEvent, ReleaseMode, RepoKey,
@@ -45,6 +46,7 @@ const VIEW: &str = "view.json";
 const MIRROR_STATE: &str = "mirror_state.json";
 const WORKERS: &str = "workers.json";
 const BRANCH_UPDATES: &str = "branch_updates.json";
+const DECISION_STATE: &str = "decision_state.json";
 /// 警告 dedup キーの保持上限 (古いものから落とす)。
 const MAX_MIRROR_WARNED: usize = 200;
 
@@ -259,7 +261,7 @@ impl Store {
 
     /// 控えのある日の `log` のファイル (`YYYY-MM-DD` か、無ければ最後の日)。
     pub fn log_file(&self, date: Option<&str>) -> Option<PathBuf> {
-        let dir = self.boxes.root.join("log");
+        let dir = self.log_dir();
         if let Some(d) = date {
             return Some(dir.join(format!("{d}.jsonl")));
         }
@@ -272,6 +274,33 @@ impl Store {
             .collect();
         names.sort();
         names.last().map(|n| dir.join(n))
+    }
+
+    /// 監査ログの置き場 (`<pjp の state>/mq/log`)。
+    pub fn log_dir(&self) -> PathBuf {
+        self.boxes.root.join("log")
+    }
+
+    /// グラフ HTML の既定出力先 (`<pjp の state>/mq/graphs`)。
+    pub fn graphs_dir(&self) -> PathBuf {
+        self.boxes.root.join("graphs")
+    }
+
+    /// `now` (日本時間) を終端とする直近 `days` 日分の `(YYYY-MM-DD, パス)` を古い順に返す (存在しない日のファイルも含める)。
+    pub fn log_files_for_days(&self, now: Timestamp, days: u32) -> Vec<(String, PathBuf)> {
+        let dir = self.log_dir();
+        let count = i64::from(days.max(1));
+        let mut out = Vec::with_capacity(usize::try_from(count).unwrap_or(1));
+        for offset in (0..count).rev() {
+            let ts = Timestamp {
+                secs: now.secs.saturating_sub(offset * 86_400),
+                nanos: now.nanos,
+            };
+            let date = jst_date(ts);
+            let path = dir.join(format!("{date}.jsonl"));
+            out.push((date, path));
+        }
+        out
     }
 }
 
@@ -561,6 +590,33 @@ impl RepoStore {
                     "prs": items,
                 }),
             )?;
+        }
+        Ok(out)
+    }
+
+    /// 構造化意思決定ログのエッジトリガ重複抑止状態 (`decision_state.json`)。
+    pub fn decision_state(&self) -> Result<DecisionState> {
+        Ok(read_json(&self.files.dir.join(DECISION_STATE))?
+            .map(|v| DecisionState::from_json(&v))
+            .unwrap_or_default())
+    }
+
+    /// `decision_state.json` を読み直して `change` で変え、必要時だけ書く (空かつ未作成ならファイルを作らない)。
+    pub fn update_decision_state<T>(
+        &self,
+        change: impl FnOnce(&mut DecisionState) -> T,
+    ) -> Result<T> {
+        let _held = self.files.state_lock()?;
+        let path = self.files.dir.join(DECISION_STATE);
+        let existed = path.exists();
+        let mut state = self.decision_state()?;
+        let out = change(&mut state);
+        if state.slots.is_empty() {
+            if existed {
+                let _ = std::fs::remove_file(&path);
+            }
+        } else {
+            write_json(&path, &state.to_json())?;
         }
         Ok(out)
     }
