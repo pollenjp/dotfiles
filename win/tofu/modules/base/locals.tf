@@ -73,7 +73,6 @@ locals {
     "terminal",
     "thorium",
     "treesize",
-    "vscode",
   ]
   # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/tofu.rs:supported-pilot-steps, win/tofu/e2e/internal/config/config.go:supported-pilot-steps)
 
@@ -109,7 +108,6 @@ locals {
     "gemini-desktop"   = try(local.effective_tools["windowsGeminiDesktop"], false)
     "treesize"         = try(local.effective_tools["windowsTreeSize"], false)
     "line"             = try(local.effective_tools["windowsLine"], false)
-    "vscode"           = try(local.effective_tools["windowsVsCode"], false)
     "agy"              = try(local.effective_tools["windowsAgy"], false)
     "t3-code"          = try(local.effective_tools["windowsT3Code"], false)
     "thorium"          = try(local.effective_tools["windowsThorium"], false)
@@ -675,14 +673,6 @@ locals {
         version_policy  = "exact"
         version_command = null
         source          = "msstore"
-        scope           = ""
-      }
-      "vscode" = {
-        package_id      = "Microsoft.VisualStudioCode"
-        version         = null
-        version_policy  = "exact"
-        version_command = null
-        source          = "winget"
         scope           = ""
       }
     },

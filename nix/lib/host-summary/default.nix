@@ -78,18 +78,18 @@ let
       id = "almost";
       label = "almost";
       short = "ほぼ全部";
-      sub = "all から all だけの Windows 道具 (windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval・windowsVsCode) を除いたもの";
+      sub = "all から all だけの Windows 道具 (windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval) を除いたもの";
     }
     {
       id = "all";
       label = "all";
       short = "道具を全部";
-      sub = "道具を全部 (minimum・almost の全部と、windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval・windowsVsCode を含むほかの道具の switch の全部)";
+      sub = "道具を全部 (minimum・almost の全部と、windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval を含むほかの道具の switch の全部)";
     }
   ];
 
   # 図の列。minimum の領域に基本の道具 (switch なし) と minimum の道具の switch、almost の領域にほかの道具を 2 列と Windows の道具を 1 列、
-  # all の領域に all だけの道具 (windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval・windowsVsCode) を 1 列。
+  # all の領域に all だけの道具 (windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval) を 1 列。
   # 列は箱を並べる場所で、道具の種類のラベルではない (Windows の道具の列だけ、効く環境 (Windows の runner) で分け、見出しを
   # 「Windows のアプリ」にする。Windows の道具は Windows のホストのページにだけ出る)
   columnsFor =
@@ -688,7 +688,7 @@ let
 
   readingList = winNote: ''
     <ul class="reading">
-    <li>灰色の入れ子の領域がグループ: 内が minimum (どの PC にも初めからあってほしいもの)、中が almost (windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval・windowsVsCode を除くほぼ全部)、外が all (道具を全部)。グループに入る道具は全部既定で on。領域の線が点線なら、そのホストのグループの外 (中の道具はホストで 1 つずつ足せる)</li>
+    <li>灰色の入れ子の領域がグループ: 内が minimum (どの PC にも初めからあってほしいもの)、中が almost (windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval を除くほぼ全部)、外が all (道具を全部)。グループに入る道具は全部既定で on。領域の線が点線なら、そのホストのグループの外 (中の道具はホストで 1 つずつ足せる)</li>
     <li>箱が道具。実線の箱は on、点線の箱は off、細かい点線の箱は効かない (値は on か、グループに入るが、環境の条件か効く条件が合わない。–)。minimum の「常に入る」の箱は switch の無い基本の道具。箱の右上の ● はホストで決めた値、○ は dotfiles-private の nix/shared/ で決めた値</li>
     <li>色の線がホスト。線の中の箱が、そのホストで入る道具</li>
     <li>箱やグループの名前を押すと、option・値・どこで決まったかが出る。タブは ← → でも替えられる</li>
@@ -844,11 +844,18 @@ let
         rawOverrides ? claudePrivateSkills
         && rawOverrides ? privateSkills
         && rawOverrides.claudePrivateSkills != rawOverrides.privateSkills;
+      # dotfiles-ref.LINT.IfChange(retired-tool-keys)
+      # やめた設定 [tools] windowsVsCode (Visual Studio Code は OpenTofu の module "vscode" 専用に移行)。runner と同じく止めずに無視する
+      retiredWindowsVsCode = rawOverrides ? windowsVsCode;
       overrides =
-        (builtins.removeAttrs rawOverrides [ "claudePrivateSkills" ])
+        (builtins.removeAttrs rawOverrides [
+          "claudePrivateSkills"
+          "windowsVsCode"
+        ])
         // lib.optionalAttrs (rawOverrides ? claudePrivateSkills && !(rawOverrides ? privateSkills)) {
           privateSkills = rawOverrides.claudePrivateSkills;
         };
+      # dotfiles-ref.LINT.ThenChange(win/runner/src/host.rs:retired-tool-keys)
       unknown = builtins.filter (k: !(g.tools ? ${k})) (builtins.attrNames overrides);
       notBool = builtins.filter (k: !(builtins.isBool overrides.${k})) (builtins.attrNames overrides);
       runnerRows = builtins.filter (t: t.runner) groups.tools;
@@ -1023,11 +1030,17 @@ let
         ) groups.runnerOnlyTools;
       # やめた設定 [runner] enable (runner と WSL の setup のどちらが配るかの switch) が残っているか。runner は読まずに警告だけ出す
       retiredRunnerEnable = (toml.runner or { }) ? enable;
+      # やめた設定 [tools] windowsVsCode が残っているか。runner は読まずに警告だけ出す
+      inherit retiredWindowsVsCode;
       # 図に描けない値 (md と HTML 版の「ホストの値」の節に並べる)
       extras =
         lib.optional ((toml.runner or { }) ? enable) {
           k = "やめた設定 ([runner] enable)";
           v = "書いてある (runner は読まずに警告する。runner がいつも全部の手順を流すので、行を消す)";
+        }
+        ++ lib.optional retiredWindowsVsCode {
+          k = "やめた設定 ([tools] windowsVsCode)";
+          v = "書いてある (Visual Studio Code は OpenTofu の module \"vscode\" 専用に移行。runner は読まずに警告するので、行を消す)";
         }
         ++ [
           {
@@ -1274,7 +1287,7 @@ let
         + lib.concatMapStrings winRow winEntries
     )
     + "\n## 図の読み方\n\n"
-    + "- 灰色の入れ子の領域がグループ: 内が minimum (どの PC にも初めからあってほしいもの)、中が almost (windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval・windowsVsCode を除くほぼ全部)、外が all (道具を全部)。グループに入る道具は全部既定で on\n"
+    + "- 灰色の入れ子の領域がグループ: 内が minimum (どの PC にも初めからあってほしいもの)、中が almost (windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval を除くほぼ全部)、外が all (道具を全部)。グループに入る道具は全部既定で on\n"
     + "- 箱が道具。実線の箱は on、点線の箱は off、細かい点線の箱は効かない (値は on か、グループに入るが、環境の条件か効く条件が合わない)\n"
     + "- 色の線がホスト。線の中の箱が、そのホストで入る道具\n"
     + "- 同じ PC は、ホストの名前の @ の後ろ (PC の名前) を小文字にして比べた\n\n"

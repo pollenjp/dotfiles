@@ -246,7 +246,6 @@ let
         && builtins.elem "windowsClaudeDesktop" (builtins.elemAt daveFig.columns 4).tools
         && builtins.elem "windowsCuaDriver" (builtins.elemAt daveFig.columns 4).tools
         && builtins.elem "windowsOneDriveRemoval" (builtins.elemAt daveFig.columns 4).tools
-        && builtins.elem "windowsVsCode" (builtins.elemAt daveFig.columns 4).tools
         && builtins.elem "windowsPjpd" (builtins.elemAt daveFig.columns 3).tools
         &&
           builtins.all
@@ -514,7 +513,19 @@ let
           }
         && (rowOf erin "windowsTypeClipboard").source == "host"
         && !erin.retiredRunnerEnable
-        && !(builtins.any (x: hasInfix "[runner]" x.k) erin.extras);
+        && !erin.retiredWindowsVsCode
+        && !(builtins.any (x: hasInfix "[runner]" x.k) erin.extras)
+        && !(builtins.any (x: hasInfix "windowsVsCode" x.k) erin.extras)
+        && (
+          let
+            retTrue = hostSummary.winData windowsGroups "x@y" { tools.windowsVsCode = true; };
+            retFalse = hostSummary.winData windowsGroups "x@y" { tools.windowsVsCode = false; };
+          in
+          retTrue.retiredWindowsVsCode
+          && retFalse.retiredWindowsVsCode
+          && lib.hasPrefix "書いてある" (vOf retTrue "[tools] windowsVsCode")
+          && lib.hasPrefix "書いてある" (vOf retFalse "[tools] windowsVsCode")
+        );
     }
     {
       name = "Windows のホストの図の領域は、minimum がいつも on、almost は almost・all で on、all はグループが all のときだけ on";
@@ -690,7 +701,7 @@ let
         && hasInfix "| [`dave@three`](./win/dave@three.md) |" files."README.md"
         && hasInfix "[`dave@three`](./win/dave@three.md) |\n" files."README.md"
         &&
-          hasInfix "| [`erin@four`](./win/erin@four.md) | `minimum` (選んでいない。既定) | 1 / 54 |"
+          hasInfix "| [`erin@four`](./win/erin@four.md) | `minimum` (選んでいない。既定) | 1 / 53 |"
             files."README.md"
         && hasInfix "(書き方は dotfiles の `win/README.md` の「ホストの値」)" files.win."dave@three.md"
         &&

@@ -61,9 +61,16 @@ variable "code_command" {
   }
 }
 
+variable "manage_package" {
+  type        = bool
+  default     = true
+  nullable    = false
+  description = "Whether to manage the VS Code application package installation via winget (Microsoft.VisualStudioCode)."
+}
+
 variable "enabled" {
   type        = bool
   default     = true
   nullable    = false
-  description = "Whether to enable VS Code settings and extensions management."
+  description = "Whether to enable VS Code package, settings, and extensions management."
 }

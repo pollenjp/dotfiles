@@ -25,6 +25,20 @@ run "enabled_defaults_deploy_settings_and_extensions_without_keybindings" {
 
   assert {
     condition = (
+      length(windotfiles_winget_package.vscode) == 1
+      && windotfiles_winget_package.vscode[0].package_id == "Microsoft.VisualStudioCode"
+      && windotfiles_winget_package.vscode[0].version == null
+      && windotfiles_winget_package.vscode[0].version_policy == "exact"
+      && windotfiles_winget_package.vscode[0].version_command == null
+      && windotfiles_winget_package.vscode[0].source == "winget"
+      && windotfiles_winget_package.vscode[0].scope == ""
+      && output.package_id == "Microsoft.VisualStudioCode"
+    )
+    error_message = "既定 (enabled=true, manage_package=true) では Microsoft.VisualStudioCode の winget パッケージが modules/base 互換属性で構成されるはず"
+  }
+
+  assert {
+    condition = (
       length(windotfiles_managed_file.settings) == 1
       && windotfiles_managed_file.settings[0].path == "C:\\Users\\example\\AppData\\Roaming\\Code\\User\\settings.json"
       && windotfiles_managed_file.settings[0].source == "./tests/fixtures/valid-settings.json"
@@ -81,6 +95,20 @@ run "custom_app_data_keybindings_prune_false_and_code_command" {
 
   assert {
     condition = (
+      length(windotfiles_winget_package.vscode) == 1
+      && windotfiles_winget_package.vscode[0].package_id == "Microsoft.VisualStudioCode"
+      && windotfiles_winget_package.vscode[0].version == null
+      && windotfiles_winget_package.vscode[0].version_policy == "exact"
+      && windotfiles_winget_package.vscode[0].version_command == null
+      && windotfiles_winget_package.vscode[0].source == "winget"
+      && windotfiles_winget_package.vscode[0].scope == ""
+      && output.package_id == "Microsoft.VisualStudioCode"
+    )
+    error_message = "既定 (enabled=true, manage_package=true) では Microsoft.VisualStudioCode の winget パッケージが modules/base 互換属性で構成されるはず"
+  }
+
+  assert {
+    condition = (
       length(windotfiles_managed_file.settings) == 1
       && length(windotfiles_managed_file.keybindings) == 1
       && windotfiles_managed_file.keybindings[0].path == "D:\\Profiles\\example\\Roaming\\Code\\User\\keybindings.json"
@@ -90,6 +118,32 @@ run "custom_app_data_keybindings_prune_false_and_code_command" {
       && windotfiles_vscode_extensions.managed[0].code_command == "C:\\Tools\\VSCode\\bin\\code.cmd"
     )
     error_message = "keybindings_source・prune_unmanaged=false・code_command が反映されるはず"
+  }
+}
+
+run "manage_package_false_skips_winget_package_but_manages_settings_and_extensions" {
+  command = apply
+
+  variables {
+    manage_package = false
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_winget_package.vscode) == 0
+      && output.package_id == null
+      && output.package_origin == null
+      && output.package_installed_version == null
+    )
+    error_message = "manage_package = false のときは windotfiles_winget_package.vscode が 0 件でパッケージ関連 output は null のはず"
+  }
+
+  assert {
+    condition = (
+      length(windotfiles_managed_file.settings) == 1
+      && length(windotfiles_vscode_extensions.managed) == 1
+    )
+    error_message = "manage_package = false でも settings.json と拡張機能管理は有効なまま構成されるはず"
   }
 }
 
@@ -104,14 +158,18 @@ run "enabled_false_creates_zero_resources" {
 
   assert {
     condition = (
-      length(windotfiles_managed_file.settings) == 0
+      length(windotfiles_winget_package.vscode) == 0
+      && length(windotfiles_managed_file.settings) == 0
       && length(windotfiles_managed_file.keybindings) == 0
       && length(windotfiles_vscode_extensions.managed) == 0
       && length(output.declared_extensions) == 0
       && length(output.installed_extensions) == 0
       && length(output.unmanaged_extensions) == 0
+      && output.package_id == null
+      && output.package_origin == null
+      && output.package_installed_version == null
     )
-    error_message = "enabled = false のときは全リソース 0 件かつ空マップになるはず"
+    error_message = "enabled = false のときは全リソース 0 件かつ空マップ・null 出力になるはず"
   }
 }
 
