@@ -49,19 +49,34 @@ func TestWingetStubLifecycleAndTableFormat(t *testing.T) {
 		t.Fatalf("list wrong source exit = %#x, want %#x", uint32(code), uint32(ExitNoApplicationsFound))
 	}
 
-	// 5. Install unpinned package gets DefaultUnpinnedVersion
-	out.Reset()
-	code = RunWinget([]string{"install", "--id", "JAMSoftware.TreeSize.Free", "--exact", "--source", "winget"}, &out, &errBuf)
-	if code != 0 {
-		t.Fatalf("unpinned install exit = %d", code)
-	}
-	st, err := LoadState(statePath)
-	if err != nil {
-		t.Fatalf("LoadState: %v", err)
-	}
-	rec, ok := st.FindPackage("JAMSoftware.TreeSize.Free", "winget")
-	if !ok || rec.Version != DefaultUnpinnedVersion {
-		t.Fatalf("expected unpinned version %q, got ok=%v rec=%+v", DefaultUnpinnedVersion, ok, rec)
+	// 5. Install unpinned packages get DefaultUnpinnedVersion and clean 4-column table output
+	for _, id := range []string{"JAMSoftware.TreeSize.Free", "Microsoft.VisualStudioCode"} {
+		out.Reset()
+		code = RunWinget([]string{"install", "--id", id, "--exact", "--source", "winget"}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("unpinned install %s exit = %d", id, code)
+		}
+		st, err := LoadState(statePath)
+		if err != nil {
+			t.Fatalf("LoadState: %v", err)
+		}
+		rec, ok := st.FindPackage(id, "winget")
+		if !ok || rec.Version != DefaultUnpinnedVersion {
+			t.Fatalf("expected unpinned version %q for %s, got ok=%v rec=%+v", DefaultUnpinnedVersion, id, ok, rec)
+		}
+		out.Reset()
+		code = RunWinget([]string{"list", "--id", id, "--exact", "--source", "winget"}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("list unpinned %s exit = %d, out=%s", id, code, out.String())
+		}
+		rowLines := strings.Split(strings.TrimSpace(out.String()), "\n")
+		if len(rowLines) < 3 {
+			t.Fatalf("expected 3 table lines for %s, got:\n%s", id, out.String())
+		}
+		rowFields := strings.Fields(rowLines[2])
+		if len(rowFields) != 4 || rowFields[0] == id || rowFields[1] != id || rowFields[2] != DefaultUnpinnedVersion || rowFields[3] != "winget" {
+			t.Fatalf("unexpected winget list row for %s: %q", id, rowFields)
+		}
 	}
 
 	// 6. Uninstall removes package

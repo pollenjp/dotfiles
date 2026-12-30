@@ -1,9 +1,12 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -21,25 +24,105 @@ func repoRootForTest(t *testing.T) string {
 	return root
 }
 
+func extractWingetStepsFromLocalsTF(t *testing.T, repoRoot string) []string {
+	t.Helper()
+	p := filepath.Join(repoRoot, "win", "tofu", "modules", "base", "locals.tf")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatalf("read %s: %v", p, err)
+	}
+	hcl := stripHCLComments(string(b))
+
+	seen := map[string]bool{}
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id != "" {
+			seen[id] = true
+		}
+	}
+
+	pinnedRe := regexp.MustCompile(`(?s)pinned_winget_steps\s*=\s*\[(.*?)\]`)
+	if m := pinnedRe.FindStringSubmatch(hcl); len(m) >= 2 {
+		for _, sm := range quotedStringRe.FindAllStringSubmatch(m[1], -1) {
+			add(sm[1])
+		}
+	} else {
+		t.Fatal("could not find pinned_winget_steps in locals.tf")
+	}
+
+	selfUpdRe := regexp.MustCompile(`(?s)self_updating_winget_scopes\s*=\s*\{(.*?)\}`)
+	mapKeyRe := regexp.MustCompile(`(?m)^\s*"([^"]+)"\s*=`)
+	if m := selfUpdRe.FindStringSubmatch(hcl); len(m) >= 2 {
+		for _, sm := range mapKeyRe.FindAllStringSubmatch(m[1], -1) {
+			add(sm[1])
+		}
+	} else {
+		t.Fatal("could not find self_updating_winget_scopes in locals.tf")
+	}
+
+	specsRe := regexp.MustCompile(`(?s)winget_package_specs\s*=\s*merge\((.*?)\)\s*active_winget_packages`)
+	unpinnedKeyRe := regexp.MustCompile(`(?m)^\s*"([^"]+)"\s*=\s*\{`)
+	if m := specsRe.FindStringSubmatch(hcl); len(m) >= 2 {
+		for _, sm := range unpinnedKeyRe.FindAllStringSubmatch(m[1], -1) {
+			add(sm[1])
+		}
+	} else {
+		t.Fatal("could not find winget_package_specs block in locals.tf")
+	}
+
+	out := make([]string, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}
+
 func TestLoadSupportedPilotStepsMatchesRepo(t *testing.T) {
 	root := repoRootForTest(t)
 	steps, err := LoadSupportedPilotSteps(root)
 	if err != nil {
 		t.Fatalf("LoadSupportedPilotSteps: %v", err)
 	}
-	if len(steps) < 40 {
-		t.Fatalf("expected at least 40 supported_pilot_steps, got %d: %v", len(steps), steps)
+	if len(steps) < 41 {
+		t.Fatalf("expected at least 41 supported_pilot_steps, got %d: %v", len(steps), steps)
 	}
-	// Verify every supported pilot step has a Gate mapping in StepGateTools.
+	groups, err := LoadGroups(root)
+	if err != nil {
+		t.Fatalf("LoadGroups: %v", err)
+	}
+	knownTools := groups.Groups["minimum"].Tools
+
+	// Verify every supported pilot step has a Gate mapping in StepGateTools and valid tool switches.
 	for _, id := range steps {
-		if _, ok := StepGateTools[id]; !ok {
+		gateTools, ok := StepGateTools[id]
+		if !ok {
 			t.Errorf("supported_pilot_steps entry %q is missing from StepGateTools", id)
+			continue
+		}
+		for _, tool := range gateTools {
+			if _, exists := knownTools[tool]; !exists {
+				t.Errorf("StepGateTools[%q] references unknown groups.json tool %q", id, tool)
+			}
 		}
 	}
 	// Verify StepGateTools does not contain stale IDs removed from locals.tf.
 	for id := range StepGateTools {
 		if !slices.Contains(steps, id) {
 			t.Errorf("StepGateTools entry %q is not present in locals.tf supported_pilot_steps", id)
+		}
+	}
+
+	// Verify wingetPilotSteps matches winget_package_specs in locals.tf 1:1.
+	wantWinget := extractWingetStepsFromLocalsTF(t, root)
+	for _, id := range wantWinget {
+		if !IsWingetPilotStep(id) {
+			t.Errorf("locals.tf winget step %q is missing from wingetPilotSteps", id)
+		}
+	}
+	for id := range wingetPilotSteps {
+		if !slices.Contains(wantWinget, id) {
+			t.Errorf("wingetPilotSteps entry %q is not present in locals.tf winget_package_specs", id)
 		}
 	}
 }
@@ -72,8 +155,8 @@ func TestRequiredToolsExpandsTransitiveDependencies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadGroups: %v", err)
 	}
-	tools := RequiredToolsForSteps([]string{"agy", "orca-settings", "op-reason-skill"}, groups)
-	for _, want := range []string{"windowsAgy", "windowsChrome", "windowsOrca", "onePassword", "windowsClaudeCode"} {
+	tools := RequiredToolsForSteps([]string{"agy", "orca-settings", "op-reason-skill", "vscode"}, groups)
+	for _, want := range []string{"windowsAgy", "windowsChrome", "windowsOrca", "onePassword", "windowsClaudeCode", "windowsVsCode"} {
 		if !tools[want] {
 			t.Errorf("expected tool %q to be enabled, got %v", want, tools)
 		}
@@ -93,14 +176,14 @@ func TestParseCasesAndValidation(t *testing.T) {
 	}
 
 	// Default cases with -pilot-steps -> CUSTOM only
-	opts, err = ParseArgs([]string{"-repo", root, "-pilot-steps", "cc-pages,ask-reason,terminal"}, nil)
+	opts, err = ParseArgs([]string{"-repo", root, "-pilot-steps", "cc-pages,ask-reason,terminal,vscode"}, nil)
 	if err != nil {
 		t.Fatalf("pilot-steps ParseArgs: %v", err)
 	}
 	if !slices.Equal(opts.Cases, []string{CaseCustom}) {
 		t.Fatalf("expected [CUSTOM], got %v", opts.Cases)
 	}
-	if !slices.Equal(opts.PilotSteps, []string{"cc-pages", "ask-reason", "terminal"}) {
+	if !slices.Equal(opts.PilotSteps, []string{"cc-pages", "ask-reason", "terminal", "vscode"}) {
 		t.Fatalf("unexpected pilot steps: %v", opts.PilotSteps)
 	}
 
@@ -137,6 +220,7 @@ func TestParseCasesAndValidation(t *testing.T) {
 		{"-repo", root, "-winget-mode", "mock"},
 		{"-repo", root, "-shell", "cmd"},
 		{"-repo", root, "-pilot-steps", "fzf", "-winget-mode", "skip"},
+		{"-repo", root, "-pilot-steps", "vscode", "-winget-mode", "skip"},
 		{"-repo", root, "unexpected-positional"},
 	}
 	for _, argv := range badArgs {
