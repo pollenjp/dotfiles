@@ -268,9 +268,9 @@ let
     (winTool "windowsHerdr" "Windows の herdr-app・herdr-core" { })
     # Windows の T3 Code (desktop app と設定)。Windows の runner の手順 t3-code・t3-code-settings が読む
     (winTool "windowsT3Code" "Windows の T3 Code" { })
-    # 初回の apply で UAC の確認 (管理者の権限) が出る手順。Windows の runner の手順 claude-accounts が読む。Windows の Claude Code を
-    # 入れるマシンでだけ効く
-    (winTool "windowsClaudeAccounts" "Windows の claude-personal・claude-work" {
+    # Windows の claude-account (複数アカウント管理。登録済みアカウントがある初回 apply で UAC の確認が出る)。
+    # Windows の runner の手順 claude-accounts が読む。Windows の Claude Code を入れるマシンでだけ効く
+    (winTool "windowsClaudeAccounts" "Windows の claude-account (複数アカウント)" {
       requires = [ "windowsClaudeCode" ];
     })
     # Windows の Claude Desktop (winget の Anthropic.Claude の MSIX。Cowork も使う)。入れるときに UAC の確認 (管理者の権限) が出る。

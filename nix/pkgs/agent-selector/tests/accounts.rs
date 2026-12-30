@@ -75,7 +75,7 @@ fn fixed_defaults_for_windows() {
             .collect(),
     );
     let found = find(&t.path().join("home"), &d, Some(&path));
-    assert_eq!(names(&found.accounts), ["personal", "work"]);
+    assert!(found.accounts.is_empty());
     assert!(found.warnings.is_empty());
     assert_eq!(found.claude, None);
     let this_os = Defaults::for_this_os(&t.path().join("home"));
@@ -84,6 +84,10 @@ fn fixed_defaults_for_windows() {
     } else {
         assert_eq!(this_os, linux_defaults(&t));
     }
+    // 既定アカウントを渡した場合の汎用動作も確認する
+    let custom = Defaults::Fixed(vec!["alpha".to_string(), "beta".to_string()]);
+    let found_custom = find(&t.path().join("home"), &custom, Some(&path));
+    assert_eq!(names(&found_custom.accounts), ["alpha", "beta"]);
 }
 
 #[test]
@@ -197,7 +201,7 @@ fn name_rule() {
     assert!(name_ok(&"a".repeat(32)));
     assert!(!name_ok(&"a".repeat(33)));
     for name in WINDOWS_DEFAULT_ACCOUNTS {
-        assert!(name_ok(name) && !RESERVED.contains(&name), "{name}");
+        assert!(name_ok(name) && !RESERVED.contains(name), "{name}");
     }
     assert_eq!(RESERVED, ["account", "selector"]);
 }

@@ -24,8 +24,8 @@
 #                                     claude-skills の棚卸しの skill が読む。下記)
 #   dotfiles.claude.tokens -> ~/.local/state/dotfiles/claude-tokens.json
 #                                     (どのアカウントにどの claude setup-token の token を置いたか。claude-account audit が読む。
-#                                     default (素の claude) を宣言すると、素の claude の wrapper も置く。既定のアカウント
-#                                     (personal・work) を宣言すると、そのアカウントを token のアカウントにする。下記)
+#                                     default (素の claude) を宣言すると、素の claude の wrapper も置く。既定のアカウントが
+#                                     あるホストでその名前を宣言すると、そのアカウントを token のアカウントにする。下記)
 #   (op-reason-guard.sh が読む ~/.local/state/dotfiles/claude-op-reason.json は home/modules/op-reason.nix が書く)
 #   files/claude/footer-links.json -> ~/.local/state/dotfiles/claude-footer-links.json
 #                                     (settings.json の footerLinksRegexes に写す値。cc-page の規則の
@@ -99,7 +99,7 @@
 # ~/.local/state/dotfiles/notion-tokens.json に書き出す (古い resolver が知らないキーで止まらないため)。値 (token) は
 # 持たない。値は ~/.config/pjp/env の PJP_NOTION_TOKEN_<名前> にユーザーが入れる (dotfiles-private の ADR 112)。
 #
-# ## ログインアカウントを分ける (claude-personal / claude-work と claude-account)
+# ## ログインアカウントを分ける (claude-account)
 #
 # `claude-<名前>` は CLAUDE_CONFIG_DIR=~/.claude-<名前> で claude を起動するコマンド。
 # 分けるのはログインだけで、~/.claude-<名前>/ は CLAUDE.md・settings.json・projects を
@@ -134,11 +134,11 @@
 # に足す。wrapper は CLAUDE_CONFIG_DIR を付けて起こされたら (claude-<名前> の launcher・T3 Code・bootstrap) 何もせずに本物の claude を
 # 起こす。dotfiles-private の docs/adr/123_claude_token_watch_* を参照。
 #
-# 既定のアカウント (personal・work) を宣言したホストでは、そのアカウントが token のアカウントになる (claude-<名前> が
-# ~/.config/claude-accounts/<名前>.env の token で起きる。~/.claude-<名前> は今までどおり dotfiles が作る)。claude-account の package に
-# tokenDefaults として渡し、launcher・list・check・set-token・audit が token として扱う。宣言の無いホストは今までどおり subscription
-# (/login)。t3 (T3 Code の Claude のアカウント) は宣言できない: T3 Code は claude-t3 の launcher を通らずに ~/.claude-t3 で Claude を起こす
-# ので、token が届かない (宣言すると assertions が止める)。dotfiles-private の docs/adr/136_default_account_token_* を参照。
+# 既定のアカウント (T3 Code 有効ホストの t3 など、dotfiles が自動生成するもの) がある場合、宣言したホストではそのアカウントが
+# token のアカウントになる (claude-<名前> が ~/.config/claude-accounts/<名前>.env の token で起きる。~/.claude-<名前> は
+# dotfiles が作る)。claude-account の package に tokenDefaults として渡し、launcher・list・check・set-token・audit が token と
+# して扱う。t3 (T3 Code の Claude のアカウント) は宣言できない: T3 Code は claude-t3 の launcher を通らずに ~/.claude-t3 で
+# Claude を起こすので、token が届かない (宣言すると assertions が止める)。dotfiles-private の docs/adr/136_default_account_token_* を参照。
 #
 # ## Claude Code を入れるホストだけ (dotfiles.claude.enable)
 #
@@ -232,12 +232,8 @@ let
   accounts =
     let
       # t3 は T3 Code の Claude が使うアカウント (~/.claude-t3。T3 の settings.json の homePath)。T3 Code を入れるホストだけ
-      # (dotfiles.t3Code.enable。home/modules/t3-code.nix)
-      names = [
-        "personal"
-        "work"
-      ]
-      ++ lib.optional config.dotfiles.t3Code.enable "t3";
+      # (dotfiles.t3Code.enable。home/modules/t3-code.nix)。それ以外のアカウントはマシンごとに claude-account add で足す
+      names = lib.optional config.dotfiles.t3Code.enable "t3";
       # account・selector は管理のコマンド (claude-account) と claude-selector の名前なので使わない
       valid =
         n:

@@ -3,7 +3,7 @@
 # docs/adr/082_claude_token_accounts_*・docs/adr/123_claude_token_watch_*・docs/adr/136_default_account_token_*。
 #
 #   bin/claude-account       script そのもの
-#   bin/claude-<既定の名前>   claude-account への link (claude.nix の accounts。今は personal・work)
+#   bin/claude-<既定の名前>   claude-account への link (claude.nix の accounts。T3 Code 有効ホストの t3 など)
 #
 # 既定のアカウントは subscription で、tokenDefaults (claude.nix が渡す。ホストの宣言 dotfiles.claude.tokens.<名前> のある既定のアカウント)
 # だけは、そのホストでは token のアカウントとして扱う (launcher が token を渡し、list・check・set-token・audit も token として扱う)。

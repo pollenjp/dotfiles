@@ -9,8 +9,8 @@
 //! 棚卸しは宣言・登録 (`accounts.json`) の token のアカウント・token のファイル (`<名前>.env`) を和にして、名前ごとに置き方・ACL・入れた時刻と
 //! 経った日数を値を見ずに並べ、判定 (ok・回す・入れる・直す・宣言漏れ) を出す。Linux との違いは、頭の行のホスト (`<PC の名前> (Windows)`)・
 //! 置き方 (DPAPI と平文を分け、平文は直す)・権限の列 (mode でなく ACL の要約。読み方と「広い」の数え方は手順 notion-tokens と同じ)・宣言の書き場所
-//! (`[claude.tokens.<名前>]`)・素の claude (`default`。Windows の素の claude は token を読まない) だけ。既定のアカウント (personal・work) は Linux と
-//! 同じく、宣言があれば token のアカウントとして並べ、宣言の無いものの token のファイルは宣言漏れ (ファイルを消す手を出す。dotfiles-private の
+//! (`[claude.tokens.<名前>]`)・素の claude (`default`。Windows の素の claude は token を読まない) だけ。既定のアカウント (`DEFAULT_ACCOUNTS`、今は空) が
+//! ある場合は Linux と同じく、宣言があれば token のアカウントとして並べ、宣言の無いものの token のファイルは宣言漏れ (ファイルを消す手を出す。dotfiles-private の
 //! docs/adr/150_win_default_account_token_*)。
 //!
 //! 終了コード: 0 = 手を入れるものが無い / 1 = ある / 2 = 宣言・登録・控えを読めない (stderr に 1 行)。

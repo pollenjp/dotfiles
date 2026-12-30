@@ -151,7 +151,7 @@ fi
 [[ -z ${hit} ]] && exit 0
 
 # 試作の skill を置く場所は、いま動いている config dir の skills/。
-# claude-personal / claude-work (CLAUDE_CONFIG_DIR=~/.claude-<名前>) のセッションでは
+# claude-<名前> (CLAUDE_CONFIG_DIR=~/.claude-<名前>) のセッションでは
 # ~/.claude/skills/ に置いてもそのセッションからは見えない (bootstrap が写すまで) ため。
 trial_skills="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}/skills"
 
@@ -189,7 +189,7 @@ reason=$(
 
 まだ試行錯誤の段階なら、${trial_skills}/<仮名>/ に実ディレクトリとして置けば
 このガードは働きません。固まってから上記の手順でリポジトリへ移してください。
-(claude-personal / claude-work からも使いたい試作は ~/.claude/skills/pjp-<仮名>/ に置くと、
+(claude-<名前> からも使いたい試作は ~/.claude/skills/pjp-<仮名>/ に置くと、
  次の setup --update でそれぞれの ~/.claude-<名前>/skills/ へ写ります)
 
 どの環境でも使える公開の skill (dotfiles の道具に頼らないもの) は dotfiles ではなく

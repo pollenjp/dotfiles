@@ -8,15 +8,14 @@
 #
 #   - minimum に minimum の外の道具のものが無い: ~/.claude/ の下・Claude Code 向けの state (.local/state/dotfiles/claude-*.json。1Password の
 #     道具も読む claude-op-reason.json を除く)・ntn.json が無い。cc-pages の port を選んだ minimum のホストにも
-#     cc-pages の config.toml と unit が無い。package に ntn・herdr-core・claude-account (claude-personal・claude-work を
-#     含む) が無い。systemd の user unit に cc-pages が無い。fish の abbr と bash の alias に c が無い。
+#     cc-pages の config.toml と unit が無い。package に ntn・herdr-core・claude-account が無い。systemd の user unit に cc-pages が無い。fish の abbr と bash の alias に c が無い。
 #     git の設定に名前とメール (settings.user) と pollenjp-sub の includes が無い
 #   - minimum の group.json で on の道具は minimum に入る道具だけ。WSL から win/ を配る仕組みの state (windows-files.json・
 #     windows-sshd.json) はどのホストにも無い
 #   - minimum に入る package の名前・home.file の置き先・systemd の user unit の名前が、fixture
 #     (tests/fixtures/group-minimum/*.txt) と同じ。新しい道具を switch で止め忘れると、どの PC にも入り、ここで違いとして出る
 #     (minimum に入れるかの決め忘れの見張り)。minimum に入れる道具なら fixture に足し、入れないなら switch で止める
-#   - minimum-claude (minimum に Claude Code だけを足したホスト) には ~/.claude/CLAUDE.md と claude-account (claude-personal) があり、
+#   - minimum-claude (minimum に Claude Code だけを足したホスト) には ~/.claude/CLAUDE.md と claude-account があり、
 #     cc-pages・ntn・claude-skills の手順 (group.json の claudePrivateSkills) は入らない
 #   - minimum-claude には pjp-tools (入口 pjp と pjp-render。setup の bootstrap-*-skills.sh が pjp render で skill を render する) が入る。
 #     エージェントの無い minimum には入らない (fixture の packages)
@@ -168,7 +167,7 @@ let
     (snapshot "files" (files minimum))
     (snapshot "units" (units minimum))
     {
-      name = "minimum-claude には ~/.claude/CLAUDE.md と claude-account (claude-personal)・agent-selector がある";
+      name = "minimum-claude には ~/.claude/CLAUDE.md と claude-account・agent-selector がある";
       ok =
         hasFile minimumClaude ".claude/CLAUDE.md"
         && hasPackage minimumClaude "claude-account"

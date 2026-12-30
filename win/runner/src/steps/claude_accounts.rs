@@ -1,5 +1,5 @@
-//! claude-accounts (order 99): Windows の claude-<名前> (ログインだけを分けて Windows の Claude Code を起こすコマンド。既定の personal・work と、
-//! `claude-account add` で足したアカウント) が使う `%USERPROFILE%\.claude-<名前>\` を用意する。Linux の `nix/scripts/bootstrap-claude-accounts.sh` に当たり、分けるのはログインだけで、
+//! claude-accounts (order 99): Windows の `claude-account.exe` と、`claude-account add` で足したアカウント (`claude-<名前>`) が使う
+//! `%USERPROFILE%\.claude-<名前>\` を用意する。Linux の `nix/scripts/bootstrap-claude-accounts.sh` に当たり、分けるのはログインだけで、
 //! CLAUDE.md・skill・hook・設定・履歴と auto memory は素の claude (`~/.claude`) と同じものを使う (dotfiles-private の
 //! docs/adr/009_claude_account_config_dirs_*・docs/adr/081_win_claude_accounts_*)。
 //!
@@ -45,9 +45,9 @@ use crate::report::Kind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// 既定のアカウントの名前 (Linux の claude.nix の accounts と同じ。名前の規則 `accounts::name_ok` に合うことを試験が見る。Linux の
+/// 既定のアカウントの名前 (Linux の claude.nix の accounts と同じで、今は空。名前の規則 `accounts::name_ok` に合うことを試験が見る。Linux の
 /// claude-accounts.json との突き合わせは tests/claude_parity.rs)
-pub const DEFAULT_ACCOUNTS: [&str; 2] = ["personal", "work"];
+pub const DEFAULT_ACCOUNTS: &[&str] = &[];
 /// 中身を 1 つずつ写す種類 (Linux の bootstrap-claude-accounts.sh の mirrored_kinds と同じ)
 pub const KINDS: [&str; 4] = ["skills", "agents", "commands", "rules"];
 /// `~/.claude` へのファイルの symlink にするもの (Linux の shared_links のうちファイルのもの。projects は junction)
@@ -190,7 +190,7 @@ impl Step for ClaudeAccounts {
             id: STEP_ID,
             // ~/.claude の側を作る手順 (claude-files・claude-skills (50) と hc-skill・herdr-app-skill (98)) の後。初回の apply で全部写せるように
             order: 99,
-            title: "claude-<名前> (既定の personal・work と claude-account add で足したもの) の ~/.claude-<名前> を用意し、claude-<名前>.exe と claude-account.exe を置いてユーザーの PATH に足す (settings.json と CLAUDE.md の symlink は、足りないときだけ UAC の確認が 1 回出る)",
+            title: "claude-account.exe と、claude-account add で足したアカウントの ~/.claude-<名前>・claude-<名前>.exe を用意してユーザーの PATH に足す (settings.json と CLAUDE.md の symlink は、足りないときだけ UAC の確認が 1 回出る)",
             // Windows の Claude Code を入れないホストでは効かない (Nix の表の requires)
             gate: Gate::AllTools(&["windowsClaudeAccounts", "windowsClaudeCode"]),
             ported: true,
@@ -202,10 +202,17 @@ impl Step for ClaudeAccounts {
         let mut out = run_accounts(ctx, mode, &names, true);
         if let Some(e) = registry_error {
             ctx.say(format!("!! {e}"));
+            let done = if DEFAULT_ACCOUNTS.is_empty() {
+                "claude-account.exe と PATH は用意した"
+            } else {
+                "既定は用意した"
+            };
             out.push(
                 Outcome::new(
                     Kind::Manual,
-                    "claude-account の登録の一覧が読めないので、足したアカウントは飛ばした (既定は用意した) → ※ を見て直す",
+                    format!(
+                        "claude-account の登録の一覧が読めないので、足したアカウントは飛ばした ({done}) → ※ を見て直す"
+                    ),
                 )
                 .note(e),
             );
@@ -239,7 +246,7 @@ impl Step for ClaudeAccounts {
 /// 用意するアカウントの名前 (既定のあとに登録を名前の順)。登録が読めなければ既定だけと、わけ
 pub fn account_names(home: &Path) -> (Vec<String>, Option<String>) {
     match Registry::load(&accounts::registry_path(home)) {
-        Ok(r) => (accounts::all_names(&DEFAULT_ACCOUNTS, &r), None),
+        Ok(r) => (accounts::all_names(DEFAULT_ACCOUNTS, &r), None),
         Err(e) => (
             DEFAULT_ACCOUNTS.iter().map(|s| s.to_string()).collect(),
             Some(e),
@@ -286,7 +293,7 @@ pub fn run_accounts(
         let why = format!("コピーの記録を書けない: {} ({e})", record_path.display());
         acc.fail(ctx, why);
     }
-    let links = sync_links(ctx, mode, &mut acc);
+    let links = sync_links(ctx, mode, &mut acc, !names.is_empty());
     let commands = sync_commands(ctx, mode, names, place_manager);
     let mut out = vec![dirs_outcome(mode, &acc.tally, names), links, commands];
     if !acc.tally.skipped.is_empty() {
@@ -497,12 +504,17 @@ fn link_projects(ctx: &mut Ctx, mode: Mode, name: &str, link: &Path, target: &Pa
 
 /// settings.json・CLAUDE.md の symlink の行。apply では張る: 別の先のリンクを外し、1 つ目を直に張ってみて (開発者モード・昇格した会話なら
 /// 通る)、落ちたら全部を 1 回の昇格で張り、最後に読み直して数える。断られた・出せないときは ⚠ (次の apply でまた聞く)。
-fn sync_links(ctx: &mut Ctx, mode: Mode, acc: &mut Acc) -> Outcome {
+fn sync_links(ctx: &mut Ctx, mode: Mode, acc: &mut Acc, has_accounts: bool) -> Outcome {
     const LABEL: &str = "symlink (settings.json・CLAUDE.md)";
     let jobs = std::mem::take(&mut acc.jobs);
     let same = acc.same_links;
     if jobs.is_empty() {
-        return Outcome::new(Kind::Ok, format!("{LABEL}: 同じ {same}"));
+        let text = if same == 0 && !has_accounts {
+            format!("{LABEL}: 対象なし")
+        } else {
+            format!("{LABEL}: 同じ {same}")
+        };
+        return Outcome::new(Kind::Ok, text);
     }
     let relink = jobs.iter().filter(|j| j.relink).count();
     let add = jobs.len() - relink;
@@ -818,10 +830,31 @@ fn sync_commands(ctx: &mut Ctx, mode: Mode, names: &[String], place_manager: boo
 
 /// 薄い dir の行 (junction・写し・`~/.claude` の側のリンク先)。
 fn dirs_outcome(mode: Mode, t: &Tally, accounts: &[String]) -> Outcome {
-    let names: Vec<String> = accounts.iter().map(|n| format!("~/.claude-{n}")).collect();
+    if accounts.is_empty()
+        && t.added == 0
+        && t.updated == 0
+        && t.removed == 0
+        && t.same == 0
+        && t.skipped.is_empty()
+        && t.errors == 0
+    {
+        let mut text = "アカウント dir: 対象なし (claude-account add で追加)".to_string();
+        if matches!(mode, Mode::DryRun { .. }) {
+            text = format!("[dry-run] {text}");
+        }
+        return Outcome::new(Kind::Ok, text);
+    }
+    let label = if accounts.is_empty() {
+        "アカウント dir (対象なし)".to_string()
+    } else {
+        accounts
+            .iter()
+            .map(|n| format!("~/.claude-{n}"))
+            .collect::<Vec<_>>()
+            .join("・")
+    };
     let mut text = format!(
-        "{}: 追加 {} / 更新 {} / 削除 {} / 同じ {} / 飛ばした {}",
-        names.join("・"),
+        "{label}: 追加 {} / 更新 {} / 削除 {} / 同じ {} / 飛ばした {}",
         t.added,
         t.updated,
         t.removed,
@@ -1035,6 +1068,24 @@ mod tests {
             e
         }
 
+        /// 複数アカウントの動作を確かめるため、試験用アカウント (personal・work) を登録した環境
+        fn with_two_accounts() -> Self {
+            let e = Self::new();
+            e.register(&TEST_ACCOUNTS);
+            e
+        }
+
+        fn register(&self, names: &[&str]) {
+            let entries: Vec<String> = names
+                .iter()
+                .map(|n| format!("\"{n}\":{{\"mode\":\"subscription\"}}"))
+                .collect();
+            self.t.write(
+                "home/.config/claude-accounts/accounts.json",
+                &format!("{{\"version\":1,\"accounts\":{{{}}}}}\n", entries.join(",")),
+            );
+        }
+
         fn home(&self) -> PathBuf {
             self.t.path().join("home")
         }
@@ -1097,9 +1148,12 @@ mod tests {
             .unwrap_or_else(|| panic!("{head} の行が無い: {o:?}"))
     }
 
+    const TEST_ACCOUNTS: [&str; 2] = ["personal", "work"];
     const DIRS: &str = "~/.claude-personal・~/.claude-work:";
+    const EMPTY_DIRS: &str = "アカウント dir: 対象なし";
     const LINKS: &str = "symlink (settings.json・CLAUDE.md):";
     const COMMANDS: &str = "コマンド (claude-personal・claude-work・claude-account):";
+    const MANAGER_ONLY_COMMANDS: &str = "コマンド (claude-account):";
 
     fn path_writes(sys: &FakeSys) -> usize {
         sys.calls()
@@ -1139,9 +1193,72 @@ mod tests {
         );
     }
 
+    /// 既定も登録も 0 件の PC でも、claude-account.exe の配置と PATH 登録が壊れず、dirs・symlink 行が自然に出る (UAC も出さない)
+    #[test]
+    fn empty_accounts_places_manager_and_path_without_uac() {
+        let e = Env::new();
+        for mode in [Mode::Check, Mode::DryRun { force: false }] {
+            let sys = e.fake(Uac::Accept);
+            let (o, out) = e.run(mode, &sys);
+            assert_eq!(row(&o, EMPTY_DIRS).kind, Kind::Ok, "{mode:?} {o:?}\n{out}");
+            let links = row(&o, LINKS);
+            assert_eq!(links.kind, Kind::Ok, "{links:?}");
+            assert_eq!(links.text, "symlink (settings.json・CLAUDE.md): 対象なし");
+            let cmds = row(&o, MANAGER_ONLY_COMMANDS);
+            assert_eq!(cmds.kind, Kind::Missing, "{cmds:?}");
+            assert!(cmds.text.contains("置く 1"), "{cmds:?}");
+            assert!(cmds.text.contains("PATH: 足す"), "{cmds:?}");
+            assert_eq!(
+                (mklinks(&sys), elevated(&sys), path_writes(&sys)),
+                (0, 0, 0)
+            );
+            assert!(!e.dir("personal", "").exists());
+            assert!(!e.dir("work", "").exists());
+            assert!(!e.bin(crate::accounts::MANAGER).exists());
+        }
+        let sys = e.fake(Uac::Accept);
+        let (o, out) = e.run(Mode::Apply { force: false }, &sys);
+        assert_eq!(row(&o, EMPTY_DIRS).kind, Kind::Ok, "{o:?}\n{out}");
+        assert_eq!(
+            row(&o, LINKS).text,
+            "symlink (settings.json・CLAUDE.md): 対象なし"
+        );
+        let cmds = row(&o, MANAGER_ONLY_COMMANDS);
+        assert_eq!(cmds.kind, Kind::Ok, "{cmds:?}");
+        assert!(cmds.text.contains("置いた 1"), "{cmds:?}");
+        assert!(cmds.text.contains("PATH: 足した"), "{cmds:?}");
+        assert_eq!(
+            (mklinks(&sys), elevated(&sys), path_writes(&sys)),
+            (0, 0, 1)
+        );
+        assert_eq!(
+            std::fs::read(e.bin(crate::accounts::MANAGER)).unwrap(),
+            b"runner-v1"
+        );
+        assert!(!e.bin("personal").exists());
+        assert!(!e.bin("work").exists());
+        assert!(!e.dir("personal", "").exists());
+        assert!(!e.dir("work", "").exists());
+
+        // 2 回目の check は全部 Ok
+        let sys = e.fake(Uac::Accept);
+        let (o, out) = e.run(Mode::Check, &sys);
+        assert!(o.iter().all(|x| x.kind == Kind::Ok), "{o:?}\n{out}");
+        assert!(
+            row(&o, MANAGER_ONLY_COMMANDS).text.contains("同じ 1"),
+            "{o:?}"
+        );
+        assert!(
+            row(&o, MANAGER_ONLY_COMMANDS)
+                .text
+                .contains("PATH: 入っている"),
+            "{o:?}"
+        );
+    }
+
     #[test]
     fn check_and_dry_run_write_nothing() {
-        let e = Env::new();
+        let e = Env::with_two_accounts();
         for mode in [Mode::Check, Mode::DryRun { force: false }] {
             let sys = e.fake(Uac::Accept);
             let (o, out) = e.run(mode, &sys);
@@ -1165,7 +1282,7 @@ mod tests {
 
     #[test]
     fn apply_builds_thin_dirs() {
-        let e = Env::new();
+        let e = Env::with_two_accounts();
         if !file_symlinks_work(&e.t) {
             return;
         }
@@ -1176,7 +1293,7 @@ mod tests {
         assert!(row(&o, LINKS).text.contains("張った 4"), "{o:?}");
         assert!(!o.iter().any(|x| x.kind == Kind::Manual), "{o:?}");
         assert_eq!(elevated(&sys), 0);
-        for name in DEFAULT_ACCOUNTS {
+        for name in TEST_ACCOUNTS {
             for f in ["settings.json", "CLAUDE.md"] {
                 assert!(
                     same_path(&link_target(&e.dir(name, f)).unwrap(), &e.claude(f)),
@@ -1230,7 +1347,7 @@ mod tests {
 
     #[test]
     fn elevates_once_for_all_accounts() {
-        let e = Env::new();
+        let e = Env::with_two_accounts();
         if !file_symlinks_work(&e.t) {
             return;
         }
@@ -1246,7 +1363,7 @@ mod tests {
             .count();
         assert_eq!(file_mklinks, 1);
         assert!(out.contains("UAC の確認を 1 回出す"), "{out}");
-        for name in DEFAULT_ACCOUNTS {
+        for name in TEST_ACCOUNTS {
             for f in ["settings.json", "CLAUDE.md"] {
                 assert!(same_path(
                     &link_target(&e.dir(name, f)).unwrap(),
@@ -1270,7 +1387,7 @@ mod tests {
         };
         use crate::process::Sys;
         for &(fake, runs) in CASES {
-            let e = Env::new();
+            let e = Env::with_two_accounts();
             // 張る権限の無い環境でも、昇格を打ったか・窓を出したかは確かめる (張れたかは、張れる環境でだけ見る)
             let symlinks = file_symlinks_work(&e.t);
             if fake.is_some() {
@@ -1353,7 +1470,7 @@ mod tests {
 
     #[test]
     fn declined_uac_keeps_the_rest() {
-        let e = Env::new();
+        let e = Env::with_two_accounts();
         let sys = e.fake(Uac::Decline);
         let (o, out) = e.run(Mode::Apply { force: false }, &sys);
         let links = row(&o, LINKS);
@@ -1377,7 +1494,7 @@ mod tests {
 
     #[test]
     fn real_files_are_left_alone() {
-        let e = Env::new();
+        let e = Env::with_two_accounts();
         e.t.write("home/.claude-work/settings.json", "{\"mine\":1}\n");
         e.t.write("home/.claude-work/projects/q/s.jsonl", "{}\n");
         let sys = e.fake(Uac::Decline);
@@ -1410,7 +1527,7 @@ mod tests {
 
     #[test]
     fn skips_an_account_dir_that_links_to_base() {
-        let e = Env::new();
+        let e = Env::with_two_accounts();
         let sys = FakeSys::new(|c| fake_mklink(c).unwrap());
         create_junction(&sys, &e.dir("work", ""), &e.claude("")).unwrap();
         let before: Vec<String> = names(&e.claude(""));
@@ -1447,6 +1564,7 @@ mod tests {
         )
         .unwrap();
         let e = Env::bare(t);
+        e.register(&TEST_ACCOUNTS);
         let sys = e.fake(Uac::Decline);
         let (o, out) = e.run(Mode::Apply { force: false }, &sys);
         let manual = o
@@ -1467,7 +1585,7 @@ mod tests {
 
     #[test]
     fn relinks_a_symlink_to_elsewhere() {
-        let e = Env::new();
+        let e = Env::with_two_accounts();
         if !file_symlinks_work(&e.t) {
             return;
         }
@@ -1494,7 +1612,7 @@ mod tests {
 
     #[test]
     fn prunes_mirrors_gone_from_base() {
-        let e = Env::new();
+        let e = Env::with_two_accounts();
         let sys = e.fake(Uac::Decline);
         e.run(Mode::Apply { force: false }, &sys);
         assert!(is_link(&e.dir("work", "skills/pjp-a")));
@@ -1502,7 +1620,7 @@ mod tests {
         std::fs::remove_file(e.claude("rules/pjp-r.md")).unwrap();
         let (o, out) = e.run(Mode::Apply { force: false }, &sys);
         assert!(row(&o, DIRS).text.contains("削除 4"), "{o:?}\n{out}");
-        for name in DEFAULT_ACCOUNTS {
+        for name in TEST_ACCOUNTS {
             assert!(std::fs::symlink_metadata(e.dir(name, "skills/pjp-a")).is_err());
             assert!(!e.dir(name, "rules/pjp-r.md").exists());
         }
@@ -1516,7 +1634,7 @@ mod tests {
 
     #[test]
     fn creates_base_projects_and_settings() {
-        let e = Env::new();
+        let e = Env::with_two_accounts();
         std::fs::remove_dir_all(e.claude("projects")).unwrap();
         std::fs::remove_file(e.claude("settings.json")).unwrap();
         let sys = e.fake(Uac::Decline);
@@ -1540,6 +1658,7 @@ mod tests {
         let t = TempDir::new("claude-accounts-no-base");
         std::fs::create_dir_all(t.path().join("home")).unwrap();
         let e = Env::bare(t);
+        e.register(&TEST_ACCOUNTS);
         let sys = e.fake(Uac::Decline);
         let (o, _) = e.run(Mode::Apply { force: false }, &sys);
         assert_eq!(o.len(), 1, "{o:?}");
@@ -1628,7 +1747,7 @@ mod tests {
 
     #[test]
     fn places_launchers_and_adds_path() {
-        let e = Env::new();
+        let e = Env::with_two_accounts();
         let sys = e.fake(Uac::Decline);
         let (o, out) = e.run(Mode::Apply { force: false }, &sys);
         let cmds = row(&o, COMMANDS);
@@ -1639,7 +1758,7 @@ mod tests {
             cmds.notes.iter().any(|n| n.contains("新しい端末から効く")),
             "{cmds:?}"
         );
-        for name in DEFAULT_ACCOUNTS.iter().chain(&[crate::accounts::MANAGER]) {
+        for name in TEST_ACCOUNTS.iter().chain(&[crate::accounts::MANAGER]) {
             assert_eq!(std::fs::read(e.bin(name)).unwrap(), b"runner-v1", "{name}");
         }
         let bin_dir = e.local().join("dotfiles").join("bin");
@@ -1657,7 +1776,7 @@ mod tests {
 
     #[test]
     fn rewrites_stale_launchers() {
-        let e = Env::new();
+        let e = Env::with_two_accounts();
         e.t.write(
             "home/AppData/Local/dotfiles/bin/claude-work.exe",
             "runner-v0",
@@ -1678,7 +1797,7 @@ mod tests {
 
     #[test]
     fn unreadable_exe_fails_the_commands_row() {
-        let e = Env::new();
+        let e = Env::with_two_accounts();
         std::fs::remove_file(e.exe()).unwrap();
         let sys = e.fake(Uac::Decline);
         let (o, _) = e.run(Mode::Apply { force: false }, &sys);
@@ -1692,7 +1811,7 @@ mod tests {
     /// PowerShell が 0 で終わっても、読み直して入っていなければ「足した」と言わない (書き込みを止められた registry など)
     #[test]
     fn path_write_that_does_not_stick_fails() {
-        let e = Env::new();
+        let e = Env::with_two_accounts();
         e.sticky.store(false, Ordering::SeqCst);
         let sys = e.fake(Uac::Decline);
         let (o, out) = e.run(Mode::Apply { force: false }, &sys);
@@ -1710,7 +1829,7 @@ mod tests {
     #[test]
     fn skips_links_it_cannot_remove() {
         use std::os::unix::fs::PermissionsExt;
-        let e = Env::new();
+        let e = Env::with_two_accounts();
         let other = e.t.write("home/other.json", "{}\n");
         let work = e.dir("work", "");
         std::fs::create_dir_all(&work).unwrap();
@@ -1760,7 +1879,7 @@ mod tests {
         ));
     }
 
-    /// claude-account add で足したアカウント (登録) も、既定と同じ形に用意し、launcher を置く。管理のコマンドは run_accounts で
+    /// claude-account add で足したアカウント (登録) を用意し、launcher を置く。管理のコマンドは run_accounts で
     /// 1 つのアカウントのぶんだけ流せる (claude-account.exe は置かない)
     #[test]
     fn registered_accounts_are_prepared_too() {
@@ -1774,17 +1893,10 @@ mod tests {
         );
         let sys = e.fake(Uac::NotNeeded);
         let (o, out) = e.run(Mode::Apply { force: false }, &sys);
-        assert_eq!(
-            row(&o, "~/.claude-personal・~/.claude-work・~/.claude-token1:").kind,
-            Kind::Ok,
-            "{o:?}\n{out}"
-        );
-        assert!(row(&o, LINKS).text.contains("張った 6"), "{o:?}");
-        let cmds = row(
-            &o,
-            "コマンド (claude-personal・claude-work・claude-token1・claude-account):",
-        );
-        assert!(cmds.text.contains("置いた 4"), "{cmds:?}");
+        assert_eq!(row(&o, "~/.claude-token1:").kind, Kind::Ok, "{o:?}\n{out}");
+        assert!(row(&o, LINKS).text.contains("張った 2"), "{o:?}");
+        let cmds = row(&o, "コマンド (claude-token1・claude-account):");
+        assert!(cmds.text.contains("置いた 2"), "{cmds:?}");
         for f in ["settings.json", "CLAUDE.md", "projects"] {
             assert!(
                 same_path(&link_target(&e.dir("token1", f)).unwrap(), &e.claude(f)),
@@ -1792,6 +1904,8 @@ mod tests {
             );
         }
         assert_eq!(std::fs::read(e.bin("token1")).unwrap(), b"runner-v1");
+        assert!(!e.dir("personal", "").exists());
+        assert!(!e.dir("work", "").exists());
 
         // 1 つのアカウントだけ (claude-account add の形)
         std::fs::remove_dir_all(e.dir("token1", "")).unwrap();
@@ -1828,9 +1942,9 @@ mod tests {
         assert!(!e.bin(crate::accounts::MANAGER).exists());
     }
 
-    /// 登録の一覧が読めなければ、既定は用意して、⚠ (Manual) の行で知らせる
+    /// 登録の一覧が読めなければ、claude-account.exe と PATH は用意して、⚠ (Manual) の行で知らせる
     #[test]
-    fn broken_registry_keeps_the_defaults() {
+    fn broken_registry_still_places_manager_and_reports_manual() {
         let e = Env::new();
         e.t.write(
             "home/.config/claude-accounts/accounts.json",
@@ -1838,10 +1952,20 @@ mod tests {
         );
         let sys = e.fake(Uac::Decline);
         let (o, out) = e.run(Mode::Apply { force: false }, &sys);
-        assert_eq!(row(&o, DIRS).kind, Kind::Ok, "{o:?}\n{out}");
+        assert_eq!(row(&o, EMPTY_DIRS).kind, Kind::Ok, "{o:?}\n{out}");
+        assert_eq!(
+            row(&o, MANAGER_ONLY_COMMANDS).kind,
+            Kind::Ok,
+            "{o:?}\n{out}"
+        );
         let m = row(&o, "claude-account の登録の一覧が読めない");
         assert_eq!(m.kind, Kind::Manual, "{m:?}");
+        assert!(
+            m.text.contains("claude-account.exe と PATH は用意した"),
+            "{m:?}"
+        );
         assert!(m.notes.iter().any(|n| n.contains("accounts.json")), "{m:?}");
-        assert!(e.dir("work", "projects").exists());
+        assert!(e.bin(crate::accounts::MANAGER).exists());
+        assert!(!e.dir("work", "").exists());
     }
 }

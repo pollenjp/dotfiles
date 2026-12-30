@@ -532,8 +532,8 @@ fn ready_local_windows(
             Login::Missing,
             format!(
                 "子のマシン (local) に claude-{name}.exe がありません (PATH にも {WINDOWS_BIN} にも無い)。次のどちらかをしてから打ち直す:\n  \
-                 - dotfiles apply (手順 claude-accounts) で claude-{name}.exe を置く (既定の personal・work でない名前は、PowerShell で \
-                 claude-account add {name} --mode subscription (か --mode token) を打って足す)\n{other}"
+                 - PowerShell で claude-account add {name} --mode subscription (か --mode token) を打って claude-{name}.exe を置く \
+                 (claude-account.exe が無ければ先に dotfiles apply (手順 claude-accounts))\n{other}"
             ),
         ));
     }
