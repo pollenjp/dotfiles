@@ -413,7 +413,7 @@ func (m *MemoryVSCodeClient) Uninstall(_ context.Context, _, extensionID string)
 	}
 	if len(dependents) > 0 {
 		sort.Strings(dependents)
-		return fmt.Errorf("Cannot uninstall '%s'. '%s' depends on this.", normID, strings.Join(dependents, "', '"))
+		return fmt.Errorf("cannot uninstall '%s': '%s' depends on this", normID, strings.Join(dependents, "', '"))
 	}
 	delete(m.installed, normID)
 	return nil
