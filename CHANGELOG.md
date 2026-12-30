@@ -4,6 +4,21 @@
 
 ## Unreleased
 
+## 2.15.0 — 2026-12-30
+
+**反映のときにすること**
+
+- **Windows (`herdr-app` を使うホスト)**: Windows の PowerShell で `dotfiles --self-update apply` を実行し、`herdr-app check $env:USERPROFILE\.config\herdr-app\mods\pjp-nav-history | Out-String` と `herdr-app status | Out-String` でエラーが無いことを確認してください (#728)。
+- **Linux (`herdr-app` を使うホスト)**: `~/dotfiles/setup --self-update --update` を実行してください (#728)。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません (#728)。
+
+**変わったこと**
+
+- **`herdr-app` でマウスサイドボタン (`back` / `forward`) による Space 単位の会話履歴ナビゲーションを実現する専用 mod `pjp-nav-history` を追加し、`layout:pjp-main` へ常駐組み込みしました (#728)。**
+  - `win/herdr-app/mods/pjp-nav-history/{mod.json,history.js,main.js}`: `place: "none"` の透明・無枠要素に `on_window_mouse_up("back", ...)` / `on_window_mouse_up("forward", ...)` を登録し、`focused()?.space`（ペイン不在時は `spaces()` の `active` 要素）の変化を監視してブラウザ型履歴スタックを管理します。連続クリック時は `inFlight` キュー照合で「進む」履歴を保持し、閉じられた・削除済みの Space は自動スキップします。履歴は `localStorage` (`pjp.navHistory.spaces.v1`) に最大 100 件まで永続化され、`nextCommand()` の `back` / `forward` (`pjp-nav-history.back` / `pjp-nav-history.forward`) にも対応します。
+  - `win/runner/src/steps/herdr_app_pjp_spaces.rs`・`nix/scripts/bootstrap-herdr-app.sh`: `pjp-nav-history` が `place: "none"` で配置されていれば、タブ (`pjp-sidebar-tabs`) の有無によらず `work` 末尾の既存 8px 空行 `work-bottom` へ `nav-history` ブロックを差し込みます（サイドバー外に常時マウントされるため、`Ctrl+Shift+B` でサイドバーを非表示にしても見た目変化 0px で動作します）。`work-bottom` が無い旧版 `main.json` では `work` column 末尾へ `size: { px: 0 }` でフォールバック挿入します。ブロック ID `nav-history` を `LINT.IfChange(nav-history-node-id)` で Windows runner と Linux bootstrap 間で連動させました。
+  - `win/herdr-app/pjp-nav-history.test.mjs`・`.github/workflows/pjp-spaces.yml`・`nix/tests/bootstrap-herdr-app.test.sh`・`win/tofu/modules/base/tests/base.tftest.hcl`・`win/README.md`・`nix/README.md`・`nix/home/options.nix`: テスト・CI・文書を更新しました（OpenTofu テストの mod 数 7 → 8）。
+
 ## 2.14.0 — 2026-12-30
 
 **反映のときにすること**
