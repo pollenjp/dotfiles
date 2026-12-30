@@ -6488,8 +6488,12 @@ pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|a
   space（Orca は `--delete-branch`・`--force` 無しの worktree 削除）を自動片付けする（`escalated` / `blocked` で終わったワーカーは調査用に自動削除せず
   残す）。安全ガードとして、active な占有札・`pjp.asking`（Orca は `comment` の `答え待ち: `）・`working`・`blocked`・生きた子端末・端末住所再利用・
   2 タブ以上やユーザー追加ペイン／使用中シェルのある space を保護し、未操作の初期空シェル 1 枚だけを安全に除外して `space.close` する（ログイン切れ交代
-  `replace` でも同じ初期空シェル除外を適用）。過去バージョンや異常終了で残った孤児ワーカーも `pjp mq prune [<R>] [--terminal <住所>] [--dry-run] [--json]`
-  で同じ安全ガード付きで一括・単体片付けできる
+  `replace` でも同じ初期空シェル除外を適用）。ただし、紐づく全依頼が明示的に `canceled` で終わっており、かつ占有札なし・非 `working`・非 `blocked`・
+  子端末なし等の他安全ガードをすべて満たすワーカーに限り、`pjp.asking` の元の問い文字列を監査ログ（`clear-worker-asking`）に残したうえで自動解除し回収する
+  （`escalated` / `blocked` や未キャンセルのワーカーは従来どおり `pjp.asking` 保護を維持する）。過去バージョンや異常終了で残った孤児ワーカーも含め、
+  `pjp mq prune [<R>] [--terminal <住所>] [--include-asking] [--dry-run] [--json]` で同じ安全ガード付きの一括・単体片付けができる
+  （`--include-asking` 指定時は他安全ガードを維持したまま `pjp.asking` 保護のみを監査ログ付きで解除。未指定で `pjp.asking` 見送りがあれば末尾に案内行を出し、
+  `pjp mq cancel` で release 依頼を取り消した際も紐づく生存ワーカーがあれば片付け案内を出す）
 <!-- dotfiles-ref.LINT.IfChange(mq-mirror) -->
 - **PR ラベル承認ミラーリング（`[mirror]`）**: `enabled = true`（既定 `false`・明示オプトイン。手元設定では `false` への厳格化のみ）のとき、
   ローカルの承認を `<label_prefix>merge`・`<label_prefix>release-train`・`<label_prefix>release-now`（既定の接頭辞 `pjp-mq:`。repo 設定を優先）の
@@ -6552,7 +6556,7 @@ pjp mq wait owner/repo --mine                # 知らせを待つ。終了コー
 pjp mq lease release owner/repo --purpose release         # 番の札を返す（済んだときも、できずに止めるときも）
 pjp mq status [owner/repo] [--compact] [--all] [--json]  # キューの実行順・占有札の作業状況 (URL・CI)・待ち理由 (--compact で簡潔表示、--all で idle も展開)
 pjp mq pause owner/repo                      # 止める（動かすのは resume。遮断器・ワーカー日次カウンタも解除）
-pjp mq prune [owner/repo] [--terminal <住所>] [--dry-run] [--json]  # 完了済み・孤児の release 専用ワーカーを安全ガード付きで片付ける
+pjp mq prune [owner/repo] [--terminal <住所>] [--include-asking] [--dry-run] [--json]  # 完了済み・孤児の release 専用ワーカーを安全ガード付きで片付ける
 pjp mq doctor owner/repo                     # gh・hc・設定を確かめ、効いている設定・ワーカーに使える CLI・ワーカー日次起動回数を出す
 pjp mq graph [owner/repo] [--date YYYY-MM-DD | --days N] [--pr N] [--format html|mermaid|ascii|json] [--out <path>] [--open]  # 意思決定ログをグラフ可視化
 ```

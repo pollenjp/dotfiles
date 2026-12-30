@@ -1,5 +1,6 @@
 //! `pjp mq` の引数と、サブコマンドへの振り分け。
 
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::time::Duration;
 
@@ -81,9 +82,9 @@ pjp mq — 同じ repo の PR の merge と release を、複数の会話から 
          今すぐ 1 手だけ進める。--dry-run は次の 1 手を出すだけ、--nonblocking はほかが進めていれば待たない
   pjp mq pause [<R> | --all] [--reason 文]                   止める (新しい merge・release を始めない)
   pjp mq resume [<R> | --all]              動かす (遮断器を閉じ、release 専用ワーカーの日次起動カウンタもリセットする)
-  pjp mq prune [<R>] [--terminal <住所>] [--dry-run] [--json]
+  pjp mq prune [<R>] [--terminal <住所>] [--include-asking] [--dry-run] [--json]
          完了済み・孤児の release 専用ワーカー端末と space (Orca は worktree) を安全ガード付きで一括片付けする
-         (現行 lease・working・blocked・pjp.asking 付き・ユーザー追加タブ/ペインは保護)
+         (現行 lease・working・blocked・pjp.asking 付き・ユーザー追加タブ/ペインは保護。--include-asking で pjp.asking 保護のみ監査ログ付きで解除)
   pjp mq doctor [<R>]                      gh・hc・常駐・設定・置き場の点検 (<R> を渡すと、効いている設定とワーカー日次起動回数も)
   pjp mq log [<R>] [--date YYYY-MM-DD] [--tail 件数] [--json]    したことの控え
   pjp mq graph [<R>] [--date YYYY-MM-DD | --days N] [--pr N] [--format html|mermaid|ascii|json] [--out <path>] [--open]
@@ -835,6 +836,7 @@ fn cancel(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
         let state = repo.load(&store, now)?;
         let merges = state.pending_merges();
         let releases = state.pending_releases();
+        let release_id_set: BTreeSet<&str> = releases.iter().map(|q| q.id.as_str()).collect();
         // (依頼の id, PR の番号, 承認した会話)
         let pending = merges
             .iter()
@@ -855,6 +857,11 @@ fn cancel(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
         if ids.is_empty() {
             continue;
         }
+        let canceled_release_ids: BTreeSet<String> = ids
+            .iter()
+            .filter(|id| release_id_set.contains(id.as_str()))
+            .cloned()
+            .collect();
         found += ids.len();
         let rec = IntentRecord {
             id: new_id(now),
@@ -871,6 +878,13 @@ fn cancel(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
             notes.extend(go_on(r, &store, &repo));
         }
         crate::labels::sync_for_repo(r, &store, &repo, now);
+        if !canceled_release_ids.is_empty() {
+            notes.extend(crate::worker_cleanup::canceled_worker_hints(
+                r,
+                &repo,
+                &canceled_release_ids,
+            ));
+        }
         for l in notes {
             let _ = writeln!(out, "  {l}");
         }
@@ -1386,7 +1400,11 @@ fn switch(r: &dyn Runner, rest: &[String], out: &mut dyn Write, pause: bool) -> 
 
 // dotfiles-ref.LINT.IfChange(mq-prune-cli)
 fn prune_workers(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
-    let p = Line::read(rest, &["--dry-run", "--json"], &["--terminal"])?;
+    let p = Line::read(
+        rest,
+        &["--dry-run", "--json", "--include-asking"],
+        &["--terminal"],
+    )?;
     p.none_left()?;
     let terminal = p.value("--terminal")?.map(ToOwned::to_owned);
     // dotfiles-ref.LINT.ThenChange(win/herdr-app/mods/pjp-mq-sidebar/main.js:mq-prune-cli)
@@ -1395,6 +1413,7 @@ fn prune_workers(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result
         repo: p.repo.clone(),
         terminal: terminal.clone(),
         dry_run: p.flag("--dry-run"),
+        include_asking: p.flag("--include-asking"),
     };
     let report = crate::worker_cleanup::prune(r, &store, &opts, LOCK_WAIT)?;
     let single_skipped =
@@ -1430,9 +1449,14 @@ fn prune_workers(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result
             ),
             _ => String::new(),
         };
+        let asking_part = match (&c.cleared_asking, report.dry_run) {
+            (Some(_), true) => " (pjp.asking を解除予定)",
+            (Some(_), false) => " (pjp.asking を解除)",
+            (None, _) => "",
+        };
         let _ = writeln!(
             out,
-            "{prefix}{repo_part}: {target} ({}) を{action}{space_part}",
+            "{prefix}{repo_part}: {target} ({}) を{action}{space_part}{asking_part}",
             c.name
         );
     }
@@ -1456,6 +1480,23 @@ fn prune_workers(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result
     }
     if report.cleaned.is_empty() && report.skipped.is_empty() && report.errors.is_empty() {
         let _ = writeln!(out, "{prefix}片付け対象の release 専用ワーカーは無い");
+    }
+    let asking_skipped = report.asking_skipped_count();
+    if !opts.include_asking && asking_skipped > 0 {
+        let mut cmd = String::from("pjp mq prune");
+        if let Some(repo) = &opts.repo {
+            cmd.push(' ');
+            cmd.push_str(&repo.to_string());
+        }
+        if let Some(addr) = &opts.terminal {
+            cmd.push_str(" --terminal ");
+            cmd.push_str(addr);
+        }
+        cmd.push_str(" --include-asking");
+        let _ = writeln!(
+            out,
+            "案内: pjp.asking 付きの見送り ({asking_skipped} 件) も含めて片付けるなら: {cmd}"
+        );
     }
     Ok(if failed { exit::FAILURE } else { exit::OK })
 }

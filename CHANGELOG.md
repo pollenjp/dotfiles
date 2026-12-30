@@ -4,6 +4,40 @@
 
 ## Unreleased
 
+## 2.17.0 — 2026-12-30
+
+**反映のときにすること**
+
+- **Linux / WSL / macOS (`pjp mq` を使うホスト)**: `~/dotfiles/setup --self-update --update`（または `home-manager switch`）を実行し、`pjp-tools`（`pjp-mq`）を更新してください (#729)。
+- **Windows (`pjp mq` を使うホスト)**: merge 後に `pjp-tools-release` workflow の成果物が上がったら、Windows の PowerShell で `dotfiles apply --steps pjp-tools` を実行し、`pjp-mq.exe` を更新してください (#729)。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません (#729)。
+
+**変わったこと**
+
+- **`pjp mq` で明示的に `canceled` となった release 専用ワーカーの `pjp.asking` を監査ログ付きで自動解除・回収できるようにし、`pjp mq prune --include-asking` と `pjp mq cancel` 時の片付け案内を追加しました (#729)。**
+  - `worker_cleanup.rs`: `workers.json` の追跡レコード (`TrackedWorker`) に紐づく全 `intent_ids` が明示的 `canceled` で終わるケース (`all_canceled`) を厳密に判別（空 `intent_ids`・mirror 合成依頼や `released` / `expired` / `withdrawn` / `escalated` / `blocked` の混在は対象外）し、既存の安全ガード（占有札なし・非 `working`・非 `blocked`・生きた子端末なし・Orca の `SelfWorktree` / `OtherTerminals` 保護）をすべて通過した場合のみ、元の問い文字列を監査ログ (`clear-worker-asking`、`reason = "canceled"`) へ write-ahead で記録したうえで `pjp.asking`（Orca は `comment`）を解除し自動回収します（`escalated` / `blocked` や未キャンセル時は従来どおり保護）。
+  - `worker_cleanup.rs`・`cli.rs`: `PruneOptions` / `PruneReport` に `include_asking`、`PruneEntry` に `cleared_asking` を追加し、`pjp mq prune` CLI に `--include-asking` を追加しました（`--dry-run`・`--terminal <addr>`・`--json` に対応し、他の安全ガードを維持したまま `SkipReason::Asking` のみを監査ログ `clear-worker-asking`、`reason = "prune-include-asking"` 付きでバイパス）。未指定・非 `--json` で `SkipReason::Asking` による見送りがある場合は末尾に `pjp mq prune [<R>] [--terminal <addr>] --include-asking` の 1 行案内を出します。`pjp-mq-sidebar` の手動クローズ (`×`) は `pjp.asking` 保護を維持するため変更していません。
+  - `worker_cleanup.rs`・`cli.rs`: `pjp mq cancel` で release 依頼を取り消した直後に、紐づく生存中の release 専用ワーカーを best-effort で確認し、端末名・状態と `pjp mq prune <R> [--terminal <addr>] [--include-asking]` の 1 行案内を出すようにしました。
+  - `nix/README.md`・`pjp mq --help` / `prune --help`・単体 / CLI テストを更新しました。
+
+## 2.16.0 — 2026-12-30
+
+**反映のときにすること**
+
+- **Linux / WSL / macOS (`pjp mq` を使うホスト)**: `~/dotfiles/setup --self-update --update` を実行してください（`pjp` バイナリ更新・未編集テンプレート追従。既存設定と後方互換で追加の手動手順は不要） (#727)。
+- **Windows (`pjp mq` を使うホスト)**: Windows の PowerShell で `dotfiles --self-update apply`（または `dotfiles apply --steps pjp-tools,mq-config`）を実行してください (#727)。
+- 個別 repo で最新 `base` 追従ガードや自動 `update-branch` を外したい場合のみ、対象 repo の `.pjp/mq.toml` の `[merge]` に `require_up_to_date = false` または `auto_update_branch = false` を追記してください (#727)。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません (#727)。
+
+**変わったこと**
+
+- **`pjp mq` に最新 `base` 追従ガード (`require_up_to_date` / `auto_update_branch` / `max_update_branch_attempts`) を追加し、テキスト衝突の無い論理コンフリクトによる既定 branch 事後 CI 破損を防ぎます (#727)。**
+  - `[merge]` に `require_up_to_date`（既定 `true`）・`auto_update_branch`（既定 `true`）・`max_update_branch_attempts`（既定 `3`・許容範囲 `1..=20`）を追加し、組み込み既定で全 repo に有効化しました。広域 `[[defaults]]`（`owner/*`）では `require_up_to_date = false` を禁止し、完全一致（`owner/repo`）と `.pjp/mq.toml` でのみオプトアウトできます。手元キャップは厳格化方向のみ反映されます (`require_up_to_date`: `false → true`、`auto_update_branch`: `true → false`、`max_update_branch_attempts`: より小さい値のみ)。
+  - `observe.rs`: GitHub の `mergeStateStatus == BEHIND` に依存せず、GraphQL `compare` で `headRefOid` が `base` 先端を含むかを直接判定し（`headTarget.oid` 不一致・観測失敗時は fail-closed の `Unknown`）、末尾 commit の親情報と `base` 履歴包含判定 (`base_contains`) を追加しました。
+  - `decide.rs`・`execute.rs`・`store.rs`: `mode = "mechanical"` かつ両フラグ `true` で未追従・競合無し・非 draft・非 fork の通常 PR に対し、`PUT /repos/{owner}/{repo}/pulls/{pr}/update-branch` を `expected_head_sha` つきで同時 1 本に直列実行します（追従済み Ready PR を先行 merge、`delegate` / `shadow`・`auto_update_branch = false`・fork PR は `needs-fix` で返却）。新 `head` は 4 条件すべてを検証できた場合のみ承認を引き継ぎ（ラベル承認ミラーも同経路）、欠ければ `stale-approval` (21) で停止します。状態は `branch_updates.json` へ write-ahead 記録（完了時掃除）し、反映待ち 60 秒・CI 登録ラグ猶予 30 秒（`allow_no_checks = true` でも待機）を設けて、競合 HTTP 422 は遮断器を誤発火させず `needs-fix`、回数上限超過は `escalated` で返します。
+  - `cli.rs`・`cli/status.rs`: `pjp mq doctor` に新 3 項目の実効値・由来・手元厳格化を表示し、`pjp mq status` に更新状態と `--json` フィールド (`approved_head` / `update_branch_attempts`) を追加しました。
+  - `nix/README.md`・`assets/{mq,user-mq}.toml`・単体 / 結合テストを更新し、`LINT.IfChange(mq-up-to-date)` で文書・テンプレート・実装を連動させました。
+
 ## 2.15.0 — 2026-12-30
 
 **反映のときにすること**
