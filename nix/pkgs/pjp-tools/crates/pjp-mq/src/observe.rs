@@ -123,6 +123,18 @@ pub struct MirrorTimeline {
     pub latest_commit_committed_at: Option<Timestamp>,
 }
 
+/// PR の head が base branch の先端 commit を含んでいるか (`confirm_pr_bases` で判定)。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BaseSync {
+    /// 追従済み (`AHEAD` または `IDENTICAL`、または `head_oid == base_head_oid`)。
+    UpToDate,
+    /// 未追従 (`BEHIND` または `DIVERGED`)。
+    Behind,
+    /// 未確認・観測不能 (fail-closed 判定に使う)。
+    #[default]
+    Unknown,
+}
+
 /// 見ている PR 1 つ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrObs {
@@ -134,8 +146,16 @@ pub struct PrObs {
     /// 外部 fork からの PR か (観測不能時は None。fail-closed 判定に使う)。
     pub is_cross_repository: Option<bool>,
     pub base_ref: String,
+    /// `baseRef.target.oid` (base branch の現在の先端 commit。欠落時は None)。
+    pub base_head_oid: Option<String>,
     pub head_ref: String,
     pub head_oid: String,
+    /// PR の head commit (`commits(last:1)`) の OID (GraphQL 整合検証用)。
+    pub head_commit_oid: Option<String>,
+    /// PR の head commit の親 commit 総数 (`parents.totalCount`。2 親厳密検証用)。
+    pub head_parent_count: Option<u64>,
+    /// PR の head commit の親 commit OID (最大 3 件)。
+    pub head_parents: Vec<String>,
     pub head_tree_oid: Option<String>,
     pub mergeable: Mergeable,
     pub merge_state: MergeState,
@@ -150,6 +170,8 @@ pub struct PrObs {
     pub checks_truncated: bool,
     pub labels: Vec<String>,
     pub timeline: MirrorTimeline,
+    /// PR の head が base branch 先端を含むかの判定結果 (`confirm_pr_bases` が埋める)。
+    pub base_sync: BaseSync,
 }
 
 /// 開いている PR (版上げ PR・bot release PR の判定と自動 merge、およびミラー承認の観測に見る)。
@@ -162,8 +184,12 @@ pub struct OpenPr {
     /// 外部 fork からの PR か (観測不能時は None。fail-closed 判定に使う)。
     pub is_cross_repository: Option<bool>,
     pub base_ref: String,
+    pub base_head_oid: Option<String>,
     pub head_ref: String,
     pub head_oid: String,
+    pub head_commit_oid: Option<String>,
+    pub head_parent_count: Option<u64>,
+    pub head_parents: Vec<String>,
     pub head_tree_oid: Option<String>,
     pub mergeable: Mergeable,
     pub merge_state: MergeState,
@@ -176,6 +202,7 @@ pub struct OpenPr {
     pub checks: Vec<CheckObs>,
     pub checks_truncated: bool,
     pub timeline: MirrorTimeline,
+    pub base_sync: BaseSync,
 }
 
 impl OpenPr {
@@ -192,8 +219,12 @@ impl OpenPr {
             is_draft: self.is_draft,
             is_cross_repository: self.is_cross_repository,
             base_ref: self.base_ref.clone(),
+            base_head_oid: self.base_head_oid.clone(),
             head_ref: self.head_ref.clone(),
             head_oid: self.head_oid.clone(),
+            head_commit_oid: self.head_commit_oid.clone(),
+            head_parent_count: self.head_parent_count,
+            head_parents: self.head_parents.clone(),
             head_tree_oid: self.head_tree_oid.clone(),
             mergeable: self.mergeable,
             merge_state: self.merge_state,
@@ -205,6 +236,7 @@ impl OpenPr {
             checks_truncated: self.checks_truncated,
             labels: self.labels.clone(),
             timeline: self.timeline.clone(),
+            base_sync: self.base_sync,
         }
     }
 }
@@ -259,8 +291,12 @@ impl MergedPr {
             is_draft: false,
             is_cross_repository: self.is_cross_repository,
             base_ref: self.base_ref.clone(),
+            base_head_oid: None,
             head_ref: self.head_ref.clone(),
             head_oid: self.head_oid.clone(),
+            head_commit_oid: None,
+            head_parent_count: None,
+            head_parents: Vec::new(),
             head_tree_oid: self.head_tree_oid.clone(),
             mergeable: Mergeable::Unknown,
             merge_state: MergeState::Unknown,
@@ -272,6 +308,7 @@ impl MergedPr {
             checks_truncated: self.head_checks_truncated,
             labels: self.labels.clone(),
             timeline: self.timeline.clone(),
+            base_sync: BaseSync::Unknown,
         }
     }
 }
@@ -336,6 +373,8 @@ pub struct Observation {
     pub contains: BTreeSet<(String, String)>,
     /// 既定の branch が含むと確かめた merge の commit。
     pub default_branch_contains: BTreeSet<String>,
+    /// base branch の履歴に含まれると確かめた組 `(base_ref_name, commit_oid)` (自動 `update-branch` ゼロトラスト第 2 親検証用)。
+    pub base_contains: BTreeSet<(String, String)>,
     /// 観測した workflow run (`workflow-dispatch` / `release_workflow` 使用時のみ取得)。
     pub workflow_runs: Vec<WorkflowRunObs>,
 }
@@ -473,6 +512,26 @@ impl Observation {
         self.head_oid == commit || self.default_branch_contains.contains(commit)
     }
 
+    /// `pr` の base branch の現在の先端 OID (`base_head_oid`、無ければ `base_ref == default_branch` 時の `head_oid`)。
+    pub fn base_oid_for<'a>(&'a self, pr: &'a PrObs) -> Option<&'a str> {
+        pr.base_head_oid
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                (pr.base_ref == self.default_branch && !self.head_oid.is_empty())
+                    .then_some(self.head_oid.as_str())
+            })
+    }
+
+    /// `base_ref` の履歴が `commit` を含むか (自動 `update-branch` ゼロトラスト第 2 親検証用)。
+    pub fn base_branch_contains(&self, base_ref: &str, commit: &str) -> bool {
+        if base_ref == self.default_branch && self.default_branch_has(commit) {
+            return true;
+        }
+        self.base_contains
+            .contains(&(base_ref.to_owned(), commit.to_owned()))
+    }
+
     /// 同名のタグまたは Release が既にあるか。
     pub fn has_tag_or_release(&self, name: &str) -> bool {
         self.tags.iter().any(|t| t.name == name)
@@ -514,7 +573,7 @@ const ROLLUP_EVENTS: [&str; 5] = [
 
 const TIMELINE_FRAGMENT: &str = "fragment MirrorTimeline on PullRequest{timelineItems(last:20,itemTypes:[LABELED_EVENT,HEAD_REF_FORCE_PUSHED_EVENT]){nodes{__typename ... on LabeledEvent{createdAt actor{__typename login} label{name}} ... on HeadRefForcePushedEvent{createdAt}}}}";
 
-const PR_FRAGMENT: &str = "fragment Pr on PullRequest{number url title state isDraft isCrossRepository baseRefName headRefName headRefOid mergeable mergeStateStatus reviewDecision mergedAt mergeCommit{oid} author{__typename login} labels(first:20){nodes{name}} ...MirrorTimeline commits(last:1){nodes{commit{tree{oid} committedDate pushedDate ...Checks}}}}";
+const PR_FRAGMENT: &str = "fragment Pr on PullRequest{number url title state isDraft isCrossRepository baseRefName baseRef{target{oid}} headRefName headRefOid mergeable mergeStateStatus reviewDecision mergedAt mergeCommit{oid} author{__typename login} labels(first:20){nodes{name}} ...MirrorTimeline commits(last:1){nodes{commit{oid parents(first:3){totalCount nodes{oid}} tree{oid} committedDate pushedDate ...Checks}}}}";
 
 /// 観測の問い (GraphQL の要求の本体)。
 pub fn request(repo: &RepoKey, prs: &BTreeSet<u64>) -> Value {
@@ -524,7 +583,7 @@ viewerDefaultMergeMethod mergeCommitAllowed squashMergeAllowed rebaseMergeAllowe
 tags:refs(refPrefix:\"refs/tags/\",first:10,orderBy:{{field:TAG_COMMIT_DATE,direction:DESC}}){{nodes{{...Tag}}}} \
 versions:refs(refPrefix:\"refs/tags/\",query:\".\",first:10,orderBy:{{field:TAG_COMMIT_DATE,direction:DESC}}){{nodes{{...Tag}}}} \
 releases(first:10,orderBy:{{field:CREATED_AT,direction:DESC}}){{nodes{{tagName isDraft isPrerelease}}}} \
-open:pullRequests(states:OPEN,first:20,orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{number url title isDraft isCrossRepository baseRefName headRefName headRefOid mergeable mergeStateStatus reviewDecision author{{__typename login}} labels(first:20){{nodes{{name}}}} ...MirrorTimeline files(first:100){{pageInfo{{hasNextPage}} nodes{{path}}}} commits(last:1){{nodes{{commit{{tree{{oid}} committedDate pushedDate ...Checks}}}}}}}}}} \
+open:pullRequests(states:OPEN,first:20,orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{number url title isDraft isCrossRepository baseRefName baseRef{{target{{oid}}}} headRefName headRefOid mergeable mergeStateStatus reviewDecision author{{__typename login}} labels(first:20){{nodes{{name}}}} ...MirrorTimeline files(first:100){{pageInfo{{hasNextPage}} nodes{{path}}}} commits(last:1){{nodes{{commit{{oid parents(first:3){{totalCount nodes{{oid}}}} tree{{oid}} committedDate pushedDate ...Checks}}}}}}}}}} \
 recentMerged:pullRequests(states:MERGED,first:10,orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{number url title isCrossRepository baseRefName headRefName headRefOid mergedAt author{{__typename login}} labels(first:20){{nodes{{name}}}} ...MirrorTimeline files(first:100){{pageInfo{{hasNextPage}} nodes{{path}}}} commits(last:1){{nodes{{commit{{tree{{oid}} committedDate pushedDate ...Checks}}}}}} mergeCommit{{oid tree{{oid}} parents(first:2){{nodes{{oid tree{{oid}} ...Checks}}}}}}}}}} \
 config:object(expression:\"HEAD:{REPO_CONFIG}\"){{__typename ... on Blob{{text isTruncated}}}}"
     );
@@ -550,7 +609,7 @@ fn compare_request(repo: &RepoKey, pairs: &[(String, String)]) -> Value {
         // GraphQL の文字列は JSON の文字列と同じ書き方で逃がす
         let _ = write!(
             q,
-            "c{i}:ref(qualifiedName:{}){{compare(headRef:{}){{status}}}} ",
+            "c{i}:ref(qualifiedName:{}){{compare(headRef:{}){{status baseTarget{{oid}} headTarget{{oid}}}}}} ",
             json!(qualified_ref),
             json!(commit)
         );
@@ -669,6 +728,206 @@ pub fn confirm(
             if obs.head_oid == *c || known.get(&(obs.head_oid.clone(), c.clone())) == Some(&true) {
                 obs.default_branch_contains.insert(c.clone());
             }
+        }
+    }
+    Ok(())
+}
+
+/// 開いている PR 群について、最新 `base` への追従判定 (`base_sync`) と自動 `update-branch` ゼロトラスト第 2 親検証 (`base_contains`)
+/// を 1 回の GraphQL `compare` バッチで行う。`known` に結果が既にある commit ペアは問い合わせを省く。
+pub fn confirm_pr_bases(
+    r: &dyn Runner,
+    repo: &RepoKey,
+    obs: &mut Observation,
+    check_sync_prs: &BTreeSet<u64>,
+    parent2_targets: &[(String, String, String)],
+    known: &mut Contains,
+) -> Result<()> {
+    enum Ask {
+        PrSync {
+            pr: u64,
+            head_oid: String,
+            base_oid: String,
+        },
+        BaseContains {
+            base_ref: String,
+            base_oid: String,
+            commit_oid: String,
+        },
+    }
+
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    let mut asks: Vec<(usize, Ask)> = Vec::new();
+    let mut pair_index: HashMap<(String, String), usize> = HashMap::new();
+    let mut add_pair = |qref: String, commit: String| -> usize {
+        if let Some(&idx) = pair_index.get(&(qref.clone(), commit.clone())) {
+            return idx;
+        }
+        let idx = pairs.len();
+        pairs.push((qref.clone(), commit.clone()));
+        pair_index.insert((qref, commit), idx);
+        idx
+    };
+
+    // 1. 各 PR の head が base branch 先端を含むか (obs.prs と obs.open_prs の両方を対象にする)
+    let mut sync_targets: Vec<(u64, String, String, String)> = Vec::new();
+    for &pr_num in check_sync_prs {
+        if let Some(p) = obs.prs.get(&pr_num) {
+            if p.state != PrState::Open || p.base_ref.is_empty() || p.head_oid.is_empty() {
+                continue;
+            }
+            if let Some(base_oid) = obs.base_oid_for(p) {
+                sync_targets.push((
+                    pr_num,
+                    p.base_ref.clone(),
+                    base_oid.to_owned(),
+                    p.head_oid.clone(),
+                ));
+            }
+        } else if let Some(p) = obs.open_prs.iter().find(|o| o.number == pr_num) {
+            if p.base_ref.is_empty() || p.head_oid.is_empty() {
+                continue;
+            }
+            let base_oid = p
+                .base_head_oid
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    (p.base_ref == obs.default_branch && !obs.head_oid.is_empty())
+                        .then_some(obs.head_oid.as_str())
+                });
+            if let Some(base_oid) = base_oid {
+                sync_targets.push((
+                    pr_num,
+                    p.base_ref.clone(),
+                    base_oid.to_owned(),
+                    p.head_oid.clone(),
+                ));
+            }
+        }
+    }
+
+    let mut sync_results: BTreeMap<u64, BaseSync> = BTreeMap::new();
+    for (pr_num, base_ref, base_oid, head_oid) in sync_targets {
+        if head_oid == base_oid {
+            sync_results.insert(pr_num, BaseSync::UpToDate);
+        } else if let Some(&yes) = known.get(&(head_oid.clone(), base_oid.clone())) {
+            sync_results.insert(
+                pr_num,
+                if yes {
+                    BaseSync::UpToDate
+                } else {
+                    BaseSync::Behind
+                },
+            );
+        } else {
+            let idx = add_pair(format!("refs/heads/{base_ref}"), head_oid.clone());
+            asks.push((
+                idx,
+                Ask::PrSync {
+                    pr: pr_num,
+                    head_oid,
+                    base_oid,
+                },
+            ));
+        }
+    }
+
+    // 2. ゼロトラスト第 2 親検証: base_ref が parent2_oid を含むか
+    for (base_ref, base_oid, commit_oid) in parent2_targets {
+        if base_ref.is_empty() || base_oid.is_empty() || commit_oid.is_empty() {
+            continue;
+        }
+        if commit_oid == base_oid
+            || known.get(&(base_oid.clone(), commit_oid.clone())) == Some(&true)
+        {
+            obs.base_contains
+                .insert((base_ref.clone(), commit_oid.clone()));
+        } else if known.get(&(base_oid.clone(), commit_oid.clone())) == Some(&false) {
+            // 既に base 履歴外と確定済み
+        } else {
+            let idx = add_pair(format!("refs/heads/{base_ref}"), commit_oid.clone());
+            asks.push((
+                idx,
+                Ask::BaseContains {
+                    base_ref: base_ref.clone(),
+                    base_oid: base_oid.clone(),
+                    commit_oid: commit_oid.clone(),
+                },
+            ));
+        }
+    }
+
+    if !pairs.is_empty() {
+        let data = graphql(r, repo, &compare_request(repo, &pairs))?;
+        for (idx, ask) in asks {
+            let cmp = &data[format!("c{idx}")]["compare"];
+            let Some(status) = cmp["status"].as_str() else {
+                continue;
+            };
+            let observed_base = cmp["baseTarget"]["oid"].as_str().filter(|s| !s.is_empty());
+            let observed_head = cmp["headTarget"]["oid"].as_str().filter(|s| !s.is_empty());
+            match ask {
+                Ask::PrSync {
+                    pr,
+                    head_oid,
+                    base_oid,
+                } => {
+                    if observed_head.is_some_and(|ht| ht != head_oid) {
+                        continue;
+                    }
+                    // base ref (refs/heads/<base_ref>) に対して headRef (pr.head_oid) が AHEAD / IDENTICAL なら追従済み
+                    let up_to_date = matches!(status, "AHEAD" | "IDENTICAL");
+                    sync_results.insert(
+                        pr,
+                        if up_to_date {
+                            BaseSync::UpToDate
+                        } else {
+                            BaseSync::Behind
+                        },
+                    );
+                    if let Some(bt) = observed_base {
+                        known.insert((head_oid.clone(), bt.to_owned()), up_to_date);
+                        if bt == base_oid || up_to_date {
+                            known.insert((head_oid, base_oid), up_to_date);
+                        }
+                    } else {
+                        known.insert((head_oid, base_oid), up_to_date);
+                    }
+                }
+                Ask::BaseContains {
+                    base_ref,
+                    base_oid,
+                    commit_oid,
+                } => {
+                    if observed_head.is_some_and(|ht| ht != commit_oid) {
+                        continue;
+                    }
+                    // base ref に対して headRef (parent2) が BEHIND / IDENTICAL なら base 履歴上にある
+                    let in_base = matches!(status, "BEHIND" | "IDENTICAL");
+                    if in_base {
+                        obs.base_contains
+                            .insert((base_ref.clone(), commit_oid.clone()));
+                    }
+                    if let Some(bt) = observed_base {
+                        known.insert((bt.to_owned(), commit_oid.clone()), in_base);
+                        if bt == base_oid {
+                            known.insert((base_oid, commit_oid), in_base);
+                        }
+                    } else {
+                        known.insert((base_oid, commit_oid), in_base);
+                    }
+                }
+            }
+        }
+    }
+
+    for (pr_num, sync) in sync_results {
+        if let Some(p) = obs.prs.get_mut(&pr_num) {
+            p.base_sync = sync;
+        }
+        if let Some(p) = obs.open_prs.iter_mut().find(|o| o.number == pr_num) {
+            p.base_sync = sync;
         }
     }
     Ok(())
@@ -825,7 +1084,9 @@ pub fn parse(root: &Value) -> Result<Observation> {
     }
     for p in nodes(&v["open"]) {
         let last_commit = nodes(&p["commits"]).next().unwrap_or(&Value::Null);
-        let (checks, checks_truncated) = parse_checks(&last_commit["commit"]);
+        let commit_obj = &last_commit["commit"];
+        let (checks, checks_truncated) = parse_checks(commit_obj);
+        let (head_commit_oid, head_parent_count, head_parents) = parse_commit_parents(commit_obj);
         obs.open_prs.push(OpenPr {
             number: p["number"].as_u64().ok_or_else(|| need("PR の番号"))?,
             url: text(&p["url"]).unwrap_or_default(),
@@ -833,9 +1094,13 @@ pub fn parse(root: &Value) -> Result<Observation> {
             is_draft: p["isDraft"].as_bool().unwrap_or(false),
             is_cross_repository: p["isCrossRepository"].as_bool(),
             base_ref: text(&p["baseRefName"]).unwrap_or_default(),
+            base_head_oid: text(&p["baseRef"]["target"]["oid"]),
             head_ref: text(&p["headRefName"]).unwrap_or_default(),
             head_oid: text(&p["headRefOid"]).unwrap_or_default(),
-            head_tree_oid: text(&last_commit["commit"]["tree"]["oid"]),
+            head_commit_oid,
+            head_parent_count,
+            head_parents,
+            head_tree_oid: text(&commit_obj["tree"]["oid"]),
             mergeable: parse_mergeable(&p["mergeable"]),
             merge_state: parse_merge_state(&p["mergeStateStatus"]),
             review: parse_review(&p["reviewDecision"]),
@@ -850,6 +1115,7 @@ pub fn parse(root: &Value) -> Result<Observation> {
             checks,
             checks_truncated,
             timeline: parse_timeline(p, last_commit),
+            base_sync: BaseSync::Unknown,
         });
     }
     for p in nodes(&v["recentMerged"]) {
@@ -1072,9 +1338,21 @@ fn parse_timeline(pr: &Value, last_commit: &Value) -> MirrorTimeline {
     }
 }
 
+fn parse_commit_parents(commit: &Value) -> (Option<String>, Option<u64>, Vec<String>) {
+    let oid = text(&commit["oid"]);
+    let parents_obj = &commit["parents"];
+    let count = parents_obj["totalCount"].as_u64();
+    let parents: Vec<String> = nodes(parents_obj)
+        .filter_map(|par| text(&par["oid"]))
+        .collect();
+    (oid, count, parents)
+}
+
 fn parse_pr(p: &Value) -> Option<PrObs> {
     let last_commit = nodes(&p["commits"]).next().unwrap_or(&Value::Null);
-    let (checks, checks_truncated) = parse_checks(&last_commit["commit"]);
+    let commit_obj = &last_commit["commit"];
+    let (checks, checks_truncated) = parse_checks(commit_obj);
+    let (head_commit_oid, head_parent_count, head_parents) = parse_commit_parents(commit_obj);
     Some(PrObs {
         number: p["number"].as_u64()?,
         url: text(&p["url"]).unwrap_or_default(),
@@ -1087,9 +1365,13 @@ fn parse_pr(p: &Value) -> Option<PrObs> {
         is_draft: p["isDraft"].as_bool().unwrap_or(false),
         is_cross_repository: p["isCrossRepository"].as_bool(),
         base_ref: text(&p["baseRefName"]).unwrap_or_default(),
+        base_head_oid: text(&p["baseRef"]["target"]["oid"]),
         head_ref: text(&p["headRefName"]).unwrap_or_default(),
         head_oid: text(&p["headRefOid"])?,
-        head_tree_oid: text(&last_commit["commit"]["tree"]["oid"]),
+        head_commit_oid,
+        head_parent_count,
+        head_parents,
+        head_tree_oid: text(&commit_obj["tree"]["oid"]),
         mergeable: parse_mergeable(&p["mergeable"]),
         merge_state: parse_merge_state(&p["mergeStateStatus"]),
         review: parse_review(&p["reviewDecision"]),
@@ -1102,6 +1384,7 @@ fn parse_pr(p: &Value) -> Option<PrObs> {
             .filter_map(|l| text(&l["name"]))
             .collect(),
         timeline: parse_timeline(p, last_commit),
+        base_sync: BaseSync::Unknown,
     })
 }
 
@@ -2299,5 +2582,117 @@ mod tests {
             "release-please[bot]".to_owned(),
         ]);
         assert_eq!(bot_obs.open_bot_release_prs(&bot_allowed_cfg).len(), 1);
+    }
+
+    #[test]
+    fn pr_base_sync_and_parent2_ancestry_compare_and_cache() {
+        let v = request(&repo(), &prs(&[12]));
+        let q = v["query"].as_str().unwrap();
+        for want in [
+            "baseRef{target{oid}}",
+            "parents(first:3){totalCount nodes{oid}}",
+        ] {
+            assert!(q.contains(want), "{want}: {q}");
+        }
+
+        // baseRef.target.oid と head commit の 2 親パース
+        let mut a = answer();
+        let p1 = "1".repeat(40);
+        let p2 = "2".repeat(40);
+        let base_oid = "f".repeat(40);
+        a["pr_12"]["baseRef"] = json!({"target": {"oid": base_oid}});
+        a["pr_12"]["commits"]["nodes"][0]["commit"]["oid"] = json!("a".repeat(40));
+        a["pr_12"]["commits"]["nodes"][0]["commit"]["parents"] = json!({
+            "totalCount": 2,
+            "nodes": [{"oid": p1}, {"oid": p2}]
+        });
+        let mut obs = parse(&a).unwrap();
+        assert_eq!(
+            obs.prs[&12].base_head_oid.as_deref(),
+            Some(base_oid.as_str())
+        );
+        assert_eq!(obs.prs[&12].head_parent_count, Some(2));
+        assert_eq!(obs.prs[&12].head_parents, [p1.clone(), p2.clone()]);
+        assert_eq!(obs.prs[&12].base_sync, BaseSync::Unknown);
+
+        // compare: AHEAD -> UpToDate, BEHIND (parent2) -> base_contains に登録
+        let f = Fake::new({
+            let base_oid = base_oid.clone();
+            let p2 = p2.clone();
+            move |argv| {
+                let q = argv.last().unwrap();
+                assert!(q.contains("headTarget{oid}"), "{q}");
+                ok(&json!({
+                    "data": {
+                        "repository": {
+                            "c0": {"compare": {"status": "AHEAD", "baseTarget": {"oid": base_oid}, "headTarget": {"oid": "a".repeat(40)}}},
+                            "c1": {"compare": {"status": "BEHIND", "baseTarget": {"oid": base_oid}, "headTarget": {"oid": p2}}},
+                        }
+                    }
+                })
+                .to_string())
+            }
+        });
+        let mut known = Contains::new();
+        confirm_pr_bases(
+            &f,
+            &repo(),
+            &mut obs,
+            &prs(&[12]),
+            &[("main".to_owned(), base_oid.clone(), p2.clone())],
+            &mut known,
+        )
+        .unwrap();
+        assert_eq!(obs.prs[&12].base_sync, BaseSync::UpToDate);
+        assert!(obs.base_branch_contains("main", &p2));
+        assert_eq!(f.calls().len(), 1);
+
+        // 2 回目はキャッシュから解決し、GraphQL を呼ばない
+        let mut obs2 = parse(&a).unwrap();
+        confirm_pr_bases(
+            &f,
+            &repo(),
+            &mut obs2,
+            &prs(&[12]),
+            &[("main".to_owned(), base_oid.clone(), p2.clone())],
+            &mut known,
+        )
+        .unwrap();
+        assert_eq!(obs2.prs[&12].base_sync, BaseSync::UpToDate);
+        assert!(obs2.base_branch_contains("main", &p2));
+        assert_eq!(f.calls().len(), 1);
+
+        // DIVERGED -> Behind, headTarget 不一致 -> fail-closed (Unknown / base_contains に入らない)
+        let mut obs3 = parse(&a).unwrap();
+        let evil = "9".repeat(40);
+        let f_div = Fake::new({
+            let base_oid = base_oid.clone();
+            move |_| {
+                ok(&json!({
+                    "data": {
+                        "repository": {
+                            "c0": {"compare": {"status": "DIVERGED", "baseTarget": {"oid": base_oid}, "headTarget": {"oid": "a".repeat(40)}}},
+                            "c1": {"compare": {"status": "IDENTICAL", "baseTarget": {"oid": base_oid}, "headTarget": {"oid": base_oid}}},
+                        }
+                    }
+                })
+                .to_string())
+            }
+        });
+        let mut known2 = Contains::new();
+        confirm_pr_bases(
+            &f_div,
+            &repo(),
+            &mut obs3,
+            &prs(&[12]),
+            &[("main".to_owned(), base_oid, evil.clone())],
+            &mut known2,
+        )
+        .unwrap();
+        assert_eq!(obs3.prs[&12].base_sync, BaseSync::Behind);
+        assert!(
+            !obs3.base_branch_contains("main", &evil),
+            "headTarget.oid 不一致の偽 IDENTICAL は拒否する"
+        );
     }
 }

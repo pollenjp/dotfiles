@@ -647,6 +647,98 @@ impl TrackedWorker {
     }
 }
 
+/// 自動 `update-branch` による 1 PR の承認引き継ぎ・試行回数追跡状態 (`branch_updates.json`)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchUpdateRecord {
+    pub pr: u64,
+    /// ユーザーが最初に承認した元の `head` SHA (再承認で `m.head` が替わったら別承認として破棄する)。
+    pub approved_head: String,
+    /// 最新の検証済み有効 `head` SHA (最初は `approved_head` と同じ。ゼロトラスト検証を通った自動追従 commit ごとに進む)。
+    pub accepted_head: String,
+    /// 承認から現在までの追従チェーン (`[approved_head, head_1, ..., accepted_head]`)。
+    pub head_chain: Vec<String>,
+    /// これまで実行した自動 `update-branch` の試行回数。
+    pub attempts: u32,
+    /// 最後に `update-branch` API を叩いた時刻。
+    pub last_updated_at: Timestamp,
+    /// 直近の `update-branch` 呼び出し時の `expected_head_sha` (呼び出し直後、GitHub 観測が新 `head` へ切り替わるまでの待機・検証用)。
+    pub pending_from_head: Option<String>,
+    /// 新 `head` への切り替わりを最初に観測した時刻 (CI 登録ラグの最低 settle 猶予の起算点)。
+    pub new_head_seen_at: Option<Timestamp>,
+    /// `update-branch` 呼び出し時に期待した対象 `base` の OID (監査・デバッグ用)。
+    pub target_base_oid: Option<String>,
+}
+
+impl BranchUpdateRecord {
+    pub fn to_json(&self) -> Value {
+        let mut v = json!({
+            "pr": self.pr,
+            "approved_head": self.approved_head,
+            "accepted_head": self.accepted_head,
+            "head_chain": self.head_chain,
+            "attempts": self.attempts,
+            "last_updated_at": iso(self.last_updated_at),
+        });
+        if let Some(p) = &self.pending_from_head {
+            v["pending_from_head"] = json!(p);
+        }
+        if let Some(t) = self.new_head_seen_at {
+            v["new_head_seen_at"] = json!(iso(t));
+        }
+        if let Some(b) = &self.target_base_oid {
+            v["target_base_oid"] = json!(b);
+        }
+        v
+    }
+
+    pub fn from_json(v: &Value) -> Option<Self> {
+        let pr = v["pr"].as_u64()?;
+        let approved_head = v["approved_head"]
+            .as_str()
+            .filter(|s| is_full_sha(s))?
+            .to_owned();
+        let accepted_head = v["accepted_head"]
+            .as_str()
+            .filter(|s| is_full_sha(s))?
+            .to_owned();
+        let head_chain: Vec<String> = v["head_chain"]
+            .as_array()?
+            .iter()
+            .map(|x| x.as_str().filter(|s| is_full_sha(s)).map(ToOwned::to_owned))
+            .collect::<Option<Vec<String>>>()?;
+        if head_chain.first().map(String::as_str) != Some(approved_head.as_str())
+            || head_chain.last().map(String::as_str) != Some(accepted_head.as_str())
+        {
+            return None;
+        }
+        let attempts = u32::try_from(v["attempts"].as_u64()?).ok()?;
+        let last_updated_at = parse_time(v["last_updated_at"].as_str()?).ok()?;
+        let pending_from_head = match v.get("pending_from_head") {
+            None | Some(Value::Null) => None,
+            Some(p) => Some(p.as_str().filter(|s| is_full_sha(s))?.to_owned()),
+        };
+        let new_head_seen_at = match v.get("new_head_seen_at") {
+            None | Some(Value::Null) => None,
+            Some(t) => Some(parse_time(t.as_str()?).ok()?),
+        };
+        let target_base_oid = match v.get("target_base_oid") {
+            None | Some(Value::Null) => None,
+            Some(b) => Some(b.as_str().filter(|s| is_full_sha(s))?.to_owned()),
+        };
+        Some(Self {
+            pr,
+            approved_head,
+            accepted_head,
+            head_chain,
+            attempts,
+            last_updated_at,
+            pending_from_head,
+            new_head_seen_at,
+            target_base_oid,
+        })
+    }
+}
+
 /// 占有札 (`lease.json`。repo に 1 枚)。期限が過ぎれば無いのと同じ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lease {
@@ -1273,6 +1365,11 @@ impl ReleaseStrategy {
     }
 }
 
+/// 自動 `update-branch` の試行回数上限の既定。
+pub const DEFAULT_MAX_UPDATE_BRANCH_ATTEMPTS: u32 = 3;
+/// 自動 `update-branch` の試行回数上限として許す最大値。
+const MAX_UPDATE_BRANCH_ATTEMPTS: i64 = 20;
+
 /// merge の設定 (`[merge]`)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeConfig {
@@ -1287,6 +1384,12 @@ pub struct MergeConfig {
     pub approval_ttl_seconds: i64,
     /// 機械 merge を許す PR 作成者の login 一覧 (None = 無制限、Some([]) = 全員拒否、ASCII 小文字正規化済み)。
     pub allowed_pr_authors: Option<Vec<String>>,
+    /// PR が base branch の先端 commit を含んでいないと merge しないか (既定 true)。
+    pub require_up_to_date: bool,
+    /// `mode = "mechanical"` かつ `require_up_to_date = true` のとき、自動で GitHub の `update-branch` API を呼んで最新 base を取り込むか (既定 true)。
+    pub auto_update_branch: bool,
+    /// 自動 `update-branch` の試行回数上限 (既定 3。1〜20)。
+    pub max_update_branch_attempts: u32,
 }
 
 impl MergeConfig {
@@ -1577,6 +1680,9 @@ impl Default for MqConfig {
                 allow_no_checks: false,
                 approval_ttl_seconds: 21_600,
                 allowed_pr_authors: None,
+                require_up_to_date: true,
+                auto_update_branch: true,
+                max_update_branch_attempts: DEFAULT_MAX_UPDATE_BRANCH_ATTEMPTS,
             },
             release: ReleaseConfig {
                 strategy: ReleaseStrategy::Ai,
@@ -1607,13 +1713,16 @@ impl Default for MqConfig {
 }
 
 /// `[merge]` に書けるキー。
-const MERGE_KEYS: [&str; 6] = [
+const MERGE_KEYS: [&str; 9] = [
     "mode",
     "method",
     "advisory_checks",
     "allow_no_checks",
     "approval_ttl_seconds",
     "allowed_pr_authors",
+    "require_up_to_date",
+    "auto_update_branch",
+    "max_update_branch_attempts",
 ];
 /// `[release]` に書けるキー (`worker` はサブテーブル `[release.worker]`)。
 const RELEASE_KEYS: [&str; 14] = [
@@ -1660,6 +1769,9 @@ struct Layer {
     allow_no_checks: Option<bool>,
     approval_ttl_seconds: Option<i64>,
     merge_allowed_pr_authors: Option<Vec<String>>,
+    require_up_to_date: Option<bool>,
+    auto_update_branch: Option<bool>,
+    max_update_branch_attempts: Option<u32>,
     strategy: Option<ReleaseStrategy>,
     debounce_seconds: Option<i64>,
     max_hold_seconds: Option<i64>,
@@ -1817,6 +1929,19 @@ fn daily_limit_num(t: &toml::Table, at: &str, key: &str) -> Result<Option<u32>> 
                 .filter(|n| (0..=MAX_WORKER_DAILY_LIMIT).contains(n))
                 .and_then(|n| u32::try_from(n).ok())
                 .ok_or_else(|| bad_value(at, key, &format!(" 0〜{MAX_WORKER_DAILY_LIMIT} の整数")))
+        })
+        .transpose()
+}
+
+fn update_attempts_num(t: &toml::Table, at: &str, key: &str) -> Result<Option<u32>> {
+    t.get(key)
+        .map(|v| {
+            v.as_integer()
+                .filter(|n| (1..=MAX_UPDATE_BRANCH_ATTEMPTS).contains(n))
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or_else(|| {
+                    bad_value(at, key, &format!(" 1〜{MAX_UPDATE_BRANCH_ATTEMPTS} の整数"))
+                })
         })
         .transpose()
 }
@@ -2038,6 +2163,10 @@ impl Layer {
             out.allow_no_checks = flag(m, at, "allow_no_checks")?;
             out.approval_ttl_seconds = seconds(m, at, "approval_ttl_seconds")?;
             out.merge_allowed_pr_authors = pr_author_list(m, at, "allowed_pr_authors")?;
+            out.require_up_to_date = flag(m, at, "require_up_to_date")?;
+            out.auto_update_branch = flag(m, at, "auto_update_branch")?;
+            out.max_update_branch_attempts =
+                update_attempts_num(m, at, "max_update_branch_attempts")?;
         }
         if let Some(r) = sub(t, at, "release")? {
             let at = &format!("{at} の [release]");
@@ -2128,13 +2257,16 @@ pub const REPO_CONFIG: &str = ".pjp/mq.toml";
 pub const BUILTIN_ORIGIN: &str = "組み込み既定";
 
 /// 設定の全部のキー (表示の順)。
-const ALL_CONFIG_KEYS: [&str; 32] = [
+const ALL_CONFIG_KEYS: [&str; 35] = [
     "merge.mode",
     "merge.method",
     "merge.advisory_checks",
     "merge.allow_no_checks",
     "merge.approval_ttl_seconds",
     "merge.allowed_pr_authors",
+    "merge.require_up_to_date",
+    "merge.auto_update_branch",
+    "merge.max_update_branch_attempts",
     "release.strategy",
     "release.debounce_seconds",
     "release.max_hold_seconds",
@@ -2163,10 +2295,13 @@ const ALL_CONFIG_KEYS: [&str; 32] = [
     "mirror.allowed_actors",
 ];
 
-/// `doctor` で常に出す基本 5 キー。
-const CORE_ORIGIN_KEYS: [&str; 5] = [
+/// `doctor` で常に出す基本 8 キー。
+const CORE_ORIGIN_KEYS: [&str; 8] = [
     "merge.mode",
     "merge.approval_ttl_seconds",
+    "merge.require_up_to_date",
+    "merge.auto_update_branch",
+    "merge.max_update_branch_attempts",
     "release.strategy",
     "release.debounce_seconds",
     "release.max_hold_seconds",
@@ -2208,6 +2343,18 @@ fn overlay_layer(
     if let Some(v) = &l.merge_allowed_pr_authors {
         c.merge.allowed_pr_authors = Some(v.clone());
         mark("merge.allowed_pr_authors");
+    }
+    if let Some(v) = l.require_up_to_date {
+        c.merge.require_up_to_date = v;
+        mark("merge.require_up_to_date");
+    }
+    if let Some(v) = l.auto_update_branch {
+        c.merge.auto_update_branch = v;
+        mark("merge.auto_update_branch");
+    }
+    if let Some(v) = l.max_update_branch_attempts {
+        c.merge.max_update_branch_attempts = v;
+        mark("merge.max_update_branch_attempts");
     }
     if let Some(v) = l.strategy {
         c.release.strategy = v;
@@ -2520,6 +2667,11 @@ fn validate_default_layer(
         if l.advisory_checks.is_some() {
             return Err(Error::config(format!(
                 "{at} (広域 owner/*) では merge.advisory_checks を設定できません"
+            )));
+        }
+        if l.require_up_to_date == Some(false) {
+            return Err(Error::config(format!(
+                "{at} (広域 owner/*) では merge.require_up_to_date = false を設定できません (完全一致 owner/repo か repo の {REPO_CONFIG} で指定する)"
             )));
         }
         if let Some(s) = l.strategy
@@ -3407,6 +3559,37 @@ fn tighten(
             &mut loose,
             &mut record_tight,
         );
+    }
+    match l.require_up_to_date {
+        Some(false) if c.merge.require_up_to_date => loose(
+            "merge.require_up_to_date = false",
+            "repo は最新 base への追従を必須にしている",
+        ),
+        Some(true) if !c.merge.require_up_to_date => {
+            c.merge.require_up_to_date = true;
+            record_tight("merge.require_up_to_date", "false → true".to_owned());
+        }
+        _ => {}
+    }
+    match l.auto_update_branch {
+        Some(true) if !c.merge.auto_update_branch => loose(
+            "merge.auto_update_branch = true",
+            "repo は自動 update-branch を使わない",
+        ),
+        Some(false) if c.merge.auto_update_branch => {
+            c.merge.auto_update_branch = false;
+            record_tight("merge.auto_update_branch", "true → false".to_owned());
+        }
+        _ => {}
+    }
+    if let Some(n) = l.max_update_branch_attempts {
+        if n > c.merge.max_update_branch_attempts {
+            loose("merge.max_update_branch_attempts", "repo の上限より大きい");
+        } else if n < c.merge.max_update_branch_attempts {
+            let prev = c.merge.max_update_branch_attempts;
+            c.merge.max_update_branch_attempts = n;
+            record_tight("merge.max_update_branch_attempts", format!("{prev} → {n}"));
+        }
     }
     match l.strategy {
         Some(s) if s == c.release.strategy => {}
@@ -7010,5 +7193,197 @@ allowed_pr_authors = ["alice"]
         assert!(got_bot.release.bot_pr_labels.is_empty());
         assert!(got_bot.release.bot_pr_labels_denied);
         assert_eq!(bot_notes.len(), 1, "{bot_notes:?}");
+    }
+
+    #[test]
+    fn up_to_date_config_defaults_validation_defaults_rules_and_tightening() {
+        let repo = RepoKey::parse("example-user/demo-app").unwrap();
+        let meta = RepoMeta {
+            visibility: Some(RepoVisibility::Public),
+            is_fork: Some(false),
+        };
+
+        // 1. 組み込み既定値が ON (true / true / 3)
+        let def = repo_config(None).unwrap();
+        assert!(def.merge.require_up_to_date);
+        assert!(def.merge.auto_update_branch);
+        assert_eq!(def.merge.max_update_branch_attempts, 3);
+
+        // 2. 個別 repo の .pjp/mq.toml で外せる・上限を変えられる
+        let opt_out = repo_config(Some(
+            "schema = 1\n[merge]\nrequire_up_to_date = false\nauto_update_branch = false\nmax_update_branch_attempts = 5\n",
+        ))
+        .unwrap();
+        assert!(!opt_out.merge.require_up_to_date);
+        assert!(!opt_out.merge.auto_update_branch);
+        assert_eq!(opt_out.merge.max_update_branch_attempts, 5);
+
+        // 3. 範囲・型検証エラー
+        for bad in [
+            "schema = 1\n[merge]\nrequire_up_to_date = \"yes\"\n",
+            "schema = 1\n[merge]\nauto_update_branch = 1\n",
+            "schema = 1\n[merge]\nmax_update_branch_attempts = 0\n",
+            "schema = 1\n[merge]\nmax_update_branch_attempts = 21\n",
+            "schema = 1\n[merge]\nmax_update_branch_attempts = -1\n",
+            "schema = 1\n[merge]\nmax_update_branch_attempts = \"3\"\n",
+        ] {
+            assert!(repo_config(Some(bad)).is_err(), "拒否するべき: {bad}");
+        }
+
+        // 4. [[defaults]] 広域ルールでは require_up_to_date = false を禁止、完全一致ルールでは許可
+        let wide_bad = UserConfig::parse(
+            "schema = 1\n[[defaults]]\nmatch = [\"example-user/*\"]\n[defaults.merge]\nrequire_up_to_date = false\n",
+            "mq.toml",
+        );
+        assert!(
+            wide_bad
+                .unwrap_err()
+                .message()
+                .contains("merge.require_up_to_date = false")
+        );
+
+        let wide_ok = UserConfig::parse(
+            "schema = 1\n[[defaults]]\nname = \"wide\"\nmatch = [\"example-user/*\"]\n[defaults.merge]\nrequire_up_to_date = true\nauto_update_branch = false\nmax_update_branch_attempts = 2\n",
+            "mq.toml",
+        )
+        .unwrap();
+        let rw = wide_ok
+            .resolve(&repo, &RepoConfigSource::Absent, &meta)
+            .unwrap();
+        assert!(rw.config.merge.require_up_to_date);
+        assert!(!rw.config.merge.auto_update_branch);
+        assert_eq!(rw.config.merge.max_update_branch_attempts, 2);
+        assert!(rw.origin_summary().contains("merge.require_up_to_date ←"));
+        assert!(rw.origin_summary().contains("merge.auto_update_branch ←"));
+        assert!(
+            rw.origin_summary()
+                .contains("merge.max_update_branch_attempts ←")
+        );
+
+        let exact_ok = UserConfig::parse(
+            "schema = 1\n[[defaults]]\nname = \"exact\"\nmatch = [\"example-user/demo-app\"]\n[defaults.merge]\nrequire_up_to_date = false\n",
+            "mq.toml",
+        )
+        .unwrap();
+        let re = exact_ok
+            .resolve(&repo, &RepoConfigSource::Absent, &meta)
+            .unwrap();
+        assert!(!re.config.merge.require_up_to_date);
+
+        // 5. 手元全体キャップ・repo 別キャップは厳しくする方向のみ効く
+        let tight = UserConfig::parse(
+            r#"
+schema = 1
+[merge]
+require_up_to_date = true
+auto_update_branch = false
+max_update_branch_attempts = 4
+[repos."example-user/demo-app".merge]
+max_update_branch_attempts = 2
+"#,
+            "mq.toml",
+        )
+        .unwrap();
+        let res_tight = tight
+            .resolve(
+                &repo,
+                &RepoConfigSource::Present(
+                    "schema = 1\n[merge]\nrequire_up_to_date = false\nauto_update_branch = true\nmax_update_branch_attempts = 5\n"
+                        .to_owned(),
+                ),
+                &meta,
+            )
+            .unwrap();
+        assert!(res_tight.config.merge.require_up_to_date);
+        assert!(!res_tight.config.merge.auto_update_branch);
+        assert_eq!(res_tight.config.merge.max_update_branch_attempts, 2);
+        assert!(
+            res_tight
+                .tightened
+                .iter()
+                .any(|t| t.contains("merge.require_up_to_date (false → true)"))
+        );
+        assert!(
+            res_tight
+                .tightened
+                .iter()
+                .any(|t| t.contains("merge.auto_update_branch (true → false)"))
+        );
+        assert!(
+            res_tight
+                .tightened
+                .iter()
+                .any(|t| t.contains("merge.max_update_branch_attempts (4 → 2)"))
+        );
+
+        // 緩める方向は無視して unused_notes に残す
+        let loose = UserConfig::parse(
+            r#"
+schema = 1
+[merge]
+require_up_to_date = false
+auto_update_branch = true
+max_update_branch_attempts = 10
+"#,
+            "mq.toml",
+        )
+        .unwrap();
+        let res_loose = loose
+            .resolve(
+                &repo,
+                &RepoConfigSource::Present(
+                    "schema = 1\n[merge]\nrequire_up_to_date = true\nauto_update_branch = false\nmax_update_branch_attempts = 2\n"
+                        .to_owned(),
+                ),
+                &meta,
+            )
+            .unwrap();
+        assert!(res_loose.config.merge.require_up_to_date);
+        assert!(!res_loose.config.merge.auto_update_branch);
+        assert_eq!(res_loose.config.merge.max_update_branch_attempts, 2);
+        assert!(
+            res_loose
+                .unused_notes
+                .iter()
+                .any(|n| n.contains("merge.require_up_to_date = false"))
+        );
+        assert!(
+            res_loose
+                .unused_notes
+                .iter()
+                .any(|n| n.contains("merge.auto_update_branch = true"))
+        );
+        assert!(
+            res_loose
+                .unused_notes
+                .iter()
+                .any(|n| n.contains("merge.max_update_branch_attempts"))
+        );
+
+        // 6. BranchUpdateRecord の JSON 往復と不正データ拒否
+        let h0 = "a".repeat(40);
+        let h1 = "b".repeat(40);
+        let m1 = "c".repeat(40);
+        let rec = BranchUpdateRecord {
+            pr: 42,
+            approved_head: h0.clone(),
+            accepted_head: h1.clone(),
+            head_chain: vec![h0.clone(), h1.clone()],
+            attempts: 1,
+            last_updated_at: at(10),
+            pending_from_head: None,
+            new_head_seen_at: Some(at(20)),
+            target_base_oid: Some(m1),
+        };
+        assert_eq!(BranchUpdateRecord::from_json(&rec.to_json()), Some(rec));
+        let bad_chain = json!({
+            "pr": 42,
+            "approved_head": h0,
+            "accepted_head": h1,
+            "head_chain": [h1],
+            "attempts": 1,
+            "last_updated_at": iso(at(10)),
+        });
+        assert_eq!(BranchUpdateRecord::from_json(&bad_chain), None);
     }
 }

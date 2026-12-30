@@ -1492,8 +1492,14 @@ fn doctor(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result<u8> {
                 } else {
                     "off".to_owned()
                 };
+                let up_to_date_desc = format!(
+                    "require_up_to_date={}・auto_update_branch={} (上限 {} 回)",
+                    c.merge.require_up_to_date,
+                    c.merge.auto_update_branch,
+                    c.merge.max_update_branch_attempts,
+                );
                 let what = format!(
-                    "merge.mode={}・release.strategy={}・まとめる待ち {} 秒 (上限 {} 秒)・承認の期限 {} 秒・版上げ PR の merge {}・mirror={mirror_desc}",
+                    "merge.mode={}・release.strategy={}・まとめる待ち {} 秒 (上限 {} 秒)・承認の期限 {} 秒・版上げ PR の merge {}・mirror={mirror_desc}・{up_to_date_desc}",
                     c.merge.mode.name(),
                     c.release.strategy.name(),
                     c.release.debounce_seconds,
