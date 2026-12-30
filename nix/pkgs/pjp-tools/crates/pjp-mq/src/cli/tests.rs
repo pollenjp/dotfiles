@@ -2268,6 +2268,547 @@ fn prune_cleans_tracked_and_orphan_workers_and_enforces_guards() {
 }
 
 #[test]
+fn prune_include_asking_flags_hints_and_safety_guards() {
+    use crate::model::{Lease, LeasePurpose, TrackedWorker, WorkerCli, WorkerLeaseRecord};
+
+    // --help と prune --help に --include-asking が出る
+    let w = world();
+    let f = shell(&w, 1).env("PJP_MQ_WORKER", "off");
+    let (code, help_all, _) = pjp(&f, "--help");
+    assert_eq!(code, 0);
+    assert!(help_all.contains("--include-asking"), "{help_all}");
+    let (code, help_prune, _) = pjp(&f, "prune --help");
+    assert_eq!(code, 0);
+    assert!(help_prune.contains("--include-asking"), "{help_prune}");
+
+    let store = Store::open(&f).unwrap();
+    let repo_key = RepoKey::parse("owner/demo-repo").unwrap();
+    let repo = store.repo(&repo_key);
+    let worker_dir = f.state().join("mq/worker").display().to_string();
+
+    w.with(|s| {
+        s.space_folder = Some(worker_dir.clone());
+        s.terminals.insert(
+            "t98".to_owned(),
+            json!({
+                "address": "t98",
+                "state": "live",
+                "name": null,
+                "reported": false,
+                "turn": 0,
+                "status": null,
+                "labels": {"herdr.space": "sp99", "herdr.tab": "tb99"},
+                "foreground": {"name": "bash", "argv": ["-bash"], "cwd": worker_dir, "pid": 1000}
+            }),
+        );
+        // 追跡ワーカー + pjp.asking + done
+        s.terminals.insert(
+            "t99".to_owned(),
+            json!({
+                "address": "t99",
+                "name": "pjp-mq-rel-demo-0001",
+                "state": "live",
+                "status": {"state": "done"},
+                "labels": {
+                    "pjp.role": "mq-worker",
+                    "pjp.mq.repo": "github.com/owner/demo-repo",
+                    "herdr.space": "sp99",
+                    "pjp.asking": "追跡ワーカーの判断待ち"
+                }
+            }),
+        );
+        // 孤児ワーカー + pjp.asking + done
+        s.terminals.insert(
+            "t102".to_owned(),
+            json!({
+                "address": "t102",
+                "name": "pjp-mq-rel-demo-ask1",
+                "state": "live",
+                "status": {"state": "done"},
+                "labels": {
+                    "pjp.role": "mq-worker",
+                    "pjp.mq.repo": "github.com/owner/demo-repo",
+                    "pjp.asking": "major 版の判断待ち"
+                }
+            }),
+        );
+        // pjp.asking + working → --include-asking でも working 保護
+        s.terminals.insert(
+            "t103".to_owned(),
+            json!({
+                "address": "t103",
+                "name": "pjp-mq-rel-demo-run1",
+                "state": "live",
+                "status": {"state": "working"},
+                "labels": {
+                    "pjp.role": "mq-worker",
+                    "pjp.mq.repo": "github.com/owner/demo-repo",
+                    "pjp.asking": "作業中の問い"
+                }
+            }),
+        );
+        // pjp.asking + active lease → --include-asking でも lease 保護
+        s.terminals.insert(
+            "t104".to_owned(),
+            json!({
+                "address": "t104",
+                "name": "pjp-mq-rel-demo-act1",
+                "state": "live",
+                "status": {"state": "idle"},
+                "labels": {
+                    "pjp.role": "mq-worker",
+                    "pjp.mq.repo": "github.com/owner/demo-repo",
+                    "pjp.asking": "占有札中の問い"
+                }
+            }),
+        );
+        // pjp.asking + blocked → --include-asking でも blocked 保護
+        s.terminals.insert(
+            "t105".to_owned(),
+            json!({
+                "address": "t105",
+                "name": "pjp-mq-rel-demo-blk1",
+                "state": "live",
+                "status": {"state": "blocked"},
+                "labels": {
+                    "pjp.role": "mq-worker",
+                    "pjp.mq.repo": "github.com/owner/demo-repo",
+                    "pjp.asking": "確認待ちの問い"
+                }
+            }),
+        );
+        // pjp.asking + 子端末あり → --include-asking でも HasChildren 保護
+        s.terminals.insert(
+            "t106".to_owned(),
+            json!({
+                "address": "t106",
+                "name": "pjp-mq-rel-demo-kid1",
+                "state": "live",
+                "status": {"state": "done"},
+                "labels": {
+                    "pjp.role": "mq-worker",
+                    "pjp.mq.repo": "github.com/owner/demo-repo",
+                    "pjp.asking": "子端末ありの問い"
+                }
+            }),
+        );
+        s.terminals.insert(
+            "t206".to_owned(),
+            json!({"address": "t206", "parent": "t106", "state": "live", "labels": {}}),
+        );
+    });
+    repo.record_tracked_worker(TrackedWorker {
+        worker: WorkerLeaseRecord {
+            name: "pjp-mq-rel-demo-0001".to_owned(),
+            terminal: Some("t99".to_owned()),
+            space: Some("sp99".to_owned()),
+            initial_terminal: Some("t98".to_owned()),
+            worktree: None,
+            backend: Some("hc".to_owned()),
+            machine: None,
+            cli: Some(WorkerCli::Claude),
+            account: None,
+            signed_out: Vec::new(),
+            spawned_at: at(0),
+        },
+        intent_ids: vec!["r1".to_owned()],
+        tracked_at: at(10),
+        lease_dropped_why: "返した".to_owned(),
+    })
+    .unwrap();
+    repo.take_lease(
+        Lease {
+            owner: "mq-worker:t104".to_owned(),
+            purpose: LeasePurpose::Release,
+            acquired_at: at(0),
+            expires_at: at(900),
+            reason: "作業中".to_owned(),
+            intent_ids: vec!["r2".to_owned()],
+            dispatch: None,
+            worker: Some(WorkerLeaseRecord {
+                name: "pjp-mq-rel-demo-act1".to_owned(),
+                terminal: Some("t104".to_owned()),
+                space: None,
+                initial_terminal: None,
+                worktree: None,
+                backend: Some("hc".to_owned()),
+                machine: None,
+                cli: Some(WorkerCli::Claude),
+                account: None,
+                signed_out: Vec::new(),
+                spawned_at: at(0),
+            }),
+        },
+        at(0),
+    )
+    .unwrap()
+    .unwrap();
+
+    // 1. --include-asking 未指定: 末尾に案内行が出る (バッチ・repo 指定・単体指定)
+    let (code, out, err) = pjp(&f, "prune --dry-run");
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(
+        out.contains("案内:") && out.contains("pjp mq prune --include-asking"),
+        "{out}"
+    );
+    let (code, out, err) = pjp(&f, &format!("prune {R} --dry-run"));
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(
+        out.contains("pjp mq prune owner/demo-repo --include-asking"),
+        "{out}"
+    );
+    let (code, out, _) = pjp(&f, "prune --terminal t102");
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("pjp mq prune --terminal t102 --include-asking"),
+        "{out}"
+    );
+
+    // 2. --json (未指定): 案内行が混ざらず純 JSON として読める
+    let (code, out, err) = pjp(&f, "prune --dry-run --json");
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["include_asking"], false);
+
+    // 3. --include-asking --dry-run --json: ラベル削除・終了・監査ログなし。t99 / t102 のみ回収予定、他はガード保護
+    let (code, out, err) = pjp(&f, "prune --include-asking --dry-run --json");
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["dry_run"], true);
+    assert_eq!(v["include_asking"], true);
+    let cleaned: Vec<(&str, Option<&str>)> = v["cleaned"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["terminal"].as_str().unwrap(),
+                e["cleared_asking"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        cleaned,
+        [
+            ("t99", Some("追跡ワーカーの判断待ち")),
+            ("t102", Some("major 版の判断待ち")),
+        ]
+    );
+    let skipped: Vec<(&str, &str)> = v["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["terminal"].as_str().unwrap(),
+                s["reason"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        skipped,
+        [
+            ("t103", "working"),
+            ("t104", "active-lease"),
+            ("t105", "blocked"),
+            ("t106", "has-children"),
+        ]
+    );
+    assert!(
+        f.lines("hc label").is_empty(),
+        "dry-run ではラベルを消さない"
+    );
+    assert!(
+        store.log_file(None).is_none(),
+        "dry-run では監査ログを書かない"
+    );
+
+    // 4. 単体指定 --terminal t102 --include-asking --dry-run → 回収予定表示、実削除なし
+    let (code, out, err) = pjp(&f, "prune --terminal t102 --include-asking --dry-run");
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(
+        out.contains("片付け予定") && out.contains("pjp.asking を解除予定"),
+        "{out}"
+    );
+    assert!(w.with(|s| s.terminals.contains_key("t102")));
+
+    // 5. 単体指定 --terminal t102 --include-asking 本実行 → 監査ログ (reason=prune-include-asking) + ラベル解除 + 回収
+    let (code, out, err) = pjp(&f, "prune --terminal t102 --include-asking");
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(
+        out.contains("t102") && out.contains("pjp.asking を解除") && !out.contains("案内:"),
+        "{out}"
+    );
+    assert!(!w.with(|s| s.terminals.contains_key("t102")));
+    assert!(
+        f.lines("hc label")
+            .iter()
+            .any(|l| l == "hc label t102 pjp.asking= --json")
+    );
+    let logs = read_jsonl(&store.log_file(None).unwrap(), None).unwrap().0;
+    assert!(
+        logs.iter().any(|v| v["what"] == "clear-worker-asking"
+            && v["detail"]["terminal"] == "t102"
+            && v["detail"]["asking"] == "major 版の判断待ち"
+            && v["detail"]["reason"] == "prune-include-asking"),
+        "{logs:?}"
+    );
+
+    // 6. repo 指定バッチ --include-asking 本実行 → t99 + t98 + sp99 を回収、保護対象 4 件は asking 付きのまま保護
+    let (code, out, err) = pjp(&f, &format!("prune {R} --include-asking"));
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(
+        out.contains("t99")
+            && out.contains("space も閉じた")
+            && out.contains("pjp.asking を解除")
+            && !out.contains("案内:"),
+        "{out}"
+    );
+    assert!(!w.with(|s| s.terminals.contains_key("t99")));
+    assert!(!w.with(|s| s.terminals.contains_key("t98")));
+    assert!(repo.tracked_workers().unwrap().is_empty());
+    for (kept, ask) in [
+        ("t103", "作業中の問い"),
+        ("t104", "占有札中の問い"),
+        ("t105", "確認待ちの問い"),
+        ("t106", "子端末ありの問い"),
+    ] {
+        assert!(w.with(|s| s.terminals.contains_key(kept)), "{kept} を保護");
+        assert_eq!(
+            w.with(|s| s.terminals[kept]["labels"]["pjp.asking"].clone()),
+            json!(ask),
+            "{kept} の pjp.asking を壊さない"
+        );
+    }
+}
+
+#[test]
+fn cancel_release_shows_surviving_worker_hint_best_effort() {
+    use crate::model::{Lease, LeasePurpose, TrackedWorker, WorkerCli, WorkerLeaseRecord};
+    use crate::testutil::{caller, record, release};
+
+    let worker_rec = |addr: &str| WorkerLeaseRecord {
+        name: "pjp-mq-rel-demo-0001".to_owned(),
+        terminal: Some(addr.to_owned()),
+        space: Some("sp99".to_owned()),
+        initial_terminal: Some("t98".to_owned()),
+        worktree: None,
+        backend: Some("hc".to_owned()),
+        machine: None,
+        cli: Some(WorkerCli::Claude),
+        account: None,
+        signed_out: Vec::new(),
+        spawned_at: at(0),
+    };
+
+    // 1. workers.json に紐づく生存中ワーカー (pjp.asking 付き) がいる状態で cancel (PJP_MQ=off で即時 tick なし)
+    let w = world();
+    let f = shell(&w, 1).env("PJP_MQ", "off");
+    let store = Store::open(&f).unwrap();
+    let repo = store.repo(&RepoKey::parse("owner/demo-repo").unwrap());
+    repo.append_intent(&record(
+        "r1",
+        0,
+        caller("ABC-1", "t1"),
+        release(&[12], ReleaseMode::Now, 3600),
+    ))
+    .unwrap();
+    repo.record_tracked_worker(TrackedWorker {
+        worker: worker_rec("t99"),
+        intent_ids: vec!["r1".to_owned()],
+        tracked_at: at(5),
+        lease_dropped_why: "返した".to_owned(),
+    })
+    .unwrap();
+    w.with(|s| {
+        s.terminals.insert(
+            "t99".to_owned(),
+            json!({
+                "address": "t99",
+                "name": "pjp-mq-rel-demo-0001",
+                "state": "live",
+                "status": {"state": "done"},
+                "labels": {
+                    "pjp.role": "mq-worker",
+                    "pjp.mq.repo": "github.com/owner/demo-repo",
+                    "pjp.asking": "main CI 失敗のため停止"
+                }
+            }),
+        );
+    });
+    let (code, out, err) = pjp(&f, &format!("cancel {R} --id r1"));
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(
+        out.contains("関連 release ワーカー: pjp-mq-rel-demo-0001")
+            && out.contains("t99・done・pjp.asking: main CI 失敗のため停止")
+            && out.contains("常駐の自動片付け対象になる")
+            && out.contains("pjp mq prune owner/demo-repo --terminal t99 --include-asking"),
+        "{out}"
+    );
+
+    // 2. lease.json に紐づくワーカーがまだ占有札を持ったまま cancel (常駐稼働中を想定)
+    let w = world();
+    let f = shell(&w, 1).env("PJP_MQ", "off");
+    let store = Store::open(&f).unwrap();
+    let repo = store.repo(&RepoKey::parse("owner/demo-repo").unwrap());
+    repo.append_intent(&record(
+        "r1",
+        0,
+        caller("ABC-1", "t1"),
+        release(&[12], ReleaseMode::Now, 3600),
+    ))
+    .unwrap();
+    repo.take_lease(
+        Lease {
+            owner: "mq-worker:t99".to_owned(),
+            purpose: LeasePurpose::Release,
+            acquired_at: at(0),
+            expires_at: at(900),
+            reason: "作業中".to_owned(),
+            intent_ids: vec!["r1".to_owned()],
+            dispatch: None,
+            worker: Some(worker_rec("t99")),
+        },
+        at(0),
+    )
+    .unwrap()
+    .unwrap();
+    w.with(|s| {
+        s.terminals.insert(
+            "t99".to_owned(),
+            json!({
+                "address": "t99",
+                "name": "pjp-mq-rel-demo-0001",
+                "state": "live",
+                "status": {"state": "idle"},
+                "labels": {
+                    "pjp.role": "mq-worker",
+                    "pjp.mq.repo": "github.com/owner/demo-repo",
+                    "pjp.asking": "判断待ち"
+                }
+            }),
+        );
+    });
+    let (code, out, err) = pjp(&f, &format!("cancel {R} --id r1"));
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(
+        out.contains("占有札あり")
+            && out.contains("pjp mq prune owner/demo-repo --terminal t99 --include-asking"),
+        "{out}"
+    );
+
+    // 3. hc が無い環境でも cancel は失敗しない (best-effort)
+    let w = world();
+    let f = shell(&w, 1).without("hc").env("PJP_MQ", "off");
+    let store = Store::open(&f).unwrap();
+    let repo = store.repo(&RepoKey::parse("owner/demo-repo").unwrap());
+    repo.append_intent(&record(
+        "r1",
+        0,
+        caller("ABC-1", "t1"),
+        release(&[12], ReleaseMode::Now, 3600),
+    ))
+    .unwrap();
+    repo.record_tracked_worker(TrackedWorker {
+        worker: worker_rec("t99"),
+        intent_ids: vec!["r1".to_owned()],
+        tracked_at: at(5),
+        lease_dropped_why: "返した".to_owned(),
+    })
+    .unwrap();
+    let (code, out, err) = pjp(&f, &format!("cancel {R} --id r1"));
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(
+        out.contains("状態未確認")
+            && out.contains("pjp mq prune owner/demo-repo --terminal t99 --include-asking"),
+        "{out}"
+    );
+
+    // 4. ワーカー端末が既に終了・消滅していれば案内を出さない
+    let w = world();
+    let f = shell(&w, 1).env("PJP_MQ", "off");
+    let store = Store::open(&f).unwrap();
+    let repo = store.repo(&RepoKey::parse("owner/demo-repo").unwrap());
+    repo.append_intent(&record(
+        "r1",
+        0,
+        caller("ABC-1", "t1"),
+        release(&[12], ReleaseMode::Now, 3600),
+    ))
+    .unwrap();
+    repo.record_tracked_worker(TrackedWorker {
+        worker: worker_rec("t99"),
+        intent_ids: vec!["r1".to_owned()],
+        tracked_at: at(5),
+        lease_dropped_why: "返した".to_owned(),
+    })
+    .unwrap();
+    let (code, out, err) = pjp(&f, &format!("cancel {R} --id r1"));
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(!out.contains("関連 release ワーカー"), "{out}");
+
+    // 5. 同期 tick (PJP_MQ_WORKER=off) で cancel と同時に自動回収された場合は、片付けログが出て残存案内は出ない
+    let w = world();
+    w.put(12, 'a');
+    w.merge_by_hand(12, 0);
+    let f = shell(&w, 1).env("PJP_MQ_WORKER", "off");
+    let store = Store::open(&f).unwrap();
+    let repo = store.repo(&RepoKey::parse("owner/demo-repo").unwrap());
+    let worker_dir = f.state().join("mq/worker").display().to_string();
+    repo.append_intent(&record(
+        "r1",
+        0,
+        caller("ABC-1", "t1"),
+        release(&[12], ReleaseMode::Now, 3600),
+    ))
+    .unwrap();
+    repo.record_tracked_worker(TrackedWorker {
+        worker: worker_rec("t99"),
+        intent_ids: vec!["r1".to_owned()],
+        tracked_at: at(5),
+        lease_dropped_why: "返した".to_owned(),
+    })
+    .unwrap();
+    w.with(|s| {
+        s.space_folder = Some(worker_dir.clone());
+        s.terminals.insert(
+            "t98".to_owned(),
+            json!({
+                "address": "t98",
+                "state": "live",
+                "name": null,
+                "reported": false,
+                "turn": 0,
+                "status": null,
+                "labels": {"herdr.space": "sp99", "herdr.tab": "tb99"},
+                "foreground": {"name": "bash", "argv": ["-bash"], "cwd": worker_dir, "pid": 1000}
+            }),
+        );
+        s.terminals.insert(
+            "t99".to_owned(),
+            json!({
+                "address": "t99",
+                "name": "pjp-mq-rel-demo-0001",
+                "state": "live",
+                "status": {"state": "done"},
+                "labels": {
+                    "pjp.role": "mq-worker",
+                    "pjp.mq.repo": "github.com/owner/demo-repo",
+                    "herdr.space": "sp99",
+                    "pjp.asking": "main CI 失敗"
+                }
+            }),
+        );
+    });
+    let (code, out, err) = pjp(&f, &format!("cancel {R} --id r1"));
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(!w.with(|s| s.terminals.contains_key("t99")));
+    assert!(!w.with(|s| s.terminals.contains_key("t98")));
+    assert!(out.contains("pjp.asking を解除"), "{out}");
+    assert!(!out.contains("関連 release ワーカー"), "{out}");
+}
+
+#[test]
 fn doctor_and_status_display_up_to_date_settings_and_branch_update_progress() {
     let w = world();
     let f = shell(&w, 1).env("PJP_MQ_WORKER", "off");
