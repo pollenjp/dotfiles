@@ -135,6 +135,67 @@ func (r *UserPathResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 	resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
 }
 
+func (r *UserPathResource) createPathEntry(ctx context.Context, entry, pos string) (origin, stage string, err error) {
+	r.cfg.pathMu.Lock()
+	defer r.cfg.pathMu.Unlock()
+
+	cur, err := r.cfg.Backend.Path.Read(ctx)
+	if err != nil {
+		return "", "Read user PATH failed", err
+	}
+	if backend.PathContains(cur.Raw, entry, os.LookupEnv) {
+		return "adopted", "", nil
+	}
+	next := cur
+	if next.Kind == "" || next.Kind == "None" {
+		next.Kind = "ExpandString"
+	}
+	next.Raw = backend.PathWithEntry(cur.Raw, entry, pos, os.LookupEnv)
+	if err := r.cfg.Backend.Path.Write(ctx, next); err != nil {
+		return "", "Write user PATH failed", err
+	}
+	return "installed", "", nil
+}
+
+func (r *UserPathResource) updatePathEntry(ctx context.Context, entry, pos string) (stage string, err error) {
+	r.cfg.pathMu.Lock()
+	defer r.cfg.pathMu.Unlock()
+
+	cur, err := r.cfg.Backend.Path.Read(ctx)
+	if err != nil {
+		return "Read user PATH failed", err
+	}
+	next := cur
+	if next.Kind == "" || next.Kind == "None" {
+		next.Kind = "ExpandString"
+	}
+	next.Raw = backend.PathWithEntry(cur.Raw, entry, pos, os.LookupEnv)
+	if next.Raw != cur.Raw {
+		if err := r.cfg.Backend.Path.Write(ctx, next); err != nil {
+			return "Write user PATH failed", err
+		}
+	}
+	return "", nil
+}
+
+func (r *UserPathResource) deletePathEntry(ctx context.Context, entry string) (stage string, err error) {
+	r.cfg.pathMu.Lock()
+	defer r.cfg.pathMu.Unlock()
+
+	cur, err := r.cfg.Backend.Path.Read(ctx)
+	if err != nil {
+		return "Read user PATH failed", err
+	}
+	next := cur
+	next.Raw = backend.PathWithoutEntry(cur.Raw, entry, os.LookupEnv)
+	if next.Raw != cur.Raw {
+		if err := r.cfg.Backend.Path.Write(ctx, next); err != nil {
+			return "Write user PATH failed", err
+		}
+	}
+	return "", nil
+}
+
 func (r *UserPathResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan userPathModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -144,25 +205,10 @@ func (r *UserPathResource) Create(ctx context.Context, req resource.CreateReques
 	entry := plan.Entry.ValueString()
 	pos := plan.Position.ValueString()
 
-	cur, err := r.cfg.Backend.Path.Read(ctx)
+	origin, stage, err := r.createPathEntry(ctx, entry, pos)
 	if err != nil {
-		resp.Diagnostics.AddError("Read user PATH failed", err.Error())
+		resp.Diagnostics.AddError(stage, err.Error())
 		return
-	}
-
-	origin := "installed"
-	if backend.PathContains(cur.Raw, entry, os.LookupEnv) {
-		origin = "adopted"
-	} else {
-		next := cur
-		if next.Kind == "" || next.Kind == "None" {
-			next.Kind = "ExpandString"
-		}
-		next.Raw = backend.PathWithEntry(cur.Raw, entry, pos, os.LookupEnv)
-		if err := r.cfg.Backend.Path.Write(ctx, next); err != nil {
-			resp.Diagnostics.AddError("Write user PATH failed", err.Error())
-			return
-		}
 	}
 
 	plan.ID = types.StringValue(backend.NormalizePathEntry(entry))
@@ -197,21 +243,9 @@ func (r *UserPathResource) Update(ctx context.Context, req resource.UpdateReques
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	cur, err := r.cfg.Backend.Path.Read(ctx)
-	if err != nil {
-		resp.Diagnostics.AddError("Read user PATH failed", err.Error())
+	if stage, err := r.updatePathEntry(ctx, plan.Entry.ValueString(), plan.Position.ValueString()); err != nil {
+		resp.Diagnostics.AddError(stage, err.Error())
 		return
-	}
-	next := cur
-	if next.Kind == "" || next.Kind == "None" {
-		next.Kind = "ExpandString"
-	}
-	next.Raw = backend.PathWithEntry(cur.Raw, plan.Entry.ValueString(), plan.Position.ValueString(), os.LookupEnv)
-	if next.Raw != cur.Raw {
-		if err := r.cfg.Backend.Path.Write(ctx, next); err != nil {
-			resp.Diagnostics.AddError("Write user PATH failed", err.Error())
-			return
-		}
 	}
 	plan.ID = state.ID
 	plan.Origin = state.Origin
@@ -234,16 +268,7 @@ func (r *UserPathResource) Delete(ctx context.Context, req resource.DeleteReques
 		return
 	}
 
-	cur, err := r.cfg.Backend.Path.Read(ctx)
-	if err != nil {
-		resp.Diagnostics.AddError("Read user PATH failed", err.Error())
-		return
-	}
-	next := cur
-	next.Raw = backend.PathWithoutEntry(cur.Raw, state.Entry.ValueString(), os.LookupEnv)
-	if next.Raw != cur.Raw {
-		if err := r.cfg.Backend.Path.Write(ctx, next); err != nil {
-			resp.Diagnostics.AddError("Write user PATH failed", err.Error())
-		}
+	if stage, err := r.deletePathEntry(ctx, state.Entry.ValueString()); err != nil {
+		resp.Diagnostics.AddError(stage, err.Error())
 	}
 }

@@ -3,9 +3,13 @@ package backend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestRegistryValidationAndMemoryStore(t *testing.T) {
@@ -116,6 +120,102 @@ func TestExecMsiClientArgsAndExitCodes(t *testing.T) {
 	runErr = errors.New("exit status 1603")
 	if err := client.Install(ctx, `C:\tmp\app.msi`, nil); err == nil {
 		t.Fatal("expected exit 1603 to fail")
+	}
+}
+
+func TestExecMsiClientSerializesConcurrentOperations(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	var active atomic.Int32
+	var maxActive atomic.Int32
+	runner := func(_ context.Context, _ ...string) (string, int, error) {
+		cur := active.Add(1)
+		for {
+			prev := maxActive.Load()
+			if cur <= prev || maxActive.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+		active.Add(-1)
+		return "ok", 0, nil
+	}
+
+	client := NewExecMsiClient(runner, func(_ context.Context) ([]MsiProduct, error) { return nil, nil })
+
+	const workers = 6
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			if idx%2 == 0 {
+				errs[idx] = client.Install(ctx, fmt.Sprintf(`C:\tmp\app-%d.msi`, idx), nil)
+			} else {
+				errs[idx] = client.Uninstall(ctx, fmt.Sprintf("{00000000-0000-0000-0000-%012d}", idx))
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("worker %d failed: %v", i, err)
+		}
+	}
+	if got := maxActive.Load(); got != 1 {
+		t.Fatalf("expected max concurrent msiexec calls == 1, got %d", got)
+	}
+}
+
+func TestExecMsiClientCancelWhileWaitingForLock(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+
+	runner := func(_ context.Context, _ ...string) (string, int, error) {
+		if calls.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		return "ok", 0, nil
+	}
+
+	client := NewExecMsiClient(runner, func(_ context.Context) ([]MsiProduct, error) { return nil, nil })
+
+	firstDone := make(chan error, 1)
+	go func() {
+		firstDone <- client.Install(context.Background(), `C:\tmp\first.msi`, nil)
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("timed out waiting for first Install to enter runner")
+	}
+
+	waitCtx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	err := client.Uninstall(waitCtx, "{11111111-2222-3333-4444-555555555555}")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		close(release)
+		t.Fatalf("expected DeadlineExceeded while waiting for msi lock, got %v", err)
+	}
+
+	close(release)
+	select {
+	case err := <-firstDone:
+		if err != nil {
+			t.Fatalf("first Install failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for first Install to finish")
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("canceled Uninstall must not invoke runner, got %d calls", got)
 	}
 }
 
