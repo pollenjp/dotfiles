@@ -4,6 +4,26 @@
 
 ## Unreleased
 
+## 2.14.0 — 2026-12-30
+
+**反映のときにすること**
+
+- **Windows OpenTofu Go Provider を使うホスト**: `win/tofu/provider/` の並行実行競合修正 (`windotfiles_user_path`・`ExecMsiClient`) を取り込むには、Windows の PowerShell で `dotfiles --self-update apply` を実行してください (#722)。
+- `win/tofu/e2e/` と `.github/workflows/win-tofu-e2e.yml` は CI および手元検証ツールのみの追加であり、通常の運用環境への手動反映手順はありません。手元から試行する場合は `gh workflow run win-tofu-e2e.yml` を実行してください (#722)。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません (#722, #725)。
+
+**変わったこと**
+
+- **Windows OpenTofu 層の純 Go 自動 E2E テストスイート (`win/tofu/e2e/`) と再利用可能 GitHub Actions workflow (`.github/workflows/win-tofu-e2e.yml`) を追加し、Go Provider の並行実行競合を修正しました (#722)。**
+  - `win/tofu/e2e/`: テストケースごとに隔離した一時 `USERPROFILE` / `LOCALAPPDATA` / `APPDATA` / `tofu-dir` と HKCU レジストリ・MSI・タスクのスナップショット＆クリーンアップを使い、実 `dotfiles-win.exe` + 実 `tofu.exe` + 実 `terraform-provider-windotfiles.exe` で全 9 ケース (`T1`〜`T9`) と `-pilot-steps` による任意サブセット検証 (`CUSTOM`) を独立・冪等に実行する純 Go (`CGO_ENABLED=0`) スイートを追加しました。
+  - `.github/workflows/win-tofu-e2e.yml`: `pull_request` / `push` (`main`) に加え `workflow_dispatch` と `workflow_call` に対応する Windows E2E workflow を追加し、`$GITHUB_STEP_SUMMARY` への結果表出力とログ artifact 保存に対応しました。
+  - `.github/workflows/go.yml` の `paths:` に `win/tofu/e2e` の単体テストが参照する SSOT ファイルを追加し、`win/README.md` の OpenTofu 節にケース一覧・実行例を追記しました。
+  - `win/tofu/provider/`: `windotfiles_user_path` の `HKCU\Environment\Path` 読み書き競合を `ProviderConfig.pathMu` で直列化し、`ExecMsiClient` の `Install` / `Uninstall` にコンテキスト対応セマフォ (並列数 1) を導入して `ERROR_INSTALL_ALREADY_RUNNING (1618)` を防ぐように修正し、並行ユニットテストを追加しました。
+- **`win/tofu/e2e/` を #723 の `vscode` (`windowsVsCode`・`Microsoft.VisualStudioCode`) 追加に追従させ、`supported-pilot-steps` の `IfChange` 連動を 3 ファイル相互に拡張しました (#725)。**
+  - `win/tofu/e2e/internal/config/config.go`: `StepGateTools` (`"vscode": {"windowsVsCode"}`) と `wingetPilotSteps` (`"vscode": true`) に `"vscode"` を追加しました。
+  - `win/tofu/e2e/internal/config/config_test.go`・`win/tofu/e2e/internal/wingetstub/stub_test.go`: `StepGateTools` と `win/runner/groups.json`、`wingetPilotSteps` と `locals.tf` の `winget_package_specs` の 1:1 整合検証、および `Microsoft.VisualStudioCode` のスタブ試験を追加しました。
+  - `win/tofu/modules/base/locals.tf`・`win/runner/src/steps/tofu.rs`・`win/tofu/e2e/internal/config/config.go`: `supported-pilot-steps` の `dotfiles-ref.LINT.IfChange` / `ThenChange` を 3 ファイル相互連動に拡張し、今後の追従漏れを `ref-review` CI で検知できるようにしました。
+
 ## 2.13.0 — 2026-12-30
 
 **反映のときにすること**
