@@ -435,6 +435,7 @@ func LoadGroups(repoRoot string) (GroupsDoc, error) {
 	return doc, nil
 }
 
+// dotfiles-ref.LINT.IfChange(supported-pilot-steps)
 // StepGateTools maps each supported pilot step to the minimal tool switch(es) required
 // to activate its Gate in win/tofu/modules/base/locals.tf.
 var StepGateTools = map[string][]string{
@@ -478,6 +479,7 @@ var StepGateTools = map[string][]string{
 	"terminal":              nil,
 	"thorium":               {"windowsThorium"},
 	"treesize":              {"windowsTreeSize"},
+	"vscode":                {"windowsVsCode"},
 }
 
 var wingetPilotSteps = map[string]bool{
@@ -498,7 +500,10 @@ var wingetPilotSteps = map[string]bool{
 	"gemini-desktop": true,
 	"treesize":       true,
 	"line":           true,
+	"vscode":         true,
 }
+
+// dotfiles-ref.LINT.ThenChange(win/tofu/modules/base/locals.tf:supported-pilot-steps, win/runner/src/steps/tofu.rs:supported-pilot-steps)
 
 // IsWingetPilotStep reports whether stepID manages a windotfiles_winget_package resource.
 func IsWingetPilotStep(stepID string) bool {

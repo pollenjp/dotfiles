@@ -66,7 +66,7 @@ pub const SUPPORTED_PILOT_STEPS: &[&str] = &[
     "treesize",
     "vscode",
 ];
-// dotfiles-ref.LINT.ThenChange(win/tofu/modules/base/locals.tf:supported-pilot-steps)
+// dotfiles-ref.LINT.ThenChange(win/tofu/modules/base/locals.tf:supported-pilot-steps, win/tofu/e2e/internal/config/config.go:supported-pilot-steps)
 
 /// 自前 Go Provider のレジストリアドレス
 pub const PROVIDER_ADDRESS: &str = "registry.opentofu.org/pollenjp/windotfiles";

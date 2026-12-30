@@ -75,7 +75,7 @@ locals {
     "treesize",
     "vscode",
   ]
-  # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/tofu.rs:supported-pilot-steps)
+  # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/tofu.rs:supported-pilot-steps, win/tofu/e2e/internal/config/config.go:supported-pilot-steps)
 
   supported_pilot_steps_set = toset(local.supported_pilot_steps)
   unknown_pilot_steps       = sort(tolist(setsubtract(var.pilot_steps, local.supported_pilot_steps_set)))
