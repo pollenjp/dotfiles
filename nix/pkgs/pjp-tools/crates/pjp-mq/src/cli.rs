@@ -13,6 +13,7 @@ use pjp_hc_child::mqbox::{Reader, read_jsonl};
 use serde_json::{Value, json};
 
 use crate::decide::{EventDraft, numbers, plus, returned_event};
+use crate::decision_log::{DecisionPhase, DecisionRecord, audit_decision};
 use crate::execute::{
     Tick, emit, look_pr, look_resolved, message, preview_with_observe, tick, tick_with_observe,
 };
@@ -86,6 +87,8 @@ pjp mq — 同じ repo の PR の merge と release を、複数の会話から 
          (現行 lease・working・blocked・pjp.asking 付き・ユーザー追加タブ/ペインは保護。--include-asking で pjp.asking 保護のみ監査ログ付きで解除)
   pjp mq doctor [<R>]                      gh・hc・常駐・設定・置き場の点検 (<R> を渡すと、効いている設定とワーカー日次起動回数も)
   pjp mq log [<R>] [--date YYYY-MM-DD] [--tail 件数] [--json]    したことの控え
+  pjp mq graph [<R>] [--date YYYY-MM-DD | --days N] [--pr N] [--format html|mermaid|ascii|json] [--out <path>] [--open]
+         意思決定ログをスイムレーン図・Mermaid・ASCII・JSON で可視化 (<R> 省略時は対象期間の全 repo)
   pjp mq work                              常駐 (submit と wait が hc の裏の端末で起こす。人は打たない)
   pjp mq --version
 
@@ -155,6 +158,7 @@ fn run(r: &dyn Runner, argv: &[String], is_tty: bool, out: &mut dyn Write) -> Re
         "prune" => prune_workers(r, rest, out),
         "doctor" => doctor(r, rest, out),
         "log" => log(r, rest, out),
+        "graph" => crate::graph::run(r, rest, out),
         other => Err(Error::config(format!(
             "知らないサブコマンドです: {other} (pjp mq --help)"
         ))),
@@ -309,14 +313,99 @@ fn go_on(r: &dyn Runner, store: &Store, repo: &RepoStore) -> Vec<String> {
 
 /// 依頼を控える。読めない置き場 (新しい形など) には書かずに失敗する。返りは見せる行 (したことの控えだけ書けなくても、依頼は受けている)。
 fn accept(store: &Store, repo: &RepoStore, rec: &IntentRecord) -> Result<Vec<String>> {
-    repo.load(store, rec.at)?;
+    let before = repo.load(store, rec.at)?;
     repo.append_intent(rec)?;
-    Ok(store
-        .audit(rec.at, Some(&repo.key), "submit", rec.to_json(&repo.key))
-        .err()
-        .map(|e| format!("したことの控えを書けない: {e}"))
-        .into_iter()
-        .collect())
+    let mut notes = Vec::new();
+    if let Err(e) = store.audit(rec.at, Some(&repo.key), "submit", rec.to_json(&repo.key)) {
+        notes.push(format!("したことの控えを書けない: {e}"));
+    }
+    let decision_rec = match &rec.intent {
+        Intent::Merge {
+            pr, head, method, ..
+        } => {
+            let existing_pos = before.pending_merges().iter().position(|m| m.pr == *pr);
+            let queue_size = if existing_pos.is_some() {
+                before.pending_merges().len()
+            } else {
+                before.pending_merges().len() + 1
+            };
+            let queue_pos = existing_pos.map_or(queue_size, |i| i + 1);
+            let mut d = DecisionRecord::new(
+                "queue_enqueued",
+                DecisionPhase::Queue,
+                format!(
+                    "#{pr} の merge 依頼を受付 (キュー {queue_pos}/{queue_size} 番目・head {})",
+                    short(head)
+                ),
+            )
+            .pr(*pr)
+            .intent_id(rec.id.clone())
+            .intent_ids(vec![rec.id.clone()])
+            .caller(rec.caller.clone())
+            .meta_str("intent_kind", "merge")
+            .meta_str("approved_head", head)
+            .meta_u64("queue_position", u64::try_from(queue_pos).unwrap_or(1))
+            .meta_u64("queue_size", u64::try_from(queue_size).unwrap_or(1));
+            if let Some(m) = method {
+                d = d.meta_str("method", m.name());
+            }
+            d
+        }
+        Intent::Release {
+            requires,
+            mode,
+            max_level,
+            ..
+        } => {
+            let queue_size = before.pending_releases().len() + 1;
+            let mut d = DecisionRecord::new(
+                "queue_enqueued",
+                DecisionPhase::Queue,
+                format!(
+                    "{} の release 依頼を受付 (mode={}・キュー {} 件目)",
+                    numbers(requires),
+                    mode.name(),
+                    queue_size
+                ),
+            )
+            .prs(requires.clone())
+            .intent_id(rec.id.clone())
+            .intent_ids(vec![rec.id.clone()])
+            .caller(rec.caller.clone())
+            .meta_str("intent_kind", "release")
+            .meta_str("mode", mode.name())
+            .meta_u64("queue_position", u64::try_from(queue_size).unwrap_or(1))
+            .meta_u64("queue_size", u64::try_from(queue_size).unwrap_or(1));
+            if let Some(l) = max_level {
+                d = d.meta_str("max_level", l.name());
+            }
+            d
+        }
+        Intent::Flush => DecisionRecord::new(
+            "control_flush",
+            DecisionPhase::Control,
+            "まとめ release の待ちを打ち切り即時実行 (flush)",
+        )
+        .intent_id(rec.id.clone())
+        .intent_ids(vec![rec.id.clone()])
+        .caller(rec.caller.clone())
+        .meta_str("intent_kind", "flush"),
+        Intent::Cancel { intent_ids } => DecisionRecord::new(
+            "discard_cancel_requested",
+            DecisionPhase::Discard,
+            format!("依頼 {} の取り消しを要求", intent_ids.join("・")),
+        )
+        .intent_id(rec.id.clone())
+        .intent_ids(intent_ids.clone())
+        .caller(rec.caller.clone())
+        .meta_str("intent_kind", "cancel"),
+    };
+    if let Err(e) = audit_decision(store, rec.at, &repo.key, &decision_rec)
+        && notes.is_empty()
+    {
+        notes.push(format!("したことの控えを書けない: {e}"));
+    }
+    Ok(notes)
 }
 
 /// 依頼を出す会話 (承認を受けてよい会話か確かめる)。`--via` があれば、承認の届いた道として控える。
@@ -862,6 +951,19 @@ fn lease_acquire(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result
         )?;
         if let Ok(l) = &got {
             store.audit(now, Some(&repo.key), "lease-take", l.to_json())?;
+            audit_decision(
+                &store,
+                now,
+                &repo.key,
+                &DecisionRecord::new(
+                    "lease_acquired",
+                    DecisionPhase::Control,
+                    format!("{} の占有札を手動取得 ({})", l.purpose.name(), l.reason),
+                )
+                .caller(me.clone())
+                .meta_str("lease_owner", &l.owner)
+                .meta_str("lease_purpose", l.purpose.name()),
+            )?;
         }
         Ok(got)
     })?;
@@ -991,6 +1093,20 @@ fn lease_release(r: &dyn Runner, rest: &[String], out: &mut dyn Write) -> Result
             Some(&repo.key),
             "lease-drop",
             json!({"why": "返した", "by": owner}),
+        )?;
+        audit_decision(
+            &store,
+            now,
+            &repo.key,
+            &DecisionRecord::new(
+                "lease_dropped",
+                DecisionPhase::Control,
+                format!("{} の占有札を返却", held.purpose.name()),
+            )
+            .intent_ids(held.intent_ids.clone())
+            .caller(me.clone())
+            .meta_str("lease_owner", &owner)
+            .meta_str("lease_purpose", held.purpose.name()),
         )?;
         Ok(format!(
             "{}: {} の札を返した",
@@ -1201,6 +1317,31 @@ fn switch(r: &dyn Runner, rest: &[String], out: &mut dyn Write, pause: bool) -> 
             });
         }
         store.audit(now, Some(&repo.key), what, detail)?;
+        let caller = who::caller_hint(r);
+        let control_rec = if pause {
+            let msg = match &reason {
+                Some(r_txt) => format!("手動でキューを一時停止 (pause: {r_txt})"),
+                None => "手動でキューを一時停止 (pause)".to_owned(),
+            };
+            DecisionRecord::new("control_pause", DecisionPhase::Control, msg)
+                .caller(caller)
+                .opt_message(reason.as_deref())
+        } else {
+            let mut msg = "手動でキューを再開 (resume)".to_owned();
+            if was_open {
+                msg.push_str("・遮断器を閉じた");
+            }
+            if let Some(prev) = &reset_daily {
+                msg.push_str(&format!(
+                    "・ワーカー日次カウンタをリセット ({} → 0)",
+                    prev.count
+                ));
+            }
+            DecisionRecord::new("control_resume", DecisionPhase::Control, msg)
+                .caller(caller)
+                .meta_bool("breaker_closed", was_open)
+        };
+        audit_decision(&store, now, &repo.key, &control_rec)?;
         // view.json の paused・worker_daily もすぐ反映する (pjp hub panel push が次の tick を待たずに見られるように)
         if let Ok(state) = repo.load(&store, now) {
             let prev_view = repo.view().ok().flatten();

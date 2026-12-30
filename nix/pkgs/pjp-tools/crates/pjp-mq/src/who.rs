@@ -119,6 +119,30 @@ pub fn off(r: &dyn Runner) -> bool {
     })
 }
 
+/// 外部コマンドを起こさずに環境変数だけから会話の識別子を読む (`pause`/`resume` の監査ログ用)。
+pub fn caller_hint(r: &dyn Runner) -> CallerInfo {
+    let machine = r
+        .env("COMPUTERNAME")
+        .or_else(|| r.env("HOSTNAME"))
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    let mut caller = CallerInfo {
+        via: "cli".to_owned(),
+        machine,
+        ..CallerInfo::default()
+    };
+    if let Some(id) = r.env("HC_TERMINAL_ID") {
+        "hc".clone_into(&mut caller.via);
+        caller.terminal = Some(id);
+    } else if r.env("ORCA_WORKTREE_ID").is_some() {
+        "orca".clone_into(&mut caller.via);
+        caller.terminal = orca::terminal_handle(r);
+    } else if r.env("T3CODE_THREAD_ID").is_some() {
+        "t3".clone_into(&mut caller.via);
+    }
+    caller
+}
+
 /// このマシンの名前 (分からなければ None)。
 fn machine(r: &dyn Runner) -> Option<String> {
     r.env("COMPUTERNAME")

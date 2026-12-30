@@ -1,0 +1,9 @@
+{
+  "extensions.autoUpdate": false,
+  "extensions.allowed": {
+    "*": false,
+    "Golang.Go": ["0.46.1"],
+    "hashicorp.terraform": ["2.34.3", "2.34.2"],
+    "example.demo-ext": ["1.0.0"]
+  }
+}

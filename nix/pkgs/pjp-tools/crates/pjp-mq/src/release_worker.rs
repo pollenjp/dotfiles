@@ -32,6 +32,7 @@ use pjp_hc_child::orca::{self, JsonError, Orca};
 use serde_json::{Value, json};
 
 use crate::decide::{EventDraft, ReleaseWorkerPlan, bump_merge_note, numbers, plus};
+use crate::decision_log::{DecisionPhase, DecisionRecord, audit_decision};
 use crate::execute::{emit, fingerprint};
 use crate::model::{
     CallerInfo, EventKind, Lease, LeasePurpose, Level, ReleaseWorkerConfig, RepoKey,
@@ -1347,6 +1348,28 @@ fn spawn_hc(
                     "daily_limit": limit,
                 })),
             )?;
+            audit_decision(
+                store,
+                now,
+                &repo.key,
+                &DecisionRecord::new(
+                    "release_worker_spawned",
+                    DecisionPhase::Release,
+                    format!(
+                        "release 専用ワーカー {addr} を起動 ({}・対象 {}・日次 {daily_count}/{limit})",
+                        resolved.summary(),
+                        numbers(&plan.prs)
+                    ),
+                )
+                .prs(plan.prs.clone())
+                .intent_ids(plan.intent_ids.clone())
+                .callers(plan.targets.clone())
+                .meta_str("worker", &addr)
+                .meta_str("backend", ResolvedBackend::Hc.name())
+                .meta_str("cli", resolved.cli.name())
+                .meta_str("base_tag", &plan.base_tag)
+                .meta_str("strategy", "bump-pr"),
+            )?;
             lines.push(format!(
                 "{}: release 専用ワーカー {addr} を起動した ({}・日次 {daily_count}/{limit})",
                 repo.key,
@@ -1570,6 +1593,27 @@ fn spawn_orca(
                     "daily_limit": limit,
                 }),
             )?;
+            audit_decision(
+                store,
+                now,
+                &repo.key,
+                &DecisionRecord::new(
+                    "release_worker_spawned",
+                    DecisionPhase::Release,
+                    format!(
+                        "Orca で release 専用ワーカー {who} を起動 (対象 {}・日次 {daily_count}/{limit})",
+                        numbers(&plan.prs)
+                    ),
+                )
+                .prs(plan.prs.clone())
+                .intent_ids(plan.intent_ids.clone())
+                .callers(plan.targets.clone())
+                .meta_str("worker", who)
+                .meta_str("backend", ResolvedBackend::Orca.name())
+                .meta_str("cli", WorkerCli::Claude.name())
+                .meta_str("base_tag", &plan.base_tag)
+                .meta_str("strategy", "bump-pr"),
+            )?;
             lines.push(format!(
                 "{}: release 専用ワーカー {who} を Orca で起動した (cli=claude・worktree={}・日次 {daily_count}/{limit})",
                 repo.key,
@@ -1759,6 +1803,23 @@ pub fn replace(
             "error": error,
         }),
     )?;
+    if ended.is_ok() {
+        let _ = audit_decision(
+            store,
+            now,
+            &repo.key,
+            &DecisionRecord::new(
+                "release_worker_retired",
+                DecisionPhase::Release,
+                format!(
+                    "ログイン切れの release 専用ワーカー {addr} ({}) を片付けて別 CLI へ交代",
+                    cli_label(cli, old.account.as_deref())
+                ),
+            )
+            .meta_str("worker", &addr)
+            .meta_str("cli", cli.name()),
+        );
+    }
     if let Some(e) = error {
         lines.push(format!(
             "{}: ログインの切れた release 専用ワーカー {addr} を終えられない ({e})。札を残し、次の回にやり直す",

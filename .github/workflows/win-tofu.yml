@@ -86,7 +86,7 @@ jobs:
           mirror="${RUNNER_TEMP}/mirror/registry.opentofu.org/pollenjp/windotfiles/0.1.0/linux_amd64"
           mkdir -p "${mirror}"
           CGO_ENABLED=0 mise exec -C "${GITHUB_WORKSPACE}/.github" -- go -C "${GITHUB_WORKSPACE}/win/tofu/provider" build -o "${mirror}/terraform-provider-windotfiles_v0.1.0" .
-          # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/tofu.rs:windotfiles-provider-version, win/tofu/modules/base/versions.tf:windotfiles-provider-version, win/tofu/templates/minimum/main.tf.tmpl:windotfiles-provider-version)
+          # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/tofu.rs:windotfiles-provider-version, win/tofu/modules/base/versions.tf:windotfiles-provider-version, win/tofu/modules/vscode/versions.tf:windotfiles-provider-version, win/tofu/templates/minimum/main.tf.tmpl:windotfiles-provider-version)
           cat > "${RUNNER_TEMP}/tofurc" <<EOF
           provider_installation {
             filesystem_mirror {
@@ -113,6 +113,20 @@ jobs:
           work="${RUNNER_TEMP}/base-work"
           cp -R . "${work}"
           cd "${work}/win/tofu/modules/base"
+          tofu init -input=false -no-color
+          tofu validate -no-color
+          tofu test -no-color
+
+      - name: tofu validate and tofu test (vscode module)
+        shell: bash
+        env:
+          TF_CLI_CONFIG_FILE: ${{ runner.temp }}/tofurc
+          TF_DATA_DIR: ${{ runner.temp }}/tfdata-vscode
+        run: |
+          set -euo pipefail
+          work="${RUNNER_TEMP}/vscode-work"
+          cp -R . "${work}"
+          cd "${work}/win/tofu/modules/vscode"
           tofu init -input=false -no-color
           tofu validate -no-color
           tofu test -no-color

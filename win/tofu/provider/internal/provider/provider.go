@@ -108,6 +108,7 @@ func (p *WindotfilesProvider) Resources(_ context.Context) []func() resource.Res
 		NewScheduledTaskResource,
 		NewSkillDeployResource,
 		NewJsonMergeResource,
+		NewVSCodeExtensionsResource,
 	}
 }
 

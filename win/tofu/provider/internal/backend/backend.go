@@ -53,6 +53,7 @@ type Backend struct {
 	Registry       RegistryStore
 	Msi            MsiClient
 	TaskScheduler  TaskSchedulerClient
+	VSCode         VSCodeClient
 	CommandRunner  CommandRunner
 	CurrentUserSID func() (string, error)
 	HTTPClient     *http.Client
@@ -68,6 +69,7 @@ func NewDefault() *Backend {
 		Registry:       newPlatformRegistryStore(),
 		Msi:            newPlatformMsiClient(),
 		TaskScheduler:  newPlatformTaskSchedulerClient(),
+		VSCode:         NewExecVSCodeClient(nil),
 		CommandRunner:  DefaultCommandRunner,
 		CurrentUserSID: newPlatformCurrentUserSID,
 		HTTPClient:     &http.Client{Timeout: 5 * time.Minute},

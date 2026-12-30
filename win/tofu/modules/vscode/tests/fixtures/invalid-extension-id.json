@@ -1,0 +1,6 @@
+{
+  "extensions.allowed": {
+    "*": false,
+    "not-an-id": ["1.0.0"]
+  }
+}

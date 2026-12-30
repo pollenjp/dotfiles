@@ -1,0 +1,7 @@
+{
+  "extensions.allowed": {
+    "*": false,
+    "Golang.Go": ["0.46.1"],
+    "golang.go": ["0.46.1"]
+  }
+}
