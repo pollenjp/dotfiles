@@ -20,10 +20,10 @@
 #     --dry-run は何も書かない
 #   - ハブ: pjp-spaces を置き、表示が main なら herdr-app do layout.clone を 1 回打って layouts/pjp-main.json を作る。sheet-side の spaces の
 #     部分は pjp-spaces にして props.part を外し、sidebar-lists は stack (active は convo・header は pjp-sidebar-tabs) にして、一番左に spaces の
-#     大きさを写した ConvTree (pjp-convo-tree) と MQ (pjp-mq-sidebar) を足し、sidebar-lists 直下に要判断トレイ (sidebar-attention・pjp-attention-tray・初期 hidden: true) を足す。clone が書いた cloned_from は残し、数の書き方 (90.0) が違っても同じ形とみる。2 回目は
+#     大きさを写した ConvTree (pjp-convo-tree) と MQ (pjp-mq-sidebar) を足し、sidebar-lists 直下に要判断トレイ (sidebar-attention・pjp-attention-tray・初期 hidden: true) を足し、work-bottom (無ければ work 末尾に 0px) へ履歴ナビゲーション (nav-history・pjp-nav-history) を足す。clone が書いた cloned_from は残し、数の書き方 (90.0) が違っても同じ形とみる。2 回目は
 #     clone を打たず同じ形。main が変わったら変わった node を出して書き直し、手で直したら警告して残す (--force で上書き)。前に作って今は
 #     無ければ、mod も layout も置き直さない。表示が main でなければ作らない。clone が落ちたら警告。0.1.18 までの main (mod spaces) は名前
-#     だけ替える。タブの mod が無ければ column のまま、ConvTree・MQ・要判断トレイの mod の place が none でなければ足さずに警告する。同梱の main が
+#     だけ替え、work-bottom が無いので work 末尾に 0px で nav-history を足す。タブの mod が無ければ column のまま、ConvTree・MQ・要判断トレイ・履歴ナビゲーションの mod の place が none でなければ足さずに警告する。同梱の main が
 #     無ければ mod も置かない。--dry-run は clone を打たない
 #   - キー: repo のキーを section の末尾に repo の順で足し、無い section は末尾に作り、ほかのキー・section の順と制御文字の値を残す。
 #     keys.defaults.json の既定の値は書き換える。書く前の中身を控えに写し、記録 ({"version":1,"files":{…}}) を書く。2 回目は書かない。
@@ -83,6 +83,8 @@ put "${src}/mods/pjp-mq-sidebar/mod.json" '{"place":"none"}'
 put "${src}/mods/pjp-mq-sidebar/main.js" $'// mq\n'
 put "${src}/mods/pjp-attention-tray/mod.json" '{"place":"none"}'
 put "${src}/mods/pjp-attention-tray/main.js" $'// attention\n'
+put "${src}/mods/pjp-nav-history/mod.json" '{"place":"none"}'
+put "${src}/mods/pjp-nav-history/main.js" $'// nav-history\n'
 put "${src}/mods/pjp-spaces/mod.json" '{"place":"none"}'
 put "${src}/mods/pjp-spaces/main.js" $'// spaces v1\n'
 put "${src}/mods/pjp-spaces/marks.js" $'// marks\n'
@@ -144,12 +146,19 @@ main_v1='{
         {"id": "sidebar-footer", "type": "block", "content": {"mod": "sheet-side", "props": {"part": "foot"}}}
       ]
     },
-    {"id": "main", "type": "block", "veil": 0.15, "content": {"tab": "active"}}
+    {
+      "id": "work",
+      "type": "column",
+      "children": [
+        {"id": "main", "type": "block", "veil": 0.15, "content": {"tab": "active"}},
+        {"id": "work-bottom", "type": "row", "size": {"px": 8}, "children": []}
+      ]
+    }
   ]
 }
 '
 
-# herdr-app 0.1.18 までの同梱の main の形 (sidebar の Spaces は mod spaces)
+# herdr-app 0.1.18 までの同梱の main の形 (sidebar の Spaces は mod spaces、work-bottom 無しで work のみ)
 main_old='{
   "id": "root",
   "type": "row",
@@ -166,6 +175,14 @@ main_old='{
             {"id": "agents", "type": "block", "size": {"weight": 1}, "content": {"mod": "agents"}}
           ]
         }
+      ]
+    },
+    {
+      "id": "work",
+      "type": "column",
+      "children": [
+        {"id": "main", "type": "block", "content": {"tab": "active"}},
+        {"id": "status", "type": "block", "size": {"px": 28}, "content": {"mod": "workspace-status"}}
       ]
     }
   ]
@@ -273,7 +290,7 @@ printf '%s' "${default_keys}" >"${app}/keys.json"
 run
 rec="${state}/herdr-app-mods.deployed.json"
 deployed=$(cd "${app}/mods" && find . -type f | sed 's|^\./||' | sort | tr '\n' ' ')
-want_deployed="alpha/lib/util.js alpha/main.js alpha/mod.json pjp-attention-tray/main.js pjp-attention-tray/mod.json pjp-convo-tree/main.js pjp-convo-tree/mod.json pjp-mq-sidebar/main.js pjp-mq-sidebar/mod.json pjp-sidebar-tabs/main.js pjp-sidebar-tabs/mod.json "
+want_deployed="alpha/lib/util.js alpha/main.js alpha/mod.json pjp-attention-tray/main.js pjp-attention-tray/mod.json pjp-convo-tree/main.js pjp-convo-tree/mod.json pjp-mq-sidebar/main.js pjp-mq-sidebar/mod.json pjp-nav-history/main.js pjp-nav-history/mod.json pjp-sidebar-tabs/main.js pjp-sidebar-tabs/mod.json "
 if [[ ${rc} == 0 && ${deployed} == "${want_deployed}" ]] && cmp -s "${src}/mods/alpha/lib/util.js" "${app}/mods/alpha/lib/util.js"; then
   ok "mod のファイルを同じパスへ置く (pjp-spaces・. で始まる名前・gpui-kit.d.ts・jsconfig.json は置かない)"
 else
@@ -286,7 +303,7 @@ else
   ng "置く順" "${order}"
 fi
 if [[ $(jq -r --arg k "${app}/mods/alpha/main.js" '.[$k]' "${rec}") == "$(sha "${src}/mods/alpha/main.js")" ]] \
-  && [[ $(jq 'length' "${rec}") == 11 ]] && [[ $(jq -S . "${rec}") == "$(cat "${rec}")" ]]; then
+  && [[ $(jq 'length' "${rec}") == 13 ]] && [[ $(jq -S . "${rec}") == "$(cat "${rec}")" ]]; then
   ok "記録は置き先のパスと sha256 (キーの順に並べた 2 字下げ)"
 else
   ng "mod の記録" "$(cat "${rec}")"
@@ -296,7 +313,7 @@ fi
 printf 'generated\n' >"${app}/mods/alpha/gpui-kit.d.ts"
 printf '{"user": true}\n' >"${app}/mods/alpha/jsconfig.json"
 run
-if [[ ${out} == *"mod: 追加 0 / 更新 0 / 削除 0 / 同じ 11 / 飛ばした 0"* && $(cat "${app}/mods/alpha/gpui-kit.d.ts") == generated && $(cat "${app}/mods/alpha/jsconfig.json") == '{"user": true}' ]]; then
+if [[ ${out} == *"mod: 追加 0 / 更新 0 / 削除 0 / 同じ 13 / 飛ばした 0"* && $(cat "${app}/mods/alpha/gpui-kit.d.ts") == generated && $(cat "${app}/mods/alpha/jsconfig.json") == '{"user": true}' ]]; then
   ok "2 回目は全部同じで、herdr-app が書いた gpui-kit.d.ts・jsconfig.json に触らない"
 else
   ng "mod の 2 回目" "${out}"
@@ -331,7 +348,7 @@ fi
 # 同じ中身で記録が無ければ記録だけ作る
 rm -f "${rec}"
 run
-if [[ ${out} == *"mod: 追加 0 / 更新 0 / 削除 0 / 同じ 11 / 飛ばした 0"* && $(jq 'length' "${rec}") == 11 ]]; then
+if [[ ${out} == *"mod: 追加 0 / 更新 0 / 削除 0 / 同じ 13 / 飛ばした 0"* && $(jq 'length' "${rec}") == 13 ]]; then
   ok "同じ中身で記録が無ければ、記録だけ作る (手で置いた同じ中身を引き取る)"
 else
   ng "記録だけ作る" "out=${out} rec=$(cat "${rec}" 2>/dev/null)"
@@ -409,6 +426,12 @@ if [[ ${sb_ids} == '["sidebar-top","sidebar-lists","sidebar-attention","sidebar-
 else
   ng "pjp-main の sidebar-attention" "sb_ids=${sb_ids} att=${att_block}"
 fi
+wb_children=$(jq -c '.. | objects | select(.id? == "work-bottom") | .children' "${layout}" 2>/dev/null)
+if [[ ${wb_children} == '[{"id":"nav-history","type":"block","content":{"mod":"pjp-nav-history"}}]' ]]; then
+  ok "work-bottom の子に履歴ナビゲーション (nav-history) を置く"
+else
+  ng "pjp-main の nav-history" "wb_children=${wb_children}"
+fi
 if [[ $(jq -c '.cloned_from' "${layout}") == '{"name":"main","version":"0.1.20"}' ]] \
   && [[ $(jq -c '[.. | objects | select(.id? == "main") | .veil][0]' "${layout}") == 0.15 ]] \
   && [[ $(grep -c 'layout.clone' "${fake_log}") == 1 && $(jq -r .layout "${app}/shared.json") == pjp-main ]] \
@@ -484,14 +507,16 @@ else
   ng "clone が落ちる" "warnings=$(cat "${warnings}")"
 fi
 
-# 0.1.18 までの main は mod の名前だけを替える
+# 0.1.18 までの main は mod の名前だけを替え、work-bottom 無しのため work 末尾へ 0px で nav-history をフォールバック挿入する
 hub_case hub-old "${main_old}"
 run
 spaces_block=$(jq -c '.. | objects | select(.id? == "spaces")' "${app}/layouts/pjp-main.json" 2>/dev/null)
-if [[ ${spaces_block} == '{"id":"spaces","type":"block","size":{"weight":1},"content":{"mod":"pjp-spaces","props":{"compact":true}}}' ]]; then
-  ok "0.1.18 までの main (mod spaces) は名前だけを pjp-spaces に替える (props は残す)"
+nav_old=$(jq -c '.. | objects | select(.id? == "nav-history")' "${app}/layouts/pjp-main.json" 2>/dev/null)
+if [[ ${spaces_block} == '{"id":"spaces","type":"block","size":{"weight":1},"content":{"mod":"pjp-spaces","props":{"compact":true}}}' ]] \
+  && [[ ${nav_old} == '{"id":"nav-history","type":"block","size":{"px":0},"content":{"mod":"pjp-nav-history"}}' ]]; then
+  ok "0.1.18 までの main (mod spaces) は名前だけを pjp-spaces に替え、work 末尾に 0px で nav-history をフォールバック挿入する"
 else
-  ng "0.1.18 の main" "spaces=${spaces_block} err=${err}"
+  ng "0.1.18 の main" "spaces=${spaces_block} nav=${nav_old} err=${err}"
 fi
 
 # タブの mod が無ければ column のまま、ConvTree・MQ の place が none でなければ足さない
@@ -539,6 +564,17 @@ if [[ $(jq -c '.. | objects | select(.id? == "sidebar") | [.children[].id]' "${a
   ok "要判断トレイの mod の place が none でなければ、sidebar-attention を足さずに警告する"
 else
   ng "要判断トレイの place" "warnings=$(cat "${warnings}")"
+fi
+hub_case hub-nonav "${main_v1}"
+cp "${src}/mods/pjp-nav-history/mod.json" "${case_dir}/nav-mod.json"
+printf '{"place":"left"}' >"${src}/mods/pjp-nav-history/mod.json"
+run
+cp "${case_dir}/nav-mod.json" "${src}/mods/pjp-nav-history/mod.json"
+if [[ $(jq -c '.. | objects | select(.id? == "work-bottom") | .children' "${app}/layouts/pjp-main.json") == '[]' ]] \
+  && grep -q 'work-bottom に履歴ナビゲーション (nav-history) を足さない (置いた pjp-nav-history の mod.json の place が none でない (left)' "${warnings}"; then
+  ok "履歴ナビゲーションの mod の place が none でなければ、nav-history を足さずに警告する"
+else
+  ng "履歴ナビゲーションの place" "warnings=$(cat "${warnings}")"
 fi
 
 # 同梱の main が無ければ mod も置かない。--dry-run は clone を打たない
