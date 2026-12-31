@@ -1334,6 +1334,87 @@ fn doctor_shows_the_account_and_checks_the_given_claude() {
 }
 
 #[test]
+fn doctor_auto_backend_falls_back_to_hc_from_orca_when_incompatible() {
+    let w = world();
+    let f = w
+        .fake()
+        .env("ORCA_WORKTREE_ID", "r0::/w/o")
+        .env("PJP_MQ_WORKER", "off");
+    std::fs::create_dir_all(f.config()).unwrap();
+    let repo = |more: &str| {
+        w.with(|s| {
+            s.config = Some(format!(
+                "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\n{more}"
+            ));
+        });
+    };
+    w.clis(Some(true), Some(true), None);
+    w.account("work", true);
+
+    // 1. Orca 端末内 + backend = auto + 手元 mq.toml に cli = agy + hc あり → hc フォールバックで OK
+    std::fs::write(
+        f.config().join("mq.toml"),
+        "schema = 1\n[release.worker]\ncli = \"agy\"\n",
+    )
+    .unwrap();
+    repo("enabled = true\n");
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("OK release 専用ワーカー: on・backend=auto (hc・Orca 非対応のためフォールバック)・cli=agy "),
+        "{out}"
+    );
+    assert!(!out.contains("起動時は escalated"), "{out}");
+
+    // 2. Orca 端末内 + backend = auto + account = work + hc あり → hc フォールバックで OK (claude-work を確認)
+    std::fs::write(
+        f.config().join("mq.toml"),
+        "schema = 1\n[release.worker]\naccount = \"work\"\n",
+    )
+    .unwrap();
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("OK release 専用ワーカー: on・backend=auto (hc・Orca 非対応のためフォールバック)・cli=claude (自動で探した)・account=work "),
+        "{out}"
+    );
+    assert!(!out.contains("起動時は escalated"), "{out}");
+
+    // 3. hc 不在の Orca 端末内 + backend = auto + cli = agy → フォールバックできず NG (escalated 警告)
+    let f_no_hc = w
+        .fake()
+        .env("ORCA_WORKTREE_ID", "r0::/w/o")
+        .env("PJP_MQ_WORKER", "off")
+        .without("hc");
+    std::fs::create_dir_all(f_no_hc.config()).unwrap();
+    std::fs::write(
+        f_no_hc.config().join("mq.toml"),
+        "schema = 1\n[release.worker]\ncli = \"agy\"\n",
+    )
+    .unwrap();
+    let (code, out, _) = pjp(&f_no_hc, &format!("doctor {R}"));
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("NG release 専用ワーカー: on・backend=auto (orca)・cli=agy (警告: Orca は claude のみ対応のため起動時は escalated)・"),
+        "{out}"
+    );
+
+    // 4. 明示 backend = "orca" + cli = agy は hc があってもフォールバックせず NG
+    std::fs::write(
+        f.config().join("mq.toml"),
+        "schema = 1\n[release.worker]\ncli = \"agy\"\n",
+    )
+    .unwrap();
+    repo("enabled = true\nbackend = \"orca\"\n");
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("NG release 専用ワーカー: on・backend=orca・cli=agy (警告: Orca は claude のみ対応のため起動時は escalated)・"),
+        "{out}"
+    );
+}
+
+#[test]
 fn help_names_every_command_and_code() {
     let f = Fake::quiet();
     for line in ["", "--help", "submit --help", "lease acquire -h"] {

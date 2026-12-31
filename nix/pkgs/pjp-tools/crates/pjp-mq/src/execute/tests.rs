@@ -4302,3 +4302,226 @@ fn auto_update_branch_end_to_end_crash_recovery_chain_and_errors() {
     assert!(b.repo.circuit().unwrap().merge_breaker.open);
     assert_eq!(b.kinds(), ["escalated"]);
 }
+
+#[test]
+fn bump_pr_release_worker_auto_orca_falls_back_to_hc_on_incompatible_config() {
+    // 1. Orca 依頼元 + backend = auto + 手元 mq.toml に cli = agy + hc あり → hc へフォールバックして起動
+    let w = World::default();
+    let f = w.fake();
+    let b = bench(&f, &w);
+    write_local(
+        &f,
+        "mq.toml",
+        "schema = 1\n[release.worker]\ncli = \"agy\"\n",
+    );
+    w.with(|s| {
+        s.config = Some(
+            "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\n"
+                .to_owned(),
+        );
+        s.do_tag("v1.2.0");
+    });
+    w.put(12, 'a');
+    w.merge_by_hand(12, 10);
+    b.repo
+        .append_intent(&record(
+            "r1",
+            10,
+            orca_caller(Some("ABC-1"), Some("term_hub")),
+            release(&[12], ReleaseMode::Now, DAY),
+        ))
+        .unwrap();
+    b.tick(&f);
+    assert!(
+        w.with(|s| s.orca_worktrees_created.is_empty()),
+        "Orca ではなく hc で起動する"
+    );
+    assert_eq!(w.with(|s| s.runs.len()), 1, "hc run が 1 回呼ばれる");
+    let lease = b.repo.lease().unwrap().expect("hc の札が取れる");
+    assert_eq!(
+        lease.worker.as_ref().and_then(|wr| wr.backend.as_deref()),
+        Some("hc")
+    );
+    assert_eq!(
+        lease.worker.as_ref().and_then(|wr| wr.cli),
+        Some(crate::model::WorkerCli::Agy)
+    );
+    assert!(b.kinds().is_empty(), "escalated にならない");
+
+    // 2. Orca 依頼元 + backend = auto + account = work + hc あり → hc へフォールバックして起動
+    let w2 = World::default();
+    let f2 = w2.fake();
+    let b2 = bench(&f2, &w2);
+    write_local(
+        &f2,
+        "mq.toml",
+        "schema = 1\n[release.worker]\ncli = \"claude\"\naccount = \"work\"\n",
+    );
+    w2.clis(Some(true), Some(true), None);
+    w2.account("work", true);
+    w2.with(|s| {
+        s.config = Some(
+            "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\n"
+                .to_owned(),
+        );
+        s.do_tag("v1.2.0");
+    });
+    w2.put(12, 'a');
+    w2.merge_by_hand(12, 10);
+    b2.repo
+        .append_intent(&record(
+            "r1",
+            10,
+            orca_caller(Some("ABC-1"), Some("term_hub")),
+            release(&[12], ReleaseMode::Now, DAY),
+        ))
+        .unwrap();
+    b2.tick(&f2);
+    assert!(w2.with(|s| s.orca_worktrees_created.is_empty()));
+    assert_eq!(w2.with(|s| s.runs.len()), 1);
+    assert_eq!(worker_record(&b2).account.as_deref(), Some("work"));
+    assert!(b2.kinds().is_empty());
+
+    // 3. Orca 依頼元 + backend = auto + cli = agy だが hc 不在 → 従来どおり orca_cannot で escalated
+    let w3 = World::default();
+    let f3 = w3.fake().without("hc");
+    let b3 = bench(&f3, &w3);
+    write_local(
+        &f3,
+        "mq.toml",
+        "schema = 1\n[release.worker]\ncli = \"agy\"\n",
+    );
+    w3.with(|s| {
+        s.config = Some(
+            "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\n"
+                .to_owned(),
+        );
+        s.do_tag("v1.2.0");
+    });
+    w3.put(12, 'a');
+    w3.merge_by_hand(12, 10);
+    b3.repo
+        .append_intent(&record(
+            "r1",
+            10,
+            orca_caller(Some("ABC-1"), Some("term_hub")),
+            release(&[12], ReleaseMode::Now, DAY),
+        ))
+        .unwrap();
+    b3.tick(&f3);
+    assert!(w3.with(|s| s.orca_worktrees_created.is_empty() && s.runs.is_empty()));
+    assert_eq!(b3.repo.lease().unwrap(), None);
+    assert_eq!(b3.repo.circuit().unwrap().worker_daily_count(at(10)), 0);
+    assert_eq!(b3.kinds(), ["escalated"]);
+    let told = b3.repo.files.events(None).unwrap().0;
+    assert!(
+        told[0].summary.contains(
+            "Orca バックエンドの release 専用ワーカーは cli = claude のみ対応 (指定: agy)"
+        ),
+        "{:?}",
+        told[0]
+    );
+}
+
+#[test]
+fn release_worker_asking_escalates_preserves_terminal_and_never_restarts() {
+    // 1. hc ワーカー: lease 有効中に pjp.asking が付いたら即 lease 解除 + escalated + 端末保持し、期限切れ後も再起動しない
+    let (w, f, b) = release_without_cli();
+    w.clis(Some(true), Some(true), None);
+    b.tick(&f);
+    assert_eq!(w.with(|s| s.runs.len()), 1);
+    assert_eq!(b.repo.circuit().unwrap().worker_daily_count(at(10)), 1);
+    w.with(|s| {
+        s.terminals.get_mut("t99").unwrap()["labels"]["pjp.asking"] =
+            json!("major か minor かの判断が必要");
+    });
+    f.advance(15);
+    b.tick(&f);
+    assert_eq!(b.repo.lease().unwrap(), None, "asking 検知で札を外す");
+    assert_eq!(b.kinds(), ["escalated"]);
+    let ev = &b.repo.files.events(None).unwrap().0[0];
+    assert!(
+        ev.summary.contains("mq-worker:t99")
+            && ev.summary.contains("major か minor かの判断が必要"),
+        "{ev:?}"
+    );
+    assert!(
+        w.with(|s| s.terminals.contains_key("t99")) && f.lines("hc kill").is_empty(),
+        "escalated のワーカー端末はログ確認用に自動削除しない"
+    );
+    assert!(
+        b.repo.tracked_workers().unwrap().is_empty(),
+        "PreserveForInspection で追跡一覧から外す"
+    );
+    // lease TTL 経過後も再起動しない
+    f.advance(4000);
+    b.tick(&f);
+    assert_eq!(w.with(|s| s.runs.len()), 1);
+    assert_eq!(b.repo.circuit().unwrap().worker_daily_count(at(4025)), 1);
+
+    // 2. hc ワーカー: pjp.asking が付いたまま lease 期限が切れていても、期限切れ再起動せず escalated で返す
+    let (w2, f2, b2) = release_without_cli();
+    w2.clis(Some(true), Some(true), None);
+    b2.tick(&f2);
+    assert_eq!(w2.with(|s| s.runs.len()), 1);
+    w2.with(|s| {
+        s.terminals.get_mut("t99").unwrap()["labels"]["pjp.asking"] =
+            json!("v3.0.0 か v2.19.0 かの確認");
+    });
+    f2.advance(4000);
+    b2.tick(&f2);
+    assert_eq!(b2.repo.lease().unwrap(), None);
+    assert_eq!(b2.kinds(), ["escalated"]);
+    assert_eq!(
+        w2.with(|s| s.runs.len()),
+        1,
+        "期限切れ後でも新しいワーカーを起動しない"
+    );
+    assert!(w2.with(|s| s.terminals.contains_key("t99")) && f2.lines("hc kill").is_empty());
+
+    // 3. Orca ワーカー: comment = "答え待ち: …" を検知したら lease 解除 + escalated + worktree 保持し、期限切れ後も再起動しない
+    let w3 = World::default();
+    let f3 = w3.fake();
+    let b3 = bench(&f3, &w3);
+    w3.orca_terminal("term_hub", "ABC-1", "done");
+    w3.with(|s| {
+        s.config = Some(
+            "schema = 1\n[release]\nstrategy = \"bump-pr\"\nbump_pr_patterns = [\"VERSION\", \"CHANGELOG.md\"]\n[release.worker]\nenabled = true\ndaily_limit = 5\nbackend = \"auto\"\n"
+                .to_owned(),
+        );
+        s.do_tag("v1.2.0");
+    });
+    w3.put(12, 'a');
+    w3.merge_by_hand(12, 0);
+    b3.repo
+        .append_intent(&record(
+            "r1",
+            0,
+            orca_caller(Some("ABC-1"), Some("term_hub")),
+            release(&[12], ReleaseMode::Now, DAY),
+        ))
+        .unwrap();
+    b3.tick(&f3);
+    assert_eq!(w3.with(|s| s.orca_worktrees_created.len()), 1);
+    w3.with(|s| {
+        s.orca_worktrees_list[0]["comment"] = json!("答え待ち: major 版の確認");
+    });
+    // lease 期限切れ後でも検知して再起動しない
+    f3.advance(4000);
+    b3.tick(&f3);
+    assert_eq!(b3.repo.lease().unwrap(), None);
+    assert_eq!(b3.kinds(), ["escalated"]);
+    let ev3 = &b3.repo.files.events(None).unwrap().0[0];
+    assert!(
+        ev3.summary.contains("mq-worker:orca:term_rel") && ev3.summary.contains("major 版の確認"),
+        "{ev3:?}"
+    );
+    assert_eq!(w3.with(|s| s.orca_worktrees_created.len()), 1);
+    assert!(
+        w3.with(|s| s.orca_worktrees_removed.is_empty()),
+        "escalated の Orca worktree はログ確認用に自動削除しない"
+    );
+    f3.advance(60);
+    b3.tick(&f3);
+    assert_eq!(w3.with(|s| s.orca_worktrees_created.len()), 1);
+}

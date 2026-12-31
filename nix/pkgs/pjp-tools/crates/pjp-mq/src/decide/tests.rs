@@ -1903,6 +1903,39 @@ fn strategy_bump_pr_release_worker_table() {
             "drop-lease release 専用ワーカーが終わっていた;escalated r1 → ABC-1",
         ),
         (
+            "ワーカーが pjp.asking で停止中 → 札を外して escalated で返し、起こし直さない",
+            |_, st, _, _| {
+                worker_asks_login(st, 3610);
+                st.worker_stuck = Some(crate::store::WorkerStuck::Asking(
+                    "major か minor かの判断が必要".to_owned(),
+                ));
+            },
+            "drop-lease release 専用ワーカーが判断待ち (pjp.asking) で停止している;escalated r1 → ABC-1",
+        ),
+        (
+            "pjp.asking で停止中なら、lease 期限切れ後でも再起動せず escalated で返す",
+            |_, st, _, secs| {
+                worker_asks_login(st, 100);
+                st.worker_stuck = Some(crate::store::WorkerStuck::Asking(
+                    "major か minor かの判断が必要".to_owned(),
+                ));
+                *secs = 200;
+            },
+            "drop-lease release 専用ワーカーが判断待ち (pjp.asking) で停止している;escalated r1 → ABC-1",
+        ),
+        (
+            "pjp.asking が付いていても、版上げ PR が開いていれば今までどおり引き継ぐ",
+            |_, st, obs, _| {
+                worker_asks_login(st, 3610);
+                st.worker_stuck =
+                    Some(crate::store::WorkerStuck::Asking("念のため確認".to_owned()));
+                let mut bp = other_pr(30, "chore/release-v1-3-0", &["VERSION", "CHANGELOG.md"]);
+                bp.title = "chore: release v1.3.0".to_owned();
+                obs.open_prs = vec![bp];
+            },
+            "drop-lease release 専用ワーカーが版上げ PR を作成した;release-merge bump-pr #30 e squash",
+        ),
+        (
             "終わっていても、版上げ PR が開いていれば今までどおり引き継ぐ",
             |_, st, obs, _| {
                 worker_asks_login(st, 3610);
@@ -3012,4 +3045,153 @@ fn zerotrust_approval_inheritance_and_ci_settle_lag_guard() {
     assert_eq!(d_lag.view.next_eval_at, Some(at(50)));
     let d_go = decide(at(50), &cfg, &s_accepted, &observation(vec![pr_no_checks]));
     assert_eq!(actions(&d_go), ["merge #12 d squash"]);
+}
+
+#[test]
+fn release_worker_asking_escalates_and_cleans_mirror_without_restart_loop() {
+    use crate::model::{ReleaseWorkerConfig, WORKER_LEASE_PREFIX, WorkerCli, WorkerLeaseRecord};
+    use crate::observe::{LabeledEventObs, MergeCommitObs, MergedPr, MirrorTimeline};
+
+    let mut cfg = release_cfg(ReleaseStrategy::BumpPr);
+    cfg.release.bump_pr_patterns = vec!["VERSION".to_owned(), "CHANGELOG.md".to_owned()];
+    cfg.release.worker = ReleaseWorkerConfig {
+        enabled: true,
+        daily_limit: 5,
+        ..ReleaseWorkerConfig::default()
+    };
+    cfg.mirror.enabled = true;
+
+    let label_tl = MirrorTimeline {
+        labeled_events: vec![LabeledEventObs {
+            label: "pjp-mq:release-train".to_owned(),
+            actor: Some("alice".to_owned()),
+            actor_is_user: true,
+            created_at: at(5),
+        }],
+        latest_force_push_at: None,
+        latest_commit_pushed_at: Some(at(1)),
+        latest_commit_committed_at: Some(at(1)),
+    };
+    let mut pr12 = merged_pr(12, 'a', 'c', 0);
+    pr12.labels = vec!["pjp-mq:release-train".to_owned()];
+    pr12.timeline = label_tl.clone();
+
+    let mut obs = observation(vec![pr12]);
+    obs.viewer_login = Some("alice".to_owned());
+    obs.tags = vec![tag("v1.2.0", '9')];
+    obs.default_branch_contains.insert(sha('c'));
+
+    // 1. ローカル依頼 + mirror.enabled: asking 検知で escalated 理由に端末住所・要旨が入り、ミラーラベルも削除する
+    let mut st = state(vec![record(
+        "r1",
+        0,
+        who(1),
+        release(&[12], ReleaseMode::Train, DAY),
+    )]);
+    worker_asks_login(&mut st, 100);
+    st.worker_stuck = Some(crate::store::WorkerStuck::Asking(
+        "major 変更のため v3.0.0 か v2.19.0 か判断待ち".to_owned(),
+    ));
+    // 期限切れ後 (secs = 200 > expires_at = 100) でも再起動せず escalated
+    let d1 = decide(at(200), &cfg, &st, &obs);
+    assert_eq!(
+        actions(&d1),
+        [
+            "drop-lease release 専用ワーカーが判断待ち (pjp.asking) で停止している",
+            "escalated r1 → ABC-1",
+            "remove-label #12 pjp-mq:release-train",
+        ]
+    );
+    let escalated_summary = d1
+        .actions
+        .iter()
+        .find_map(|a| match a {
+            Action::EmitEvent(e) if e.kind == EventKind::Escalated => Some(e.summary.clone()),
+            _ => None,
+        })
+        .expect("Escalated イベントが出る");
+    assert!(
+        escalated_summary.contains("mq-worker:t99")
+            && escalated_summary.contains("major 変更のため v3.0.0 か v2.19.0 か判断待ち"),
+        "{escalated_summary}"
+    );
+
+    // 2. もし RemoveMirrorLabel が一時失敗して古いラベル (t=5) が残っていても、escalated (t=200) 後は再起動しない
+    let mut st_after = state(vec![record(
+        "r1",
+        0,
+        who(1),
+        release(&[12], ReleaseMode::Train, DAY),
+    )]);
+    st_after
+        .events
+        .push(event(EventKind::Escalated, 200, &["r1"], &[who(1)]));
+    let d2 = decide(at(220), &cfg, &st_after, &obs);
+    assert!(
+        d2.actions.is_empty(),
+        "escalated 以前のミラーラベルで再起動しない: {:?}",
+        actions(&d2)
+    );
+
+    // 3. mirror 合成依頼のみ (ローカル依頼なし) のワーカーが asking で停止 → 札解除・ラベル削除・遮断器オープンで無限ループ防止
+    let mut obs_mirror = observation(Vec::new());
+    obs_mirror.viewer_login = Some("alice".to_owned());
+    obs_mirror.tags = vec![tag("v1.2.0", '9')];
+    obs_mirror.default_branch_contains.insert(sha('c'));
+    obs_mirror.recent_merged = vec![MergedPr {
+        number: 12,
+        url: "https://github.com/owner/demo-repo/pull/12".to_owned(),
+        title: "feat: pr 12".to_owned(),
+        is_cross_repository: Some(false),
+        base_ref: "main".to_owned(),
+        head_ref: "feat/12".to_owned(),
+        head_oid: sha('a'),
+        head_tree_oid: Some(sha('a')),
+        author: Some("alice".to_owned()),
+        labels: vec!["pjp-mq:release-train".to_owned()],
+        merged_at: Some(at(0)),
+        files: vec!["src/lib.rs".to_owned()],
+        files_truncated: false,
+        head_checks: vec![check("test", CheckResult::Pass)],
+        head_checks_truncated: false,
+        merge_commit: Some(MergeCommitObs {
+            oid: sha('c'),
+            tree_oid: Some(sha('a')),
+            parents: Vec::new(),
+        }),
+        timeline: label_tl,
+    }];
+    let mut st_mirror = state(Vec::new());
+    st_mirror.lease = Some(Lease {
+        owner: format!("{WORKER_LEASE_PREFIX}t99"),
+        purpose: LeasePurpose::Release,
+        acquired_at: at(10),
+        expires_at: at(100),
+        reason: "release 専用ワーカーが版上げ PR を作成中".to_owned(),
+        intent_ids: vec!["mirror:release:train:12".to_owned()],
+        dispatch: None,
+        worker: Some(WorkerLeaseRecord {
+            name: "pjp-mq-rel-demo-0001".to_owned(),
+            terminal: Some("t99".to_owned()),
+            space: Some("sp99".to_owned()),
+            initial_terminal: None,
+            worktree: None,
+            backend: Some("hc".to_owned()),
+            machine: None,
+            cli: Some(WorkerCli::Claude),
+            account: None,
+            signed_out: Vec::new(),
+            spawned_at: at(10),
+        }),
+    });
+    st_mirror.worker_stuck = Some(crate::store::WorkerStuck::Asking("判断待ち".to_owned()));
+    let d3 = decide(at(200), &cfg, &st_mirror, &obs_mirror);
+    assert_eq!(
+        actions(&d3),
+        [
+            "drop-lease release 専用ワーカーが判断待ち (pjp.asking) で停止している",
+            "open-breaker",
+            "remove-label #12 pjp-mq:release-train",
+        ]
+    );
 }

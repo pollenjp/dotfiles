@@ -41,11 +41,19 @@ use crate::model::{
 };
 use crate::observe::clean;
 use crate::store::{LocalState, RepoStore, Store, WorkerStuck};
+use crate::worker_cleanup::{
+    find_orca_worker_worktree, hc_asking_text, orca_asking_text, orca_worktree_looks_like_worker,
+};
 
 /// release 専用ワーカー端末に付ける `pjp.role` label の値。
 pub const ROLE_MQ_WORKER: &str = "mq-worker";
 /// release 専用ワーカー端末に付ける対象 repo の label (`pjp.mq.repo=<host/owner/repo>`)。
 pub const LABEL_MQ_REPO: &str = "pjp.mq.repo";
+/// release 専用ワーカーが判断待ち (`pjp.asking`) で停止して札を外すときの理由。
+pub(crate) const LEASE_DROP_WORKER_ASKING: &str =
+    "release 専用ワーカーが判断待ち (pjp.asking) で停止している";
+/// release 専用ワーカーが版上げ PR 作成前に終わっていて札を外すときの理由。
+pub(crate) const LEASE_DROP_WORKER_ENDED: &str = "release 専用ワーカーが終わっていた";
 /// `hc run` を待つ長さ。
 const RUN_TIMEOUT: Duration = Duration::from_secs(90);
 /// リモートマシン上でワーカー起動ディレクトリを作成して絶対パスを得る POSIX `sh` スクリプト。
@@ -921,52 +929,81 @@ impl ResolvedBackend {
     }
 }
 
-/// `[release.worker].backend` を解決する (`auto` のときは依頼元・代表会話の `via` と実行環境から選ぶ)。
+/// `[release.worker].backend` を解決する (`auto` のときは依頼元・代表会話の `via`・ワーカー設定・実行環境から選ぶ)。
+///
+/// `auto` で Orca 候補になっても、指定された `cli` / `account` が Orca 非対応 ([`orca_cannot`]) であり、
+/// かつ `hc` が使える環境なら `hc` へフォールバックする。
 pub fn resolve_backend(r: &dyn Runner, plan: &ReleaseWorkerPlan) -> ResolvedBackend {
-    resolve_backend_for(r, plan.worker.backend, &plan.targets)
+    resolve_backend_for(r, &plan.worker, &plan.targets)
 }
 
-/// `[release.worker].backend` を依頼元一覧 `targets` と実行環境から解決する。
+/// `[release.worker].backend = "auto"` のとき、依頼元・実行環境から最初に候補となるバックエンド (Orca 非対応によるフォールバック前)。
+fn auto_preferred_backend(r: &dyn Runner, targets: &[CallerInfo], has_hc: bool) -> ResolvedBackend {
+    // 代表会話 (最後に承認した会話) 側を優先して依頼元の via を見る
+    if let Some(via) = targets
+        .iter()
+        .rev()
+        .map(|c| c.via.as_str())
+        .find(|v| matches!(*v, "orca" | "hc"))
+    {
+        return if via == "orca" {
+            ResolvedBackend::Orca
+        } else {
+            ResolvedBackend::Hc
+        };
+    }
+    if orca::active(r) {
+        return ResolvedBackend::Orca;
+    }
+    if has_hc {
+        return ResolvedBackend::Hc;
+    }
+    let has_orca = if r.windows() {
+        r.which("orca.exe").or_else(|| r.which("orca")).is_some()
+    } else {
+        r.which("orca").is_some()
+    };
+    if has_orca {
+        ResolvedBackend::Orca
+    } else {
+        ResolvedBackend::Hc
+    }
+}
+
+/// `[release.worker].backend` を依頼元一覧 `targets`・ワーカー設定・実行環境から解決する。
 pub fn resolve_backend_for(
     r: &dyn Runner,
-    configured: WorkerBackend,
+    worker: &ReleaseWorkerConfig,
     targets: &[CallerInfo],
 ) -> ResolvedBackend {
-    match configured {
+    match worker.backend {
         WorkerBackend::Hc => ResolvedBackend::Hc,
         WorkerBackend::Orca => ResolvedBackend::Orca,
         WorkerBackend::Auto => {
-            // 代表会話 (最後に承認した会話) 側を優先して依頼元の via を見る
-            if let Some(via) = targets
-                .iter()
-                .rev()
-                .map(|c| c.via.as_str())
-                .find(|v| matches!(*v, "orca" | "hc"))
-            {
-                return if via == "orca" {
-                    ResolvedBackend::Orca
-                } else {
-                    ResolvedBackend::Hc
-                };
-            }
-            if orca::active(r) {
-                return ResolvedBackend::Orca;
-            }
-            if r.env("HC_TERMINAL_ID").is_some() || r.which("hc").is_some() {
-                return ResolvedBackend::Hc;
-            }
-            let has_orca = if r.windows() {
-                r.which("orca.exe").or_else(|| r.which("orca")).is_some()
-            } else {
-                r.which("orca").is_some()
-            };
-            if has_orca {
-                ResolvedBackend::Orca
-            } else {
+            let has_hc = r.env("HC_TERMINAL_ID").is_some() || r.which("hc").is_some();
+            let preferred = auto_preferred_backend(r, targets, has_hc);
+            if preferred == ResolvedBackend::Orca && orca_cannot(worker).is_some() && has_hc {
                 ResolvedBackend::Hc
+            } else {
+                preferred
             }
         }
     }
+}
+
+/// `backend = "auto"` で Orca 候補だったが、Orca 非対応指定 ([`orca_cannot`]) のため `hc` へフォールバックしたか。
+pub fn auto_fell_back_to_hc(
+    r: &dyn Runner,
+    worker: &ReleaseWorkerConfig,
+    targets: &[CallerInfo],
+) -> bool {
+    if worker.backend != WorkerBackend::Auto {
+        return false;
+    }
+    let has_hc = r.env("HC_TERMINAL_ID").is_some() || r.which("hc").is_some();
+    has_hc
+        && auto_preferred_backend(r, targets, has_hc) == ResolvedBackend::Orca
+        && orca_cannot(worker).is_some()
 }
 
 /// Orca のバックエンドでは守れない指定があれば、そのわけ。Orca は claude だけを、Orca の env のアカウントで起こす (替える口も、env を外す口も無い)。
@@ -1706,18 +1743,47 @@ enum SpawnOutcome {
 /// ログインを求める表示を見てから、もう一度見るまでの間。起動の途中に一瞬だけ出る表示では替えない。
 const LOGIN_RECHECK: Duration = Duration::from_secs(3);
 
-/// 札のワーカーの端末を見て、待っても版上げ PR ができないわけがあれば返す。端末を見られない・どの CLI か控えていない札は None で、今までどおり期限まで
-/// 待つ。
+/// 札のワーカーの端末 (hc) または worktree (Orca) を見て、待っても版上げ PR ができないわけがあれば返す。
+///
+/// - `pjp.asking` (Orca は `comment` の `答え待ち: `) は、札の期限切れ後でも検知して再起動ループを防ぐ。
+/// - `SignedOut`・`Ended` は生きた札の hc ワーカーのみ対象。
+/// - 端末・worktree を見られない・どの CLI か控えていない hc 札は None で、今までどおり期限まで待つ。
 pub fn stuck(r: &dyn Runner, lease: Option<&Lease>, now: Timestamp) -> Option<WorkerStuck> {
-    let w = lease.filter(|l| l.alive(now))?.worker.as_ref()?;
-    if w.retiring() {
+    let l = lease?;
+    let w = l.worker.as_ref()?;
+    let alive = l.alive(now);
+    if alive && w.retiring() {
         return Some(WorkerStuck::SignedOut);
     }
+    if w.backend.as_deref() == Some("orca") || w.worktree.is_some() {
+        return orca_worker_asking(r, w).map(WorkerStuck::Asking);
+    }
     let term = terminal_of(r, w)?;
+    if let Some(ask) = hc_asking_text(&term) {
+        return Some(WorkerStuck::Asking(ask));
+    }
+    if !alive {
+        return None;
+    }
     if finished(&term) {
         return Some(WorkerStuck::Ended(how_ended(&term)));
     }
     asks_login(&term).then_some(WorkerStuck::SignedOut)
+}
+
+/// 控えの Orca ワーカーの worktree に答え待ちコメント (`答え待ち: …`) が付いていれば、その要旨を返す。
+fn orca_worker_asking(r: &dyn Runner, w: &WorkerLeaseRecord) -> Option<String> {
+    let orca = Orca::with_timeout(r, Duration::from_secs(10)).ok()?;
+    let mut list_args = vec!["worktree", "list"];
+    if let Some(env) = w.machine.as_deref() {
+        list_args.extend(["--environment", env]);
+    }
+    let list = orca.json(&list_args).ok()?;
+    let wt = find_orca_worker_worktree(&list, w.worktree.as_deref(), &w.name)?;
+    if !orca_worktree_looks_like_worker(wt, &w.name) {
+        return None;
+    }
+    orca_asking_text(wt)
 }
 
 /// 控えのワーカーの端末の今 (`hc get`)。見られない・もう無い・主が替わった・どの CLI か控えていない札なら None。
@@ -2990,6 +3056,132 @@ default_effort = "medium"
             resolve_backend(&only_orca, &make_plan(WorkerBackend::Auto, vec![mirror_c])),
             ResolvedBackend::Orca
         );
+    }
+
+    #[test]
+    fn resolve_backend_auto_falls_back_to_hc_when_orca_cannot() {
+        use crate::model::CallerInfo;
+        use crate::testutil::Fake;
+
+        let make_plan = |backend: WorkerBackend,
+                         cli: Option<WorkerCli>,
+                         account: Option<&str>,
+                         targets: Vec<CallerInfo>| ReleaseWorkerPlan {
+            repo: RepoKey::parse("owner/demo-repo").unwrap(),
+            default_branch: "main".to_owned(),
+            prs: vec![12],
+            max_level: Level::Minor,
+            base_tag: "v1.2.0".to_owned(),
+            bump_pr_patterns: vec!["VERSION".to_owned()],
+            bump_pr_auto_merge: true,
+            worker: ReleaseWorkerConfig {
+                backend,
+                cli,
+                account: account.map(|a| Account::parse(a).unwrap()),
+                ..ReleaseWorkerConfig::default()
+            },
+            intent_ids: vec!["r1".to_owned()],
+            targets,
+        };
+        let orca_c = CallerInfo {
+            via: "orca".to_owned(),
+            terminal: Some("term_hub".to_owned()),
+            ..CallerInfo::default()
+        };
+        let hc_c = CallerInfo {
+            via: "hc".to_owned(),
+            terminal: Some("t1".to_owned()),
+            ..CallerInfo::default()
+        };
+        let mirror_c = CallerInfo {
+            via: "mirror".to_owned(),
+            ..CallerInfo::default()
+        };
+
+        let quiet = Fake::quiet();
+        // auto + Orca 依頼元 + Orca 非対応 CLI (agy / codex) + hc 利用可能 → hc へフォールバック
+        for cli in [WorkerCli::Agy, WorkerCli::Codex] {
+            let plan = make_plan(WorkerBackend::Auto, Some(cli), None, vec![orca_c.clone()]);
+            assert_eq!(resolve_backend(&quiet, &plan), ResolvedBackend::Hc);
+            assert!(auto_fell_back_to_hc(&quiet, &plan.worker, &plan.targets));
+        }
+        // auto + Orca 依頼元 + account 指定 (work / default) + hc 利用可能 → hc へフォールバック
+        for account in ["work", "default"] {
+            let plan = make_plan(
+                WorkerBackend::Auto,
+                Some(WorkerCli::Claude),
+                Some(account),
+                vec![orca_c.clone()],
+            );
+            assert_eq!(resolve_backend(&quiet, &plan), ResolvedBackend::Hc);
+            assert!(auto_fell_back_to_hc(&quiet, &plan.worker, &plan.targets));
+        }
+        // auto + Orca 端末内 (ORCA_WORKTREE_ID) + cli = agy + hc 利用可能 → hc へフォールバック
+        let orca_env = Fake::quiet().env("ORCA_WORKTREE_ID", "r0::/w/o");
+        let env_plan = make_plan(
+            WorkerBackend::Auto,
+            Some(WorkerCli::Agy),
+            None,
+            vec![mirror_c],
+        );
+        assert_eq!(resolve_backend(&orca_env, &env_plan), ResolvedBackend::Hc);
+        assert!(auto_fell_back_to_hc(
+            &orca_env,
+            &env_plan.worker,
+            &env_plan.targets
+        ));
+
+        // auto + Orca 依頼元 + cli = claude + account なし → Orca のまま (フォールバックしない)
+        let ok_orca = make_plan(
+            WorkerBackend::Auto,
+            Some(WorkerCli::Claude),
+            None,
+            vec![orca_c.clone()],
+        );
+        assert_eq!(resolve_backend(&quiet, &ok_orca), ResolvedBackend::Orca);
+        assert!(!auto_fell_back_to_hc(
+            &quiet,
+            &ok_orca.worker,
+            &ok_orca.targets
+        ));
+
+        // auto + hc 依頼元 + cli = agy → 元々 hc 候補なのでフォールバックではない
+        let hc_plan = make_plan(WorkerBackend::Auto, Some(WorkerCli::Agy), None, vec![hc_c]);
+        assert_eq!(resolve_backend(&quiet, &hc_plan), ResolvedBackend::Hc);
+        assert!(!auto_fell_back_to_hc(
+            &quiet,
+            &hc_plan.worker,
+            &hc_plan.targets
+        ));
+
+        // hc が使えない環境ではフォールバックせず Orca のまま (起動時に orca_cannot で escalated)
+        let no_hc = Fake::quiet().without("hc");
+        let no_hc_plan = make_plan(
+            WorkerBackend::Auto,
+            Some(WorkerCli::Agy),
+            None,
+            vec![orca_c.clone()],
+        );
+        assert_eq!(resolve_backend(&no_hc, &no_hc_plan), ResolvedBackend::Orca);
+        assert!(!auto_fell_back_to_hc(
+            &no_hc,
+            &no_hc_plan.worker,
+            &no_hc_plan.targets
+        ));
+
+        // 明示 backend = "orca" は hc があってもフォールバックしない
+        for (cli, account) in [
+            (Some(WorkerCli::Agy), None),
+            (Some(WorkerCli::Claude), Some("work")),
+        ] {
+            let explicit = make_plan(WorkerBackend::Orca, cli, account, vec![orca_c.clone()]);
+            assert_eq!(resolve_backend(&quiet, &explicit), ResolvedBackend::Orca);
+            assert!(!auto_fell_back_to_hc(
+                &quiet,
+                &explicit.worker,
+                &explicit.targets
+            ));
+        }
     }
 
     #[test]
