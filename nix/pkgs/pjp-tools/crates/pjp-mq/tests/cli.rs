@@ -78,6 +78,10 @@ fn reads_without_github_or_hc_and_writes_nothing() {
         &["status", "--json"][..],
         &["events"][..],
         &["log"][..],
+        &["graph"][..],
+        &["graph", "--format", "json"][..],
+        &["graph", "--format", "ascii"][..],
+        &["graph", "--format", "mermaid"][..],
     ] {
         let out = h.run(args);
         assert_eq!(

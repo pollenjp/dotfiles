@@ -739,7 +739,6 @@ mod tests {
                 (97, "treesize"),
                 (97, "type-clipboard"),
                 (97, "voicemeeter"),
-                (97, "vscode"),
                 (98, "agy-hc-skill"),
                 (98, "agy-herdr-app-skill"),
                 (98, "agy-op-reason-skill"),

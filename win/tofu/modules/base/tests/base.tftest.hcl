@@ -30,13 +30,8 @@ run "minimum_defaults_leave_pilots_inactive" {
   }
 
   assert {
-    condition     = output.effective_tools["windowsVsCode"] == false
-    error_message = "minimum グループで windowsVsCode は false のはず"
-  }
-
-  assert {
-    condition     = length(output.supported_pilot_steps) == 41
-    error_message = "supported_pilot_steps は 41 件のはず"
+    condition     = length(output.supported_pilot_steps) == 40
+    error_message = "supported_pilot_steps は 40 件のはず"
   }
 
   assert {
@@ -420,11 +415,6 @@ run "pilot_cua_driver_creates_binary_path_and_manifest_in_all_group" {
   }
 
   assert {
-    condition     = output.effective_tools["windowsVsCode"] == true
-    error_message = "all グループで windowsVsCode は true のはず"
-  }
-
-  assert {
     condition = (
       length(windotfiles_release_binary.cua_driver) == 1
       && can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", windotfiles_release_binary.cua_driver[0].version))
@@ -493,7 +483,6 @@ run "tier2_winget_packages_in_minimum_only_activate_always_gates" {
       "t3-code",
       "thorium",
       "treesize",
-      "vscode",
     ]
   }
 
@@ -514,7 +503,7 @@ run "tier2_winget_packages_in_minimum_only_activate_always_gates" {
   }
 }
 
-run "tier2_winget_packages_in_all_group_activate_all_18_packages" {
+run "tier2_winget_packages_in_all_group_activate_all_17_packages" {
   command = apply
 
   variables {
@@ -537,13 +526,12 @@ run "tier2_winget_packages_in_all_group_activate_all_18_packages" {
       "t3-code",
       "thorium",
       "treesize",
-      "vscode",
     ]
   }
 
   assert {
-    condition     = length(windotfiles_winget_package.packages) == 18
-    error_message = "all グループでは 18 個すべての winget パッケージが有効になるはず"
+    condition     = length(windotfiles_winget_package.packages) == 17
+    error_message = "all グループでは 17 個すべての winget パッケージが有効になるはず"
   }
 
   assert {
@@ -594,19 +582,14 @@ run "tier2_winget_packages_in_all_group_activate_all_18_packages" {
 
   assert {
     condition = alltrue([
-      for k in ["discord", "gemini-desktop", "notion-app", "slack", "treesize", "vscode"] : (
+      for k in ["discord", "gemini-desktop", "notion-app", "slack", "treesize"] : (
         windotfiles_winget_package.packages[k].version == null
         && windotfiles_winget_package.packages[k].scope == ""
         && windotfiles_winget_package.packages[k].source == "winget"
         && windotfiles_winget_package.packages[k].version_policy == "exact"
       )
     ])
-    error_message = "非固定 winget アプリ 6 種は version=null, scope=\"\", source=\"winget\" のはず"
-  }
-
-  assert {
-    condition     = windotfiles_winget_package.packages["vscode"].package_id == "Microsoft.VisualStudioCode"
-    error_message = "vscode の package_id は Microsoft.VisualStudioCode のはず"
+    error_message = "非固定 winget アプリ 5 種は version=null, scope=\"\", source=\"winget\" のはず"
   }
 
   assert {
@@ -617,62 +600,6 @@ run "tier2_winget_packages_in_all_group_activate_all_18_packages" {
       && windotfiles_winget_package.packages["line"].source == "msstore"
     )
     error_message = "line は msstore ソース (XPFCC4CD725961), version=null, scope=\"\" のはず"
-  }
-}
-
-run "tier2_winget_packages_in_almost_group_leave_all_only_vscode_off" {
-  command = apply
-
-  variables {
-    group       = "almost"
-    pilot_steps = ["treesize", "vscode"]
-  }
-
-  assert {
-    condition     = output.effective_tools["windowsVsCode"] == false
-    error_message = "almost グループで all だけの windowsVsCode は false のはず"
-  }
-
-  assert {
-    condition     = output.active_pilot_steps == tolist(["treesize"])
-    error_message = "almost グループでは treesize のみ有効で all だけの vscode は off のはず"
-  }
-
-  assert {
-    condition     = sort(keys(windotfiles_winget_package.packages)) == tolist(["treesize"])
-    error_message = "almost グループでは vscode パッケージは作成されないはず"
-  }
-}
-
-run "tier2_winget_packages_in_almost_group_with_vscode_override" {
-  command = apply
-
-  variables {
-    group       = "almost"
-    tools       = { windowsVsCode = true }
-    pilot_steps = ["treesize", "vscode"]
-  }
-
-  assert {
-    condition     = output.effective_tools["windowsVsCode"] == true
-    error_message = "tools 上書きで windowsVsCode = true にすると有効になるはず"
-  }
-
-  assert {
-    condition     = output.active_pilot_steps == tolist(["treesize", "vscode"])
-    error_message = "windowsVsCode = true を明示すると treesize と vscode の両方が有効になるはず"
-  }
-
-  assert {
-    condition = (
-      length(windotfiles_winget_package.packages) == 2
-      && windotfiles_winget_package.packages["vscode"].package_id == "Microsoft.VisualStudioCode"
-      && windotfiles_winget_package.packages["vscode"].version == null
-      && windotfiles_winget_package.packages["vscode"].scope == ""
-      && windotfiles_winget_package.packages["vscode"].source == "winget"
-      && windotfiles_winget_package.packages["vscode"].version_policy == "exact"
-    )
-    error_message = "windowsVsCode = true の明示上書きで Microsoft.VisualStudioCode の winget パッケージが構成されるはず"
   }
 }
 
@@ -763,11 +690,6 @@ run "phase3c_msi_packages_on_by_default_in_almost_group" {
   assert {
     condition     = output.effective_tools["windowsOneDriveRemoval"] == false
     error_message = "almost グループで all だけの windowsOneDriveRemoval は false のはず"
-  }
-
-  assert {
-    condition     = output.effective_tools["windowsVsCode"] == false
-    error_message = "almost グループで all だけの windowsVsCode は false のはず"
   }
 
   assert {

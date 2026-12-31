@@ -6,7 +6,7 @@
 #
 #   minimum         group = "minimum" (書かないホストと同じ)。WSL
 #   minimum-claude  minimum に Claude Code だけを足したホスト (group = "minimum" と claude.enable = true。WSL)
-#   almost-wsl      group = "almost"。WSL (Linux の道具は all と同じ。Windows だけ windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval・windowsVsCode が既定で off)
+#   almost-wsl      group = "almost"。WSL (Linux の道具は all と同じ。Windows だけ windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval が既定で off)
 #   all-wsl         group = "all"。WSL (WSL だけの道具と SSH の中継も入る)
 #   all-linux       group = "all"。WSL でない Linux (WSL だけの道具は、グループに入っても効かない)
 #

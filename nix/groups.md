@@ -11,8 +11,8 @@
 | グループ | 使う PC と何を入れるか | 入る道具の switch |
 | --- | --- | --- |
 | `minimum` | どの PC にも初めからあってほしいもの (基本の道具と、証明書の束・掃除)。ほとんどのホストはこれにして、使う道具をホストのファイルで足す (グループを書かないホストもこれ) | 2 / 22 |
-| `almost` | all から all だけの Windows 道具 (windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval・windowsVsCode) を除いたもの (Linux の道具は all と同じ、Windows はこれらだけ既定で off)。これらを入れずに他の全部を揃えたい PC で選ぶ | 22 / 22 |
-| `all` | 道具を全部入れる (minimum・almost の全部と、windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval・windowsVsCode を含むほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」) | 22 / 22 |
+| `almost` | all から all だけの Windows 道具 (windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval) を除いたもの (Linux の道具は all と同じ、Windows はこれらだけ既定で off)。これらを入れずに他の全部を揃えたい PC で選ぶ | 22 / 22 |
+| `all` | 道具を全部入れる (minimum・almost の全部と、windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval を含むほかの道具の switch の全部)。環境が合わない道具 (WSL だけ・Linux だけなど) は、そのマシンでは入らない。道具の前提 (1Password の署名の鍵・Windows の側の SSH の中継・Notion の宛先など) もそろう PC で選ぶ (README の「設定グループ」) | 22 / 22 |
 
 `minimum` ⊂ `almost` ⊂ `all`。グループを書かないホストは `minimum`。
 
@@ -103,7 +103,6 @@ Nix の option を持たず、Windows の runner のホストの値 (dotfiles-pr
 | Windows の Rufus | `windowsRufus` | off | on | on |  |
 | Windows の TreeSize Free | `windowsTreeSize` | off | on | on |  |
 | Windows の LINE | `windowsLine` | off | on | on |  |
-| Windows の Visual Studio Code | `windowsVsCode` | off | off | on |  |
 | Windows の電源とスクリーンセーバー (ホストの値の [power]) | `windowsPower` | off | on | on |  |
 | Windows の日本語の入力方式を Google 日本語入力だけにする | `windowsGoogleImeOnly` | off | on | on |  |
 | Windows の既定の文字コードを UTF-8 にする (UAC・再起動) | `windowsUtf8Locale` | off | on | on |  |

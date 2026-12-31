@@ -2497,6 +2497,7 @@ pub fn parse_with_version(
             )));
         }
     };
+    let mut retired = Vec::new();
     let mut overrides = BTreeMap::new();
     match t.get("tools") {
         None => {}
@@ -2505,6 +2506,22 @@ pub fn parse_with_version(
             let mut private_skills_new: Option<bool> = None;
             let mut private_skills_old: Option<bool> = None;
             for (k, v) in tools {
+                // dotfiles-ref.LINT.IfChange(retired-tool-keys)
+                // windowsVsCode はやめた設定 (Visual Studio Code は OpenTofu の module "vscode" 専用に移行)。
+                // 値によらず止めずに読み、消すように知らせる
+                if k == "windowsVsCode" {
+                    let no_effect = if v.as_bool().is_some() {
+                        ""
+                    } else {
+                        "。書いた値は効かない"
+                    };
+                    retired.push(format!(
+                        "[tools] windowsVsCode はやめた設定です (Visual Studio Code は OpenTofu の module \"vscode\" 専用に移行{no_effect})。{} の [tools] から windowsVsCode の行を消してください",
+                        path.display()
+                    ));
+                    continue;
+                }
+                // dotfiles-ref.LINT.ThenChange(nix/lib/host-summary/default.nix:retired-tool-keys)
                 let is_legacy_private_skills = k == "claudePrivateSkills";
                 if !is_legacy_private_skills && !groups.knows_tool(k) {
                     return Err(fail(format!(
@@ -2539,7 +2556,6 @@ pub fn parse_with_version(
         }
         Some(_) => return Err(fail("tools は [tools] の表で書いてください".to_string())),
     }
-    let mut retired = Vec::new();
     match t.get("runner") {
         None => {}
         Some(toml::Value::Table(r)) => {
@@ -2674,9 +2690,9 @@ pub fn parse_with_version(
 mod tests {
     //! ## 確かめること
     //!
-    //! - 埋めた groups.json が読め、グループは minimum・almost・all の 3 つ。runner が読む道具は、minimum では全部 off、almost は windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval・windowsVsCode だけ off でほかは on、all では全部 on
+    //! - 埋めた groups.json が読め、グループは minimum・almost・all の 3 つ。runner が読む道具は、minimum では全部 off、almost は windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval だけ off でほかは on、all では全部 on
     //! - group を書かなければ minimum、上書きはグループの既定より先に効く
-    //! - [runner] enable はやめた設定: 値によらず読めて、知らせ (retired) を 1 つ足す。[runner] の min_version は今までどおり、知らないキーは誤り
+    //! - [runner] enable と [tools] windowsVsCode はやめた設定: 値によらず読めて、知らせ (retired) を 1 つ足す。[runner] の min_version は今までどおり、知らないキーは誤り
     //! - 前のグループの名前 (personal・company・client) は、書き直し方 (group = "minimum" と [tools]) を案内して止まる
     //! - 知らないキー・グループ・道具と、bool でない値は誤り。ファイルが無いのは誤りでなく「無い」
     //! - op-reason の SSH の中継 (道具の switch opReasonSshRelay。minimum では既定で off、all では on) は、on なら [opReason] sshRelayMode のモード
@@ -2723,7 +2739,7 @@ mod tests {
     }
 
     /// runner が手順の gate で読む道具 (Nix の lib/groups.nix の runnerTools と同じ。最後の pjpPrivateRepos・windowsGh は runner だけが読む道具)
-    const RUNNER_TOOLS: [&str; 54] = [
+    const RUNNER_TOOLS: [&str; 53] = [
         "windowsClaudeCode",
         "windowsHerdr",
         "windowsT3Code",
@@ -2765,7 +2781,6 @@ mod tests {
         "windowsRufus",
         "windowsTreeSize",
         "windowsLine",
-        "windowsVsCode",
         "windowsGoogleDrive",
         "windowsGeminiDesktop",
         "windowsPower",
@@ -2788,15 +2803,12 @@ mod tests {
         let tool =
             |group: &str, key: &str| host(&format!("group = \"{group}\"")).unwrap().tool(key);
         // グループは道具の集合: runner が読む道具は minimum に入らず (使うホストが [tools] に書く。Windows の Chrome (windowsChrome) も)、
-        // almost には windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval・windowsVsCode を除く全部が入り、all には全部入る
+        // almost には windowsClaudeDesktop・windowsCuaDriver・windowsOneDriveRemoval を除く全部が入り、all には全部入る
         for key in RUNNER_TOOLS {
             assert!(!tool("minimum", key), "{key}");
             if matches!(
                 key,
-                "windowsClaudeDesktop"
-                    | "windowsCuaDriver"
-                    | "windowsOneDriveRemoval"
-                    | "windowsVsCode"
+                "windowsClaudeDesktop" | "windowsCuaDriver" | "windowsOneDriveRemoval"
             ) {
                 assert!(!tool("almost", key), "{key}");
             } else {
@@ -4789,6 +4801,48 @@ futureRunnerKey = true
         let e = host("[runner]\nenable = true\nenabled = true\n").unwrap_err();
         assert!(
             e.contains("[runner] に知らないキーがあります: enabled (書けるのは min_version)"),
+            "{e}"
+        );
+    }
+
+    /// [tools] windowsVsCode はやめた設定: true・false・bool でない値のどれでも止めずに読み、消すように知らせる (overrides には入れない)。
+    /// ほかの有効な道具と並べても読め、[tools] の知らない道具は今までどおり誤り
+    #[test]
+    fn tools_windows_vscode_is_retired() {
+        let tail = "h.toml の [tools] から windowsVsCode の行を消してください";
+        for (text, want) in [
+            (
+                "[tools]\nwindowsVsCode = true\n",
+                "[tools] windowsVsCode はやめた設定です (Visual Studio Code は OpenTofu の module \"vscode\" 専用に移行)。",
+            ),
+            (
+                "[tools]\nwindowsVsCode = false\n",
+                "[tools] windowsVsCode はやめた設定です (Visual Studio Code は OpenTofu の module \"vscode\" 専用に移行)。",
+            ),
+            (
+                "[tools]\nwindowsVsCode = \"yes\"\n",
+                "[tools] windowsVsCode はやめた設定です (Visual Studio Code は OpenTofu の module \"vscode\" 専用に移行。書いた値は効かない)。",
+            ),
+            (
+                "[tools]\nwindowsVsCode = 1\n",
+                "[tools] windowsVsCode はやめた設定です (Visual Studio Code は OpenTofu の module \"vscode\" 専用に移行。書いた値は効かない)。",
+            ),
+        ] {
+            let h = host(text).unwrap_or_else(|e| panic!("{text:?}: {e}"));
+            assert_eq!(h.retired, vec![format!("{want}{tail}")], "{text:?}");
+            assert!(!h.overrides.contains_key("windowsVsCode"), "{text:?}");
+        }
+
+        let h = host("[tools]\nwindowsVsCode = true\nwindowsTypeClipboard = true\n").unwrap();
+        assert!(h.tool("windowsTypeClipboard"));
+        assert_eq!(h.retired.len(), 1);
+
+        let h = host("[tools]\nwindowsVsCode = true\n[runner]\nenable = true\n").unwrap();
+        assert_eq!(h.retired.len(), 2);
+
+        let e = host("[tools]\nwindowsVsCode = true\nwindowsUnknownTool = true\n").unwrap_err();
+        assert!(
+            e.contains("[tools] に知らない道具があります: windowsUnknownTool"),
             "{e}"
         );
     }

@@ -1335,11 +1335,11 @@ pwsh.exe -NoProfile -Command '$env:USERNAME'
 | グループ | 入る道具 |
 | --- | --- |
 | `minimum`（既定） | どの PC にも初めからあってほしいもの: switch の無い基本の道具（shell（fish・bash）・starship・git・ssh・vim と neovim・tmux・CLI（rg・fd・jq・fzf・gh・ghq など）・mise・direnv・python）と、証明書の束（`osCaBundle.enable`）・掃除（`cleanup.enable`） |
-| `almost` | `all` から `all` だけの Windows 道具（`windowsClaudeDesktop`・`windowsCuaDriver`・`windowsOneDriveRemoval`・`windowsVsCode`）を除いた全部（Linux 側で入る道具は `all` と同じ。Windows のホストでこれらを入れずに他の全部を入れたい PC 向け） |
-| `all` | 道具を全部（`minimum`・`almost` の全部と、Windows の `windowsClaudeDesktop`・`windowsCuaDriver`・`windowsOneDriveRemoval`・`windowsVsCode` を含むほかの道具の switch の全部） |
+| `almost` | `all` から `all` だけの Windows 道具（`windowsClaudeDesktop`・`windowsCuaDriver`・`windowsOneDriveRemoval`）を除いた全部（Linux 側で入る道具は `all` と同じ。Windows のホストでこれらを入れずに他の全部を入れたい PC 向け） |
+| `all` | 道具を全部（`minimum`・`almost` の全部と、Windows の `windowsClaudeDesktop`・`windowsCuaDriver`・`windowsOneDriveRemoval` を含むほかの道具の switch の全部） |
 
 ほとんどのホストは `minimum` にして、使う道具をホストのファイルで 1 つずつ足す（何に頼っているかが、ホストのファイルで分かる）。`almost`・`all` は
-道具が増えるとそれも既定で入るので、全部入れてよい PC だけにする（Windows で `all` だけの `windowsClaudeDesktop`・`windowsCuaDriver`・`windowsOneDriveRemoval`・`windowsVsCode` を外すなら `almost`）。
+道具が増えるとそれも既定で入るので、全部入れてよい PC だけにする（Windows で `all` だけの `windowsClaudeDesktop`・`windowsCuaDriver`・`windowsOneDriveRemoval` を外すなら `almost`）。
 
 - **`almost`・`all` は、道具の前提もそろう PC で選ぶ。** 前は既定で off だった道具も入る。評価は止まらないが、前提が無いと使うときに困るものがある:
   - `onePassword.enable`: git の commit を 1Password の SSH agent の鍵で署名する（agent に Signing の鍵が無いと `git commit` が止まる）
@@ -1567,7 +1567,7 @@ WSL の PC で描いた雛形なら、例の `windowsUserName` にはその PC �
 
 | 値 | 既定 | 書くマシン |
 | --- | --- | --- |
-| `group` | `"minimum"` | どの PC も `"minimum"` にして、使う道具 (`claude.enable` など) を足す。道具を全部入れる PC だけ `"all"`（Windows の `all` だけの道具 `windowsClaudeDesktop`・`windowsCuaDriver`・`windowsOneDriveRemoval`・`windowsVsCode` を外すなら `"almost"`。[設定グループ](#設定グループ)） |
+| `group` | `"minimum"` | どの PC も `"minimum"` にして、使う道具 (`claude.enable` など) を足す。道具を全部入れる PC だけ `"all"`（Windows の `all` だけの道具 `windowsClaudeDesktop`・`windowsCuaDriver`・`windowsOneDriveRemoval` を外すなら `"almost"`。[設定グループ](#設定グループ)） |
 | `devTracker.enable` | `false`（minimum） | Notion Dev Tracker を使うマシン（旧 `claude.devTracker.enable` も後方互換エイリアスあり。[Claude Code の skill を host ごとに止める](#claude-code-の-skill-を-host-ごとに止める)） |
 | `notion.profile` | `null` | Notion へ書く skill を使うマシン。`"personal"` / `"work"`（旧 `claude.notion.profile` も後方互換エイリアスあり。[Notion の宛先を host ごとに選ぶ](#notion-の宛先を-host-ごとに選ぶ)） |
 | `notion.tokens` | `{}` | Notion を API キーで使うマシン。プロファイルごとに種類（`kind = "integration"` / `"personal"`）と 1Password の参照（`item`。欄まで）を書く。値は書かない（旧 `claude.notion.tokens` も後方互換エイリアスあり。[Notion の API キーの種類を宣言する](#notion-の-api-キーの種類を宣言する)） |
@@ -6456,8 +6456,12 @@ pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|a
   space（Orca は `--delete-branch`・`--force` 無しの worktree 削除）を自動片付けする（`escalated` / `blocked` で終わったワーカーは調査用に自動削除せず
   残す）。安全ガードとして、active な占有札・`pjp.asking`（Orca は `comment` の `答え待ち: `）・`working`・`blocked`・生きた子端末・端末住所再利用・
   2 タブ以上やユーザー追加ペイン／使用中シェルのある space を保護し、未操作の初期空シェル 1 枚だけを安全に除外して `space.close` する（ログイン切れ交代
-  `replace` でも同じ初期空シェル除外を適用）。過去バージョンや異常終了で残った孤児ワーカーも `pjp mq prune [<R>] [--terminal <住所>] [--dry-run] [--json]`
-  で同じ安全ガード付きで一括・単体片付けできる
+  `replace` でも同じ初期空シェル除外を適用）。ただし、紐づく全依頼が明示的に `canceled` で終わっており、かつ占有札なし・非 `working`・非 `blocked`・
+  子端末なし等の他安全ガードをすべて満たすワーカーに限り、`pjp.asking` の元の問い文字列を監査ログ（`clear-worker-asking`）に残したうえで自動解除し回収する
+  （`escalated` / `blocked` や未キャンセルのワーカーは従来どおり `pjp.asking` 保護を維持する）。過去バージョンや異常終了で残った孤児ワーカーも含め、
+  `pjp mq prune [<R>] [--terminal <住所>] [--include-asking] [--dry-run] [--json]` で同じ安全ガード付きの一括・単体片付けができる
+  （`--include-asking` 指定時は他安全ガードを維持したまま `pjp.asking` 保護のみを監査ログ付きで解除。未指定で `pjp.asking` 見送りがあれば末尾に案内行を出し、
+  `pjp mq cancel` で release 依頼を取り消した際も紐づく生存ワーカーがあれば片付け案内を出す）
 <!-- dotfiles-ref.LINT.IfChange(mq-mirror) -->
 - **PR ラベル承認ミラーリング（`[mirror]`）**: `enabled = true`（既定 `false`・明示オプトイン。手元設定では `false` への厳格化のみ）のとき、
   ローカルの承認を `<label_prefix>merge`・`<label_prefix>release-train`・`<label_prefix>release-now`（既定の接頭辞 `pjp-mq:`。repo 設定を優先）の
@@ -6520,12 +6524,16 @@ pjp mq wait owner/repo --mine                # 知らせを待つ。終了コー
 pjp mq lease release owner/repo --purpose release         # 番の札を返す（済んだときも、できずに止めるときも）
 pjp mq status [owner/repo] [--compact] [--all] [--json]  # キューの実行順・占有札の作業状況 (URL・CI)・待ち理由 (--compact で簡潔表示、--all で idle も展開)
 pjp mq pause owner/repo                      # 止める（動かすのは resume。遮断器・ワーカー日次カウンタも解除）
-pjp mq prune [owner/repo] [--terminal <住所>] [--dry-run] [--json]  # 完了済み・孤児の release 専用ワーカーを安全ガード付きで片付ける
+pjp mq prune [owner/repo] [--terminal <住所>] [--include-asking] [--dry-run] [--json]  # 完了済み・孤児の release 専用ワーカーを安全ガード付きで片付ける
 pjp mq doctor owner/repo                     # gh・hc・設定を確かめ、効いている設定・ワーカーに使える CLI・ワーカー日次起動回数を出す
+pjp mq graph [owner/repo] [--date YYYY-MM-DD | --days N] [--pr N] [--format html|mermaid|ascii|json] [--out <path>] [--open]  # 意思決定ログをグラフ可視化
 ```
 
 - 進み具合の正は GitHub。手元（`~/.local/state/pjp/mq/`。Windows も同じ相対パス）には、承認の追記・占有札・知らせ・したことの控え
   （`log/`。`pjp mq log`）だけを置く。人が Web で merge しても、途中で道具が落ちても、次の回が GitHub を見て続ける
+<!-- dotfiles-ref.LINT.IfChange(mq-graph-cli) -->
+- **構造化意思決定ログと `pjp mq graph`**: `log/YYYY-MM-DD.jsonl`（`schema = 1` 後方互換）に、状態・理由が変わったときだけ 1 件追記するエッジトリガの `decision` レコード（受付・追い越し・`update-branch` 実行/反映待ち/新 `head` 4 条件検証通過・CI 登録猶予/CI 待ち・merge・`train` 合流・`debounce`/占有札待ち・release ワーカー起動/版上げ PR 自動 merge/タグ作成/完了・`needs-fix`/`stale-approval`/`blocked`/`escalated` 返却先とメッセージ要旨・`canceled`/`expired`/`withdrawn` 破棄・手動 `pause`/`resume`/`flush`）を記録する。`pjp mq graph [<R>] [--date YYYY-MM-DD | --days N] [--pr N] [--format html|mermaid|ascii|json] [--out <path>] [--open]` で可視化でき、`<R>` 省略時は対象期間に記録のある全 repo を対象とする（既定の `html` は外部 CDN 不要の単一ファイルで `~/.local/state/pjp/mq/graphs/` へ書き出し、`--open` で OS の既定ブラウザで開く。`decision` レコード導入前の旧形式 JSONL もそのまま読み込める）
+<!-- dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/src/graph.rs:mq-graph-cli) -->
 - 調停は既定ではマシンごと（GitHub で見える開いている版上げ PR・merge 済み・タグで噛み合う）。`[mirror] enabled = true` を設定した repo では、
   検証済みの PR ラベル経由で別マシンからの承認も直列 merge・まとめ release に合流できる
 - 会話の側の手順は、agent-skills の skill `pjp-merge-pr`・`pjp-release` が持つ（打つ形は `crates/pjp-mq` の試験が見る）。使わないときは、

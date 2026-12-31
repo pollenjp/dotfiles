@@ -18,7 +18,9 @@
 
 pub mod cli;
 pub mod decide;
+pub mod decision_log;
 pub mod execute;
+pub mod graph;
 pub mod labels;
 pub mod mirror;
 pub mod model;

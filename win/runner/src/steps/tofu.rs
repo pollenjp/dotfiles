@@ -64,7 +64,6 @@ pub const SUPPORTED_PILOT_STEPS: &[&str] = &[
     "terminal",
     "thorium",
     "treesize",
-    "vscode",
 ];
 // dotfiles-ref.LINT.ThenChange(win/tofu/modules/base/locals.tf:supported-pilot-steps, win/tofu/e2e/internal/config/config.go:supported-pilot-steps)
 
@@ -76,7 +75,7 @@ pub const BASE_MODULE_REL: &str = "win/tofu/modules/base";
 // dotfiles-ref.LINT.IfChange(windotfiles-provider-version)
 /// 自前 Go Provider の版
 pub const PROVIDER_VERSION: &str = "0.1.0";
-// dotfiles-ref.LINT.ThenChange(win/tofu/modules/base/versions.tf:windotfiles-provider-version, win/tofu/templates/minimum/main.tf.tmpl:windotfiles-provider-version, .github/workflows/win-tofu.yml:windotfiles-provider-version)
+// dotfiles-ref.LINT.ThenChange(win/tofu/modules/base/versions.tf:windotfiles-provider-version, win/tofu/modules/vscode/versions.tf:windotfiles-provider-version, win/tofu/templates/minimum/main.tf.tmpl:windotfiles-provider-version, .github/workflows/win-tofu.yml:windotfiles-provider-version)
 // dotfiles-ref.LINT.IfChange(windotfiles-conflict-marker)
 /// Provider の 3-way 衝突エラーマーカー
 pub const CONFLICT_MARKER: &str = "[DOTFILES_CONFLICT_3WAY]";
@@ -1040,6 +1039,137 @@ pub fn parse_plan_actions(lines: &[String]) -> Vec<String> {
         .collect()
 }
 
+fn is_tofu_diag_location_line(trimmed: &str) -> bool {
+    if trimmed.starts_with("with ") {
+        return true;
+    }
+    if trimmed.starts_with("on ") && trimmed.contains(" line ") {
+        return true;
+    }
+    if let Some((num, _)) = trimmed.split_once(':') {
+        let num = num.trim();
+        if !num.is_empty() && num.bytes().all(|b| b.is_ascii_digit()) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_tofu_unboxed_boundary(trimmed: &str) -> bool {
+    trimmed == "╷"
+        || trimmed == "╵"
+        || trimmed.starts_with("Error:")
+        || trimmed.starts_with("Plan: ")
+        || trimmed.starts_with("Apply complete!")
+        || trimmed.starts_with("No changes.")
+        || trimmed == "Outputs:"
+        || trimmed == "Changes to Outputs:"
+        || trimmed.starts_with("Note: ")
+        || trimmed.starts_with("Releasing state lock.")
+}
+
+fn strip_box_prefix(line: &str) -> Option<&str> {
+    let trimmed_start = line.trim_start();
+    trimmed_start
+        .strip_prefix('│')
+        .or_else(|| trimmed_start.strip_prefix('|'))
+}
+
+/// `tofu plan` / `tofu apply` の `-no-color` 出力から `Warning:` ブロック (枠線付き `│ Warning:` と
+/// Windows パイプ時の枠線なし `Warning:` の両方) を抽出し、締めの表 (`Outcome::notes`) 向けの要約行を返す。
+pub fn extract_tofu_warnings(lines: &[String]) -> Vec<String> {
+    const MAX_NOTES: usize = 30;
+    let mut notes: Vec<String> = Vec::new();
+    let mut truncated = false;
+    let mut i = 0usize;
+
+    let push_note = |notes: &mut Vec<String>, truncated: &mut bool, msg: String| {
+        if notes.len() < MAX_NOTES {
+            notes.push(msg);
+        } else {
+            *truncated = true;
+        }
+    };
+
+    while i < lines.len() {
+        let raw = &lines[i];
+        let (boxed, summary) = if let Some(inner) = strip_box_prefix(raw) {
+            match inner.trim().strip_prefix("Warning:") {
+                Some(s) => (true, s.trim()),
+                None => {
+                    i += 1;
+                    continue;
+                }
+            }
+        } else {
+            match raw.trim().strip_prefix("Warning:") {
+                Some(s) => (false, s.trim()),
+                None => {
+                    i += 1;
+                    continue;
+                }
+            }
+        };
+
+        if !summary.is_empty() {
+            push_note(&mut notes, &mut truncated, format!("警告: {summary}"));
+        }
+        i += 1;
+
+        let mut in_header_context = true;
+        while i < lines.len() {
+            let cur = &lines[i];
+            if boxed {
+                let cur_trim = cur.trim();
+                if cur_trim == "╵" {
+                    i += 1;
+                    break;
+                }
+                let Some(inner) = strip_box_prefix(cur) else {
+                    break;
+                };
+                let trimmed = inner.trim();
+                if trimmed.starts_with("Warning:") || trimmed.starts_with("Error:") {
+                    break;
+                }
+                if trimmed.is_empty() {
+                    i += 1;
+                    continue;
+                }
+                if in_header_context && is_tofu_diag_location_line(trimmed) {
+                    i += 1;
+                    continue;
+                }
+                in_header_context = false;
+                let detail = inner.strip_prefix(' ').unwrap_or(inner).trim_end();
+                push_note(&mut notes, &mut truncated, format!("  {detail}"));
+                i += 1;
+            } else {
+                let trimmed = cur.trim();
+                if trimmed.starts_with("Warning:") || is_tofu_unboxed_boundary(trimmed) {
+                    break;
+                }
+                if trimmed.is_empty() {
+                    i += 1;
+                    continue;
+                }
+                if in_header_context && is_tofu_diag_location_line(trimmed) {
+                    i += 1;
+                    continue;
+                }
+                in_header_context = false;
+                push_note(&mut notes, &mut truncated, format!("  {}", cur.trim_end()));
+                i += 1;
+            }
+        }
+    }
+
+    if truncated {
+        notes.push("... (警告の詳細が上限を超えたため省略。上の出力を参照)".to_string());
+    }
+    notes
+}
+
 /// 3-way 衝突エラーの要約・diff 行を抽出する。
 fn extract_conflict_notes(lines: &[String]) -> Vec<String> {
     let mut notes = Vec::new();
@@ -1633,10 +1763,13 @@ impl Step for Tofu {
         let plan_lines: Vec<String> = plan_res.output.iter().map(|l| strip_ansi(l)).collect();
 
         match plan_res.exit {
-            Exit::Code(0) => vec![Outcome::new(
-                Kind::Ok,
-                "OpenTofu: 差分なし (すべて揃っている)",
-            )],
+            Exit::Code(0) => {
+                let mut o = Outcome::new(Kind::Ok, "OpenTofu: 差分なし (すべて揃っている)");
+                for w in extract_tofu_warnings(&plan_lines) {
+                    o = o.note(w);
+                }
+                vec![o]
+            }
             Exit::Code(2) => {
                 let counts = parse_plan_counts(&plan_lines).unwrap_or_default();
                 let actions = parse_plan_actions(&plan_lines);
@@ -1763,6 +1896,7 @@ impl Step for Tofu {
                     Kind::Fix
                 };
 
+                let plan_warnings = extract_tofu_warnings(&plan_lines);
                 match mode {
                     Mode::Check => {
                         let mut o = Outcome::new(
@@ -1772,6 +1906,9 @@ impl Step for Tofu {
                         for a in actions.into_iter().take(10) {
                             o = o.note(a);
                         }
+                        for w in plan_warnings {
+                            o = o.note(w);
+                        }
                         vec![o]
                     }
                     Mode::DryRun { .. } => {
@@ -1779,6 +1916,9 @@ impl Step for Tofu {
                             Outcome::new(kind, format!("[dry-run] OpenTofu: 変更予定 ({summary})"));
                         for a in actions.into_iter().take(10) {
                             o = o.note(a);
+                        }
+                        for w in plan_warnings {
+                            o = o.note(w);
                         }
                         vec![o]
                     }
@@ -1793,11 +1933,19 @@ impl Step for Tofu {
                         let apply_res = ctx
                             .sys
                             .run(&apply_spec, &mut |line| ctx.say(strip_ansi(line)));
+                        let apply_lines: Vec<String> =
+                            apply_res.output.iter().map(|l| strip_ansi(l)).collect();
                         match apply_res.exit {
-                            Exit::Code(0) => vec![Outcome::new(
-                                Kind::Ok,
-                                format!("OpenTofu: 適用完了 ({summary})"),
-                            )],
+                            Exit::Code(0) => {
+                                let mut o = Outcome::new(
+                                    Kind::Ok,
+                                    format!("OpenTofu: 適用完了 ({summary})"),
+                                );
+                                for w in extract_tofu_warnings(&apply_lines) {
+                                    o = o.note(w);
+                                }
+                                vec![o]
+                            }
                             Exit::TimedOut => {
                                 let msg = format!(
                                     "tofu apply がタイムアウトした ({APPLY_SECS} 秒で返らなかった)"
@@ -2628,7 +2776,7 @@ module "base" {
     #[test]
     fn supported_pilot_steps_match_base_module_and_runner_contracts() {
         // 1. SUPPORTED_PILOT_STEPS 自体の昇順ソート・重複なし・件数
-        assert_eq!(SUPPORTED_PILOT_STEPS.len(), 41);
+        assert_eq!(SUPPORTED_PILOT_STEPS.len(), 40);
         for pair in SUPPORTED_PILOT_STEPS.windows(2) {
             assert!(
                 pair[0] < pair[1],
@@ -2788,7 +2936,6 @@ module "base" {
             ("gemini-desktop", "Google.GeminiDesktop", None),
             ("treesize", "JAMSoftware.TreeSize.Free", None),
             ("line", "XPFCC4CD725961", Some("msstore")),
-            ("vscode", "Microsoft.VisualStudioCode", None),
         ];
         for (id, pkg_id, src_opt) in unpinned_winget {
             let spec = crate::steps::ensure::SPECS
@@ -4672,6 +4819,165 @@ provider "registry.opentofu.org/pollenjp/windotfiles" {
         assert!(
             apply_plan_call.removes_env(crate::cache::WINGET_CACHE_ENV),
             "Mode::Apply では DOTFILES_WINGET_CACHE_FILE が明示除去されるはず"
+        );
+    }
+
+    #[test]
+    fn extracts_tofu_warnings_in_unboxed_and_boxed_formats() {
+        // Windows パイプ時 (-no-color / TF_IN_AUTOMATION=1) の枠線なし形式
+        let unboxed: Vec<String> = vec![
+            "Plan: 0 to add, 1 to change, 0 to destroy.",
+            "",
+            "Warning: 宣言外の VS Code 拡張を 2 件アンインストール予定です",
+            "",
+            "  with module.vscode.windotfiles_vscode_extensions.managed[0],",
+            "  on ..\\modules\\vscode\\main.tf line 93, in resource \"windotfiles_vscode_extensions\" \"managed\":",
+            "  93: resource \"windotfiles_vscode_extensions\" \"managed\" {",
+            "",
+            "apply 時に削除される宣言外の拡張機能:",
+            "  - example.unwanted-a@1.0.0",
+            "  - example.unwanted-b@2.0.0",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert_eq!(
+            extract_tofu_warnings(&unboxed),
+            vec![
+                "警告: 宣言外の VS Code 拡張を 2 件アンインストール予定です",
+                "  apply 時に削除される宣言外の拡張機能:",
+                "    - example.unwanted-a@1.0.0",
+                "    - example.unwanted-b@2.0.0",
+            ]
+        );
+
+        // Linux / TTY の枠線付き形式 + Apply complete! の境界
+        let boxed: Vec<String> = vec![
+            "╷",
+            "│ Warning: 宣言外の VS Code 拡張を 1 件アンインストールしました",
+            "│",
+            "│   with module.vscode.windotfiles_vscode_extensions.managed[0],",
+            "│   on main.tf line 10, in resource \"windotfiles_vscode_extensions\" \"managed\":",
+            "│   10: resource \"windotfiles_vscode_extensions\" \"managed\" {",
+            "│",
+            "│ 削除した拡張機能:",
+            "│   - example.rogue@9.9.9",
+            "╵",
+            "Apply complete! Resources: 0 added, 1 changed, 0 destroyed.",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert_eq!(
+            extract_tofu_warnings(&boxed),
+            vec![
+                "警告: 宣言外の VS Code 拡張を 1 件アンインストールしました",
+                "  削除した拡張機能:",
+                "    - example.rogue@9.9.9",
+            ]
+        );
+
+        // 警告なしなら空
+        let clean: Vec<String> = vec![
+            "No changes. Your infrastructure matches the configuration.".into(),
+            "Apply complete! Resources: 1 added, 0 changed, 0 destroyed.".into(),
+        ];
+        assert!(extract_tofu_warnings(&clean).is_empty());
+    }
+
+    #[test]
+    fn tofu_check_and_apply_surface_provider_warnings_in_outcome_notes() {
+        let (t, roots, host, tofu_dir) = setup_tofu_world("tofu-provider-warnings");
+        let sys = FakeSys::new(|c| {
+            let args = c.args_lossy();
+            if args.iter().any(|a| a == "init") {
+                RunResult {
+                    exit: Exit::Code(0),
+                    output: vec![],
+                }
+            } else if args.iter().any(|a| a == "plan") {
+                RunResult {
+                    exit: Exit::Code(2),
+                    output: vec![
+                        "  # module.vscode.windotfiles_vscode_extensions.managed[0] will be updated in-place".into(),
+                        "Plan: 0 to add, 1 to change, 0 to destroy.".into(),
+                        "".into(),
+                        "Warning: 宣言外の VS Code 拡張を 1 件アンインストール予定です".into(),
+                        "".into(),
+                        "  with module.vscode.windotfiles_vscode_extensions.managed[0],".into(),
+                        "  on main.tf line 93, in resource \"windotfiles_vscode_extensions\" \"managed\":".into(),
+                        "  93: resource \"windotfiles_vscode_extensions\" \"managed\" {".into(),
+                        "".into(),
+                        "apply 時に削除される宣言外の拡張機能:".into(),
+                        "  - example.rogue@9.9.9".into(),
+                    ],
+                }
+            } else if args.iter().any(|a| a == "show") {
+                RunResult {
+                    exit: Exit::Code(0),
+                    output: vec![r#"{"resource_changes":[]}"#.into()],
+                }
+            } else {
+                RunResult {
+                    exit: Exit::Code(0),
+                    output: vec![
+                        "Warning: 宣言外の VS Code 拡張を 1 件アンインストールしました".into(),
+                        "".into(),
+                        "削除した拡張機能:".into(),
+                        "  - example.rogue@9.9.9".into(),
+                        "Apply complete! Resources: 0 added, 1 changed, 0 destroyed.".into(),
+                    ],
+                }
+            }
+        })
+        .with_program("tofu", "C:/tofu/tofu.exe");
+
+        let (check_res, check_out) =
+            run_tofu_with_mock(&t, &roots, &host, &tofu_dir, &sys, Mode::Check);
+        assert_eq!(check_res[0].kind, Kind::Fix);
+        assert!(check_out.contains("example.rogue@9.9.9"));
+        assert!(
+            check_res[0]
+                .notes
+                .iter()
+                .any(|n| n.contains("アンインストール予定です")),
+            "check notes missing warning summary: {:?}",
+            check_res[0].notes
+        );
+        assert!(
+            check_res[0]
+                .notes
+                .iter()
+                .any(|n| n.contains("example.rogue@9.9.9")),
+            "check notes missing extension detail: {:?}",
+            check_res[0].notes
+        );
+
+        let (apply_res, apply_out) = run_tofu_with_mock(
+            &t,
+            &roots,
+            &host,
+            &tofu_dir,
+            &sys,
+            Mode::Apply { force: false },
+        );
+        assert_eq!(apply_res[0].kind, Kind::Ok);
+        assert!(apply_out.contains("example.rogue@9.9.9"));
+        assert!(
+            apply_res[0]
+                .notes
+                .iter()
+                .any(|n| n.contains("アンインストールしました")),
+            "apply notes missing warning summary: {:?}",
+            apply_res[0].notes
+        );
+        assert!(
+            apply_res[0]
+                .notes
+                .iter()
+                .any(|n| n.contains("example.rogue@9.9.9")),
+            "apply notes missing extension detail: {:?}",
+            apply_res[0].notes
         );
     }
 }

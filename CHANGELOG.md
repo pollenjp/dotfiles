@@ -4,6 +4,46 @@
 
 ## Unreleased
 
+## 2.18.0 — 2026-12-31
+
+**反映のときにすること**
+
+- **Windows runner を使うホスト**: Windows の PowerShell で `dotfiles --self-update apply` を実行してください。ホスト設定 TOML の `[tools]` に `windowsVsCode` が残っていても `retired` 互換ガードによりエラーにはなりませんが、案内メッセージが出るので該当行を削除してください (#737)。
+- **OpenTofu 層で `module "base"` の `pilot_steps` に `"vscode"` を指定していたホスト** (#737):
+  1. `module "base"` の `pilot_steps` から `"vscode"` を外し、`tools` の `windowsVsCode` を削除してください。
+  2. `module "vscode"` を構成し、既存 state を無停止で移設する場合は以下を `main.tf` に追加して `dotfiles check` / `dotfiles apply` を実行してください（差分ゼロで移設後に `moved` ブロックは削除できます）。
+     ```hcl
+     moved {
+       from = module.base.windotfiles_winget_package.packages["vscode"]
+       to   = module.vscode.windotfiles_winget_package.vscode[0]
+     }
+     ```
+- **Linux / WSL / macOS（ホスト要約・Windows ホスト登録 skill を使うホスト）**: `~/dotfiles/setup --self-update --update` を実行すると、`host-summary` や `pjp-dotfiles-register-win-host` の更新が反映されます (#737)。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません (#737)。
+
+**変わったこと**
+
+- **Windows の Visual Studio Code 本体導入を OpenTofu 専用モジュール `win/tofu/modules/vscode/` へ統合し、`win/runner`・`win/tofu/modules/base` 側の旧手順 `vscode` と設定スイッチ `windowsVsCode` を撤去しました (#737)。**
+  - `win/tofu/modules/vscode/`: `variables.tf` に `manage_package`（`bool`、既定 `true`、`nullable = false`）を追加し、`main.tf` に `resource "windotfiles_winget_package" "vscode"`（`count = var.enabled && var.manage_package ? 1 : 0`、`Microsoft.VisualStudioCode` / `source = "winget"`）を追加しました。属性は旧 `modules/base` の `winget_package_specs["vscode"]` と完全一致させて `moved` ブロックによる無停止 state 移設で差分ゼロとなる契約を保ち、`settings`・`keybindings`・`managed` 拡張機能の `depends_on` で「本体導入 → 設定配布 → 拡張同期」の依存順を 1 モジュール内で完結させました。`outputs.tf` に `package_id`・`package_origin`・`package_installed_version` を追加し、`tests/vscode.tftest.hcl` に検証ケースを追加しました。
+  - `win/runner`・`win/tofu/modules/base`・`win/tofu/e2e`・`nix` グループ定義: `win/runner/src/steps/{ensure,mod,tofu}.rs` から手順 `vscode` と `SUPPORTED_PILOT_STEPS` の `"vscode"`（41 → 40）を削除し、`win/tofu/modules/base/locals.tf`・`win/tofu/e2e/internal/config/config.go`・`nix/lib/groups.nix` 等から `vscode` / `windowsVsCode` を撤去しました。`win/runner/groups.json`・`nix/groups.md`・`win/README.md`・`nix/README.md`・`nix/files/claude/skills/pjp-dotfiles-register-win-host/SKILL.md` と各テストを更新しました。
+  - `win/runner/src/host.rs`・`nix/lib/host-summary/default.nix`: 既存ホスト TOML に `[tools] windowsVsCode` が残っていても未知キーエラーで止めず、削除案内付きで無視・受理する `retired` 互換ガードを追加し、`LINT.IfChange(retired-tool-keys)` と単体テストで連動させました。
+
+## 2.17.0 — 2026-12-30
+
+**反映のときにすること**
+
+- **Linux / WSL / macOS (`pjp mq` を使うホスト)**: `~/dotfiles/setup --self-update --update`（または `home-manager switch`）を実行し、`pjp-tools`（`pjp-mq`）を更新してください (#729)。
+- **Windows (`pjp mq` を使うホスト)**: merge 後に `pjp-tools-release` workflow の成果物が上がったら、Windows の PowerShell で `dotfiles apply --steps pjp-tools` を実行し、`pjp-mq.exe` を更新してください (#729)。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません (#729)。
+
+**変わったこと**
+
+- **`pjp mq` で明示的に `canceled` となった release 専用ワーカーの `pjp.asking` を監査ログ付きで自動解除・回収できるようにし、`pjp mq prune --include-asking` と `pjp mq cancel` 時の片付け案内を追加しました (#729)。**
+  - `worker_cleanup.rs`: `workers.json` の追跡レコード (`TrackedWorker`) に紐づく全 `intent_ids` が明示的 `canceled` で終わるケース (`all_canceled`) を厳密に判別（空 `intent_ids`・mirror 合成依頼や `released` / `expired` / `withdrawn` / `escalated` / `blocked` の混在は対象外）し、既存の安全ガード（占有札なし・非 `working`・非 `blocked`・生きた子端末なし・Orca の `SelfWorktree` / `OtherTerminals` 保護）をすべて通過した場合のみ、元の問い文字列を監査ログ (`clear-worker-asking`、`reason = "canceled"`) へ write-ahead で記録したうえで `pjp.asking`（Orca は `comment`）を解除し自動回収します（`escalated` / `blocked` や未キャンセル時は従来どおり保護）。
+  - `worker_cleanup.rs`・`cli.rs`: `PruneOptions` / `PruneReport` に `include_asking`、`PruneEntry` に `cleared_asking` を追加し、`pjp mq prune` CLI に `--include-asking` を追加しました（`--dry-run`・`--terminal <addr>`・`--json` に対応し、他の安全ガードを維持したまま `SkipReason::Asking` のみを監査ログ `clear-worker-asking`、`reason = "prune-include-asking"` 付きでバイパス）。未指定・非 `--json` で `SkipReason::Asking` による見送りがある場合は末尾に `pjp mq prune [<R>] [--terminal <addr>] --include-asking` の 1 行案内を出します。`pjp-mq-sidebar` の手動クローズ (`×`) は `pjp.asking` 保護を維持するため変更していません。
+  - `worker_cleanup.rs`・`cli.rs`: `pjp mq cancel` で release 依頼を取り消した直後に、紐づく生存中の release 専用ワーカーを best-effort で確認し、端末名・状態と `pjp mq prune <R> [--terminal <addr>] [--include-asking]` の 1 行案内を出すようにしました。
+  - `nix/README.md`・`pjp mq --help` / `prune --help`・単体 / CLI テストを更新しました。
+
 ## 2.16.0 — 2026-12-30
 
 **反映のときにすること**

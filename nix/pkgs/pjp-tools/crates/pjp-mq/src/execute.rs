@@ -26,6 +26,9 @@ use crate::decide::{
     Action, Decision, EventDraft, LeaseDraft, after_repair, decide, decide_local, escalation,
     merged_event, numbers, plus, stalled, submit_merge,
 };
+use crate::decision_log::{
+    DecisionPhase, DecisionRecord, TraceOrder, audit_decision, record_for_event,
+};
 use crate::mirror::{self, MirrorKind, is_mirror_intent_id, is_prefixed_label};
 use crate::model::{
     BranchUpdateRecord, CallerInfo, DispatchRecord, EventKind, GITHUB, Lease, LeasePurpose,
@@ -117,6 +120,7 @@ fn tick_inner(
     let now = r.now()?;
     let state = load_and_look(r, store, repo, now)?;
     let (decision, resolved, trouble) = plan(r, store, repo, &state, known, now, force_observe)?;
+    let prune_inactive = trouble.is_none();
     let mut report = Report {
         waiting: decision.view.waiting_reason.clone(),
         next_eval_at: decision.view.next_eval_at,
@@ -130,6 +134,7 @@ fn tick_inner(
         &state,
         resolved.as_ref(),
         decision,
+        prune_inactive,
         now,
         &mut report.lines,
     )?;
@@ -391,6 +396,7 @@ fn apply(
     state: &LocalState,
     resolved: Option<&ResolvedConfig>,
     decision: Decision,
+    prune_inactive: bool,
     now: Timestamp,
     lines: &mut Vec<String>,
 ) -> Result<bool> {
@@ -398,11 +404,26 @@ fn apply(
     let origins = resolved.map(|c| &c.origins);
     let mirror_cfg = config.map(|c| &c.mirror);
     let mut mirror_released = false;
+    let trace_records =
+        repo.update_decision_state(|ds| ds.apply_traces(&decision.traces, prune_inactive))?;
+    for (order, rec) in &trace_records {
+        if *order == TraceOrder::BeforeActions {
+            audit_decision(store, now, &repo.key, rec)?;
+        }
+    }
+    let merge_ctx = |pr: u64| -> (Vec<String>, Vec<CallerInfo>) {
+        state
+            .pending_merges()
+            .into_iter()
+            .find(|m| m.pr == pr)
+            .map_or_else(Default::default, |m| (m.intent_ids, m.callers))
+    };
     for action in decision.actions {
         match action {
             Action::DropLease { why } => {
                 // release 専用ワーカーの札を外す前に、release 完了後の自動片付け用に workers.json へ引き継ぐ (write-ahead)
-                if let Some(cur) = repo.lease()?
+                let dropped_lease = repo.lease()?;
+                if let Some(cur) = dropped_lease.clone()
                     && let Some(w) = cur.worker
                     && !w.retiring()
                 {
@@ -415,6 +436,14 @@ fn apply(
                 }
                 repo.drop_lease()?;
                 store.audit(now, Some(&repo.key), "lease-drop", json!({"why": why}))?;
+                let mut d = DecisionRecord::new("lease_dropped", DecisionPhase::Control, &why);
+                if let Some(cur) = dropped_lease {
+                    d = d
+                        .intent_ids(cur.intent_ids)
+                        .meta_str("lease_owner", &cur.owner)
+                        .meta_str("lease_purpose", cur.purpose.name());
+                }
+                audit_decision(store, now, &repo.key, &d)?;
                 lines.push(format!("{}: 札を外した ({why})", repo.key));
             }
             Action::EmitEvent(e) => {
@@ -461,6 +490,7 @@ fn apply(
                 base_parent,
                 seen_at,
             } => {
+                let (intent_ids, callers) = merge_ctx(pr);
                 accept_updated_head(
                     store,
                     repo,
@@ -469,6 +499,8 @@ fn apply(
                     &prev_head,
                     &new_head,
                     &base_parent,
+                    &intent_ids,
+                    &callers,
                     seen_at,
                     lines,
                 )?;
@@ -480,11 +512,23 @@ fn apply(
                     "shadow-update-branch",
                     json!({"pr": pr, "head": head, "base_ref": base_ref}),
                 )?;
-                lines.push(format!(
-                    "{} #{pr}: 機械なら最新 {} を update-branch で取り込んだ所 (shadow)",
-                    repo.key,
+                let (intent_ids, callers) = merge_ctx(pr);
+                let msg = format!(
+                    "機械なら最新 {} を update-branch で取り込んだ所 (shadow)",
                     clean(&base_ref, 60)
-                ));
+                );
+                audit_decision(
+                    store,
+                    now,
+                    &repo.key,
+                    &DecisionRecord::new("shadow_update_branch", DecisionPhase::UpdateBranch, &msg)
+                        .pr(pr)
+                        .intent_ids(intent_ids)
+                        .callers(callers)
+                        .meta_str("head", &head)
+                        .meta_str("base_ref", &base_ref),
+                )?;
+                lines.push(format!("{} #{pr}: {msg}", repo.key));
             }
             Action::ExecuteReleasePrMerge {
                 pr,
@@ -570,11 +614,20 @@ fn apply(
                     "shadow-merge",
                     json!({"pr": pr, "head": head, "method": method.name()}),
                 )?;
-                lines.push(format!(
-                    "{} #{pr}: 機械なら --{} で merge した所 (shadow)",
-                    repo.key,
-                    method.name()
-                ));
+                let (intent_ids, callers) = merge_ctx(pr);
+                let msg = format!("機械なら --{} で merge した所 (shadow)", method.name());
+                audit_decision(
+                    store,
+                    now,
+                    &repo.key,
+                    &DecisionRecord::new("shadow_merge", DecisionPhase::Merge, &msg)
+                        .pr(pr)
+                        .intent_ids(intent_ids)
+                        .callers(callers)
+                        .meta_str("head", &head)
+                        .meta_str("method", method.name()),
+                )?;
+                lines.push(format!("{} #{pr}: {msg}", repo.key));
             }
             Action::AcquireMergeLease(l) => {
                 if !take(store, repo, LeasePurpose::Merge, l, now, lines)? {
@@ -589,6 +642,14 @@ fn apply(
             Action::OpenReleaseBreaker { why } => {
                 repo.update_circuit(|c| c.release_breaker.trip(&why, now))?;
                 store.audit(now, Some(&repo.key), "release-breaker", json!({"why": why}))?;
+                audit_decision(
+                    store,
+                    now,
+                    &repo.key,
+                    &DecisionRecord::new("breaker_opened", DecisionPhase::Error, &why)
+                        .callers(state.pending_callers())
+                        .meta_str("purpose", "release"),
+                )?;
             }
             Action::AddMirrorLabel { pr, label } => {
                 let prefix = mirror_cfg.map_or(crate::model::DEFAULT_MIRROR_LABEL_PREFIX, |m| {
@@ -672,6 +733,11 @@ fn apply(
                     lines.push(format!("{}: [mirror 警告] {}", repo.key, rej.reason));
                 }
             }
+        }
+    }
+    for (order, rec) in &trace_records {
+        if *order == TraceOrder::AfterActions {
+            audit_decision(store, now, &repo.key, rec)?;
         }
     }
     repo.update_mirror_state(|ms| ms.has_work = decision.mirror_has_work)?;
@@ -766,6 +832,17 @@ fn take(
 
 /// 知らせを 1 件書く (届けるのは [`deliver`])。
 pub fn emit(store: &Store, repo: &RepoStore, e: EventDraft, now: Timestamp) -> Result<OutboxEvent> {
+    emit_with_meta(store, repo, e, &serde_json::Map::new(), now)
+}
+
+/// 付加メタデータ付きで知らせと構造化意思決定ログを書く。
+fn emit_with_meta(
+    store: &Store,
+    repo: &RepoStore,
+    e: EventDraft,
+    extra_meta: &serde_json::Map<String, Value>,
+    now: Timestamp,
+) -> Result<OutboxEvent> {
     let ev = OutboxEvent {
         id: new_id(now),
         at: now,
@@ -782,6 +859,7 @@ pub fn emit(store: &Store, repo: &RepoStore, e: EventDraft, now: Timestamp) -> R
     };
     repo.append_event(&ev)?;
     store.audit(now, Some(&repo.key), "event", ev.to_json())?;
+    audit_decision(store, now, &repo.key, &record_for_event(&ev, extra_meta))?;
     Ok(ev)
 }
 
@@ -869,8 +947,31 @@ fn merge(
                 .ok()
                 .and_then(|v| v["url"].as_str().map(ToOwned::to_owned));
             let e = merged_event(&repo.key, &request, sha.as_deref(), url);
-            lines.push(emit(store, repo, e, now)?.summary);
+            let mut meta = serde_json::Map::new();
+            meta.insert("method".to_owned(), json!(method.name()));
+            meta.insert("head".to_owned(), json!(head));
+            meta.insert("mechanical".to_owned(), json!(true));
+            if let Some(orig) = &approved_head
+                && orig != head
+            {
+                meta.insert("approved_head".to_owned(), json!(orig));
+            }
+            lines.push(emit_with_meta(store, repo, e, &meta, now)?.summary);
         } else {
+            let mut rec = DecisionRecord::new(
+                "merge_succeeded",
+                DecisionPhase::Merge,
+                format!("#{pr} を機械 merge した (mirror)"),
+            )
+            .pr(pr)
+            .meta_str("method", method.name())
+            .meta_str("head", head)
+            .meta_bool("mirror", true)
+            .meta_bool("mechanical", true);
+            if let Some(s) = &sha {
+                rec = rec.meta_str("merge_sha", s);
+            }
+            audit_decision(store, now, &repo.key, &rec)?;
             lines.push(format!(
                 "{name} #{pr} を merge した{} (mirror)",
                 sha.as_deref()
@@ -908,6 +1009,21 @@ fn merge(
     lines.push(format!("{name} #{pr}: merge できなかった ({error})"));
     let opened =
         repo.update_circuit(|c| c.merge_breaker.fail(&fingerprint(&error), &error, now))?;
+    let (fail_ids, fail_callers) = request.as_ref().map_or_else(Default::default, |m| {
+        (m.intent_ids.clone(), m.callers.clone())
+    });
+    audit_decision(
+        store,
+        now,
+        &repo.key,
+        &DecisionRecord::new("merge_failed", DecisionPhase::Error, &error)
+            .pr(pr)
+            .intent_ids(fail_ids)
+            .callers(fail_callers)
+            .meta_str("head", head)
+            .meta_str("method", method.name())
+            .meta_bool("breaker_opened", opened),
+    )?;
     if opened {
         let why = format!("#{pr} の merge が続けて失敗したので、merge を止めた ({error})");
         let e = escalation(&fresh, Some(pr), &why, after_repair(&repo.key));
@@ -1053,6 +1169,24 @@ fn update_branch(
                 "ok": true,
             }),
         )?;
+        let reason = format!(
+            "最新 {} に未追従のため update-branch を実行 (試行 {attempt}/{max_attempts})",
+            clean(base_ref, 60)
+        );
+        let mut rec =
+            DecisionRecord::new("update_branch_start", DecisionPhase::UpdateBranch, reason)
+                .pr(pr)
+                .intent_ids(intent_ids.to_vec())
+                .callers(targets.to_vec())
+                .meta_str("approved_head", approved_head)
+                .meta_str("prev_head", expected_head)
+                .meta_str("base_ref", base_ref)
+                .meta_u64("attempt", u64::from(attempt))
+                .meta_u64("max_attempts", u64::from(max_attempts));
+        if let Some(bo) = base_oid {
+            rec = rec.meta_str("base_oid", bo);
+        }
+        audit_decision(store, now, &repo.key, &rec)?;
         lines.push(format!(
             "{name} #{pr}: 最新 {} を取り込むため update-branch を実行した (試行 {attempt}/{max_attempts}・head {})",
             clean(base_ref, 60),
@@ -1078,6 +1212,27 @@ fn update_branch(
                 "timed_out": true,
                 "error": short_err,
             }),
+        )?;
+        audit_decision(
+            store,
+            now,
+            &repo.key,
+            &DecisionRecord::new(
+                "update_branch_start",
+                DecisionPhase::UpdateBranch,
+                format!(
+                    "update-branch の応答が時間切れのため反映を観測 (試行 {attempt}/{max_attempts})"
+                ),
+            )
+            .pr(pr)
+            .intent_ids(intent_ids.to_vec())
+            .callers(targets.to_vec())
+            .meta_str("approved_head", approved_head)
+            .meta_str("prev_head", expected_head)
+            .meta_str("base_ref", base_ref)
+            .meta_u64("attempt", u64::from(attempt))
+            .meta_u64("max_attempts", u64::from(max_attempts))
+            .meta_bool("timed_out", true),
         )?;
         lines.push(format!(
             "{name} #{pr}: update-branch の応答が時間切れになった (反映を観測する)"
@@ -1105,6 +1260,25 @@ fn update_branch(
                 "kind": "conflict",
                 "error": err_text,
             }),
+        )?;
+        audit_decision(
+            store,
+            now,
+            &repo.key,
+            &DecisionRecord::new(
+                "update_branch_conflict",
+                DecisionPhase::Error,
+                format!("最新 {} の取り込みで競合が発生", clean(base_ref, 60)),
+            )
+            .pr(pr)
+            .intent_ids(intent_ids.to_vec())
+            .callers(targets.to_vec())
+            .message(&err_text)
+            .meta_str("approved_head", approved_head)
+            .meta_str("prev_head", expected_head)
+            .meta_str("base_ref", base_ref)
+            .meta_u64("attempt", u64::from(attempt))
+            .meta_u64("max_attempts", u64::from(max_attempts)),
         )?;
         let base_clean = clean(base_ref, 60);
         if allow_mirror {
@@ -1154,6 +1328,23 @@ fn update_branch(
                 "error": err_text,
             }),
         )?;
+        audit_decision(
+            store,
+            now,
+            &repo.key,
+            &DecisionRecord::new(
+                "update_branch_head_mismatch",
+                DecisionPhase::UpdateBranch,
+                "update-branch 直前に head が替わっていたため見送り (次回観測で検証)",
+            )
+            .pr(pr)
+            .intent_ids(intent_ids.to_vec())
+            .callers(targets.to_vec())
+            .message(&err_text)
+            .meta_str("prev_head", expected_head)
+            .meta_str("base_ref", base_ref)
+            .meta_u64("attempt", u64::from(attempt)),
+        )?;
         lines.push(format!(
             "{name} #{pr}: update-branch 直前に head が替わっていたため見送った (次の観測で確認する)"
         ));
@@ -1184,6 +1375,20 @@ fn update_branch(
         c.merge_breaker
             .fail(&fingerprint(&err_text), &err_text, now)
     })?;
+    audit_decision(
+        store,
+        now,
+        &repo.key,
+        &DecisionRecord::new("update_branch_failed", DecisionPhase::Error, &err_text)
+            .pr(pr)
+            .intent_ids(intent_ids.to_vec())
+            .callers(targets.to_vec())
+            .meta_str("prev_head", expected_head)
+            .meta_str("base_ref", base_ref)
+            .meta_u64("attempt", u64::from(attempt))
+            .meta_u64("max_attempts", u64::from(max_attempts))
+            .meta_bool("breaker_opened", opened),
+    )?;
     if opened {
         let why =
             format!("#{pr} の update-branch が続けて失敗したので、merge を止めた ({err_text})");
@@ -1206,6 +1411,8 @@ fn accept_updated_head(
     prev_head: &str,
     new_head: &str,
     base_parent: &str,
+    intent_ids: &[String],
+    callers: &[CallerInfo],
     seen_at: Timestamp,
     lines: &mut Vec<String>,
 ) -> Result<()> {
@@ -1241,6 +1448,29 @@ fn accept_updated_head(
             "attempts": rec.attempts,
             "head_chain": rec.head_chain,
         }),
+    )?;
+    audit_decision(
+        store,
+        seen_at,
+        &repo.key,
+        &DecisionRecord::new(
+            "update_branch_verified",
+            DecisionPhase::UpdateBranch,
+            format!(
+                "自動 update-branch の新 head ({} → {}) が 4 条件検証を通過し承認を引き継いだ (試行 {} 回)",
+                short(prev_head),
+                short(new_head),
+                rec.attempts
+            ),
+        )
+        .pr(pr)
+        .intent_ids(intent_ids.to_vec())
+        .callers(callers.to_vec())
+        .meta_str("approved_head", &rec.approved_head)
+        .meta_str("prev_head", prev_head)
+        .meta_str("new_head", &rec.accepted_head)
+        .meta_str("base_parent", base_parent)
+        .meta_u64("attempt", u64::from(rec.attempts)),
     )?;
     lines.push(format!(
         "{} #{pr}: 自動 update-branch の新 head を検証して承認を引き継いだ ({} → {}・試行 {} 回)",
@@ -1330,6 +1560,22 @@ fn merge_release_pr(
     )?;
     if seen.as_ref().is_ok_and(|v| v["state"] == "MERGED") {
         repo.update_circuit(|c| c.release_breaker.succeed())?;
+        audit_decision(
+            store,
+            now,
+            &repo.key,
+            &DecisionRecord::new(
+                "release_pr_merged",
+                DecisionPhase::Release,
+                format!("{kind} PR #{pr} を自動 merge した"),
+            )
+            .pr(pr)
+            .intent_ids(intent_ids.to_vec())
+            .callers(targets.to_vec())
+            .meta_str("strategy", kind)
+            .meta_str("head", head)
+            .meta_str("method", method.name()),
+        )?;
         lines.push(format!("{name} #{pr}: {kind} の PR を機械 merge した"));
         return Ok(());
     }
@@ -1342,6 +1588,19 @@ fn merge_release_pr(
     ));
     let opened =
         repo.update_circuit(|c| c.release_breaker.fail(&fingerprint(&error), &error, now))?;
+    audit_decision(
+        store,
+        now,
+        &repo.key,
+        &DecisionRecord::new("release_pr_merge_failed", DecisionPhase::Error, &error)
+            .pr(pr)
+            .intent_ids(intent_ids.to_vec())
+            .callers(targets.to_vec())
+            .meta_str("strategy", kind)
+            .meta_str("head", head)
+            .meta_str("method", method.name())
+            .meta_bool("breaker_opened", opened),
+    )?;
     if opened {
         let why =
             format!("{kind} PR #{pr} の merge が続けて失敗したので、release を止めた ({error})");
@@ -1405,6 +1664,36 @@ fn create_tag(
     match outcome {
         Ok(already_existed) => {
             repo.update_circuit(|c| c.release_breaker.succeed())?;
+            let req_prs: Vec<u64> = pending
+                .iter()
+                .flat_map(|q| q.requires.iter().copied())
+                .collect::<BTreeSet<u64>>()
+                .into_iter()
+                .collect();
+            audit_decision(
+                store,
+                now,
+                &repo.key,
+                &DecisionRecord::new(
+                    "release_tag_created",
+                    DecisionPhase::Release,
+                    format!(
+                        "タグ {tag} を{} ({})",
+                        if already_existed {
+                            "確認 (作成済み)"
+                        } else {
+                            "作成"
+                        },
+                        crate::model::short(commit)
+                    ),
+                )
+                .prs(req_prs)
+                .intent_ids(intent_ids.to_vec())
+                .callers(targets.to_vec())
+                .meta_str("tag", tag)
+                .meta_str("commit", commit)
+                .meta_bool("already_existed", already_existed),
+            )?;
             lines.push(format!(
                 "{}: タグ {tag} を{} ({})",
                 repo.key,
@@ -1492,6 +1781,18 @@ fn create_tag(
             } else {
                 repo.update_circuit(|c| c.release_breaker.fail(&fingerprint(&err), &err, now))?
             };
+            audit_decision(
+                store,
+                now,
+                &repo.key,
+                &DecisionRecord::new("release_tag_failed", DecisionPhase::Error, &err)
+                    .intent_ids(intent_ids.to_vec())
+                    .callers(targets.to_vec())
+                    .meta_str("tag", tag)
+                    .meta_str("commit", commit)
+                    .meta_bool("protected", protected)
+                    .meta_bool("breaker_opened", opened),
+            )?;
             if opened {
                 let why = if protected {
                     format!("タグ保護ルール等により {tag} を作成できないため停止した ({err})")
@@ -1752,6 +2053,22 @@ fn dispatch_workflow(
     )?;
     if ok {
         repo.update_circuit(|c| c.release_breaker.succeed())?;
+        audit_decision(
+            store,
+            now,
+            &repo.key,
+            &DecisionRecord::new(
+                "release_workflow_dispatched",
+                DecisionPhase::Release,
+                format!("release workflow {workflow} (--ref {git_ref}) を起動した"),
+            )
+            .intent_ids(intent_ids.to_vec())
+            .callers(targets.to_vec())
+            .meta_str("workflow", workflow)
+            .meta_str("base_ref", git_ref)
+            .meta_str("head", head_oid)
+            .meta_str("strategy", "workflow-dispatch"),
+        )?;
         lines.push(format!(
             "{name}: release workflow {workflow} (--ref {git_ref}) を起動した"
         ));
@@ -1759,6 +2076,22 @@ fn dispatch_workflow(
     }
     if timed_out {
         // GitHub 側で起動された可能性があるため、二重発火防止のため札は残して完了観測へ任せる
+        audit_decision(
+            store,
+            now,
+            &repo.key,
+            &DecisionRecord::new(
+                "release_workflow_dispatched",
+                DecisionPhase::Release,
+                format!("workflow {workflow} の起動応答が時間切れ (完了を観測する)"),
+            )
+            .intent_ids(intent_ids.to_vec())
+            .callers(targets.to_vec())
+            .meta_str("workflow", workflow)
+            .meta_str("base_ref", git_ref)
+            .meta_str("head", head_oid)
+            .meta_bool("timed_out", true),
+        )?;
         lines.push(format!(
             "{name}: workflow {workflow} の起動応答が時間切れ (二重起動を防ぐため完了を観測する)"
         ));
@@ -1771,6 +2104,17 @@ fn dispatch_workflow(
         "{name}: workflow {workflow} を起動できなかった ({err})"
     ));
     let opened = repo.update_circuit(|c| c.release_breaker.fail(&fingerprint(&err), &err, now))?;
+    audit_decision(
+        store,
+        now,
+        &repo.key,
+        &DecisionRecord::new("release_workflow_failed", DecisionPhase::Error, &err)
+            .intent_ids(intent_ids.to_vec())
+            .callers(targets.to_vec())
+            .meta_str("workflow", workflow)
+            .meta_str("base_ref", git_ref)
+            .meta_bool("breaker_opened", opened),
+    )?;
     if opened {
         let why = format!(
             "release workflow {workflow} の起動が続けて失敗したので、release を止めた ({err})"

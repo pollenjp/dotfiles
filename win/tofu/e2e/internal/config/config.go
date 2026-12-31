@@ -479,7 +479,6 @@ var StepGateTools = map[string][]string{
 	"terminal":              nil,
 	"thorium":               {"windowsThorium"},
 	"treesize":              {"windowsTreeSize"},
-	"vscode":                {"windowsVsCode"},
 }
 
 var wingetPilotSteps = map[string]bool{
@@ -500,7 +499,6 @@ var wingetPilotSteps = map[string]bool{
 	"gemini-desktop": true,
 	"treesize":       true,
 	"line":           true,
-	"vscode":         true,
 }
 
 // dotfiles-ref.LINT.ThenChange(win/tofu/modules/base/locals.tf:supported-pilot-steps, win/runner/src/steps/tofu.rs:supported-pilot-steps)

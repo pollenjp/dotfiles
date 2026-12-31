@@ -42,8 +42,8 @@ pub trait Runner {
     fn skill_roots(&self) -> Result<Vec<PathBuf>>;
     /// stdin を終わりまで読む (Claude Code の hook の入力)。stdin が端末なら読まずに None (人が打ったときに待たない)。
     fn read_stdin(&self) -> Result<Option<Vec<u8>>>;
-    /// 人が打った 1 行を stdin から読む (末尾の改行は除かない)。stdin が閉じていれば None。人に聞いて答えを待つ所
-    /// (`pjp child rm-worktree` の yes) だけが使う。テストの偽物は決めた答えを返す。
+    /// 人が打った 1 行を stdin から読む (末尾の改行は除かない)。stdin が閉じていれば `None` (EOF と空 Enter を区別するため
+    /// `Option` で返す)。対話の確認プロンプト (`pjp child rm-worktree` の空 Enter 確認) 向け。テストの偽物は決めた答えを返す。
     fn read_line(&self) -> Result<Option<String>> {
         let mut line = String::new();
         let n = std::io::stdin()

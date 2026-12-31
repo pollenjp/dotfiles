@@ -2,8 +2,11 @@
 //!
 //! - 占有札 (`lease.json`) から引き継いだ追跡レコード (`workers.json`) を見て、release 完了 (`released`)・
 //!   取り消し (`canceled`)・期限切れ (`expired`)・PR クローズ (`withdrawn`) 後に安全ガード付きで自動片付けする
+//! - 追跡レコードに紐づく全依頼が明示的に `canceled` で終わっており、かつ占有札なし・非 `working`・非 `blocked`・
+//!   生きた子端末なし等の他安全ガードをすべて満たす場合のみ、`pjp.asking` (Orca は `comment` の `答え待ち: `) の
+//!   元の問い文字列を監査ログ (`clear-worker-asking`) へ記録したうえで解除し自動回収へ進める
 //! - `escalated` / `blocked` で終わった依頼のワーカーは、原因調査のログを残すため自動削除せず追跡一覧から外し、
-//!   `pjp mq prune` またはサイドバーの手動クローズ (`×`) で回収できるようにする
+//!   `pjp mq prune` (`pjp.asking` 付きは `--include-asking`) またはサイドバーの手動クローズ (`×`) で回収できるようにする
 //! - `herdr-app do space.new` が自動生成する初期の空シェルペインを `initial_terminal` 記録 + タブ数確認 +
 //!   未操作空シェル検査で安全に除外し、ユーザーが手動追加したタブ・ペイン・使用中シェルがある space は閉じずに保護する
 //! - hc バックエンドと Orca バックエンドの両方に対応する
@@ -121,6 +124,7 @@ pub struct PruneOptions {
     pub repo: Option<RepoKey>,
     pub terminal: Option<String>,
     pub dry_run: bool,
+    pub include_asking: bool,
 }
 
 /// `pjp mq prune` で片付けた (または `--dry-run` で片付け予定の) 1 件。
@@ -136,6 +140,7 @@ pub struct PruneEntry {
     pub space_action: String,
     pub space_kept_reason: Option<String>,
     pub initial_shell_closed: Option<String>,
+    pub cleared_asking: Option<String>,
 }
 
 impl PruneEntry {
@@ -151,6 +156,7 @@ impl PruneEntry {
             "space_action": self.space_action,
             "space_kept_reason": self.space_kept_reason,
             "initial_shell_closed": self.initial_shell_closed,
+            "cleared_asking": self.cleared_asking,
         })
     }
 }
@@ -209,15 +215,25 @@ impl PruneError {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PruneReport {
     pub dry_run: bool,
+    pub include_asking: bool,
     pub cleaned: Vec<PruneEntry>,
     pub skipped: Vec<PruneSkip>,
     pub errors: Vec<PruneError>,
 }
 
 impl PruneReport {
+    /// `SkipReason::Asking` で見送られた件数。
+    pub fn asking_skipped_count(&self) -> usize {
+        self.skipped
+            .iter()
+            .filter(|s| s.reason == SkipReason::Asking(String::new()).code())
+            .count()
+    }
+
     pub fn to_json(&self) -> Value {
         json!({
             "dry_run": self.dry_run,
+            "include_asking": self.include_asking,
             "cleaned": self.cleaned.iter().map(PruneEntry::to_json).collect::<Vec<_>>(),
             "skipped": self.skipped.iter().map(PruneSkip::to_json).collect::<Vec<_>>(),
             "errors": self.errors.iter().map(PruneError::to_json).collect::<Vec<_>>(),
@@ -590,6 +606,25 @@ impl ActiveLeases {
     }
 }
 
+/// `pjp.asking` (Orca は `comment` の `答え待ち: `) に対する片付けポリシー。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AskingPolicy {
+    /// 保護して `SkipReason::Asking` で見送る (既定)。
+    Protect,
+    /// 他の安全ガードをすべて通過したときのみ、監査ログ (`clear-worker-asking`) へ記録して解除し回収へ進む。
+    Clear { reason: &'static str },
+}
+
+/// ワーカー片付けの共通コンテキスト (安全ガード判定・監査ログ出力・実行モード)。
+struct CleanupCtx<'a> {
+    r: &'a dyn Runner,
+    store: &'a Store,
+    active: &'a ActiveLeases,
+    now: Timestamp,
+    asking: AskingPolicy,
+    dry_run: bool,
+}
+
 /// 追跡中ワーカー 1 件に対する今回 tick での扱い。
 #[derive(Debug, PartialEq, Eq)]
 enum Disposition {
@@ -598,7 +633,11 @@ enum Disposition {
     /// `escalated` / `blocked` で終わったためログ保護のため自動削除せず追跡一覧から外す。
     PreserveForInspection(&'static str),
     /// release 完了・cancel・expired・withdrawn のため安全ガード付き自動片付けを実行する。
-    ReadyToClean(&'static str),
+    /// `all_canceled` は全紐づけ依頼が明示的 `canceled` で終わっているときのみ true。
+    ReadyToClean {
+        why: &'static str,
+        all_canceled: bool,
+    },
 }
 
 /// 追跡レコード `tw` の担当依頼がどう終わったかを `LocalState` から判定する。
@@ -612,7 +651,10 @@ fn tracked_disposition(
         return if state.has_pending() || state.mirror_has_work || has_release_activity {
             Disposition::InProgress
         } else {
-            Disposition::ReadyToClean("担当依頼なし")
+            Disposition::ReadyToClean {
+                why: "担当依頼なし",
+                all_canceled: false,
+            }
         };
     }
 
@@ -628,7 +670,10 @@ fn tracked_disposition(
         if mirror_released
             || (!state.mirror_has_work && !state.has_pending() && !has_release_activity)
         {
-            return Disposition::ReadyToClean("release 完了 (mirror)");
+            return Disposition::ReadyToClean {
+                why: "release 完了 (mirror)",
+                all_canceled: false,
+            };
         }
         return Disposition::InProgress;
     }
@@ -655,6 +700,7 @@ fn tracked_disposition(
     let mut saw_expired = false;
     let mut saw_withdrawn = false;
     let mut saw_escalated = false;
+    let mut all_canceled = local_ids.len() == tw.intent_ids.len();
 
     for id in &local_ids {
         let closing = state
@@ -662,61 +708,75 @@ fn tracked_disposition(
             .iter()
             .rev()
             .find(|e| !e.kind.is_turn() && e.intent_ids.iter().any(|x| x == id));
-        match closing.map(|e| e.kind) {
-            Some(EventKind::Released) => saw_released = true,
-            Some(EventKind::Canceled) => saw_canceled = true,
-            Some(EventKind::Expired) => saw_expired = true,
-            Some(EventKind::Withdrawn) => saw_withdrawn = true,
-            Some(EventKind::Escalated | EventKind::Blocked) => saw_escalated = true,
-            _ if canceled_ids.contains(id) => saw_canceled = true,
-            _ => {}
-        }
+        let is_canceled = match closing.map(|e| e.kind) {
+            Some(EventKind::Released) => {
+                saw_released = true;
+                false
+            }
+            Some(EventKind::Canceled) => {
+                saw_canceled = true;
+                true
+            }
+            Some(EventKind::Expired) => {
+                saw_expired = true;
+                false
+            }
+            Some(EventKind::Withdrawn) => {
+                saw_withdrawn = true;
+                false
+            }
+            Some(EventKind::Escalated | EventKind::Blocked) => {
+                saw_escalated = true;
+                false
+            }
+            None if canceled_ids.contains(id) => {
+                saw_canceled = true;
+                true
+            }
+            _ => false,
+        };
+        all_canceled &= is_canceled;
     }
 
     if saw_escalated && !saw_released {
         return Disposition::PreserveForInspection("escalated のため確認用に端末を保持");
     }
-    if saw_released {
-        Disposition::ReadyToClean("release 完了")
+    let why = if saw_released {
+        "release 完了"
     } else if saw_canceled {
-        Disposition::ReadyToClean("依頼が取り消された")
+        "依頼が取り消された"
     } else if saw_expired {
-        Disposition::ReadyToClean("依頼が期限切れになった")
+        "依頼が期限切れになった"
     } else if saw_withdrawn {
-        Disposition::ReadyToClean("対象 PR が閉じた")
+        "対象 PR が閉じた"
     } else {
-        Disposition::ReadyToClean("依頼が終了した")
-    }
+        "依頼が終了した"
+    };
+    Disposition::ReadyToClean { why, all_canceled }
 }
 
 /// 1 件の片付け結果。
 enum TargetOutcome {
-    Cleaned(PruneEntry),
+    Cleaned(Box<PruneEntry>),
     Reassigned,
     Skipped(SkipReason),
     Error(String),
 }
 
 /// hc バックエンドの release 専用ワーカー 1 件を安全ガード付きで片付ける。
-#[expect(
-    clippy::too_many_arguments,
-    reason = "自動片付けと prune から同じ安全ガードで hc 端末・space を処理する"
-)]
 fn cleanup_hc_target(
-    r: &dyn Runner,
+    ctx: &CleanupCtx<'_>,
     addr: &str,
     expected_name: Option<&str>,
     recorded_space: Option<&str>,
     initial_terminal: Option<&str>,
     recorded_machine: Option<&str>,
     repo_slug: Option<&str>,
-    active: &ActiveLeases,
-    dry_run: bool,
 ) -> TargetOutcome {
-    if active.matches_hc(addr, expected_name) {
+    if ctx.active.matches_hc(addr, expected_name) {
         return TargetOutcome::Skipped(SkipReason::ActiveLease);
     }
-    let hc = Hc::new(r);
+    let hc = Hc::new(ctx.r);
     if let Err(e) = hc.require() {
         return TargetOutcome::Error(e.message().to_owned());
     }
@@ -730,15 +790,15 @@ fn cleanup_hc_target(
     let Some(term) = term else {
         // 端末自体は既に無い。追跡された space だけが残っていれば安全チェックして閉じる
         let space_res = close_worker_space(
-            r,
+            ctx.r,
             &hc,
             recorded_space,
             machine,
             Some(local_addr),
             initial_terminal,
-            dry_run,
+            ctx.dry_run,
         );
-        return TargetOutcome::Cleaned(PruneEntry {
+        return TargetOutcome::Cleaned(Box::new(PruneEntry {
             backend: "hc".to_owned(),
             repo: repo_slug.map(ToOwned::to_owned),
             name: expected_name.unwrap_or(addr).to_owned(),
@@ -749,7 +809,8 @@ fn cleanup_hc_target(
             space_action: space_res.action_name().to_owned(),
             space_kept_reason: space_res.kept_reason().map(ToOwned::to_owned),
             initial_shell_closed: space_res.initial_shell().map(ToOwned::to_owned),
-        });
+            cleared_asking: None,
+        }));
     };
 
     // 住所再利用チェック: name 不一致または pjp.role != mq-worker なら絶対に殺さない
@@ -771,12 +832,15 @@ fn cleanup_hc_target(
         .map(ToOwned::to_owned)
         .or_else(|| repo_slug.map(ToOwned::to_owned));
 
-    // 安全ガード 1: pjp.asking が付いているワーカーは片付けない
-    if let Some(asking) = label_of(&term, LABEL_ASKING)
+    // 安全ガード 1: pjp.asking が付いているワーカーは既定では片付けない
+    let asking = label_of(&term, LABEL_ASKING)
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    if matches!(ctx.asking, AskingPolicy::Protect)
+        && let Some(text) = asking
     {
-        return TargetOutcome::Skipped(SkipReason::Asking(asking.to_owned()));
+        return TargetOutcome::Skipped(SkipReason::Asking(text));
     }
     // 安全ガード 2: 稼働中 (working) や確認待ち (blocked) のワーカーは片付けない
     if !finished(&term) {
@@ -795,23 +859,55 @@ fn cleanup_hc_target(
         }
     }
 
+    // 他の安全ガードをすべて満たした場合のみ、pjp.asking を監査ログへ残したうえで外す
+    let cleared_asking = match (asking, ctx.asking) {
+        (Some(text), AskingPolicy::Clear { reason }) => {
+            if !ctx.dry_run {
+                let audit_repo = actual_repo.as_deref().and_then(|s| RepoKey::parse(s).ok());
+                if let Err(e) = ctx.store.audit(
+                    ctx.now,
+                    audit_repo.as_ref(),
+                    "clear-worker-asking",
+                    json!({
+                        "backend": "hc",
+                        "repo": actual_repo,
+                        "name": actual_name,
+                        "terminal": addr,
+                        "worktree": Value::Null,
+                        "asking": text,
+                        "reason": reason,
+                    }),
+                ) {
+                    return TargetOutcome::Error(e.message().to_owned());
+                }
+                if let Err(e) = hc.label(addr, &[format!("{LABEL_ASKING}=")]) {
+                    return TargetOutcome::Error(e.message().to_owned());
+                }
+            }
+            Some(text)
+        }
+        _ => None,
+    };
+
     let term_space = label_of(&term, "herdr.space").map(|s| app_id(s, machine));
     let space = recorded_space.or(term_space.as_deref());
 
-    if !dry_run && let Err(e) = end_terminal(r, &hc, addr) {
+    if !ctx.dry_run
+        && let Err(e) = end_terminal(ctx.r, &hc, addr)
+    {
         return TargetOutcome::Error(e.message().to_owned());
     }
 
     let space_res = close_worker_space(
-        r,
+        ctx.r,
         &hc,
         space,
         machine,
         Some(local_addr),
         initial_terminal,
-        dry_run,
+        ctx.dry_run,
     );
-    TargetOutcome::Cleaned(PruneEntry {
+    TargetOutcome::Cleaned(Box::new(PruneEntry {
         backend: "hc".to_owned(),
         repo: actual_repo,
         name: actual_name,
@@ -822,7 +918,8 @@ fn cleanup_hc_target(
         space_action: space_res.action_name().to_owned(),
         space_kept_reason: space_res.kept_reason().map(ToOwned::to_owned),
         initial_shell_closed: space_res.initial_shell().map(ToOwned::to_owned),
-    })
+        cleared_asking,
+    }))
 }
 
 /// `hc run` タイムアウト等で `terminal` 未記録のまま追跡された hc ワーカーを `name` から逆引きする。
@@ -858,24 +955,21 @@ fn resolve_hc_addr_by_name(
 }
 
 /// Orca バックエンドの release 専用ワーカー 1 件を安全ガード付きで片付ける。
-#[expect(
-    clippy::too_many_arguments,
-    reason = "自動片付けと prune から同じ安全ガードで Orca worktree を処理する"
-)]
 fn cleanup_orca_target(
-    r: &dyn Runner,
+    ctx: &CleanupCtx<'_>,
     worktree_id: Option<&str>,
     terminal: Option<&str>,
     expected_name: &str,
     environment: Option<&str>,
     repo_slug: Option<&str>,
-    active: &ActiveLeases,
-    dry_run: bool,
 ) -> TargetOutcome {
-    if active.matches_orca(worktree_id, terminal, Some(expected_name)) {
+    if ctx
+        .active
+        .matches_orca(worktree_id, terminal, Some(expected_name))
+    {
         return TargetOutcome::Skipped(SkipReason::ActiveLease);
     }
-    let orca = match Orca::with_timeout(r, ORCA_CLEANUP_TIMEOUT) {
+    let orca = match Orca::with_timeout(ctx.r, ORCA_CLEANUP_TIMEOUT) {
         Ok(o) => o,
         Err(e) => return TargetOutcome::Error(e.message().to_owned()),
     };
@@ -902,7 +996,7 @@ fn cleanup_orca_target(
             }
         });
     let Some(wt) = wt else {
-        return TargetOutcome::Cleaned(PruneEntry {
+        return TargetOutcome::Cleaned(Box::new(PruneEntry {
             backend: "orca".to_owned(),
             repo: repo_slug.map(ToOwned::to_owned),
             name: expected_name.to_owned(),
@@ -913,7 +1007,8 @@ fn cleanup_orca_target(
             space_action: "already-gone".to_owned(),
             space_kept_reason: None,
             initial_shell_closed: None,
-        });
+            cleared_asking: None,
+        }));
     };
 
     if wt["isMainWorktree"] == Value::Bool(true) {
@@ -923,7 +1018,7 @@ fn cleanup_orca_target(
         return TargetOutcome::Error("Orca worktree の id が読めません".to_owned());
     };
     // 自分自身の worktree は絶対に消さない
-    if r.env("ORCA_WORKTREE_ID").as_deref() == Some(wid) {
+    if ctx.r.env("ORCA_WORKTREE_ID").as_deref() == Some(wid) {
         return TargetOutcome::Skipped(SkipReason::SelfWorktree);
     }
     // 同一性確認: release 専用ワーカーの worktree か確かめる
@@ -941,11 +1036,16 @@ fn cleanup_orca_target(
         return TargetOutcome::Reassigned;
     }
 
-    // 安全ガード 1: pjp mark asking (Orca の comment = "答え待ち: …") が付いているなら片付けない
-    if let Some(comment) = wt["comment"].as_str().map(str::trim)
-        && let Some(rest) = comment.strip_prefix(pjp_hc_child::orca::mark::ASKING_PREFIX)
+    // 安全ガード 1: pjp mark asking (Orca の comment = "答え待ち: …") が付いているなら既定では片付けない
+    let asking = wt["comment"]
+        .as_str()
+        .map(str::trim)
+        .and_then(|c| c.strip_prefix(pjp_hc_child::orca::mark::ASKING_PREFIX))
+        .map(|rest| rest.trim().to_owned());
+    if matches!(ctx.asking, AskingPolicy::Protect)
+        && let Some(text) = asking
     {
-        return TargetOutcome::Skipped(SkipReason::Asking(rest.trim().to_owned()));
+        return TargetOutcome::Skipped(SkipReason::Asking(text));
     }
 
     // 安全ガード 2: orca worktree ps で working / blocked / waiting のエージェントがいないか確認する
@@ -998,7 +1098,37 @@ fn cleanup_orca_target(
         return TargetOutcome::Skipped(SkipReason::OtherTerminals);
     }
 
-    if !dry_run {
+    // 他の安全ガードをすべて満たした場合のみ、Orca の答え待ちコメントを監査ログへ残したうえで外す
+    let cleared_asking = match (asking, ctx.asking) {
+        (Some(text), AskingPolicy::Clear { reason }) => {
+            if !ctx.dry_run {
+                let audit_repo = repo_slug.and_then(|s| RepoKey::parse(s).ok());
+                if let Err(e) = ctx.store.audit(
+                    ctx.now,
+                    audit_repo.as_ref(),
+                    "clear-worker-asking",
+                    json!({
+                        "backend": "orca",
+                        "repo": repo_slug,
+                        "name": expected_name,
+                        "terminal": terminal,
+                        "worktree": wid,
+                        "asking": text,
+                        "reason": reason,
+                    }),
+                ) {
+                    return TargetOutcome::Error(e.message().to_owned());
+                }
+                if let Err(e) = orca.set(&sel, environment, &["--comment", ""]) {
+                    return TargetOutcome::Error(e.message().to_owned());
+                }
+            }
+            Some(text)
+        }
+        _ => None,
+    };
+
+    if !ctx.dry_run {
         let mut rm_args = vec!["worktree", "rm", "--worktree", &sel, "--delete-branch"];
         if let Some(env) = environment {
             rm_args.extend(["--environment", env]);
@@ -1008,7 +1138,7 @@ fn cleanup_orca_target(
         }
     }
 
-    TargetOutcome::Cleaned(PruneEntry {
+    TargetOutcome::Cleaned(Box::new(PruneEntry {
         backend: "orca".to_owned(),
         repo: repo_slug.map(ToOwned::to_owned),
         name: expected_name.to_owned(),
@@ -1016,61 +1146,60 @@ fn cleanup_orca_target(
         space: None,
         worktree: Some(wid.to_owned()),
         already_gone: false,
-        space_action: if dry_run {
+        space_action: if ctx.dry_run {
             "would-remove-worktree".to_owned()
         } else {
             "removed-worktree".to_owned()
         },
         space_kept_reason: None,
         initial_shell_closed: None,
-    })
+        cleared_asking,
+    }))
 }
 
 /// 追跡レコード 1 件 (`WorkerLeaseRecord`) をバックエンドに応じて安全片付けする。
 fn cleanup_worker_record(
-    r: &dyn Runner,
+    ctx: &CleanupCtx<'_>,
     repo_key: &RepoKey,
     w: &WorkerLeaseRecord,
-    active: &ActiveLeases,
-    dry_run: bool,
 ) -> TargetOutcome {
     let is_orca = w.backend.as_deref() == Some("orca") || w.worktree.is_some();
     if is_orca {
         return cleanup_orca_target(
-            r,
+            ctx,
             w.worktree.as_deref(),
             w.terminal.as_deref(),
             &w.name,
             w.machine.as_deref(),
             Some(&repo_key.slug()),
-            active,
-            dry_run,
         );
     }
     let resolved_addr = match &w.terminal {
         Some(a) => Some(a.clone()),
-        None => match resolve_hc_addr_by_name(r, &w.name, w.machine.as_deref(), &repo_key.slug()) {
-            Ok(found) => found,
-            Err(e) => return TargetOutcome::Error(e.message().to_owned()),
-        },
+        None => {
+            match resolve_hc_addr_by_name(ctx.r, &w.name, w.machine.as_deref(), &repo_key.slug()) {
+                Ok(found) => found,
+                Err(e) => return TargetOutcome::Error(e.message().to_owned()),
+            }
+        }
     };
     let Some(addr) = resolved_addr else {
         // 端末が見つからない (hc run タイムアウト後に起動されていなかった等)。space だけ残っていれば閉じる
-        let hc = Hc::new(r);
-        let space_res = if w.space.is_some() && hc_available(r) {
+        let hc = Hc::new(ctx.r);
+        let space_res = if w.space.is_some() && hc_available(ctx.r) {
             close_worker_space(
-                r,
+                ctx.r,
                 &hc,
                 w.space.as_deref(),
                 w.machine.as_deref(),
                 None,
                 w.initial_terminal.as_deref(),
-                dry_run,
+                ctx.dry_run,
             )
         } else {
             SpaceCloseResult::NoSpace
         };
-        return TargetOutcome::Cleaned(PruneEntry {
+        return TargetOutcome::Cleaned(Box::new(PruneEntry {
             backend: "hc".to_owned(),
             repo: Some(repo_key.slug()),
             name: w.name.clone(),
@@ -1081,18 +1210,17 @@ fn cleanup_worker_record(
             space_action: space_res.action_name().to_owned(),
             space_kept_reason: space_res.kept_reason().map(ToOwned::to_owned),
             initial_shell_closed: space_res.initial_shell().map(ToOwned::to_owned),
-        });
+            cleared_asking: None,
+        }));
     };
     cleanup_hc_target(
-        r,
+        ctx,
         &addr,
         Some(&w.name),
         w.space.as_deref(),
         w.initial_terminal.as_deref(),
         w.machine.as_deref(),
         Some(&repo_key.slug()),
-        active,
-        dry_run,
     )
 }
 
@@ -1149,8 +1277,20 @@ pub fn cleanup_tracked_workers(
                     }),
                 );
             }
-            Disposition::ReadyToClean(why) => {
-                match cleanup_worker_record(r, &repo.key, &tw.worker, &active, false) {
+            Disposition::ReadyToClean { why, all_canceled } => {
+                let ctx = CleanupCtx {
+                    r,
+                    store,
+                    active: &active,
+                    now,
+                    asking: if all_canceled {
+                        AskingPolicy::Clear { reason: "canceled" }
+                    } else {
+                        AskingPolicy::Protect
+                    },
+                    dry_run: false,
+                };
+                match cleanup_worker_record(&ctx, &repo.key, &tw.worker) {
                     TargetOutcome::Cleaned(entry) => {
                         changed = true;
                         let _ = store.audit(
@@ -1228,7 +1368,12 @@ fn format_cleaned_line(repo_label: &str, entry: &PruneEntry, why: Option<&str>) 
         .as_deref()
         .or(entry.worktree.as_deref())
         .unwrap_or(&entry.name);
-    let why_part = why.map_or_else(String::new, |w| format!(" ({w})"));
+    let why_part = match (entry.cleared_asking.is_some(), why) {
+        (true, Some(w)) => format!(" (pjp.asking を解除・{w})"),
+        (true, None) => " (pjp.asking を解除)".to_owned(),
+        (false, Some(w)) => format!(" ({w})"),
+        (false, None) => String::new(),
+    };
     if entry.already_gone {
         match entry.space_action.as_str() {
             "closed" => format!(
@@ -1260,6 +1405,219 @@ fn format_cleaned_line(repo_label: &str, entry: &PruneEntry, why: Option<&str>) 
     }
 }
 
+/// 問い文字列を 1 行の短い要旨に整える (案内出力用)。
+fn summarize_asking(raw: &str) -> String {
+    const MAX_CHARS: usize = 60;
+    let one_line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = one_line.chars();
+    let head: String = chars.by_ref().take(MAX_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+/// `pjp mq cancel` で release 依頼を取り消した直後に、取り消した依頼に紐づく生存中の release 専用ワーカーがあれば
+/// 1 行ずつの片付け案内を返す (best-effort: `hc` / `orca` が使えない環境やエラー時も `cancel` を落とさない)。
+pub fn canceled_worker_hints(
+    r: &dyn Runner,
+    repo: &RepoStore,
+    canceled_release_ids: &BTreeSet<String>,
+) -> Vec<String> {
+    if canceled_release_ids.is_empty() {
+        return Vec::new();
+    }
+    let mut candidates: Vec<(WorkerLeaseRecord, bool)> = Vec::new();
+    if let Ok(tracked) = repo.tracked_workers() {
+        for tw in tracked {
+            if tw
+                .intent_ids
+                .iter()
+                .any(|id| canceled_release_ids.contains(id))
+            {
+                candidates.push((tw.worker, false));
+            }
+        }
+    }
+    if let Ok(Some(lease)) = repo.lease()
+        && let Some(w) = lease.worker
+        && !w.retiring()
+        && lease
+            .intent_ids
+            .iter()
+            .any(|id| canceled_release_ids.contains(id))
+    {
+        let dup = candidates.iter().any(|(existing, _)| {
+            existing.name == w.name
+                || (existing.terminal.is_some() && existing.terminal == w.terminal)
+                || (existing.worktree.is_some() && existing.worktree == w.worktree)
+        });
+        if !dup {
+            candidates.push((w, true));
+        }
+    }
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+
+    let mut hints = Vec::new();
+    let hc_ok = hc_available(r);
+    let hc = Hc::with_timeout(r, Duration::from_secs(10));
+    let repo_display = repo.key.to_string();
+
+    for (w, has_lease) in candidates {
+        let is_orca = w.backend.as_deref() == Some("orca") || w.worktree.is_some();
+        if is_orca {
+            if let Some(line) = canceled_orca_worker_hint(r, &repo_display, &w, has_lease) {
+                hints.push(line);
+            }
+            continue;
+        }
+        let addr = match &w.terminal {
+            Some(a) => Some(a.clone()),
+            None if hc_ok => {
+                resolve_hc_addr_by_name(r, &w.name, w.machine.as_deref(), &repo.key.slug())
+                    .ok()
+                    .flatten()
+            }
+            None => None,
+        };
+        let Some(addr) = addr else {
+            let cmd = format!("pjp mq prune {repo_display} --include-asking");
+            hints.push(format_canceled_hint(
+                &w.name,
+                "端末住所未記録",
+                has_lease,
+                &cmd,
+            ));
+            continue;
+        };
+        if !hc_ok {
+            let cmd = format!("pjp mq prune {repo_display} --terminal {addr} --include-asking");
+            hints.push(format_canceled_hint(
+                &w.name,
+                &format!("{addr}・状態未確認"),
+                has_lease,
+                &cmd,
+            ));
+            continue;
+        }
+        match hc.get(&addr) {
+            Ok(None) => {}
+            Ok(Some(term)) => {
+                if term["name"].as_str() != Some(w.name.as_str())
+                    || label_of(&term, LABEL_ROLE) != Some(ROLE_MQ_WORKER)
+                    || finished(&term)
+                {
+                    continue;
+                }
+                let status = state_of(&term).unwrap_or("live");
+                let asking = label_of(&term, LABEL_ASKING)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let (state_desc, cmd) = match asking {
+                    Some(ask) => (
+                        format!("{addr}・{status}・pjp.asking: {}", summarize_asking(ask)),
+                        format!("pjp mq prune {repo_display} --terminal {addr} --include-asking"),
+                    ),
+                    None => (
+                        format!("{addr}・{status}"),
+                        format!("pjp mq prune {repo_display} --terminal {addr}"),
+                    ),
+                };
+                hints.push(format_canceled_hint(&w.name, &state_desc, has_lease, &cmd));
+            }
+            Err(_) => {
+                let cmd = format!("pjp mq prune {repo_display} --terminal {addr} --include-asking");
+                hints.push(format_canceled_hint(
+                    &w.name,
+                    &format!("{addr}・状態未確認"),
+                    has_lease,
+                    &cmd,
+                ));
+            }
+        }
+    }
+    hints
+}
+
+fn canceled_orca_worker_hint(
+    r: &dyn Runner,
+    repo_display: &str,
+    w: &WorkerLeaseRecord,
+    has_lease: bool,
+) -> Option<String> {
+    let target = w.worktree.as_deref().unwrap_or(&w.name);
+    let fallback_cmd = format!("pjp mq prune {repo_display} --include-asking");
+    let Ok(orca) = Orca::with_timeout(r, Duration::from_secs(10)) else {
+        return Some(format_canceled_hint(
+            &w.name,
+            &format!("Orca {target}・状態未確認"),
+            has_lease,
+            &fallback_cmd,
+        ));
+    };
+    let mut list_args = vec!["worktree", "list"];
+    if let Some(env) = w.machine.as_deref() {
+        list_args.extend(["--environment", env]);
+    }
+    let Ok(list) = orca.json(&list_args) else {
+        return Some(format_canceled_hint(
+            &w.name,
+            &format!("Orca {target}・状態未確認"),
+            has_lease,
+            &fallback_cmd,
+        ));
+    };
+    let wt = list["worktrees"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|item| match w.worktree.as_deref() {
+            Some(wid) => item["id"].as_str() == Some(wid),
+            None => {
+                item["name"].as_str() == Some(w.name.as_str())
+                    || item["path"].as_str().is_some_and(|p| p.ends_with(&w.name))
+            }
+        })?;
+    if wt["isMainWorktree"] == Value::Bool(true) {
+        return None;
+    }
+    let asking = wt["comment"]
+        .as_str()
+        .map(str::trim)
+        .and_then(|c| c.strip_prefix(pjp_hc_child::orca::mark::ASKING_PREFIX))
+        .map(str::trim);
+    let (state_desc, cmd) = match asking {
+        Some(ask) if !ask.is_empty() => (
+            format!("Orca {target}・答え待ち: {}", summarize_asking(ask)),
+            format!("pjp mq prune {repo_display} --include-asking"),
+        ),
+        Some(_) => (
+            format!("Orca {target}・答え待ちあり"),
+            format!("pjp mq prune {repo_display} --include-asking"),
+        ),
+        None => (
+            format!("Orca {target}・残存"),
+            format!("pjp mq prune {repo_display}"),
+        ),
+    };
+    Some(format_canceled_hint(&w.name, &state_desc, has_lease, &cmd))
+}
+
+fn format_canceled_hint(name: &str, state_desc: &str, has_lease: bool, cmd: &str) -> String {
+    if has_lease {
+        format!(
+            "関連 release ワーカー: {name} ({state_desc}・占有札あり) — 占有札の解除後に常駐の自動片付け対象になる / 手動で片付けるなら: {cmd}"
+        )
+    } else {
+        format!(
+            "関連 release ワーカー: {name} ({state_desc}) — 常駐の自動片付け対象になる / 手動で今すぐ片付けるなら: {cmd}"
+        )
+    }
+}
+
 /// hc コマンドと core が利用可能か (hc の端末外では止まっている core を起こさない)。
 fn hc_available(r: &dyn Runner) -> bool {
     if r.which("hc").is_none() {
@@ -1287,8 +1645,16 @@ pub fn prune(
     lock_wait: Duration,
 ) -> Result<PruneReport> {
     let now = r.now()?;
+    let asking = if opts.include_asking {
+        AskingPolicy::Clear {
+            reason: "prune-include-asking",
+        }
+    } else {
+        AskingPolicy::Protect
+    };
     let mut report = PruneReport {
         dry_run: opts.dry_run,
+        include_asking: opts.include_asking,
         ..PruneReport::default()
     };
 
@@ -1298,7 +1664,7 @@ pub fn prune(
                 "--terminal の住所の書式が不正です: {addr:?}"
             )));
         }
-        return prune_single_terminal(r, store, opts, addr, now, lock_wait);
+        return prune_single_terminal(r, store, opts, asking, addr, now, lock_wait);
     }
 
     let repos: Vec<RepoStore> = match &opts.repo {
@@ -1329,6 +1695,14 @@ pub fn prune(
             continue;
         };
         let active = ActiveLeases::load(store, now);
+        let ctx = CleanupCtx {
+            r,
+            store,
+            active: &active,
+            now,
+            asking,
+            dry_run: opts.dry_run,
+        };
         let tracked = repo.tracked_workers()?;
         let mut kept_records: Vec<TrackedWorker> = Vec::new();
         let mut changed = false;
@@ -1347,7 +1721,7 @@ pub fn prune(
                 seen_orca_wts.insert(w.clone());
             }
 
-            match cleanup_worker_record(r, &repo.key, &tw.worker, &active, opts.dry_run) {
+            match cleanup_worker_record(&ctx, &repo.key, &tw.worker) {
                 TargetOutcome::Cleaned(entry) => {
                     if let Some(t) = &entry.terminal {
                         seen_hc_addrs.insert(t.clone());
@@ -1364,7 +1738,7 @@ pub fn prune(
                             json!({"ok": true, "entry": entry.to_json()}),
                         );
                     }
-                    report.cleaned.push(entry);
+                    report.cleaned.push(*entry);
                 }
                 TargetOutcome::Reassigned => {
                     if !opts.dry_run {
@@ -1412,6 +1786,14 @@ pub fn prune(
 
     // 2. hc ls --all --json で、過去バージョンや異常終了で workers.json に載っていない孤児 mq-worker をスキャン
     let active = ActiveLeases::load(store, now);
+    let scan_ctx = CleanupCtx {
+        r,
+        store,
+        active: &active,
+        now,
+        asking,
+        dry_run: opts.dry_run,
+    };
     if hc_available(r) {
         let hc = Hc::new(r);
         match hc.ls(true) {
@@ -1442,15 +1824,13 @@ pub fn prune(
                     seen_hc_addrs.insert(addr.to_owned());
                     let repo_key = term_repo.as_deref().and_then(|s| RepoKey::parse(s).ok());
                     match cleanup_hc_target(
-                        r,
+                        &scan_ctx,
                         addr,
                         Some(name),
                         None,
                         None,
                         None,
                         term_repo.as_deref(),
-                        &active,
-                        opts.dry_run,
                     ) {
                         TargetOutcome::Cleaned(entry) => {
                             if !opts.dry_run {
@@ -1461,7 +1841,7 @@ pub fn prune(
                                     json!({"ok": true, "orphan": true, "entry": entry.to_json()}),
                                 );
                             }
-                            report.cleaned.push(entry);
+                            report.cleaned.push(*entry);
                         }
                         TargetOutcome::Reassigned => {}
                         TargetOutcome::Skipped(reason) => {
@@ -1552,16 +1932,7 @@ pub fn prune(
             }
             let slug = repo_slug_by_id.get(rid).cloned();
             let repo_key = slug.as_deref().and_then(|s| RepoKey::parse(s).ok());
-            match cleanup_orca_target(
-                r,
-                Some(wid),
-                None,
-                name,
-                None,
-                slug.as_deref(),
-                &active,
-                opts.dry_run,
-            ) {
+            match cleanup_orca_target(&scan_ctx, Some(wid), None, name, None, slug.as_deref()) {
                 TargetOutcome::Cleaned(entry) => {
                     if !opts.dry_run {
                         let _ = store.audit(
@@ -1571,7 +1942,7 @@ pub fn prune(
                             json!({"ok": true, "orphan": true, "entry": entry.to_json()}),
                         );
                     }
-                    report.cleaned.push(entry);
+                    report.cleaned.push(*entry);
                 }
                 TargetOutcome::Reassigned => {}
                 TargetOutcome::Skipped(reason) => {
@@ -1607,12 +1978,14 @@ fn prune_single_terminal(
     r: &dyn Runner,
     store: &Store,
     opts: &PruneOptions,
+    asking: AskingPolicy,
     addr: &str,
     now: Timestamp,
     lock_wait: Duration,
 ) -> Result<PruneReport> {
     let mut report = PruneReport {
         dry_run: opts.dry_run,
+        include_asking: opts.include_asking,
         ..PruneReport::default()
     };
     let hc = Hc::new(r);
@@ -1674,6 +2047,14 @@ fn prune_single_terminal(
     };
 
     let active = ActiveLeases::load(store, now);
+    let ctx = CleanupCtx {
+        r,
+        store,
+        active: &active,
+        now,
+        asking,
+        dry_run: opts.dry_run,
+    };
     let (expected_name, rec_space, init_term, rec_machine, repo_slug) = match &tracked_match {
         Some((rs, tw)) => (
             Some(tw.worker.name.as_str()),
@@ -1686,15 +2067,13 @@ fn prune_single_terminal(
     };
 
     match cleanup_hc_target(
-        r,
+        &ctx,
         addr,
         expected_name,
         rec_space,
         init_term,
         rec_machine,
         repo_slug.as_deref(),
-        &active,
-        opts.dry_run,
     ) {
         TargetOutcome::Cleaned(entry) => {
             if !opts.dry_run {
@@ -1714,7 +2093,7 @@ fn prune_single_terminal(
                     json!({"ok": true, "single": true, "entry": entry.to_json()}),
                 );
             }
-            report.cleaned.push(entry);
+            report.cleaned.push(*entry);
         }
         TargetOutcome::Reassigned => {
             report.errors.push(PruneError {
@@ -2003,5 +2382,645 @@ mod tests {
             None,
             &[]
         ));
+    }
+
+    fn test_worker_record(
+        name: &str,
+        terminal: Option<&str>,
+        space: Option<&str>,
+        initial_terminal: Option<&str>,
+    ) -> WorkerLeaseRecord {
+        use crate::model::WorkerCli;
+
+        WorkerLeaseRecord {
+            name: name.to_owned(),
+            terminal: terminal.map(ToOwned::to_owned),
+            space: space.map(ToOwned::to_owned),
+            initial_terminal: initial_terminal.map(ToOwned::to_owned),
+            worktree: None,
+            backend: Some("hc".to_owned()),
+            machine: None,
+            cli: Some(WorkerCli::Claude),
+            account: None,
+            signed_out: Vec::new(),
+            spawned_at: crate::testutil::at(0),
+        }
+    }
+
+    fn audit_records(store: &Store) -> Vec<Value> {
+        let Some(path) = store.log_file(None) else {
+            return Vec::new();
+        };
+        pjp_hc_child::mqbox::read_jsonl(&path, None).unwrap().0
+    }
+
+    fn setup_hc_tracked_asking(
+        asking: &str,
+        status: &str,
+        intent_ids: &[&str],
+    ) -> (crate::testutil::World, Fake, Store, RepoStore) {
+        let w = crate::testutil::World::default();
+        let f = w.fake().env("HC_TERMINAL_ID", "t1");
+        let store = Store::open(&f).unwrap();
+        let repo = store.repo(&RepoKey::parse("owner/demo-repo").unwrap());
+        let worker_dir = f.state().join("mq/worker").display().to_string();
+        w.with(|s| {
+            s.space_folder = Some(worker_dir.clone());
+            s.terminals.insert(
+                "t98".to_owned(),
+                json!({
+                    "address": "t98",
+                    "state": "live",
+                    "name": null,
+                    "reported": false,
+                    "turn": 0,
+                    "status": null,
+                    "labels": {"herdr.space": "sp99", "herdr.tab": "tb99"},
+                    "foreground": {"name": "bash", "argv": ["-bash"], "cwd": worker_dir, "pid": 1000}
+                }),
+            );
+            s.terminals.insert(
+                "t99".to_owned(),
+                json!({
+                    "address": "t99",
+                    "name": "pjp-mq-rel-demo-0001",
+                    "state": "live",
+                    "status": {"state": status},
+                    "labels": {
+                        "pjp.role": "mq-worker",
+                        "pjp.mq.repo": "github.com/owner/demo-repo",
+                        "herdr.space": "sp99",
+                        "pjp.asking": asking
+                    }
+                }),
+            );
+        });
+        repo.record_tracked_worker(TrackedWorker {
+            worker: test_worker_record(
+                "pjp-mq-rel-demo-0001",
+                Some("t99"),
+                Some("sp99"),
+                Some("t98"),
+            ),
+            intent_ids: intent_ids.iter().map(|s| (*s).to_owned()).collect(),
+            tracked_at: crate::testutil::at(10),
+            lease_dropped_why: "返した".to_owned(),
+        })
+        .unwrap();
+        (w, f, store, repo)
+    }
+
+    #[test]
+    fn canceled_asking_worker_auto_clears_and_cleans_with_audit_log() {
+        use crate::decide::EventDraft;
+        use crate::execute::emit;
+        use crate::model::ReleaseMode;
+        use crate::testutil::{at, caller, record, release};
+
+        let (w, f, store, repo) =
+            setup_hc_tracked_asking("main CI 失敗のため停止", "done", &["r1"]);
+        repo.append_intent(&record(
+            "r1",
+            0,
+            caller("ABC-1", "t1"),
+            release(&[12], ReleaseMode::Now, 3600),
+        ))
+        .unwrap();
+        repo.append_intent(&record(
+            "c1",
+            5,
+            caller("ABC-1", "t1"),
+            Intent::Cancel {
+                intent_ids: vec!["r1".to_owned()],
+            },
+        ))
+        .unwrap();
+        emit(
+            &store,
+            &repo,
+            EventDraft {
+                kind: EventKind::Canceled,
+                pr: None,
+                intent_ids: vec!["r1".to_owned()],
+                targets: vec![caller("ABC-1", "t1")],
+                summary: "owner/demo-repo の release の依頼を取り消した".to_owned(),
+                detail: None,
+                tag: None,
+                url: None,
+                merge_sha: None,
+            },
+            at(10),
+        )
+        .unwrap();
+
+        let mut lines = Vec::new();
+        let retry = cleanup_tracked_workers(&f, &store, &repo, false, at(20), &mut lines).unwrap();
+        assert!(!retry);
+        assert!(!w.with(|s| s.terminals.contains_key("t99")));
+        assert!(!w.with(|s| s.terminals.contains_key("t98")));
+        assert_eq!(w.with(|s| s.spaces_closed.len()), 1);
+        assert!(repo.tracked_workers().unwrap().is_empty());
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("pjp.asking を解除") && l.contains("t99")),
+            "{lines:?}"
+        );
+
+        // hc label t99 pjp.asking= --json が hc kill t99 より先に呼ばれている
+        let hc_calls = f.lines("hc ");
+        let label_pos = hc_calls
+            .iter()
+            .position(|l| l == "hc label t99 pjp.asking= --json")
+            .unwrap_or_else(|| panic!("hc label が呼ばれていない: {hc_calls:?}"));
+        let kill_pos = hc_calls
+            .iter()
+            .position(|l| l == "hc kill t99 --json")
+            .unwrap_or_else(|| panic!("hc kill が呼ばれていない: {hc_calls:?}"));
+        assert!(label_pos < kill_pos, "{hc_calls:?}");
+
+        // clear-worker-asking 監査ログに元の問い文字列と reason=canceled が残っている
+        let logs = audit_records(&store);
+        let cleared = logs
+            .iter()
+            .find(|v| v["what"] == "clear-worker-asking")
+            .unwrap_or_else(|| panic!("clear-worker-asking ログが無い: {logs:?}"));
+        assert_eq!(cleared["repo"], "github.com/owner/demo-repo");
+        assert_eq!(cleared["detail"]["backend"], "hc");
+        assert_eq!(cleared["detail"]["terminal"], "t99");
+        assert_eq!(cleared["detail"]["name"], "pjp-mq-rel-demo-0001");
+        assert_eq!(cleared["detail"]["asking"], "main CI 失敗のため停止");
+        assert_eq!(cleared["detail"]["reason"], "canceled");
+    }
+
+    #[test]
+    fn canceled_asking_worker_respects_other_safety_guards() {
+        use crate::model::{LeasePurpose, ReleaseMode};
+        use crate::testutil::{at, caller, record, release};
+
+        let cancel_r1 = |repo: &RepoStore| {
+            repo.append_intent(&record(
+                "r1",
+                0,
+                caller("ABC-1", "t1"),
+                release(&[12], ReleaseMode::Now, 3600),
+            ))
+            .unwrap();
+            repo.append_intent(&record(
+                "c1",
+                5,
+                caller("ABC-1", "t1"),
+                Intent::Cancel {
+                    intent_ids: vec!["r1".to_owned()],
+                },
+            ))
+            .unwrap();
+        };
+
+        // 1. 占有札 (ActiveLease) あり → 保護 (pjp.asking 外さない・監査ログなし)
+        let (w, f, store, repo) = setup_hc_tracked_asking("判断待ち", "done", &["r1"]);
+        cancel_r1(&repo);
+        repo.take_lease(
+            Lease {
+                owner: "mq-worker:t99".to_owned(),
+                purpose: LeasePurpose::Release,
+                acquired_at: at(0),
+                expires_at: at(900),
+                reason: "作業中".to_owned(),
+                intent_ids: vec!["r1".to_owned()],
+                dispatch: None,
+                worker: Some(test_worker_record(
+                    "pjp-mq-rel-demo-0001",
+                    Some("t99"),
+                    Some("sp99"),
+                    Some("t98"),
+                )),
+            },
+            at(0),
+        )
+        .unwrap()
+        .unwrap();
+        let mut lines = Vec::new();
+        cleanup_tracked_workers(&f, &store, &repo, false, at(20), &mut lines).unwrap();
+        assert!(w.with(|s| s.terminals.contains_key("t99")));
+        assert_eq!(
+            w.with(|s| s.terminals["t99"]["labels"]["pjp.asking"].clone()),
+            json!("判断待ち")
+        );
+        assert!(
+            audit_records(&store)
+                .iter()
+                .all(|v| v["what"] != "clear-worker-asking")
+        );
+
+        // 2. working 中 → 一時見送り (pjp.asking は残す)。done になれば次 tick で解除＆回収
+        let (w, f, store, repo) = setup_hc_tracked_asking("作業中の問い", "working", &["r1"]);
+        cancel_r1(&repo);
+        let mut lines = Vec::new();
+        let retry = cleanup_tracked_workers(&f, &store, &repo, false, at(20), &mut lines).unwrap();
+        assert!(retry, "working 中は次回 tick で再試行する");
+        assert!(w.with(|s| s.terminals.contains_key("t99")));
+        assert_eq!(
+            w.with(|s| s.terminals["t99"]["labels"]["pjp.asking"].clone()),
+            json!("作業中の問い")
+        );
+        assert!(
+            audit_records(&store)
+                .iter()
+                .all(|v| v["what"] != "clear-worker-asking")
+        );
+        w.agent("t99", Some("done"));
+        let retry2 = cleanup_tracked_workers(&f, &store, &repo, false, at(35), &mut lines).unwrap();
+        assert!(!retry2);
+        assert!(!w.with(|s| s.terminals.contains_key("t99")));
+        assert!(
+            audit_records(&store)
+                .iter()
+                .any(|v| v["what"] == "clear-worker-asking" && v["detail"]["reason"] == "canceled")
+        );
+
+        // 3. blocked → 保護 (pjp.asking 外さない)
+        let (w, f, store, repo) = setup_hc_tracked_asking("確認画面待ち", "blocked", &["r1"]);
+        cancel_r1(&repo);
+        let mut lines = Vec::new();
+        cleanup_tracked_workers(&f, &store, &repo, false, at(20), &mut lines).unwrap();
+        assert!(w.with(|s| s.terminals.contains_key("t99")));
+        assert_eq!(
+            w.with(|s| s.terminals["t99"]["labels"]["pjp.asking"].clone()),
+            json!("確認画面待ち")
+        );
+        assert!(
+            audit_records(&store)
+                .iter()
+                .all(|v| v["what"] != "clear-worker-asking")
+        );
+
+        // 4. 生きている子端末あり (HasChildren) → 保護 (pjp.asking 外さない)
+        let (w, f, store, repo) = setup_hc_tracked_asking("子ありの問い", "done", &["r1"]);
+        cancel_r1(&repo);
+        w.with(|s| {
+            s.terminals.insert(
+                "t200".to_owned(),
+                json!({"address": "t200", "parent": "t99", "state": "live", "labels": {}}),
+            );
+        });
+        let mut lines = Vec::new();
+        cleanup_tracked_workers(&f, &store, &repo, false, at(20), &mut lines).unwrap();
+        assert!(w.with(|s| s.terminals.contains_key("t99")));
+        assert_eq!(
+            w.with(|s| s.terminals["t99"]["labels"]["pjp.asking"].clone()),
+            json!("子ありの問い")
+        );
+        assert!(
+            audit_records(&store)
+                .iter()
+                .all(|v| v["what"] != "clear-worker-asking")
+        );
+
+        // 5. 手動追加タブがある space → ワーカーは回収するが、手動追加タブと初期シェル・space は保護
+        let (w, f, store, repo) = setup_hc_tracked_asking("タブ保護確認", "done", &["r1"]);
+        cancel_r1(&repo);
+        w.with(|s| {
+            s.appdoc_spaces = Some(vec![json!({
+                "id": "sp99",
+                "folder": s.space_folder.clone(),
+                "tabs": [
+                    {"id": "tb99", "root": {"children": [
+                        {"type": "block", "content": {"terminal": "t98"}},
+                        {"type": "block", "content": {"terminal": "t99"}}
+                    ]}},
+                    {"id": "tb2", "root": {"children": []}}
+                ]
+            })]);
+        });
+        let mut lines = Vec::new();
+        cleanup_tracked_workers(&f, &store, &repo, false, at(20), &mut lines).unwrap();
+        assert!(!w.with(|s| s.terminals.contains_key("t99")));
+        assert!(w.with(|s| s.terminals.contains_key("t98")));
+        assert!(w.with(|s| s.spaces_closed.is_empty()));
+
+        // 6. hc label 失敗時は端末を殺さず次回再試行する
+        let (w, f, store, repo) = setup_hc_tracked_asking("一時エラー確認", "done", &["r1"]);
+        cancel_r1(&repo);
+        w.with(|s| s.hc_label_error = Some("hc temporary error".to_owned()));
+        let mut lines = Vec::new();
+        let retry = cleanup_tracked_workers(&f, &store, &repo, false, at(20), &mut lines).unwrap();
+        assert!(retry);
+        assert!(w.with(|s| s.terminals.contains_key("t99")));
+        assert_eq!(repo.tracked_workers().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn non_canceled_and_mixed_dispositions_preserve_asking_guard() {
+        use crate::decide::EventDraft;
+        use crate::execute::emit;
+        use crate::model::ReleaseMode;
+        use crate::testutil::{at, caller, record, release};
+
+        let run_kind = |kind: EventKind| {
+            let (w, f, store, repo) = setup_hc_tracked_asking("調査用の問い", "done", &["r1"]);
+            repo.append_intent(&record(
+                "r1",
+                0,
+                caller("ABC-1", "t1"),
+                release(&[12], ReleaseMode::Now, 3600),
+            ))
+            .unwrap();
+            emit(
+                &store,
+                &repo,
+                EventDraft {
+                    kind,
+                    pr: None,
+                    intent_ids: vec!["r1".to_owned()],
+                    targets: vec![caller("ABC-1", "t1")],
+                    summary: "終了".to_owned(),
+                    detail: None,
+                    tag: None,
+                    url: None,
+                    merge_sha: None,
+                },
+                at(10),
+            )
+            .unwrap();
+            let mut lines = Vec::new();
+            cleanup_tracked_workers(&f, &store, &repo, false, at(20), &mut lines).unwrap();
+            assert!(
+                w.with(|s| s.terminals.contains_key("t99")),
+                "{kind:?} では自動削除しない"
+            );
+            assert_eq!(
+                w.with(|s| s.terminals["t99"]["labels"]["pjp.asking"].clone()),
+                json!("調査用の問い"),
+                "{kind:?} では pjp.asking を外さない"
+            );
+            assert!(
+                audit_records(&store)
+                    .iter()
+                    .all(|v| v["what"] != "clear-worker-asking"),
+                "{kind:?} では clear-worker-asking を書かない"
+            );
+        };
+
+        // escalated / blocked (未キャンセル) および released / expired / withdrawn はすべて pjp.asking 保護維持
+        for kind in [
+            EventKind::Escalated,
+            EventKind::Blocked,
+            EventKind::Released,
+            EventKind::Expired,
+            EventKind::Withdrawn,
+        ] {
+            run_kind(kind);
+        }
+
+        // 複数依頼: 片方 canceled・片方 expired の混在 → 全依頼が canceled ではないため保護維持
+        let (w, f, store, repo) = setup_hc_tracked_asking("混在の問い", "done", &["r1", "r2"]);
+        for id in ["r1", "r2"] {
+            repo.append_intent(&record(
+                id,
+                0,
+                caller("ABC-1", "t1"),
+                release(&[12], ReleaseMode::Train, 3600),
+            ))
+            .unwrap();
+        }
+        repo.append_intent(&record(
+            "c1",
+            5,
+            caller("ABC-1", "t1"),
+            Intent::Cancel {
+                intent_ids: vec!["r1".to_owned()],
+            },
+        ))
+        .unwrap();
+        emit(
+            &store,
+            &repo,
+            EventDraft {
+                kind: EventKind::Canceled,
+                pr: None,
+                intent_ids: vec!["r1".to_owned()],
+                targets: vec![caller("ABC-1", "t1")],
+                summary: "r1 canceled".to_owned(),
+                detail: None,
+                tag: None,
+                url: None,
+                merge_sha: None,
+            },
+            at(10),
+        )
+        .unwrap();
+        emit(
+            &store,
+            &repo,
+            EventDraft {
+                kind: EventKind::Expired,
+                pr: None,
+                intent_ids: vec!["r2".to_owned()],
+                targets: vec![caller("ABC-1", "t1")],
+                summary: "r2 expired".to_owned(),
+                detail: None,
+                tag: None,
+                url: None,
+                merge_sha: None,
+            },
+            at(10),
+        )
+        .unwrap();
+        let mut lines = Vec::new();
+        cleanup_tracked_workers(&f, &store, &repo, false, at(20), &mut lines).unwrap();
+        assert!(w.with(|s| s.terminals.contains_key("t99")));
+        assert_eq!(
+            w.with(|s| s.terminals["t99"]["labels"]["pjp.asking"].clone()),
+            json!("混在の問い")
+        );
+
+        // 複数依頼: 全依頼 (r1, r2) が canceled → 自動解除＆回収
+        let (w, f, store, repo) = setup_hc_tracked_asking("両方キャンセル", "done", &["r1", "r2"]);
+        for id in ["r1", "r2"] {
+            repo.append_intent(&record(
+                id,
+                0,
+                caller("ABC-1", "t1"),
+                release(&[12], ReleaseMode::Train, 3600),
+            ))
+            .unwrap();
+        }
+        repo.append_intent(&record(
+            "c1",
+            5,
+            caller("ABC-1", "t1"),
+            Intent::Cancel {
+                intent_ids: vec!["r1".to_owned(), "r2".to_owned()],
+            },
+        ))
+        .unwrap();
+        let mut lines = Vec::new();
+        cleanup_tracked_workers(&f, &store, &repo, false, at(20), &mut lines).unwrap();
+        assert!(!w.with(|s| s.terminals.contains_key("t99")));
+
+        // mirror 合成依頼が混ざるケース → 全依頼が明示的 canceled ではないため保護維持
+        let (w, f, store, repo) =
+            setup_hc_tracked_asking("mirror 混在", "done", &["r1", "mirror:12:release-train"]);
+        repo.append_intent(&record(
+            "r1",
+            0,
+            caller("ABC-1", "t1"),
+            release(&[12], ReleaseMode::Train, 3600),
+        ))
+        .unwrap();
+        repo.append_intent(&record(
+            "c1",
+            5,
+            caller("ABC-1", "t1"),
+            Intent::Cancel {
+                intent_ids: vec!["r1".to_owned()],
+            },
+        ))
+        .unwrap();
+        let mut lines = Vec::new();
+        cleanup_tracked_workers(&f, &store, &repo, false, at(20), &mut lines).unwrap();
+        assert!(w.with(|s| s.terminals.contains_key("t99")));
+    }
+
+    #[test]
+    fn canceled_orca_asking_worker_auto_clears_and_respects_guards() {
+        use crate::model::{ReleaseMode, WorkerCli};
+        use crate::testutil::{at, caller, record, release};
+
+        let setup_orca = |extra_terminal: bool, self_wt: bool| {
+            let w = crate::testutil::World::default();
+            let mut f = w.fake();
+            if self_wt {
+                f = f.env("ORCA_WORKTREE_ID", "repo-1::/w/rel1");
+            }
+            let store = Store::open(&f).unwrap();
+            let repo = store.repo(&RepoKey::parse("owner/demo-repo").unwrap());
+            w.with(|s| {
+                s.orca_worktrees_list.push(json!({
+                    "id": "repo-1::/w/rel1",
+                    "repoId": "repo-1",
+                    "name": "pjp-mq-rel-demo-0001",
+                    "path": "/w/rel1",
+                    "isMainWorktree": false,
+                    "comment": "答え待ち: main CI 失敗"
+                }));
+                let mut terms = vec![json!({"handle": "term_rel"})];
+                if extra_terminal {
+                    terms.push(json!({"handle": "term_user"}));
+                }
+                s.orca_worktree_terminals
+                    .insert("repo-1::/w/rel1".to_owned(), terms);
+            });
+            repo.record_tracked_worker(TrackedWorker {
+                worker: WorkerLeaseRecord {
+                    name: "pjp-mq-rel-demo-0001".to_owned(),
+                    terminal: Some("term_rel".to_owned()),
+                    space: None,
+                    initial_terminal: None,
+                    worktree: Some("repo-1::/w/rel1".to_owned()),
+                    backend: Some("orca".to_owned()),
+                    machine: None,
+                    cli: Some(WorkerCli::Claude),
+                    account: None,
+                    signed_out: Vec::new(),
+                    spawned_at: at(0),
+                },
+                intent_ids: vec!["r1".to_owned()],
+                tracked_at: at(10),
+                lease_dropped_why: "返した".to_owned(),
+            })
+            .unwrap();
+            repo.append_intent(&record(
+                "r1",
+                0,
+                caller("ABC-1", "t1"),
+                release(&[12], ReleaseMode::Now, 3600),
+            ))
+            .unwrap();
+            repo.append_intent(&record(
+                "c1",
+                5,
+                caller("ABC-1", "t1"),
+                Intent::Cancel {
+                    intent_ids: vec!["r1".to_owned()],
+                },
+            ))
+            .unwrap();
+            (w, f, store, repo)
+        };
+
+        // 1. SelfWorktree は保護し、comment も消さない
+        let (w, f, store, repo) = setup_orca(false, true);
+        let mut lines = Vec::new();
+        cleanup_tracked_workers(&f, &store, &repo, false, at(20), &mut lines).unwrap();
+        assert!(w.with(|s| s.orca_worktrees_removed.is_empty()));
+        assert!(w.with(|s| s.orca_worktrees_set.is_empty()));
+
+        // 2. OtherTerminals は保護し、comment も消さない
+        let (w, f, store, repo) = setup_orca(true, false);
+        let mut lines = Vec::new();
+        cleanup_tracked_workers(&f, &store, &repo, false, at(20), &mut lines).unwrap();
+        assert!(w.with(|s| s.orca_worktrees_removed.is_empty()));
+        assert!(w.with(|s| s.orca_worktrees_set.is_empty()));
+
+        // 3. 安全ガードをすべて通過すれば、監査ログ記録 + comment 解除 + worktree rm を実行
+        let (w, f, store, repo) = setup_orca(false, false);
+        let mut lines = Vec::new();
+        cleanup_tracked_workers(&f, &store, &repo, false, at(20), &mut lines).unwrap();
+        assert_eq!(w.with(|s| s.orca_worktrees_set.len()), 1);
+        assert_eq!(w.with(|s| s.orca_worktrees_removed.len()), 1);
+        assert!(repo.tracked_workers().unwrap().is_empty());
+        let logs = audit_records(&store);
+        let cleared = logs
+            .iter()
+            .find(|v| v["what"] == "clear-worker-asking")
+            .unwrap_or_else(|| panic!("clear-worker-asking ログが無い: {logs:?}"));
+        assert_eq!(cleared["detail"]["backend"], "orca");
+        assert_eq!(cleared["detail"]["worktree"], "repo-1::/w/rel1");
+        assert_eq!(cleared["detail"]["asking"], "main CI 失敗");
+        assert_eq!(cleared["detail"]["reason"], "canceled");
+
+        // 4. prune --include-asking でも Orca の答え待ち付き worktree を監査ログ付きで回収できる (--dry-run 含む)
+        let (w, f, store, _repo) = setup_orca(false, false);
+        let dry = prune(
+            &f,
+            &store,
+            &PruneOptions {
+                repo: Some(RepoKey::parse("owner/demo-repo").unwrap()),
+                terminal: None,
+                dry_run: true,
+                include_asking: true,
+            },
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(dry.cleaned.len(), 1);
+        assert_eq!(
+            dry.cleaned[0].cleared_asking.as_deref(),
+            Some("main CI 失敗")
+        );
+        assert!(w.with(|s| s.orca_worktrees_set.is_empty() && s.orca_worktrees_removed.is_empty()));
+
+        let real = prune(
+            &f,
+            &store,
+            &PruneOptions {
+                repo: Some(RepoKey::parse("owner/demo-repo").unwrap()),
+                terminal: None,
+                dry_run: false,
+                include_asking: true,
+            },
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(real.cleaned.len(), 1);
+        assert_eq!(w.with(|s| s.orca_worktrees_set.len()), 1);
+        assert_eq!(w.with(|s| s.orca_worktrees_removed.len()), 1);
+        assert!(audit_records(&store).iter().any(|v| {
+            v["what"] == "clear-worker-asking"
+                && v["detail"]["backend"] == "orca"
+                && v["detail"]["reason"] == "prune-include-asking"
+        }));
     }
 }
