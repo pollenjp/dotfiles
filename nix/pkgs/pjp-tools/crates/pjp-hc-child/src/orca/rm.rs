@@ -9,7 +9,8 @@
 //!   (`--focus` で見せ、成功したときだけ閉じる。Windows の `pwsh.exe` では `&&` の右辺に言語キーワード `exit` を直接置くと
 //!   コマンド未認識エラーになるため `; if ($?) { exit }` を使い、non-Windows は `&& exit` を使う)
 //! - Orca の Delete の小窓と違って中身を並べる画面が無いので、消すと失われるもの (未 commit の変更・git に無いファイル) があれば
-//!   消さずに止める (Orca の画面の Delete で確かめて消す)。押し違いの守りに、`yes` と打ったときだけ進む
+//!   消さずに止める (Orca の画面の Delete で確かめて消す)。対象と止める端末を確認してから空 Enter で進み、1 文字以上の入力や
+//!   EOF (stdin が閉じたとき) では消さずに止める
 //! - `--delete-branch` は Orca の Delete と同じく、merge 済みと確かめられた branch だけを消す (ほかは残す)。どの remote にも無い
 //!   commit は branch に残るので、知らせるだけ
 //! - main の worktree・folder の workspace・このマシンの外 (SSH・WSL の host) の worktree は扱わない (Orca の画面で消す)
@@ -27,7 +28,7 @@ use crate::hc::Runner;
 pub const USAGE: &str = "\
 pjp child rm-worktree [--dry-run] — 今の Orca の worktree を確かめてから消す (Orca の端末の中で。Quick Commands から打つ)
 
-今のフォルダの Orca の worktree の表示名・path・branch と、止める端末を出し、yes と打って Enter のときだけ消す。消すのは同じ repo の
+今のフォルダの Orca の worktree の表示名・path・branch と、止める端末を出し、何も打たずに Enter (空 Enter) のときだけ消す (1 文字以上打って Enter・EOF・Ctrl+C は止める)。消すのは同じ repo の
 main の worktree に作る端末 (orca worktree rm --delete-branch。merge 済みと確かめられた branch だけを消す)。消すとこの端末も止まる。
 未 commit の変更・git に無いファイルがあれば消さない (Orca の画面の Delete で確かめて消す)。main の worktree・folder の workspace・
 このマシンの外の host の worktree も扱わない。
@@ -135,10 +136,15 @@ pub fn run(r: &dyn Runner, args: &[String], out: &mut dyn Write) -> Result<u8> {
         return Ok(exit::OK);
     }
 
-    let _ = write!(out, "消すなら yes と打って Enter (ほかは止める): ");
+    let _ = write!(
+        out,
+        "消すなら Enter (ほかを打って Enter か Ctrl+C で止める): "
+    );
     let _ = out.flush();
-    let answer = r.read_line()?.unwrap_or_default();
-    if answer.trim() != "yes" {
+    let confirmed = r
+        .read_line()?
+        .is_some_and(|answer| answer.trim().is_empty());
+    if !confirmed {
         let _ = writeln!(out, "止めた (消していない)");
         return Ok(exit::OK);
     }
