@@ -883,8 +883,8 @@ fn creates(f: &Fake) -> Vec<Vec<String>> {
 }
 
 #[test]
-fn rm_worktree_yes_creates_rm_terminal_in_main() {
-    let f = rm_fake(false, "").windows(true).line("yes\r\n");
+fn rm_worktree_empty_enter_creates_rm_terminal_in_main() {
+    let f = rm_fake(false, "").windows(true).line("\r\n");
     let (code, out, err) = child(&f, &["rm-worktree"]);
     assert_eq!(code, OK, "{err}");
     assert!(out.contains("消す worktree: 子の作業"), "{out}");
@@ -892,6 +892,10 @@ fn rm_worktree_yes_creates_rm_terminal_in_main() {
     assert!(out.contains("どの remote にも無い commit が 2 個"), "{out}");
     assert!(
         out.contains("claude (claude)") && !out.contains("  pwsh"),
+        "{out}"
+    );
+    assert!(
+        out.contains("消すなら Enter (ほかを打って Enter か Ctrl+C で止める): "),
         "{out}"
     );
     let c = creates(&f);
@@ -909,7 +913,7 @@ fn rm_worktree_yes_creates_rm_terminal_in_main() {
 
 #[test]
 fn rm_worktree_not_windows_has_no_shell() {
-    let f = rm_fake(false, "").line("yes\n");
+    let f = rm_fake(false, "").line("\n");
     assert_eq!(child(&f, &["rm-worktree"]).0, OK);
     let c = creates(&f);
     assert_eq!(c.len(), 1);
@@ -923,8 +927,16 @@ fn rm_worktree_not_windows_has_no_shell() {
 }
 
 #[test]
-fn rm_worktree_stops_without_yes() {
-    for answer in [Some("y\n"), Some("\n"), Some("no\n"), None] {
+fn rm_worktree_stops_on_input_or_eof() {
+    for answer in [
+        Some("y\n"),
+        Some("yes\n"),
+        Some("yes\r\n"),
+        Some("n\n"),
+        Some("no\n"),
+        Some("x\n"),
+        None,
+    ] {
         let f = rm_fake(false, "");
         let f = match answer {
             Some(a) => f.line(a),
@@ -932,14 +944,14 @@ fn rm_worktree_stops_without_yes() {
         };
         let (code, out, _) = child(&f, &["rm-worktree"]);
         assert_eq!(code, OK);
-        assert!(out.contains("止めた"), "{out}");
+        assert!(out.contains("止めた"), "{answer:?}: {out}");
         assert!(creates(&f).is_empty(), "{answer:?}");
     }
 }
 
 #[test]
 fn rm_worktree_refuses_dirty() {
-    let f = rm_fake(false, " M a.txt\n?? b.txt\n").line("yes\n");
+    let f = rm_fake(false, " M a.txt\n?? b.txt\n").line("\n");
     let (code, out, _) = child(&f, &["rm-worktree"]);
     assert_eq!(code, pjp_core::exit::FAILURE);
     assert!(out.contains("2 件") && out.contains("?? b.txt"), "{out}");
@@ -948,10 +960,10 @@ fn rm_worktree_refuses_dirty() {
 
 #[test]
 fn rm_worktree_refuses_main_and_outside_orca() {
-    let f = rm_fake(true, "").line("yes\n");
+    let f = rm_fake(true, "").line("\n");
     assert_eq!(child(&f, &["rm-worktree"]).0, CONFIG);
     assert!(creates(&f).is_empty());
-    let f = Fake::new(orca_answer).line("yes\n");
+    let f = Fake::new(orca_answer).line("\n");
     assert_eq!(child(&f, &["rm-worktree"]).0, CONFIG);
     assert!(f.calls().is_empty());
     let f = rm_fake(false, "");
@@ -960,7 +972,7 @@ fn rm_worktree_refuses_main_and_outside_orca() {
 
 #[test]
 fn rm_worktree_dry_run_does_not_ask() {
-    let f = rm_fake(false, "").line("yes\n");
+    let f = rm_fake(false, "").line("\n");
     let (code, out, _) = child(&f, &["rm-worktree", "--dry-run"]);
     assert_eq!(code, OK);
     assert!(
