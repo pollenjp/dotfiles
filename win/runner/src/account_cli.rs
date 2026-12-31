@@ -14,10 +14,8 @@
 //! 素の claude (`~/.claude`) は名前 `default` で扱う (`check default`・`list` の行)。Windows の素の claude は token を読まず /login で使うので、
 //! `set-token default` は 2 (Linux は宣言のあるホストで token。dotfiles-private の docs/adr/123_claude_token_watch_*)。
 //!
-//! 既定のアカウント (personal・work) は subscription で、ホストの値に `[claude.tokens.<名前>]` のあるもの (runner の手順 claude-tokens が書く
-//! claude-tokens.json に名前があるもの) は token のアカウント (`accounts::token_defaults`): list の種類・check・set-token・audit が token として
-//! 扱い、launcher も token を渡す。add・remove は今までどおり断る (add は宣言の有る無しで set-token の手か宣言の手を、remove は宣言のある PC で
-//! token をやめる手を添える)。宣言が読めない形なら、既定のアカウントの種類を決めずに止まる (Linux の宣言 `dotfiles.claude.tokens.<名前>` と同じ決まり。dotfiles-private の
+//! 既定のアカウント (`steps::claude_accounts::DEFAULT_ACCOUNTS`、今は空) がある場合は subscription で、ホストの値に `[claude.tokens.<名前>]` のあるもの (runner の手順 claude-tokens が書く
+//! claude-tokens.json に名前があるもの) は token のアカウント (`accounts::token_defaults`) として扱う。宣言が読めない形なら、既定のアカウントの種類を決めずに止まる (Linux の宣言 `dotfiles.claude.tokens.<名前>` と同じ決まり。dotfiles-private の
 //! docs/adr/136_default_account_token_*・docs/adr/150_win_default_account_token_*)。
 //!
 //! 終了コード: 0 = 済んだ・使える / 1 = できなかった・用意が無い / 2 = 使い方の誤り・知らない名前 (set-token は PowerShell が無ければ 127)。
@@ -39,6 +37,14 @@ use std::path::{Path, PathBuf};
 
 /// 使い方
 pub fn usage() -> String {
+    let defaults_line = if claude_accounts::DEFAULT_ACCOUNTS.is_empty() {
+        "既定のアカウント: なし (必要なアカウントは claude-account add で足す)。名前は英小文字・数字で始まり、英小文字・数字・- と _ だけ (account・selector・default は使えない)。".to_string()
+    } else {
+        format!(
+            "既定のアカウント: {} (dotfiles apply が作る。subscription で、ホストの値に [claude.tokens.<名前>] のあるものは token)。名前は英小文字・数字で始まり、英小文字・数字・- と _ だけ (account・selector・default は使えない)。",
+            claude_accounts::DEFAULT_ACCOUNTS.join(" ")
+        )
+    };
     [
         "使い方: claude-account <サブコマンド>",
         "  add <名前> --mode subscription|token   アカウントを足す (~/.claude-<名前>・launcher claude-<名前>・登録)",
@@ -49,9 +55,9 @@ pub fn usage() -> String {
         "  audit                                  token の置き場の宣言と、この PC の token・入れた時刻を値を見ずに並べ、判定を出す",
         "  help token [<名前>]                    token をこの PC とほかのマシンに置く手順",
         "",
-        "既定のアカウント: personal work (dotfiles apply が作る。subscription で、ホストの値に [claude.tokens.<名前>] のあるものは token)。名前は英小文字・数字で始まり、英小文字・数字・- と _ だけ (account・selector・default は使えない)。",
+        defaults_line.as_str(),
         "素の claude (~/.claude) は名前 default で扱う (check default。Windows の素の claude は token を読まず、/login で使う)。",
-        "使い方の詳細は dotfiles の win/README.md「claude-personal・claude-work」「claude の token の置き場の宣言 ([claude.tokens])」。",
+        "使い方の詳細は dotfiles の win/README.md「Claude Code のアカウントを分ける (claude-account)」「claude の token の置き場の宣言 ([claude.tokens])」。",
     ]
     .join("\n")
 }
@@ -153,7 +159,7 @@ fn bad_name(io: &mut Io) -> i32 {
 
 /// 名前の種類と元。既定は登録を読まずに、宣言 (claude-tokens.json) で決める (登録が壊れていても既定は使える)。既定の宣言・登録が読めなければ Err
 fn lookup_name(home: &Path, name: &str) -> Result<Option<(Mode, Origin)>, String> {
-    let defaults = &claude_accounts::DEFAULT_ACCOUNTS;
+    let defaults = claude_accounts::DEFAULT_ACCOUNTS;
     if defaults.contains(&name) {
         let tokens =
             accounts::token_defaults(home, defaults).map_err(|e| format!("claude-account: {e}"))?;
@@ -172,7 +178,7 @@ fn lookup_name(home: &Path, name: &str) -> Result<Option<(Mode, Origin)>, String
 fn declared_here(io: &Io, name: &str) -> Option<Result<bool, String>> {
     let home = home(io).ok()?;
     Some(
-        accounts::token_defaults(&home, &claude_accounts::DEFAULT_ACCOUNTS)
+        accounts::token_defaults(&home, claude_accounts::DEFAULT_ACCOUNTS)
             .map(|t| t.iter().any(|d| d == name)),
     )
 }
@@ -400,7 +406,7 @@ fn list(args: &[String], io: &mut Io) -> i32 {
         Ok(r) => (r, None),
         Err(e) => (Registry::default(), Some(e)),
     };
-    let defaults = &claude_accounts::DEFAULT_ACCOUNTS;
+    let defaults = claude_accounts::DEFAULT_ACCOUNTS;
     let tokens = accounts::token_defaults(&home, defaults);
     let (_, _, short) = state_bare(io, &home);
     let _ = writeln!(
@@ -868,7 +874,7 @@ fn remove(args: &[String], io: &mut Io) -> i32 {
     let file = token::file(&home, name);
     let exe = bin_dir(io, &home).join(format!("claude-{name}.exe"));
     let registered = reg.accounts.contains_key(name);
-    let leftovers = std::fs::symlink_metadata(&dir).is_ok() || file.exists();
+    let leftovers = std::fs::symlink_metadata(&dir).is_ok() || file.exists() || exe.exists();
     if !registered && !(purge && leftovers) {
         say_err(
             io,
@@ -963,15 +969,14 @@ fn remove(args: &[String], io: &mut Io) -> i32 {
 mod tests {
     //! ## 確かめること
     //!
-    //! - 使い方: 引数なし・知らないサブコマンド・知らない help は 2。help token <名前> は名前を埋めた置き方を出す
-    //! - add: 規則外の名前・account・既定の名前・知らない種類は 2。token1 を token で足すと、登録に書き、手順の流れ (FakeSys の mklink) で
+    //! - 使い方: 引数なし・知らないサブコマンド・知らない help は 2。既定アカウントが空なので `既定のアカウント: なし` を出す。help token <名前> は名前を埋めた置き方を出す
+    //! - add: 規則外の名前・account・selector・知らない種類は 2。既定廃止により personal・work も普通に登録・削除できる。token1 を token で足すと、登録に書き、手順の流れ (FakeSys の mklink) で
     //!   dir と launcher (claude-token1.exe) を用意し、置き方 (help token) を出す。違う種類の打ち直しは 1
-    //! - check: 知らない名前は 2。用意が無い (既定は dotfiles apply)・token が無い (set-token)・ファイルの形が違う・ログインしていない
+    //! - check: 知らない名前は 2。用意が無い・token が無い (set-token)・ファイルの形が違う・ログインしていない
     //!   (/login) は 1 で stderr に手 (どのマシンかも)。使えるなら 0 で stdout に 1 行 (token (ローカル)・token (1Password)・
     //!   subscription (ログイン済み))。どの文にも値が無い
-    //! - list: 既定と登録を種類と元と一緒に並べる
-    //! - remove: 既定と知らない名前は 2。launcher と登録を消し、dir を残して --purge を出す。--purge は登録の外でも dir と token のファイル
-    //!   を消し、中のリンクの先 (~/.claude) は残す
+    //! - list: 既定も登録も無いときは素の claude のみ。登録があれば種類と元と一緒に並べる
+    //! - remove: 知らない名前・selector は 2。launcher と登録を消し、dir を残して --purge を出す。--purge は登録の外 (旧既定の残骸の dir・token・exe も含む) でも消し、中のリンクの先 (~/.claude) は残す
     //! - set-token: subscription・知らない名前・ほかの引数は 2
     //! - 素の claude (default): check default は ~/.claude\.credentials.json を見て 1・0 (どの PC かを添える)、list の先頭に素の claude の行、
     //!   set-token default・add default・remove default は 2 (何も書かない)、help token default は Linux と同じ素の claude の手順
@@ -981,15 +986,7 @@ mod tests {
     //!   token が無い)・宣言漏れ (宣言の無い token のアカウントと default.env)・回す (330 日を超えた・控えが無い。ちょうど 330 日は ok)・直す
     //!   (平文・ACL が広い・ACL を読めない) を出す。権限の列は ACL の要約 (本人だけ・SYSTEM・Administrators・本人・広い・?)。同じ呼び名の組を並べ、
     //!   宣言・登録・控え・CLAUDE_ACCOUNT_NOW が読めない形・引数は 2。どの出力にも値が無い
-    //! - 宣言 (claude-tokens.json) のある既定のアカウント (personal): list の種類が token・check は token の有る無し (無ければブラウザのある端末で
-    //!   setup-token と、この PC で set-token)・(unix) set-token は受けて入れた時刻を控える (宣言を外すと 2)・add と remove は 2 (宣言の有る無しで
-    //!   set-token の手・宣言を外す手を添える)・help token は宣言で token にする手順とこの PC の宣言の有る無し。宣言の無い既定 (work) は
-    //!   subscription のまま (set-token は宣言の手を出して 2)
-    //! - 宣言が読めない形なら、既定の check・set-token は 1 (直し方)、list は既定の種類を ? にして 1。add・remove は 2 のまま、読めないわけと直し方を
-    //!   添え、help token は書き直す手を出す。登録のアカウントは宣言を読まない
-    //! - audit の既定のアカウント: 宣言したものは token のアカウントとして ok・入れる (ブラウザのある端末で setup-token)。宣言の無いものの token の
-    //!   ファイルは宣言漏れで、ファイルを消す手と宣言の手を出し、入れる・回す・平文の直し方 (set-token) は出さない (ACL の直し方は出す)。登録に
-    //!   ある既定の名前は並べない
+    //! - 既定アカウントが空のとき、`claude-tokens.json` が壊れていても `list` と登録済みアカウントの `check` は影響を受けない (audit は 2)
 
     use super::*;
     use crate::process::{Exit, RunResult};
@@ -1146,46 +1143,6 @@ mod tests {
         fn registry(&self) -> Registry {
             Registry::load(&accounts::registry_path(&self.home())).unwrap()
         }
-
-        /// 宣言 (runner の手順 claude-tokens が書く claude-tokens.json) に `names` を書く (呼び名は名前、item は null)
-        fn declare(&self, names: &[&str]) {
-            let accounts: Vec<String> = names
-                .iter()
-                .map(|n| format!("\"{n}\":{{\"item\":null,\"label\":\"{n}\"}}"))
-                .collect();
-            self.t.write(
-                "home/.local/state/dotfiles/claude-tokens.json",
-                &format!("{{\"accounts\":{{{}}}}}\n", accounts.join(",")),
-            );
-        }
-
-        /// 既定のアカウント `name` の dir を用意する (dotfiles apply の代わり。settings.json と projects を ~/.claude へのリンクにする)。
-        /// ファイルの symlink を張れなければ false
-        fn prepare_default(&self, name: &str) -> bool {
-            let dir = self.home().join(format!(".claude-{name}"));
-            std::fs::create_dir_all(&dir).unwrap();
-            let linked = crate::testutil::fake_file_symlink(
-                &dir.join("settings.json").to_string_lossy(),
-                &self
-                    .home()
-                    .join(".claude")
-                    .join("settings.json")
-                    .to_string_lossy(),
-            )
-            .exit
-                == Exit::Code(0);
-            if !linked {
-                return false;
-            }
-            let sys = FakeSys::new(|c| fake_mklink(c).unwrap());
-            crate::link::create_junction(
-                &sys,
-                &dir.join("projects"),
-                &self.home().join(".claude").join("projects"),
-            )
-            .unwrap();
-            true
-        }
     }
 
     /// `- <名前>: …` の箇条とその下の `  - …` の行
@@ -1224,6 +1181,7 @@ mod tests {
             out.contains("add <名前> --mode subscription|token"),
             "{out}"
         );
+        assert!(out.contains("既定のアカウント: なし"), "{out}");
         let (code, out, _) = w.run(&["help", "token", "token1"]);
         assert_eq!(code, 0);
         assert!(
@@ -1231,6 +1189,12 @@ mod tests {
             "{out}"
         );
         assert!(out.contains("claude-account check token1"), "{out}");
+        let (code, out, _) = w.run(&["help", "token", "personal"]);
+        assert_eq!(code, 0);
+        assert!(
+            out.contains("claude-account add personal --mode token"),
+            "{out}"
+        );
     }
 
     #[test]
@@ -1240,12 +1204,43 @@ mod tests {
             ["add", "Bad", "--mode", "token"],
             ["add", "account", "--mode", "token"],
             ["add", "selector", "--mode", "subscription"],
-            ["add", "personal", "--mode", "subscription"],
             ["add", "x", "--mode", "foo"],
         ] {
             assert_eq!(w.run(&args).0, 2, "{args:?}");
         }
         assert!(w.registry().accounts.is_empty());
+    }
+
+    /// 既定廃止により personal・work も普通に add / remove --purge でき、未登録の旧既定 exe の残骸も --purge で消せる
+    #[test]
+    fn personal_and_work_can_be_added_and_purged() {
+        let w = World::new();
+        if !symlinks_work(&w.t) {
+            return;
+        }
+        let (code, out, err) = w.run(&["add", "personal", "--mode", "subscription"]);
+        assert_eq!(code, 0, "{out}\n{err}");
+        let (code, out, err) = w.run(&["add", "work", "--mode", "token"]);
+        assert_eq!(code, 0, "{out}\n{err}");
+        assert_eq!(
+            w.registry().accounts.get("personal"),
+            Some(&Mode::Subscription)
+        );
+        assert_eq!(w.registry().accounts.get("work"), Some(&Mode::Token));
+        let (code, out, err) = w.run(&["remove", "personal", "--purge"]);
+        assert_eq!(code, 0, "{out}\n{err}");
+        let (code, out, err) = w.run(&["remove", "work", "--purge"]);
+        assert_eq!(code, 0, "{out}\n{err}");
+        assert!(w.registry().accounts.is_empty());
+        // 未登録のまま残った旧既定の claude-personal.exe だけでも remove --purge で消せる
+        w.t.write(
+            "home/AppData/Local/dotfiles/bin/claude-personal.exe",
+            "old-runner",
+        );
+        assert!(w.bin("personal").exists());
+        let (code, out, err) = w.run(&["remove", "personal", "--purge"]);
+        assert_eq!(code, 0, "{out}\n{err}");
+        assert!(!w.bin("personal").exists());
     }
 
     #[test]
@@ -1308,9 +1303,8 @@ mod tests {
         let (code, out, _) = w.run(&["list"]);
         assert_eq!(code, 0);
         assert!(
-            out.lines().any(|l| l.starts_with("personal")
-                && l.contains("subscription")
-                && l.contains("既定")),
+            !out.lines()
+                .any(|l| l.starts_with("personal ") || l.starts_with("work ")),
             "{out}"
         );
         assert!(
@@ -1341,7 +1335,7 @@ mod tests {
         );
     }
 
-    /// 登録の一覧が壊れていても既定は確かめられる。名前に token を渡しても文に出さない。知らない名前の 2 は add の手を出す
+    /// 登録の一覧が壊れていれば check・list は 1。名前に token を渡しても文に出さない。知らない名前の 2 は add の手を出す
     #[test]
     fn broken_registry_and_token_like_names() {
         let w = World::new();
@@ -1351,8 +1345,11 @@ mod tests {
         );
         let (code, _, err) = w.run(&["check", "personal"]);
         assert_eq!(code, 1, "{err}");
-        assert!(!err.contains("accounts.json"), "{err}");
-        assert!(err.contains("dotfiles apply"), "{err}");
+        assert!(err.contains("accounts.json"), "{err}");
+        let (code, out, err) = w.run(&["list"]);
+        assert_eq!(code, 1, "{out}\n{err}");
+        assert!(out.starts_with("default "), "{out}");
+        assert!(err.contains("accounts.json"), "{err}");
         std::fs::remove_file(w.home().join(".config/claude-accounts/accounts.json")).unwrap();
         for sub in ["check", "set-token", "remove", "add"] {
             let args: Vec<&str> = if sub == "add" {
@@ -1376,9 +1373,7 @@ mod tests {
     fn check_subscription_and_unknown() {
         let w = World::new();
         assert_eq!(w.run(&["check", "nosuch"]).0, 2);
-        let (code, _, err) = w.run(&["check", "work"]);
-        assert_eq!(code, 1);
-        assert!(err.contains("dotfiles apply"), "{err}");
+        assert_eq!(w.run(&["check", "work"]).0, 2);
         assert_eq!(w.run(&["remove", "work"]).0, 2);
         assert_eq!(w.run(&["remove", "nosuch"]).0, 2);
         assert_eq!(w.run(&["remove", "selector"]).0, 2);
@@ -1460,107 +1455,9 @@ mod tests {
         assert!(!out.contains("claude-account add default"), "{out}");
     }
 
-    /// 宣言 (claude-tokens.json) のある既定のアカウント personal は token のアカウント: list の種類・check の token の有る無し・add と remove の
-    /// 断りの文・help token。宣言の無い work は subscription のまま (set-token は宣言の手を出して 2)
+    /// 既定アカウントが空のとき、宣言 (claude-tokens.json) が壊れていても `list` と登録アカウントの `check` は影響を受けない (audit は 2)
     #[test]
-    fn declared_default_is_a_token_account() {
-        let w = World::new();
-        if !w.prepare_default("personal") || !w.prepare_default("work") {
-            return;
-        }
-        w.declare(&["personal"]);
-        let (code, out, err) = w.run(&["list"]);
-        assert_eq!(code, 0, "{out}\n{err}");
-        assert!(
-            out.lines()
-                .any(|l| l == "personal       token         既定  token が無い"),
-            "{out}"
-        );
-        assert!(
-            out.lines()
-                .any(|l| l == "work           subscription  既定  ログインしていない"),
-            "{out}"
-        );
-        let (code, out, err) = w.run(&["check", "personal"]);
-        assert_eq!((code, out.as_str()), (1, ""), "{err}");
-        assert_eq!(
-            err,
-            "claude-personal: token がありません。ブラウザのある端末で claude setup-token を打って token を出し、Windows (PC1) の端末で claude-account set-token personal で入れる。\n"
-        );
-        w.t.write(
-            "home/.config/claude-accounts/personal.env",
-            &format!("CLAUDE_CODE_OAUTH_TOKEN={}\n", blob()),
-        );
-        let (code, out, _) = w.run(&["check", "personal"]);
-        assert_eq!(
-            (code, out.as_str()),
-            (0, "claude-personal: token (ローカル)\n")
-        );
-        let (_, out, _) = w.run(&["list"]);
-        assert!(
-            out.lines()
-                .any(|l| l == "personal       token         既定  token (ローカル)"),
-            "{out}"
-        );
-        // 宣言の無い work: set-token は 2 で、宣言の手を出す
-        let (code, _, err) = w.run(&["set-token", "work"]);
-        assert_eq!(code, 2, "{err}");
-        assert!(
-            err.contains(
-                "claude-work はこの PC では subscription のアカウントで、token は使いません"
-            ),
-            "{err}"
-        );
-        assert!(
-            err.contains("ホストの値に [claude.tokens.work] を書いて dotfiles apply する"),
-            "{err}"
-        );
-        // add・remove は既定のアカウントなので 2。宣言の有る無しで添える手が違う
-        let (code, _, err) = w.run(&["add", "personal", "--mode", "token"]);
-        assert_eq!(code, 2, "{err}");
-        assert!(
-            err.contains("token は claude-account set-token personal で入れる"),
-            "{err}"
-        );
-        let (code, _, err) = w.run(&["add", "work", "--mode", "token"]);
-        assert_eq!(code, 2, "{err}");
-        assert!(
-            err.contains("ホストの値に [claude.tokens.work] を書いて dotfiles apply する"),
-            "{err}"
-        );
-        let file = token::file(&w.home(), "personal");
-        let (code, _, err) = w.run(&["remove", "personal", "--purge"]);
-        assert_eq!(code, 2, "{err}");
-        assert!(
-            err.contains(&format!(
-                "ホストの値から [claude.tokens.personal] を外して dotfiles apply し、{} を消す",
-                file.display()
-            )),
-            "{err}"
-        );
-        assert!(file.exists());
-        let (code, _, err) = w.run(&["remove", "work"]);
-        assert_eq!(code, 2, "{err}");
-        assert!(!err.contains("[claude.tokens.work]"), "{err}");
-        // help token: 宣言で token にする手順 (add は出さない) と、この PC に宣言があるか
-        let (code, out, _) = w.run(&["help", "token", "personal"]);
-        assert_eq!(code, 0);
-        assert!(
-            out.contains("この PC は宣言があるので token で起きる"),
-            "{out}"
-        );
-        assert!(!out.contains("claude-account add personal"), "{out}");
-        let (_, out, _) = w.run(&["help", "token", "work"]);
-        assert!(
-            out.contains("この PC には宣言が無いので /login で起きる"),
-            "{out}"
-        );
-    }
-
-    /// 宣言 (claude-tokens.json) が読めない形なら、既定のアカウントの種類を決めない: check と set-token は 1 (直し方つき)、list は種類を ? に
-    /// して 1。登録のアカウントは宣言を読まない
-    #[test]
-    fn unreadable_declarations_stop_default_accounts() {
+    fn unreadable_declarations_do_not_break_list_when_no_defaults() {
         let w = World::new();
         w.t.write(
             "home/.local/state/dotfiles/claude-tokens.json",
@@ -1570,50 +1467,21 @@ mod tests {
             "home/.config/claude-accounts/accounts.json",
             "{\"version\":1,\"accounts\":{\"sub2\":{\"mode\":\"subscription\"}}}\n",
         );
-        for args in [["check", "personal"], ["set-token", "personal"]] {
-            let (code, out, err) = w.run(&args);
-            assert_eq!((code, out.as_str()), (1, ""), "{args:?}: {err}");
-            assert!(err.contains("claude-tokens.json"), "{args:?}: {err}");
-            assert!(
-                err.contains("dotfiles apply --steps claude-tokens"),
-                "{args:?}: {err}"
-            );
-        }
         let (code, out, err) = w.run(&["list"]);
-        assert_eq!(code, 1, "{out}");
-        assert!(
-            out.lines()
-                .any(|l| l == "personal       ?             既定  宣言が読めない"),
-            "{out}"
-        );
+        assert_eq!(code, 0, "{out}\n{err}");
         assert!(
             out.lines()
                 .any(|l| l.starts_with("sub2 ") && l.contains(" subscription ")),
             "{out}"
         );
-        assert!(err.contains("claude-tokens.json"), "{err}");
+        assert!(err.is_empty(), "{err}");
         let (code, _, err) = w.run(&["check", "sub2"]);
         assert_eq!(code, 1, "{err}");
         assert!(!err.contains("claude-tokens.json"), "{err}");
-        // add・remove は今までどおり 2 で断り、宣言が読めないことと直し方を添える。help token は書き直す手を出す
-        for args in [
-            vec!["add", "personal", "--mode", "token"],
-            vec!["remove", "personal"],
-        ] {
-            let (code, _, err) = w.run(&args);
-            assert_eq!(code, 2, "{args:?}: {err}");
-            assert!(err.contains("claude-tokens.json"), "{args:?}: {err}");
-            assert!(
-                err.contains("dotfiles apply --steps claude-tokens"),
-                "{args:?}: {err}"
-            );
-        }
-        let (code, out, _) = w.run(&["help", "token", "personal"]);
-        assert_eq!(code, 0);
-        assert!(
-            out.contains("dotfiles apply --steps claude-tokens"),
-            "{out}"
-        );
+        // 未登録の personal は既定ではないため 2 (宣言は読まない)
+        let (code, _, err) = w.run(&["check", "personal"]);
+        assert_eq!(code, 2, "{err}");
+        assert!(!err.contains("claude-tokens.json"), "{err}");
     }
 
     /// 偽の System32 の PowerShell (set-token の script の代わりに、暗号文の形の字を DOTFILES_TOKEN_OUT に書く。起こされたら印を残す)
@@ -1703,13 +1571,16 @@ mod tests {
         assert!(!token::file(&w.home(), "token2").exists());
     }
 
-    /// 宣言のある既定のアカウントにも set-token で入れられ (DPAPI)、入れた時刻を控える。宣言を外すと断る
+    /// 登録した personal (token) にも set-token で入れられ (DPAPI)、入れた時刻を控える。登録を外すと断る
     #[cfg(unix)]
     #[test]
-    fn set_token_into_declared_default() {
+    fn set_token_into_registered_personal() {
         let w = World::new();
         let marker = fake_powershell(&w);
-        w.declare(&["personal"]);
+        w.t.write(
+            "home/.config/claude-accounts/accounts.json",
+            "{\"version\":1,\"accounts\":{\"personal\":{\"mode\":\"token\"}}}\n",
+        );
         let (code, out, err) = w.run_env(
             &["set-token", "personal"],
             &[("CLAUDE_ACCOUNT_NOW", "2026-12-08T17:00:00+09:00")],
@@ -1724,7 +1595,7 @@ mod tests {
             std::fs::read_to_string(token_audit::times_path(&w.home())).unwrap(),
             "{\"personal\":{\"set_at\":\"2026-12-08T17:00:00+09:00\"}}\n"
         );
-        w.declare(&[]);
+        std::fs::remove_file(accounts::registry_path(&w.home())).unwrap();
         std::fs::remove_file(&marker).unwrap();
         let (code, _, err) = w.run(&["set-token", "personal"]);
         assert_eq!(code, 2, "{err}");
@@ -1972,15 +1843,33 @@ mod tests {
         );
     }
 
-    /// 宣言した既定のアカウントは token のアカウントとして並べる (ok・入れる)。宣言の無い既定のアカウントの token のファイルは宣言漏れで、
-    /// remove でなくファイルを消す手を出し、入れる・回す手は出さない。登録にある既定の名前は読まない
+    /// personal・work は既定ではないため、登録した token アカウントとして audit・set-token が動く
     #[test]
-    fn audit_default_accounts() {
+    fn audit_treats_personal_and_work_as_registered_accounts() {
         let now = "2026-11-28T21:00:00+09:00";
         let w = audit_world(Some("2026-11-18T21:00:00+09:00"));
         w.t.write(
             "home/.local/state/dotfiles/claude-tokens.json",
             "{\"accounts\":{\"personal\":{\"item\":\"op://v/i/f\",\"label\":\"personal\"}}}\n",
+        );
+        // 登録が無い personal を宣言した場合: 登録が無い → 入れる (claude-account add personal --mode token)
+        let (_, out, _) = audit_at(&w, now);
+        assert_eq!(
+            row(&out, "personal"),
+            Some("| personal | personal | op://v/i/f | 無い | - | - | - | 入れる |"),
+            "{out}"
+        );
+        assert_eq!(
+            bullets(&out, "personal"),
+            vec![
+                "- personal: 入れる — 登録が無い (claude-account add personal --mode token を打ってから claude-account set-token personal)"
+            ],
+            "{out}"
+        );
+        // 登録済み personal + DPAPI token + 控えあり → ok
+        w.t.write(
+            "home/.config/claude-accounts/accounts.json",
+            "{\"version\":1,\"accounts\":{\"personal\":{\"mode\":\"token\"}}}\n",
         );
         w.t.write(
             "home/.local/state/claude-accounts/tokens.json",
@@ -1996,29 +1885,7 @@ mod tests {
             ),
             "{out}"
         );
-        assert_eq!(bullets(&out, "personal"), Vec::<&str>::new(), "{out}");
-        std::fs::remove_file(&file).unwrap();
-        let (_, out, _) = audit_at(&w, now);
-        assert_eq!(
-            row(&out, "personal"),
-            Some(
-                "| personal | personal | op://v/i/f | 無い | - | 2026-11-18 21:00 | 10 | 入れる |"
-            ),
-            "{out}"
-        );
-        assert_eq!(
-            bullets(&out, "personal"),
-            vec![
-                "- personal: 入れる — token が無い (ブラウザのある端末で claude setup-token を打ち、このホストで claude-account set-token personal で入れる)"
-            ],
-            "{out}"
-        );
-        // 宣言の無い既定のアカウント work の token のファイル (控えも無い) は宣言漏れ。登録にある既定の名前 (personal) は並べない
-        let w = audit_world(Some("2026-11-18T21:00:00+09:00"));
-        w.t.write(
-            "home/.config/claude-accounts/accounts.json",
-            "{\"version\":1,\"accounts\":{\"alt\":{\"mode\":\"token\"},\"personal\":{\"mode\":\"token\"}}}\n",
-        );
+        // 宣言の無い work.env は通常の宣言漏れ (claude-account remove work --purge)
         let work = token::file(&w.home(), "work");
         std::fs::write(&work, format!("CLAUDE_CODE_OAUTH_TOKEN={}\n", blob())).unwrap();
         let (_, out, _) = audit_at(&w, now);
@@ -2027,39 +1894,10 @@ mod tests {
             Some("| work | - | - | ローカル (DPAPI) | ACL 本人だけ | - | - | 宣言漏れ |"),
             "{out}"
         );
-        assert_eq!(
-            bullets(&out, "work"),
-            vec![format!(
-                "- work: 宣言漏れ — 宣言 ([claude.tokens.work]) が無いのに、既定のアカウント work の token のファイルがある (この PC の claude-work は token を読まない。要らなければ {} を消す。token で起こすなら、ホストの値に [claude.tokens.work] を書いて dotfiles apply する)",
-                work.display()
-            )],
-            "{out}"
-        );
-        assert!(row(&out, "personal").is_none(), "{out}");
-        // ACL が広ければ直す手 (icacls) は添える。平文の直し方 (set-token で入れ直す) は、この PC では set-token が断るので添えない
-        w.acl.lock().insert("work.env".to_string(), {
-            let mut wide = acl_inherited();
-            wide.push("rule=Allow|1179785|0|S-1-5-32-545|BUILTIN\\Users".to_string());
-            wide
-        });
-        let (_, out, _) = audit_at(&w, now);
-        let b = bullets(&out, "work");
-        assert_eq!(b.len(), 2, "{out}");
         assert!(
-            b[1].starts_with("  - token のファイルを本人・SYSTEM・Administrators のほかも読める"),
+            bullets(&out, "work")[0].contains("claude-account remove work --purge"),
             "{out}"
         );
-        std::fs::write(&work, "CLAUDE_CODE_OAUTH_TOKEN=dummy-plain-3\n").unwrap();
-        w.acl.lock().clear();
-        let (_, out, err) = audit_at(&w, now);
-        assert_eq!(
-            row(&out, "work"),
-            Some("| work | - | - | ローカル (平文) | ACL 本人だけ | - | - | 宣言漏れ |"),
-            "{out}"
-        );
-        assert_eq!(bullets(&out, "work").len(), 1, "{out}");
-        assert!(!out.contains("set-token work"), "{out}");
-        assert!(!out.contains("dummy") && !err.contains("dummy"), "{out}");
     }
 
     #[test]

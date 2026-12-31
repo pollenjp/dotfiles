@@ -101,7 +101,7 @@ let
         && file byDefault ".local/state/dotfiles/t3-code.json" == null
         && !(byDefault.home.activation ? t3CodeRuntime)
         && !(byDefault.home.activation ? t3CodeLinks)
-        && !(builtins.elem "t3" (accounts byDefault));
+        && accounts byDefault == [ ];
     }
     {
       name = "claude.enable = false なら、t3Code.enable = true でも何も置かない";
@@ -168,13 +168,8 @@ let
           && lib.hasInfix ''run rm -f "$wants"'' links.data;
       }
       {
-        name = "claude の既定のアカウントに t3 が足される";
-        ok =
-          accounts enabled == [
-            "personal"
-            "work"
-            "t3"
-          ];
+        name = "claude の既定のアカウントに t3 だけが足される";
+        ok = accounts enabled == [ "t3" ];
       }
       {
         name = "package は、この system の公式の版つき URL を、固定した sha256 で落とす";

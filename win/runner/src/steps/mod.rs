@@ -521,7 +521,7 @@ pub fn all_with(options: Options) -> Vec<Box<dyn Step>> {
         // SSH の会話からは hc の core を起こせないように、[herdr] denySshCoreStart を書いたホストの hc の状態のフォルダに、書き込みを断る権限を
         // 付ける (Windows にしか無い手順。同じ ADR)
         Box::new(hc_core_deny_ssh_start::HcCoreDenySshStart),
-        // Windows の claude-personal・claude-work の ~/.claude-<名前> と launcher (Windows にしか無い手順。dotfiles-private の
+        // Windows の claude-account.exe と登録アカウントの ~/.claude-<名前>・launcher (Windows にしか無い手順。dotfiles-private の
         // docs/adr/081_win_claude_accounts_*)
         Box::new(claude_accounts::ClaudeAccounts),
         // agent-selector (c・cs・a・x) を Linux と同じ crate から作って dotfiles\bin に置く (Windows にしか無い手順。

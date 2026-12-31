@@ -163,7 +163,13 @@ fn yes_mode_emits_line_and_fails_when_command_not_in_path() {
     std::fs::create_dir_all(home.join(".local/state/dotfiles")).unwrap();
     std::fs::write(
         home.join(".local/state/dotfiles/claude-accounts.json"),
-        "[\"personal\",\"work\"]\n",
+        "[]\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(home.join(".config/claude-accounts")).unwrap();
+    std::fs::write(
+        home.join(".config/claude-accounts/accounts.json"),
+        "{\"version\":1,\"accounts\":{\"work\":{\"mode\":\"subscription\"}}}\n",
     )
     .unwrap();
     let empty_bin = tmp.path().join("empty-bin");

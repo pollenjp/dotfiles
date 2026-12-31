@@ -174,7 +174,7 @@ setup の警告「dotfiles-private のこの PC のホストの要約 … が今
 下の 3 つと dotfiles の `nix/README.md`「新規マシンの手順」に従う。
 
 - 足す: ホストのファイルに、その machine に置く token の宣言も書く (Notion の API キーの `notion.tokens`、claude の setup-token の token の
-  `claude.tokens`。素の claude を token で起こすなら `default`、既定のアカウントなら `personal`・`work`。書き方は本体の `nix/README.md`
+  `claude.tokens`。素の claude を token で起こすなら `default`、追加したアカウントならその名前。書き方は本体の `nix/README.md`
   「Notion の API キーの種類を宣言する」「claude の token の置き場を宣言する」)。同じ token を置くほかのホストと同じ
   呼び名・参照にする
 - 外す: ホストのファイルを消す PR で、その machine の token の宣言も消える。同じ token (同じ呼び名・参照) をほかのホストにも置いているなら、

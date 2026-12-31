@@ -13,9 +13,9 @@
 #   nameOk <文字列>      アカウントの名前の形か (default も通る)
 #   bareName             素の claude (~/.claude) の名前 (default)。この名前を宣言すると、素の claude がその token で起きる
 #
-# 既定のアカウント (personal・work) の名前を宣言すると、そのホストではそのアカウントが token のアカウントになる (home/modules/claude.nix が
-# declares で拾い、claude-account の tokenDefaults に渡す。dotfiles-private の docs/adr/136_default_account_token_*)。中身の形と assertions は
-# ほかの名前と同じ。
+# 既定のアカウント (token 化を禁止していないもの) の名前を宣言すると、そのホストではそのアカウントが token のアカウントになる
+# (home/modules/claude.nix が declares で拾い、claude-account の tokenDefaults に渡す。dotfiles-private の docs/adr/136_default_account_token_*)。
+# 中身の形と assertions はほかの名前と同じ。
 #
 # option の型は anything (home/options.nix) で、形はここの assertions だけで見る。型 (attrsOf submodule・str) の誤りの文は、定義の値を
 # そのまま出すため (宣言に token の値を書いてしまったとき (`claude.tokens.alt = "sk-ant-…"`・`{ token = "sk-ant-…"; }`) に、評価の

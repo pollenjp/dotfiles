@@ -69,7 +69,7 @@ Nix の option を持たず、Windows の runner のホストの値 (dotfiles-pr
 | Windows の Claude Code | `windowsClaudeCode` | off | on | on |  |
 | Windows の herdr-app・herdr-core | `windowsHerdr` | off | on | on |  |
 | Windows の T3 Code | `windowsT3Code` | off | on | on |  |
-| Windows の claude-personal・claude-work | `windowsClaudeAccounts` | off | on | on | `windowsClaudeCode` |
+| Windows の claude-account (複数アカウント) | `windowsClaudeAccounts` | off | on | on | `windowsClaudeCode` |
 | Windows の Claude Desktop (MSIX) | `windowsClaudeDesktop` | off | off | on |  |
 | Windows の ntn | `windowsNtn` | off | on | on |  |
 | Windows の GitLab CLI (glab) | `windowsGlab` | off | on | on |  |

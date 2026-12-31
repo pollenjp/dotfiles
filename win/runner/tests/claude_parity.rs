@@ -19,7 +19,7 @@
 //!   default だけ (Nix は通し、Windows は止める。Windows の素の claude は token を読まない)
 //!
 //! - 既定のアカウントの名前 (steps::claude_accounts::DEFAULT_ACCOUNTS) が、Linux の claude.nix が sandbox のホストに書く claude-accounts.json と
-//!   同じ並び (claude-account の既定の personal・work)
+//!   同じ並び (今はどちらも空)
 //! - 宣言のある既定のアカウント (token のアカウントにするもの。accounts::token_defaults が runner の書く claude-tokens.json から読む) が、同じ
 //!   宣言の Linux の claude.nix が claude-account の package に渡す tokenDefaults (lib.mkHome で組んだ作り物のホストの passthru) と同じ並び
 //!   (dotfiles-private の ADR 136・150)
@@ -141,13 +141,14 @@ fn notion_json_matches_claude_nix() {
     assert_eq!(runner_json(&legacy_toml), linux);
 }
 
-/// 既定のアカウントの名前が、Linux の claude.nix の accounts (claude-accounts.json) と同じ並び
+/// 既定のアカウントの名前が、Linux の claude.nix の accounts (claude-accounts.json) と同じ並び (今は空)
 #[test]
 fn default_accounts_match_claude_nix() {
     if !nix_available() {
         return;
     }
     let linux: Vec<String> = serde_json::from_str(&sandbox_file("claude-accounts.json")).unwrap();
+    assert!(linux.is_empty(), "{linux:?}");
     assert_eq!(
         linux,
         dotfiles_win::steps::claude_accounts::DEFAULT_ACCOUNTS.to_vec()
@@ -750,8 +751,8 @@ fn claude_home_nix(expr: &str) -> serde_json::Value {
 }
 
 /// 既定のアカウントのうち token のアカウントにするもの (宣言がスイッチ。dotfiles-private の ADR 136・150) が、同じ宣言の Linux の claude.nix が
-/// claude-account の package に渡す tokenDefaults と同じ並び (宣言なし・personal・work・両方 (宣言の並びは逆)・既定でない名前だけ・既定と既定で
-/// ない名前)。runner の側は、ホストの値から runner が書く claude-tokens.json を、launcher・claude-account と同じ口 (accounts::token_defaults) で読む
+/// claude-account の package に渡す tokenDefaults と同じ並び (既定アカウントが空なので、どの宣言でも両側とも空になる)。
+/// runner の側は、ホストの値から runner が書く claude-tokens.json を、launcher・claude-account と同じ口 (accounts::token_defaults) で読む
 #[test]
 fn token_defaults_match_claude_nix() {
     if !nix_available() {
@@ -780,15 +781,14 @@ fn token_defaults_match_claude_nix() {
         let t = TempDir::new("token-defaults");
         t.write("home/.local/state/dotfiles/claude-tokens.json", &json);
         ours.push(
-            dotfiles_win::accounts::token_defaults(&t.join("home"), &DEFAULT_ACCOUNTS).unwrap(),
+            dotfiles_win::accounts::token_defaults(&t.join("home"), DEFAULT_ACCOUNTS).unwrap(),
         );
         nix_list.push_str(&format!("({nix}) "));
     }
     nix_list.push(']');
     let linux: Vec<Vec<String>> = serde_json::from_value(claude_home_nix(&nix_list)).unwrap();
     assert_eq!(ours, linux);
-    // 宣言した既定のアカウントが token になる場合と、ならない場合の両方がある (どちらかに寄った比べ方になっていない)
-    assert!(linux.iter().any(Vec::is_empty) && linux.iter().any(|v| v.len() == 2));
+    assert!(linux.iter().all(Vec::is_empty), "{linux:?}");
 }
 
 #[test]

@@ -92,8 +92,6 @@
 //! label = "alt"                        # token の呼び名 (同じ token を置いたホスト・アカウントで同じにする)。書かなければアカウントの名前
 //! item = "op://<vault>/<項目>/<欄>"     # 元の token の 1Password の参照 (欄まで。値ではない)。書かなければ null
 //!
-//! [claude.tokens.personal]             # 既定のアカウント claude-personal を token で起こす (宣言がスイッチ。accounts::token_defaults)
-//!
 //! [agents]
 //! prAssignee = "alice"                 # PR 作成時の既定 Assignee ("@me" か GitHub ユーザー名。書かなければ null で既定 "@me")
 //! gitViaGh = true                      # git-via-gh.json の enable (pjp-ghq-pull・PowerShell fetch 系略語の既定。書かなければ tools.windowsGh に従う)

@@ -939,7 +939,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
   前のグループ (`personal`・`company`・`client`) は、書き直すよう案内して runner が止める (終了コード 2)。前と同じにする行は、`personal` なら
   `windowsClaudeCode`・`windowsHerdr`・`windowsNtn`・`windowsClaudeAccounts`・`windowsClaudeDesktop`・`privateSkills`・`herdrHub`・`gitIdentity`、
   `company` なら `windowsClaudeCode`・`windowsHerdr` と、足していた道具 ([`nix/README.md` の「前のグループから移す」](../nix/README.md#前のグループから移す))
-- `windowsClaudeAccounts` (claude-personal・claude-work) は初回の apply で UAC の確認が出る手順 ([後述](#claude-personalclaude-work))。
+- `windowsClaudeAccounts` (複数アカウント管理の `claude-account` と `claude-<名前>`) は、登録済みアカウントがある場合に初回の apply で UAC の確認が出る手順 ([後述](#claude-code-のアカウントを分ける-claude-account))。
   `windowsClaudeDesktop` (Claude Desktop。グループ `all` のみ既定で on、`almost`・`minimum` では off) も入れるときに UAC の確認が出る ([後述](#claude-desktop))
 - `pjpPrivateRepos` (pollenjp の private な repo: `dotfiles-private`・`agent-skills-private` を使う PC か) と `windowsGh` (Windows の GitHub CLI (`gh`) の導入とログインを使う PC か。社用アカウントだけを使う PC を含む) は、Nix の option を持たない runner だけの道具
   (`nix/lib/groups.nix` の `runnerOnlyTools`)。どちらも minimum に入らず、all に入る。
@@ -1199,8 +1199,8 @@ WSL の setup が Windows へ配る道 (Nix の `dotfiles.wsl.windowsFiles`) は
 | 99 | `agy-skill-list` | 配り終えた `%USERPROFILE%\.gemini\config\skills\` の、agy の skill の一覧の大きさを数え、上限の 8 割を超えたら ⚠ で知らせる (何も書かない。apply では毎回流す。[agy の一覧](../nix/README.md#agy-antigravity-の一覧)) | `windowsAgy` | 有る |
 | 99 | `alt-tab` | `Set-AltTab.ps1`: Alt+Tab に Microsoft Edge のタブを表示しない設定 (`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced` の `MultiTaskingAltTabFilter` = `3`) に揃える (管理者の権限は要らない)。組織の管理 (グループ ポリシー `BrowserAltTabBlowout` / MDM) が別の値に決めているときは書かずに知らせる。書く前の値を残し、書き換えたときはエクスプローラーの再起動かサインアウトし直しを案内する ([Alt+Tab のタブ表示](#alttab-のタブ表示)) | いつも | 有る |
 | 99 | `cc-pages` | cc-pages (cc-page のページを見せるローカルの web ビューア。自作の OSS) を入れて常駐させる: `win/pins.json` (`tools.cc-pages`) に固定した版の Release の zip (`cc-pages-windows-<amd64\|arm64>.zip`) を落とし、SHA-256 を固定した値と比べ、解いた exe の `--version` を確かめて `%LOCALAPPDATA%\dotfiles\bin\cc-pages.exe` に置き、ユーザーの PATH に足す。ホストの値の `[ccPages] port` を書いたホストは `%USERPROFILE%\.config\cc-pages\config.toml` に `addr` を書く。ログオンと 1 分ごとの task (`cc-pages-serve-<SID>`) で `conhost.exe --headless` から `cc-pages serve` を窓なしで起こし、`http://localhost:<port>` が答えるのを確かめる (exe・config.toml・task を替えたら serve を止めて起こし直す)。版を固定していない・Release が無い (404) ときは · で続ける (check と dry-run は落とさず・起こさない。[後述](#cc-pages)) | `windowsCcPages` | 有る |
-| 99 | `claude-accounts` | claude-<名前> (既定の personal・work と `claude-account add` で足したもの) の `%USERPROFILE%\.claude-<名前>\` を用意し (settings.json と CLAUDE.md は `~/.claude` へのファイルの symlink。足りなければ UAC の確認が 1 回出る)、launcher の `claude-<名前>.exe` と管理のコマンドの `claude-account.exe` を `%LOCALAPPDATA%\dotfiles\bin` に置いてユーザーの PATH に足す ([後述](#claude-personalclaude-work)) | `windowsClaudeAccounts` と `windowsClaudeCode` | 有る |
-| 99 | `claude-tokens` | ホストの値の `[claude.tokens]` から `%USERPROFILE%\.local\state\dotfiles\claude-tokens.json` を書く (Linux の home-manager と同じ中身。宣言が無くても `{"accounts":{}}`。check と dry-run は書かない。読むのは `claude-account audit` と、既定のアカウントを token にするかを決める launcher・`claude-account`。[後述](#claude-の-token-の置き場の宣言-claudetokens)) | `windowsClaudeAccounts` と `windowsClaudeCode` | 有る |
+| 99 | `claude-accounts` | 管理のコマンド `claude-account.exe` を `%LOCALAPPDATA%\dotfiles\bin` に置いてユーザーの PATH に足し、`claude-account add` で登録した `claude-<名前>` の `%USERPROFILE%\.claude-<名前>\` (settings.json と CLAUDE.md は `~/.claude` へのファイルの symlink。足りなければ UAC の確認が 1 回出る) と launcher の `claude-<名前>.exe` を用意する ([後述](#claude-code-のアカウントを分ける-claude-account)) | `windowsClaudeAccounts` と `windowsClaudeCode` | 有る |
+| 99 | `claude-tokens` | ホストの値の `[claude.tokens]` から `%USERPROFILE%\.local\state\dotfiles\claude-tokens.json` を書く (Linux の home-manager と同じ中身。宣言が無くても `{"accounts":{}}`。check と dry-run は書かない。読むのは `claude-account audit` 等。[後述](#claude-の-token-の置き場の宣言-claudetokens)) | `windowsClaudeAccounts` と `windowsClaudeCode` | 有る |
 | 99 | `github-tokens` | ホストの値の `[github.tokens]` から `%USERPROFILE%\.local\state\dotfiles\github-tokens.json` を書く (Linux の home-manager と同じ中身。宣言が無くても `{"hosts":{}}`。check と dry-run は書かない。読むのは `pjp token-push` 等。[後述](#github-の-token-の置き場の宣言-githubtokens)) | いつも | 有る |
 | 99 | `google-ime-only` | `Set-GoogleImeOnly.ps1`: 言語の一覧の日本語の入力方式を Google 日本語入力だけにする (Microsoft IME を外す。`Set-WinUserLanguageList` を Windows PowerShell で)。Google 日本語入力が入っていなければ外さずに知らせ、日本語が一覧に無ければ何もしない ([Microsoft IME を外す](#microsoft-ime-を外す)) | `windowsGoogleImeOnly` | 有る |
 | 99 | `herdr-app-keys` | `herdr-app/keys.json` (dotfiles が持つキー) を herdr-app の home の `keys.json` に書き足す (ほかのキーと順は残し、dotfiles が書いた値でないキーは衝突として知らせる。`herdr-app/keys.defaults.json` に書いた herdr-app の既定の値は書き換える。keys.json が無ければ書かない。[後述](#herdr-app-のキー)) | `windowsHerdr` | 有る |
@@ -1312,8 +1312,8 @@ dry-run では聞かない)。書き直すものが無ければ false を返す 
   mode、Windows は ACL) は比べない)。`notion-tokens.json` の中身と宣言を止めるか通すかは、`tests/claude_parity.rs` が Linux の
   `nix/lib/notion-tokens.nix` の stateText と assertions (`nix eval`) と突き合わせる。ACL の読み方は、Windows の CI で本物の PowerShell と `icacls` で
   確かめる。`claude-tokens.json` の中身と `[claude.tokens]` を止めるか通すかも、`tests/claude_parity.rs` が `nix/lib/claude-tokens.nix` の stateText と
-  assertions と突き合わせる (素の claude の `default` だけは、Nix が通し Windows が止める)。宣言のある既定のアカウント (token のアカウントにするもの。
-  `accounts::token_defaults`) も、同じ宣言の Linux の claude.nix が claude-account の package に渡す `tokenDefaults` (`lib.mkHome` で組んだ作り物の
+  assertions と突き合わせる (素の claude の `default` だけは、Nix が通し Windows が止める)。既定のアカウントの token 化判定
+  (`accounts::token_defaults`、現在は既定アカウントが空のため常に空) も、同じ宣言の Linux の claude.nix が claude-account の package に渡す `tokenDefaults` (`lib.mkHome` で組んだ作り物の
   ホスト) と突き合わせる。`claude-account audit` (`src/token_audit.rs`) の表・判定・文は
   Linux の `nix/pkgs/claude-account/claude-account.sh` の `cmd_audit` を写したもので、単体の試験 (`src/account_cli.rs`) が同じ字の行を見る。bash の版を
   直したら、Rust の写しも同じに直す
@@ -1614,27 +1614,26 @@ Launch arguments の文 (T3 の `%USERPROFILE%\.t3\userdata\settings.json` の `
 - 確かめるのは T3 の会話の skill の一覧 (herdr と hc のハブ・子の skill が無く、`pjp-t3-hub` がある)。herdr-app の会話の一覧には `pjp-t3-hub` が出ない
 - T3 のハブ (`~/t3-hub`。[T3 Code のハブ](#t3-code-のハブ-t3-hub)) の子は、つないだ Linux の環境に T3 のスレッドとして立てる (`pjp child new` は使わない。手順は claude-skills の `pjp-t3-hub`)。`CLAUDE.t3.md` もその向きで書く
 
-### claude-personal・claude-work
+### Claude Code のアカウントを分ける (claude-account)
 
-Claude Code のログインを個人と会社のアカウントで分けるコマンド (Linux の `claude-personal`・`claude-work` と同じ考え。nix/README.md の
-「[Claude Code のアカウントを分ける](../nix/README.md#claude-code-のアカウントを分ける-claude-personal--claude-work)」)。**分かれるのはログインだけ**で、
+Claude Code のログインを複数のアカウントで分けるコマンド (Linux の `claude-account` と同じ考え。nix/README.md の
+「[Claude Code のアカウントを分ける (claude-account)](../nix/README.md#claude-code-のアカウントを分ける-claude-account)」)。**分かれるのはログインだけ**で、
 CLAUDE.md・skill・hook・設定・履歴と auto memory は素の `claude` (`%USERPROFILE%\.claude`) と同じものが効く。runner の手順 `claude-accounts`
 (order 99。Windows にしか無い手順) が用意する。on/off は道具の switch
-`windowsClaudeAccounts` (グループ all なら既定で on、minimum では使うホストが書く。初回の apply で UAC の確認が出る) と `windowsClaudeCode` の両方
+`windowsClaudeAccounts` (グループ all なら既定で on、minimum では使うホストが書く。登録済みアカウントの symlink が足りなければ apply で UAC の確認が出る) と `windowsClaudeCode` の両方
 (経緯は dotfiles-private の ADR 081 (`docs/adr/081_win_claude_accounts_*`))。
 
 | コマンド | 使う config dir | ログイン |
 | --- | --- | --- |
 | `claude` | `%USERPROFILE%\.claude` (今まで通り) | 今まで通り (Windows の素の claude は token を読まない。Linux は宣言 `dotfiles.claude.tokens.default` のあるホストで token) |
-| `claude-personal` | `%USERPROFILE%\.claude-personal` | 個人のアカウント (初回に `/login`。ホストの値に `[claude.tokens.personal]` があれば `claude setup-token` の token。[後述](#既定のアカウントを-token-で起こす-personalwork)) |
-| `claude-work` | `%USERPROFILE%\.claude-work` | 会社のアカウント (初回に `/login`。`[claude.tokens.work]` があれば token) |
 | `claude-<名前>` (`claude-account add` で足したもの) | `%USERPROFILE%\.claude-<名前>` | subscription は初回に `/login`。token は `claude setup-token` の token ([後述](#token-のアカウント-windows)) |
 
 ```powershell
-dotfiles check --steps claude-accounts     # 差を見る (何も書かない。UAC の確認も出さない)
-dotfiles apply --steps claude-accounts     # 揃える (初回は UAC の確認が 1 回出る)
+dotfiles check --steps claude-accounts          # 差を見る (何も書かない。UAC の確認も出さない)
+dotfiles apply --steps claude-accounts          # claude-account.exe と PATH を揃える (登録済みアカウントの symlink が足りなければ UAC が 1 回出る)
 # 初めて PATH に足した後は、新しい PowerShell で (herdr-app の中の端末なら herdr-app を上げ直してから)
-claude-work                                # 初回は /login で会社のアカウント。/status で config dir とアカウントを見る
+claude-account add work --mode subscription     # 必要なアカウントをマシンごとに登録
+claude-work                                     # 初回は /login で対象アカウントへログイン。/status で config dir とアカウントを見る
 ```
 
 `claude-accounts` が置くもの:
@@ -1670,13 +1669,12 @@ claude-work                                # 初回は /login で会社のアカ
 - launcher は runner の exe の写しなので、runner を作り直すと (clone を pull すると) `dotfiles check` が「書き直す」と出す。`dotfiles apply` で
   置き直す (会話の途中で動いている launcher は退けてから置き、退けたものは次に置くときに消す)
 - アカウントごとに分かれるもの (Linux と同じ): `.claude.json` (repo ごとの「信頼する」の確認・MCP サーバーの設定・初めての画面を済ませた印)・↑ キーの入力履歴・
-  巻き戻し・`plugins\`・`skills\synced\`。`claude-work` の会話の中で素の `claude` を打つと、`CLAUDE_CONFIG_DIR` が引き継がれて work で起動する
+  巻き戻し・`plugins\`・`skills\synced\`。`claude-<名前>` の会話の中で素の `claude` を打つと、`CLAUDE_CONFIG_DIR` が引き継がれてそのアカウントで起動する
 - `~/.claude` に skill や rule を足した・消したあと、薄い dir が追従するのは次の `dotfiles apply` から (rule などのファイルはコピーなので、
   中身が変わったときも同じ)
 - Linux と違う所: settings.json と CLAUDE.md の symlink に管理者の権限が要る・projects は junction・rule などのファイルはリンクでなくコピー
   (ファイルの symlink にすると rule が増えるたびに UAC が要り、dir ごとの junction は Claude Code が実パスで見る所があるかを確かめていない)・
-  plugin は入れない (Windows の settings.json に `enabledPlugins` が無い)・既定のアカウントの一覧は runner の中の固定 (`personal`・`work`。
-  Linux の claude.nix と同じ。試験が突き合わせる)。足したアカウントは `claude-account` の登録 (下)
+  plugin は入れない (Windows の settings.json に `enabledPlugins` が無い)・既定のアカウントは空 (`DEFAULT_ACCOUNTS` は空で、`agent-selector` と試験が突き合わせる)。使うアカウントはマシンごとに `claude-account add` で登録する (下)
 - 既定でも登録でもない名前の `claude-<名前>.exe` は起こさない (2。`claude-account add` を出す)
 
 #### アカウントを足す (claude-account)
@@ -1707,11 +1705,10 @@ claude-account help token [token1]             # token をこの PC とほかの
 - add は登録に書いたあと、手順 `claude-accounts` をそのアカウントのぶんだけ流す (dir・symlink・`claude-<名前>.exe`。足りない symlink は
   `dotfiles apply` と同じく、1 つ目を直に張ってみて落ちたら UAC の確認 1 回で張る)。UAC を断った・出せない (SSH の会話) ときは ⚠ を出して 1 で
   終わり、add の打ち直しか次の `dotfiles apply` でまた聞く
-- `dotfiles apply` は、既定に加えて登録のアカウントの dir と launcher も保つ (launcher は runner の exe の写しなので、runner を作り直したら
-  置き直す。Linux の link と違い、消えていれば置く)。登録が読めない形なら、既定だけを用意して ⚠。既定の `claude-personal`・`claude-work` は
-  登録を読まないので、登録が壊れていても起きる (種類は宣言で決まる。[後述](#既定のアカウントを-token-で起こす-personalwork))
+- `dotfiles apply` は、`claude-account.exe` と PATH を揃え、登録済みアカウントの dir と launcher も保つ (launcher は runner の exe の写しなので、runner を作り直したら
+  置き直す。Linux の link と違い、消えていれば置く)。登録が読めない形なら、`claude-account.exe` と PATH を用意して ⚠
 - `remove` は `claude-<名前>.exe` が動いている (会話が開いている) と消せないので、登録を変えずに 1 で止まる。閉じてから打ち直す。`--purge` は
-  `~/.claude-<名前>` を、中の junction・symlink を辿らずに消す
+  `~/.claude-<名前>` を、中の junction・symlink を辿らずに消す (未登録のまま残った旧 launcher `claude-<名前>.exe`・dir・`.env` も `--purge` で片付けられる)
 
 #### token のアカウント (Windows)
 
@@ -1747,7 +1744,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 
 | キー | 値 |
 | --- | --- |
-| `tokens` の下の名前 | アカウントの名前 (claude-account の名前と同じ形。英小文字・数字で始め、英小文字・数字・`-` と `_` だけで 32 字まで。`account`・`selector` は使えない)。既定の名前 (`personal`・`work`) は、その既定のアカウントを token で起こすスイッチを兼ねる ([後述](#既定のアカウントを-token-で起こす-personalwork))。素の claude の `default` は書けない (Windows の素の claude は token を読まない) |
+| `tokens` の下の名前 | アカウントの名前 (claude-account の名前と同じ形。英小文字・数字で始め、英小文字・数字・`-` と `_` だけで 32 字まで。`account`・`selector` は使えない)。`claude-account add <名前> --mode token` で足したアカウントと対応させる。素の claude の `default` は書けない (Windows の素の claude は token を読まない) |
 | `label` | token の呼び名 (英小文字・数字で始め、英小文字・数字・`.`・`-`・`_` だけで 64 字まで)。書かなければアカウントの名前 |
 | `item` | 元の token を置いた 1Password の参照。欄まで書く: `op://<vault の ID>/<項目の ID>/<欄の ID>` (セクションがあれば `op://<vault>/<項目>/<セクション>/<欄>`)。書かなければ null |
 
@@ -1757,8 +1754,7 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 
 手順 `claude-tokens` (order 99。`windowsClaudeAccounts` と `windowsClaudeCode` のホスト) は、check・dry-run・apply のたびに
 `%USERPROFILE%\.local\state\dotfiles\claude-tokens.json` を宣言に揃える (Linux と同じ中身。宣言が無くても `{"accounts":{}}`。check と dry-run は書かない)。
-token のファイルは見ない。このファイルを読むのは `claude-account audit` と、既定のアカウントの種類を決める launcher・`claude-account`
-([後述](#既定のアカウントを-token-で起こす-personalwork))。
+token のファイルは見ない。このファイルを読むのは `claude-account audit` 等。
 
 ```powershell
 dotfiles check --steps claude-tokens      # claude-tokens.json が宣言と同じかを見る (何も書かない)
@@ -1778,6 +1774,21 @@ claude-account audit                      # 棚卸し (下)
   (PowerShell の `Get-Acl`。runner は ACL を書き換えない)
 - 宣言の無い token の置き場の宣言漏れは、`[claude.tokens.<名前>]` に足すよう出す。素の claude の `default.env` があれば宣言漏れ (Windows の素の
   claude は読まない)
+- この PC が Windows のハブで、宣言に `item` があれば、`claude-account set-token <名前>` の代わりに `pjp token-push --host local --label <呼び名>` でも入る
+  (`--host` で絞らないと、同じ呼び名を宣言した全ホストに入れ直し、入れた時刻がどれもいまになる。棚卸しの回すまでの日数が狂う)
+
+```text
+claude-account audit: EXAMPLE-PC (Windows) (2026-11-28 21:00 JST・入れてから 330 日を超えたら回す)
+宣言: ~/.local/state/dotfiles/claude-tokens.json (1 件)
+控え: ~/.local/state/claude-accounts/tokens.json (1 件)
+
+| アカウント | 呼び名 | 1Password の参照 | 置き方 | 権限 | 入れた時刻 | 日数 | 判定 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| alt | alt | - | ローカル (DPAPI) | ACL 本人だけ | 2026-11-18 21:00 | 10 | ok |
+
+呼び名が同じ行は、ほかのホストの同じ呼び名の行とも同じ token。回すときは、その全部のホストで貼り直す。
+判定: ok 1・回す 0・入れる 0・直す 0・宣言漏れ 0
+```
 
 #### GitHub の token の置き場の宣言 (`[github.tokens]`)
 
@@ -1797,65 +1808,6 @@ item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Pa
 dotfiles check --steps github-tokens      # github-tokens.json が宣言と同じかを見る (何も書かない)
 dotfiles apply --steps github-tokens      # 書く
 ```
-- 既定のアカウント (`personal`・`work`) は Linux と同じく、宣言があれば token のアカウントとして並べる ([後述](#既定のアカウントを-token-で起こす-personalwork))。
-  宣言の無い既定のアカウントの token のファイルは宣言漏れで、`remove` でなくファイルを消す手を出す (この PC の claude-account はその token を読まず、
-  `set-token` も断るので、入れる・回す手と平文の直し方は出さない)
-
-```text
-claude-account audit: EXAMPLE-PC (Windows) (2026-11-28 21:00 JST・入れてから 330 日を超えたら回す)
-宣言: ~/.local/state/dotfiles/claude-tokens.json (1 件)
-控え: ~/.local/state/claude-accounts/tokens.json (1 件)
-
-| アカウント | 呼び名 | 1Password の参照 | 置き方 | 権限 | 入れた時刻 | 日数 | 判定 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| alt | alt | - | ローカル (DPAPI) | ACL 本人だけ | 2026-11-18 21:00 | 10 | ok |
-
-呼び名が同じ行は、ほかのホストの同じ呼び名の行とも同じ token。回すときは、その全部のホストで貼り直す。
-判定: ok 1・回す 0・入れる 0・直す 0・宣言漏れ 0
-```
-
-#### 既定のアカウントを token で起こす (personal・work)
-
-ホストの値に既定のアカウント (`personal`・`work`) の宣言 `[claude.tokens.<名前>]` を書いて `dotfiles apply` した PC では、そのアカウントが token の
-アカウントになる (Linux の宣言 `dotfiles.claude.tokens.<名前>` と同じ決まり。[`nix/README.md`「既定のアカウントを token で起こす」](../nix/README.md#既定のアカウントを-token-で起こす-personalwork))。
-`claude-<名前>` が `%USERPROFILE%\.config\claude-accounts\<名前>.env` の token で起き (読み方は [token のアカウント](#token-のアカウント-windows) と同じ。
-DPAPI の暗号文・`op://`)、`%USERPROFILE%\.claude-<名前>` は今までどおり手順 `claude-accounts` が作る (`claude-account add` は要らない・打っても断る)。
-宣言の無い PC の既定のアカウントは今までどおり subscription (`/login`)。設計は dotfiles-private の ADR 150 (`docs/adr/150_win_default_account_token_*`)。
-
-```toml
-[claude.tokens.personal]                           # 既定のアカウント claude-personal を token で起こす
-item = "op://<vault の ID>/<項目の ID>/<欄の ID>"   # 元の token の 1Password の参照 (pjp token-push が読む。分かるまで書かない)
-```
-
-- 宣言の有る無しは、手順 `claude-tokens` が宣言から書く `%USERPROFILE%\.local\state\dotfiles\claude-tokens.json` で決まる。launcher (`claude-<名前>.exe`)
-  と `claude-account` は使うたびにこのファイルを読み、名前があれば token のアカウントとして扱う (Linux は switch のときに claude-account の package に
-  埋める)。`list` の種類の列が `token` で、`check`・`set-token`・`audit` も token のアカウントとして扱う。`pjp token-push` は `list` の種類で流すかを
-  決めるので、宣言に `item` があればそのまま流せる
-- ホストの値に宣言を書いただけでは効かない。`dotfiles apply` (手順 `claude-tokens`) で `claude-tokens.json` を書き直してから効く (dotfiles-private の
-  ホストの値なら、先に `dotfiles --self-update` で clone を進める)
-- token が無いと置き方を、形が違うとわけと直し方を出して、`claude-<名前>` は Claude Code を起こさずに止まる (`/login` に黙って落とさない)
-- `claude-tokens.json` が読めない形なら、既定のアカウントの launcher・`check`・`set-token` は止まり (どちらの認証で起こすかを決められない)、`list` は
-  種類を `?` と出す。`dotfiles apply --steps claude-tokens` で書き直す。登録のアカウントは宣言を読まない
-- `remove` で既定のアカウントは消せない。token をやめるなら宣言を外して `dotfiles apply` し、`%USERPROFILE%\.config\claude-accounts\<名前>.env` を消す
-  (残すと、棚卸しが宣言漏れと出す)
-- 前に `/login` していたアカウントを宣言で token にしても、`%USERPROFILE%\.claude-<名前>\.credentials.json` は残る。token
-  (`CLAUDE_CODE_OAUTH_TOKEN`) は `/login` の資格情報より先に効く。宣言を外して `dotfiles apply` すれば `/login` に戻る
-- 動いている `claude-<名前>` の会話は、起こしたときの認証のまま続く。launcher は起こすたびに宣言と token のファイルを読むので、次に起こしたものから
-  token で起きる
-- 素の `claude` (`default`) は今までどおり宣言できない (Windows の素の claude は token を読まない)
-
-使い始める (宣言して `dotfiles apply` した後、その PC の PowerShell か Windows Terminal で。token はブラウザのある端末で、そのアカウントの Claude の
-アカウントで `claude setup-token` を打って出す):
-
-```powershell
-claude-account list                   # personal の種類が token
-claude-account set-token personal     # 見えない入力で token を貼る
-claude-account check personal         # 0 なら使える (値は出さない)
-claude-personal                       # token で起きる
-```
-
-- この PC が Windows のハブで、宣言に `item` があれば、`set-token` の代わりに `pjp token-push --host local --label <呼び名>` でも入る
-  (`--host` で絞らないと、同じ呼び名を宣言した全ホストに入れ直し、入れた時刻がどれもいまになる。棚卸しの回すまでの日数が狂う)
 
 #### 既に ~/.claude-<名前> があるとき
 
@@ -1863,7 +1815,7 @@ claude-personal                       # token で起きる
 いる。runner は実体を上書きせず (⚠ で知らせる)、launcher も「リンクではありません」と言って起動しない。片付けてから流し直す。
 
 ```powershell
-$d = "$HOME\.claude-work"                         # claude-personal なら .claude-personal
+$d = "$HOME\.claude-work"                         # 別のアカウント名なら dir を読み替える
 Get-Content "$d\settings.json"                    # 残したい設定は ~/.claude\settings.json へ移す
 Remove-Item "$d\settings.json"
 (Get-Item "$d\projects").LinkType                 # 空 (実体) のときだけ次の 2 行を打つ

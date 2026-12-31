@@ -1029,7 +1029,7 @@ clone がまだ無かったので stub を指している。setup はこれを�
 | 6.5.6 | `./nix/scripts/bootstrap-claude-mq-trust.sh` | `bootstrap-claude-mq-trust` | Claude Code の既存 `.claude.json`（`~/.claude.json` と各アカウント `~/.claude-<名前>/.claude.json` の既存通常ファイルのみ）へ `pjp mq` 専用ワーカーディレクトリの事前 trust を追記する（`dotfiles.claude.enable` のホストだけ。[後述](#pr-の-merge-と-release-を-1-本ずつ進める-pjp-mq)） |
 | 6.6 | `./nix/scripts/bootstrap-local-env.sh` | `bootstrap-local-env` | `~/.config/pjp/env` を置き、頭の「dotfiles が書く欄」を書き直す（[後述](#マシンローカルの環境変数-configpjpenv)） |
 | 6.6.1 | `./nix/scripts/bootstrap-notion-tokens.sh` | `bootstrap-notion-tokens` | Notion の API キーを宣言したプロファイル（`dotfiles.notion.tokens`）ごとに、`~/.config/pjp/env` に変数の行があるかと権限を、値を出さずに確かめて知らせる（書き換えない。`claude.enable`・`agy.enable`・`codex.enable`・`privateSkills.enable` のいずれかのマシンだけ。[後述](#notion-の-api-キーの種類を宣言する)） |
-| 6.7 | `./nix/scripts/bootstrap-claude-accounts.sh` | `bootstrap-claude-accounts` | `claude-personal` / `claude-work` が使う `~/.claude-<名前>/` を用意（[後述](#claude-code-のアカウントを分ける-claude-personal--claude-work)） |
+| 6.7 | `./nix/scripts/bootstrap-claude-accounts.sh` | `bootstrap-claude-accounts` | `claude-<名前>`（`claude-account add` で足したアカウント・T3 Code 有効時の `t3`）が使う `~/.claude-<名前>/` を用意（[後述](#claude-code-のアカウントを分ける-claude-account)） |
 | 6.7.1 | `./nix/scripts/bootstrap-t3-code.sh` | `bootstrap-t3-code` | T3 Code の settings.json の決めたキーを合わせ、状態を出す（`dotfiles.t3Code.enable = true` のマシンだけ。[後述](#t3-code)） |
 | 6.7.2 | `./nix/scripts/bootstrap-herdr-app.sh` | `bootstrap-herdr-app` | dotfiles のキーと自作の mod・ハブの印を herdr-app に配る（`dotfiles.herdrApp.mods.enable`・`hub.enable` を明示したマシンだけ。[後述](#herdr-app-linux-のキーと-mod)） |
 | 6.12 | `./nix/scripts/bootstrap-cc-pages.sh` | `bootstrap-cc-pages` | 公開 OSS の cc-pages を HTTPS で取得してビルドし、daemon を起こす（[後述](#長い応答を読む-web-ビューア-cc-pages)） |
@@ -1145,7 +1145,7 @@ marketplace の clone は SSH（`git@github.com:`）で行われるので GitHub
 入れられないプラグインがあっても止めず、警告して残りを入れる（exit 0。警告は[まとめ](#途中の警告のまとめ)にも出る）。
 手元の marketplace の一覧が古いと、足したばかりのプラグインは `Plugin "…" not found in marketplace` で入らない。
 `claude plugin marketplace update claude-plugins-official` で一覧を新しくしてから、
-`~/dotfiles/setup --steps bootstrap-claude-plugins` で入れ直す。`claude-personal` / `claude-work` の dir で
+`~/dotfiles/setup --steps bootstrap-claude-plugins` で入れ直す。`claude-<名前>` の dir で
 `bootstrap-claude-accounts` が同じ警告を出したら、update に `CLAUDE_CONFIG_DIR=~/.claude-<名前>` を付け、
 `--steps bootstrap-claude-accounts` で入れ直す。
 
@@ -5031,27 +5031,26 @@ cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.c
 systemctl --user show pjp-heavy.slice -p CPUQuotaPerSecUSec -p MemoryMax   # 包んで流した後に、付いた上限
 ```
 
-### Claude Code のアカウントを分ける (claude-personal / claude-work)
+### Claude Code のアカウントを分ける (claude-account)
 
 ログインするアカウントを明示したいときだけ、素の `claude` の代わりに次を使う。
 **分かれるのはログインだけ**で、CLAUDE.md・skill・フック・設定・履歴と memory は
 素の `claude` と同じものが効く。素の `claude` と `~/.claude` は今まで通り。
 Windows の Claude Code (herdr-app のハブなど) では、Windows の runner の手順 `claude-accounts` が同じ形のものを用意する
-(`win/README.md` の「[claude-personal・claude-work](../win/README.md#claude-personalclaude-work)」)。
+(`win/README.md` の「[Claude Code のアカウントを分ける (claude-account)](../win/README.md#claude-code-のアカウントを分ける-claude-account)」)。
 
 | コマンド | 使う config dir | ログイン |
 | --- | --- | --- |
 | `claude` | `~/.claude`（今まで通り） | 今まで通り。ホストの宣言 `dotfiles.claude.tokens.default` のあるホストは `claude setup-token` の token（[後述](#素の-claude-を-token-で起こす-default)） |
-| `claude-personal` | `~/.claude-personal` | 個人のアカウント（初回に `/login`）。ホストの宣言 `dotfiles.claude.tokens.personal` のあるホストは `claude setup-token` の token（[後述](#既定のアカウントを-token-で起こす-personalwork)） |
-| `claude-work` | `~/.claude-work` | 会社のアカウント（初回に `/login`）。ホストの宣言 `dotfiles.claude.tokens.work` のあるホストは token（同じ） |
 | `claude-<名前>`（`claude-account add` で足したもの） | `~/.claude-<名前>` | subscription は初回に `/login`。token は `claude setup-token` の token（[後述](#token-のアカウント)） |
+| `claude-t3`（`dotfiles.t3Code.enable = true` のホストだけ） | `~/.claude-t3` | T3 Code 用の既定アカウント（初回に `/login`。`dotfiles.claude.tokens` での token 宣言は不可） |
 
 どれも `ANTHROPIC_API_KEY`・`CLAUDE_CODE_OAUTH_TOKEN`・`ANTHROPIC_AUTH_TOKEN`（`/login` の
 資格情報より優先される env）を外し、`CLAUDE_CONFIG_DIR` をその dir にして `claude` を exec する
 （token のアカウントは、外したあとに token を入れる）。`home/modules/claude.nix` が入れる `pkgs/claude-account` の
 1 本の script で、呼ばれた名前で振り分ける（`claude-account` は管理のコマンド、`claude-<名前>` は launcher）。PATH にあり、
 bash / fish のどちらからも、シェルを通さない起動元（hc exec など）からも呼べる（`claude` が PATH に無ければ
-home-manager の profile（`~/.nix-profile/bin/claude`・`~/.local/state/nix/profiles/profile/bin/claude`）を見る）。既定の personal・work はどのマシンにもある（package の中の link。ホストの宣言で token のアカウントにできる）。
+home-manager の profile（`~/.nix-profile/bin/claude`・`~/.local/state/nix/profiles/profile/bin/claude`）を見る）。既定のアカウントは通常空で、必要なアカウントだけをマシンごとに `claude-account add` で足す（`dotfiles.t3Code.enable = true` のホストだけ既定で `t3` が package の中の link として入る）。
 
 #### 初めての画面を省く (hasCompletedOnboarding)
 
@@ -5075,12 +5074,12 @@ launcher（`claude-<名前>`）と素の claude の wrapper は、claude を起�
 - 動いている会話も `.claude.json` を書き直すので、同じ dir の一時ファイルに書いてから入れ替える。入れ替える直前に元が変わっていれば
   入れ替えずに読み直す。JSON の object として読めない・リンク・ファイルでない・書けないときは触らず、1 行知らせて起こす（起動は止めない）
 - フォルダの信頼の確認（`Accessing workspace` の画面）は印と別で、フォルダごと・アカウントごとに出る（この印では省かない）
-- Windows の launcher（`claude-<名前>.exe`）も同じ振る舞い（`win/README.md` の「[claude-personal・claude-work](../win/README.md#claude-personalclaude-work)」）。
+- Windows の launcher（`claude-<名前>.exe`）も同じ振る舞い（`win/README.md` の「[Claude Code のアカウントを分ける (claude-account)](../win/README.md#claude-code-のアカウントを分ける-claude-account)」）。
   Linux と Windows の実装は、同じ見本 `nix/tests/fixtures/claude-onboarding/cases.json` どおりに振る舞う（どちらの試験もこの見本で確かめる）
 
 #### アカウントを足す (claude-account)
 
-既定の personal・work のほかのアカウント（別のアカウント・臨時の token のアカウント）は、`claude-account` で足す・消す。
+素の `claude` のほかに使いたいアカウント（subscription の別アカウント・token のアカウント）は、`claude-account` で足す・消す。
 
 ```sh
 claude-account add token1 --mode token         # 登録・launcher・~/.claude-token1 を作り、token の置き方を出す
@@ -5171,17 +5170,17 @@ claude-account help token [token1]             # token をこのマシンとほ�
   薄い dir へのリンクになっている）と、張ったリンクが自分自身を指して `~/.claude` を壊すので、
   そのアカウント・その種類は飛ばして警告する
 - 既定のアカウントの一覧は `claude.nix` の `accounts` にだけある。`switch` がそこから
-  `~/.local/state/dotfiles/claude-accounts.json`（`["personal","work"]`）を置き、
+  `~/.local/state/dotfiles/claude-accounts.json`（通常は `[]`、`dotfiles.t3Code.enable = true` のホストは `["t3"]`）を置き、
   script はそれと、`claude-account` の登録（`~/.config/claude-accounts/accounts.json`）を読む
 
 #### 使い始める
 
 ```sh
 ~/dotfiles/setup --update                   # switch + bootstrap
-ls -l ~/.claude-personal ~/.claude-work     # CLAUDE.md / settings.json / projects がリンク
+claude-account add work --mode subscription # 必要なアカウントをマシンごとに登録
+ls -l ~/.claude-work                        # CLAUDE.md / settings.json / projects がリンク
 
-claude-personal                             # 初回は /login で個人のアカウント
-claude-work                                 # 初回は /login で会社のアカウント
+claude-work                                 # 初回は /login で対象アカウントへログイン
 claude-account list                         # 既定と登録のアカウントと、その状態
 ```
 
@@ -5204,7 +5203,7 @@ cp -Rpn ~/.claude-work/projects/. ~/.claude/projects/ && rm -rf ~/.claude-work/p
 ~/dotfiles/setup --steps bootstrap-claude-accounts
 ```
 
-`~/.claude-personal` なら dir を読み替える（bash でも fish でもそのまま打てる形にしてある）。
+別のアカウント名なら dir を読み替える（bash でも fish でもそのまま打てる形にしてある）。
 ログイン（`.credentials.json`・`.claude.json`）と `plugins/` はそのまま残してよいので、
 `/login` し直す必要は無い。
 
@@ -5221,8 +5220,8 @@ cp -Rpn ~/.claude-work/projects/. ~/.claude/projects/ && rm -rf ~/.claude-work/p
 - `~/.claude` に skill を足した・消したあと、薄い dir が追従するのは次の `setup --update`
   （または `--steps bootstrap-claude-accounts`）から
 - marketplace の clone は SSH なので、初回は dir ごとに 1Password の承認が出ることがある
-- `claude-work` のセッションの中（Bash ツールなど）で素の `claude` を打つと
-  `CLAUDE_CONFIG_DIR` が引き継がれて work で起動する（`bootstrap-claude-plugins.sh` は
+- `claude-<名前>` のセッションの中（Bash ツールなど）で素の `claude` を打つと
+  `CLAUDE_CONFIG_DIR` が引き継がれてそのアカウントで起動する（`bootstrap-claude-plugins.sh` は
   これを外してから `~/.claude` へ入れる）
 
 経緯と、採らなかった案（`~/.claude` をリンクにする、3 つの dir に一式を配る、など）は
@@ -5231,16 +5230,15 @@ cp -Rpn ~/.claude-work/projects/. ~/.claude/projects/ && rm -rf ~/.claude-work/p
 ### claude の token の置き場を宣言する (dotfiles.claude.tokens)
 
 `claude setup-token` の token（1 年有効）を、どのホストのどのアカウント（と素の `claude`）に置いたかを、ホストの設定に宣言する。値は書かない。
-宣言は、素の `claude` を token で起こすスイッチ（`default`）・既定のアカウントを token のアカウントにするスイッチ（`personal`・`work`）と、
-月ごとの棚卸し（`claude-account audit`）の元になる。設計は dotfiles-private の ADR 123（`docs/adr/123_claude_token_watch_*`）と
-ADR 136（`docs/adr/136_default_account_token_*`。既定のアカウント）。Windows のホストは dotfiles-private の `win/hosts/` の toml に同じ形で書く
+宣言は、素の `claude` を token で起こすスイッチ（`default`）と、
+月ごとの棚卸し（`claude-account audit`）の元になる。設計は dotfiles-private の ADR 123（`docs/adr/123_claude_token_watch_*`）。
+Windows のホストは dotfiles-private の `win/hosts/` の toml に同じ形で書く
 （`win/README.md` の「[claude の token の置き場の宣言 ([claude.tokens])](../win/README.md#claude-の-token-の置き場の宣言-claudetokens)」）。
 
 ```nix
 # dotfiles-private の nix/hosts/<user>@<hostname>.nix の mkHome の引数
 claude.tokens = {
   default = { };               # 素の claude (~/.claude) が token で起きる
-  personal = { };              # 既定のアカウント claude-personal が token で起きる
   "alt" = {                     # claude-account add alt --mode token で足したアカウント
     label = "alt";              # token の呼び名 (同じ token を置いたホスト・アカウントで同じにする。書かなければアカウントの名前)
     item = null;               # 元の token を置いた 1Password の欄までの参照 (op://<vault>/<項目>/<欄>。値ではない。分かるまで null)
@@ -5248,9 +5246,8 @@ claude.tokens = {
 };
 ```
 
-- キーはアカウントの名前（claude-account の名前と同じ形）。`default` は素の `claude`、既定の名前（`personal`・`work`）はその既定のアカウント
-  （[後述](#既定のアカウントを-token-で起こす-personalwork)）。ほかの名前は `claude-account add <名前> --mode token` で足したアカウントで、
-  宣言はアカウントを作らない（作るのは add か `pjp token-push` の本番）
+- キーはアカウントの名前（claude-account の名前と同じ形）。`default` は素の `claude`、ほかの名前は `claude-account add <名前> --mode token` で足したアカウントで、
+  宣言はアカウントを作らない（作るのは add か `pjp token-push` の本番）。T3 Code を入れるホストの既定アカウント `t3` は宣言できない（評価で止まる。T3 Code は `claude-t3` の launcher を通らずに `~/.claude-t3` で Claude を起こすため token が届かない）
 - switch が `~/.local/state/dotfiles/claude-tokens.json`（`{"accounts":{"alt":{"item":null,"label":"alt"}}}`。宣言が無くても
   `{"accounts":{}}`）を置く（`claude.enable` のホスト）。中身の形と評価の止め方は `lib/claude-tokens.nix`
 - 名前・`label`・`item` の形が違うと評価で止まる。止めるときの文には書いた字を出さない（token の値を書いてしまったときに、端末や CI の
@@ -5314,35 +5311,6 @@ claude-account check default          # 0 なら使える (値は出さない)
 claude                                # token で起きる
 ```
 
-#### 既定のアカウントを token で起こす (personal・work)
-
-既定のアカウント（`personal`・`work`）の名前を宣言したホスト（ブラウザが無く `/login` できない VM など）では、そのアカウントが token の
-アカウントになる。`claude-<名前>` が `~/.config/claude-accounts/<名前>.env` の token で起き（読み方は [token のアカウント](#token-のアカウント)
-と同じ。ローカル・`op://`）、`~/.claude-<名前>` は今までどおり dotfiles が作る（`claude-account add` は要らない・打っても断る）。宣言の無い
-ホストの既定のアカウントは今までどおり subscription（`/login`）。
-
-- `home/modules/claude.nix` が、宣言のある既定のアカウントを claude-account の package に `tokenDefaults` として渡す。launcher・`list`
-  （種類の列が `token`）・`check`・`set-token`・`audit` が、そのアカウントを token のアカウントとして扱う。`pjp token-push` は `list` の種類で
-  流すかを決めるので、宣言に `item` があればそのまま流せる
-- token が無い・形が違う・権限が緩いと、`claude-<名前>` は claude を起こさずに置き方を出して止まる（`/login` に黙って落とさない）
-- `remove` で既定のアカウントは消せない。token をやめるなら宣言を外して switch し、`~/.config/claude-accounts/<名前>.env` を消す
-- T3 Code を入れるホストの `t3`（T3 Code の Claude のアカウント）は宣言できない（評価で止まる）。T3 Code は `claude-t3` の launcher を
-  通らずに `~/.claude-t3` で Claude を起こすので、token が届かない
-- Windows の既定のアカウントも同じ決まり（ホストの値に `[claude.tokens.<名前>]` を書いて `dotfiles apply`。launcher と `claude-account` が
-  手順 `claude-tokens` の書く `claude-tokens.json` を使うたびに読む。[`win/README.md`「既定のアカウントを token で起こす」](../win/README.md#既定のアカウントを-token-で起こす-personalwork)）
-- 前に `/login` していたアカウントを宣言で token にしても、`~/.claude-<名前>/.credentials.json` は残る。token（`CLAUDE_CODE_OAUTH_TOKEN`）は
-  `/login` の資格情報より先に効く
-
-使い始める（宣言して switch した後、そのホストの端末で。token はブラウザのある端末で、そのアカウントの Claude のアカウントで
-`claude setup-token` を打って出す）:
-
-```sh
-claude-account list                   # personal の種類が token
-claude-account set-token personal     # 見えない入力で token を貼る (宣言に item があれば、Windows のハブで pjp token-push --host <このホストの machine> --label <呼び名> でも入る)
-claude-account check personal         # 0 なら使える (値は出さない)
-claude-personal                       # token で起きる
-```
-
 #### 棚卸し (claude-account audit)
 
 宣言と、このホストの実際の token のアカウント（登録）・token のファイルの有る無しと権限・入れた時刻と経った日数を、値を見ずに並べて
@@ -5370,8 +5338,8 @@ claude-account audit: example-host (2026-11-28 21:00 JST・入れてから 330 �
 | ok | 宣言どおりに入っていて、入れてから 330 日以内 |
 | 回す | 入れてから 330 日を超えた・入れた時刻の控えが無い（set-token を通らずに置いた token。同じ token を set-token で入れ直せば控えができる） |
 | 入れる | 宣言はあるが、登録が無い・token のファイルが無い・空 |
-| 直す | token のファイルの形が違う・権限が 600 より緩い・持ち主が違う・宣言は token なのに subscription で登録している・素の claude の wrapper が無い・既定のアカウントを宣言した後に switch していない |
-| 宣言漏れ | 宣言の無い token のアカウント・token のファイル（回す対象から漏れている。宣言に足すか、要らなければ消す。既定のアカウントの token のファイルは `remove` でなくファイルを消す） |
+| 直す | token のファイルの形が違う・権限が 600 より緩い・持ち主が違う・宣言は token なのに subscription で登録している・素の claude の wrapper が無い |
+| 宣言漏れ | 宣言の無い token のアカウント・token のファイル（回す対象から漏れている。宣言に足すか、要らなければ `claude-account remove <名前> --purge` で消す） |
 
 - 終了コード: 0 = 手を入れるものが無い / 1 = ある / 2 = 宣言・登録・控えを読めない（stderr に 1 行）
 - 並べるのは、宣言・登録の token のアカウント・`~/.config/claude-accounts/*.env`・（宣言のあるホストの）`default` の和。subscription の
@@ -5409,7 +5377,7 @@ $ claude --effort high --model claude-opus-5-6 --dangerously-skip-permissions [-
 
   アカウント
 > claude           (既定)  ~/.claude
-  claude-personal          ~/.claude-personal
+  claude-alt               ~/.claude-alt
   claude-work              ~/.claude-work
 ```
 
@@ -6228,7 +6196,7 @@ modules = [
 | `~/.local/bin/t3` | t3 の launcher (`exec '<runtime>/t3' "$@"`)。公式の installer が書くものと同じ中身 |
 | `~/.config/systemd/user/t3code.service` (と `default.target.wants`) | t3 0.1.11 の `t3 up` が書く unit と同じ文字列。t3 は unit の中身を自分の書くものと比べ、同じなら書き換えない (`t3 up`・`t3 connect` も) |
 | `~/.t3/userdata/settings.json` の決めたキー | setup の `bootstrap-t3-code.sh` が合わせる (Claude の home `~/.claude-t3`・新しいスレッドの既定 (Opus 5.5 の effort high・新しい worktree)・`CLAUDE_CODE_ENTRYPOINT`。値は `nix/files/t3-code/managed-settings.json` で Windows と共有。ほかのキーと順は残す) |
-| claude のアカウント `t3` | claude-account の既定のアカウントに足す (`claude-t3`・`~/.claude-t3`。[前述](#claude-code-のアカウントを分ける-claude-personal--claude-work)) |
+| claude のアカウント `t3` | claude-account の既定のアカウントに足す (`claude-t3`・`~/.claude-t3`。[前述](#claude-code-のアカウントを分ける-claude-account)) |
 
 - 配布物は `/lib64/ld-linux-x86-64.so.2` を使う動的リンクの実行ファイル (Bun でまとめたもの。中身を書き換えると壊れうるので patchelf しない)。
   NixOS では `programs.nix-ld.enable = true` が要る。setup が `t3 --version` を打って確かめ、起きなければ知らせる
@@ -6457,7 +6425,7 @@ pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|a
   model。使わなかった値のわけは `pjp mq doctor <repo>` に出る。
   `cli` がどこにも無ければ、ワーカーを起こすマシンで `claude` → `agy` → `codex` の順に、入っていてログイン済みの最初の 1 つを探して使う（ログインは印の
   有る無しだけを見て、中身は読まない）。
-  `claude` で起こすときのアカウントは `account`（[claude-account の名前](#claude-code-のアカウントを分ける-claude-personal--claude-work)。`claude-work` なら
+  `claude` で起こすときのアカウントは `account`（[claude-account の名前](#claude-code-のアカウントを分ける-claude-account)。`claude-work` なら
   `work`。`default` は素の `claude`）で決める。書けるのは手元の設定だけで、`mq.host.toml` → `mq.toml` の `[repos."…"]` → `[[defaults]]`（完全一致 →
   広域）→ トップレベルの順に、最初に書いてあるものを使う（PC ごとに違うので、repo 側 `.pjp/mq.toml` での指定は `dir` と同じく設定エラーで拒否する。子を
   立てるときの `hub.toml` の `default_account` は見ない）。どこにも無ければ、いつも素の `claude`（`~/.claude`）で起こす（`hc` バックエンドのとき。`orca` は下）。

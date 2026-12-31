@@ -4,9 +4,9 @@
 # nix/pkgs/claude-account (アカウントを足す管理のコマンド claude-account と、launcher claude-<名前> を兼ねる 1 本の script) を、
 # 一時の HOME・偽の claude・偽の op で確かめる。
 #
-#   bash nix/tests/claude-account.test.sh <claude-account の package> <package に埋めた profileBin> <bootstrap-claude-accounts.sh> \
-#     [<既定に t3 を足した package>] [<素の claude を token で起こす package (bareToken)>] \
-#     [<既定の personal を token のアカウントにする package (tokenDefaults = personal)>] \
+#   bash nix/tests/claude-account.test.sh <claude-account の package (defaults = [])> <package に埋めた profileBin> <bootstrap-claude-accounts.sh> \
+#     [<既定が t3 のみの package (blockedDefaults = t3)>] [<素の claude を token で起こす package (bareToken)>] \
+#     [<既定アカウント token 化スイッチを確かめる package (defaults = def1 def2, tokenDefaults = def1)>] \
 #     [<初めての画面を済ませた印の見本 (nix/tests/fixtures/claude-onboarding/cases.json)>]
 #
 # flake の checks (claude-account-test) が Nix のサンドボックスで流す。本物の claude・op・1Password は使わない。token の値はどれも
@@ -16,24 +16,25 @@
 #
 #   管理のコマンド
 #     - 引数なしは 2 で使い方を stderr に、--help は 0 で stdout に出す。知らないサブコマンドは 2
-#     - add: 規則に合わない名前・account・既定の名前・知らない種類・種類なしは 2。token1 を token で足すと、登録 (accounts.json) に
+#     - add: 規則に合わない名前・account・selector・知らない種類・種類なしは 2。既定アカウントが空なので personal・work も普通に
+#       登録・削除できる。token1 を token で足すと、登録 (accounts.json) に
 #       書き、~/.local/bin/claude-token1 を profileBin の claude-account への link にし、~/.claude-token1 を bootstrap と同じ形にし
 #       (settings.json が ~/.claude へのリンク)、次の手 (claude setup-token・set-token) を出す。同じ種類の打ち直しは 0、違う種類は 1。
 #       subscription で足すと /login を出す。~/.local/bin/claude-<名前> にほかのファイルがあれば 1 で、登録しない
 #     - check: 0 = stdout に 1 行 (token (ローカル)・token (1Password)・subscription (ログイン済み))、1 = stderr にユーザーの手
-#       (set-token・chmod 600・/login・setup・add の打ち直し)、2 = 知らない名前。どれも値を出さない
+#       (set-token・chmod 600・/login・add の打ち直し)、2 = 知らない名前。どれも値を出さない
 #     - set-token: パイプの 1 行を、権限 600 の CLAUDE_CODE_OAUTH_TOKEN=<token> の行にする (前の op の参照を置き換える)。sk-ant-oat で
 #       始まらなければ注意を出して書く。空・op:// は 1 で書かない。ほかの引数・subscription・知らない名前は 2
-#     - list: 既定と登録のアカウントを種類と元と一緒に並べる
-#     - remove: 既定と知らない名前は 2。登録から外して launcher を消し、dir と token のファイルを残す。--purge なら両方を消すが、
-#       dir の中のリンクの先 (~/.claude の settings.json・projects・skills) は残る。登録から外したあとの --purge でも消せる
-#     - 既定に足した名前 (前に add で登録してから dotfiles が既定に足した t3。4 つ目の引数の package): list は 1 度だけ既定として出し、
+#     - list: 既定も登録も無いときは素の claude のみ出して 0。登録したアカウントは種類と元と一緒に並べる
+#     - remove: 知らない名前・selector は 2。登録から外して launcher を消し、dir と token のファイルを残す。--purge なら両方を消すが、
+#       dir の中のリンクの先 (~/.claude の settings.json・projects・skills) は残る。登録から外したあと (旧既定の残りなど) の --purge でも消せる
+#     - 既定が t3 のみの package (4 つ目の引数): 前に add で登録してから dotfiles が既定に足した t3 は、list が 1 度だけ既定として出し、
 #       remove は登録と add の張った launcher の link だけを外して dir を残す (2 度目は既定なので 2)。t3 は宣言で token にできない
-#       (blockedDefaults) ので、help token・add・set-token の t3 は、宣言でなく別の名前で足す手を出す
+#       (blockedDefaults) ので、help token・add・set-token の t3 は、宣言でなく別の名前で足す手を出す。壊れた accounts.json でも t3 は起きる
 #   launcher
-#     - 既定 (claude-personal): 用意が無ければ 1 で setup を出す。用意されていれば env を外し CLAUDE_CONFIG_DIR を付け、引数と終了
-#       コードを渡す
-#     - 既定でも登録でもない名前は 2 で add を出す。登録の一覧が壊れていれば登録のアカウントは 1 で、既定はそのまま起きる
+#     - subscription (claude-sub2): 用意が無ければ 1 で add の打ち直しを出す。用意されていれば env を外し CLAUDE_CONFIG_DIR を付け、
+#       引数と終了コードを渡す
+#     - 既定でも登録でもない名前 (personal を含む) は 2 で add を出す。登録の一覧が壊れていれば登録のアカウントは 1
 #     - token のローカル: 権限 600 なら token と CLAUDE_CONFIG_DIR を渡し、受け継いだ ANTHROPIC_API_KEY・ANTHROPIC_AUTH_TOKEN・
 #       CLAUDE_CODE_OAUTH_TOKEN を外す。export・"…"・'…'・BOM・CRLF・コメント行でも読む。644 なら 1 (600 を出す)
 #     - token が無い・行が無い・値が空なら 1 で忠告 (claude setup-token・claude-account set-token・op://)
@@ -43,9 +44,9 @@
 #     - 見本のどの場合も、token のアカウント claude-token1 の .claude.json が見本どおりのバイト列になり (done・skipped は元のまま)、
 #       claude は起きる。skipped だけ 1 行知らせる。作ったファイルは 600。一時ファイルを残さない
 #     - token が無くて起こさないときは書かない。印が true なら書き直さない (inode が変わらない)。リンク (先も)・dir には触らずに知らせる
-#     - subscription の claude-personal は /login の資格情報 (.credentials.json) が無ければ入れず、あれば入れる
+#     - subscription の claude-sub2 は /login の資格情報 (.credentials.json) が無ければ入れず、あれば入れる
 #     - 素の claude の wrapper は token で起こすとき ~/.claude.json に入れ、CLAUDE_CONFIG_DIR を付けて起こされたときは入れない
-#     - 宣言で token にした既定のアカウント claude-personal は資格情報が無くても入れ、宣言の無い claude-work には入れない
+#     - 宣言で token にした既定のアカウント claude-def1 は資格情報が無くても入れ、宣言の無い claude-def2 には入れない
 #   直し (レビュー・子 B)
 #     - check の 2 は add の手を出す。名前に token を渡しても (規則に合わない名前は) 文に出さない (add・set-token・check・remove)
 #     - op の参照の check の 1 行は「起動のときに承認が要る」。1Password から読んだ値が空・空白入りなら claude を起こさず 70
@@ -57,7 +58,7 @@
 #     - selector は claude-selector の名前なので、add・remove は 2 で断り、登録の一覧にあれば読めない形
 #   bootstrap
 #     - --account <名前> は、そのアカウントの dir だけを用意する
-#     - 引数なしは、既定に加えて登録のアカウントの dir も用意し、launcher の link が無ければ警告する
+#     - 引数なし (claude-accounts.json = []): 登録も 0 件なら警告なしで 0。登録があれば dir を用意し、launcher の link が無ければ警告する
 #   入れた時刻の控えと棚卸し (dotfiles-private の ADR 123)
 #     - set-token は入れた時刻 (日本時間・秒まで) を ~/.local/state/claude-accounts/tokens.json (600) に控え、ほかの名前の時刻は残す。
 #       控えが読めない形なら値を読む前に 1 で止まり、何も書かない。remove --purge は控えからも外す
@@ -66,9 +67,8 @@
 #     - audit: 宣言が無ければ「宣言: なし」で、置き場が無ければ 0。宣言・登録・token のファイル・控えから、ok・回す (330 日を超えた・控えが
 #       無い)・入れる (登録が無い・token が無い)・直す (権限)・宣言漏れ (宣言の無い token のアカウントと、宣言の無い default.env) を出し、
 #       手を入れるものがあれば 1。宣言・控えが読めない形なら 2。どの出力にも値を出さない
-#     - 既定のアカウント (tokenDefaults の無い package): 宣言した personal は直す (宣言の後に switch していない。打っても通らない remove を
-#       出さない)。宣言の無い personal.env は宣言漏れで、remove でなくファイルを消す手を出す (断られる set-token の入れる・回す手は
-#       出さない)。help token personal は宣言の手順
+#     - 既定のアカウント (6 つ目の引数の package の def1・def2): tokenDefaults = def1 の汎用機構 (dotfiles-private の ADR 136) と、
+#       宣言の無い既定のアカウント def2 の挙動 (help token・set-token・audit の宣言漏れ・未 switch の直す) を確かめる
 #   素の claude の wrapper (5 つ目の引数の package。bareToken)
 #     - CLAUDE_CONFIG_DIR を付けずに claude を起こすと、default.env の token を渡し、CLAUDE_CONFIG_DIR を付けず、受け継いだ API キー・
 #       token を外して本物の claude (PATH の次の claude) を起こし、引数と終了コードを渡す。token が無ければ 1 で忠告 (ブラウザのある端末・
@@ -77,15 +77,16 @@
 #     - check default は token のファイルと wrapper の link を見る。set-token default は default.env に書いて時刻を控える。list は token
 #     - claude-<名前> の launcher は、PATH の先の wrapper を飛ばして本物の claude を起こす
 #     - audit は宣言した default を「default (素の claude)」として並べ、token が無ければ入れる
-#   宣言で token にした既定のアカウント (6 つ目の引数の package。tokenDefaults = personal。dotfiles-private の ADR 136)
-#     - list は personal を token・既定として出し、work は subscription のまま (token-push は list の種類で流すかを決める)
-#     - check personal は dir の用意・token のファイルを見る (無い 1・ある 0 で「token (ローカル)」)。check work は /login
-#     - claude-personal は token が無ければ起こさず 1 で忠告 (宣言・ブラウザのある端末・set-token personal) を出す。token があれば
-#       token と CLAUDE_CONFIG_DIR (~/.claude-personal) を渡し、受け継いだ API キー・token を外し、引数と終了コードを渡す。op の参照なら
-#       op を 1 回呼ぶ。claude-work は token を渡さない
-#     - set-token personal は personal.env に権限 600 で書いて時刻を控える。add・remove の personal は 2 (登録しない)。help token personal
+#   宣言で token にした既定のアカウント (6 つ目の引数の package。defaults = def1 def2, tokenDefaults = def1。dotfiles-private の ADR 136)
+#     - list は def1 を token・既定として出し、def2 は subscription のまま (token-push は list の種類で流すかを決める)
+#     - check def1 は dir の用意・token のファイルを見る (無い 1・ある 0 で「token (ローカル)」)。check def2 は /login
+#     - claude-def1 は token が無ければ起こさず 1 で忠告 (宣言・ブラウザのある端末・set-token def1) を出す。token があれば
+#       token と CLAUDE_CONFIG_DIR (~/.claude-def1) を渡し、受け継いだ API キー・token を外し、引数と終了コードを渡す。op の参照なら
+#       op を 1 回呼ぶ。claude-def2 は token を渡さない
+#     - set-token def1 は def1.env に権限 600 で書いて時刻を控える。add・remove の def1 は 2 (登録しない)。help token def1
 #       は宣言のあるホストの手順
-#     - audit は宣言した personal を token のアカウントとして並べる (token が無ければ入れる・入れて控えがあれば ok で 0。直すにしない)
+#     - audit は宣言した def1 を token のアカウントとして並べる (token が無ければ入れる・入れて控えがあれば ok で 0。直すにしない)
+#     - tokenDefaults に入っていない既定のアカウント def2 に宣言があれば直す、宣言無しの def2.env は宣言漏れ (remove でなくファイル削除の手)
 #
 # 偽の claude は受けた env (CLAUDE_CONFIG_DIR・CLAUDE_CODE_OAUTH_TOKEN・ANTHROPIC_API_KEY・ANTHROPIC_AUTH_TOKEN) と引数を
 # $HOME/claude.log に書き、FAKE_CLAUDE_EXIT で終わる。偽の op は inject の stdin の {{ … }} を dummy-op-value に替え、呼ばれた
@@ -159,7 +160,7 @@ chmod +x "${fakebin}/claude" "${fakebin}/op"
 # 名前ごとの launcher (package の claude-account への link。$0 の名前で振り分ける)
 linkbin="${work}/link-bin"
 mkdir -p "${linkbin}"
-for n in claude-account claude-personal claude-token1 claude-sub2 claude-nosuch; do
+for n in claude-account claude-personal claude-work claude-token1 claude-sub2 claude-nosuch; do
   ln -s "${pkg}/bin/claude-account" "${linkbin}/${n}"
 done
 coreutils_bin=$(dirname "$(command -v mkdir)")
@@ -171,7 +172,7 @@ reset_home() {
   mkdir -p "${home}/.claude/projects" "${home}/.claude/skills/pjp-a" "${home}/.local/state/dotfiles"
   printf '{}\n' >"${home}/.claude/settings.json"
   printf '# 指示\n' >"${home}/.claude/CLAUDE.md"
-  printf '["personal","work"]\n' >"${home}/.local/state/dotfiles/claude-accounts.json"
+  printf '[]\n' >"${home}/.local/state/dotfiles/claude-accounts.json"
 }
 
 # $1: 呼ぶ名前 (link-bin の中)、残り: 引数。stdin は STDIN_TEXT (無ければ /dev/null)。out・err・rc を $work に残す
@@ -232,10 +233,24 @@ else
   ng "引数なし" "$(detail)"
 fi
 run claude-account --help
-if [[ $(rc) == 0 ]] && grep -Fq 'add <名前> --mode subscription|token' "${work}/out"; then
-  ok "--help は 0 で使い方を stdout に出す"
+if [[ $(rc) == 0 ]] && grep -Fq 'add <名前> --mode subscription|token' "${work}/out" \
+  && grep -Fq '既定のアカウント: なし' "${work}/out"; then
+  ok "--help は 0 で使い方を stdout に出す (既定のアカウントが空のときは「なし」)"
 else
   ng "--help" "$(detail)"
+fi
+run claude-account list
+if [[ $(rc) == 0 ]] && [[ $(wc -l <"${work}/out") -eq 1 ]] && grep -Eq '^default +subscription +素の claude' "${work}/out"; then
+  ok "list: 既定も登録も無いときは素の claude のみ出して 0"
+else
+  ng "list (空)" "$(detail)"
+fi
+if env -i HOME="${home}" PATH="${fakebin}:${coreutils_bin}:${jq_bin}" "${BASH}" "${bootstrap}" >"${work}/bs.out" 2>&1 \
+  && grep -Fq '既定・登録のアカウントはありません' "${work}/bs.out" \
+  && [[ ! -e ${home}/.claude-personal && ! -e ${home}/.claude-work ]]; then
+  ok "bootstrap (既定も登録も空) は 0 で終わり、personal・work を作らない"
+else
+  ng "bootstrap (空)" "$(cat "${work}/bs.out")"
 fi
 run claude-account frobnicate
 if [[ $(rc) == 2 ]]; then ok "知らないサブコマンドは 2"; else ng "知らないサブコマンド" "$(detail)"; fi
@@ -261,7 +276,7 @@ if [[ $(rc) == 2 ]]; then ok "知らない help は 2"; else ng "知らない he
 
 # --- add の断り
 bad=0
-for args in "add Bad --mode token" "add account --mode token" "add selector --mode subscription" "add personal --mode subscription" "add x --mode foo" "add x" "add"; do
+for args in "add Bad --mode token" "add account --mode token" "add selector --mode subscription" "add x --mode foo" "add x" "add"; do
   # shellcheck disable=SC2086 # 引数を空白で分ける
   run claude-account ${args}
   [[ $(rc) == 2 ]] || {
@@ -270,8 +285,41 @@ for args in "add Bad --mode token" "add account --mode token" "add selector --mo
   }
 done
 if [[ ! -e ${home}/.config/claude-accounts/accounts.json ]] && ((bad == 0)); then
-  ok "add は規則外の名前・account・selector・既定の名前・知らない種類・種類なしを 2 で断り、登録しない"
+  ok "add は規則外の名前・account・selector・知らない種類・種類なしを 2 で断り、登録しない"
 fi
+
+# --- 既定廃止により personal・work も普通に登録・削除できる (旧既定の残骸も remove --purge で消せる)
+run claude-account add personal --mode subscription
+r1=$(rc)
+run claude-account add work --mode token
+r2=$(rc)
+if [[ ${r1} == 0 && ${r2} == 0 && $(mode_of personal) == subscription && $(mode_of work) == token ]] \
+  && [[ -L ${home}/.claude-personal/settings.json && -L ${home}/.claude-work/settings.json ]]; then
+  ok "personal・work は既定ではないため claude-account add で普通に登録できる"
+else
+  ng "add personal・work (${r1}/${r2})" "$(detail)"
+fi
+run claude-account remove personal --purge
+r1=$(rc)
+run claude-account remove work --purge
+r2=$(rc)
+if [[ ${r1} == 0 && ${r2} == 0 && ! -e ${home}/.claude-personal && ! -e ${home}/.claude-work ]]; then
+  ok "登録した personal・work は remove --purge で消せる"
+else
+  ng "remove personal・work (${r1}/${r2})" "$(detail)"
+fi
+mkdir -p "${home}/.claude-personal" "${home}/.config/claude-accounts"
+ln -s "${home}/.claude/settings.json" "${home}/.claude-personal/settings.json"
+printf 'CLAUDE_CODE_OAUTH_TOKEN=dummy-old-1\n' >"${home}/.config/claude-accounts/personal.env"
+chmod 600 "${home}/.config/claude-accounts/personal.env"
+run claude-account remove personal --purge
+if [[ $(rc) == 0 && ! -e ${home}/.claude-personal && ! -e ${home}/.config/claude-accounts/personal.env ]] \
+  && [[ -f ${home}/.claude/settings.json ]]; then
+  ok "未登録の残骸 (旧既定の ~/.claude-personal と personal.env) も remove --purge で片付けられる"
+else
+  ng "旧既定の残骸の remove --purge" "$(detail)"
+fi
+rm -f "${home}/.config/claude-accounts/accounts.json"
 
 # --- add token1 --mode token
 run claude-account add token1 --mode token
@@ -350,10 +398,10 @@ for sub in "check" "set-token" "remove" "add"; do
 done
 if ((bad == 0)); then ok "名前に token を渡しても (規則に合わない名前は) 2 で、文に出さない"; fi
 run claude-account check personal
-if [[ $(rc) == 1 ]] && grep -Fq 'setup' "${work}/err"; then
-  ok "check: 既定の dir が用意されていなければ 1 で setup を出す"
+if [[ $(rc) == 2 ]] && grep -Fq 'claude-account add personal --mode' "${work}/err"; then
+  ok "check: 未登録の personal は 2 で add の手を出す"
 else
-  ng "check (既定の用意なし)" "$(detail)"
+  ng "check (未登録の personal)" "$(detail)"
 fi
 run claude-account check sub2
 if [[ $(rc) == 1 ]] && grep -Fq 'claude-sub2 を起こし、/login' "${work}/err"; then
@@ -446,32 +494,40 @@ fi
 
 # --- list
 run claude-account list
-if [[ $(rc) == 0 ]] && grep -Eq '^personal +subscription +既定' "${work}/out" && grep -Eq '^work +subscription +既定' "${work}/out" \
+if [[ $(rc) == 0 ]] && ! grep -Eq '^(personal|work) ' "${work}/out" \
   && grep -Eq '^token1 +token +登録' "${work}/out" && grep -Eq '^sub2 +subscription +登録' "${work}/out" && no_values; then
-  ok "list: 既定と登録のアカウントを種類と元と一緒に並べる"
+  ok "list: 登録のアカウントを種類と元と一緒に並べる (personal・work は既定に出ない)"
 else
   ng "list" "$(detail)"
 fi
 
-# --- launcher: 既定
-run claude-personal -p hi
-if [[ $(rc) == 1 ]] && grep -Fq 'まだ用意されていません' "${work}/err" && [[ ! -e ${home}/claude.log ]]; then
-  ok "既定の launcher は用意が無ければ 1 で、claude を起こさない"
+# --- launcher: subscription (登録した sub2)
+rm -rf "${home}/.claude-sub2"
+run claude-sub2 -p hi
+if [[ $(rc) == 1 ]] && grep -Fq 'まだ用意されていません' "${work}/err" && grep -Fq 'claude-account add sub2 --mode subscription' "${work}/err" \
+  && [[ ! -e ${home}/claude.log ]]; then
+  ok "launcher は用意が無ければ 1 で add の打ち直しを出し、claude を起こさない"
 else
-  ng "既定の launcher (用意なし)" "$(detail)"
+  ng "launcher (用意なし)" "$(detail)"
 fi
 env -i HOME="${home}" PATH="${fakebin}:${coreutils_bin}:${jq_bin}" "${BASH}" "${bootstrap}" >"${work}/bs.out" 2>&1
-FAKE_CLAUDE_EXIT=7 run claude-personal -p '日本語 の 引数'
-want="dir=${home}/.claude-personal
+FAKE_CLAUDE_EXIT=7 run claude-sub2 -p '日本語 の 引数'
+want="dir=${home}/.claude-sub2
 oauth=<unset>
 key=<unset>
 auth=<unset>
 arg=-p
 arg=日本語 の 引数"
 if [[ $(rc) == 7 && $(cat "${home}/claude.log") == "${want}" ]]; then
-  ok "既定の launcher は env を外し CLAUDE_CONFIG_DIR を付け、引数と終了コードを渡す"
+  ok "subscription の launcher は env を外し CLAUDE_CONFIG_DIR を付け、引数と終了コードを渡す"
 else
-  ng "既定の launcher" "$(detail)"
+  ng "subscription の launcher" "$(detail)"
+fi
+run claude-personal
+if [[ $(rc) == 2 ]] && grep -Fq 'claude-account add personal' "${work}/err" && [[ ! -e ${home}/claude.log ]]; then
+  ok "未登録の personal の launcher は 2 で add を出す"
+else
+  ng "未登録の personal の launcher" "$(detail)"
 fi
 run claude-nosuch
 if [[ $(rc) == 2 ]] && grep -Fq 'claude-account add nosuch' "${work}/err" && [[ ! -e ${home}/claude.log ]]; then
@@ -480,10 +536,10 @@ else
   ng "知らない名前の launcher" "$(detail)"
 fi
 
-# --- bootstrap: 登録のアカウントも用意し、launcher の link が無ければ警告する
-if [[ -L ${home}/.claude-token1/settings.json && -L ${home}/.claude-work/settings.json ]] \
+# --- bootstrap: 登録のアカウントを用意し、launcher の link が無ければ警告する
+if [[ -L ${home}/.claude-token1/settings.json && -L ${home}/.claude-sub2/settings.json && ! -e ${home}/.claude-work ]] \
   && ! grep -Fq 'claude-token1 の launcher' "${work}/bs.out"; then
-  ok "bootstrap (引数なし) は既定と登録のアカウントの dir を用意する"
+  ok "bootstrap (引数なし) は登録のアカウントの dir を用意する (既定に無い work は作らない)"
 else
   ng "bootstrap (引数なし)" "$(cat "${work}/bs.out")"
 fi
@@ -498,7 +554,7 @@ fi
 ln -s "${profile_bin}/claude-account" "${home}/.local/bin/claude-token1"
 rm -rf "${home}/.claude-sub2"
 env -i HOME="${home}" PATH="${fakebin}:${coreutils_bin}:${jq_bin}" "${BASH}" "${bootstrap}" --account sub2 >"${work}/bs.out" 2>&1
-if [[ -L ${home}/.claude-sub2/settings.json ]] && ! grep -Fq '.claude-personal' "${work}/bs.out"; then
+if [[ -L ${home}/.claude-sub2/settings.json ]] && ! grep -Fq '.claude-token1' "${work}/bs.out"; then
   ok "bootstrap --account は、そのアカウントの dir だけを用意する"
 else
   ng "bootstrap --account" "$(cat "${work}/bs.out")"
@@ -743,45 +799,42 @@ else
 fi
 rmdir "${seed_file}"
 rm -f "${token_file}"
-rm -f "${home}/.claude-personal/.claude.json" "${home}/.claude-personal/.credentials.json"
-run claude-personal
+rm -f "${home}/.claude-sub2/.claude.json" "${home}/.claude-sub2/.credentials.json"
+run claude-sub2
 r1=$(rc)
 e1=absent
-if [[ -e ${home}/.claude-personal/.claude.json ]]; then
+if [[ -e ${home}/.claude-sub2/.claude.json ]]; then
   e1=present
 fi
-printf '{}\n' >"${home}/.claude-personal/.credentials.json"
-run claude-personal
+printf '{}\n' >"${home}/.claude-sub2/.credentials.json"
+run claude-sub2
 if [[ ${r1} == 0 && ${e1} == absent && $(rc) == 0 ]] \
-  && [[ $(jq -c . "${home}/.claude-personal/.claude.json" 2>/dev/null) == '{"hasCompletedOnboarding":true}' ]]; then
+  && [[ $(jq -c . "${home}/.claude-sub2/.claude.json" 2>/dev/null) == '{"hasCompletedOnboarding":true}' ]]; then
   ok "印: subscription は /login の資格情報が無ければ入れず (オンボーディングのログインを飛ばさない)、あれば入れる"
 else
   ng "印 (subscription ${r1}/${e1})" "$(detail)"
 fi
-rm -f "${home}/.claude-personal/.claude.json" "${home}/.claude-personal/.credentials.json"
+rm -f "${home}/.claude-sub2/.claude.json" "${home}/.claude-sub2/.credentials.json"
 
 # --- 登録の一覧が壊れている
 cp "${home}/.config/claude-accounts/accounts.json" "${work}/accounts.bak"
 printf '{"version":1,"accounts":[' >"${home}/.config/claude-accounts/accounts.json"
 run claude-token1
-r1=$(rc)
-run claude-personal
-r2=$(rc)
-if [[ ${r1} == 1 && ${r2} == 0 ]]; then
-  ok "登録の一覧が壊れていれば登録のアカウントは 1 で、既定はそのまま起きる"
+if [[ $(rc) == 1 ]]; then
+  ok "登録の一覧が壊れていれば登録のアカウントは 1"
 else
-  ng "壊れた登録 (${r1}/${r2})" "$(detail)"
+  ng "壊れた登録" "$(detail)"
 fi
 printf '{"version":1,"accounts":{"Bad Name":{"mode":"token"}}}\n' >"${home}/.config/claude-accounts/accounts.json"
 run claude-account list
-if [[ $(rc) == 1 && $(grep -c 'accounts.json' "${work}/err") == 1 ]] && grep -Eq '^personal ' "${work}/out"; then
-  ok "登録の規則外の名前は読めない形。list は既定を並べ、読めない形を 1 回だけ出して 1"
+if [[ $(rc) == 1 && $(grep -c 'accounts.json' "${work}/err") == 1 ]] && grep -Eq '^default ' "${work}/out"; then
+  ok "登録の規則外の名前は読めない形。list は素の claude を出し、読めない形を 1 回だけ出して 1"
 else
   ng "規則外の名前の登録" "$(detail)"
 fi
 printf '{"version":1,"accounts":{"selector":{"mode":"subscription"}}}\n' >"${home}/.config/claude-accounts/accounts.json"
 run claude-account list
-if [[ $(rc) == 1 && $(grep -c 'accounts.json' "${work}/err") == 1 ]] && grep -Eq '^personal ' "${work}/out"; then
+if [[ $(rc) == 1 && $(grep -c 'accounts.json' "${work}/err") == 1 ]] && grep -Eq '^default ' "${work}/out"; then
   ok "登録の selector (claude-selector の名前) は読めない形"
 else
   ng "selector の登録" "$(detail)"
@@ -796,7 +849,7 @@ r2=$(rc)
 run claude-account remove selector
 r3=$(rc)
 if [[ ${r1}/${r2}/${r3} == 2/2/2 ]]; then
-  ok "remove: 既定・知らない名前・selector は 2"
+  ok "remove: 未登録・知らない名前・selector は 2"
 else
   ng "remove の断り (${r1}/${r2}/${r3})" "$(detail)"
 fi
@@ -824,16 +877,24 @@ else
   ng "remove --purge" "$(detail)"
 fi
 
-# --- 既定に足した名前 (前に add で登録してから、dotfiles が既定に足した t3)
+# --- 既定が t3 のみの package (前に add で登録してから、dotfiles が既定に足した t3)
 if [[ -n ${pkg_t3} ]]; then
   reset_home
   ln -s "${pkg}/bin/claude-account" "${linkbin}/claude-t3"
   run claude-account add t3 --mode subscription
   r1=$(rc)
   ln -sfn "${pkg_t3}/bin/claude-account" "${linkbin}/claude-account"
+  ln -sfn "${pkg_t3}/bin/claude-account" "${linkbin}/claude-t3"
+  run claude-account --help
+  if [[ $(rc) == 0 ]] && grep -Fq '既定のアカウント: t3 (dotfiles が作る。subscription)。' "${work}/out"; then
+    ok "既定が blockedDefaults のみ (t3) の --help は subscription だけを出す"
+  else
+    ng "t3 の --help" "$(detail)"
+  fi
   run claude-account list
-  if [[ ${r1} == 0 && $(rc) == 0 && $(grep -Ec '^t3 ' "${work}/out") == 1 ]] && grep -Eq '^t3 +subscription +既定' "${work}/out"; then
-    ok "既定に足した名前は、登録にあっても list に 1 度だけ既定として出る"
+  if [[ ${r1} == 0 && $(rc) == 0 && $(grep -Ec '^t3 ' "${work}/out") == 1 ]] && grep -Eq '^t3 +subscription +既定' "${work}/out" \
+    && ! grep -Eq '^(personal|work) ' "${work}/out"; then
+    ok "既定に足した名前は、登録にあっても list に 1 度だけ既定として出る (personal・work は出ない)"
   else
     ng "既定と登録の重なりの list (${r1})" "$(detail)"
   fi
@@ -850,6 +911,14 @@ if [[ -n ${pkg_t3} ]]; then
   else
     ng "既定の名前の remove の打ち直し" "$(detail)"
   fi
+  printf '{"version":1,"accounts":[' >"${home}/.config/claude-accounts/accounts.json"
+  run claude-t3 -p hi
+  if [[ $(rc) == 0 ]] && grep -Fxq "dir=${home}/.claude-t3" "${home}/claude.log"; then
+    ok "登録の一覧が壊れていても、既定の claude-t3 はそのまま起きる"
+  else
+    ng "壊れた登録での claude-t3" "$(detail)"
+  fi
+  rm -f "${home}/.config/claude-accounts/accounts.json"
   run claude-account help token t3
   r1=$(rc)
   cp "${work}/out" "${work}/out1"
@@ -1076,41 +1145,23 @@ else
 fi
 audit_setup
 printf '{"accounts":{"personal":{"item":null,"label":"personal"}}}\n' >"${decl}"
-printf 'CLAUDE_CODE_OAUTH_TOKEN=dummy-pe-1\n' >"${home}/.config/claude-accounts/personal.env"
-chmod 600 "${home}/.config/claude-accounts/personal.env"
 CLAUDE_ACCOUNT_NOW='2026-11-28T21:00:00+09:00' run claude-account audit
-if grep -Fq -- '- personal: 直す — 既定のアカウント personal の宣言があるのに、このホストの claude-account は subscription として扱っている (宣言の後に switch していない。~/dotfiles/setup --update)' "${work}/out" \
-  && ! grep -Fq 'claude-account remove personal' "${work}/out"; then
-  ok "audit: tokenDefaults の無い package で既定のアカウントを宣言していたら直す (宣言の後に switch していない。打っても通らない remove を出さない)"
+if grep -Fq -- '- personal: 入れる — 登録が無い (claude-account add personal --mode token を打ってから claude-account set-token personal)' "${work}/out"; then
+  ok "audit: 既定ではない personal を宣言しただけなら登録が無い (入れる)"
 else
-  ng "audit (既定のアカウントの宣言)" "$(detail)"
-fi
-reset_home
-mkdir -p "${home}/.config/claude-accounts"
-printf 'CLAUDE_CODE_OAUTH_TOKEN=dummy-pe-2\n' >"${home}/.config/claude-accounts/personal.env"
-chmod 600 "${home}/.config/claude-accounts/personal.env"
-CLAUDE_ACCOUNT_NOW='2026-11-28T21:00:00+09:00' run claude-account audit
-if [[ $(rc) == 1 && $(row personal) == '| personal | - | - | ローカル | 600 | - | - | 宣言漏れ |' ]] \
-  && grep -Fq -- '- personal: 宣言漏れ — 宣言 (dotfiles.claude.tokens.personal) が無いのに、既定のアカウント personal の token のファイルがある' "${work}/out" \
-  && grep -Fq '要らなければ ~/.config/claude-accounts/personal.env を消す。token で起こすなら、ホストの宣言に dotfiles.claude.tokens.personal を書いて switch する' "${work}/out" \
-  && ! grep -Fq 'claude-account remove personal' "${work}/out" && ! grep -Fq 'claude-account set-token personal' "${work}/out" \
-  && ! grep -Fq '入れ直せば' "${work}/out" && no_values; then
-  ok "audit: 宣言の無い既定のアカウントの token のファイルは宣言漏れで、remove でなくファイルを消す手を出す (断られる set-token の入れる・回す手は出さない)"
-else
-  ng "audit (宣言の無い既定のアカウントの token)" "$(detail)"
+  ng "audit (未登録の personal 宣言)" "$(detail)"
 fi
 run claude-account help token personal
-if [[ $(rc) == 0 ]] && grep -Fq 'dotfiles.claude.tokens.personal' "${work}/out" && grep -Fq 'claude-account set-token personal' "${work}/out" \
-  && grep -Fq 'このホストには宣言が無いので /login で起きる' "${work}/out" && ! grep -Fq 'claude-account add personal' "${work}/out"; then
-  ok "help token personal は既定のアカウントの手順 (宣言と set-token。add は出さない) を出し、このホストに宣言が無いことを添える"
+if [[ $(rc) == 0 ]] && grep -Fq 'claude-account add personal --mode token' "${work}/out" && grep -Fq 'claude-account set-token personal' "${work}/out"; then
+  ok "help token personal は通常の登録アカウントの手順 (add と set-token) を出す"
 else
-  ng "help token personal (宣言なし)" "$(detail)"
+  ng "help token personal" "$(detail)"
 fi
 STDIN_TEXT=$'sk-ant-oat01-dummy-pe-3\n' run claude-account set-token personal
-if [[ $(rc) == 2 ]] && grep -Fq 'dotfiles.claude.tokens.personal' "${work}/err" && no_values; then
-  ok "tokenDefaults の無い package の set-token personal は 2 で、宣言の手を出す"
+if [[ $(rc) == 2 ]] && grep -Fq 'claude-account add personal --mode token' "${work}/err" && no_values; then
+  ok "未登録の set-token personal は 2 で add の手を出す"
 else
-  ng "set-token personal (宣言なし)" "$(detail)"
+  ng "set-token personal (未登録)" "$(detail)"
 fi
 reset_home
 mkdir -p "${home}/.local/state/claude-accounts"
@@ -1126,7 +1177,7 @@ fi
 # --- 素の claude の wrapper (bareToken の package)
 if [[ -n ${pkg_bare} ]]; then
   ln -sfn "${pkg_bare}/bin/claude-account" "${linkbin}/claude-account"
-  ln -sfn "${pkg_bare}/bin/claude-account" "${linkbin}/claude-personal"
+  ln -sfn "${pkg_bare}/bin/claude-account" "${linkbin}/claude-sub2"
   ln -sfn "${pkg_bare}/bin/claude-account" "${linkbin}/claude"
   bare_file="${home}/.config/claude-accounts/default.env"
   reset_bare() {
@@ -1236,10 +1287,9 @@ $(cat "${home}/op.log" 2>/dev/null)"
   else
     ng "list の default (宣言あり)" "$(detail)"
   fi
-  mkdir -p "${home}/.claude-personal"
-  ln -s "${home}/.claude/settings.json" "${home}/.claude-personal/settings.json"
-  run claude-personal -p hi
-  if [[ $(rc) == 0 ]] && grep -Fxq "dir=${home}/.claude-personal" "${home}/claude.log" && grep -Fxq 'oauth=<unset>' "${home}/claude.log"; then
+  run claude-account add sub2 --mode subscription
+  run claude-sub2 -p hi
+  if [[ $(rc) == 0 ]] && grep -Fxq "dir=${home}/.claude-sub2" "${home}/claude.log" && grep -Fxq 'oauth=<unset>' "${home}/claude.log"; then
     ok "claude-<名前> の launcher は、PATH の先の wrapper を飛ばして本物の claude を起こす"
   else
     ng "launcher と wrapper" "$(detail)"
@@ -1276,149 +1326,199 @@ $(cat "${work}/out1")"
     ng "audit (同じ呼び名)" "$(detail)"
   fi
   ln -sfn "${pkg}/bin/claude-account" "${linkbin}/claude-account"
-  ln -sfn "${pkg}/bin/claude-account" "${linkbin}/claude-personal"
+  ln -sfn "${pkg}/bin/claude-account" "${linkbin}/claude-sub2"
   rm -f "${linkbin}/claude"
 fi
 
-# --- 宣言で token にした既定のアカウント (tokenDefaults = personal の package。dotfiles-private の ADR 136)
+# --- 宣言で token にした既定のアカウント (defaults = def1 def2, tokenDefaults = def1 の汎用機構テスト。dotfiles-private の ADR 136)
 if [[ -n ${pkg_tokdef} ]]; then
   ln -sfn "${pkg_tokdef}/bin/claude-account" "${linkbin}/claude-account"
-  ln -sfn "${pkg_tokdef}/bin/claude-account" "${linkbin}/claude-personal"
-  ln -sfn "${pkg_tokdef}/bin/claude-account" "${linkbin}/claude-work"
-  pe_file="${home}/.config/claude-accounts/personal.env"
-  put_pe() { # $1: 中身、$2: 権限
+  ln -sfn "${pkg_tokdef}/bin/claude-account" "${linkbin}/claude-def1"
+  ln -sfn "${pkg_tokdef}/bin/claude-account" "${linkbin}/claude-def2"
+  def1_file="${home}/.config/claude-accounts/def1.env"
+  put_def1() { # $1: 中身、$2: 権限
     mkdir -p "${home}/.config/claude-accounts"
-    printf '%s' "$1" >"${pe_file}"
-    chmod "$2" "${pe_file}"
+    printf '%s' "$1" >"${def1_file}"
+    chmod "$2" "${def1_file}"
   }
-  reset_home
+  reset_tokdef() {
+    reset_home
+    printf '["def1","def2"]\n' >"${home}/.local/state/dotfiles/claude-accounts.json"
+  }
+  reset_tokdef
+  run claude-account --help
+  if [[ $(rc) == 0 ]] && grep -Fq '既定のアカウント: def1 def2 (dotfiles が作る。subscription で、ホストの宣言 dotfiles.claude.tokens.<名前> のあるものは token)。' "${work}/out"; then
+    ok "--help (tokenDefaults 対応既定あり) は既定一覧と宣言の説明を出す"
+  else
+    ng "--help (tokenDefaults)" "$(detail)"
+  fi
   run claude-account list
-  if [[ $(rc) == 0 ]] && grep -Eq '^personal +token +既定 +dir が用意されていない' "${work}/out" \
-    && grep -Eq '^work +subscription +既定' "${work}/out"; then
-    ok "list は宣言した既定のアカウント personal を token・既定として出し、work は subscription のまま"
+  if [[ $(rc) == 0 ]] && grep -Eq '^def1 +token +既定 +dir が用意されていない' "${work}/out" \
+    && grep -Eq '^def2 +subscription +既定' "${work}/out"; then
+    ok "list は宣言した既定のアカウント def1 を token・既定として出し、def2 は subscription のまま"
   else
     ng "list (tokenDefaults)" "$(detail)"
   fi
-  run claude-account check personal
+  run claude-account check def1
   if [[ $(rc) == 1 ]] && grep -Fq 'setup' "${work}/err"; then
-    ok "check personal: dir が用意されていなければ 1 で setup を出す"
+    ok "check def1: dir が用意されていなければ 1 で setup を出す"
   else
-    ng "check personal (用意なし)" "$(detail)"
+    ng "check def1 (用意なし)" "$(detail)"
   fi
   env -i HOME="${home}" PATH="${fakebin}:${coreutils_bin}:${jq_bin}" "${BASH}" "${bootstrap}" >"${work}/bs.out" 2>&1
-  run claude-account check personal
+  run claude-account check def1
   if [[ $(rc) == 1 && ! -s ${work}/out ]] && grep -Fq 'ブラウザのある端末で claude setup-token' "${work}/err" \
-    && grep -Fq 'claude-account set-token personal' "${work}/err"; then
-    ok "check personal: token が無ければ 1 で、ブラウザのある端末で setup-token・set-token personal の手を出す"
+    && grep -Fq 'claude-account set-token def1' "${work}/err"; then
+    ok "check def1: token が無ければ 1 で、ブラウザのある端末で setup-token・set-token def1 の手を出す"
   else
-    ng "check personal (token なし)" "$(detail)"
+    ng "check def1 (token なし)" "$(detail)"
   fi
-  run claude-personal -p hi
-  if [[ $(rc) == 1 && ! -e ${home}/claude.log ]] && grep -Fq '宣言 (dotfiles.claude.tokens.personal)' "${work}/err" \
-    && grep -Fq 'ブラウザのある端末で claude setup-token' "${work}/err" && grep -Fq 'claude-account set-token personal' "${work}/err"; then
-    ok "claude-personal: token が無ければ claude を起こさず 1 で、置き方 (宣言・ブラウザのある端末・set-token personal) を出す"
+  run claude-def1 -p hi
+  if [[ $(rc) == 1 && ! -e ${home}/claude.log ]] && grep -Fq '宣言 (dotfiles.claude.tokens.def1)' "${work}/err" \
+    && grep -Fq 'ブラウザのある端末で claude setup-token' "${work}/err" && grep -Fq 'claude-account set-token def1' "${work}/err"; then
+    ok "claude-def1: token が無ければ claude を起こさず 1 で、置き方 (宣言・ブラウザのある端末・set-token def1) を出す"
   else
-    ng "claude-personal (token なし)" "$(detail)"
+    ng "claude-def1 (token なし)" "$(detail)"
   fi
-  CLAUDE_ACCOUNT_NOW='2026-12-01T12:00:00+09:00' STDIN_TEXT=$'sk-ant-oat01-dummy-pe-4\n' run claude-account set-token personal
-  if [[ $(rc) == 0 && $(stat -c %a "${pe_file}") == 600 ]] && grep -Fxq 'CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-dummy-pe-4' "${pe_file}" \
-    && [[ $(jq -r '.personal.set_at' "${times}") == '2026-12-01T12:00:00+09:00' ]] && grep -Fq 'claude-personal で起こせます' "${work}/out" \
+  CLAUDE_ACCOUNT_NOW='2026-12-01T12:00:00+09:00' STDIN_TEXT=$'sk-ant-oat01-dummy-pe-4\n' run claude-account set-token def1
+  if [[ $(rc) == 0 && $(stat -c %a "${def1_file}") == 600 ]] && grep -Fxq 'CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-dummy-pe-4' "${def1_file}" \
+    && [[ $(jq -r '.def1.set_at' "${times}") == '2026-12-01T12:00:00+09:00' ]] && grep -Fq 'claude-def1 で起こせます' "${work}/out" \
     && no_values; then
-    ok "set-token personal は personal.env に権限 600 で書き、入れた時刻を控える"
+    ok "set-token def1 は def1.env に権限 600 で書き、入れた時刻を控える"
   else
-    ng "set-token personal" "$(detail)"
+    ng "set-token def1" "$(detail)"
   fi
-  run claude-account check personal
-  if [[ $(rc) == 0 && $(cat "${work}/out") == 'claude-personal: token (ローカル)' ]] && no_values; then
-    ok "check personal: token があれば 0 で「token (ローカル)」"
+  run claude-account check def1
+  if [[ $(rc) == 0 && $(cat "${work}/out") == 'claude-def1: token (ローカル)' ]] && no_values; then
+    ok "check def1: token があれば 0 で「token (ローカル)」"
   else
-    ng "check personal (token あり)" "$(detail)"
+    ng "check def1 (token あり)" "$(detail)"
   fi
-  FAKE_CLAUDE_EXIT=4 run claude-personal -p 'a b'
-  want="dir=${home}/.claude-personal
+  FAKE_CLAUDE_EXIT=4 run claude-def1 -p 'a b'
+  want="dir=${home}/.claude-def1
 oauth=sk-ant-oat01-dummy-pe-4
 key=<unset>
 auth=<unset>
 arg=-p
 arg=a b"
   if [[ $(rc) == 4 && $(cat "${home}/claude.log") == "${want}" ]] && no_values; then
-    ok "claude-personal: token と CLAUDE_CONFIG_DIR を渡し、受け継いだ認証の env を外し、引数と終了コードを渡す"
+    ok "claude-def1: token と CLAUDE_CONFIG_DIR を渡し、受け継いだ認証の env を外し、引数と終了コードを渡す"
   else
-    ng "claude-personal (token)" "$(detail)"
+    ng "claude-def1 (token)" "$(detail)"
   fi
-  if [[ $(jq -c . "${home}/.claude-personal/.claude.json" 2>/dev/null) == '{"hasCompletedOnboarding":true}' ]] \
-    && [[ ! -e ${home}/.claude-personal/.credentials.json ]]; then
-    ok "claude-personal (宣言で token): /login の資格情報が無くても初めての画面を済ませた印を入れる"
+  if [[ $(jq -c . "${home}/.claude-def1/.claude.json" 2>/dev/null) == '{"hasCompletedOnboarding":true}' ]] \
+    && [[ ! -e ${home}/.claude-def1/.credentials.json ]]; then
+    ok "claude-def1 (宣言で token): /login の資格情報が無くても初めての画面を済ませた印を入れる"
   else
-    ng "claude-personal (印)" "$(detail)"
+    ng "claude-def1 (印)" "$(detail)"
   fi
-  put_pe 'CLAUDE_CODE_OAUTH_TOKEN=op://vault/item/field
+  put_def1 'CLAUDE_CODE_OAUTH_TOKEN=op://vault/item/field
 ' 644
-  run claude-personal -p hi
+  run claude-def1 -p hi
   if [[ $(rc) == 0 && $(grep -c . "${home}/op.log") == 1 ]] && grep -Fxq 'oauth=dummy-op-value' "${home}/claude.log" \
-    && grep -Fxq "dir=${home}/.claude-personal" "${home}/claude.log" && no_values; then
-    ok "claude-personal: personal.env が op の参照なら op を 1 回呼び、claude に値が届く"
+    && grep -Fxq "dir=${home}/.claude-def1" "${home}/claude.log" && no_values; then
+    ok "claude-def1: def1.env が op の参照なら op を 1 回呼び、claude に値が届く"
   else
-    ng "claude-personal (op)" "$(detail)"
+    ng "claude-def1 (op)" "$(detail)"
   fi
-  run claude-work -p hi
-  if [[ $(rc) == 0 ]] && grep -Fxq "dir=${home}/.claude-work" "${home}/claude.log" && grep -Fxq 'oauth=<unset>' "${home}/claude.log" \
-    && [[ ! -e ${home}/.claude-work/.claude.json ]]; then
-    ok "claude-work (宣言の無い既定のアカウント) は token を渡さない (ログインしていないので印も入れない)"
+  run claude-def2 -p hi
+  if [[ $(rc) == 0 ]] && grep -Fxq "dir=${home}/.claude-def2" "${home}/claude.log" && grep -Fxq 'oauth=<unset>' "${home}/claude.log" \
+    && [[ ! -e ${home}/.claude-def2/.claude.json ]]; then
+    ok "claude-def2 (宣言の無い既定のアカウント) は token を渡さない (ログインしていないので印も入れない)"
   else
-    ng "claude-work (subscription)" "$(detail)"
+    ng "claude-def2 (subscription)" "$(detail)"
   fi
-  run claude-account check work
-  if [[ $(rc) == 1 ]] && grep -Fq 'claude-work を起こし、/login' "${work}/err"; then
-    ok "check work: 宣言の無い既定のアカウントは今までどおり /login を見る"
+  run claude-account check def2
+  if [[ $(rc) == 1 ]] && grep -Fq 'claude-def2 を起こし、/login' "${work}/err"; then
+    ok "check def2: 宣言の無い既定のアカウントは今までどおり /login を見る"
   else
-    ng "check work" "$(detail)"
+    ng "check def2" "$(detail)"
   fi
-  run claude-account add personal --mode token
+  run claude-account add def1 --mode token
   r1=$(rc)
   cp "${work}/err" "${work}/err1"
-  run claude-account remove personal --purge
-  if [[ ${r1} == 2 && $(rc) == 2 && ! -e ${home}/.config/claude-accounts/accounts.json && -e ${pe_file} && -d ${home}/.claude-personal ]] \
-    && grep -Fq 'claude-account set-token personal' "${work}/err1" && grep -Fq 'dotfiles.claude.tokens.personal を外して switch' "${work}/err"; then
-    ok "add・remove の personal は 2 で、登録せず何も消さない (set-token の手・宣言を外す手を出す)"
+  run claude-account remove def1 --purge
+  if [[ ${r1} == 2 && $(rc) == 2 && ! -e ${home}/.config/claude-accounts/accounts.json && -e ${def1_file} && -d ${home}/.claude-def1 ]] \
+    && grep -Fq 'claude-account set-token def1' "${work}/err1" && grep -Fq 'dotfiles.claude.tokens.def1 を外して switch' "${work}/err"; then
+    ok "add・remove の def1 は 2 で、登録せず何も消さない (set-token の手・宣言を外す手を出す)"
   else
-    ng "add・remove personal (${r1})" "$(detail)
+    ng "add・remove def1 (${r1})" "$(detail)
 --- add の err
 $(cat "${work}/err1")"
   fi
-  run claude-account help token personal
+  run claude-account help token def1
   if [[ $(rc) == 0 ]] && grep -Fq 'このホストは宣言があるので token で起きる' "${work}/out" \
-    && grep -Fq 'claude-account set-token personal' "${work}/out" && ! grep -Fq 'claude-account add personal' "${work}/out"; then
-    ok "help token personal は宣言のあるホストの手順を出す"
+    && grep -Fq 'claude-account set-token def1' "${work}/out" && ! grep -Fq 'claude-account add def1' "${work}/out"; then
+    ok "help token def1 は宣言のあるホストの手順を出す"
   else
-    ng "help token personal (宣言あり)" "$(detail)"
+    ng "help token def1 (宣言あり)" "$(detail)"
   fi
-  # audit: 宣言した personal は token のアカウント (直すにしない)
-  reset_home
-  mkdir -p "${home}/.claude-personal"
-  ln -s "${home}/.claude/settings.json" "${home}/.claude-personal/settings.json"
-  printf '{"accounts":{"personal":{"item":"op://v/i/f","label":"personal"}}}\n' >"${decl}"
+  # tokenDefaults に入っていない既定のアカウント def2: help・set-token・audit (未 switch の直す・宣言漏れ)
+  run claude-account help token def2
+  if [[ $(rc) == 0 ]] && grep -Fq 'dotfiles.claude.tokens.def2' "${work}/out" && grep -Fq 'claude-account set-token def2' "${work}/out" \
+    && grep -Fq 'このホストには宣言が無いので /login で起きる' "${work}/out" && ! grep -Fq 'claude-account add def2' "${work}/out"; then
+    ok "help token def2 は宣言の無い既定のアカウントの手順を出す"
+  else
+    ng "help token def2 (宣言なし)" "$(detail)"
+  fi
+  STDIN_TEXT=$'sk-ant-oat01-dummy-d2-1\n' run claude-account set-token def2
+  if [[ $(rc) == 2 ]] && grep -Fq 'dotfiles.claude.tokens.def2' "${work}/err" && no_values; then
+    ok "tokenDefaults に無い既定の set-token def2 は 2 で宣言の手を出す"
+  else
+    ng "set-token def2 (宣言なし)" "$(detail)"
+  fi
+  # audit: 宣言した def1 は token のアカウント (直すにしない)
+  reset_tokdef
+  mkdir -p "${home}/.claude-def1"
+  ln -s "${home}/.claude/settings.json" "${home}/.claude-def1/settings.json"
+  printf '{"accounts":{"def1":{"item":"op://v/i/f","label":"def1"}}}\n' >"${decl}"
   CLAUDE_ACCOUNT_NOW='2026-12-01T12:00:00+09:00' run claude-account audit
   r1=$(rc)
   cp "${work}/out" "${work}/out1"
-  put_pe 'CLAUDE_CODE_OAUTH_TOKEN=dummy-pe-5
+  put_def1 'CLAUDE_CODE_OAUTH_TOKEN=dummy-pe-5
 ' 600
   mkdir -p "${home}/.local/state/claude-accounts"
-  printf '{"personal":{"set_at":"2026-11-30T12:00:00+09:00"}}\n' >"${times}"
+  printf '{"def1":{"set_at":"2026-11-30T12:00:00+09:00"}}\n' >"${times}"
   CLAUDE_ACCOUNT_NOW='2026-12-01T12:00:00+09:00' run claude-account audit
-  if [[ ${r1} == 1 ]] && grep -Fxq '| personal | personal | op://v/i/f | 無い | - | - | - | 入れる |' "${work}/out1" \
-    && grep -Fq -- '- personal: 入れる — token が無い (ブラウザのある端末で claude setup-token を打ち、このホストで claude-account set-token personal で入れる)' "${work}/out1" \
-    && [[ $(rc) == 0 ]] && grep -Fxq '| personal | personal | op://v/i/f | ローカル | 600 | 2026-11-30 12:00 | 1 | ok |' "${work}/out" \
+  if [[ ${r1} == 1 ]] && grep -Fxq '| def1 | def1 | op://v/i/f | 無い | - | - | - | 入れる |' "${work}/out1" \
+    && grep -Fq -- '- def1: 入れる — token が無い (ブラウザのある端末で claude setup-token を打ち、このホストで claude-account set-token def1 で入れる)' "${work}/out1" \
+    && [[ $(rc) == 0 ]] && grep -Fxq '| def1 | def1 | op://v/i/f | ローカル | 600 | 2026-11-30 12:00 | 1 | ok |' "${work}/out" \
     && grep -Fxq '判定: ok 1・回す 0・入れる 0・直す 0・宣言漏れ 0' "${work}/out" && ! grep -Fq '直す —' "${work}/out" && no_values; then
-    ok "audit は宣言した personal を token のアカウントとして並べる (token が無ければ入れる、入れて控えがあれば ok で 0)"
+    ok "audit は宣言した def1 を token のアカウントとして並べる (token が無ければ入れる、入れて控えがあれば ok で 0)"
   else
     ng "audit (tokenDefaults)" "$(detail)
 --- 1 回目
 $(cat "${work}/out1")"
   fi
+  # audit: tokenDefaults に無い既定のアカウント def2 (宣言あり → 直す / 宣言なし + def2.env → 宣言漏れ)
+  reset_tokdef
+  mkdir -p "${home}/.config/claude-accounts"
+  printf '{"accounts":{"def2":{"item":null,"label":"def2"}}}\n' >"${decl}"
+  printf 'CLAUDE_CODE_OAUTH_TOKEN=dummy-d2-2\n' >"${home}/.config/claude-accounts/def2.env"
+  chmod 600 "${home}/.config/claude-accounts/def2.env"
+  CLAUDE_ACCOUNT_NOW='2026-12-01T12:00:00+09:00' run claude-account audit
+  if grep -Fq -- '- def2: 直す — 既定のアカウント def2 の宣言があるのに、このホストの claude-account は subscription として扱っている (宣言の後に switch していない。~/dotfiles/setup --update)' "${work}/out" \
+    && ! grep -Fq 'claude-account remove def2' "${work}/out"; then
+    ok "audit: tokenDefaults に無い既定のアカウントを宣言していたら直す (remove は出さない)"
+  else
+    ng "audit (未 switch の既定アカウント宣言)" "$(detail)"
+  fi
+  reset_tokdef
+  mkdir -p "${home}/.config/claude-accounts"
+  printf 'CLAUDE_CODE_OAUTH_TOKEN=dummy-d2-3\n' >"${home}/.config/claude-accounts/def2.env"
+  chmod 600 "${home}/.config/claude-accounts/def2.env"
+  CLAUDE_ACCOUNT_NOW='2026-12-01T12:00:00+09:00' run claude-account audit
+  if [[ $(rc) == 1 && $(row def2) == '| def2 | - | - | ローカル | 600 | - | - | 宣言漏れ |' ]] \
+    && grep -Fq -- '- def2: 宣言漏れ — 宣言 (dotfiles.claude.tokens.def2) が無いのに、既定のアカウント def2 の token のファイルがある' "${work}/out" \
+    && grep -Fq '要らなければ ~/.config/claude-accounts/def2.env を消す。token で起こすなら、ホストの宣言に dotfiles.claude.tokens.def2 を書いて switch する' "${work}/out" \
+    && ! grep -Fq 'claude-account remove def2' "${work}/out" && ! grep -Fq 'claude-account set-token def2' "${work}/out" \
+    && ! grep -Fq '入れ直せば' "${work}/out" && no_values; then
+    ok "audit: 宣言の無い既定のアカウントの token のファイルは宣言漏れで、remove でなくファイルを消す手を出す"
+  else
+    ng "audit (宣言の無い既定のアカウントの token)" "$(detail)"
+  fi
   ln -sfn "${pkg}/bin/claude-account" "${linkbin}/claude-account"
-  ln -sfn "${pkg}/bin/claude-account" "${linkbin}/claude-personal"
-  rm -f "${linkbin}/claude-work"
+  rm -f "${linkbin}/claude-def1" "${linkbin}/claude-def2"
 fi
 
 echo
