@@ -4,6 +4,30 @@
 
 ## Unreleased
 
+## 2.18.0 — 2026-12-31
+
+**反映のときにすること**
+
+- **Windows runner を使うホスト**: Windows の PowerShell で `dotfiles --self-update apply` を実行してください。ホスト設定 TOML の `[tools]` に `windowsVsCode` が残っていても `retired` 互換ガードによりエラーにはなりませんが、案内メッセージが出るので該当行を削除してください (#737)。
+- **OpenTofu 層で `module "base"` の `pilot_steps` に `"vscode"` を指定していたホスト** (#737):
+  1. `module "base"` の `pilot_steps` から `"vscode"` を外し、`tools` の `windowsVsCode` を削除してください。
+  2. `module "vscode"` を構成し、既存 state を無停止で移設する場合は以下を `main.tf` に追加して `dotfiles check` / `dotfiles apply` を実行してください（差分ゼロで移設後に `moved` ブロックは削除できます）。
+     ```hcl
+     moved {
+       from = module.base.windotfiles_winget_package.packages["vscode"]
+       to   = module.vscode.windotfiles_winget_package.vscode[0]
+     }
+     ```
+- **Linux / WSL / macOS（ホスト要約・Windows ホスト登録 skill を使うホスト）**: `~/dotfiles/setup --self-update --update` を実行すると、`host-summary` や `pjp-dotfiles-register-win-host` の更新が反映されます (#737)。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません (#737)。
+
+**変わったこと**
+
+- **Windows の Visual Studio Code 本体導入を OpenTofu 専用モジュール `win/tofu/modules/vscode/` へ統合し、`win/runner`・`win/tofu/modules/base` 側の旧手順 `vscode` と設定スイッチ `windowsVsCode` を撤去しました (#737)。**
+  - `win/tofu/modules/vscode/`: `variables.tf` に `manage_package`（`bool`、既定 `true`、`nullable = false`）を追加し、`main.tf` に `resource "windotfiles_winget_package" "vscode"`（`count = var.enabled && var.manage_package ? 1 : 0`、`Microsoft.VisualStudioCode` / `source = "winget"`）を追加しました。属性は旧 `modules/base` の `winget_package_specs["vscode"]` と完全一致させて `moved` ブロックによる無停止 state 移設で差分ゼロとなる契約を保ち、`settings`・`keybindings`・`managed` 拡張機能の `depends_on` で「本体導入 → 設定配布 → 拡張同期」の依存順を 1 モジュール内で完結させました。`outputs.tf` に `package_id`・`package_origin`・`package_installed_version` を追加し、`tests/vscode.tftest.hcl` に検証ケースを追加しました。
+  - `win/runner`・`win/tofu/modules/base`・`win/tofu/e2e`・`nix` グループ定義: `win/runner/src/steps/{ensure,mod,tofu}.rs` から手順 `vscode` と `SUPPORTED_PILOT_STEPS` の `"vscode"`（41 → 40）を削除し、`win/tofu/modules/base/locals.tf`・`win/tofu/e2e/internal/config/config.go`・`nix/lib/groups.nix` 等から `vscode` / `windowsVsCode` を撤去しました。`win/runner/groups.json`・`nix/groups.md`・`win/README.md`・`nix/README.md`・`nix/files/claude/skills/pjp-dotfiles-register-win-host/SKILL.md` と各テストを更新しました。
+  - `win/runner/src/host.rs`・`nix/lib/host-summary/default.nix`: 既存ホスト TOML に `[tools] windowsVsCode` が残っていても未知キーエラーで止めず、削除案内付きで無視・受理する `retired` 互換ガードを追加し、`LINT.IfChange(retired-tool-keys)` と単体テストで連動させました。
+
 ## 2.17.0 — 2026-12-30
 
 **反映のときにすること**
