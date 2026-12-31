@@ -655,6 +655,8 @@ pub enum WorkerStuck {
     SignedOut,
     /// 端末の program がもう終わっている (終わり方)。
     Ended(String),
+    /// 人の判断待ち (`pjp.asking` または Orca の `comment` `答え待ち: `) で停止している (問いの要旨)。
+    Asking(String),
 }
 
 /// 同じ PR の待っている merge の依頼を 1 つにまとめたもの。

@@ -20,9 +20,8 @@
 #   - 形を誤った宣言 (tokens に文字列・アカウントの値に文字列・知らないキー (token = …)・文字列でない label) も評価で止まり、止めるときの
 #     文に書いた字を出さない (option の型は anything で、型の誤りの文は値を出すので、型では止めない)
 #   - Claude Code を入れないホスト (claude.enable = false) には置かない (読む claude-account が無い)
-#   - 既定のアカウント (personal・work) を宣言すると、claude-account の package (passthru.tokenDefaults) に token のアカウントにする既定の
-#     アカウントとして、既定のアカウントの並びで渡す (dotfiles-private の ADR 136)。宣言の無い既定のアカウント・既定でない名前・素の claude
-#     (default) は渡さない。既定のアカウントの宣言では素の claude の wrapper を置かない
+#   - 既定のアカウント (personal・work) は自動生成しないため、personal・work を宣言しても claude-tokens.json に入るだけで
+#     passthru.tokenDefaults には入らず、素の claude の wrapper も置かない (claude-account add で足したアカウントと同じ扱い)
 #   - T3 Code を入れるホスト (Linux だけ) の t3 は宣言すると評価で止まり (T3 Code は claude-t3 の launcher を通らない)、package に宣言で token に
 #     できない既定のアカウント (passthru.blockedDefaults) として渡す。T3 Code の無いホストの t3 (claude-account add で足したアカウント) は宣言でき、
 #     token のアカウントにする既定のアカウントにも、宣言で token にできない既定のアカウントにも入れない
@@ -305,9 +304,9 @@ let
       ok = tokenDefaultsOf byDefault == [ ];
     }
     {
-      name = "既定のアカウント personal を宣言すると、claude-account の package に token のアカウントとして渡し (work は渡さない)、claude-tokens.json にも入る。素の claude の wrapper は置かない";
+      name = "personal を宣言すると claude-tokens.json に入り、既定アカウントではないため tokenDefaults には入らず素の claude の wrapper も置かない";
       ok =
-        tokenDefaultsOf personalOnly == [ "personal" ]
+        tokenDefaultsOf personalOnly == [ ]
         &&
           stateOf personalOnly == {
             accounts.personal = {
@@ -318,12 +317,8 @@ let
         && !(personalOnly.home.file ? ${wrapper});
     }
     {
-      name = "personal と work を宣言すると、既定のアカウントの並び (personal・work) で渡す";
-      ok =
-        tokenDefaultsOf bothDefaults == [
-          "personal"
-          "work"
-        ];
+      name = "personal と work を宣言しても既定アカウントではないため tokenDefaults は空";
+      ok = tokenDefaultsOf bothDefaults == [ ];
     }
     {
       name = "既定でない名前 (alt) と素の claude (default) は、token のアカウントにする既定のアカウントに入れない";
@@ -346,13 +341,13 @@ let
       ok = rejectsOnT3Host { t3 = { }; };
     }
     {
-      name = "T3 Code を入れるホストでも personal は宣言でき、t3 は token のアカウントにせず、宣言で token にできない既定のアカウントとして渡す";
+      name = "T3 Code を入れるホストでも personal は宣言でき、tokenDefaults は空で t3 が blockedDefaults に渡る";
       ok =
         let
           cfg = t3HostWith { personal = { }; };
         in
         !(rejectsOnT3Host { personal = { }; })
-        && tokenDefaultsOf cfg == [ "personal" ]
+        && tokenDefaultsOf cfg == [ ]
         && blockedDefaultsOf cfg == [ "t3" ];
     }
   ];

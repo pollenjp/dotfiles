@@ -28,7 +28,9 @@ use crate::mirror::is_mirror_intent_id;
 use crate::model::{
     EventKind, Intent, Lease, RepoKey, TrackedWorker, WORKER_LEASE_PREFIX, WorkerLeaseRecord,
 };
-use crate::release_worker::{LABEL_MQ_REPO, ROLE_MQ_WORKER, close_space};
+use crate::release_worker::{
+    LABEL_MQ_REPO, LEASE_DROP_WORKER_ASKING, LEASE_DROP_WORKER_ENDED, ROLE_MQ_WORKER, close_space,
+};
 use crate::store::{LocalState, RepoStore, Store};
 
 /// release 専用ワーカーの端末名・worktree 名の接頭辞。
@@ -307,16 +309,53 @@ fn is_console_host_stem(stem: &str) -> bool {
     matches!(stem, "conhost" | "openconsole")
 }
 
+/// Windows の `herdr-app` / `hc` が `space.new` で作る初期 `pwsh` / `powershell` 端末へ仕込む CWD 同期プロンプトフック。
+/// 余計なコマンド連結を弾くため、制御文字を含まずスペース区切りのトークン列がこれと完全一致する場合のみ許可する。
+const HERDR_PWSH_CWD_HOOK: &str = "$global:__hc_prompt = $function:prompt; function global:prompt { $p = & $global:__hc_prompt; $l = $ExecutionContext.SessionState.Path.CurrentLocation; if ($l.Provider.Name -eq 'FileSystem') { try { [Environment]::CurrentDirectory = $l.ProviderPath } catch {} }; $p }";
+
+/// `pwsh` / `powershell` の `-Command` 本文が `herdr` / `hc` の CWD 同期プロンプトフックのみか厳格に判定する。
+fn is_herdr_pwsh_cwd_hook(cmd: &str) -> bool {
+    !cmd.chars().any(char::is_control)
+        && cmd
+            .split(' ')
+            .filter(|s| !s.is_empty())
+            .eq(HERDR_PWSH_CWD_HOOK.split(' '))
+}
+
 /// 対話シェルの起動引数のみか (`-c` / `-Command` / `-File` / 位置引数のスクリプト実行を拒否する)。
+///
+/// 例外として、Windows の `herdr-app` / `hc` が `space.new` で作る初期 `pwsh` / `powershell` 端末は
+/// `-NoExit -Command <CWD 同期プロンプトフック>` を持つため、`pwsh` / `powershell` で `-NoExit` の後に
+/// 末尾の `-Command` (または `-c`) 1 引数だけが続き、本文が [`HERDR_PWSH_CWD_HOOK`] のみのときだけ許可する。
 fn shell_argv_is_interactive(argv: &[Value]) -> bool {
-    for arg in argv.iter().skip(1) {
-        let Some(s) = arg.as_str() else {
+    let is_ps = argv
+        .first()
+        .and_then(Value::as_str)
+        .is_some_and(|a0| matches!(exe_stem(a0).as_str(), "pwsh" | "powershell"));
+    let mut has_noexit = false;
+    let mut idx = 1;
+    while idx < argv.len() {
+        let Some(s) = argv[idx].as_str() else {
             return false;
         };
         if s.is_empty() {
             return false;
         }
         let lower = s.to_ascii_lowercase();
+        if lower == "-noexit" {
+            has_noexit = true;
+            idx += 1;
+            continue;
+        }
+        if is_ps && has_noexit && matches!(lower.as_str(), "-command" | "-c") {
+            if idx + 2 != argv.len() {
+                return false;
+            }
+            let Some(cmd) = argv[idx + 1].as_str() else {
+                return false;
+            };
+            return is_herdr_pwsh_cwd_hook(cmd);
+        }
         if matches!(
             lower.as_str(),
             "-c" | "-command"
@@ -330,16 +369,85 @@ fn shell_argv_is_interactive(argv: &[Value]) -> bool {
                 | "/k"
                 | "--"
         ) || lower.starts_with("-c=")
+            || lower.starts_with("-c:")
+            || lower.starts_with("-command=")
+            || lower.starts_with("-command:")
             || lower.starts_with("--command=")
             || lower.starts_with("-file=")
+            || lower.starts_with("-file:")
+            || lower.starts_with("-encodedcommand=")
+            || lower.starts_with("-encodedcommand:")
+            || lower.starts_with("-enc=")
+            || lower.starts_with("-enc:")
+            || lower.starts_with("-ec=")
+            || lower.starts_with("-ec:")
         {
             return false;
         }
         if !s.starts_with('-') {
             return false;
         }
+        idx += 1;
     }
     true
+}
+
+/// hc 端末 (`hc get --json`) に `pjp.asking` が付いていれば、その要旨を返す。
+pub(crate) fn hc_asking_text(term: &Value) -> Option<String> {
+    label_of(term, LABEL_ASKING)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+/// Orca worktree (`orca worktree list --json` の 1 要素) に答え待ちコメント (`答え待ち: …`) が付いていれば、その要旨を返す。
+pub(crate) fn orca_asking_text(wt: &Value) -> Option<String> {
+    let comment = wt["comment"].as_str()?.trim();
+    if let Some(rest) = comment.strip_prefix(pjp_hc_child::orca::mark::ASKING_PREFIX) {
+        return Some(rest.trim().to_owned());
+    }
+    if comment == pjp_hc_child::orca::mark::ASKING_PREFIX.trim_end() {
+        return Some(String::new());
+    }
+    None
+}
+
+/// `orca worktree list --json` の一覧から、ワーカーに対応する worktree 要素を探す。
+pub(crate) fn find_orca_worker_worktree<'a>(
+    list: &'a Value,
+    worktree_id: Option<&str>,
+    expected_name: &str,
+) -> Option<&'a Value> {
+    list["worktrees"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|w| match worktree_id {
+            Some(wid) => w["id"].as_str() == Some(wid),
+            None => {
+                w["name"].as_str() == Some(expected_name)
+                    || w["path"]
+                        .as_str()
+                        .is_some_and(|p| p.ends_with(expected_name))
+            }
+        })
+}
+
+/// Orca worktree が release 専用ワーカーのものに見えるか (非 main かつ名前・表示名・パスのいずれかが一致)。
+pub(crate) fn orca_worktree_looks_like_worker(wt: &Value, expected_name: &str) -> bool {
+    if wt["isMainWorktree"] == Value::Bool(true) {
+        return false;
+    }
+    wt["name"].as_str() == Some(expected_name)
+        || wt["name"]
+            .as_str()
+            .is_some_and(|n| n.starts_with(WORKER_NAME_PREFIX))
+        || wt["displayName"]
+            .as_str()
+            .is_some_and(|d| d.starts_with("mq release: "))
+        || wt["path"]
+            .as_str()
+            .is_some_and(|p| p.ends_with(expected_name))
 }
 
 /// 端末 `term` (`hc get --json` の答え) が `space.new` 直後の未操作な空シェルか厳格に判定する (fail-closed)。
@@ -667,6 +775,14 @@ fn tracked_disposition(
 
     // mirror 合成依頼のみのケース
     if local_ids.is_empty() {
+        if !mirror_released
+            && matches!(
+                tw.lease_dropped_why.as_str(),
+                LEASE_DROP_WORKER_ASKING | LEASE_DROP_WORKER_ENDED
+            )
+        {
+            return Disposition::PreserveForInspection("escalated のため確認用に端末を保持");
+        }
         if mirror_released
             || (!state.mirror_has_work && !state.has_pending() && !has_release_activity)
         {
@@ -833,10 +949,7 @@ fn cleanup_hc_target(
         .or_else(|| repo_slug.map(ToOwned::to_owned));
 
     // 安全ガード 1: pjp.asking が付いているワーカーは既定では片付けない
-    let asking = label_of(&term, LABEL_ASKING)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned);
+    let asking = hc_asking_text(&term);
     if matches!(ctx.asking, AskingPolicy::Protect)
         && let Some(text) = asking
     {
@@ -982,19 +1095,7 @@ fn cleanup_orca_target(
         Ok(v) => v,
         Err(e) => return TargetOutcome::Error(e.message().to_owned()),
     };
-    let wt = list["worktrees"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|w| match worktree_id {
-            Some(wid) => w["id"].as_str() == Some(wid),
-            None => {
-                w["name"].as_str() == Some(expected_name)
-                    || w["path"]
-                        .as_str()
-                        .is_some_and(|p| p.ends_with(expected_name))
-            }
-        });
+    let wt = find_orca_worker_worktree(&list, worktree_id, expected_name);
     let Some(wt) = wt else {
         return TargetOutcome::Cleaned(Box::new(PruneEntry {
             backend: "orca".to_owned(),
@@ -1022,26 +1123,12 @@ fn cleanup_orca_target(
         return TargetOutcome::Skipped(SkipReason::SelfWorktree);
     }
     // 同一性確認: release 専用ワーカーの worktree か確かめる
-    let looks_like_worker = wt["name"].as_str() == Some(expected_name)
-        || wt["name"]
-            .as_str()
-            .is_some_and(|n| n.starts_with(WORKER_NAME_PREFIX))
-        || wt["displayName"]
-            .as_str()
-            .is_some_and(|d| d.starts_with("mq release: "))
-        || wt["path"]
-            .as_str()
-            .is_some_and(|p| p.ends_with(expected_name));
-    if !looks_like_worker {
+    if !orca_worktree_looks_like_worker(wt, expected_name) {
         return TargetOutcome::Reassigned;
     }
 
     // 安全ガード 1: pjp mark asking (Orca の comment = "答え待ち: …") が付いているなら既定では片付けない
-    let asking = wt["comment"]
-        .as_str()
-        .map(str::trim)
-        .and_then(|c| c.strip_prefix(pjp_hc_child::orca::mark::ASKING_PREFIX))
-        .map(|rest| rest.trim().to_owned());
+    let asking = orca_asking_text(wt);
     if matches!(ctx.asking, AskingPolicy::Protect)
         && let Some(text) = asking
     {
@@ -1513,10 +1600,8 @@ pub fn canceled_worker_hints(
                     continue;
                 }
                 let status = state_of(&term).unwrap_or("live");
-                let asking = label_of(&term, LABEL_ASKING)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty());
-                let (state_desc, cmd) = match asking {
+                let asking = hc_asking_text(&term);
+                let (state_desc, cmd) = match asking.as_deref() {
                     Some(ask) => (
                         format!("{addr}・{status}・pjp.asking: {}", summarize_asking(ask)),
                         format!("pjp mq prune {repo_display} --terminal {addr} --include-asking"),
@@ -1570,26 +1655,12 @@ fn canceled_orca_worker_hint(
             &fallback_cmd,
         ));
     };
-    let wt = list["worktrees"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|item| match w.worktree.as_deref() {
-            Some(wid) => item["id"].as_str() == Some(wid),
-            None => {
-                item["name"].as_str() == Some(w.name.as_str())
-                    || item["path"].as_str().is_some_and(|p| p.ends_with(&w.name))
-            }
-        })?;
+    let wt = find_orca_worker_worktree(&list, w.worktree.as_deref(), &w.name)?;
     if wt["isMainWorktree"] == Value::Bool(true) {
         return None;
     }
-    let asking = wt["comment"]
-        .as_str()
-        .map(str::trim)
-        .and_then(|c| c.strip_prefix(pjp_hc_child::orca::mark::ASKING_PREFIX))
-        .map(str::trim);
-    let (state_desc, cmd) = match asking {
+    let asking = orca_asking_text(wt);
+    let (state_desc, cmd) = match asking.as_deref() {
         Some(ask) if !ask.is_empty() => (
             format!("Orca {target}・答え待ち: {}", summarize_asking(ask)),
             format!("pjp mq prune {repo_display} --include-asking"),
@@ -2382,6 +2453,184 @@ mod tests {
             None,
             &[]
         ));
+    }
+
+    #[test]
+    fn untouched_empty_shell_allows_herdr_pwsh_cwd_hook_only() {
+        let make_shell = |name: &str, argv: Value| {
+            json!({
+                "address": "t98",
+                "state": "live",
+                "name": null,
+                "reported": false,
+                "turn": 0,
+                "status": null,
+                "labels": {"herdr.space": "sp99", "herdr.tab": "tb99"},
+                "foreground": {
+                    "name": name,
+                    "argv": argv,
+                    "cwd": "C:\\Users\\alice\\.local\\state\\pjp\\mq\\worker",
+                    "pid": 4242
+                }
+            })
+        };
+        let win_ok = Fake::quiet().windows().descendants(4242, &["conhost.exe"]);
+
+        // 1. Windows 実機の herdr/hc 初期 pwsh.exe (CWD 同期プロンプトフックのみ) → 許可
+        let real_pwsh = make_shell(
+            "pwsh.exe",
+            json!([
+                "C:\\Users\\alice\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe",
+                "-NoExit",
+                "-Command",
+                HERDR_PWSH_CWD_HOOK
+            ]),
+        );
+        assert!(is_untouched_empty_shell(
+            &win_ok,
+            &real_pwsh,
+            "t98",
+            None,
+            Some(r"C:\Users\alice\.local\state\pjp\mq\worker"),
+            &[]
+        ));
+
+        // 2. powershell.exe・大文字小文字揺れ・-c・-NoLogo 付き・余分な空白も CWD フックのみなら許可
+        for (exe_name, argv) in [
+            (
+                "powershell.exe",
+                json!([
+                    "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+                    "-NoExit",
+                    "-Command",
+                    HERDR_PWSH_CWD_HOOK
+                ]),
+            ),
+            (
+                "pwsh.exe",
+                json!([
+                    "pwsh.exe",
+                    "-NoLogo",
+                    "-noexit",
+                    "-c",
+                    format!("  {HERDR_PWSH_CWD_HOOK}  ")
+                ]),
+            ),
+        ] {
+            let term = make_shell(exe_name, argv);
+            assert!(
+                is_untouched_empty_shell(&win_ok, &term, "t98", None, None, &[]),
+                "{exe_name}: {term}"
+            );
+        }
+
+        // 3. 任意コマンド・フックへのコマンド連結・-NoExit 欠落・引数位置不正・改行混入・非 PowerShell はすべて fail-closed で保護
+        for (label, exe_name, argv) in [
+            (
+                "任意コマンド (-NoExit -Command cargo test)",
+                "pwsh.exe",
+                json!(["pwsh.exe", "-NoExit", "-Command", "cargo test"]),
+            ),
+            (
+                "フックの後ろに別コマンド連結",
+                "pwsh.exe",
+                json!([
+                    "pwsh.exe",
+                    "-NoExit",
+                    "-Command",
+                    format!("{HERDR_PWSH_CWD_HOOK}; cargo test")
+                ]),
+            ),
+            (
+                "フックの前に別コマンド連結",
+                "pwsh.exe",
+                json!([
+                    "pwsh.exe",
+                    "-NoExit",
+                    "-Command",
+                    format!("Set-Location ..; {HERDR_PWSH_CWD_HOOK}")
+                ]),
+            ),
+            (
+                "フック本文の改変",
+                "pwsh.exe",
+                json!([
+                    "pwsh.exe",
+                    "-NoExit",
+                    "-Command",
+                    HERDR_PWSH_CWD_HOOK.replace("$p }", "whoami; $p }")
+                ]),
+            ),
+            (
+                "-Command の後ろに余分な引数",
+                "pwsh.exe",
+                json!([
+                    "pwsh.exe",
+                    "-NoExit",
+                    "-Command",
+                    HERDR_PWSH_CWD_HOOK,
+                    "extra"
+                ]),
+            ),
+            (
+                "-NoExit 無し",
+                "pwsh.exe",
+                json!(["pwsh.exe", "-Command", HERDR_PWSH_CWD_HOOK]),
+            ),
+            (
+                "-NoExit が -Command の後ろ",
+                "pwsh.exe",
+                json!(["pwsh.exe", "-Command", HERDR_PWSH_CWD_HOOK, "-NoExit"]),
+            ),
+            (
+                "改行混入",
+                "pwsh.exe",
+                json!([
+                    "pwsh.exe",
+                    "-NoExit",
+                    "-Command",
+                    format!("{HERDR_PWSH_CWD_HOOK}\nwhoami")
+                ]),
+            ),
+            (
+                "非 PowerShell (bash -NoExit -c)",
+                "bash",
+                json!(["/bin/bash", "-NoExit", "-c", HERDR_PWSH_CWD_HOOK]),
+            ),
+        ] {
+            let term = make_shell(exe_name, argv);
+            assert!(
+                !is_untouched_empty_shell(&win_ok, &term, "t98", None, None, &[]),
+                "{label} は保護されるべき"
+            );
+        }
+
+        // 4. close_worker_space でも Windows 初期 pwsh (CWD フック付き) のみ残った space を閉じられる
+        let w = crate::testutil::World::default();
+        let f = w
+            .fake()
+            .windows()
+            .env("HC_TERMINAL_ID", "t1")
+            .descendants(4242, &["conhost.exe"]);
+        w.with(|s| {
+            s.space_folder = Some(r"C:\Users\alice\.local\state\pjp\mq\worker".to_owned());
+            s.terminals.insert("t98".to_owned(), real_pwsh.clone());
+        });
+        let hc = Hc::new(&f);
+        let res = close_worker_space(&f, &hc, Some("sp99"), None, Some("t99"), Some("t98"), false);
+        assert_eq!(
+            res,
+            SpaceCloseResult::Closed {
+                initial_shell: Some("t98".to_owned())
+            }
+        );
+        assert!(
+            f.lines("hc kill").iter().any(|l| l.contains("t98")),
+            "{:?}",
+            f.lines("hc kill")
+        );
+        assert_eq!(w.with(|s| s.spaces_closed.len()), 1);
+        assert_eq!(w.with(|s| s.spaces_closed[0]["id"].clone()), json!("sp99"));
     }
 
     fn test_worker_record(

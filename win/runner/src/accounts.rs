@@ -2,7 +2,7 @@
 //!
 //! | | 既定 | 登録 (`claude-account add` で足す) |
 //! | --- | --- | --- |
-//! | 名前 | `personal`・`work` (`steps::claude_accounts::DEFAULT_ACCOUNTS`) | 名前の規則に合い、[`RESERVED`] (`account`・`selector`) と既定の名前でないもの |
+//! | 名前 | `steps::claude_accounts::DEFAULT_ACCOUNTS` (今は空) | 名前の規則に合い、[`RESERVED`] (`account`・`selector`) と既定の名前でないもの |
 //! | 種類 | subscription。ホストの値の宣言 `[claude.tokens.<名前>]` のあるものは token ([`token_defaults`]。Linux の宣言 `dotfiles.claude.tokens.<名前>` と同じ。dotfiles-private の docs/adr/150_win_default_account_token_*) | subscription か token |
 //! | 置き場 | runner の手順 `claude-accounts` が作る | `%USERPROFILE%\.config\claude-accounts\accounts.json` (マシンごと) |
 //!
@@ -200,6 +200,9 @@ pub fn lookup(
 /// claude-tokens.json (`token_audit::decl_path`) を、使うたびに読む。ファイルが無ければ空 (宣言の入る前の dotfiles。今までどおり subscription)。
 /// 読めない形なら Err (直し方つきの文。頭に誰の文かは付けない): 宣言したのかを決められないので、呼ぶ側は既定のアカウントを使わずに止まる
 pub fn token_defaults(home: &Path, defaults: &[&str]) -> Result<Vec<String>, String> {
+    if defaults.is_empty() {
+        return Ok(Vec::new());
+    }
     let declared = crate::token_audit::declared_names(home)?;
     Ok(defaults
         .iter()
@@ -367,6 +370,8 @@ mod tests {
             "{\"accounts\":{\"sk-ant-oat01-do-not-print\":{\"item\":null,\"label\":\"x\"}}}\n",
         ] {
             t.write(decl, bad);
+            // defaults が空なら claude-tokens.json を読まず即空を返す
+            assert_eq!(token_defaults(&home, &[]), Ok(vec![]));
             let e = token_defaults(&home, &d).unwrap_err();
             assert!(e.contains("claude-tokens.json"), "{e}");
             assert!(e.contains("dotfiles apply --steps claude-tokens"), "{e}");

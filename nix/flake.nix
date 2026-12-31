@@ -798,42 +798,32 @@
               ''
                 bash ${./tests/claude-account.test.sh} ${
                   pkgs.callPackage ./pkgs/claude-account {
-                    defaults = [
-                      "personal"
-                      "work"
-                    ];
+                    defaults = [ ];
                     inherit profileBin;
                   }
                 } ${profileBin} ${./scripts/bootstrap-claude-accounts.sh} ${
-                  # 既定に t3 を足したもの (T3 Code を入れるホスト。t3 は宣言で token にできない。home/modules/claude.nix)
+                  # 既定に t3 だけを持つもの (T3 Code を入れるホスト。t3 は宣言で token にできない。home/modules/claude.nix)
                   pkgs.callPackage ./pkgs/claude-account {
-                    defaults = [
-                      "personal"
-                      "work"
-                      "t3"
-                    ];
+                    defaults = [ "t3" ];
                     blockedDefaults = [ "t3" ];
                     inherit profileBin;
                   }
                 } ${
                   # 素の claude を token で起こすホストのもの (dotfiles.claude.tokens.default の宣言がある。home/modules/claude.nix)
                   pkgs.callPackage ./pkgs/claude-account {
-                    defaults = [
-                      "personal"
-                      "work"
-                    ];
+                    defaults = [ ];
                     inherit profileBin;
                     bareToken = true;
                   }
                 } ${
-                  # 既定の personal を token のアカウントにするホストのもの (dotfiles.claude.tokens.personal の宣言がある。home/modules/claude.nix)
+                  # 既定アカウント token 化スイッチの汎用機構 (tokenDefaults) を確かめる作り物の package
                   pkgs.callPackage ./pkgs/claude-account {
                     defaults = [
-                      "personal"
-                      "work"
+                      "def1"
+                      "def2"
                     ];
                     inherit profileBin;
-                    tokenDefaults = [ "personal" ];
+                    tokenDefaults = [ "def1" ];
                   }
                 } ${./tests/fixtures/claude-onboarding/cases.json}
                 touch $out

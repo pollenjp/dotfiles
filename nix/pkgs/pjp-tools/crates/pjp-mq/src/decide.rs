@@ -37,7 +37,9 @@ use crate::observe::{
     BaseSync, CheckObs, CheckResult, CheckSummary, MergeState, Mergeable, MergedPr, Observation,
     OpenPr, PrObs, PrState, Review, TagObs, WorkflowRunObs, clean, summarize_checks,
 };
-use crate::release_worker::{is_safe_branch, is_safe_pattern, is_safe_tag};
+use crate::release_worker::{
+    LEASE_DROP_WORKER_ASKING, LEASE_DROP_WORKER_ENDED, is_safe_branch, is_safe_pattern, is_safe_tag,
+};
 use crate::store::{LocalState, MergeRequest, ReleaseRequest, WorkerStuck};
 
 /// check も保護の状態も落ち着くのを待つ長さ (秒)。push の直後は check がまだ並んでいないので、無い・止められているとすぐには決めない。
@@ -465,7 +467,7 @@ impl<'a> Round<'a> {
                 .iter()
                 .flat_map(|q| q.requires.iter().copied())
                 .collect();
-            // ローカルで cancel された依頼の (pr, kind) -> 取り消し時刻。取り消し以前のラベルは復活させず削除する
+            // ローカルで cancel または escalated で閉じた依頼の (pr, kind) -> 終了時刻。それ以前のラベルは復活させず削除する
             let mut canceled_before: BTreeMap<(u64, MirrorKind), Timestamp> = BTreeMap::new();
             let by_id: BTreeMap<&str, &IntentRecord> =
                 state.intents.iter().map(|r| (r.id.as_str(), r)).collect();
@@ -497,6 +499,28 @@ impl<'a> Round<'a> {
                             }
                         }
                         _ => {}
+                    }
+                }
+            }
+            for ev in &state.events {
+                if ev.kind != EventKind::Escalated {
+                    continue;
+                }
+                for id in &ev.intent_ids {
+                    let Some(orig) = by_id.get(id.as_str()) else {
+                        continue;
+                    };
+                    if let Intent::Release { requires, mode, .. } = &orig.intent {
+                        let kind = match mode {
+                            ReleaseMode::Train => MirrorKind::ReleaseTrain,
+                            ReleaseMode::Now => MirrorKind::ReleaseNow,
+                        };
+                        for pr in requires {
+                            canceled_before
+                                .entry((*pr, kind))
+                                .and_modify(|t| *t = (*t).max(ev.at))
+                                .or_insert(ev.at);
+                        }
                     }
                 }
             }
@@ -1390,6 +1414,14 @@ impl<'a> Deciding<'a> {
             drop(self, "release 専用ワーカーの版上げ PR が merge された");
             return None;
         }
+        // 人の判断待ち (pjp.asking / Orca 答え待ち) は、札の期限切れ後でも再起動ループへ進ませず元会話へ返す
+        if let Some(WorkerStuck::Asking(asking)) = self.state.worker_stuck.clone() {
+            let why = format_worker_asking_why(l, &asking);
+            drop(self, LEASE_DROP_WORKER_ASKING);
+            self.escalate_worker_batch(&batch, &why);
+            self.lease_reason = Some(why);
+            return None;
+        }
         if !l.alive(self.now) {
             drop(self, "期限が切れた");
             return None;
@@ -1417,12 +1449,12 @@ impl<'a> Deciding<'a> {
                     "release 専用ワーカー ({}) が、版上げ PR を作る前に終わった ({how})",
                     l.owner
                 );
-                drop(self, "release 専用ワーカーが終わっていた");
-                self.escalate_batch(&batch, &why);
+                drop(self, LEASE_DROP_WORKER_ENDED);
+                self.escalate_worker_batch(&batch, &why);
                 self.lease_reason = Some(why);
                 return None;
             }
-            None => {}
+            Some(WorkerStuck::Asking(_)) | None => {}
         }
         self.lease_reason = Some(format!(
             "release 専用ワーカー ({}) が版上げ PR を作成中 ({} まで)",
@@ -2932,6 +2964,32 @@ impl<'a> Deciding<'a> {
                 self.escalate_batch(&batch, &why);
                 true
             }
+        }
+    }
+
+    /// release 専用ワーカーの停止 (`Asking` / `Ended`) で担当 batch を `escalated` に返す。
+    ///
+    /// - ローカル依頼には `escalate_batch` で `Escalated` を通知して閉じる
+    /// - `mirror.enabled` 環境で `pjp-mq:release-*` ラベルが残って次 tick で再起動ループするのを防ぐため、
+    ///   該当 batch の依頼を `closed_releases`・`mirror_cleanup_kinds` に積んでラベルを外す
+    /// - ローカル依頼が無い (mirror 合成依頼のみ) 場合は通知先が無いため、`release_breaker` も開いて無限再起動を遮断する
+    fn escalate_worker_batch(&mut self, batch: &[&ReleaseRequest], why: &str) {
+        let has_local = batch.iter().any(|q| !is_mirror_intent_id(&q.id));
+        for q in batch {
+            self.closed_releases.insert(q.id.clone());
+            let kind = match q.mode {
+                ReleaseMode::Train => MirrorKind::ReleaseTrain,
+                ReleaseMode::Now => MirrorKind::ReleaseNow,
+            };
+            for pr in &q.requires {
+                self.mirror_cleanup_kinds.insert((*pr, kind));
+            }
+        }
+        self.escalate_batch(batch, why);
+        if !has_local {
+            self.actions.push(Action::OpenReleaseBreaker {
+                why: why.to_owned(),
+            });
         }
     }
 
@@ -4745,6 +4803,22 @@ fn same_tree_ci_ok(obs: &Observation, mp: &MergedPr, config: &MqConfig) -> bool 
         return false;
     };
     checks_all_passed(&first_parent.checks, first_parent.checks_truncated, config)
+}
+
+/// release 専用ワーカーが `pjp.asking` (Orca は `答え待ち: `) で停止したときの理由文を組み立てる。
+fn format_worker_asking_why(l: &Lease, asking: &str) -> String {
+    let summary = clean(asking, 120);
+    if summary.is_empty() {
+        format!(
+            "release 専用ワーカー ({}) が人の判断待ち (pjp.asking) で停止している",
+            l.owner
+        )
+    } else {
+        format!(
+            "release 専用ワーカー ({}) が人の判断待ち (pjp.asking: {summary}) で停止している",
+            l.owner
+        )
+    }
 }
 
 #[cfg(test)]

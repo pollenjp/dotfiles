@@ -291,7 +291,7 @@ impl Step for ClaudeMqTrust {
             out.push(
                 Outcome::new(
                     Kind::Manual,
-                    "claude-account の登録の一覧が読めないので、足したアカウントは飛ばした (既定は処理した) → ※ を見て直す",
+                    "claude-account の登録の一覧が読めないので、足したアカウントは飛ばした (~/.claude.json は処理した) → ※ を見て直す",
                 )
                 .note(e),
             );
@@ -320,7 +320,7 @@ mod tests {
     //! - 既に `hasTrustDialogAccepted == true` なら書き換えず冪等 (`Check` は `Ok`、`Apply` も無変更)
     //! - `Check` / `DryRun` は一切書き込まない
     //! - 入れ替え直前の並行書き込みを検知して最大 3 回リトライしてマージし、3 回連続競合・削除レース・symlink・ディレクトリ・壊れた JSON・非 object の `projects` / エントリは壊さずにスキップ (`Manual`) する
-    //! - `accounts.json` が壊れていても既定アカウントと `~/.claude.json` は処理し、登録一覧のエラーを `Manual` で知らせる
+    //! - `accounts.json` が壊れていても `~/.claude.json` は処理し、登録一覧のエラーを `Manual` で知らせる
     //! - `XDG_STATE_HOME` が絶対パスならそちら、相対パスなら既定 (`~/.local/state/pjp/mq/worker`) を使う
 
     use super::*;
@@ -369,10 +369,10 @@ mod tests {
         assert!(!home.join(".claude-personal/.claude.json").exists());
         assert!(!home.join(".claude-work/.claude.json").exists());
 
-        // 2. ~/.claude.json・personal・登録アカウント (extra) のみ存在し、work は未ログインで不在
+        // 2. ~/.claude.json・登録アカウント (personal・extra) のみ存在し、work は未ログインで不在
         t.write(
             "home/.config/claude-accounts/accounts.json",
-            "{\"version\":1,\"accounts\":{\"extra\":{\"mode\":\"token\"}}}\n",
+            "{\"version\":1,\"accounts\":{\"extra\":{\"mode\":\"token\"},\"personal\":{\"mode\":\"subscription\"},\"work\":{\"mode\":\"subscription\"}}}\n",
         );
         let bare_before = format!(
             "{{\n  \"zTop\": 1,\n  \"projects\": {{\n    \"C:/Users/alice/repo\": {{\n      \"hasTrustDialogAccepted\": true\n    }},\n    \"c:/Users/alice/repo\": {{\n      \"hasTrustDialogAccepted\": false\n    }},\n    \"{key}\": {{\n      \"allowedTools\": [\"Read\"],\n      \"hasTrustDialogAccepted\": false,\n      \"lastCost\": 0.5\n    }}\n  }},\n  \"aTop\": \"keep\"\n}}\n"
@@ -518,27 +518,35 @@ mod tests {
         let home = t.path().join("home");
         let key = worker_key(&home);
 
-        // 壊れた accounts.json があっても既定アカウントと ~/.claude.json は処理する
+        // 壊れた accounts.json があっても ~/.claude.json は処理する (登録アカウントの異常ファイルは読めないため Manual は 1 件)
         t.write("home/.config/claude-accounts/accounts.json", "{broken");
         let bare = t.write("home/.claude.json", "{\"ok\":1}\n");
 
-        // personal は壊れた JSON
-        let personal = t.write("home/.claude-personal/.claude.json", "not json");
-        // work はディレクトリ (非ファイル)
-        let work_dir = home.join(".claude-work/.claude.json");
-        std::fs::create_dir_all(&work_dir).unwrap();
-
         let check = run_step(&t, Mode::Check, &[]);
-        assert_eq!(kinds(&check), [Kind::Fix, Kind::Manual, Kind::Manual]);
+        assert_eq!(kinds(&check), [Kind::Fix, Kind::Manual]);
 
         let applied = run_step(&t, Mode::Apply { force: false }, &[]);
-        assert_eq!(kinds(&applied), [Kind::Ok, Kind::Manual, Kind::Manual]);
+        assert_eq!(kinds(&applied), [Kind::Ok, Kind::Manual]);
         let parsed: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&bare).unwrap()).unwrap();
         assert_eq!(
             parsed["projects"][&key]["hasTrustDialogAccepted"],
             serde_json::json!(true)
         );
+
+        // 登録済みアカウントの壊れた JSON・ディレクトリ (非ファイル) は壊さずにスキップする
+        t.write(
+            "home/.config/claude-accounts/accounts.json",
+            "{\"version\":1,\"accounts\":{\"personal\":{\"mode\":\"subscription\"},\"work\":{\"mode\":\"subscription\"}}}\n",
+        );
+        let personal = t.write("home/.claude-personal/.claude.json", "not json");
+        let work_dir = home.join(".claude-work/.claude.json");
+        std::fs::create_dir_all(&work_dir).unwrap();
+
+        let check2 = run_step(&t, Mode::Check, &[]);
+        assert_eq!(kinds(&check2), [Kind::Ok, Kind::Manual]);
+        let applied2 = run_step(&t, Mode::Apply { force: false }, &[]);
+        assert_eq!(kinds(&applied2), [Kind::Ok, Kind::Manual]);
         assert_eq!(std::fs::read_to_string(&personal).unwrap(), "not json");
         assert!(work_dir.is_dir());
 

@@ -7,14 +7,11 @@
 //! - (Unix) settings.json がリンクでも、projects が ~/.claude/projects へのリンクでなければ 1
 //! - (Unix) 用意されていれば、PATH の claude に引数をそのまま渡し、CLAUDE_CONFIG_DIR を薄い dir にし、ANTHROPIC_API_KEY などを外し、
 //!   子の終了コードで終わる。PATH に claude が無ければ 127
-//! - 既定でも登録 (claude-account add) でもない名前は 2 (tester は試験の家の登録に subscription で書く)
+//! - 既定でも登録 (claude-account add) でもない名前 (未登録の personal・work も含む) は 2 (tester は試験の家の登録に subscription で書く)
 //! - (Unix) token のアカウント token1: token のファイルが無ければ 1 と忠告。平文なら claude に CLAUDE_CODE_OAUTH_TOKEN が届く。op の参照なら
 //!   PATH の op-reason に理由・read・参照を渡して読んだ値が届き、op-reason が 75 なら 75 で claude は起きない
 //! - exe の名前が claude-account なら管理のコマンド (help token を出す・知らない名前の check は 2・素の claude の check default は ~/.claude の
 //!   ログインが無ければ 1・audit は宣言の無い token のアカウント (token1) を宣言漏れとして並べて 1)
-//! - (Unix) 宣言 (claude-tokens.json) のある既定のアカウント claude-personal は、token のファイルが無ければ 1 と宣言の忠告、あれば claude に
-//!   CLAUDE_CODE_OAUTH_TOKEN が届く。宣言の無い claude-work には token のファイルがあっても届かない。claude-account list も personal を token、
-//!   work を subscription と出す
 //! - (Unix) 起こす前に、初めての画面を済ませた印 (hasCompletedOnboarding) を `.claude.json` に入れる (claude が起きたときには入っている)。
 //!   token のアカウントは入れ、/login の資格情報 (.credentials.json) の無い subscription のアカウントには入れない。資格情報があれば、ほかのキーを
 //!   残して入れる。JSON として読めなければ触らずに 1 行知らせて起こす。token が無くて起こさないときは書かない
@@ -148,9 +145,11 @@ fn passes_arguments_and_exit_code_to_claude() {
 #[test]
 fn refuses_names_that_are_not_accounts() {
     let w = World::new();
-    let (code, _, err) = w.run_as("nosuch", &[]);
-    assert_eq!(code, 2, "{err}");
-    assert!(err.contains("claude-account add nosuch"), "{err}");
+    for name in ["nosuch", "personal", "work"] {
+        let (code, _, err) = w.run_as(name, &[]);
+        assert_eq!(code, 2, "{name}: {err}");
+        assert!(err.contains(&format!("claude-account add {name}")), "{err}");
+    }
 }
 
 #[test]
@@ -206,21 +205,19 @@ fn prepare_account(w: &World, name: &str) {
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// 宣言 (runner の手順 claude-tokens が書く claude-tokens.json) のある既定のアカウント claude-personal は、token のファイルの token を渡して
-/// 起こす (無ければ起こさずに宣言の忠告)。宣言の無い claude-work は token を渡さない (subscription)。管理のコマンドの list も同じ種類を出す
+/// 登録した personal (token) と work (subscription) がそれぞれの認証モードで起動し、`claude-account list` にも登録として並ぶ
 #[cfg(unix)]
 #[test]
-fn declared_default_account_passes_the_token() {
+fn registered_personal_and_work_accounts_launch() {
     let w = World::new();
     w.t.write(
-        "home/.local/state/dotfiles/claude-tokens.json",
-        "{\"accounts\":{\"personal\":{\"item\":null,\"label\":\"personal\"}}}\n",
+        "home/.config/claude-accounts/accounts.json",
+        "{\"version\":1,\"accounts\":{\"personal\":{\"mode\":\"token\"},\"work\":{\"mode\":\"subscription\"}}}\n",
     );
     prepare_account(&w, "personal");
     prepare_account(&w, "work");
     let (code, out, err) = w.run_as("personal", &["-p", "hi"]);
     assert_eq!((code, out.as_str()), (1, ""), "{err}");
-    assert!(err.contains("[claude.tokens.personal]"), "{err}");
     assert!(err.contains("claude-account set-token personal"), "{err}");
     w.t.write(
         "home/.config/claude-accounts/personal.env",
@@ -255,12 +252,12 @@ fn declared_default_account_passes_the_token() {
     assert_eq!(code, 0, "{out}\n{err}");
     assert!(
         out.lines()
-            .any(|l| l.starts_with("personal ") && l.contains(" token ") && l.contains("既定")),
+            .any(|l| l.starts_with("personal ") && l.contains(" token ") && l.contains("登録")),
         "{out}"
     );
     assert!(
         out.lines()
-            .any(|l| l.starts_with("work ") && l.contains(" subscription ")),
+            .any(|l| l.starts_with("work ") && l.contains(" subscription ") && l.contains("登録")),
         "{out}"
     );
 }
@@ -332,7 +329,7 @@ fn seeds_the_onboarding_flag_before_claude() {
     use std::os::unix::fs::PermissionsExt;
     let w = World::new();
     prepare_account(&w, "token1");
-    prepare_account(&w, "work");
+    prepare_account(&w, "tester");
     // PATH は fakebin だけなので、shell の組み込みだけで中身を 1 行ずつ出す
     let claude = w.t.write(
         "fakebin/claude",
@@ -360,12 +357,12 @@ fn seeds_the_onboarding_flag_before_claude() {
     );
     assert!(!err.contains("初めての画面"), "{err}");
     // subscription で /login の資格情報が無ければ入れない
-    let (code, out, err) = w.run_as("work", &[]);
+    let (code, out, err) = w.run_as("tester", &[]);
     assert_eq!((code, out.as_str()), (5, "seed: none\n"), "{err}");
-    assert!(!seeded("work").exists());
-    w.t.write("home/.claude-work/.credentials.json", "{}\n");
-    w.t.write("home/.claude-work/.claude.json", "{\"userID\":\"u1\"}");
-    let (code, out, err) = w.run_as("work", &[]);
+    assert!(!seeded("tester").exists());
+    w.t.write("home/.claude-tester/.credentials.json", "{}\n");
+    w.t.write("home/.claude-tester/.claude.json", "{\"userID\":\"u1\"}");
+    let (code, out, err) = w.run_as("tester", &[]);
     assert_eq!(code, 5, "{out}\n{err}");
     assert_eq!(
         out,

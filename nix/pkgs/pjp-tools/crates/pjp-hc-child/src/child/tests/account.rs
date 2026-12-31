@@ -1245,8 +1245,8 @@ fn windows_local_stops_with_windows_fixes_when_the_launcher_is_missing() {
     assert_eq!(r.code, FAILURE, "{}\n{}", r.out, r.err);
     for want in [
         r"子のマシン (local) に claude-work.exe がありません (PATH にも %LOCALAPPDATA%\dotfiles\bin にも無い)",
-        "dotfiles apply (手順 claude-accounts) で claude-work.exe を置く",
-        "claude-account add work --mode subscription",
+        "PowerShell で claude-account add work --mode subscription (か --mode token) を打って claude-work.exe を置く",
+        "dotfiles apply (手順 claude-accounts)",
         "  - --account default で素の claude (~/.claude) で立てる",
     ] {
         assert!(r.err.contains(want), "{want}: {}", r.err);

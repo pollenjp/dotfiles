@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# claude-personal / claude-work が使う ~/.claude-<名前>/ を、ログインだけを持つ薄い dir として用意する。
+# claude-<名前> が使う ~/.claude-<名前>/ を、ログインだけを持つ薄い dir として用意する。
 # 冪等。`setup.sh --update` でも毎回走る。
 #
 # order: 60
@@ -32,9 +32,9 @@
 # ## 何を読むか
 #
 # home-manager が置く ~/.local/state/dotfiles/claude-accounts.json
-# (nix/home/modules/claude.nix)。中身はアカウント名の配列:
+# (nix/home/modules/claude.nix)。中身はアカウント名の配列 (T3 Code 有効ホストなら ["t3"]、それ以外は []):
 #
-#   ["personal","work"]
+#   []
 #
 # 同じ一覧から claude.nix が claude-<名前> コマンドを作るので、一覧はそこにしか書かない。
 # 無ければ、この一覧を含む世代へまだ switch していないということなので、警告して exit 0 する
@@ -201,7 +201,7 @@ if [[ -n ${only} ]]; then
   accounts=("${only}")
 elif [[ ! -r ${generated} ]]; then
   warn "生成ファイルがありません: ${generated}" \
-    "claude-personal / claude-work を持つ世代へ先に home-manager switch してください。" \
+    "claude-accounts.json を持つ世代へ先に home-manager switch してください。" \
     "この手順は飛ばします。"
   exit 0
 elif ! jq -e 'type == "array" and all(.[]; type == "string")' "${generated}" >/dev/null 2>&1; then
@@ -504,6 +504,11 @@ echo
 if [[ ${warned} -eq 1 ]]; then
   echo "!! の行を確認してください。" >&2
 fi
-echo "claude-<名前> で起動し、初回は /login でそのアカウントにログインします。"
-echo "token のアカウント (claude-account add <名前> --mode token で足したものと、ホストの宣言 dotfiles.claude.tokens.<名前> で token にした既定のアカウント) は /login せず、claude-account set-token <名前> で token を入れます。"
-echo "確認: claude-account list  /  ls -l ~/.claude-<名前>  /  各セッションの /status"
+if [[ ${#accounts[@]} -eq 0 ]]; then
+  echo "既定・登録のアカウントはありません (アカウントを分けるときは claude-account add <名前> --mode subscription|token で足します)。"
+  echo "確認: claude-account list"
+else
+  echo "claude-<名前> で起動し、初回は /login でそのアカウントにログインします。"
+  echo "token のアカウント (claude-account add <名前> --mode token で足したもの) は /login せず、claude-account set-token <名前> で token を入れます。"
+  echo "確認: claude-account list  /  ls -l ~/.claude-<名前>  /  各セッションの /status"
+fi

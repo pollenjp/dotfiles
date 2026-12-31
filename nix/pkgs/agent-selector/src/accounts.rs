@@ -15,9 +15,9 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-/// Windows の既定のアカウント (runner の `steps::claude_accounts::DEFAULT_ACCOUNTS` と同じ並び。Windows には Linux の
+/// Windows の既定のアカウント (runner の `steps::claude_accounts::DEFAULT_ACCOUNTS` と同じ並びで、今は空。Windows には Linux の
 /// claude-accounts.json が無い)
-pub const WINDOWS_DEFAULT_ACCOUNTS: [&str; 2] = ["personal", "work"];
+pub const WINDOWS_DEFAULT_ACCOUNTS: &[&str] = &[];
 
 /// アカウントの名前に使えない名前 (`claude-account`・`claude-selector` のコマンドの名前。`claude-<名前>` の launcher と取り合う)
 pub const RESERVED: [&str; 2] = ["account", "selector"];

@@ -9,8 +9,8 @@
 #
 # ## アカウント
 #
-#   既定 (Nix が埋める defaults。今は personal・work)   subscription。dotfiles (package の link と bootstrap) が作る。ただし宣言
-#                                                     (dotfiles.claude.tokens.<名前>) のある既定のアカウント (Nix が埋める
+#   既定 (Nix が埋める defaults。T3 Code 有効ホストの t3 など) subscription。dotfiles (package の link と bootstrap) が作る。
+#                                                     ただし宣言 (dotfiles.claude.tokens.<名前>) のある既定のアカウント (Nix が埋める
 #                                                     tokenDefaults) は、このホストでは token
 #   登録 (claude-account add で足す)                   subscription か token。~/.config/claude-accounts/accounts.json に書く
 #   素の claude (名前 default)                         ~/.claude。宣言 (dotfiles.claude.tokens.default) のあるホストでは token、無ければ
@@ -105,6 +105,22 @@ err() {
 }
 
 usage() {
+  local defaults_line d has_tokenizable=0
+  if ((${#defaults[@]} == 0)); then
+    defaults_line='既定のアカウント: なし (必要なアカウントは claude-account add で足す)。名前は英小文字・数字で始まり、英小文字・数字・- と _ だけ (account・selector・default は使えない)。'
+  else
+    for d in ${defaults[@]+"${defaults[@]}"}; do
+      if ! is_blocked_default "${d}"; then
+        has_tokenizable=1
+        break
+      fi
+    done
+    if ((has_tokenizable)); then
+      defaults_line="既定のアカウント: ${defaults[*]} (dotfiles が作る。subscription で、ホストの宣言 dotfiles.claude.tokens.<名前> のあるものは token)。名前は英小文字・数字で始まり、英小文字・数字・- と _ だけ (account・selector・default は使えない)。"
+    else
+      defaults_line="既定のアカウント: ${defaults[*]} (dotfiles が作る。subscription)。名前は英小文字・数字で始まり、英小文字・数字・- と _ だけ (account・selector・default は使えない)。"
+    fi
+  fi
   printf '%s\n' \
     '使い方: claude-account <サブコマンド>' \
     '  add <名前> --mode subscription|token   アカウントを足す (~/.claude-<名前>・launcher claude-<名前>・登録)' \
@@ -115,7 +131,7 @@ usage() {
     '  audit                                  token の置き場の宣言と、このホストの token・入れた時刻を値を見ずに並べ、判定を出す' \
     '  help token [<名前>]                    token をこのマシンとほかのマシンに置く手順' \
     '' \
-    "既定のアカウント: ${defaults[*]} (dotfiles が作る。subscription で、ホストの宣言 dotfiles.claude.tokens.<名前> のあるものは token)。名前は英小文字・数字で始まり、英小文字・数字・- と _ だけ (account・selector・default は使えない)。" \
+    "${defaults_line}" \
     '素の claude (~/.claude) は名前 default で扱う (check default。token は宣言 dotfiles.claude.tokens.default のあるホストだけ)。' \
     '使い方の詳細は dotfiles の nix/README.md「Claude Code のアカウントを分ける」「claude の token の置き場を宣言する」。'
 }
@@ -175,7 +191,7 @@ bare_token_help() {
     "  置けたかは claude-account check ${bare_name} (0 なら使える。値は出さない)"
 }
 
-# 既定のアカウント ($1。personal・work) に token を置く手順。token で起きるのは、ホストの宣言 dotfiles.claude.tokens.<名前> のあるホストだけ
+# 既定のアカウント ($1) に token を置く手順。token で起きるのは、ホストの宣言 dotfiles.claude.tokens.<名前> のあるホストだけ
 default_token_help() {
   local n=$1 here
   if is_blocked_default "${n}"; then
@@ -249,7 +265,7 @@ bad_name() {
 
 is_default() {
   local d
-  for d in "${defaults[@]}"; do
+  for d in ${defaults[@]+"${defaults[@]}"}; do
     if [[ ${d} == "$1" ]]; then
       return 0
     fi
@@ -260,7 +276,7 @@ is_default() {
 # 既定のアカウント $1 を、このホストでは token で起こすか (宣言 dotfiles.claude.tokens.<名前> がある)
 is_token_default() {
   local d
-  for d in "${token_defaults[@]}"; do
+  for d in ${token_defaults[@]+"${token_defaults[@]}"}; do
     if [[ ${d} == "$1" ]]; then
       return 0
     fi
@@ -271,7 +287,7 @@ is_token_default() {
 # 既定のアカウント $1 が、宣言で token にできないものか (T3 Code の t3)
 is_blocked_default() {
   local d
-  for d in "${blocked_defaults[@]}"; do
+  for d in ${blocked_defaults[@]+"${blocked_defaults[@]}"}; do
     if [[ ${d} == "$1" ]]; then
       return 0
     fi
@@ -935,7 +951,7 @@ cmd_set_token() {
 cmd_list() {
   local names reg n
   (($# == 0)) || usage_err "list は引数を取りません。"
-  names=("${defaults[@]}")
+  names=(${defaults[@]+"${defaults[@]}"})
   bad_registry=0
   if ! reg=$(registry_names); then
     reg="" bad_registry=1
@@ -948,7 +964,7 @@ cmd_list() {
   done <<<"${reg}"
   state_bare
   printf '%-14s %-13s %s  %s\n' "${bare_name}" "${mode}" "素の claude" "${st_short}"
-  for n in "${names[@]}"; do
+  for n in ${names[@]+"${names[@]}"}; do
     lookup "${n}" 2>/dev/null || continue
     state "${n}"
     printf '%-14s %-13s %s  %s\n' "${n}" "${mode}" "${origin}" "${st_short}"
