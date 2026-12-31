@@ -4,6 +4,29 @@
 
 ## Unreleased
 
+## 3.1.0 — 2026-12-31
+
+**反映のときにすること**
+
+- **Linux / WSL / macOS**: `~/dotfiles/setup --self-update --update` を実行して `pjp-tools` (`pjp-mq`)・各種設定を反映してください (#742)。
+- **Windows**: PowerShell で `dotfiles --self-update apply` を実行して `win/runner`・`pjp-tools` (`pjp-mq.exe`)・`win/tofu/provider` 等を反映してください (#740, #742)。
+  - `win/tofu/provider` が更新されているため、OpenTofu を使うホストでは `dotfiles apply` 時に手順 `tofu-provider` が Provider バイナリを更新し、`.terraform.lock.hcl` も自動追従します (#740)。
+  - 既存の `claude-env` を `pilot_steps` に含めているホストは、`moved` ブロックにより `windotfiles_json_merge.claude_env[0]` から `windotfiles_json_merge.claude_settings[0]` へ無停止で移行されます (#740)。
+  - 新規 9 手順を OpenTofu 管理へ移管するホストでは、`main.tf` の `pilot_steps` に対象手順 ID と必要な変数 (`notion_profile`・`hc_core_at_logon` 等) を追記して `dotfiles check` / `dotfiles apply` を実行してください (#740)。
+- 追加の手動 migration 手順 (`migrations/*.md`) はありません (#740, #742)。
+
+**変わったこと**
+
+- **`win/tofu` の `base` モジュールへ Track B1+B2 の 9 手順を追加し、`windotfiles_release_binary` に `strip_prefix`・`symlink_policy` を実装しました (#740)。**
+  - **Go Provider (`win/tofu/provider/`)**: `windotfiles_release_binary` に optional 属性 `strip_prefix`（既定 `""`）と `symlink_policy`（既定 `"reject"` / `"skip"`）を追加し、zip 展開時に全エントリの Path Traversal・`<strip_prefix>/` 外エントリ・シンボリックリンクを事前検証するよう拡張しました。既存リソース（`cua-driver`・`cc-pages`）の後方互換を維持しつつ、ゼロコピー読み込み・ストリーム書き出し・ディレクトリ作成キャッシュおよび 500 ファイル超アーカイブ時の `deployed_files` 収束処理、ユニットテスト（`resource_release_binary_test.go`）を追加しました。
+  - **`win/tofu/modules/base/` (`supported_pilot_steps`: 40 → 49 手順)**: `agy-keybindings`・`claude-model-settings`・`claude-footer-links`・`claude-statusline`（既存 `claude-env` と単一の `windotfiles_json_merge.claude_settings[0]` へ統合し、`moved` ブロックで無停止移行）・`notion`・`op-cli`・`hc-core-at-logon`・`mupdf`・`gcloud` の 9 手順と変数バリデーション・テストを追加しました。
+  - **`win/runner/`・`win/tofu/e2e/`・CI・文書**: `win/runner/src/steps/tofu.rs` の `SUPPORTED_PILOT_STEPS`（40 → 49）と整合テスト、`agy_keybindings.rs`・`claude_statusline.rs`・`hc_core_at_logon.rs` の `LINT.IfChange`、E2E テスト（`T2`・`T3`・`T4`・`T6`・`CUSTOM`）、`.github/workflows/win-tofu{,-e2e}.yml` の `paths:`、`win/README.md` を更新しました。
+- **`pjp mq` の release 専用ワーカー周りの不具合 3 件を修正しました (#742)。**
+  - **`backend = "auto"` 時の `hc` フォールバック**: Orca 候補でも `orca_cannot` 条件（`cli != claude` または `account` 指定）に該当し、かつ `hc` が利用可能な環境では `ResolvedBackend::Hc` へフォールバックするよう変更し、`pjp mq doctor` の表示・検査も揃えました（明示的 `backend = "orca"` や `hc` 非利用環境は従来どおり `escalated`）。
+  - **`pjp.asking` 停止検知と再起動ループ防止**: `WorkerStuck::Asking(String)` を追加して hc の `pjp.asking` ラベルおよび Orca の `comment`（`答え待ち: …`）を lease 期限切れ判定より前に検知し、札を外して `escalated` へ返すよう修正しました（ワーカー端末・Orca worktree は確認用に保持）。`mirror.enabled = true` 環境でもミラーラベル解除・復活抑止・`release_breaker` オープンにより再起動ループを防ぎます。
+  - **Windows の初期 `pwsh.exe` / `powershell.exe` 判定修正**: `worker_cleanup::shell_argv_is_interactive` で、`herdr` / `hc` の CWD 同期プロンプトフック（`$global:__hc_prompt = ...`）のみが `-NoExit -Command`（または `-c`）の 1 引数として渡された場合に限り未操作の初期空シェルとして許可し、空 space リークを解消しました。
+  - 設定見本（`assets/mq.toml`・`assets/user-mq.toml`）・`nix/README.md`・単体テストを更新しました。
+
 ## 3.0.0 — 2026-12-31
 
 **反映のときにすること**
