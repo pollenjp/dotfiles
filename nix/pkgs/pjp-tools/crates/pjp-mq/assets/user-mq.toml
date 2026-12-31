@@ -87,7 +87,7 @@ idle_seconds = 600
 # [release.worker]
 # cli = "agy"              # repo と mq.host.toml が cli 未指定のときに補完する (省略時は hub.toml の [child].default_cli、それも無ければ使えるものを探す)
 # account = "work"         # claude で起こすときのアカウント (claude-account の名前。claude-work なら work)。default は素の claude で、省略時も同じ。
-#                          # Orca バックエンドではアカウントを選べず、書いてあれば起こさずに返す。
+#                          # Orca バックエンドではアカウントを選べない (backend = "auto" で hc が使えれば hc へフォールバックし、backend = "orca" 明示や hc 不在時は起こさずに返す)。
 #                          # 狭い所に書いたものが先 ([repos."owner/repo"] → [[defaults]] → ここ)。repo 側の .pjp/mq.toml には書けない
 # level = "L2"             # 性能レベル (L1〜L4)。model と effort は起こす CLI の列から引く (表は pjp agent level)。手元は下げる方だけで、書くと repo の L3 や L4 も L2 に下がる
 #                          # (省略時の既定も L2)。レベルでなく直に書くなら、level を消して次の 2 つを書く:

@@ -25,9 +25,9 @@ use crate::model::{
 };
 use crate::observe::{Contains, clean};
 use crate::release_worker::{
-    REMOTE_DEFAULT_WORKER_DIR_DISPLAY, ResolvedBackend, ResolvedHcWorker, check_given,
-    inspect_found_worker, inspect_hc_worker_with_rules, list_candidates, resolve_backend_for,
-    resolve_local_worker_dir, search_clis,
+    REMOTE_DEFAULT_WORKER_DIR_DISPLAY, ResolvedBackend, ResolvedHcWorker, auto_fell_back_to_hc,
+    check_given, inspect_found_worker, inspect_hc_worker_with_rules, list_candidates,
+    resolve_backend_for, resolve_local_worker_dir, search_clis,
 };
 use crate::store::{RepoStore, Store, new_id};
 use crate::who::{self, Me, OFF_ENV};
@@ -1777,7 +1777,7 @@ fn look_for_doctor(
         return (None, None);
     };
     let given = inspect_hc_worker_with_rules(w, origins, rules);
-    if !w.enabled || resolve_backend_for(r, w.backend, &[]) != ResolvedBackend::Hc {
+    if !w.enabled || resolve_backend_for(r, w, &[]) != ResolvedBackend::Hc {
         return (None, given);
     }
     let failed = |e: &Error| clean(e.message(), 200);
@@ -1826,7 +1826,7 @@ fn unused_account(
     const KEY: &str = "release.worker.account";
     let w = &resolved.config.release.worker;
     let picked = picked.filter(|p| p.cli != WorkerCli::Claude)?;
-    let hc = resolve_backend_for(r, w.backend, &[]) == ResolvedBackend::Hc;
+    let hc = resolve_backend_for(r, w, &[]) == ResolvedBackend::Hc;
     (hc && w.account.is_some()).then(|| {
         format!(
             "{}の {KEY} は使わない (起こす CLI が {}。アカウントは claude だけのもの)",
@@ -1857,9 +1857,13 @@ fn format_doctor_worker(
 ) -> (bool, String) {
     let w = &resolved.config.release.worker;
     let enabled_str = if w.enabled { "on" } else { "off" };
-    let resolved_backend = resolve_backend_for(r, w.backend, &[]);
+    let resolved_backend = resolve_backend_for(r, w, &[]);
     let backend_str = if w.backend == WorkerBackend::Auto {
-        format!("auto ({})", resolved_backend.name())
+        if auto_fell_back_to_hc(r, w, &[]) {
+            "auto (hc・Orca 非対応のためフォールバック)".to_owned()
+        } else {
+            format!("auto ({})", resolved_backend.name())
+        }
     } else {
         w.backend.name().to_owned()
     };
