@@ -17,7 +17,7 @@
 //! - 時間の上限は無し・電池でも起こす。task の側から core を止めるきっかけを持たせない
 //! - 見分け: 自分が置いた task かは、task の説明にある印 (`MARK`) で見る。印の無い同じ名前の task (手で作ったもの) は、置き直しも消しもしない
 //! - apply でするのは task を置く・消すことだけで、core は起こさない・止めない・立て直さない
-//! - OpenTofu の層に移せる手順 (`tofu::SUPPORTED_PILOT_STEPS`) に入れていないので、`main.tf` のあるホストでも runner が受け持つ
+//! - OpenTofu 層 (`tofu::SUPPORTED_PILOT_STEPS`) にも対応しており、`main.tf` の `pilot_steps` に含めたホストでは手順 `tofu` が受け持つ (`hc_core_at_logon` 変数で on/off)
 //! - PowerShell の本文 (`SCRIPT`) は `-EncodedCommand` で渡し、値は env で渡す (引用符と文字コードに頼らない。cc-pages と同じ)
 
 use super::cc_pages::{conhost, task_diff};
@@ -37,8 +37,10 @@ pub const CORE_EXE: &str = "Programs/herdr-core/herdr-core.exe";
 pub const TASK_PREFIX: &str = "hc-core-at-logon-";
 /// 自分が置いた task の印 (task の説明に入れる)。変えると、前に置いた task を自分のものと分からなくなる
 pub const MARK: &str = "dotfiles の runner の手順 hc-core-at-logon が置く";
+// dotfiles-ref.LINT.IfChange(hc-core-at-logon-task-description)
 /// task の説明 (`MARK` を含む)
-const DESCRIPTION: &str = "ログオンのときに hc の core を起こす (dotfiles の runner の手順 hc-core-at-logon が置く。win/README.md の「ログオンのときに hc の core を起こす」)";
+pub const DESCRIPTION: &str = "ログオンのときに hc の core を起こす (dotfiles の runner の手順 hc-core-at-logon が置く。win/README.md の「ログオンのときに hc の core を起こす」)";
+// dotfiles-ref.LINT.ThenChange(win/tofu/modules/base/locals.tf:hc-core-at-logon-task-description)
 /// task を読む・置く・消す PowerShell の待ちの上限
 const PS_SECS: u64 = 120;
 

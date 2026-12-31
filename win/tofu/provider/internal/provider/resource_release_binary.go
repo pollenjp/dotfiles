@@ -2,11 +2,13 @@ package provider
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -27,8 +29,11 @@ import (
 )
 
 const (
-	releaseMetaFilename = ".dotfiles-release-meta.json"
-	releaseMetaPrefix   = ".dotfiles-release-meta-"
+	releaseMetaFilename     = ".dotfiles-release-meta.json"
+	releaseMetaPrefix       = ".dotfiles-release-meta-"
+	symlinkPolicyReject     = "reject"
+	symlinkPolicySkip       = "skip"
+	maxTrackedDeployedFiles = 500
 )
 
 var (
@@ -52,6 +57,8 @@ type releaseBinaryModel struct {
 	InstallDir          types.String `tfsdk:"install_dir"`
 	SharedDir           types.Bool   `tfsdk:"shared_dir"`
 	ArchiveFormat       types.String `tfsdk:"archive_format"`
+	StripPrefix         types.String `tfsdk:"strip_prefix"`
+	SymlinkPolicy       types.String `tfsdk:"symlink_policy"`
 	ExpectedFiles       types.List   `tfsdk:"expected_files"`
 	ShimDir             types.String `tfsdk:"shim_dir"`
 	ShimName            types.String `tfsdk:"shim_name"`
@@ -123,6 +130,18 @@ func (r *ReleaseBinaryResource) Schema(_ context.Context, _ resource.SchemaReque
 				Computed:    true,
 				Default:     stringdefault.StaticString("zip"),
 				Description: "Artifact format: 'zip' or 'raw'.",
+			},
+			"strip_prefix": schema.StringAttribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     stringdefault.StaticString(""),
+				Description: "Optional top-level directory prefix inside a zip archive to verify and strip during extraction. When non-empty, every zip entry must stay under '<strip_prefix>/'.",
+			},
+			"symlink_policy": schema.StringAttribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     stringdefault.StaticString(symlinkPolicyReject),
+				Description: "How to handle symbolic link entries inside a zip archive: 'reject' (default, fail extraction) or 'skip' (validate entry path and omit symlinks without extracting them).",
 			},
 			"expected_files": schema.ListAttribute{
 				Optional:    true,
@@ -203,10 +222,24 @@ func (r *ReleaseBinaryResource) ModifyPlan(ctx context.Context, req resource.Mod
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	archiveFormat := ""
 	if !plan.ArchiveFormat.IsNull() && !plan.ArchiveFormat.IsUnknown() {
-		f := plan.ArchiveFormat.ValueString()
-		if f != "zip" && f != "raw" {
+		archiveFormat = plan.ArchiveFormat.ValueString()
+		if archiveFormat != "zip" && archiveFormat != "raw" {
 			resp.Diagnostics.AddError("Invalid archive_format", "archive_format must be 'zip' or 'raw'")
+		}
+	}
+	if !plan.StripPrefix.IsNull() && !plan.StripPrefix.IsUnknown() && plan.StripPrefix.ValueString() != "" {
+		if _, err := normalizeStripPrefix(plan.StripPrefix.ValueString()); err != nil {
+			resp.Diagnostics.AddError("Invalid strip_prefix", err.Error())
+		}
+		if archiveFormat != "" && archiveFormat != "zip" {
+			resp.Diagnostics.AddError("Invalid strip_prefix", "strip_prefix is only supported when archive_format is 'zip'")
+		}
+	}
+	if !plan.SymlinkPolicy.IsNull() && !plan.SymlinkPolicy.IsUnknown() {
+		if _, err := normalizeSymlinkPolicy(plan.SymlinkPolicy.ValueString()); err != nil {
+			resp.Diagnostics.AddError("Invalid symlink_policy", err.Error())
 		}
 	}
 	if !plan.SharedDir.IsNull() && !plan.SharedDir.IsUnknown() && plan.SharedDir.ValueBool() {
@@ -259,7 +292,7 @@ func (r *ReleaseBinaryResource) Create(ctx context.Context, req resource.CreateR
 		if sharedDir {
 			deployed, err = canonicalExpectedFiles(expected)
 		} else {
-			deployed, err = listDeployedFiles(installDir)
+			deployed, err = listDeployedFiles(installDir, expected)
 		}
 		if err != nil {
 			resp.Diagnostics.AddError("Scan install_dir failed", err.Error())
@@ -323,7 +356,7 @@ func (r *ReleaseBinaryResource) Read(ctx context.Context, req resource.ReadReque
 	if sharedDir {
 		deployed, err = canonicalExpectedFiles(expected)
 	} else {
-		deployed, err = listDeployedFiles(installDir)
+		deployed, err = listDeployedFiles(installDir, expected)
 	}
 	if err != nil {
 		resp.Diagnostics.AddError("Scan install_dir failed", err.Error())
@@ -471,12 +504,27 @@ func (r *ReleaseBinaryResource) deployArtifact(ctx context.Context, plan *releas
 	}
 	defer func() { _ = os.RemoveAll(stageDir) }()
 
+	stripPrefix := ""
+	if !plan.StripPrefix.IsNull() && !plan.StripPrefix.IsUnknown() {
+		stripPrefix = plan.StripPrefix.ValueString()
+	}
+	symlinkPolicy := symlinkPolicyReject
+	if !plan.SymlinkPolicy.IsNull() && !plan.SymlinkPolicy.IsUnknown() {
+		symlinkPolicy = plan.SymlinkPolicy.ValueString()
+	}
+	if _, err := normalizeSymlinkPolicy(symlinkPolicy); err != nil {
+		return nil, err
+	}
+
 	switch plan.ArchiveFormat.ValueString() {
 	case "zip":
-		if err := extractZipBytes(data, stageDir); err != nil {
+		if err := extractZipBytes(data, stageDir, stripPrefix, symlinkPolicy); err != nil {
 			return nil, err
 		}
 	case "raw":
+		if stripPrefix != "" {
+			return nil, errors.New("strip_prefix is only supported when archive_format is 'zip'")
+		}
 		targetName := plan.Name.ValueString()
 		if len(expected) > 0 {
 			targetName = expected[0]
@@ -541,7 +589,7 @@ func (r *ReleaseBinaryResource) deployArtifact(ctx context.Context, plan *releas
 		if backupDir != "" {
 			_ = os.RemoveAll(backupDir)
 		}
-		deployed, err = listDeployedFiles(installDir)
+		deployed, err = listDeployedFiles(installDir, expected)
 		if err != nil {
 			return nil, err
 		}
@@ -609,36 +657,188 @@ func fetchURLBytes(ctx context.Context, client *http.Client, rawURL string) ([]b
 	return io.ReadAll(resp.Body)
 }
 
-func extractZipBytes(data []byte, destDir string) error {
-	zr, err := zip.NewReader(strings.NewReader(string(data)), int64(len(data)))
+func normalizeStripPrefix(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	if strings.ContainsRune(raw, '\x00') || strings.Contains(raw, ":") || strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, `\`) {
+		return "", fmt.Errorf("invalid strip_prefix %q: absolute path or drive prefix not allowed", raw)
+	}
+	norm := strings.ReplaceAll(raw, `\`, "/")
+	trimmed := strings.TrimSuffix(norm, "/")
+	if trimmed == "" {
+		return "", fmt.Errorf("invalid strip_prefix %q: prefix must not be empty", raw)
+	}
+	for _, seg := range strings.Split(trimmed, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", fmt.Errorf("invalid strip_prefix %q: must not contain empty, '.', or '..' segments", raw)
+		}
+	}
+	return trimmed, nil
+}
+
+func normalizeSymlinkPolicy(raw string) (string, error) {
+	if raw == "" {
+		return symlinkPolicyReject, nil
+	}
+	switch raw {
+	case symlinkPolicyReject, symlinkPolicySkip:
+		return raw, nil
+	default:
+		return "", fmt.Errorf("invalid symlink_policy %q: must be %q or %q", raw, symlinkPolicyReject, symlinkPolicySkip)
+	}
+}
+
+func isZipSymlink(f *zip.File) bool {
+	if f.Mode()&os.ModeSymlink != 0 {
+		return true
+	}
+	return ((f.ExternalAttrs >> 16) & 0xF000) == 0xA000
+}
+
+type zipExtractItem struct {
+	file    *zip.File
+	outPath string
+}
+
+func validateZipEntry(f *zip.File, destDir, normPrefix, symlinkPolicy string) (string, bool, error) {
+	name := f.Name
+	if name == "" || strings.ContainsRune(name, '\x00') || strings.Contains(name, ":") || strings.HasPrefix(name, "/") || strings.HasPrefix(name, `\`) {
+		return "", false, fmt.Errorf("unsafe zip entry %q: path traversal or absolute path not allowed", name)
+	}
+	isSym := isZipSymlink(f)
+	norm := strings.ReplaceAll(name, `\`, "/")
+	hasTrailingSlash := strings.HasSuffix(norm, "/")
+	isDir := !isSym && (f.FileInfo().IsDir() || hasTrailingSlash)
+
+	var rel string
+	if normPrefix != "" {
+		trimmed := strings.TrimSuffix(norm, "/")
+		if trimmed == "" {
+			return "", false, fmt.Errorf("unsafe zip entry %q: empty path", name)
+		}
+		segs := strings.Split(trimmed, "/")
+		for _, seg := range segs {
+			if seg == "" || seg == "." || seg == ".." {
+				return "", false, fmt.Errorf("unsafe zip entry %q: invalid path segment %q", name, seg)
+			}
+		}
+		prefixSegs := strings.Split(normPrefix, "/")
+		if len(segs) < len(prefixSegs) {
+			return "", false, fmt.Errorf("zip entry %q is outside strip_prefix %q", name, normPrefix)
+		}
+		for i, ps := range prefixSegs {
+			if segs[i] != ps {
+				return "", false, fmt.Errorf("zip entry %q is outside strip_prefix %q", name, normPrefix)
+			}
+		}
+		if len(segs) == len(prefixSegs) {
+			if isSym {
+				if symlinkPolicy == symlinkPolicyReject {
+					return "", false, fmt.Errorf("zip entry %q is a symbolic link (rejected by symlink_policy=%q)", name, symlinkPolicy)
+				}
+				return "", true, nil
+			}
+			if isDir {
+				return "", true, nil
+			}
+			return "", false, fmt.Errorf("zip entry %q matches strip_prefix %q as a file instead of a directory", name, normPrefix)
+		}
+		rel = strings.Join(segs[len(prefixSegs):], "/")
+	} else {
+		clean := filepath.Clean(filepath.FromSlash(norm))
+		if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+			return "", false, fmt.Errorf("unsafe zip entry %q: path escapes destination directory", name)
+		}
+		if isDir {
+			if clean != "." {
+				if _, err := safeJoin(destDir, filepath.ToSlash(clean)); err != nil {
+					return "", false, fmt.Errorf("unsafe zip entry %q: %w", name, err)
+				}
+			}
+			return "", true, nil
+		}
+		rel = norm
+	}
+
+	outPath, err := safeJoin(destDir, rel)
+	if err != nil {
+		return "", false, fmt.Errorf("unsafe zip entry %q: %w", name, err)
+	}
+	if isSym {
+		if symlinkPolicy == symlinkPolicyReject {
+			return "", false, fmt.Errorf("zip entry %q is a symbolic link (rejected by symlink_policy=%q)", name, symlinkPolicy)
+		}
+		return "", true, nil
+	}
+	if isDir {
+		return "", true, nil
+	}
+	return outPath, false, nil
+}
+
+func extractZipBytes(data []byte, destDir, stripPrefix, symlinkPolicy string) error {
+	normPrefix, err := normalizeStripPrefix(stripPrefix)
+	if err != nil {
+		return err
+	}
+	policy, err := normalizeSymlinkPolicy(symlinkPolicy)
+	if err != nil {
+		return err
+	}
+
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return fmt.Errorf("open zip: %w", err)
 	}
+	if len(zr.File) == 0 {
+		return errors.New("zip archive is empty")
+	}
+
+	items := make([]zipExtractItem, 0, len(zr.File))
 	for _, f := range zr.File {
-		if f.FileInfo().IsDir() {
+		outPath, skip, err := validateZipEntry(f, destDir, normPrefix, policy)
+		if err != nil {
+			return err
+		}
+		if skip {
 			continue
 		}
-		outPath, err := safeJoin(destDir, f.Name)
-		if err != nil {
-			return fmt.Errorf("unsafe zip entry %q: %w", f.Name, err)
+		items = append(items, zipExtractItem{file: f, outPath: outPath})
+	}
+
+	createdDirs := make(map[string]struct{})
+	for _, item := range items {
+		dir := filepath.Dir(item.outPath)
+		if _, ok := createdDirs[dir]; !ok {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return err
+			}
+			createdDirs[dir] = struct{}{}
 		}
-		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
-			return err
-		}
-		rc, err := f.Open()
-		if err != nil {
-			return err
-		}
-		content, readErr := io.ReadAll(rc)
-		_ = rc.Close()
-		if readErr != nil {
-			return readErr
-		}
-		if err := os.WriteFile(outPath, content, 0o755); err != nil {
+		if err := extractSingleZipFile(item.file, item.outPath); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func extractSingleZipFile(f *zip.File, outPath string) error {
+	rc, err := f.Open()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rc.Close() }()
+
+	out, err := os.OpenFile(outPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, rc); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 func safeJoin(root, rel string) (string, error) {
@@ -867,8 +1067,9 @@ func allFilesExist(root string, rels []string) bool {
 	return true
 }
 
-func listDeployedFiles(root string) ([]string, error) {
+func listDeployedFiles(root string, expected []string) ([]string, error) {
 	var files []string
+	truncated := false
 	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -884,10 +1085,20 @@ func listDeployedFiles(root string) ([]string, error) {
 			return nil
 		}
 		files = append(files, filepath.ToSlash(rel))
+		if len(expected) > 0 && len(files) > maxTrackedDeployedFiles {
+			truncated = true
+			return fs.SkipAll
+		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	if truncated {
+		return canonicalExpectedFiles(expected)
+	}
 	sort.Strings(files)
-	return files, err
+	return files, nil
 }
 
 func listStrings(ctx context.Context, list types.List) []string {

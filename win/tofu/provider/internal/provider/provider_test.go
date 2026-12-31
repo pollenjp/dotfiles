@@ -499,6 +499,8 @@ func TestReleaseBinaryVerifyExtractShimAndDestroy(t *testing.T) {
 			"install_dir":           tftypes.NewValue(tftypes.String, installDir),
 			"shared_dir":            tftypes.NewValue(tftypes.Bool, false),
 			"archive_format":        tftypes.NewValue(tftypes.String, "zip"),
+			"strip_prefix":          tftypes.NewValue(tftypes.String, ""),
+			"symlink_policy":        tftypes.NewValue(tftypes.String, "reject"),
 			"expected_files":        tftypes.NewValue(tftypes.List{ElementType: tftypes.String}, []tftypes.Value{tftypes.NewValue(tftypes.String, "demo.exe")}),
 			"shim_dir":              tftypes.NewValue(tftypes.String, shimDir),
 			"shim_name":             tftypes.NewValue(tftypes.String, "demo.exe"),

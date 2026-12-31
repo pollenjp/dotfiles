@@ -58,13 +58,20 @@ resource "windotfiles_user_path" "orca_cli_path" {
 }
 
 # ---------------------------------------------------------------------------
-# Tier 1: 状態・設定ファイル系 (pr-assignee / claude-tokens / github-tokens / claude-t3)
+# Tier 1: 状態・設定ファイル系 (pr-assignee / notion / claude-tokens / github-tokens / claude-t3)
 # ---------------------------------------------------------------------------
 
 resource "windotfiles_managed_file" "pr_assignee" {
   count               = local.manage_pr_assignee ? 1 : 0
   path                = "${var.user_profile}\\.local\\state\\dotfiles\\pr-assignee.json"
   content             = local.pr_assignee_json
+  remove_empty_parent = true
+}
+
+resource "windotfiles_managed_file" "notion" {
+  count               = local.manage_notion ? 1 : 0
+  path                = "${var.user_profile}\\.local\\state\\dotfiles\\notion.json"
+  content             = local.notion_json
   remove_empty_parent = true
 }
 
@@ -90,7 +97,7 @@ resource "windotfiles_managed_file" "claude_t3" {
 }
 
 # ---------------------------------------------------------------------------
-# Tier 1: JSON 部分マージ系 (terminal / herdr-app-keys / t3-code-settings / claude-env)
+# Tier 1: JSON 部分マージ系 (terminal / herdr-app-keys / t3-code-settings / agy-keybindings / claude-*)
 # ---------------------------------------------------------------------------
 
 resource "windotfiles_json_merge" "terminal" {
@@ -116,10 +123,22 @@ resource "windotfiles_json_merge" "t3_code_settings" {
   depends_on = [windotfiles_managed_file.claude_t3]
 }
 
-resource "windotfiles_json_merge" "claude_env" {
-  count             = local.manage_claude_env ? 1 : 0
+resource "windotfiles_json_merge" "agy_keybindings" {
+  count             = local.manage_agy_keybindings ? 1 : 0
+  path              = local.agy_keybindings_path
+  managed_json      = local.agy_keybindings_managed_json
+  create_if_missing = true
+}
+
+moved {
+  from = windotfiles_json_merge.claude_env[0]
+  to   = windotfiles_json_merge.claude_settings[0]
+}
+
+resource "windotfiles_json_merge" "claude_settings" {
+  count             = local.manage_claude_settings ? 1 : 0
   path              = "${var.user_profile}\\.claude\\settings.json"
-  managed_json      = local.claude_env_managed_json
+  managed_json      = local.claude_settings_managed_json
   create_if_missing = true
 }
 
@@ -235,6 +254,79 @@ resource "windotfiles_scheduled_task" "cc_pages" {
   enabled                         = true
 
   depends_on = [windotfiles_release_binary.cc_pages]
+}
+
+# ---------------------------------------------------------------------------
+# Tier 2: スケジュールタスク (hc-core-at-logon)
+# ---------------------------------------------------------------------------
+
+resource "windotfiles_scheduled_task" "hc_core_at_logon" {
+  count                           = local.manage_hc_core_at_logon && var.hc_core_at_logon ? 1 : 0
+  task_name                       = var.hc_core_at_logon_task_name
+  append_user_sid                 = true
+  task_path                       = "\\"
+  execute                         = "${var.system_root}\\System32\\conhost.exe"
+  arguments                       = "--headless \"${var.local_app_data}\\Programs\\herdr-core\\herdr-core.exe\" server start"
+  working_dir                     = var.user_profile
+  trigger_type                    = "logon"
+  multiple_instances              = "IgnoreNew"
+  execution_time_limit            = "PT0S"
+  hidden                          = true
+  priority                        = 4
+  allow_start_if_on_batteries     = true
+  dont_stop_if_going_on_batteries = true
+  description                     = local.hc_core_at_logon_task_description
+  enabled                         = true
+}
+
+# ---------------------------------------------------------------------------
+# Tier 2: Release zip + strip_prefix + ユーザー PATH (mupdf / gcloud)
+# ---------------------------------------------------------------------------
+
+resource "windotfiles_release_binary" "mupdf" {
+  count          = local.manage_mupdf ? 1 : 0
+  name           = "mupdf"
+  version        = local.mupdf_effective_version
+  url            = local.mupdf_zip_url
+  sha256         = local.mupdf_effective_sha256
+  install_dir    = local.mupdf_install_dir
+  archive_format = "zip"
+  strip_prefix   = local.mupdf_strip_prefix
+  symlink_policy = "reject"
+  expected_files = ["mutool.exe"]
+}
+
+resource "windotfiles_user_path" "mupdf" {
+  count    = local.manage_mupdf ? 1 : 0
+  entry    = windotfiles_release_binary.mupdf[0].install_dir
+  position = "append"
+}
+
+resource "windotfiles_release_binary" "gcloud" {
+  count          = local.manage_gcloud ? 1 : 0
+  name           = "gcloud"
+  version        = local.gcloud_effective_version
+  url            = local.gcloud_zip_url
+  sha256         = local.gcloud_effective_sha256
+  install_dir    = local.gcloud_install_dir
+  archive_format = "zip"
+  strip_prefix   = local.gcloud_strip_prefix
+  symlink_policy = "skip"
+  expected_files = [
+    "VERSION",
+    "properties",
+    "bin/gcloud.cmd",
+    "bin/gcloud.ps1",
+    "bin/bq.cmd",
+    "bin/gsutil.cmd",
+    "platform/bundledpython/python.exe",
+  ]
+}
+
+resource "windotfiles_user_path" "gcloud" {
+  count    = local.manage_gcloud ? 1 : 0
+  entry    = "${windotfiles_release_binary.gcloud[0].install_dir}\\bin"
+  position = "append"
 }
 
 # ---------------------------------------------------------------------------

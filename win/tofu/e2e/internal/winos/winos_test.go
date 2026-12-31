@@ -22,12 +22,12 @@ func TestPathHelpers(t *testing.T) {
 }
 
 func TestParseScheduledTaskJSON(t *testing.T) {
-	raw := "\uFEFF" + `{"found":true,"task_name":"cc-pages-serve-S-1-5-21-1","task_path":"\\","execute":"C:\\Windows\\System32\\conhost.exe","arguments":"--headless","description":"desc","enabled":true,"hidden":true,"trigger_count":2}`
+	raw := "\uFEFF" + `{"found":true,"task_name":"cc-pages-serve-S-1-5-21-1","task_path":"\\","execute":"C:\\Windows\\System32\\conhost.exe","arguments":"--headless","working_dir":"C:\\Users\\example","description":"desc","enabled":true,"hidden":true,"priority":4,"trigger_count":2}`
 	info, found, err := ParseScheduledTaskJSON(raw)
 	if err != nil {
 		t.Fatalf("ParseScheduledTaskJSON: %v", err)
 	}
-	if !found || info.TaskName != "cc-pages-serve-S-1-5-21-1" || !info.Hidden || info.TriggerCnt != 2 {
+	if !found || info.TaskName != "cc-pages-serve-S-1-5-21-1" || info.WorkingDir != `C:\Users\example` || !info.Hidden || info.Priority != 4 || info.TriggerCnt != 2 {
 		t.Fatalf("unexpected parsed task: %+v", info)
 	}
 }

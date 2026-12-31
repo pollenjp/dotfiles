@@ -84,8 +84,8 @@ func TestLoadSupportedPilotStepsMatchesRepo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSupportedPilotSteps: %v", err)
 	}
-	if len(steps) < 40 {
-		t.Fatalf("expected at least 40 supported_pilot_steps, got %d: %v", len(steps), steps)
+	if len(steps) < 49 {
+		t.Fatalf("expected at least 49 supported_pilot_steps, got %d: %v", len(steps), steps)
 	}
 	groups, err := LoadGroups(root)
 	if err != nil {
@@ -141,7 +141,7 @@ func TestLoadProviderVersionAndPins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadPins: %v", err)
 	}
-	for _, tool := range []string{"opentofu", "cua-driver", "cc-pages", "ask-reason", "link-picker", "pjpd", "fzf", "ghq", "thorium", "agy"} {
+	for _, tool := range []string{"opentofu", "cua-driver", "cc-pages", "ask-reason", "link-picker", "pjpd", "fzf", "ghq", "thorium", "agy", "mupdf", "gcloud"} {
 		spec, ok := pins.Tools[tool]
 		if !ok || spec.Version == "" {
 			t.Errorf("win/pins.json missing version for %q", tool)
@@ -155,8 +155,8 @@ func TestRequiredToolsExpandsTransitiveDependencies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadGroups: %v", err)
 	}
-	tools := RequiredToolsForSteps([]string{"agy", "orca-settings", "op-reason-skill", "treesize"}, groups)
-	for _, want := range []string{"windowsAgy", "windowsChrome", "windowsOrca", "onePassword", "windowsClaudeCode", "windowsTreeSize"} {
+	tools := RequiredToolsForSteps([]string{"agy-keybindings", "orca-settings", "op-cli", "mupdf", "gcloud", "treesize"}, groups)
+	for _, want := range []string{"windowsAgy", "windowsChrome", "windowsOrca", "onePassword", "windowsMupdf", "windowsGcloud", "windowsTreeSize"} {
 		if !tools[want] {
 			t.Errorf("expected tool %q to be enabled, got %v", want, tools)
 		}
@@ -221,6 +221,7 @@ func TestParseCasesAndValidation(t *testing.T) {
 		{"-repo", root, "-shell", "cmd"},
 		{"-repo", root, "-pilot-steps", "fzf", "-winget-mode", "skip"},
 		{"-repo", root, "-pilot-steps", "treesize", "-winget-mode", "skip"},
+		{"-repo", root, "-pilot-steps", "op-cli", "-winget-mode", "skip"},
 		{"-repo", root, "-pilot-steps", "vscode"},
 		{"-repo", root, "unexpected-positional"},
 	}

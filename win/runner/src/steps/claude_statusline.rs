@@ -16,6 +16,7 @@ use crate::hooks::statusline::port_arg;
 use crate::ojson::OValue;
 use crate::report::Kind;
 
+// dotfiles-ref.LINT.IfChange(claude-statusline-command)
 /// settings.json の `statusLine.command` (port を書かないホスト)
 pub const COMMAND: &str = "~/.claude/hooks/dotfiles-claude.exe claude-statusline";
 
@@ -23,6 +24,7 @@ pub const COMMAND: &str = "~/.claude/hooks/dotfiles-claude.exe claude-statusline
 pub fn command(port: Option<u16>) -> String {
     format!("{COMMAND}{}", port_arg(port))
 }
+// dotfiles-ref.LINT.ThenChange(win/tofu/modules/base/locals.tf:claude-statusline-command)
 
 pub struct ClaudeStatusline;
 
