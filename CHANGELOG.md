@@ -4,6 +4,29 @@
 
 ## Unreleased
 
+## 3.0.0 — 2026-12-31
+
+**反映のときにすること**
+
+- **Linux / WSL / macOS**: `~/dotfiles/setup --self-update --update` を実行して `pjp-tools`・`claude-account`・`agent-selector`・各種設定を反映してください (#734, #739)。
+- **Windows**: PowerShell で `dotfiles --self-update apply` を実行して `win/runner`・`pjp-tools` (`pjp-child.exe`)・`agent-selector` 等を反映してください (#734, #739)。`pjp child rm-worktree` の既存 Orca Quick Commands 設定の変更は不要です (#739)。
+- **追加の手動 migration 手順 (`migrations/20261230-drop-default-claude-accounts.md`、`id: 20261230-drop-default-claude-accounts`、`post-apply` / `confirm`)** (#734):
+  - この版から、Linux・Windows ともに Claude Code の既定アカウント `personal`・`work` の自動生成が廃止されました（後方互換性のない変更。Linux の `dotfiles.t3Code.enable = true` 時の `t3` と、素の `claude` / `dotfiles.claude.tokens.default` は維持）。
+  - 旧既定アカウントの残骸（`~/.claude-{personal,work}`、`~/.config/claude-accounts/{personal,work}.env`、Windows の `%LOCALAPPDATA%\dotfiles\bin\claude-{personal,work}.exe`）があるホストでは、通常 apply 後に [`migrations/20261230-drop-default-claude-accounts.md`](migrations/20261230-drop-default-claude-accounts.md) に沿って以下を実施してください。
+    1. `claude-account list` と `claude-account audit` で登録状況と token を確認する。
+    2. 引き続き使うアカウントを `claude-account add <名前> --mode subscription|token` で登録する（既存の `~/.claude-<名前>` のログイン・履歴と `.env` は保持されます）。
+    3. 不要になった旧既定アカウントの残骸を `claude-account remove personal --purge` / `claude-account remove work --purge` で片付け、不要な `dotfiles.claude.tokens.{personal,work}` / `[claude.tokens.{personal,work}]` の宣言があればホスト定義から外す。
+
+**変わったこと**
+
+- **破壊的変更: Claude Code の既定アカウント `personal`・`work` の自動生成を Linux・Windows・`agent-selector` から廃止し、必要なアカウントをマシンごとに `claude-account add <名前> --mode subscription|token` で明示登録する形へ移行しました (#734)。**
+  - **Linux (`nix/`)**: `nix/home/modules/claude.nix` の既定 `accounts` を `lib.optional config.dotfiles.t3Code.enable "t3"` のみに変更し（通常ホストは `[]`、T3 Code 有効ホストは `["t3"]`）、素の `claude` (`dotfiles.claude.tokens.default` / `bareToken` ラッパー) と `blockedDefaults` は維持しました。`nix/pkgs/claude-account/claude-account.sh`・`nix/scripts/bootstrap-claude-accounts.sh` を既定アカウント 0 件でも安全に動作し `personal`・`work` を通常アカウントとして登録・削除できるよう調整し、`nix/home/options.nix`・`nix/lib/{claude-tokens,groups}.nix`・`nix/groups.md`・`nix/files/claude/hooks/nix-managed-guard.sh`・`nix/scripts/bootstrap-claude-plugins.sh`・ホスト登録 skill を新仕様へ更新しました。
+  - **Windows runner・`agent-selector`・`pjp-tools`**: `win/runner/src/steps/claude_accounts.rs` の `DEFAULT_ACCOUNTS` と `nix/pkgs/agent-selector/src/accounts.rs` の `WINDOWS_DEFAULT_ACCOUNTS` を空スライス `&[]` に変更しました。アカウント 0 件でも `claude-account.exe` の配置と PATH 登録を UAC なしで行い、`win/runner/src/accounts.rs`・`account_cli.rs` で `remove --purge` による未登録の旧 `claude-<名前>.exe` 掃除に対応しました。`nix/pkgs/pjp-tools/crates/pjp-hc-child/src/child/account.rs` の Windows 向け案内文も更新しました。
+  - **テスト・文書・migration**: Nix・`win/runner`・`agent-selector`・`pjp-tools` の各テストと `nix/README.md`・`win/README.md` を更新し、既存ホスト向けの post-apply 手順として `migrations/20261230-drop-default-claude-accounts.md` を追加しました。
+- **`pjp child rm-worktree` の削除確認を `yes` 入力から空 Enter のみに変更しました (#739)。**
+  - `nix/pkgs/pjp-tools/crates/pjp-hc-child/src/orca/rm.rs`: 削除確認プロンプトを `消すなら Enter (ほかを打って Enter か Ctrl+C で止める): ` に変更し、`Runner::read_line()` が `Some(answer)` かつ `answer.trim().is_empty()` のときだけ削除へ進み、`None` (EOF) および 1 文字以上の入力 (`y`・`yes`・`n`・`no`・誤打鍵など) では「止めた (消していない)」を出して終了コード 0 で中止するようにしました。モジュールコメントと `USAGE` も更新しました。
+  - `nix/pkgs/pjp-tools/crates/pjp-hc-child/src/orca/tests.rs`・`src/hc.rs`・`win/README.md`: 空 Enter (`\r\n` / `\n`) での実行と文字入力・EOF での中止を検証する単体テスト、`Runner::read_line` の doc コメント、および `win/README.md` の「Orca の Ctrl+Q で worktree を消す」の手順を更新しました。
+
 ## 2.18.0 — 2026-12-31
 
 **反映のときにすること**
