@@ -57,6 +57,9 @@ func runCustom(ctx context.Context, c *CaseContext) error {
 		if slices.Contains(steps, "cc-pages") && sid != "" {
 			_ = winos.DeleteScheduledTask(context.Background(), c.Suite.ShellExe, `\`, "cc-pages-serve-"+sid)
 		}
+		if slices.Contains(steps, "hc-core-at-logon") && sid != "" {
+			_ = winos.DeleteScheduledTask(context.Background(), c.Suite.ShellExe, `\`, "hc-core-at-logon-"+sid)
+		}
 		_ = winos.StopProcessesUnderDir(context.Background(), c.Suite.ShellExe, c.CaseDir)
 		// Cleanup any newly installed per-user MSIs if teardown failed mid-way.
 		if after, lErr := winos.ListInstalledMSIs(); lErr == nil {
@@ -133,6 +136,8 @@ func runCustom(ctx context.Context, c *CaseContext) error {
 	}
 
 	assignee := "example-user"
+	notionProf := "personal"
+	hcLogon := slices.Contains(steps, "hc-core-at-logon")
 	spec := tfgen.MainTFSpec{
 		Group:      "minimum",
 		Tools:      tools,
@@ -144,6 +149,8 @@ func runCustom(ctx context.Context, c *CaseContext) error {
 		GithubTokens: map[string]tfgen.GithubTokenDecl{
 			"github.com": {Account: "example-user", Label: "example"},
 		},
+		NotionProfile: &notionProf,
+		HcCoreAtLogon: &hcLogon,
 	}
 	if err := c.WriteMainTF("", spec); err != nil {
 		return err

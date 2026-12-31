@@ -234,3 +234,84 @@ variable "cc_pages_task_name" {
   default     = "cc-pages-serve"
   description = "Scheduled task name prefix for cc-pages serve under root folder '\\' (current user SID is appended as '<name>-<SID>')."
 }
+
+variable "notion_profile" {
+  type        = string
+  default     = null
+  nullable    = true
+  description = "Default Notion profile name ([notion] profile) written to notion.json when pilot_steps includes notion."
+
+  validation {
+    condition = (
+      var.notion_profile == null
+      ? true
+      : can(regex("^[a-z0-9][a-z0-9_-]*$", var.notion_profile))
+    )
+    error_message = "notion_profile must be null or match ^[a-z0-9][a-z0-9_-]*$ (profile name in profiles.toml)."
+  }
+}
+
+variable "notion_routes" {
+  type        = map(string)
+  default     = {}
+  description = "Per-host Notion routing overrides ([notion.routes], e.g. { \"owner/*\" = \"profile\" }) written to notion.json."
+}
+
+variable "notion_override" {
+  type        = any
+  default     = {}
+  description = "Per-profile Notion setting overrides ([notion.override.<profile>]) written to notion.json (must be a map/object)."
+
+  validation {
+    condition     = var.notion_override != null && can(keys(var.notion_override))
+    error_message = "notion_override must be an object/map (e.g. {} or { work = { devTracker = { linkFromRepo = true } } })."
+  }
+}
+
+variable "hc_core_at_logon" {
+  type        = bool
+  default     = false
+  description = "Whether to register the hc-core-at-logon scheduled task ([herdr] coreAtLogon) when pilot_steps includes hc-core-at-logon."
+}
+
+variable "hc_core_at_logon_task_name" {
+  type        = string
+  default     = "hc-core-at-logon"
+  description = "Scheduled task name prefix for hc-core-at-logon under root folder '\\' (current user SID is appended as '<name>-<SID>')."
+}
+
+variable "mupdf_version" {
+  type        = string
+  default     = ""
+  description = "Optional override MuPDF version when pilot_steps includes mupdf (defaults to pinned version in win/pins.json)."
+}
+
+variable "mupdf_sha256" {
+  type        = string
+  default     = ""
+  description = "Optional override MuPDF zip SHA-256 (defaults to pinned SHA-256 in win/pins.json)."
+}
+
+variable "mupdf_url" {
+  type        = string
+  default     = ""
+  description = "Optional override URL for MuPDF release zip (defaults to upstream release URL)."
+}
+
+variable "gcloud_version" {
+  type        = string
+  default     = ""
+  description = "Optional override Google Cloud CLI version when pilot_steps includes gcloud (defaults to pinned version in win/pins.json)."
+}
+
+variable "gcloud_sha256" {
+  type        = string
+  default     = ""
+  description = "Optional override Google Cloud CLI zip SHA-256 (defaults to pinned SHA-256 in win/pins.json)."
+}
+
+variable "gcloud_url" {
+  type        = string
+  default     = ""
+  description = "Optional override URL for Google Cloud CLI bundled-python zip (defaults to upstream GCS URL)."
+}

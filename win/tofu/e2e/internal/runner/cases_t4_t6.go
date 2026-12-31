@@ -1,8 +1,13 @@
 package runner
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,13 +19,70 @@ import (
 	"github.com/pollenjp/dotfiles/win/tofu/e2e/internal/winos"
 )
 
-// T4: Release バイナリ + Scheduled Task (cua-driver & cc-pages)
+type testZipEntry struct {
+	name      string
+	body      string
+	isDir     bool
+	isSymlink bool
+}
+
+func localFileURL(p string) string {
+	slashed := strings.ReplaceAll(p, `\`, "/")
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	u := url.URL{Scheme: "file", Path: slashed}
+	return u.String()
+}
+
+func writeLocalTestZip(zipPath string, entries []testZipEntry) (string, string, error) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, e := range entries {
+		hdr := &zip.FileHeader{
+			Name:   e.name,
+			Method: zip.Deflate,
+		}
+		switch {
+		case e.isSymlink:
+			hdr.SetMode(os.ModeSymlink | 0o777)
+		case e.isDir:
+			hdr.SetMode(os.ModeDir | 0o755)
+		default:
+			hdr.SetMode(0o644)
+		}
+		w, err := zw.CreateHeader(hdr)
+		if err != nil {
+			return "", "", err
+		}
+		if !e.isDir {
+			if _, err := w.Write([]byte(e.body)); err != nil {
+				return "", "", err
+			}
+		}
+	}
+	if err := zw.Close(); err != nil {
+		return "", "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(zipPath), 0o755); err != nil {
+		return "", "", err
+	}
+	data := buf.Bytes()
+	if err := os.WriteFile(zipPath, data, 0o644); err != nil {
+		return "", "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), localFileURL(zipPath), nil
+}
+
+// T4: Release バイナリ + Scheduled Task (cua-driver / cc-pages / hc-core-at-logon / mupdf / gcloud)
 func runT4(ctx context.Context, c *CaseContext) error {
 	sid, err := winos.CurrentUserSID()
 	if err != nil {
 		return fmt.Errorf("get current user SID: %w", err)
 	}
 	taskName := "cc-pages-serve-" + sid
+	hcTaskName := "hc-core-at-logon-" + sid
 
 	snap, err := winos.SnapshotHKCU([]winos.RegKeySpec{
 		{KeyPath: "Environment", ValueName: "Path"},
@@ -30,6 +92,7 @@ func runT4(ctx context.Context, c *CaseContext) error {
 	}
 	defer func() {
 		_ = winos.DeleteScheduledTask(context.Background(), c.Suite.ShellExe, `\`, taskName)
+		_ = winos.DeleteScheduledTask(context.Background(), c.Suite.ShellExe, `\`, hcTaskName)
 		_ = winos.StopProcessesUnderDir(context.Background(), c.Suite.ShellExe, c.CaseDir)
 		if rErr := winos.RestoreHKCU(snap); rErr != nil {
 			c.Logf("cleanup warning: restore HKCU Path: %v", rErr)
@@ -46,20 +109,59 @@ func runT4(ctx context.Context, c *CaseContext) error {
 		return err
 	}
 
+	// Build deterministic local strip_prefix zip fixtures for mupdf and gcloud (including a
+	// Unix symlink entry inside gcloud to verify symlink_policy = "skip" on real Windows).
+	mupdfVer := c.Suite.Opts.Pins.Tools["mupdf"].Version
+	mupdfPrefix := "mupdf-" + mupdfVer + "-windows"
+	mupdfSHA, mupdfURL, err := writeLocalTestZip(filepath.Join(c.CaseDir, "fixtures", "mupdf.zip"), []testZipEntry{
+		{name: mupdfPrefix + "/", isDir: true},
+		{name: mupdfPrefix + "/mutool.exe", body: "stub-mutool-binary"},
+		{name: mupdfPrefix + "/README.txt", body: "stub-mupdf-readme"},
+	})
+	if err != nil {
+		return fmt.Errorf("build local mupdf fixture zip: %w", err)
+	}
+
+	gcloudVer := c.Suite.Opts.Pins.Tools["gcloud"].Version
+	gcloudSHA, gcloudURL, err := writeLocalTestZip(filepath.Join(c.CaseDir, "fixtures", "gcloud.zip"), []testZipEntry{
+		{name: "google-cloud-sdk/", isDir: true},
+		{name: "google-cloud-sdk/VERSION", body: gcloudVer + "\n"},
+		{name: "google-cloud-sdk/properties", body: "[core]\ndisable_usage_reporting = True\n"},
+		{name: "google-cloud-sdk/bin/gcloud.cmd", body: "@echo off\r\n"},
+		{name: "google-cloud-sdk/bin/gcloud.ps1", body: "# stub\n"},
+		{name: "google-cloud-sdk/bin/bq.cmd", body: "@echo off\r\n"},
+		{name: "google-cloud-sdk/bin/gsutil.cmd", body: "@echo off\r\n"},
+		{name: "google-cloud-sdk/platform/bundledpython/python.exe", body: "stub-python"},
+		{name: "google-cloud-sdk/lib/skip-link", body: "../VERSION", isSymlink: true},
+	})
+	if err != nil {
+		return fmt.Errorf("build local gcloud fixture zip: %w", err)
+	}
+
 	tools := map[string]bool{
 		"windowsCuaDriver": true,
 		"windowsCcPages":   true,
+		"windowsMupdf":     true,
+		"windowsGcloud":    true,
 	}
 	if err := c.WriteHostTOML("minimum", tools); err != nil {
 		return err
 	}
 
 	port := 18777
+	hcLogon := true
 	spec := tfgen.MainTFSpec{
-		Group:       "minimum",
-		Tools:       tools,
-		PilotSteps:  []string{"cua-driver", "cc-pages"},
-		CcPagesPort: &port,
+		Group:         "minimum",
+		Tools:         tools,
+		PilotSteps:    []string{"cua-driver", "cc-pages", "hc-core-at-logon", "mupdf", "gcloud"},
+		CcPagesPort:   &port,
+		HcCoreAtLogon: &hcLogon,
+		MupdfVersion:  mupdfVer,
+		MupdfSHA256:   mupdfSHA,
+		MupdfURL:      mupdfURL,
+		GcloudVersion: gcloudVer,
+		GcloudSHA256:  gcloudSHA,
+		GcloudURL:     gcloudURL,
 	}
 	if err := c.WriteMainTF("", spec); err != nil {
 		return err
@@ -117,12 +219,42 @@ func runT4(ctx context.Context, c *CaseContext) error {
 		return detailErr(fmt.Sprintf("unexpected cc-pages config.toml (data=%q)", string(b)), err)
 	}
 
+	mupdfDir := filepath.Join(c.LocalAppData, "Programs", "mupdf")
+	if got, err := os.ReadFile(filepath.Join(mupdfDir, "mutool.exe")); err != nil || string(got) != "stub-mutool-binary" {
+		return detailErr(fmt.Sprintf("mupdf stripped mutool.exe mismatch (data=%q)", string(got)), err)
+	}
+	if _, err := os.Stat(filepath.Join(mupdfDir, mupdfPrefix)); !os.IsNotExist(err) {
+		return fmt.Errorf("mupdf strip_prefix dir %s should not exist under %s", mupdfPrefix, mupdfDir)
+	}
+
+	gcloudDir := filepath.Join(c.LocalAppData, "Programs", "google-cloud-sdk")
+	gcloudBinDir := filepath.Join(gcloudDir, "bin")
+	for _, rel := range []string{
+		"VERSION",
+		"properties",
+		filepath.Join("bin", "gcloud.cmd"),
+		filepath.Join("bin", "gcloud.ps1"),
+		filepath.Join("bin", "bq.cmd"),
+		filepath.Join("bin", "gsutil.cmd"),
+		filepath.Join("platform", "bundledpython", "python.exe"),
+	} {
+		if _, err := os.Stat(filepath.Join(gcloudDir, rel)); err != nil {
+			return fmt.Errorf("gcloud missing expected stripped file %s: %w", rel, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(gcloudDir, "google-cloud-sdk")); !os.IsNotExist(err) {
+		return fmt.Errorf("gcloud strip_prefix dir google-cloud-sdk should not exist under %s", gcloudDir)
+	}
+	if _, err := os.Lstat(filepath.Join(gcloudDir, "lib", "skip-link")); !os.IsNotExist(err) {
+		return fmt.Errorf("gcloud symlink entry lib/skip-link should have been skipped")
+	}
+
 	pathVal, err := winos.GetHKCUValue("Environment", "Path")
 	if err != nil {
 		return err
 	}
-	if !winos.PathContains(pathVal.Value, cuaDir) || !winos.PathContains(pathVal.Value, binDir) {
-		return fmt.Errorf("expected cua-driver and dotfiles\\bin in HKCU Path (%q)", pathVal.Value)
+	if !winos.PathContains(pathVal.Value, cuaDir) || !winos.PathContains(pathVal.Value, binDir) || !winos.PathContains(pathVal.Value, mupdfDir) || !winos.PathContains(pathVal.Value, gcloudBinDir) {
+		return fmt.Errorf("expected cua-driver, dotfiles\\bin, mupdf, and gcloud\\bin in HKCU Path (%q)", pathVal.Value)
 	}
 
 	taskInfo, found, err := winos.GetScheduledTask(ctx, c.Suite.ShellExe, `\`, taskName)
@@ -132,7 +264,19 @@ func runT4(ctx context.Context, c *CaseContext) error {
 	if !taskInfo.Enabled || !taskInfo.Hidden || !strings.Contains(strings.ToLower(taskInfo.Execute), "conhost.exe") || !strings.Contains(strings.ToLower(taskInfo.Arguments), "cc-pages.exe") || taskInfo.TriggerCnt < 2 {
 		return fmt.Errorf("unexpected scheduled task spec: %+v", taskInfo)
 	}
-	c.AssertOK("cua-driver and cc-pages installed (shared_dir coexistence + \\" + taskName + " registered)")
+
+	hcTaskInfo, hcFound, err := winos.GetScheduledTask(ctx, c.Suite.ShellExe, `\`, hcTaskName)
+	if err != nil || !hcFound {
+		return detailErr(fmt.Sprintf("expected scheduled task \\%s to exist (found=%v)", hcTaskName, hcFound), err)
+	}
+	if !hcTaskInfo.Enabled || !hcTaskInfo.Hidden || hcTaskInfo.Priority != 4 || hcTaskInfo.TriggerCnt != 1 ||
+		!strings.Contains(strings.ToLower(hcTaskInfo.Execute), "conhost.exe") ||
+		!strings.Contains(strings.ToLower(hcTaskInfo.Arguments), "herdr-core.exe") ||
+		!strings.Contains(hcTaskInfo.Arguments, "server start") ||
+		!strings.EqualFold(strings.TrimRight(hcTaskInfo.WorkingDir, `\`), strings.TrimRight(c.HomeDir, `\`)) {
+		return fmt.Errorf("unexpected hc-core-at-logon scheduled task spec: %+v", hcTaskInfo)
+	}
+	c.AssertOK("cua-driver, cc-pages, hc-core-at-logon, mupdf (strip_prefix), and gcloud (strip_prefix + symlink skip) installed and verified")
 
 	// 2. PS5.1 non-hang idempotency check (bounded timeout 2m)
 	chkRes, err := c.RunDotfiles(ctx, 2*time.Minute, nil,
@@ -180,14 +324,23 @@ func runT4(ctx context.Context, c *CaseContext) error {
 	if _, stillFound, err := winos.GetScheduledTask(ctx, c.Suite.ShellExe, `\`, taskName); err != nil || stillFound {
 		return detailErr(fmt.Sprintf("expected scheduled task \\%s unregistered (found=%v)", taskName, stillFound), err)
 	}
+	if _, stillFound, err := winos.GetScheduledTask(ctx, c.Suite.ShellExe, `\`, hcTaskName); err != nil || stillFound {
+		return detailErr(fmt.Sprintf("expected scheduled task \\%s unregistered (found=%v)", hcTaskName, stillFound), err)
+	}
+	if _, err := os.Stat(mupdfDir); err == nil {
+		return fmt.Errorf("expected mupdf dir %s removed", mupdfDir)
+	}
+	if _, err := os.Stat(gcloudDir); err == nil {
+		return fmt.Errorf("expected gcloud dir %s removed", gcloudDir)
+	}
 	pathAfter, err := winos.GetHKCUValue("Environment", "Path")
 	if err != nil {
 		return err
 	}
-	if winos.PathContains(pathAfter.Value, cuaDir) || winos.PathContains(pathAfter.Value, binDir) {
-		return fmt.Errorf("expected cua-driver and dotfiles\\bin removed from HKCU Path (%q)", pathAfter.Value)
+	if winos.PathContains(pathAfter.Value, cuaDir) || winos.PathContains(pathAfter.Value, binDir) || winos.PathContains(pathAfter.Value, mupdfDir) || winos.PathContains(pathAfter.Value, gcloudBinDir) {
+		return fmt.Errorf("expected cua-driver, dotfiles\\bin, mupdf, and gcloud\\bin removed from HKCU Path (%q)", pathAfter.Value)
 	}
-	c.AssertOK("teardown removed cua-driver, cc-pages binary/task/PATH while preserving sibling file in dotfiles\\bin")
+	c.AssertOK("teardown removed cua-driver, cc-pages, hc-core-at-logon, mupdf, gcloud binaries/tasks/PATH while preserving sibling file")
 	return nil
 }
 
@@ -393,6 +546,7 @@ func runT6Stub(ctx context.Context, c *CaseContext) error {
 		"windowsAgy":      true,
 		"windowsChrome":   true, // required by windowsAgy in groups.json
 		"windowsTreeSize": true,
+		"onePassword":     true,
 	}
 	if err := c.WriteHostTOML("minimum", tools); err != nil {
 		return err
@@ -400,7 +554,7 @@ func runT6Stub(ctx context.Context, c *CaseContext) error {
 	spec := tfgen.MainTFSpec{
 		Group:      "minimum",
 		Tools:      tools,
-		PilotSteps: []string{"fzf", "ghq", "thorium", "agy", "treesize"},
+		PilotSteps: []string{"fzf", "ghq", "thorium", "agy", "treesize", "op-cli"},
 	}
 	if err := c.WriteMainTF("", spec); err != nil {
 		return err
@@ -431,6 +585,7 @@ func runT6Stub(ctx context.Context, c *CaseContext) error {
 		`module.base.windotfiles_winget_package.packages["thorium"]`:  "installed",
 		`module.base.windotfiles_winget_package.packages["agy"]`:      "installed",
 		`module.base.windotfiles_winget_package.packages["treesize"]`: "installed",
+		`module.base.windotfiles_winget_package.packages["op-cli"]`:   "installed",
 	}
 	for addr, wantOrigin := range wantOrigins {
 		if got := originByAddr[addr]; got != wantOrigin {
@@ -451,6 +606,7 @@ func runT6Stub(ctx context.Context, c *CaseContext) error {
 		{thoriumPin.PackageID, thoriumPin.Version},
 		{agyPin.PackageID, agyPin.Version},
 		{"JAMSoftware.TreeSize.Free", wingetstub.DefaultUnpinnedVersion},
+		{"AgileBits.1Password.CLI", wingetstub.DefaultUnpinnedVersion},
 	} {
 		rec, ok := st.FindPackage(checkPkg.id, "winget")
 		if !ok || rec.Version != checkPkg.ver {
@@ -514,7 +670,7 @@ func runT6Stub(ctx context.Context, c *CaseContext) error {
 	if err != nil {
 		return err
 	}
-	for _, removedID := range []string{fzfPin.PackageID, thoriumPin.PackageID, agyPin.PackageID, "JAMSoftware.TreeSize.Free"} {
+	for _, removedID := range []string{fzfPin.PackageID, thoriumPin.PackageID, agyPin.PackageID, "JAMSoftware.TreeSize.Free", "AgileBits.1Password.CLI"} {
 		if _, still := stAfter.FindPackage(removedID, ""); still {
 			return fmt.Errorf("expected %s uninstalled on teardown, still present in stub state", removedID)
 		}

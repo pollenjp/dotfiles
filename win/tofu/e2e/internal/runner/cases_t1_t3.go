@@ -230,11 +230,13 @@ func runT2(ctx context.Context, c *CaseContext) error {
 	}
 
 	assignee := "example-user"
+	notionProf := "personal"
 	pilotSteps := []string{
 		"orca-settings",
 		"mise-shims-path",
 		"orca-cli-path",
 		"pr-assignee",
+		"notion",
 		"claude-tokens",
 		"github-tokens",
 		"claude-t3",
@@ -255,6 +257,9 @@ func runT2(ctx context.Context, c *CaseContext) error {
 		GithubTokens: map[string]tfgen.GithubTokenDecl{
 			"github.com": {Account: "example-user", Label: "example"},
 		},
+		NotionProfile:     &notionProf,
+		NotionRoutes:      map[string]string{"example-org/*": "work"},
+		NotionOverrideHCL: `{ work = { devTracker = { linkFromRepo = true } } }`,
 	}
 	if err := c.WriteMainTF("", baseSpec); err != nil {
 		return err
@@ -307,8 +312,10 @@ func runT2(ctx context.Context, c *CaseContext) error {
 		return fmt.Errorf("expected orca-cli-path %q in HKCU Path (%q)", orcaEntry, pathVal.Value)
 	}
 	// Verify managed files
+	notionPath := filepath.Join(c.HomeDir, ".local", "state", "dotfiles", "notion.json")
 	managedFiles := []string{
 		filepath.Join(c.HomeDir, ".local", "state", "dotfiles", "pr-assignee.json"),
+		notionPath,
 		filepath.Join(c.HomeDir, ".local", "state", "dotfiles", "claude-tokens.json"),
 		filepath.Join(c.HomeDir, ".local", "state", "dotfiles", "github-tokens.json"),
 		filepath.Join(c.HomeDir, ".claude", "t3", "settings.json"),
@@ -319,6 +326,10 @@ func runT2(ctx context.Context, c *CaseContext) error {
 		if _, err := os.Stat(p); err != nil {
 			return fmt.Errorf("expected managed file %s to exist: %w", p, err)
 		}
+	}
+	wantNotion := "{\"override\":{\"work\":{\"devTracker\":{\"linkFromRepo\":true}}},\"profile\":\"personal\",\"routes\":{\"example-org/*\":\"work\"}}\n"
+	if gotNotion, err := os.ReadFile(notionPath); err != nil || string(gotNotion) != wantNotion {
+		return detailErr(fmt.Sprintf("unexpected notion.json content: got=%q want=%q", string(gotNotion), wantNotion), err)
 	}
 	// Verify registry values
 	if v, err := winos.GetHKCUValue(`Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced`, "MultiTaskingAltTabFilter"); err != nil || !v.Exists || v.Value != "3" {
@@ -427,6 +438,7 @@ func runT3(ctx context.Context, c *CaseContext) error {
 	terminalPath := filepath.Join(c.LocalAppData, "Packages", "Microsoft.WindowsTerminal_8wekyb3d8bbwe", "LocalState", "settings.json")
 	herdrKeysPath := filepath.Join(c.HomeDir, ".config", "herdr-app", "keys.json")
 	t3Path := filepath.Join(c.HomeDir, ".t3", "userdata", "settings.json")
+	agyKeybindingsPath := filepath.Join(c.HomeDir, ".gemini", "antigravity-cli", "keybindings.json")
 	claudePath := filepath.Join(c.HomeDir, ".claude", "settings.json")
 	detachPath := filepath.Join(c.HomeDir, ".config", "example-app", "settings.json")
 
@@ -448,11 +460,21 @@ func runT3(ctx context.Context, c *CaseContext) error {
 	}); err != nil {
 		return err
 	}
+	if err := writeJSONFile(agyKeybindingsPath, map[string]any{
+		"custom.action": "ctrl+k",
+	}); err != nil {
+		return err
+	}
 	if err := writeJSONFile(claudePath, map[string]any{
 		"customFlag": true,
 		"env": map[string]any{
 			"USER_CUSTOM_VAR":     "keep-me",
 			"DISABLE_AUTOUPDATER": "0",
+		},
+		"modelSettings": map[string]any{
+			"custom-model": map[string]any{
+				"autoCompactWindow": 200000,
+			},
 		},
 	}); err != nil {
 		return err
@@ -467,12 +489,15 @@ func runT3(ctx context.Context, c *CaseContext) error {
 		"windowsHerdr":      true,
 		"windowsT3Code":     true,
 		"windowsClaudeCode": true,
+		"windowsAgy":        true,
+		"windowsChrome":     true, // required by windowsAgy in groups.json
 	}
 	if err := c.WriteHostTOML("minimum", tools); err != nil {
 		return err
 	}
 
 	assignee := "example-user"
+	port := 18779
 	detachResourceHCL := fmt.Sprintf(`resource "windotfiles_json_merge" "detach_demo" {
   path         = %q
   managed_json = jsonencode({ managedKey = "from-tofu" })
@@ -486,11 +511,21 @@ func runT3(ctx context.Context, c *CaseContext) error {
 }
 `
 	spec := tfgen.MainTFSpec{
-		Group:      "minimum",
-		Tools:      tools,
-		PilotSteps: []string{"terminal", "herdr-app-keys", "t3-code-settings", "claude-env"},
-		PrAssignee: &assignee,
-		ExtraHCL:   detachResourceHCL,
+		Group: "minimum",
+		Tools: tools,
+		PilotSteps: []string{
+			"terminal",
+			"herdr-app-keys",
+			"t3-code-settings",
+			"agy-keybindings",
+			"claude-env",
+			"claude-model-settings",
+			"claude-footer-links",
+			"claude-statusline",
+		},
+		PrAssignee:  &assignee,
+		CcPagesPort: &port,
+		ExtraHCL:    detachResourceHCL,
 	}
 	if err := c.WriteMainTF("", spec); err != nil {
 		return err
@@ -514,14 +549,52 @@ func runT3(ctx context.Context, c *CaseContext) error {
 	if termDoc["customTheme"] != "solarized" || termDoc["defaultProfile"] == "{00000000-0000-0000-0000-000000000000}" {
 		return fmt.Errorf("unexpected terminal merged JSON: %+v", termDoc)
 	}
+	agyDoc, err := readJSONFile(agyKeybindingsPath)
+	if err != nil {
+		return err
+	}
+	subAlt, _ := agyDoc["prompt.submit_alternate"].([]any)
+	if agyDoc["custom.action"] != "ctrl+k" || len(subAlt) != 2 || subAlt[0] != "ctrl+enter" || subAlt[1] != "alt+m" {
+		return fmt.Errorf("unexpected agy-keybindings merged JSON: %+v", agyDoc)
+	}
+
 	claudeDoc, err := readJSONFile(claudePath)
 	if err != nil {
 		return err
 	}
 	envMap, _ := claudeDoc["env"].(map[string]any)
 	if claudeDoc["customFlag"] != true || envMap["USER_CUSTOM_VAR"] != "keep-me" || envMap["DISABLE_AUTOUPDATER"] != "1" || envMap["PJP_PR_ASSIGNEE"] != "example-user" {
-		return fmt.Errorf("unexpected claude-env merged JSON: %+v", claudeDoc)
+		return fmt.Errorf("unexpected claude_settings env merged JSON: %+v", claudeDoc)
 	}
+	modelMap, _ := claudeDoc["modelSettings"].(map[string]any)
+	customModel, _ := modelMap["custom-model"].(map[string]any)
+	opusModel, _ := modelMap["claude-opus-5-6"].(map[string]any)
+	if customModel["autoCompactWindow"] != float64(200000) || opusModel["autoCompactWindow"] != float64(1000000) {
+		return fmt.Errorf("unexpected claude_settings modelSettings merged JSON: %+v", modelMap)
+	}
+	footerBytes, _ := json.Marshal(claudeDoc["footerLinksRegexes"])
+	if !strings.Contains(string(footerBytes), "localhost:18779/p/") || strings.Contains(string(footerBytes), "@ccPagesPort@") {
+		return fmt.Errorf("unexpected claude_settings footerLinksRegexes: %s", string(footerBytes))
+	}
+	statusLineMap, _ := claudeDoc["statusLine"].(map[string]any)
+	wantStatusCmd := "~/.claude/hooks/dotfiles-claude.exe claude-statusline --cc-pages-port 18779"
+	if statusLineMap["type"] != "command" || statusLineMap["command"] != wantStatusCmd {
+		return fmt.Errorf("unexpected claude_settings statusLine: %+v", statusLineMap)
+	}
+	initInsts, err := c.ReadStateInstances()
+	if err != nil {
+		return err
+	}
+	claudeSettingsCount := 0
+	for _, inst := range initInsts {
+		if inst.Address == "module.base.windotfiles_json_merge.claude_settings[0]" {
+			claudeSettingsCount++
+		}
+	}
+	if claudeSettingsCount != 1 {
+		return fmt.Errorf("expected single unified claude_settings[0] resource in state, got %d", claudeSettingsCount)
+	}
+
 	t3Doc, err := readJSONFile(t3Path)
 	if err != nil {
 		return err
@@ -532,7 +605,7 @@ func runT3(ctx context.Context, c *CaseContext) error {
 	if v, err := winos.GetHKCUValue("Environment", "T3CODE_TELEMETRY_ENABLED"); err != nil || !v.Exists || v.Value != "false" {
 		return detailErr(fmt.Sprintf("expected T3CODE_TELEMETRY_ENABLED=false, got %+v", v), err)
 	}
-	c.AssertOK("initial json_merge preserved unmanaged keys across terminal, herdr-app-keys, t3-code-settings, claude-env")
+	c.AssertOK("initial json_merge preserved unmanaged keys across terminal, herdr-app-keys, t3-code-settings, agy-keybindings, and unified claude_settings (4 steps)")
 
 	// 2. Manual local edit -> 3-way conflict blocks both check and apply without --force
 	envMap["DISABLE_AUTOUPDATER"] = "manual-override"
@@ -655,16 +728,40 @@ func runT3(ctx context.Context, c *CaseContext) error {
 		return fmt.Errorf("herdr-app-keys teardown did not restore previous value / keep unmanaged section: %+v", herdrAfter)
 	}
 
+	agyAfterDel, err := readJSONFile(agyKeybindingsPath)
+	if err != nil {
+		return err
+	}
+	if agyAfterDel["custom.action"] != "ctrl+k" {
+		return fmt.Errorf("agy-keybindings teardown lost unmanaged key: %+v", agyAfterDel)
+	}
+	if _, stillHas := agyAfterDel["prompt.submit_alternate"]; stillHas {
+		return fmt.Errorf("agy-keybindings teardown left prompt.submit_alternate: %+v", agyAfterDel)
+	}
+
 	claudeAfterDel, err := readJSONFile(claudePath)
 	if err != nil {
 		return err
 	}
 	envAfterDel, _ := claudeAfterDel["env"].(map[string]any)
 	if claudeAfterDel["customFlag"] != true || envAfterDel["USER_CUSTOM_VAR"] != "keep-me" || envAfterDel["DISABLE_AUTOUPDATER"] != "0" {
-		return fmt.Errorf("claude-env teardown did not restore previous value / keep unmanaged vars: %+v", claudeAfterDel)
+		return fmt.Errorf("claude_settings teardown did not restore previous value / keep unmanaged vars: %+v", claudeAfterDel)
 	}
 	if _, stillHas := envAfterDel["PJP_PR_ASSIGNEE"]; stillHas {
-		return fmt.Errorf("claude-env teardown left PJP_PR_ASSIGNEE: %+v", envAfterDel)
+		return fmt.Errorf("claude_settings teardown left PJP_PR_ASSIGNEE: %+v", envAfterDel)
+	}
+	modelAfterDel, _ := claudeAfterDel["modelSettings"].(map[string]any)
+	if cm, _ := modelAfterDel["custom-model"].(map[string]any); cm["autoCompactWindow"] != float64(200000) {
+		return fmt.Errorf("claude_settings teardown lost unmanaged custom-model: %+v", claudeAfterDel)
+	}
+	if _, stillHas := modelAfterDel["claude-opus-5-6"]; stillHas {
+		return fmt.Errorf("claude_settings teardown left claude-opus-5-6: %+v", modelAfterDel)
+	}
+	if _, stillHas := claudeAfterDel["footerLinksRegexes"]; stillHas {
+		return fmt.Errorf("claude_settings teardown left footerLinksRegexes: %+v", claudeAfterDel)
+	}
+	if _, stillHas := claudeAfterDel["statusLine"]; stillHas {
+		return fmt.Errorf("claude_settings teardown left statusLine: %+v", claudeAfterDel)
 	}
 
 	t3After, err := readJSONFile(t3Path)

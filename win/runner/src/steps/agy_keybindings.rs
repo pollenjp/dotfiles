@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 
 /// バックアップの保持数
 const BACKUPS: usize = 10;
+
+// dotfiles-ref.LINT.IfChange(agy-keybindings)
 const KEY_NAME: &str = "prompt.submit_alternate";
 
 /// keybindings.json の置き場
@@ -32,6 +34,7 @@ fn desired_value() -> OValue {
         OValue::String("alt+m".to_string()),
     ])
 }
+// dotfiles-ref.LINT.ThenChange(win/tofu/modules/base/locals.tf:agy-keybindings)
 
 fn load(p: &Path) -> Result<(OValue, bool), String> {
     let shown = p.display();

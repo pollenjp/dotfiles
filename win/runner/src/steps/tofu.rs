@@ -25,22 +25,28 @@ use std::time::Duration;
 /// `win/tofu/modules/base` がサポートするストランギュラー移行対象の手順 ID 一覧 (昇順ソート済み・`StepInfo::id` と 1:1 対応)。
 pub const SUPPORTED_PILOT_STEPS: &[&str] = &[
     "agy",
+    "agy-keybindings",
     "agy-op-reason-skill",
     "alt-tab",
     "ask-reason",
     "aws-cli",
     "cc-pages",
     "claude-env",
+    "claude-footer-links",
+    "claude-model-settings",
+    "claude-statusline",
     "claude-t3",
     "claude-tokens",
     "codex-op-reason-skill",
     "cua-driver",
     "discord",
     "fzf",
+    "gcloud",
     "gemini-desktop",
     "ghq",
     "github-tokens",
     "glab",
+    "hc-core-at-logon",
     "herdr-app-keys",
     "herdr-app-mods",
     "international",
@@ -48,8 +54,11 @@ pub const SUPPORTED_PILOT_STEPS: &[&str] = &[
     "link-picker",
     "mise",
     "mise-shims-path",
+    "mupdf",
+    "notion",
     "notion-app",
     "ntn",
+    "op-cli",
     "op-reason-skill",
     "orca",
     "orca-cli-path",
@@ -2776,7 +2785,7 @@ module "base" {
     #[test]
     fn supported_pilot_steps_match_base_module_and_runner_contracts() {
         // 1. SUPPORTED_PILOT_STEPS 自体の昇順ソート・重複なし・件数
-        assert_eq!(SUPPORTED_PILOT_STEPS.len(), 40);
+        assert_eq!(SUPPORTED_PILOT_STEPS.len(), 49);
         for pair in SUPPORTED_PILOT_STEPS.windows(2) {
             assert!(
                 pair[0] < pair[1],
@@ -2936,6 +2945,7 @@ module "base" {
             ("gemini-desktop", "Google.GeminiDesktop", None),
             ("treesize", "JAMSoftware.TreeSize.Free", None),
             ("line", "XPFCC4CD725961", Some("msstore")),
+            ("op-cli", "AgileBits.1Password.CLI", None),
         ];
         for (id, pkg_id, src_opt) in unpinned_winget {
             let spec = crate::steps::ensure::SPECS
@@ -3056,6 +3066,57 @@ module "base" {
             assert!(
                 locals_tf.contains(k) && locals_tf.contains(&format!("\"{v}\"")),
                 "locals.tf の claude_env_static_vars に ({k}, {v}) が無い"
+            );
+        }
+
+        // agy-keybindings / claude-model-settings / claude-footer-links / claude-statusline / hc-core-at-logon の整合
+        assert!(
+            locals_tf.contains("\"prompt.submit_alternate\" = [\"ctrl+enter\", \"alt+m\"]"),
+            "locals.tf の agy_keybindings_managed_json が agy_keybindings.rs と一致しない"
+        );
+        assert!(
+            locals_tf.contains(crate::steps::claude_model_settings::SOURCE)
+                && repo_root
+                    .join(crate::steps::claude_model_settings::SOURCE)
+                    .is_file(),
+            "locals.tf が claude_model_settings::SOURCE を参照していない"
+        );
+        assert!(
+            locals_tf.contains(crate::steps::claude_footer_links::SOURCE)
+                && repo_root
+                    .join(crate::steps::claude_footer_links::SOURCE)
+                    .is_file(),
+            "locals.tf が claude_footer_links::SOURCE を参照していない"
+        );
+        assert!(
+            locals_tf.contains(crate::steps::claude_statusline::COMMAND),
+            "locals.tf が claude_statusline::COMMAND を参照していない"
+        );
+        assert!(
+            locals_tf.contains(crate::steps::hc_core_at_logon::DESCRIPTION),
+            "locals.tf の hc_core_at_logon_task_description が hc_core_at_logon::DESCRIPTION と一致しない"
+        );
+
+        // mupdf / gcloud の win/pins.json 版・zip SHA-256 整合
+        for id in ["mupdf", "gcloud"] {
+            let entry = crate::pins::tool_entry(&pins_root, id)
+                .unwrap_or_else(|| panic!("win/pins.json に {id} が無い"));
+            let ver = entry
+                .get("version")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_else(|| panic!("{id} に version が無い"));
+            let zip_sha = entry
+                .get("releases")
+                .and_then(serde_json::Value::as_object)
+                .and_then(|r| r.get(ver))
+                .and_then(serde_json::Value::as_object)
+                .and_then(|e| e.get("zip"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_else(|| panic!("{id} の固定版に zip SHA-256 が無い"));
+            assert!(crate::pins::is_sha256(zip_sha), "{id}: {zip_sha}");
+            assert!(
+                locals_tf.contains(&format!("win_pins[\"{id}\"]")),
+                "locals.tf が win_pins[\"{id}\"] を参照していない"
             );
         }
 

@@ -46,9 +46,11 @@ type ScheduledTaskInfo struct {
 	TaskPath    string `json:"task_path"`
 	Execute     string `json:"execute"`
 	Arguments   string `json:"arguments"`
+	WorkingDir  string `json:"working_dir"`
 	Description string `json:"description"`
 	Enabled     bool   `json:"enabled"`
 	Hidden      bool   `json:"hidden"`
+	Priority    int    `json:"priority"`
 	TriggerCnt  int    `json:"trigger_count"`
 }
 

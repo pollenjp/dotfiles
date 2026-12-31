@@ -51,6 +51,8 @@ func TestComputeModuleSource(t *testing.T) {
 func TestRenderMainTFAndHostTOML(t *testing.T) {
 	assignee := "example-user"
 	port := 18777
+	notionProf := "personal"
+	hcLogon := true
 	tf := RenderMainTF(MainTFSpec{
 		ProviderVersion: "0.1.0",
 		ModuleSource:    "../../win/tofu/modules/base",
@@ -58,7 +60,7 @@ func TestRenderMainTFAndHostTOML(t *testing.T) {
 		Group:           "minimum",
 		UserProfile:     `D:\a\_temp\t2\home`,
 		LocalAppData:    `D:\a\_temp\t2\home\AppData\Local`,
-		PilotSteps:      []string{"orca-settings", "cc-pages"},
+		PilotSteps:      []string{"orca-settings", "cc-pages", "notion", "hc-core-at-logon", "mupdf", "gcloud"},
 		Tools: map[string]bool{
 			"windowsOrca":    true,
 			"windowsCcPages": true,
@@ -70,8 +72,14 @@ func TestRenderMainTFAndHostTOML(t *testing.T) {
 		GithubTokens: map[string]GithubTokenDecl{
 			"github.com": {Account: "example-user", Label: "example"},
 		},
-		CcPagesPort: &port,
-		ExtraHCL:    `removed { from = windotfiles_json_merge.demo lifecycle { destroy = false } }`,
+		CcPagesPort:       &port,
+		NotionProfile:     &notionProf,
+		NotionRoutes:      map[string]string{"example-org/*": "work"},
+		NotionOverrideHCL: `{ work = { devTracker = { linkFromRepo = true } } }`,
+		HcCoreAtLogon:     &hcLogon,
+		MupdfURL:          "file:///D:/a/mupdf.zip",
+		GcloudURL:         "file:///D:/a/gcloud.zip",
+		ExtraHCL:          `removed { from = windotfiles_json_merge.demo lifecycle { destroy = false } }`,
 	})
 
 	for _, needle := range []string{
@@ -83,6 +91,12 @@ func TestRenderMainTFAndHostTOML(t *testing.T) {
 		`windowsCcPages = true`,
 		`pr_assignee = "example-user"`,
 		`cc_pages_port = 18777`,
+		`notion_profile = "personal"`,
+		`"example-org/*" = "work"`,
+		`notion_override = { work = { devTracker = { linkFromRepo = true } } }`,
+		`hc_core_at_logon = true`,
+		`mupdf_url = "file:///D:/a/mupdf.zip"`,
+		`gcloud_url = "file:///D:/a/gcloud.zip"`,
 		`removed { from = windotfiles_json_merge.demo`,
 	} {
 		if !strings.Contains(tf, needle) {

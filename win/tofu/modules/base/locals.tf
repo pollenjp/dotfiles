@@ -34,22 +34,28 @@ locals {
   # dotfiles-ref.LINT.IfChange(supported-pilot-steps)
   supported_pilot_steps = [
     "agy",
+    "agy-keybindings",
     "agy-op-reason-skill",
     "alt-tab",
     "ask-reason",
     "aws-cli",
     "cc-pages",
     "claude-env",
+    "claude-footer-links",
+    "claude-model-settings",
+    "claude-statusline",
     "claude-t3",
     "claude-tokens",
     "codex-op-reason-skill",
     "cua-driver",
     "discord",
     "fzf",
+    "gcloud",
     "gemini-desktop",
     "ghq",
     "github-tokens",
     "glab",
+    "hc-core-at-logon",
     "herdr-app-keys",
     "herdr-app-mods",
     "international",
@@ -57,8 +63,11 @@ locals {
     "link-picker",
     "mise",
     "mise-shims-path",
+    "mupdf",
+    "notion",
     "notion-app",
     "ntn",
+    "op-cli",
     "op-reason-skill",
     "orca",
     "orca-cli-path",
@@ -92,31 +101,43 @@ locals {
       for k in ["windowsClaudeAccounts", "windowsClaudeCode"] :
       try(local.effective_tools[k], false)
     ])
-    "github-tokens"    = true
-    "claude-t3"        = try(local.effective_tools["windowsClaudeCode"], false)
-    "cua-driver"       = try(local.effective_tools["windowsCuaDriver"], false)
-    "ntn"              = try(local.effective_tools["windowsNtn"], false)
-    "ghq"              = true
-    "fzf"              = true
-    "starship"         = true
-    "mise"             = true
-    "glab"             = try(local.effective_tools["windowsGlab"], false)
-    "aws-cli"          = try(local.effective_tools["windowsAwsCli"], false)
-    "notion-app"       = try(local.effective_tools["windowsNotionApp"], false)
-    "discord"          = try(local.effective_tools["windowsDiscord"], false)
-    "slack"            = try(local.effective_tools["windowsSlack"], false)
-    "gemini-desktop"   = try(local.effective_tools["windowsGeminiDesktop"], false)
-    "treesize"         = try(local.effective_tools["windowsTreeSize"], false)
-    "line"             = try(local.effective_tools["windowsLine"], false)
-    "agy"              = try(local.effective_tools["windowsAgy"], false)
-    "t3-code"          = try(local.effective_tools["windowsT3Code"], false)
-    "thorium"          = try(local.effective_tools["windowsThorium"], false)
-    "orca"             = try(local.effective_tools["windowsOrca"], false)
-    "terminal"         = true
-    "t3-code-settings" = try(local.effective_tools["windowsT3Code"], false)
-    "herdr-app-keys"   = try(local.effective_tools["windowsHerdr"], false)
-    "herdr-app-mods"   = try(local.effective_tools["windowsHerdr"], false)
-    "claude-env"       = try(local.effective_tools["windowsClaudeCode"], false)
+    "github-tokens"         = true
+    "claude-t3"             = try(local.effective_tools["windowsClaudeCode"], false)
+    "cua-driver"            = try(local.effective_tools["windowsCuaDriver"], false)
+    "ntn"                   = try(local.effective_tools["windowsNtn"], false)
+    "ghq"                   = true
+    "fzf"                   = true
+    "starship"              = true
+    "mise"                  = true
+    "glab"                  = try(local.effective_tools["windowsGlab"], false)
+    "aws-cli"               = try(local.effective_tools["windowsAwsCli"], false)
+    "notion-app"            = try(local.effective_tools["windowsNotionApp"], false)
+    "discord"               = try(local.effective_tools["windowsDiscord"], false)
+    "slack"                 = try(local.effective_tools["windowsSlack"], false)
+    "gemini-desktop"        = try(local.effective_tools["windowsGeminiDesktop"], false)
+    "treesize"              = try(local.effective_tools["windowsTreeSize"], false)
+    "line"                  = try(local.effective_tools["windowsLine"], false)
+    "agy"                   = try(local.effective_tools["windowsAgy"], false)
+    "t3-code"               = try(local.effective_tools["windowsT3Code"], false)
+    "thorium"               = try(local.effective_tools["windowsThorium"], false)
+    "orca"                  = try(local.effective_tools["windowsOrca"], false)
+    "terminal"              = true
+    "t3-code-settings"      = try(local.effective_tools["windowsT3Code"], false)
+    "herdr-app-keys"        = try(local.effective_tools["windowsHerdr"], false)
+    "herdr-app-mods"        = try(local.effective_tools["windowsHerdr"], false)
+    "agy-keybindings"       = try(local.effective_tools["windowsAgy"], false)
+    "claude-env"            = try(local.effective_tools["windowsClaudeCode"], false)
+    "claude-model-settings" = try(local.effective_tools["windowsClaudeCode"], false)
+    "claude-footer-links"   = try(local.effective_tools["windowsClaudeCode"], false)
+    "claude-statusline"     = try(local.effective_tools["windowsClaudeCode"], false)
+    "notion" = anytrue([
+      for k in ["windowsClaudeCode", "windowsAgy", "windowsCodex", "privateSkills"] :
+      try(local.effective_tools[k], false)
+    ])
+    "op-cli"           = try(local.effective_tools["onePassword"], false)
+    "hc-core-at-logon" = true
+    "mupdf"            = try(local.effective_tools["windowsMupdf"], false)
+    "gcloud"           = try(local.effective_tools["windowsGcloud"], false)
     "ask-reason"       = try(local.effective_tools["windowsAskReason"], false)
     "link-picker"      = try(local.effective_tools["windowsLinkPicker"], false)
     "pjpd"             = try(local.effective_tools["windowsPjpd"], false)
@@ -139,26 +160,35 @@ locals {
   }
 
   # Per-step active flags: step is opted into pilot_steps AND its host Gate condition is satisfied.
-  manage_orca_settings    = contains(var.pilot_steps, "orca-settings") && local.step_gates["orca-settings"]
-  manage_mise_shims_path  = contains(var.pilot_steps, "mise-shims-path") && local.step_gates["mise-shims-path"]
-  manage_orca_cli_path    = contains(var.pilot_steps, "orca-cli-path") && local.step_gates["orca-cli-path"]
-  manage_pr_assignee      = contains(var.pilot_steps, "pr-assignee") && local.step_gates["pr-assignee"]
-  manage_claude_tokens    = contains(var.pilot_steps, "claude-tokens") && local.step_gates["claude-tokens"]
-  manage_github_tokens    = contains(var.pilot_steps, "github-tokens") && local.step_gates["github-tokens"]
-  manage_claude_t3        = contains(var.pilot_steps, "claude-t3") && local.step_gates["claude-t3"]
-  manage_cua_driver       = contains(var.pilot_steps, "cua-driver") && local.step_gates["cua-driver"]
-  manage_terminal         = contains(var.pilot_steps, "terminal") && local.step_gates["terminal"]
-  manage_t3_code_settings = contains(var.pilot_steps, "t3-code-settings") && local.step_gates["t3-code-settings"]
-  manage_herdr_app_keys   = contains(var.pilot_steps, "herdr-app-keys") && local.step_gates["herdr-app-keys"]
-  manage_herdr_app_mods   = contains(var.pilot_steps, "herdr-app-mods") && local.step_gates["herdr-app-mods"]
-  manage_claude_env       = contains(var.pilot_steps, "claude-env") && local.step_gates["claude-env"]
-  manage_ask_reason       = contains(var.pilot_steps, "ask-reason") && local.step_gates["ask-reason"]
-  manage_link_picker      = contains(var.pilot_steps, "link-picker") && local.step_gates["link-picker"]
-  manage_pjpd             = contains(var.pilot_steps, "pjpd") && local.step_gates["pjpd"]
-  manage_alt_tab          = contains(var.pilot_steps, "alt-tab") && local.step_gates["alt-tab"]
-  manage_privacy_user     = contains(var.pilot_steps, "privacy-user") && local.step_gates["privacy-user"]
-  manage_international    = contains(var.pilot_steps, "international") && local.step_gates["international"]
-  manage_cc_pages         = contains(var.pilot_steps, "cc-pages") && local.step_gates["cc-pages"]
+  manage_orca_settings         = contains(var.pilot_steps, "orca-settings") && local.step_gates["orca-settings"]
+  manage_mise_shims_path       = contains(var.pilot_steps, "mise-shims-path") && local.step_gates["mise-shims-path"]
+  manage_orca_cli_path         = contains(var.pilot_steps, "orca-cli-path") && local.step_gates["orca-cli-path"]
+  manage_pr_assignee           = contains(var.pilot_steps, "pr-assignee") && local.step_gates["pr-assignee"]
+  manage_claude_tokens         = contains(var.pilot_steps, "claude-tokens") && local.step_gates["claude-tokens"]
+  manage_github_tokens         = contains(var.pilot_steps, "github-tokens") && local.step_gates["github-tokens"]
+  manage_claude_t3             = contains(var.pilot_steps, "claude-t3") && local.step_gates["claude-t3"]
+  manage_cua_driver            = contains(var.pilot_steps, "cua-driver") && local.step_gates["cua-driver"]
+  manage_terminal              = contains(var.pilot_steps, "terminal") && local.step_gates["terminal"]
+  manage_t3_code_settings      = contains(var.pilot_steps, "t3-code-settings") && local.step_gates["t3-code-settings"]
+  manage_herdr_app_keys        = contains(var.pilot_steps, "herdr-app-keys") && local.step_gates["herdr-app-keys"]
+  manage_herdr_app_mods        = contains(var.pilot_steps, "herdr-app-mods") && local.step_gates["herdr-app-mods"]
+  manage_agy_keybindings       = contains(var.pilot_steps, "agy-keybindings") && local.step_gates["agy-keybindings"]
+  manage_claude_env            = contains(var.pilot_steps, "claude-env") && local.step_gates["claude-env"]
+  manage_claude_model_settings = contains(var.pilot_steps, "claude-model-settings") && local.step_gates["claude-model-settings"]
+  manage_claude_footer_links   = contains(var.pilot_steps, "claude-footer-links") && local.step_gates["claude-footer-links"]
+  manage_claude_statusline     = contains(var.pilot_steps, "claude-statusline") && local.step_gates["claude-statusline"]
+  manage_claude_settings       = local.manage_claude_env || local.manage_claude_model_settings || local.manage_claude_footer_links || local.manage_claude_statusline
+  manage_notion                = contains(var.pilot_steps, "notion") && local.step_gates["notion"]
+  manage_hc_core_at_logon      = contains(var.pilot_steps, "hc-core-at-logon") && local.step_gates["hc-core-at-logon"]
+  manage_mupdf                 = contains(var.pilot_steps, "mupdf") && local.step_gates["mupdf"]
+  manage_gcloud                = contains(var.pilot_steps, "gcloud") && local.step_gates["gcloud"]
+  manage_ask_reason            = contains(var.pilot_steps, "ask-reason") && local.step_gates["ask-reason"]
+  manage_link_picker           = contains(var.pilot_steps, "link-picker") && local.step_gates["link-picker"]
+  manage_pjpd                  = contains(var.pilot_steps, "pjpd") && local.step_gates["pjpd"]
+  manage_alt_tab               = contains(var.pilot_steps, "alt-tab") && local.step_gates["alt-tab"]
+  manage_privacy_user          = contains(var.pilot_steps, "privacy-user") && local.step_gates["privacy-user"]
+  manage_international         = contains(var.pilot_steps, "international") && local.step_gates["international"]
+  manage_cc_pages              = contains(var.pilot_steps, "cc-pages") && local.step_gates["cc-pages"]
 
   # List of known step IDs delegated from win/runner to OpenTofu (prevents dual management).
   managed_step_ids = sort(tolist(setintersection(var.pilot_steps, local.supported_pilot_steps_set)))
@@ -190,6 +220,12 @@ locals {
   # ---------------------------------------------------------------------------
   pr_assignee_json = "${jsonencode({ assignee = var.pr_assignee })}\n"
 
+  notion_json = "${jsonencode({
+    override = var.notion_override
+    profile  = var.notion_profile
+    routes   = var.notion_routes
+  })}\n"
+
   claude_tokens_json = "${jsonencode({
     accounts = {
       for name, t in var.claude_tokens : name => {
@@ -215,13 +251,20 @@ locals {
   } : {}
 
   # ---------------------------------------------------------------------------
-  # Tier 1: JSON partial merges (terminal / herdr-app-keys / t3-code-settings / claude-env)
+  # Tier 1: JSON partial merges (terminal / herdr-app-keys / t3-code-settings / agy-keybindings / claude-*)
   # ---------------------------------------------------------------------------
   terminal_settings_path = "${var.local_app_data}\\Packages\\Microsoft.WindowsTerminal_8wekyb3d8bbwe\\LocalState\\settings.json"
   terminal_managed_json  = replace(file("${var.repo_root}/win/windows-terminal/managed.json"), "\r\n", "\n")
 
   herdr_app_keys_path         = "${local.herdr_app_home}\\keys.json"
   herdr_app_keys_managed_json = replace(file("${var.repo_root}/win/herdr-app/keys.json"), "\r\n", "\n")
+
+  agy_keybindings_path = "${var.user_profile}\\.gemini\\antigravity-cli\\keybindings.json"
+  # dotfiles-ref.LINT.IfChange(agy-keybindings)
+  agy_keybindings_managed_json = jsonencode({
+    "prompt.submit_alternate" = ["ctrl+enter", "alt+m"]
+  })
+  # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/agy_keybindings.rs:agy-keybindings)
 
   t3_code_managed = jsondecode(file("${var.repo_root}/nix/files/t3-code/managed-settings.json"))
   t3_settings_file_arg = (
@@ -299,13 +342,44 @@ locals {
     },
   )
 
-  claude_env_managed_json = jsonencode({
+  claude_env_obj = {
     env = merge(
       local.claude_env_git_entries,
       local.claude_env_static_vars,
       var.pr_assignee != null ? { PJP_PR_ASSIGNEE = var.pr_assignee } : {},
     )
-  })
+  }
+
+  claude_model_settings_obj = {
+    modelSettings = jsondecode(file("${var.repo_root}/nix/files/claude/model-settings.json"))
+  }
+
+  claude_footer_links_port = coalesce(var.cc_pages_port, 7777)
+  claude_footer_links_obj = {
+    footerLinksRegexes = jsondecode(replace(
+      file("${var.repo_root}/nix/files/claude/footer-links.json"),
+      "@ccPagesPort@",
+      tostring(local.claude_footer_links_port),
+    ))
+  }
+
+  # dotfiles-ref.LINT.IfChange(claude-statusline-command)
+  claude_statusline_command = "~/.claude/hooks/dotfiles-claude.exe claude-statusline${var.cc_pages_port != null ? " --cc-pages-port ${var.cc_pages_port}" : ""}"
+  # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/claude_statusline.rs:claude-statusline-command)
+
+  claude_statusline_obj = {
+    statusLine = {
+      type    = "command"
+      command = local.claude_statusline_command
+    }
+  }
+
+  claude_settings_managed_json = jsonencode(merge(
+    local.manage_claude_env ? local.claude_env_obj : {},
+    local.manage_claude_model_settings ? local.claude_model_settings_obj : {},
+    local.manage_claude_footer_links ? local.claude_footer_links_obj : {},
+    local.manage_claude_statusline ? local.claude_statusline_obj : {},
+  ))
 
   # ---------------------------------------------------------------------------
   # Tier 1: HKCU registry settings (alt-tab / privacy-user / international)
@@ -509,6 +583,59 @@ locals {
   )
 
   # ---------------------------------------------------------------------------
+  # Tier 2: Scheduled task (hc-core-at-logon)
+  # ---------------------------------------------------------------------------
+  # dotfiles-ref.LINT.IfChange(hc-core-at-logon-task-description)
+  hc_core_at_logon_task_description = "ログオンのときに hc の core を起こす (dotfiles の runner の手順 hc-core-at-logon が置く。win/README.md の「ログオンのときに hc の core を起こす」)"
+  # dotfiles-ref.LINT.ThenChange(win/runner/src/steps/hc_core_at_logon.rs:hc-core-at-logon-task-description)
+
+  # ---------------------------------------------------------------------------
+  # Tier 2: MuPDF (mutool) (single source of truth from win/pins.json)
+  # ---------------------------------------------------------------------------
+  mupdf_pin            = local.win_pins["mupdf"]
+  mupdf_pinned_version = local.mupdf_pin.version
+  mupdf_effective_version = (
+    var.mupdf_version != ""
+    ? var.mupdf_version
+    : local.mupdf_pinned_version
+  )
+  mupdf_effective_sha256 = (
+    var.mupdf_sha256 != ""
+    ? var.mupdf_sha256
+    : local.mupdf_pin.releases[local.mupdf_effective_version].zip
+  )
+  mupdf_install_dir  = "${var.local_app_data}\\Programs\\mupdf"
+  mupdf_strip_prefix = "mupdf-${local.mupdf_effective_version}-windows"
+  mupdf_zip_url = (
+    var.mupdf_url != ""
+    ? var.mupdf_url
+    : "https://mupdf.com/downloads/archive/mupdf-${local.mupdf_effective_version}-windows.zip"
+  )
+
+  # ---------------------------------------------------------------------------
+  # Tier 2: Google Cloud CLI (gcloud) (single source of truth from win/pins.json)
+  # ---------------------------------------------------------------------------
+  gcloud_pin            = local.win_pins["gcloud"]
+  gcloud_pinned_version = local.gcloud_pin.version
+  gcloud_effective_version = (
+    var.gcloud_version != ""
+    ? var.gcloud_version
+    : local.gcloud_pinned_version
+  )
+  gcloud_effective_sha256 = (
+    var.gcloud_sha256 != ""
+    ? var.gcloud_sha256
+    : local.gcloud_pin.releases[local.gcloud_effective_version].zip
+  )
+  gcloud_install_dir  = "${var.local_app_data}\\Programs\\google-cloud-sdk"
+  gcloud_strip_prefix = "google-cloud-sdk"
+  gcloud_zip_url = (
+    var.gcloud_url != ""
+    ? var.gcloud_url
+    : "https://storage.googleapis.com/cloud-sdk-release/google-cloud-sdk-${local.gcloud_effective_version}-windows-x86_64-bundled-python.zip"
+  )
+
+  # ---------------------------------------------------------------------------
   # Tier 2: per-user MSI packages (ask-reason / link-picker / pjpd) from win/pins.json
   # ---------------------------------------------------------------------------
   ask_reason_pin     = local.win_pins["ask-reason"]
@@ -673,6 +800,14 @@ locals {
         version_policy  = "exact"
         version_command = null
         source          = "msstore"
+        scope           = ""
+      }
+      "op-cli" = {
+        package_id      = "AgileBits.1Password.CLI"
+        version         = null
+        version_policy  = "exact"
+        version_command = null
+        source          = "winget"
         scope           = ""
       }
     },

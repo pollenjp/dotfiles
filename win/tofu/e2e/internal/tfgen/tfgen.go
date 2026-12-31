@@ -23,21 +23,32 @@ type GithubTokenDecl struct {
 
 // MainTFSpec specifies the contents of a generated host main.tf for an E2E test case.
 type MainTFSpec struct {
-	ProviderVersion string
-	ModuleSource    string
-	RepoRoot        string
-	Group           string
-	UserProfile     string
-	LocalAppData    string
-	SystemRoot      string
-	PilotSteps      []string
-	Tools           map[string]bool
-	PrAssignee      *string
-	ClaudeTokens    map[string]ClaudeTokenDecl
-	GithubTokens    map[string]GithubTokenDecl
-	CcPagesPort     *int
-	CcPagesTaskName string
-	ExtraHCL        string
+	ProviderVersion       string
+	ModuleSource          string
+	RepoRoot              string
+	Group                 string
+	UserProfile           string
+	LocalAppData          string
+	SystemRoot            string
+	PilotSteps            []string
+	Tools                 map[string]bool
+	PrAssignee            *string
+	ClaudeTokens          map[string]ClaudeTokenDecl
+	GithubTokens          map[string]GithubTokenDecl
+	CcPagesPort           *int
+	CcPagesTaskName       string
+	NotionProfile         *string
+	NotionRoutes          map[string]string
+	NotionOverrideHCL     string
+	HcCoreAtLogon         *bool
+	HcCoreAtLogonTaskName string
+	MupdfVersion          string
+	MupdfSHA256           string
+	MupdfURL              string
+	GcloudVersion         string
+	GcloudSHA256          string
+	GcloudURL             string
+	ExtraHCL              string
 }
 
 // RenderMainTF renders a formatted OpenTofu main.tf file from spec.
@@ -150,6 +161,52 @@ func RenderMainTF(spec MainTFSpec) string {
 	}
 	if strings.TrimSpace(spec.CcPagesTaskName) != "" {
 		fmt.Fprintf(&b, "  cc_pages_task_name = %s\n", hclQuote(spec.CcPagesTaskName))
+	}
+
+	if spec.NotionProfile != nil {
+		fmt.Fprintf(&b, "  notion_profile = %s\n", hclQuote(*spec.NotionProfile))
+	}
+	if len(spec.NotionRoutes) > 0 {
+		keys := make([]string, 0, len(spec.NotionRoutes))
+		for k := range spec.NotionRoutes {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		b.WriteString("  notion_routes = {\n")
+		for _, k := range keys {
+			fmt.Fprintf(&b, "    %s = %s\n", hclQuote(k), hclQuote(spec.NotionRoutes[k]))
+		}
+		b.WriteString("  }\n")
+	}
+	if strings.TrimSpace(spec.NotionOverrideHCL) != "" {
+		fmt.Fprintf(&b, "  notion_override = %s\n", strings.TrimSpace(spec.NotionOverrideHCL))
+	}
+
+	if spec.HcCoreAtLogon != nil {
+		fmt.Fprintf(&b, "  hc_core_at_logon = %t\n", *spec.HcCoreAtLogon)
+	}
+	if strings.TrimSpace(spec.HcCoreAtLogonTaskName) != "" {
+		fmt.Fprintf(&b, "  hc_core_at_logon_task_name = %s\n", hclQuote(spec.HcCoreAtLogonTaskName))
+	}
+
+	if strings.TrimSpace(spec.MupdfVersion) != "" {
+		fmt.Fprintf(&b, "  mupdf_version = %s\n", hclQuote(spec.MupdfVersion))
+	}
+	if strings.TrimSpace(spec.MupdfSHA256) != "" {
+		fmt.Fprintf(&b, "  mupdf_sha256 = %s\n", hclQuote(spec.MupdfSHA256))
+	}
+	if strings.TrimSpace(spec.MupdfURL) != "" {
+		fmt.Fprintf(&b, "  mupdf_url = %s\n", hclQuote(spec.MupdfURL))
+	}
+
+	if strings.TrimSpace(spec.GcloudVersion) != "" {
+		fmt.Fprintf(&b, "  gcloud_version = %s\n", hclQuote(spec.GcloudVersion))
+	}
+	if strings.TrimSpace(spec.GcloudSHA256) != "" {
+		fmt.Fprintf(&b, "  gcloud_sha256 = %s\n", hclQuote(spec.GcloudSHA256))
+	}
+	if strings.TrimSpace(spec.GcloudURL) != "" {
+		fmt.Fprintf(&b, "  gcloud_url = %s\n", hclQuote(spec.GcloudURL))
 	}
 
 	b.WriteString("}\n")

@@ -149,3 +149,28 @@ module "base" {
 		t.Fatalf("extractBaseModuleSource = (%q, %v), want relative base module path", got, ok)
 	}
 }
+
+func TestLocalFileURLAndWriteLocalTestZip(t *testing.T) {
+	if got := localFileURL(`D:\a\_temp\T4\mupdf.zip`); got != "file:///D:/a/_temp/T4/mupdf.zip" {
+		t.Fatalf("localFileURL(windows) = %q", got)
+	}
+	if got := localFileURL("/tmp/e2e/mupdf.zip"); got != "file:///tmp/e2e/mupdf.zip" {
+		t.Fatalf("localFileURL(posix) = %q", got)
+	}
+
+	zipPath := filepath.Join(t.TempDir(), "fixtures", "demo.zip")
+	sha, fileURL, err := writeLocalTestZip(zipPath, []testZipEntry{
+		{name: "pkg/", isDir: true},
+		{name: "pkg/hello.txt", body: "hi"},
+		{name: "pkg/link", body: "hello.txt", isSymlink: true},
+	})
+	if err != nil {
+		t.Fatalf("writeLocalTestZip: %v", err)
+	}
+	if len(sha) != 64 || !strings.HasPrefix(fileURL, "file:///") {
+		t.Fatalf("unexpected zip output: sha=%q url=%q", sha, fileURL)
+	}
+	if _, err := os.Stat(zipPath); err != nil {
+		t.Fatalf("expected zip file written at %s: %v", zipPath, err)
+	}
+}

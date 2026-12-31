@@ -333,6 +333,8 @@ func TestReleaseBinarySharedDirSafeCoexistenceAndAdopted(t *testing.T) {
 			"install_dir":           tftypes.NewValue(tftypes.String, installDir),
 			"shared_dir":            tftypes.NewValue(tftypes.Bool, sharedDir),
 			"archive_format":        tftypes.NewValue(tftypes.String, "zip"),
+			"strip_prefix":          tftypes.NewValue(tftypes.String, ""),
+			"symlink_policy":        tftypes.NewValue(tftypes.String, "reject"),
 			"expected_files":        tftypes.NewValue(tftypes.List{ElementType: tftypes.String}, expVals),
 			"shim_dir":              tftypes.NewValue(tftypes.String, nil),
 			"shim_name":             tftypes.NewValue(tftypes.String, nil),

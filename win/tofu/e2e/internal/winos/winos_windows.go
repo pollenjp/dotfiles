@@ -286,16 +286,20 @@ if ($null -eq $task) {
 }
 $exec = ''
 $args = ''
+$wdir = ''
 if ($task.Actions -and $task.Actions.Count -gt 0) {
   $a = @($task.Actions)[0]
   if ($a.Execute) { $exec = [string]$a.Execute }
   if ($a.Arguments) { $args = [string]$a.Arguments }
+  if ($a.WorkingDirectory) { $wdir = [string]$a.WorkingDirectory }
 }
 $enabled = $true
 $hidden = $false
+$priority = 7
 if ($task.Settings) {
   if ($null -ne $task.Settings.Enabled) { $enabled = [bool]$task.Settings.Enabled }
   if ($null -ne $task.Settings.Hidden) { $hidden = [bool]$task.Settings.Hidden }
+  if ($null -ne $task.Settings.Priority) { $priority = [int]$task.Settings.Priority }
 }
 @{
   found         = $true
@@ -303,9 +307,11 @@ if ($task.Settings) {
   task_path     = [string]$task.TaskPath
   execute       = $exec
   arguments     = $args
+  working_dir   = $wdir
   description   = [string]$task.Description
   enabled       = $enabled
   hidden        = $hidden
+  priority      = $priority
   trigger_count = @($task.Triggers).Count
 } | ConvertTo-Json -Compress
 `
