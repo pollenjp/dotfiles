@@ -92,7 +92,7 @@ daily_limit = 3
 # effort = "high"
 # ワーカーを起動する hc の machine 名または Orca の environment 名 (省略時は自動/local)
 # machine = "local"
-# ワーカーを起動するバックエンド (auto・hc・orca。既定 auto: 依頼元・代表会話の via と実行環境から自動選定。Orca 候補でも cli != claude や account 指定があり hc が使えるなら hc へフォールバック)
+# ワーカーを起動するバックエンド (auto・hc・orca。既定 auto: hc が使える環境なら依頼元の via や実行環境に関わらず常に hc 優先、hc が使えない環境でのみ orca)
 backend = "auto"
 # 注: hc バックエンドのワーカー起動ディレクトリ (既定 ~/.local/state/pjp/mq/worker) は、手元の ~/.config/pjp/mq.toml の
 # [release.worker].dir でのみ上書きできる (repo 側の .pjp/mq.toml に dir を書くと設定エラーで拒否する)

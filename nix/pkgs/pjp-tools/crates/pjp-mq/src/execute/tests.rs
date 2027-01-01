@@ -3240,7 +3240,8 @@ fn deliver_to_orca_self_tick_prints_instead_of_sending() {
 #[test]
 fn bump_pr_release_worker_orca_auto_spawns_visible_worktree_and_hands_off() {
     let w = World::default();
-    let f = w.fake();
+    // hc が使えない環境で backend = "auto" が Orca バックエンドを自動選定する
+    let f = w.fake().without("hc");
     let b = bench(&f, &w);
     w.orca_terminal("term_hub", "ABC-1", "done");
     w.with(|s| {
@@ -3370,9 +3371,9 @@ backend = "auto"
 
 #[test]
 fn bump_pr_release_worker_orca_failures_timeouts_and_explicit_backend() {
-    // 1. repo 未登録 / worktree create 失敗時: 札を外し・遮断器へ記録・escalated を Orca 通知し再起動しない
+    // 1. repo 未登録 / worktree create 失敗時 (hc 不在で auto → Orca): 札を外し・遮断器へ記録・escalated を Orca 通知し再起動しない
     let w = World::default();
-    let f = w.fake();
+    let f = w.fake().without("hc");
     let b = bench(&f, &w);
     w.orca_terminal("term_hub", "ABC-1", "done");
     w.with(|s| {
@@ -3407,9 +3408,9 @@ fn bump_pr_release_worker_orca_failures_timeouts_and_explicit_backend() {
         "escalated 後に再起動しない"
     );
 
-    // 2. worktree create タイムアウト時: 二重起動防止のため札を残す
+    // 2. worktree create タイムアウト時 (hc 不在で auto → Orca): 二重起動防止のため札を残す
     let w2 = World::default();
-    let f2 = w2.fake();
+    let f2 = w2.fake().without("hc");
     let b2 = bench(&f2, &w2);
     w2.with(|s| {
         s.config = Some(
@@ -4063,7 +4064,7 @@ fn bump_pr_release_worker_orca_auto_cleanup_and_guards() {
         w.orca_terminal("term_hub", "ABC-1", "done");
         w.with(|s| {
             s.config = Some(
-                "schema = 1\n[merge]\nmode = \"mechanical\"\n[release]\nstrategy = \"bump-pr\"\nbump_pr_patterns = [\"VERSION\", \"CHANGELOG.md\"]\n[release.worker]\nenabled = true\n"
+                "schema = 1\n[merge]\nmode = \"mechanical\"\n[release]\nstrategy = \"bump-pr\"\nbump_pr_patterns = [\"VERSION\", \"CHANGELOG.md\"]\n[release.worker]\nenabled = true\nbackend = \"orca\"\n"
                     .to_owned(),
             );
             s.do_tag("v1.2.0");
@@ -4304,8 +4305,43 @@ fn auto_update_branch_end_to_end_crash_recovery_chain_and_errors() {
 }
 
 #[test]
-fn bump_pr_release_worker_auto_orca_falls_back_to_hc_on_incompatible_config() {
-    // 1. Orca 依頼元 + backend = auto + 手元 mq.toml に cli = agy + hc あり → hc へフォールバックして起動
+fn bump_pr_release_worker_auto_prefers_hc_over_orca() {
+    // 1. Orca 依頼元 + backend = auto + cli 未指定 (claude 互換・account なし) + hc あり → 常に hc で起動
+    let w0 = World::default();
+    let f0 = w0.fake();
+    let b0 = bench(&f0, &w0);
+    w0.clis(Some(true), Some(true), None);
+    w0.with(|s| {
+        s.config = Some(
+            "schema = 1\n[release]\nstrategy = \"bump-pr\"\n[release.worker]\nenabled = true\n"
+                .to_owned(),
+        );
+        s.do_tag("v1.2.0");
+    });
+    w0.put(12, 'a');
+    w0.merge_by_hand(12, 10);
+    b0.repo
+        .append_intent(&record(
+            "r1",
+            10,
+            orca_caller(Some("ABC-1"), Some("term_hub")),
+            release(&[12], ReleaseMode::Now, DAY),
+        ))
+        .unwrap();
+    b0.tick(&f0);
+    assert!(
+        w0.with(|s| s.orca_worktrees_created.is_empty()),
+        "hc が使える環境では Orca 依頼元かつ claude 互換でも常に hc で起動する"
+    );
+    assert_eq!(w0.with(|s| s.runs.len()), 1, "hc run が 1 回呼ばれる");
+    assert_eq!(worker_record(&b0).backend.as_deref(), Some("hc"));
+    assert_eq!(
+        worker_record(&b0).cli,
+        Some(crate::model::WorkerCli::Claude)
+    );
+    assert!(b0.kinds().is_empty(), "escalated にならない");
+
+    // 2. Orca 依頼元 + backend = auto + 手元 mq.toml に cli = agy + hc あり → hc で起動
     let w = World::default();
     let f = w.fake();
     let b = bench(&f, &w);
@@ -4348,7 +4384,7 @@ fn bump_pr_release_worker_auto_orca_falls_back_to_hc_on_incompatible_config() {
     );
     assert!(b.kinds().is_empty(), "escalated にならない");
 
-    // 2. Orca 依頼元 + backend = auto + account = work + hc あり → hc へフォールバックして起動
+    // 3. Orca 依頼元 + backend = auto + account = work + hc あり → hc で起動
     let w2 = World::default();
     let f2 = w2.fake();
     let b2 = bench(&f2, &w2);
@@ -4382,7 +4418,7 @@ fn bump_pr_release_worker_auto_orca_falls_back_to_hc_on_incompatible_config() {
     assert_eq!(worker_record(&b2).account.as_deref(), Some("work"));
     assert!(b2.kinds().is_empty());
 
-    // 3. Orca 依頼元 + backend = auto + cli = agy だが hc 不在 → 従来どおり orca_cannot で escalated
+    // 4. Orca 依頼元 + backend = auto + cli = agy かつ hc 不在 → Orca が選ばれて orca_cannot で escalated
     let w3 = World::default();
     let f3 = w3.fake().without("hc");
     let b3 = bench(&f3, &w3);
@@ -4486,7 +4522,7 @@ fn release_worker_asking_escalates_preserves_terminal_and_never_restarts() {
     w3.orca_terminal("term_hub", "ABC-1", "done");
     w3.with(|s| {
         s.config = Some(
-            "schema = 1\n[release]\nstrategy = \"bump-pr\"\nbump_pr_patterns = [\"VERSION\", \"CHANGELOG.md\"]\n[release.worker]\nenabled = true\ndaily_limit = 5\nbackend = \"auto\"\n"
+            "schema = 1\n[release]\nstrategy = \"bump-pr\"\nbump_pr_patterns = [\"VERSION\", \"CHANGELOG.md\"]\n[release.worker]\nenabled = true\ndaily_limit = 5\nbackend = \"orca\"\n"
                 .to_owned(),
         );
         s.do_tag("v1.2.0");

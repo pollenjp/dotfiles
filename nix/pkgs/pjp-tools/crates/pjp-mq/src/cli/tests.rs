@@ -1334,7 +1334,7 @@ fn doctor_shows_the_account_and_checks_the_given_claude() {
 }
 
 #[test]
-fn doctor_auto_backend_falls_back_to_hc_from_orca_when_incompatible() {
+fn doctor_auto_backend_prefers_hc_and_uses_orca_only_without_hc() {
     let w = world();
     let f = w
         .fake()
@@ -1351,22 +1351,34 @@ fn doctor_auto_backend_falls_back_to_hc_from_orca_when_incompatible() {
     w.clis(Some(true), Some(true), None);
     w.account("work", true);
 
-    // 1. Orca 端末内 + backend = auto + 手元 mq.toml に cli = agy + hc あり → hc フォールバックで OK
+    // 1. Orca 端末内 + backend = auto + hc あり + cli 未指定 (claude 互換) でも常に hc を選ぶ
+    std::fs::write(f.config().join("mq.toml"), "schema = 1\n").unwrap();
+    repo("enabled = true\n");
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("OK release 専用ワーカー: on・backend=auto (hc)・cli=claude (自動で探した)・"),
+        "{out}"
+    );
+    assert!(!out.contains("フォールバック"), "{out}");
+    assert!(!out.contains("起動時は escalated"), "{out}");
+
+    // 2. Orca 端末内 + backend = auto + 手元 mq.toml に cli = agy + hc あり → auto (hc) で OK
     std::fs::write(
         f.config().join("mq.toml"),
         "schema = 1\n[release.worker]\ncli = \"agy\"\n",
     )
     .unwrap();
-    repo("enabled = true\n");
     let (code, out, _) = pjp(&f, &format!("doctor {R}"));
     assert_eq!(code, 0, "{out}");
     assert!(
-        out.contains("OK release 専用ワーカー: on・backend=auto (hc・Orca 非対応のためフォールバック)・cli=agy "),
+        out.contains("OK release 専用ワーカー: on・backend=auto (hc)・cli=agy "),
         "{out}"
     );
+    assert!(!out.contains("フォールバック"), "{out}");
     assert!(!out.contains("起動時は escalated"), "{out}");
 
-    // 2. Orca 端末内 + backend = auto + account = work + hc あり → hc フォールバックで OK (claude-work を確認)
+    // 3. Orca 端末内 + backend = auto + account = work + hc あり → auto (hc) で OK (claude-work を確認)
     std::fs::write(
         f.config().join("mq.toml"),
         "schema = 1\n[release.worker]\naccount = \"work\"\n",
@@ -1375,18 +1387,28 @@ fn doctor_auto_backend_falls_back_to_hc_from_orca_when_incompatible() {
     let (code, out, _) = pjp(&f, &format!("doctor {R}"));
     assert_eq!(code, 0, "{out}");
     assert!(
-        out.contains("OK release 専用ワーカー: on・backend=auto (hc・Orca 非対応のためフォールバック)・cli=claude (自動で探した)・account=work "),
+        out.contains("OK release 専用ワーカー: on・backend=auto (hc)・cli=claude (自動で探した)・account=work "),
         "{out}"
     );
+    assert!(!out.contains("フォールバック"), "{out}");
     assert!(!out.contains("起動時は escalated"), "{out}");
 
-    // 3. hc 不在の Orca 端末内 + backend = auto + cli = agy → フォールバックできず NG (escalated 警告)
+    // 4. hc 不在の Orca 端末内 + backend = auto + cli 未指定 → auto (orca) で OK
     let f_no_hc = w
         .fake()
         .env("ORCA_WORKTREE_ID", "r0::/w/o")
         .env("PJP_MQ_WORKER", "off")
         .without("hc");
     std::fs::create_dir_all(f_no_hc.config()).unwrap();
+    std::fs::write(f_no_hc.config().join("mq.toml"), "schema = 1\n").unwrap();
+    let (code, out, _) = pjp(&f_no_hc, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("OK release 専用ワーカー: on・backend=auto (orca)・cli=claude (Orca 固定)・"),
+        "{out}"
+    );
+
+    // 5. hc 不在の Orca 端末内 + backend = auto + cli = agy → auto (orca) で NG (escalated 警告)
     std::fs::write(
         f_no_hc.config().join("mq.toml"),
         "schema = 1\n[release.worker]\ncli = \"agy\"\n",
@@ -1399,7 +1421,7 @@ fn doctor_auto_backend_falls_back_to_hc_from_orca_when_incompatible() {
         "{out}"
     );
 
-    // 4. 明示 backend = "orca" + cli = agy は hc があってもフォールバックせず NG
+    // 6. 明示 backend = "orca" + cli = agy は hc があっても Orca のまま NG
     std::fs::write(
         f.config().join("mq.toml"),
         "schema = 1\n[release.worker]\ncli = \"agy\"\n",
@@ -1410,6 +1432,15 @@ fn doctor_auto_backend_falls_back_to_hc_from_orca_when_incompatible() {
     assert_eq!(code, 1, "{out}");
     assert!(
         out.contains("NG release 専用ワーカー: on・backend=orca・cli=agy (警告: Orca は claude のみ対応のため起動時は escalated)・"),
+        "{out}"
+    );
+
+    // 7. 明示 backend = "orca" + cli 未指定は hc があっても Orca で OK
+    std::fs::write(f.config().join("mq.toml"), "schema = 1\n").unwrap();
+    let (code, out, _) = pjp(&f, &format!("doctor {R}"));
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("OK release 専用ワーカー: on・backend=orca・cli=claude (Orca 固定)・"),
         "{out}"
     );
 }
