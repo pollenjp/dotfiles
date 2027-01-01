@@ -929,48 +929,38 @@ impl ResolvedBackend {
     }
 }
 
-/// `[release.worker].backend` を解決する (`auto` のときは依頼元・代表会話の `via`・ワーカー設定・実行環境から選ぶ)。
-///
-/// `auto` で Orca 候補になっても、指定された `cli` / `account` が Orca 非対応 ([`orca_cannot`]) であり、
-/// かつ `hc` が使える環境なら `hc` へフォールバックする。
+/// `[release.worker].backend` を解決する (`auto` のときは `hc` 優先、`hc` 不在時のみ `orca`)。
 pub fn resolve_backend(r: &dyn Runner, plan: &ReleaseWorkerPlan) -> ResolvedBackend {
     resolve_backend_for(r, &plan.worker, &plan.targets)
 }
 
-/// `[release.worker].backend = "auto"` のとき、依頼元・実行環境から最初に候補となるバックエンド (Orca 非対応によるフォールバック前)。
-fn auto_preferred_backend(r: &dyn Runner, targets: &[CallerInfo], has_hc: bool) -> ResolvedBackend {
-    // 代表会話 (最後に承認した会話) 側を優先して依頼元の via を見る
-    if let Some(via) = targets
-        .iter()
-        .rev()
-        .map(|c| c.via.as_str())
-        .find(|v| matches!(*v, "orca" | "hc"))
-    {
-        return if via == "orca" {
-            ResolvedBackend::Orca
-        } else {
-            ResolvedBackend::Hc
-        };
+/// 実行環境で `hc` が使えるか (`HC_TERMINAL_ID` があるか、PATH に `hc` / Windows は `hc.exe` があるか)。
+fn has_hc(r: &dyn Runner) -> bool {
+    if r.env("HC_TERMINAL_ID").is_some() {
+        return true;
     }
-    if orca::active(r) {
-        return ResolvedBackend::Orca;
+    if r.windows() {
+        r.which("hc.exe").or_else(|| r.which("hc")).is_some()
+    } else {
+        r.which("hc").is_some()
     }
-    if has_hc {
-        return ResolvedBackend::Hc;
-    }
-    let has_orca = if r.windows() {
+}
+
+/// 実行環境の PATH に `orca` (Windows は `orca.exe` 優先) があるか。
+fn has_orca(r: &dyn Runner) -> bool {
+    if r.windows() {
         r.which("orca.exe").or_else(|| r.which("orca")).is_some()
     } else {
         r.which("orca").is_some()
-    };
-    if has_orca {
-        ResolvedBackend::Orca
-    } else {
-        ResolvedBackend::Hc
     }
 }
 
 /// `[release.worker].backend` を依頼元一覧 `targets`・ワーカー設定・実行環境から解決する。
+///
+/// - 明示指定 (`hc` / `orca`) はそのまま使う
+/// - `auto` は `hc` が使える環境なら依頼元の `via` や Orca 端末内かに関わらず常に `hc` を返す
+/// - `hc` が使えない環境でのみ、Orca 端末内 (`orca::active`)・依頼元に `via == "orca"` がある・
+///   `orca` が PATH にある (`has_orca`) のいずれかに当たれば `orca`、それも無ければ `hc` を返す
 pub fn resolve_backend_for(
     r: &dyn Runner,
     worker: &ReleaseWorkerConfig,
@@ -980,30 +970,16 @@ pub fn resolve_backend_for(
         WorkerBackend::Hc => ResolvedBackend::Hc,
         WorkerBackend::Orca => ResolvedBackend::Orca,
         WorkerBackend::Auto => {
-            let has_hc = r.env("HC_TERMINAL_ID").is_some() || r.which("hc").is_some();
-            let preferred = auto_preferred_backend(r, targets, has_hc);
-            if preferred == ResolvedBackend::Orca && orca_cannot(worker).is_some() && has_hc {
-                ResolvedBackend::Hc
+            if has_hc(r) {
+                return ResolvedBackend::Hc;
+            }
+            if orca::active(r) || targets.iter().any(|c| c.via == "orca") || has_orca(r) {
+                ResolvedBackend::Orca
             } else {
-                preferred
+                ResolvedBackend::Hc
             }
         }
     }
-}
-
-/// `backend = "auto"` で Orca 候補だったが、Orca 非対応指定 ([`orca_cannot`]) のため `hc` へフォールバックしたか。
-pub fn auto_fell_back_to_hc(
-    r: &dyn Runner,
-    worker: &ReleaseWorkerConfig,
-    targets: &[CallerInfo],
-) -> bool {
-    if worker.backend != WorkerBackend::Auto {
-        return false;
-    }
-    let has_hc = r.env("HC_TERMINAL_ID").is_some() || r.which("hc").is_some();
-    has_hc
-        && auto_preferred_backend(r, targets, has_hc) == ResolvedBackend::Orca
-        && orca_cannot(worker).is_some()
 }
 
 /// Orca のバックエンドでは守れない指定があれば、そのわけ。Orca は claude だけを、Orca の env のアカウントで起こす (替える口も、env を外す口も無い)。
@@ -2081,6 +2057,7 @@ mod tests {
     //! - `hc` ワーカー解決が `mq.toml` → `hub.toml` `[child]` / `[child.<cli>]` → 既定のレベルの順で解決し、`hub.toml` 構文エラーは
     //!   fail-closed で拒否する
     //! - level は起こす CLI の列から引き、直の effort や上限で effort が下がれば、名前に effort を含む model も合わせる
+    //! - `backend = "auto"` は `hc` が使える環境なら依頼元・環境に関わらず常に `hc` を選び、`hc` 不在時のみ Orca を使う (明示 `hc` / `orca` は常に優先)
 
     use std::collections::BTreeSet;
 
@@ -2965,101 +2942,7 @@ default_effort = "medium"
     }
 
     #[test]
-    fn resolve_backend_uses_explicit_caller_via_and_environment() {
-        use crate::model::CallerInfo;
-        use crate::testutil::Fake;
-
-        let make_plan = |backend: WorkerBackend, targets: Vec<CallerInfo>| ReleaseWorkerPlan {
-            repo: RepoKey::parse("owner/demo-repo").unwrap(),
-            default_branch: "main".to_owned(),
-            prs: vec![12],
-            max_level: Level::Minor,
-            base_tag: "v1.2.0".to_owned(),
-            bump_pr_patterns: vec!["VERSION".to_owned()],
-            bump_pr_auto_merge: true,
-            worker: ReleaseWorkerConfig {
-                backend,
-                ..ReleaseWorkerConfig::default()
-            },
-            intent_ids: vec!["r1".to_owned()],
-            targets,
-        };
-        let orca_c = CallerInfo {
-            via: "orca".to_owned(),
-            terminal: Some("term_hub".to_owned()),
-            ..CallerInfo::default()
-        };
-        let hc_c = CallerInfo {
-            via: "hc".to_owned(),
-            terminal: Some("t1".to_owned()),
-            ..CallerInfo::default()
-        };
-        let mirror_c = CallerInfo {
-            via: "mirror".to_owned(),
-            ..CallerInfo::default()
-        };
-
-        let quiet = Fake::quiet();
-        // 明示固定が最優先
-        assert_eq!(
-            resolve_backend(&quiet, &make_plan(WorkerBackend::Hc, vec![orca_c.clone()])),
-            ResolvedBackend::Hc
-        );
-        assert_eq!(
-            resolve_backend(&quiet, &make_plan(WorkerBackend::Orca, vec![hc_c.clone()])),
-            ResolvedBackend::Orca
-        );
-        // auto: 依頼元の via に応じて選定
-        assert_eq!(
-            resolve_backend(
-                &quiet,
-                &make_plan(WorkerBackend::Auto, vec![orca_c.clone()])
-            ),
-            ResolvedBackend::Orca
-        );
-        assert_eq!(
-            resolve_backend(&quiet, &make_plan(WorkerBackend::Auto, vec![hc_c.clone()])),
-            ResolvedBackend::Hc
-        );
-        // 混在時は末尾の代表会話の via に合わせる
-        assert_eq!(
-            resolve_backend(
-                &quiet,
-                &make_plan(WorkerBackend::Auto, vec![hc_c.clone(), orca_c.clone()])
-            ),
-            ResolvedBackend::Orca
-        );
-        assert_eq!(
-            resolve_backend(&quiet, &make_plan(WorkerBackend::Auto, vec![orca_c, hc_c])),
-            ResolvedBackend::Hc
-        );
-        // mirror 等で via が orca/hc 以外のとき: 環境で選定
-        let orca_env = Fake::quiet().env("ORCA_WORKTREE_ID", "r0::/w/o");
-        assert_eq!(
-            resolve_backend(
-                &orca_env,
-                &make_plan(WorkerBackend::Auto, vec![mirror_c.clone()])
-            ),
-            ResolvedBackend::Orca
-        );
-        // hc が PATH にあれば従来通り hc
-        assert_eq!(
-            resolve_backend(
-                &quiet,
-                &make_plan(WorkerBackend::Auto, vec![mirror_c.clone()])
-            ),
-            ResolvedBackend::Hc
-        );
-        // hc が無く orca だけある環境なら orca
-        let only_orca = Fake::quiet().without("hc");
-        assert_eq!(
-            resolve_backend(&only_orca, &make_plan(WorkerBackend::Auto, vec![mirror_c])),
-            ResolvedBackend::Orca
-        );
-    }
-
-    #[test]
-    fn resolve_backend_auto_falls_back_to_hc_when_orca_cannot() {
+    fn resolve_backend_prefers_hc_when_available_and_respects_explicit() {
         use crate::model::CallerInfo;
         use crate::testutil::Fake;
 
@@ -3099,88 +2982,202 @@ default_effort = "medium"
         };
 
         let quiet = Fake::quiet();
-        // auto + Orca 依頼元 + Orca 非対応 CLI (agy / codex) + hc 利用可能 → hc へフォールバック
-        for cli in [WorkerCli::Agy, WorkerCli::Codex] {
-            let plan = make_plan(WorkerBackend::Auto, Some(cli), None, vec![orca_c.clone()]);
-            assert_eq!(resolve_backend(&quiet, &plan), ResolvedBackend::Hc);
-            assert!(auto_fell_back_to_hc(&quiet, &plan.worker, &plan.targets));
-        }
-        // auto + Orca 依頼元 + account 指定 (work / default) + hc 利用可能 → hc へフォールバック
-        for account in ["work", "default"] {
-            let plan = make_plan(
-                WorkerBackend::Auto,
-                Some(WorkerCli::Claude),
-                Some(account),
-                vec![orca_c.clone()],
-            );
-            assert_eq!(resolve_backend(&quiet, &plan), ResolvedBackend::Hc);
-            assert!(auto_fell_back_to_hc(&quiet, &plan.worker, &plan.targets));
-        }
-        // auto + Orca 端末内 (ORCA_WORKTREE_ID) + cli = agy + hc 利用可能 → hc へフォールバック
-        let orca_env = Fake::quiet().env("ORCA_WORKTREE_ID", "r0::/w/o");
-        let env_plan = make_plan(
-            WorkerBackend::Auto,
-            Some(WorkerCli::Agy),
-            None,
-            vec![mirror_c],
+        // 明示固定が最優先 (hc あり/なしや cli/account に関わらず指定に従う)
+        assert_eq!(
+            resolve_backend(
+                &Fake::quiet().without("hc"),
+                &make_plan(WorkerBackend::Hc, None, None, vec![orca_c.clone()])
+            ),
+            ResolvedBackend::Hc
         );
-        assert_eq!(resolve_backend(&orca_env, &env_plan), ResolvedBackend::Hc);
-        assert!(auto_fell_back_to_hc(
-            &orca_env,
-            &env_plan.worker,
-            &env_plan.targets
-        ));
-
-        // auto + Orca 依頼元 + cli = claude + account なし → Orca のまま (フォールバックしない)
-        let ok_orca = make_plan(
-            WorkerBackend::Auto,
-            Some(WorkerCli::Claude),
-            None,
-            vec![orca_c.clone()],
-        );
-        assert_eq!(resolve_backend(&quiet, &ok_orca), ResolvedBackend::Orca);
-        assert!(!auto_fell_back_to_hc(
-            &quiet,
-            &ok_orca.worker,
-            &ok_orca.targets
-        ));
-
-        // auto + hc 依頼元 + cli = agy → 元々 hc 候補なのでフォールバックではない
-        let hc_plan = make_plan(WorkerBackend::Auto, Some(WorkerCli::Agy), None, vec![hc_c]);
-        assert_eq!(resolve_backend(&quiet, &hc_plan), ResolvedBackend::Hc);
-        assert!(!auto_fell_back_to_hc(
-            &quiet,
-            &hc_plan.worker,
-            &hc_plan.targets
-        ));
-
-        // hc が使えない環境ではフォールバックせず Orca のまま (起動時に orca_cannot で escalated)
-        let no_hc = Fake::quiet().without("hc");
-        let no_hc_plan = make_plan(
-            WorkerBackend::Auto,
-            Some(WorkerCli::Agy),
-            None,
-            vec![orca_c.clone()],
-        );
-        assert_eq!(resolve_backend(&no_hc, &no_hc_plan), ResolvedBackend::Orca);
-        assert!(!auto_fell_back_to_hc(
-            &no_hc,
-            &no_hc_plan.worker,
-            &no_hc_plan.targets
-        ));
-
-        // 明示 backend = "orca" は hc があってもフォールバックしない
         for (cli, account) in [
+            (None, None),
             (Some(WorkerCli::Agy), None),
             (Some(WorkerCli::Claude), Some("work")),
         ] {
-            let explicit = make_plan(WorkerBackend::Orca, cli, account, vec![orca_c.clone()]);
-            assert_eq!(resolve_backend(&quiet, &explicit), ResolvedBackend::Orca);
-            assert!(!auto_fell_back_to_hc(
-                &quiet,
-                &explicit.worker,
-                &explicit.targets
-            ));
+            assert_eq!(
+                resolve_backend(
+                    &quiet,
+                    &make_plan(WorkerBackend::Orca, cli, account, vec![hc_c.clone()])
+                ),
+                ResolvedBackend::Orca
+            );
+        }
+
+        // auto + hc 利用可能: 依頼元の via (orca / hc / mirror / 混在 / 空) や cli・account に関わらず常に hc
+        for (cli, account) in [
+            (None, None),
+            (Some(WorkerCli::Claude), None),
+            (Some(WorkerCli::Agy), None),
+            (Some(WorkerCli::Codex), None),
+            (Some(WorkerCli::Claude), Some("work")),
+            (Some(WorkerCli::Claude), Some("default")),
+        ] {
+            assert_eq!(
+                resolve_backend(
+                    &quiet,
+                    &make_plan(WorkerBackend::Auto, cli, account, vec![orca_c.clone()])
+                ),
+                ResolvedBackend::Hc
+            );
+        }
+        for targets in [
+            vec![hc_c.clone()],
+            vec![hc_c.clone(), orca_c.clone()],
+            vec![orca_c.clone(), hc_c.clone()],
+            vec![mirror_c.clone()],
+            Vec::new(),
+        ] {
+            assert_eq!(
+                resolve_backend(&quiet, &make_plan(WorkerBackend::Auto, None, None, targets)),
+                ResolvedBackend::Hc
+            );
+        }
+
+        // auto + hc 利用可能 + Orca 端末内 (ORCA_WORKTREE_ID) でも常に hc
+        let orca_env = Fake::quiet().env("ORCA_WORKTREE_ID", "r0::/w/o");
+        for targets in [vec![orca_c.clone()], vec![mirror_c.clone()], Vec::new()] {
+            assert_eq!(
+                resolve_backend(
+                    &orca_env,
+                    &make_plan(WorkerBackend::Auto, None, None, targets)
+                ),
+                ResolvedBackend::Hc
+            );
+        }
+
+        // auto + PATH に hc が無くても HC_TERMINAL_ID が立っていれば hc
+        let hc_env_only = Fake::quiet().without("hc").env("HC_TERMINAL_ID", "t1");
+        assert_eq!(
+            resolve_backend(
+                &hc_env_only,
+                &make_plan(WorkerBackend::Auto, None, None, vec![orca_c.clone()])
+            ),
+            ResolvedBackend::Hc
+        );
+
+        // Windows: hc.exe と hc のどちらが見つかっても has_hc = true、両方無いときのみ Orca 判定へ
+        let win_hc_exe_only = Fake::quiet().windows().without("hc");
+        assert_eq!(
+            resolve_backend(
+                &win_hc_exe_only,
+                &make_plan(WorkerBackend::Auto, None, None, vec![orca_c.clone()])
+            ),
+            ResolvedBackend::Hc
+        );
+        let win_hc_bare_only = Fake::quiet().windows().without("hc.exe");
+        assert_eq!(
+            resolve_backend(
+                &win_hc_bare_only,
+                &make_plan(WorkerBackend::Auto, None, None, vec![orca_c.clone()])
+            ),
+            ResolvedBackend::Hc
+        );
+        let win_no_hc_has_orca = Fake::quiet().windows().without("hc.exe").without("hc");
+        assert_eq!(
+            resolve_backend(
+                &win_no_hc_has_orca,
+                &make_plan(WorkerBackend::Auto, None, None, vec![mirror_c.clone()])
+            ),
+            ResolvedBackend::Orca
+        );
+        let win_neither = Fake::quiet()
+            .windows()
+            .without("hc.exe")
+            .without("hc")
+            .without("orca.exe")
+            .without("orca");
+        assert_eq!(
+            resolve_backend(
+                &win_neither,
+                &make_plan(WorkerBackend::Auto, None, None, vec![mirror_c])
+            ),
+            ResolvedBackend::Hc
+        );
+    }
+
+    #[test]
+    fn resolve_backend_auto_uses_orca_only_when_hc_is_unavailable() {
+        use crate::model::CallerInfo;
+        use crate::testutil::Fake;
+
+        let make_plan = |cli: Option<WorkerCli>,
+                         account: Option<&str>,
+                         targets: Vec<CallerInfo>| ReleaseWorkerPlan {
+            repo: RepoKey::parse("owner/demo-repo").unwrap(),
+            default_branch: "main".to_owned(),
+            prs: vec![12],
+            max_level: Level::Minor,
+            base_tag: "v1.2.0".to_owned(),
+            bump_pr_patterns: vec!["VERSION".to_owned()],
+            bump_pr_auto_merge: true,
+            worker: ReleaseWorkerConfig {
+                backend: WorkerBackend::Auto,
+                cli,
+                account: account.map(|a| Account::parse(a).unwrap()),
+                ..ReleaseWorkerConfig::default()
+            },
+            intent_ids: vec!["r1".to_owned()],
+            targets,
+        };
+        let orca_c = CallerInfo {
+            via: "orca".to_owned(),
+            terminal: Some("term_hub".to_owned()),
+            ..CallerInfo::default()
+        };
+        let hc_c = CallerInfo {
+            via: "hc".to_owned(),
+            terminal: Some("t1".to_owned()),
+            ..CallerInfo::default()
+        };
+        let mirror_c = CallerInfo {
+            via: "mirror".to_owned(),
+            ..CallerInfo::default()
+        };
+
+        // 1. hc 不在 + orca が PATH にある: 依頼元や cli・account に関わらず Orca を返す (非対応時は起動時に escalated)
+        let no_hc_has_orca = Fake::quiet().without("hc");
+        for (cli, account, targets) in [
+            (None, None, vec![orca_c.clone()]),
+            (Some(WorkerCli::Agy), None, vec![orca_c.clone()]),
+            (Some(WorkerCli::Claude), Some("work"), vec![orca_c.clone()]),
+            (None, None, vec![hc_c.clone()]),
+            (None, None, vec![mirror_c.clone()]),
+            (None, None, Vec::new()),
+        ] {
+            assert_eq!(
+                resolve_backend(&no_hc_has_orca, &make_plan(cli, account, targets)),
+                ResolvedBackend::Orca
+            );
+        }
+
+        // 2. hc も orca も PATH に無い: ORCA_WORKTREE_ID か targets に via == "orca" があれば Orca
+        let no_hc_no_orca_in_orca_env = Fake::quiet()
+            .without("hc")
+            .without("orca")
+            .env("ORCA_WORKTREE_ID", "r0::/w/o");
+        assert_eq!(
+            resolve_backend(
+                &no_hc_no_orca_in_orca_env,
+                &make_plan(None, None, vec![mirror_c.clone()])
+            ),
+            ResolvedBackend::Orca
+        );
+
+        let no_hc_no_orca = Fake::quiet().without("hc").without("orca");
+        for targets in [vec![orca_c.clone()], vec![orca_c, hc_c.clone()]] {
+            assert_eq!(
+                resolve_backend(&no_hc_no_orca, &make_plan(None, None, targets)),
+                ResolvedBackend::Orca
+            );
+        }
+
+        // 3. hc 不在かつ Orca の手がかりも一切無いときは既定の Hc を返す
+        for targets in [vec![mirror_c], vec![hc_c], Vec::new()] {
+            assert_eq!(
+                resolve_backend(&no_hc_no_orca, &make_plan(None, None, targets)),
+                ResolvedBackend::Hc
+            );
         }
     }
 

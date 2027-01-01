@@ -25,9 +25,9 @@ use crate::model::{
 };
 use crate::observe::{Contains, clean};
 use crate::release_worker::{
-    REMOTE_DEFAULT_WORKER_DIR_DISPLAY, ResolvedBackend, ResolvedHcWorker, auto_fell_back_to_hc,
-    check_given, inspect_found_worker, inspect_hc_worker_with_rules, list_candidates,
-    resolve_backend_for, resolve_local_worker_dir, search_clis,
+    REMOTE_DEFAULT_WORKER_DIR_DISPLAY, ResolvedBackend, ResolvedHcWorker, check_given,
+    inspect_found_worker, inspect_hc_worker_with_rules, list_candidates, resolve_backend_for,
+    resolve_local_worker_dir, search_clis,
 };
 use crate::store::{RepoStore, Store, new_id};
 use crate::who::{self, Me, OFF_ENV};
@@ -1859,11 +1859,7 @@ fn format_doctor_worker(
     let enabled_str = if w.enabled { "on" } else { "off" };
     let resolved_backend = resolve_backend_for(r, w, &[]);
     let backend_str = if w.backend == WorkerBackend::Auto {
-        if auto_fell_back_to_hc(r, w, &[]) {
-            "auto (hc・Orca 非対応のためフォールバック)".to_owned()
-        } else {
-            format!("auto ({})", resolved_backend.name())
-        }
+        format!("auto ({})", resolved_backend.name())
     } else {
         w.backend.name().to_owned()
     };

@@ -6408,7 +6408,7 @@ pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|a
 - **release 専用ワーカー（`[release.worker]`）**: `strategy = "bump-pr"` で版上げ PR がまだ無いとき、`enabled = true`（既定 `false`・明示オプトイン）かつ
   `release_breaker` が閉じていて日次上限（`daily_limit`・既定 `3`・日本時間の日付境界・`0` は起動不可。当日中の手動リセットは `pjp mq resume <repo>`、確認は `pjp mq status` / `pjp mq doctor <repo>`）未満、かつ `major` 以外の通常範囲なら、
   可視 space（`hc`）または可視 worktree（`orca`）付きで release 専用ワーカーを自動起動する。`backend`（`auto` 既定・`hc`・`orca`）が `auto` のときは
-  依頼元・代表会話の `via`（`orca` / `hc`）と実行環境から自動選定する（Orca 候補になっても `cli != claude` や `account` 指定など Orca 非対応の設定があり、かつ `hc` が使える環境なら `hc` へフォールバックする）。`hc` では `pjp.role=mq-worker`・`pjp.mq.repo=<slug>` を付けて起動する。
+  依頼元・代表会話の `via`（`orca` / `hc`）や Orca 端末内かに関わらず、`hc` が使える環境なら常に `hc` を選び、`hc` が使えない環境でのみ `orca` を選ぶ。`hc` では `pjp.role=mq-worker`・`pjp.mq.repo=<slug>` を付けて起動する。
   `hc` バックエンドの起動ディレクトリは既定で **`~/.local/state/pjp/mq/worker`**（`<XDG_STATE_HOME>/pjp/mq/worker` の固定 1 ディレクトリ）に分離し、
   手元 `~/.config/pjp/mq.toml` の `[release.worker].dir`（絶対パスまたは `~/…` のみ許可、repo 側 `.pjp/mq.toml` での指定は設定エラーで拒否）で上書きできる。
   起動時にローカルは `create_dir_all`、リモート（`--on <machine>`）は `hc exec --on <machine>` で自動作成した絶対パスを `app.space_new` の `folder` と
@@ -6446,7 +6446,7 @@ pjp hub handoff-wait --dir <handoff の worktree の絶対パス> --cli claude|a
   `[child.<cli>].default_effort` → `[child].default_effort` → `L2` の effort（`model` を直に書いたときは `high`）。どれにも `hub.toml` の `max_effort`
   上限キャップと `agy`/`codex` の `max → xhigh` 丸めを適用する（`machine` は任意）。`hub.toml` が構文エラーのときは、
   日次上限や占有札を消費せず fail-closed に `escalated` で元会話へ返して確認を促す。`orca` では登録済み repo に可視 worktree を作成して `claude` で起動する
-  （`machine` は Orca の `--environment` に渡す。Orca では `claude` のみ対応でアカウントを選べず、Orca の環境のアカウントで起きる。`cli != claude` や `account` を書いてある場合、`backend = "auto"` で `hc` が使える環境なら `hc` へフォールバックし、明示 `backend = "orca"` または `hc` が使えない環境では起こさずに `escalated` で返す）。
+  （`machine` は Orca の `--environment` に渡す。Orca では `claude` のみ対応でアカウントを選べず、Orca の環境のアカウントで起きる。`cli != claude` や `account` を書いてある場合、明示 `backend = "orca"` または `hc` 不在で `orca` が選ばれたときは起こさずに `escalated` で返す）。
   プロンプトには検証済みデータ（repo・既定 branch・PR 番号整数・`max_level`・基準 SemVer タグ・`bump_pr_patterns`）のみを渡し、PR タイトルや本文・`evidence` 生文字列は注入しない。
   ワーカーは版上げ PR 作成と push までを行い、以降の自動 merge・タグ作成は `bump-pr` 後半機械化が引き取る。起動上限超過や起動失敗時は `escalated` で元会話へ返し、自己修正 PR は自動起動しない
 <!-- dotfiles-ref.LINT.ThenChange(nix/pkgs/pjp-tools/crates/pjp-mq/assets/mq.toml:mq-release-worker) -->
