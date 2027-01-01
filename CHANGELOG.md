@@ -4,6 +4,20 @@
 
 ## Unreleased
 
+## 3.2.0 — 2027-01-01
+
+**反映のときにすること**
+
+- **Linux / WSL / macOS**: `~/dotfiles/setup --self-update --update` を実行して `pjp-tools` (`pjp-mq`) を反映してください (#744)。
+- **Windows**: PowerShell で `dotfiles --self-update apply` を実行して `pjp-tools` (`pjp-mq.exe`) を反映してください (#744)。
+- 既存の設定ファイルの書き換えや追加の手動 migration 手順 (`migrations/*.md`) はありません (#744)。
+
+**変わったこと**
+
+- **`pjp mq` の release 専用ワーカーで `backend = "auto"` の選定基準を `hc` 優先に統一しました (#744)。**
+  - **`resolve_backend_for` の変更 (`nix/pkgs/pjp-tools/crates/pjp-mq/src/release_worker.rs`)**: `backend = "auto"` のとき、実行環境で `hc` が使える（`HC_TERMINAL_ID` 設定済み、または PATH に `hc` / Windows は `hc.exe` 優先）なら、依頼元・代表会話の `via` や Orca 端末内かに関わらず常に `ResolvedBackend::Hc` を返すよう統一しました。`hc` が使えない環境でのみ、Orca 端末内（`orca::active`）・依頼元の `via == "orca"`・PATH の `orca`（Windows は `orca.exe` 優先）のいずれかに当たれば `ResolvedBackend::Orca`、それも無ければ `ResolvedBackend::Hc` を返します。明示的な `backend = "hc"` / `backend = "orca"` 指定および Orca 非対応指定（`orca_cannot`）時の `escalated` 動作は従来どおり維持しました。
+  - **表示・設定見本・文書・テストの整理**: 不要になった `auto_preferred_backend`・`auto_fell_back_to_hc` と `pjp mq doctor` の専用フォールバック表記（`auto (hc・Orca 非対応のためフォールバック)`）を削除し、`auto (hc)` / `auto (orca)` を表示するよう整理しました。あわせて `assets/mq.toml`・`assets/user-mq.toml`・`nix/README.md`・単体テストを新仕様に合わせて更新しました。
+
 ## 3.1.0 — 2026-12-31
 
 **反映のときにすること**
