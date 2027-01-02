@@ -4,6 +4,25 @@
 
 ## Unreleased
 
+## 3.4.0 — 2027-01-02
+
+**反映のときにすること**
+
+- **Linux / WSL / macOS**: `~/dotfiles/setup --self-update --update` を実行して `pjp-tools` と `pjp-hc-hub` skill を反映してください (#751)。
+- **Windows**: PowerShell で `dotfiles --self-update apply` (部分適用なら `--steps pjp,herdr-app-mods,claude-skills,agy-skills,codex-skills`) を実行して `pjp` バイナリ・`pjp-hub-panel` mod・`pjp-hc-hub` skill を反映してください (#751)。
+- #747 は CI の閉包スキャン whitelist コメントの更新のみのため、各マシンへの追加の反映作業は不要です。
+- 既存の設定ファイルの書き換えや追加の手動 migration 手順 (`migrations/*.md`) はありません (#751, #747)。
+
+**変わったこと**
+
+- **`pjp-hub-panel` のメモ項目をネスト (`children`) に対応させ、ユーザーに実行してもらうコマンド等をメモ節へ出す指針を追記しました (#751)。**
+  - **スキーマ (`nix/pkgs/pjp-tools/crates/pjp-panel-schema/panel.schema.json`・`win/herdr-app/mods/pjp-hub-panel/panel-schema.js`)**: `memoItem` に任意の `children` (`array` of `memoItem`) を追加し、正本と mod の写し・`tests/cases.json` を揃えました。
+  - **Rust CLI (`pjp-panel-schema`・`pjp-hc-hub`)**: `remove_dismissed` と `figures::rewrite` / `refs` を `memo.children` の再帰探索に対応させ（親メモの ID が当たれば配下の `children` ごと除外、子の ID が当たればその子だけ除外）、`pjp hub panel memo` に `--parent <親メモの id>` を追加しました（見つからない場合は正本を書き換えずにエラー）。`used_ids` と `bake::find_mini` も再帰探索に対応させました。
+  - **mod `pjp-hub-panel` (`win/herdr-app/mods/pjp-hub-panel/main.js`)**: `memoItem.children` の再帰描画・既定開閉 (`open` 未指定時は表示対象の子メモがあれば開く)・親見出し行の表示中子件数 `(N)` 表示・`value` が空の純粋グループ見出しでのコピーボタン抑止・親/子の個別 `×`・`toggleTree` (`Expand/Collapse`・閉じた親への `🔔` 伝播)・`sectionContent`・`liveIds`・`markdownTexts`・上端貼り付け (`pin`) をネスト構造に整合させ、冒頭コメントと単体/統合テスト (`win/herdr-app/pjp-hub-panel.test.mjs`) を更新しました。
+  - **skill・文書 (`nix/files/claude/skills/pjp-hc-hub/`・`win/README.md`)**: `SKILL.md`・`references/panel.md`・`references/panel-figures.md` に、ユーザーに実行してもらうコマンドや 1 行のコピー対象値を原則 `memo` 節へ出す指針（全 CLI 共通）と `children` ネストの使い方を追記し、`assets/panel/sections.json` に見本を追加、`win/README.md` の説明を更新しました。
+- **CI 閉包スキャン whitelist (`nix/vulnxscan-whitelist.csv`) を棚卸ししました (#747)。**
+  - 理由未精査だった baseline 13 件について公式 advisory・上流コミット・閉包内 ELF を確認して判定・根拠・削除条件を追記し（実在到達 CVE 0 件）、版ずれしていた `glibc` (`2.44-57` → `2.44-94`・27 件)・`python3` (`3.14.10` → `3.14.11`・9 件)・`sqlite` (`3.54.0` → `3.54.1`・1 件) のコメント計 37 件を最新化しました（合計 50 行）。
+
 ## 3.3.0 — 2027-01-02
 
 **反映のときにすること**
