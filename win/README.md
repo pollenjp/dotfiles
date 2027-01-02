@@ -254,9 +254,9 @@ Antigravity CLI のどれか) を揃えてから private な repo を足す流�
    | 道具 | winget の ID | 固定した版 (param) | 入れ方 |
    | --- | --- | --- | --- |
    | Git for Windows | `Git.Git` | `2.56.1.2` (`-GitVersion`) | machine の scope (`C:\Program Files\Git`)。インストーラーの選択肢は既定のまま。入れたての Windows 11 の winget (v1.11.510) は、昇格していないと machine の scope の source を開けず、`Failed to open the predefined source` (`0x80070005`) で落ちる。そのときだけ、同じ引数を昇格した winget で打ち直す (System32 の Windows PowerShell を UAC で昇格させて打つ。UAC の確認は Git の installer の代わりにそこで 1 回出る。普段のアカウントが管理者でない PC で、昇格した側のアカウントに winget が無ければ、そのアカウントと登録の手を出す) |
-   | GitHub CLI (`-Gh`・`-Private` だけ) | `GitHub.cli` | `2.106.1` (`-GhVersion`) | MSI (`C:\Program Files\GitHub CLI`)。`--silent` を付けないので、UAC と進み具合の小さな窓が出る (per-machine の MSI は、quiet だと管理者でない PowerShell から UAC を出せずに落ちる) |
+   | GitHub CLI (`-Gh`・`-Private` だけ) | `GitHub.cli` | `2.108.0` (`-GhVersion`) | MSI (`C:\Program Files\GitHub CLI`)。`--silent` を付けないので、UAC と進み具合の小さな窓が出る (per-machine の MSI は、quiet だと管理者でない PowerShell から UAC を出せずに落ちる) |
    | PowerShell 7 | `Microsoft.PowerShell` | `7.6.11.0` (`-PwshVersion`) | 入っていないときだけ入れる。普段のアカウントが管理者の PC は MSIX (`--installer-type msix`。ユーザー単位に入るので UAC は出ない。`--silent`)、管理者でない PC は MSI (`--installer-type wix --custom "USE_MU=0 ENABLE_MU=0"`。`C:\Program Files\PowerShell\7`。`--silent` を付けないので、UAC で管理者の資格情報を入れる。Microsoft Update の更新には入れない)。管理者でない PC で MSIX しか無ければ MSI を `--force` で足す (入っている MSIX があると、winget は install を upgrade に替えて止まるため)。入れた直後に、7.6 の線に留める pin (`--version 7.6.*`) を足す。7.6 (LTS) の MSIX は package `Microsoft.PowerShell-LTS` で、7.7 からの MSIX (別の package `Microsoft.PowerShell`) へは上がらない。7.7 からは MSI も無い |
-   | Visual Studio Build Tools 2022 (`-Rust`・`-Private` だけ) | `Microsoft.VisualStudio.2022.BuildTools` | `17.14.45` (`-VsBuildToolsVersion`) | C++ のワークロード (`Workload.VCTools`。必須の部品だけ)・x64 の MSVC (`VC.Tools.x86.x64`)・Windows SDK (`Windows11SDK.26100`)・英語の言語パック。MSVC と SDK は rustup が自分で入れるときと同じ部品。`--silent` を付けないので、UAC と進み具合の窓が出る。数 GB を落とすので 10 分以上かかることがある |
+   | Visual Studio Build Tools 2022 (`-Rust`・`-Private` だけ) | `Microsoft.VisualStudio.2022.BuildTools` | `17.14.47` (`-VsBuildToolsVersion`) | C++ のワークロード (`Workload.VCTools`。必須の部品だけ)・x64 の MSVC (`VC.Tools.x86.x64`)・Windows SDK (`Windows11SDK.26100`)・英語の言語パック。MSVC と SDK は rustup が自分で入れるときと同じ部品。`--silent` を付けないので、UAC と進み具合の窓が出る。数 GB を落とすので 10 分以上かかることがある |
    | rustup (`-Rust`・`-Private` だけ) | `Rustlang.Rustup` | `1.29.3` (`-RustupVersion`) | 既定の host を MSVC (`--default-host x86_64-pc-windows-msvc`) にし、toolchain は入れない (`--default-toolchain none`。版は runner の `rust-toolchain.toml` が決める)。自己更新を止める (`rustup set auto-self-update disable`) |
 
    Rust は MSVC の host (`x86_64-pc-windows-msvc`) を使う。GNU の host (`x86_64-pc-windows-gnu`) にしないのは、`windows-sys` 0.61 が使う
@@ -3904,7 +3904,7 @@ app と core は自分で新しい版に上がる。上がる先を dotfiles が
 | `nix/scripts/check-herdr-app-version.sh` (WSL・CI) | 固定した版の成果物 (core は Windows と Linux の 2 つ) が変わっていないかと、上げられる新しい版を確かめる ([後述](#固定した版を上げる))。`--pinned-only` なら成果物だけ (CI はこれを流す) |
 | `nix/scripts/check-herdr-app-installers.sh` (WSL・CI) | 公式の install.ps1 が、写したときから変わっていないかを確かめる ([後述](#公式の-installps1-が変わったとき)) |
 
-固定した版は `nix/pkgs/herdr-core/releases.json` (今は app 0.1.20・core 0.1.23) の 1 か所で決める。app の版と windows-x86_64 の sha256、
+固定した版は `nix/pkgs/herdr-core/releases.json` (今は app 0.1.21・core 0.1.23) の 1 か所で決める。app の版と windows-x86_64 の sha256、
 core の版・generation と linux-aarch64・linux-x86_64・windows-x86_64 の sha256 を持ち、Windows へは manifest が `herdr-releases.json` として
 `Install-HerdrApp.ps1` の隣に配る。Linux のホストの herdr-core (home-manager) も同じ版で入る ([後述](#server-側の-herdr-core-hc))。公開から 7 日たった
 版を、PR で上げる。
@@ -6671,7 +6671,7 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
 ## ntn
 
 `ntn/Install-Ntn.ps1` は、Notion の CLI の ntn を winget の `Notion.ntn` (zip の中の portable。管理者は要らない。x64 だけ) で入れ、
-版を `-Version` の既定値 (今は `0.23.36`) の 1 か所で固定する ([ADR 055](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/055_win_ntn_claude_code_pin_updates_20261114T185136JST/README.md))。公式の手順も、Windows では winget だけ
+版を `-Version` の既定値 (今は `0.23.38`) の 1 か所で固定する ([ADR 055](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/055_win_ntn_claude_code_pin_updates_20261114T185136JST/README.md))。公式の手順も、Windows では winget だけ
 (install script は Windows に対応しない)。WSL・Linux の ntn は別に `nix/pkgs/ntn` が入れる
 ([`nix/README.md`「ntn (Notion CLI) を Nix で入れる」](../nix/README.md#ntn-notion-cli-を-nix-で入れる))。
 
@@ -6762,7 +6762,7 @@ Linux の home-manager が同じ版で入れる別のもの。
 
 | 道具 | 取得元 | 固定した版 (`nix/pkgs/claude-code/releases.json`) | 置き場所 |
 | --- | --- | --- | --- |
-| Claude Code | GitHub の release の `claude-win32-x64.zip` (arm64 は `claude-win32-arm64.zip`) | `2.1.354` | `%LOCALAPPDATA%\Programs\claude-code\claude.exe`。ユーザーの PATH の末尾に `%LOCALAPPDATA%\Programs\claude-code` |
+| Claude Code | GitHub の release の `claude-win32-x64.zip` (arm64 は `claude-win32-arm64.zip`) | `2.1.358` | `%LOCALAPPDATA%\Programs\claude-code\claude.exe`。ユーザーの PATH の末尾に `%LOCALAPPDATA%\Programs\claude-code` |
 
 - 入れて揃えるのは Windows の runner の手順 `claude-code` (order 97。clone の `nix/pkgs/claude-code/releases.json` を `-ReleasesFile` で渡す) で、ホストの値の
   `[tools] windowsClaudeCode = true` のマシン。既定は設定グループで決まり、グループ all で true (minimum では使うホストが書く。[ホストの値](#ホストの値))。
@@ -6897,7 +6897,7 @@ WSL・Linux の ghq と fzf は別に home-manager (`nix/home/modules/packages.n
 | 道具 | winget の ID | 固定した版 (`-Version` の既定値) | 置き場所 (`%LOCALAPPDATA%\Microsoft\WinGet\Packages\` の下) |
 | --- | --- | --- | --- |
 | ghq | `x-motemen.ghq` | `1.12.0` | `x-motemen.ghq_Microsoft.Winget.Source_8wekyb3d8bbwe\ghq_windows_amd64\ghq.exe` (zip の中のディレクトリの下) |
-| fzf | `junegunn.fzf` | `0.75.0` | `junegunn.fzf_Microsoft.Winget.Source_8wekyb3d8bbwe\fzf.exe` |
+| fzf | `junegunn.fzf` | `0.76.0` | `junegunn.fzf_Microsoft.Winget.Source_8wekyb3d8bbwe\fzf.exe` |
 
 - 入れて揃えるのは Windows の runner の手順 `ghq`・`fzf` (order 97。Windows にしか無い手順)。minimum の基本の道具の CLI で、
   Linux もどのグループでも入れるので、道具の switch は持たない (どのホストでもいつも on)
@@ -6977,7 +6977,7 @@ ADR 001 の決定 6)。Windows には Nix が無いので、repo や script に�
 
 | 道具 | winget の ID | 固定した版 | 置き場所 |
 | --- | --- | --- | --- |
-| mise | `jdx.mise` (zip の中の portable。`mise\bin\mise.exe` と、shims の型の `mise-shim.exe`) | `2026.12.0` | `%LOCALAPPDATA%\Microsoft\WinGet\Packages\jdx.mise_Microsoft.Winget.Source_8wekyb3d8bbwe\mise\bin` (winget がユーザーの PATH に足すか、`WinGet\Links` に symlink を置く。[PATH の形](#path-の形)) |
+| mise | `jdx.mise` (zip の中の portable。`mise\bin\mise.exe` と、shims の型の `mise-shim.exe`) | `2026.12.15` | `%LOCALAPPDATA%\Microsoft\WinGet\Packages\jdx.mise_Microsoft.Winget.Source_8wekyb3d8bbwe\mise\bin` (winget がユーザーの PATH に足すか、`WinGet\Links` に symlink を置く。[PATH の形](#path-の形)) |
 
 - winget の manifest は依存に VCRedist (`Microsoft.VCRedist.2015+.x64`。machine スコープで、入っていなければ UAC の確認が出る) を書くが、
   `mise.exe`・`mise-shim.exe` は VC++ のランタイム (`vcruntime140.dll`) を読まない (Windows に入っている UCRT だけを読む) ので、
@@ -7135,7 +7135,7 @@ winget-pkgs に載った日 (GitHub (`jdx/mise`) の release には winget に�
 ## Tailscale
 
 `tailscale/Install-Tailscale.ps1` は、Tailscale (VPN。Windows を tailnet に参加させる) を winget の `Tailscale.Tailscale` (machine スコープの
-MSI。入れる・上げるときは Windows のデスクトップに UAC の確認と、進み具合の小さな窓が出る) で入れ、版を `-Version` の既定値 (今は `1.106.4`)
+MSI。入れる・上げるときは Windows のデスクトップに UAC の確認と、進み具合の小さな窓が出る) で入れ、版を `-Version` の既定値 (今は `1.106.6`)
 の 1 か所で固定する (dotfiles-private の ADR 069 (`docs/adr/069_win_tailscale_*`))。固定した版は新しく入れるときの版で、入れた後の更新は
 Tailscale の自動更新に任せる ([Tailscale を入れる](#tailscale-を入れる-winget))。
 
@@ -7297,7 +7297,7 @@ winget に載らないので、GitHub とは比べない)。手で確かめる s
 
 ## Antigravity (agy)
 
-`agy/Install-Agy.ps1` は、Google の Antigravity CLI (`agy`) を winget の `Google.AntigravityCLI` (portable zip) で入れる。版は `-Version` の既定値 (今は `1.5.24`) の 1 か所で固定する。`agy` は自動更新を止める設定キーを持たず、起動後に自分で `agy.exe` を新しい版へ置き換えるため、固定版は新しく入れるときの版とし、入っている `agy --version` が固定版より新しいときは下げずに揃っている扱いとする (dotfiles-private の ADR 127)。
+`agy/Install-Agy.ps1` は、Google の Antigravity CLI (`agy`) を winget の `Google.AntigravityCLI` (portable zip) で入れる。版は `-Version` の既定値 (今は `1.6.4`) の 1 か所で固定する。`agy` は自動更新を止める設定キーを持たず、起動後に自分で `agy.exe` を新しい版へ置き換えるため、固定版は新しく入れるときの版とし、入っている `agy --version` が固定版より新しいときは下げずに揃っている扱いとする (dotfiles-private の ADR 127)。
 
 - 入れるのは Windows の runner。minimum では既定で off。有効にするホストは `win/hosts/<ユーザー>@<PC>.toml` の `[tools]` に書く:
 
@@ -7478,7 +7478,7 @@ nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/thorium/Install-Thoriu
 
 `orca/Install-Orca.ps1` は、Orca (`stablyai/orca` の desktop app。git の worktree ごとに agent の terminal と内蔵ブラウザを並べる IDE) を
 winget の `StablyAI.Orca` (electron-builder の per-user の nullsoft installer `orca-windows-setup.exe`、`--silent`) で入れる。版は
-`win/pins.json` の `tools.orca.version` (今は `1.4.288`。winget-pkgs に 2026-12-04 に載った版) の 1 か所で固定する。installer は
+`win/pins.json` の `tools.orca.version` (今は `1.4.322`。winget-pkgs に 2026-12-24 に載った版) の 1 か所で固定する。installer は
 このユーザーの `%LOCALAPPDATA%\Programs\` の下に入れるため、管理者の権限は要らず UAC の確認は出ない (manifest は `Scope` を書いていないので、
 `--scope` は付けない)。キーバインドは `orca/keybindings.json` を `%USERPROFILE%\.orca\keybindings.json` に配る (このファイルの頭の表)。
 
@@ -7697,8 +7697,8 @@ nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/orca/Install-Orca.Test
 ## GitLab CLI (glab)
 
 `glab/Install-Glab.ps1` は、GitLab の公式 CLI (`glab`) を winget の `GLab.GLab` (Inno Setup、`--scope user --silent`、`/CURRENTUSER` で
-`%LOCALAPPDATA%\Programs\glab` に入る) で固定した版に揃える。版は `win/pins.json` の `tools.glab.version` (今は `1.140.0`。winget-pkgs に
-2026-12-15 に載った版) の 1 か所で固定する。user スコープで入れるため、管理者の権限は要らず UAC の確認は出ない。常駐しない CLI ツールなので、
+`%LOCALAPPDATA%\Programs\glab` に入る) で固定した版に揃える。版は `win/pins.json` の `tools.glab.version` (今は `1.141.0`。winget-pkgs に
+2026-12-22 に載った版) の 1 か所で固定する。user スコープで入れるため、管理者の権限は要らず UAC の確認は出ない。常駐しない CLI ツールなので、
 runner は入っていないときの導入だけでなく、版のずれ (古いときの `winget upgrade --include-pinned`・新しいときの `winget uninstall` 後の `winget install`) や
 pin 無しも揃える (`Policy::Sync`。dotfiles-private の ADR 169 (`docs/adr/169_glab_linux_win_*`))。
 
@@ -7742,7 +7742,7 @@ nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/glab/Install-Glab.Test
 
 `aws-cli/Install-AwsCli.ps1` は、AWS CLI (`aws`) を winget の `Amazon.AWSCLI` (WiX MSI、`--scope user --silent`、
 `%LOCALAPPDATA%\Programs\Amazon\AWSCLIV2` に入る) で固定した版に揃える。版は `win/pins.json` の `tools.aws-cli.version`
-(今は `2.44.1`。winget-pkgs に 2026-12-15 に載った版) の 1 か所で固定する。user スコープで入れるため、管理者の権限は要らず
+(今は `2.44.8`。winget-pkgs に 2026-12-24 に載った版) の 1 か所で固定する。user スコープで入れるため、管理者の権限は要らず
 UAC の確認は出ない。常駐しない CLI ツールなので、runner は入っていないときの導入だけでなく、版のずれ (古いときの `winget upgrade --include-pinned`・
 新しいときの `winget uninstall` 後の `winget install`) や pin 無しも揃える (`Policy::Sync`。dotfiles-private の ADR 172 (`docs/adr/172_win_aws_gcloud_cli_*`))。
 
@@ -7795,7 +7795,7 @@ nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -NonI
 (`https://storage.googleapis.com/cloud-sdk-release/google-cloud-sdk-<版>-windows-x86_64-bundled-python.zip`。ホストの Python は不要) を
 `curl.exe` で取得し、dotfiles 側の固定 SHA-256 と厳格に照合したうえで Path Traversal を検査してから
 `%LOCALAPPDATA%\Programs\google-cloud-sdk` に展開し、その `bin` をユーザーの PATH の末尾に追加する。
-版と SHA-256 は `win/pins.json` の `tools.gcloud` (`version` と `releases.<版>.zip`、今は `596.0.1`。GCS に 2026-12-18 に公開された版) で固定する。
+版と SHA-256 は `win/pins.json` の `tools.gcloud` (`version` と `releases.<版>.zip`、今は `596.0.2`。GCS に 2026-12-23 に公開された版) で固定する。
 ユーザー領域への配置のため管理者の権限は要らず、UAC の確認は出ない (`Policy::Sync`。dotfiles-private の ADR 172 (`docs/adr/172_win_aws_gcloud_cli_*`))。
 
 - 入れるのは Windows の runner (手順 `gcloud`)。道具の switch `windowsGcloud` は `almost`・`all` で既定 on、`minimum` で既定 off。minimum のホストで入れるなら、
@@ -8095,7 +8095,7 @@ home-manager が入れる codex (`nix/pkgs/codex`。`dotfiles.codex.enable`) と
 
 | 道具 | 取得元 | 固定した版 (`nix/pkgs/codex/releases.json`) | 置き場所 |
 | --- | --- | --- | --- |
-| Codex CLI | GitHub の release の `codex-package-x86_64-pc-windows-msvc.tar.gz` (arm64 は `codex-package-aarch64-pc-windows-msvc.tar.gz`) | `0.177.3` | `%LOCALAPPDATA%\Programs\codex` に package の形のまま (`bin\codex.exe` と helper の `codex-code-mode-host.exe`・`codex-exec-server.exe`、同梱の rg の `codex-path\rg.exe`、sandbox の helper などの `codex-resources\`、`codex-package.json`)。ユーザーの PATH の末尾に `%LOCALAPPDATA%\Programs\codex\bin` |
+| Codex CLI | GitHub の release の `codex-package-x86_64-pc-windows-msvc.tar.gz` (arm64 は `codex-package-aarch64-pc-windows-msvc.tar.gz`) | `0.180.0` | `%LOCALAPPDATA%\Programs\codex` に package の形のまま (`bin\codex.exe` と helper の `codex-code-mode-host.exe`・`codex-exec-server.exe`、同梱の rg の `codex-path\rg.exe`、sandbox の helper などの `codex-resources\`、`codex-package.json`)。ユーザーの PATH の末尾に `%LOCALAPPDATA%\Programs\codex\bin` |
 
 - 入れて揃えるのは Windows の runner の手順 `codex` (order 97。clone の `nix/pkgs/codex/releases.json` を `-ReleasesFile` で渡す)。minimum では既定で
   入れず、入れるホストは dotfiles-private のホストの値 (`win/hosts/<ユーザー>@<PC>.toml`) に書く:
