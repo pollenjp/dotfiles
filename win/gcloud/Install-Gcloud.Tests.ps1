@@ -31,11 +31,11 @@ function Test-Case {
     }
 }
 
-$V = '596.0.1'
-$Sha = '8be90bd934a9b0f896f18ac287bddbbd57ff67ba8a0017ba851968d09aac027f'
+$V = '596.0.2'
+$Sha = '5be7c23d6554e82eb2544e19760243b1805edfcadbbd878bda958c0a571b1e1c'
 
 # Get-GcloudReleases / Get-GcloudDownloadUrl
-Test-Case '既定版 596.0.1 が表にあり SHA-256 が 64 桁 hex' $true {
+Test-Case '既定版 596.0.2 が表にあり SHA-256 が 64 桁 hex' $true {
     $r = Get-GcloudReleases
     $r.Contains($V) -and ($r[$V] -cmatch '^[0-9a-f]{64}$')
 }

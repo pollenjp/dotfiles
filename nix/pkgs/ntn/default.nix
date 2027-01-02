@@ -23,20 +23,20 @@
 
 let
   # release-source: latest=https://ntn.dev/latest.txt url=https://ntn.dev/releases/v{version}/ntn-{target}.tar.gz sha256={url}.sha256 series=major
-  version = "0.23.28";
+  version = "0.23.38";
   # system → 配布物の target と、その .sha256 の値 (https://ntn.dev/releases/v<version>/ntn-<target>.tar.gz.sha256)
   assets = {
     x86_64-linux = {
       target = "x86_64-unknown-linux-musl";
-      sha256 = "cbbdc03117b786c31e1c9244f88d5358bef2f90916fecd9c2e0603adef02fb64";
+      sha256 = "71e82f9aa21a477ac9b9f1a8b45f6a13ad82ae7cd87b9b55cc3f0955c4477c4a";
     };
     aarch64-linux = {
       target = "aarch64-unknown-linux-musl";
-      sha256 = "c5cb2adbab714bbc0dcc83a40216fbe31cd742df97f91cb7294ad1531f752931";
+      sha256 = "04831ec267c1113a8653ee2e265d63b6d31ae660b670d7d2d3efadfd74a58a02";
     };
     aarch64-darwin = {
       target = "aarch64-apple-darwin";
-      sha256 = "9755caf9feaaaa262b00da84d94d0571a1e7dd554c8c53192c0c39e39e0c6643";
+      sha256 = "bb5f2898a25c6b89073c0e2408a60cd236026f150f15d64f4a229f51edf35f52";
     };
   };
   system = stdenvNoCC.hostPlatform.system;
