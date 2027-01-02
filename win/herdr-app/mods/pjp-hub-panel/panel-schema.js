@@ -127,7 +127,8 @@ export const PANEL_SCHEMA = {
         "kind": { "type": "string" },
         "at": { "type": "string" },
         "detail": { "type": "string" },
-        "open": { "type": "boolean" }
+        "open": { "type": "boolean" },
+        "children": { "type": "array", "of": "memoItem" }
       }
     },
     "flowRow": {

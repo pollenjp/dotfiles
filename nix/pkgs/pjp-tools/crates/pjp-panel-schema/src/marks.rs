@@ -1,6 +1,6 @@
 //! mod のペインが書いた印 (消す印 `panel.dismiss.json`・段を押した印 `panel.steps.json`) を、正本 (ハブの会話が書く panel.json) に当てる。
 //!
-//! - 消す印 ([`remove_dismissed`]): 印の id の節と、Q&A・メモの節の印の id の項目を外す。id は大文字小文字を区別し、id の無い節と項目は残す
+//! - 消す印 ([`remove_dismissed`]): 印の id の節と、Q&A・メモの節の印の id の項目を外す (メモの節は `children` も再帰的にたどり、親が当たれば子ごと外す)。id は大文字小文字を区別し、id の無い節と項目は残す
 //! - 段を押した印 ([`pending`]): 送っていない (`sent` が true でない) 印のうち、正本の、印の `section` と同じ id の木 (type `work`) に
 //!   `label` と answer の同じ段があるものの answer。answer の無い merge の段は、mod と同じ決まりで作って比べる ([`step_answer`]。mod の
 //!   `merge-step.js` の `mergeAnswer`。両方の試験が `tests/merge-answer.json` を読む)。選択肢の段の印 (`choices` を持ち、送れるまで
@@ -21,18 +21,13 @@ pub fn dismissed_ids(marks: &Value) -> Vec<String> {
 }
 
 /// `panel` から消す印の id の節と項目を外し、外したもの (節は `<id>`、項目は `<節の id>/<項目の id>`) を返す。
+/// メモの節 (`memo`) は `children` も再帰的にたどり、親メモの id が当たれば配下の `children` ごと外し、子の id が当たればその子だけを外す。
 pub fn remove_dismissed(panel: &mut Value, ids: &[String]) -> Vec<String> {
     let mut removed = Vec::new();
-    let hit = |v: &Value| {
-        v["id"]
-            .as_str()
-            .filter(|id| ids.iter().any(|d| d == id))
-            .map(str::to_owned)
-    };
     let Some(sections) = panel["sections"].as_array_mut() else {
         return removed;
     };
-    sections.retain(|s| match hit(s) {
+    sections.retain(|s| match hit_id(s, ids) {
         Some(id) => {
             removed.push(id);
             false
@@ -40,22 +35,48 @@ pub fn remove_dismissed(panel: &mut Value, ids: &[String]) -> Vec<String> {
         None => true,
     });
     for s in sections {
-        if !matches!(s["type"].as_str(), Some("qa" | "memo")) {
+        let Some(kind) = s["type"].as_str().filter(|t| matches!(*t, "qa" | "memo")) else {
             continue;
-        }
+        };
         let name = s["id"].as_str().unwrap_or_default().to_owned();
+        let recursive = kind == "memo";
         let Some(items) = s["items"].as_array_mut() else {
             continue;
         };
-        items.retain(|it| match hit(it) {
-            Some(id) => {
-                removed.push(format!("{name}/{id}"));
-                false
-            }
-            None => true,
-        });
+        remove_dismissed_items(items, &name, ids, recursive, &mut removed);
     }
     removed
+}
+
+fn hit_id(v: &Value, ids: &[String]) -> Option<String> {
+    v["id"]
+        .as_str()
+        .filter(|id| ids.iter().any(|d| d == id))
+        .map(str::to_owned)
+}
+
+fn remove_dismissed_items(
+    items: &mut Vec<Value>,
+    section_name: &str,
+    ids: &[String],
+    recursive: bool,
+    removed: &mut Vec<String>,
+) {
+    items.retain_mut(|it| {
+        if let Some(id) = hit_id(it, ids) {
+            removed.push(format!("{section_name}/{id}"));
+            return false;
+        }
+        if recursive
+            && let Some(children) = it
+                .as_object_mut()
+                .and_then(|o| o.get_mut("children"))
+                .and_then(Value::as_array_mut)
+        {
+            remove_dismissed_items(children, section_name, ids, true, removed);
+        }
+        true
+    });
 }
 
 /// 字にした値 (null は空の字、数は数の字。mod の `strOf`)。
@@ -274,6 +295,68 @@ mod tests {
                 {"type": "markdown", "title": "id なし", "text": "y"},
                 {"type": "memo", "id": "memo", "items": null},
                 {"type": "work", "id": "work", "rows": [{"id": "qa-1"}]}
+            ]})
+        );
+        assert!(remove_dismissed(&mut panel, &ids).is_empty());
+    }
+
+    #[test]
+    fn dismissed_nested_memo_items_remove_subtree_or_single_child() {
+        let mut panel = json!({"title": "t", "sections": [
+            {"type": "memo", "id": "memo", "items": [
+                {
+                    "id": "m-parent",
+                    "label": "手順 A",
+                    "children": [
+                        {"id": "m-c1", "label": "1", "value": "cmd1"},
+                        {"id": "m-c2", "label": "2", "value": "cmd2"}
+                    ]
+                },
+                {
+                    "id": "m-keep",
+                    "label": "手順 B",
+                    "children": [
+                        {"id": "m-drop", "label": "消す子", "value": "cmd3"},
+                        {
+                            "id": "m-sub",
+                            "label": "小グループ",
+                            "children": [
+                                {"id": "m-grand-drop", "label": "消す孫", "value": "cmd4"},
+                                {"id": "m-grand-keep", "label": "残す孫", "value": "cmd5"}
+                            ]
+                        }
+                    ]
+                }
+            ]}
+        ]});
+        let ids = vec![
+            "m-parent".to_owned(),
+            "m-c1".to_owned(),
+            "m-drop".to_owned(),
+            "m-grand-drop".to_owned(),
+        ];
+        assert_eq!(
+            remove_dismissed(&mut panel, &ids),
+            ["memo/m-parent", "memo/m-drop", "memo/m-grand-drop"]
+        );
+        assert_eq!(
+            panel,
+            json!({"title": "t", "sections": [
+                {"type": "memo", "id": "memo", "items": [
+                    {
+                        "id": "m-keep",
+                        "label": "手順 B",
+                        "children": [
+                            {
+                                "id": "m-sub",
+                                "label": "小グループ",
+                                "children": [
+                                    {"id": "m-grand-keep", "label": "残す孫", "value": "cmd5"}
+                                ]
+                            }
+                        ]
+                    }
+                ]}
             ]})
         );
         assert!(remove_dismissed(&mut panel, &ids).is_empty());

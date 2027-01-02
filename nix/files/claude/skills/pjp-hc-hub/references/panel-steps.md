@@ -6,8 +6,9 @@
 ## 段の answer (押して送る)
 
 `active` の段に `answer` (1 行の文) を書くと、その段が押せる札になる。ユーザーが段を押し (①)、出た「<answer> を送る?」の「送る」を
-押すと (②)、answer がこの端末へユーザーの発言として届く。① だけで離れた段は印に残り、次に panel.json を書く前にハブが拾う (下の
-「段を押した印」)。
+押すと (②)、answer がこの端末へユーザーの発言として届く。「入力欄に入れる」を押すと、送信せずにこの端末の入力欄へ貼るだけで未送信の押した印を
+外して箱を閉じる (編集している間に次の panel.json 更新でハブが `pending` として拾わないようにする)。① だけで離れた段は印に残り、次に
+panel.json を書く前にハブが拾う (下の「段を押した印」)。
 
 書く段は、ユーザーが手で確かめる段 (`Windows で確かめ` など)。字は `<名札> <確かめること (短く)> -> 確かめた` (名札はチケットの ID。
 無ければ `子 <英字>`)。解説動画の段は、足し分の skill `pjp-hc-hub-private` (skill の一覧にあれば) の手。
@@ -122,12 +123,13 @@ release の要る repo で、release の可否が無いまま merge だけを頼
 
 ## 段の選択肢 (選んで送る)
 
-ユーザーが選ぶ段には、`answer` の代わりに `choices` を書く。段を押すと選択肢のボタンが並び、押した選択肢の answer が確かめなしで届く。
+ユーザーが選ぶ段には、`answer` の代わりに `choices` を書く。段を押すと選択肢ごとに送信ボタンと小さい「入力欄」ボタンの組が並び、選択肢の
+ボタンを押すと確かめなしで `answer` が届き、「入力欄」ボタンを押すと送信せずにこの端末の入力欄へ貼るだけで印を外して箱を閉じる。
 
 ```json
 { "label": "当てる", "state": "active", "choices": [
   { "label": "apply-all", "answer": "/pjp-dotfiles-apply-all" },
-  { "label": "apply-single", "answer": "/pjp-dotfiles-apply-single local" },
+  { "label": "apply-single (local)", "answer": "/pjp-dotfiles-apply-single local" },
   { "label": "apply済み", "answer": "TKT-n dotfiles の反映 -> 当てた" } ] }
 ```
 
@@ -147,11 +149,14 @@ dotfiles の変更を merge した後の段 `当てる` (ユーザーがマシ�
 | label | answer |
 | --- | --- |
 | `apply-all` | `/pjp-dotfiles-apply-all` |
-| `apply-single` | `/pjp-dotfiles-apply-single <マシン>` |
+| `apply-single (<マシン>)` | `/pjp-dotfiles-apply-single <マシン>` |
 | `apply済み` | `<名札> dotfiles の反映 -> 当てた` |
 
 - `<マシン>` は、子の直しを当てる 1 台 (`hc machine ls` の名前か、ハブの PC を指す `local`)。Windows の直し (`win/`・PowerShell・herdr-app の
-  mod・Windows へ配る skill) は `local`、Linux だけの直しはそのマシン。1 台に決まらなければ引数を付けない (skill がマシンを聞く)
+  mod・Windows へ配る skill) は `local`、Linux だけの直しはそのマシン。対象が決まっているときは `label` に `apply-single (<マシン>)` (例:
+  `apply-single (local)`・`apply-single (example-wsl)`) と書く。1 台に決まらなければ引数も括弧も付けず、`label` を `apply-single`、`answer` を
+  `/pjp-dotfiles-apply-single` にする (skill がマシンを聞く。既存の会話などで `label` が素の `apply-single` のまま `answer` に `<マシン>` がある
+  場合も、`pjp-hub-panel` が表示時に `apply-single (<マシン>)` へ補完する)
 - `/pjp-dotfiles-apply-…` が流れ終えたら、報告の表を見て、次の順で書く (同じ answer を持つ段が並ぶので、先に止まった段を分ける):
   1. 子の直しを当てるマシンが失敗した・接続していなくて飛ばした段を `blocked` にして `choices` を外し、わけを返答に書く (直したら `active` に
      戻して `choices` を書き直す)
