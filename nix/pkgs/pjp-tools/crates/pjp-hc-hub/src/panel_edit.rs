@@ -63,6 +63,7 @@ pub struct MemoOptions {
     pub label: String,
     pub value: Option<String>,
     pub detail: Option<Text>,
+    pub parent: Option<String>,
 }
 
 /// 追いの問いの塊の頭。
@@ -320,15 +321,35 @@ pub fn append_qa(panel: &mut Value, id: &str, q: &str, a: &str, now: &JstDateTim
     Ok(replaced)
 }
 
-/// 新しいメモの項目を節の頭に足し、節を進み具合の木のすぐ下に置く。足した id。
+/// メモの節の `items` から id が一致する項目を再帰的に探す。
+fn find_memo_mut<'a>(items: &'a mut [Value], id: &str) -> Option<&'a mut Map<String, Value>> {
+    for it in items {
+        if it["id"] == id {
+            return it.as_object_mut();
+        }
+        if let Some(children) = it
+            .as_object_mut()
+            .and_then(|o| o.get_mut("children"))
+            .and_then(Value::as_array_mut)
+            && let Some(found) = find_memo_mut(children, id)
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// 新しいメモの項目を足す。`parent` が `None` なら節の頭に足して進み具合の木のすぐ下に置き、`Some(id)` なら一致する親メモの
+/// `children` 末尾へ足す (見つからなければエラー)。足した id。
 pub fn add_memo(
     panel: &mut Value,
     label: &str,
     value: Option<&str>,
     detail: Option<&str>,
+    parent: Option<&str>,
     used: &BTreeSet<String>,
     now: &JstDateTime,
-) -> String {
+) -> Result<String> {
     let id = fresh_id(&item_id("memo", now), used);
     let mut item = Map::new();
     item.insert("id".to_owned(), json!(id));
@@ -341,6 +362,31 @@ pub fn add_memo(
         item.insert("detail".to_owned(), json!(d));
         item.insert("open".to_owned(), json!(false));
     }
+    if let Some(parent_id) = parent {
+        let Some(parent_obj) = panel["sections"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .filter(|s| s["type"] == "memo")
+            .find_map(|s| find_memo_mut(s["items"].as_array_mut()?, parent_id))
+        else {
+            return Err(Error::failure(format!(
+                "親メモ {parent_id} が無い (ユーザーが × で外したか、id の写し違い)。先に親メモを足すか、--parent を外してトップレベルに足す"
+            )));
+        };
+        let children = parent_obj
+            .entry("children".to_owned())
+            .or_insert_with(|| json!([]));
+        if !children.is_array() {
+            *children = json!([]);
+        }
+        children
+            .as_array_mut()
+            .expect("配列にした")
+            .push(Value::Object(item));
+        panel["updated"] = json!(at(now));
+        return Ok(id);
+    }
     let mut section = take_section(panel, "memo", "メモ", used);
     items(&mut section).insert(0, Value::Object(item));
     let list = sections(panel);
@@ -349,30 +395,38 @@ pub fn add_memo(
     let place = under("work").or_else(|| under("qa")).map_or(0, |i| i + 1);
     list.insert(place, section);
     panel["updated"] = json!(at(now));
-    id
+    Ok(id)
 }
 
-/// 使ったことのある id: 正本の節と項目・消す印・mod の開け閉めの覚え (`toggles` の section と item)。
-pub fn used_ids(panel: &Value, dismissed: &[String], view: Option<&Value>) -> BTreeSet<String> {
-    let mut used: BTreeSet<String> = dismissed.iter().cloned().collect();
-    let mut add = |v: &Value| {
-        if let Some(s) = v.as_str() {
+fn collect_item_ids(items: &Value, used: &mut BTreeSet<String>) {
+    for it in items.as_array().into_iter().flatten() {
+        if let Some(s) = it["id"].as_str() {
             used.insert(s.to_owned());
         }
-    };
+        collect_item_ids(&it["children"], used);
+    }
+}
+
+/// 使ったことのある id: 正本の節と項目 (メモの `children` も含む)・消す印・mod の開け閉めの覚え (`toggles` の section と item)。
+pub fn used_ids(panel: &Value, dismissed: &[String], view: Option<&Value>) -> BTreeSet<String> {
+    let mut used: BTreeSet<String> = dismissed.iter().cloned().collect();
     for s in panel["sections"].as_array().into_iter().flatten() {
-        add(&s["id"]);
-        for it in s["items"].as_array().into_iter().flatten() {
-            add(&it["id"]);
+        if let Some(id) = s["id"].as_str() {
+            used.insert(id.to_owned());
         }
+        collect_item_ids(&s["items"], &mut used);
     }
     for t in view
         .and_then(|v| v["toggles"].as_array())
         .into_iter()
         .flatten()
     {
-        add(&t["section"]);
-        add(&t["item"]);
+        if let Some(sec) = t["section"].as_str() {
+            used.insert(sec.to_owned());
+        }
+        if let Some(item) = t["item"].as_str() {
+            used.insert(item.to_owned());
+        }
     }
     used
 }
@@ -564,14 +618,20 @@ pub fn run_memo(opts: &MemoOptions) -> u8 {
         Err(e) => return exit::report(prog, Err(e), &mut std::io::stderr()),
     };
     run_edit(prog, &opts.scratchpad, |panel, used, now| {
+        let parent = opts
+            .parent
+            .as_deref()
+            .map(|p| one_line("--parent", p))
+            .transpose()?;
         let id = add_memo(
             panel,
             one_line("--label", &opts.label)?,
             opts.value.as_deref(),
             detail.as_deref(),
+            parent,
             used,
             now,
-        );
+        )?;
         Ok(format!("足した: {id}"))
     })
 }
@@ -677,7 +737,7 @@ mod tests {
         );
         assert_eq!(add_qa(&mut p, "問い", "a", &used, &now()), "qa-1223-0905-2");
         assert_eq!(p["sections"][0]["id"], "qa-3");
-        add_memo(&mut p, "保存先", None, None, &used, &now());
+        add_memo(&mut p, "保存先", None, None, None, &used, &now()).unwrap();
         assert_eq!(p["sections"][2]["id"], "memo-2");
     }
 
@@ -841,9 +901,11 @@ mod tests {
                 "保存先",
                 Some(" C:\\x\\y.png "),
                 Some("- **用途**\n"),
+                None,
                 &none(),
                 &now()
-            ),
+            )
+            .unwrap(),
             "memo-1223-0905"
         );
         assert_eq!(types(&p), ["qa", "work", "memo", "markdown"]);
@@ -852,7 +914,7 @@ mod tests {
             json!({"id": "memo-1223-0905", "label": "保存先", "at": "12/23 09:05", "value": "C:\\x\\y.png", "detail": "- **用途**", "open": false})
         );
         let used = used_ids(&p, &[], None);
-        add_memo(&mut p, "URL", None, Some("  "), &used, &now());
+        add_memo(&mut p, "URL", None, Some("  "), None, &used, &now()).unwrap();
         assert_eq!(
             p["sections"][2]["items"][0],
             json!({"id": "memo-1223-0905-2", "label": "URL", "at": "12/23 09:05"})
@@ -864,10 +926,82 @@ mod tests {
             json!({"type": "qa", "id": "qa", "items": []}),
             json!({"type": "markdown", "id": "now", "text": "x"}),
         ]);
-        add_memo(&mut p, "a", None, None, &none(), &now());
+        add_memo(&mut p, "a", None, None, None, &none(), &now()).unwrap();
         assert_eq!(types(&p), ["qa", "memo", "markdown"]);
         let mut p = panel(vec![json!({"type": "markdown", "id": "now", "text": "x"})]);
-        add_memo(&mut p, "a", None, None, &none(), &now());
+        add_memo(&mut p, "a", None, None, None, &none(), &now()).unwrap();
         assert_eq!(types(&p), ["memo", "markdown"]);
+    }
+
+    #[test]
+    fn nested_memos_append_in_order_and_collect_used_ids() {
+        let mut p = panel(vec![work()]);
+        let parent = add_memo(&mut p, "確認手順", None, None, None, &none(), &now()).unwrap();
+        assert_eq!(parent, "memo-1223-0905");
+
+        let used = used_ids(&p, &[], None);
+        let c1 = add_memo(
+            &mut p,
+            "1. 状態確認",
+            Some("git status"),
+            None,
+            Some(&parent),
+            &used,
+            &now(),
+        )
+        .unwrap();
+        assert_eq!(c1, "memo-1223-0905-2");
+
+        // 2 件目は 1 件目の後ろ (末尾) に並び、ネストされた id も used_ids で拾われて衝突しない
+        let used = used_ids(&p, &[], None);
+        assert!(used.contains(&c1), "{used:?}");
+        let c2 = add_memo(
+            &mut p,
+            "2. テスト実行",
+            Some("cargo test"),
+            Some("- **補足**\n  - 単体テスト"),
+            Some(&parent),
+            &used,
+            &now(),
+        )
+        .unwrap();
+        assert_eq!(c2, "memo-1223-0905-3");
+
+        // 孫レベルの親指定も再帰検索で見つかる
+        let used = used_ids(&p, &[], None);
+        let gc = add_memo(
+            &mut p,
+            "2a. 詳細確認",
+            Some("cargo test --lib"),
+            None,
+            Some(&c2),
+            &used,
+            &now(),
+        )
+        .unwrap();
+        assert_eq!(gc, "memo-1223-0905-4");
+        assert!(used_ids(&p, &[], None).contains(&gc));
+
+        let children = p["sections"][1]["items"][0]["children"].as_array().unwrap();
+        assert_eq!(children.len(), 2);
+        assert_eq!(children[0]["id"], c1);
+        assert_eq!(children[0]["label"], "1. 状態確認");
+        assert_eq!(children[1]["id"], c2);
+        assert_eq!(children[1]["label"], "2. テスト実行");
+        assert_eq!(children[1]["children"][0]["id"], gc);
+        assert!(pjp_panel_schema::check(&p).is_empty());
+
+        // 存在しない親 ID はエラー
+        let e = add_memo(
+            &mut p,
+            "迷子",
+            Some("echo hi"),
+            None,
+            Some("memo-missing"),
+            &used,
+            &now(),
+        )
+        .unwrap_err();
+        assert!(e.to_string().contains("親メモ memo-missing が無い"), "{e}");
     }
 }

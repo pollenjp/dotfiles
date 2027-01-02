@@ -67,8 +67,9 @@ pjp hub — herdr-app と hc のハブ (pjp-hc-hub)・Orca のハブ (pjp-orca-h
                                        FILE は答えの markdown (- は標準入力)。新しい項目は節の頭に開いて足し、ほかを畳む。節が
                                        無ければ一番上に作る。--checking は「調べている」にし、答えは --id (新しい問い) か、同じ --q の
                                        --append (追いの問い) で替わる
-  pjp hub panel memo --scratchpad DIR --label '<何の情報か>' [--value '<値>'] [--detail-file FILE]
-                                       正本のメモの節 (進み具合の木のすぐ下) の頭に項目を足して出す
+  pjp hub panel memo --scratchpad DIR --label '<何の情報か>' [--value '<値>'] [--detail-file FILE] [--parent ID]
+                                       正本のメモの節 (進み具合の木のすぐ下) に項目を足して出す。--parent を省くと節の頭に足し、
+                                       --parent ID を渡すと一致する親メモの children 末尾に足す
   pjp hub panel marks --scratchpad DIR mod のペインが書いた印 (消す印 panel.dismiss.json・段を押した印 panel.steps.json) を、
                                        ペインが読むファイル (写し。前の形のペインなら正本) の隣から読み、1 行の JSON で出す。欄は
                                        files・dismissed・pressed (印のまま) と pending (送っていない押した印のうち、正本に今もある段の
@@ -389,7 +390,13 @@ fn parse_panel_edit(memo: bool, rest: &[OsString]) -> Result<Option<PanelArgs>, 
             }
         };
         let known: &[&str] = if memo {
-            &["--scratchpad", "--label", "--value", "--detail-file"]
+            &[
+                "--scratchpad",
+                "--label",
+                "--value",
+                "--detail-file",
+                "--parent",
+            ]
         } else {
             &[
                 "--scratchpad",
@@ -435,6 +442,7 @@ fn parse_panel_edit(memo: bool, rest: &[OsString]) -> Result<Option<PanelArgs>, 
             label: take("--label").ok_or("--label に何の情報かを渡す")?,
             value: take("--value"),
             detail: take("--detail-file").map(text),
+            parent: take("--parent"),
         })));
     }
     let q = take("--q");
@@ -1453,6 +1461,44 @@ mod tests {
                 label: "保存先".to_owned(),
                 value: Some("/x/y.png".to_owned()),
                 detail: Some(Text::File("d.md".into())),
+                parent: None,
+            }))
+        );
+        assert_eq!(
+            parse_panel(&argv(&[
+                "memo",
+                "--scratchpad",
+                "/s",
+                "--parent",
+                "memo-1223-0905",
+                "--label",
+                "1. 確認",
+                "--value",
+                "git status"
+            ]))
+            .unwrap(),
+            Some(PanelArgs::Memo(MemoOptions {
+                scratchpad: "/s".into(),
+                label: "1. 確認".to_owned(),
+                value: Some("git status".to_owned()),
+                detail: None,
+                parent: Some("memo-1223-0905".to_owned()),
+            }))
+        );
+        assert_eq!(
+            parse_panel(&argv(&[
+                "memo",
+                "--scratchpad=/s",
+                "--parent=memo-1223-0905",
+                "--label=1. 確認"
+            ]))
+            .unwrap(),
+            Some(PanelArgs::Memo(MemoOptions {
+                scratchpad: "/s".into(),
+                label: "1. 確認".to_owned(),
+                value: None,
+                detail: None,
+                parent: Some("memo-1223-0905".to_owned()),
             }))
         );
         assert_eq!(parse_panel(&argv(&["qa", "--help"])).unwrap(), None);
@@ -1538,6 +1584,30 @@ mod tests {
                 "x",
                 "--detail-file=",
             ],
+            &["memo", "--scratchpad", "/s", "--label", "x", "--parent", ""],
+            &["memo", "--scratchpad", "/s", "--label", "x", "--parent="],
+            &[
+                "memo",
+                "--scratchpad",
+                "/s",
+                "--label",
+                "x",
+                "--parent",
+                "m1",
+                "--parent",
+                "m2",
+            ],
+            &[
+                "qa",
+                "--scratchpad",
+                "/s",
+                "--q",
+                "問い",
+                "--checking",
+                "x",
+                "--parent",
+                "m1",
+            ],
         ] {
             assert!(parse_panel(&argv(bad)).is_err(), "{bad:?}");
         }
@@ -1558,6 +1628,7 @@ mod tests {
                 label: "x".to_owned(),
                 value: None,
                 detail: None,
+                parent: None,
             }))
         );
         for word in [
