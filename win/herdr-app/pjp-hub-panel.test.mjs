@@ -2428,6 +2428,151 @@ test("memo 節: 個別 × (消す印)・detail トグルの開閉覚え・閉じ
   assert.equal(real.dm.cur.has("m2"), false);
 });
 
+test("memo 節: children でネストした親メモは既定で開き・件数 (N) を表示し・純粋見出しにコピーを出さず・親 × と子個別 × が動く", async () => {
+  const sec1 = {
+    type: "memo",
+    id: "memo",
+    title: "メモ",
+    items: [
+      {
+        id: "m-group",
+        label: "確認手順 (1〜3)",
+        at: "12/17 16:00",
+        children: [
+          { id: "m-c1", label: "1. 状態確認", value: "git status" },
+          { id: "m-c2", label: "2. テスト", value: "cargo test", detail: "- **補足**\n  - 単体テスト\n  ![ミニ絵](fig/mini-nested.svg)" },
+          { id: "m-c3", label: "3. 差分確認", value: "git diff --stat" },
+        ],
+      },
+      {
+        id: "m-closed",
+        label: "既定で閉じる親",
+        open: false,
+        value: "echo top",
+        children: [{ id: "m-cc1", label: "子 1", value: "echo sub" }],
+      },
+    ],
+  };
+  const files = new Map();
+  const panelPath = "C:/s/hub-panel/panel.json";
+  const miniPath = "C:/Users/example/.config/herdr-app/pjp-hub-panel-media/fig/mini-nested.svg";
+  files.set(panelPath, JSON.stringify({ version: 1, sections: [sec1] }));
+  files.set(miniPath, '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="320" viewBox="0 0 200 80"></svg>');
+  memoPanel(null, {
+    appHome: "C:/Users/example/.config/herdr-app",
+    readTextFile: async (p) => (files.has(p) ? files.get(p) : null),
+    writeTextFile: async (p, text) => {
+      files.set(p, text);
+    },
+  });
+  const real = new HubPanel();
+  real.init({}, { focus_handle: () => ({ focus() {}, is_focused: () => false }), spawn() {}, notify() {}, timer: { after() {} } });
+  const cx = clipCx();
+  cx.stop_propagation = () => {};
+  await real.reload(cx);
+
+  // 節見出しはトップレベル件数 (2)
+  assert.equal(real.memoTitle(real.data.sections[0]), "メモ (2)");
+  // 親メモの children 内のミニ絵も checkMinis で検証される
+  assert.deepEqual(real.miniCheck.get("fig/mini-nested.svg"), { ok: true });
+
+  // toggleTree: 節 → 親メモ → detail 付き子メモ の親子関係と既定開閉
+  const skey = "s\u0000memo\u0000";
+  const gkey = "q\u0000memo\u0000m-group";
+  const c2key = "q\u0000memo\u0000m-c2";
+  const closedKey = "q\u0000memo\u0000m-closed";
+  assert.equal(real.hasKids(skey), true);
+  assert.equal(real.hasKids(gkey), true); // m-c2 が detail を持つので畳める子あり
+  assert.equal(real.hasKids(closedKey), false); // m-cc1 は畳めない子だけ
+  assert.equal(real.isOpen(gkey, false), true); // children を持つ親は既定で開く
+  assert.equal(real.isOpen(c2key, true), false); // detail のみの子は既定で閉じる
+  assert.equal(real.isOpen(closedKey, true), false); // open: false を尊重
+
+  // 描画: 親見出しに (3) があり、純粋グループ見出し (val === "" かつ子あり) には inlineCopy ボタンを出さない
+  let card = real.section(real.data.sections[0], 0, C, { y: 12, list: [] });
+  assert.ok(findById(card, "hp-mcnt-memo-0"));
+  assert.ok(findById(card, "hp-mcnt-memo-0").kids.includes("(3)"));
+  assert.equal(findById(card, "hp-mcp-memo-0"), null, "純粋グループ見出しには inlineCopy を出さない");
+  assert.ok(findById(card, "hp-mf-memo-0-0"), "畳める子を持つ親には Expand/Collapse が出る");
+  // value がある親メモ (m-closed) には valRow のコピーボタンが出る
+  assert.ok(findById(card, "hp-mcp-memo-1"));
+  assert.equal(findById(card, "hp-mf-memo-1-0"), null);
+  // 子メモ 3 件がインデント内に並び、子コピーボタンが動く
+  assert.ok(findById(card, "hp-mkids-memo-0"));
+  assert.ok(findById(card, "hp-mm-memo-0.0"));
+  assert.ok(findById(card, "hp-mm-memo-0.1"));
+  assert.ok(findById(card, "hp-mm-memo-0.2"));
+  // m-closed は閉じているので子は描かれない
+  assert.equal(findById(card, "hp-mm-memo-1.0"), null);
+  findById(card, "hp-mcp-memo-0.0").calls.find(([n]) => n === "on_click")[1]({ click_count: 1 }, cx);
+  assert.deepEqual(cx.clip, ["git status"]);
+
+  // pin (上端貼り付け): 開いた親メモが pin node になり、子メモも開けば pin.kids に入る
+  const pins = [];
+  real.hs = { "hp-s-memo": 300, "hp-mm-memo-0": 200, "hp-mhr-memo-0": 24, "hp-mm-memo-0.1": 80, "hp-mhr-memo-0.1": 22 };
+  real.setFold([c2key], true, cx);
+  await cx.done();
+  real.section(real.data.sections[0], 0, C, { y: 12, list: pins });
+  assert.equal(pins.length, 1);
+  assert.equal(pins[0].kids.length, 1);
+  assert.equal(pins[0].kids[0].kids.length, 1);
+
+  // 親メモの開閉と閉じた親への 🔔 伝播 (open 変更だけでは 🔔 は立たず、子メモの value 変更で立つ)
+  real.setFold([gkey], false, cx);
+  await cx.done();
+  assert.equal(real.isOpen(gkey, true), false);
+  const secOnlyOpen = structuredClone(sec1);
+  secOnlyOpen.items[0].children[1].open = true;
+  files.set(panelPath, JSON.stringify({ version: 1, sections: [secOnlyOpen] }));
+  await real.reload(cx);
+  assert.equal(real.isNew(gkey), false, "子の open 変更だけでは閉じた親に 🔔 が立たない");
+  const secChildChanged = structuredClone(secOnlyOpen);
+  secChildChanged.items[0].children[0].value = "git status -sb";
+  files.set(panelPath, JSON.stringify({ version: 1, sections: [secChildChanged] }));
+  await real.reload(cx);
+  assert.equal(real.isNew(gkey), true, "子の value 変更で閉じた親に 🔔 が立つ");
+  // 親を開くと 🔔 が消える
+  real.setFold([gkey], true, cx);
+  await cx.done();
+  assert.equal(real.isNew(gkey), false);
+
+  // 子個別の ×: m-c1 に × を付けると marked、次更新で m-c1 だけ非表示になり親の件数が (2) に減る
+  card = real.section(real.data.sections[0], 0, C);
+  findById(card, "hp-mmk-memo-0.0").calls.find(([n]) => n === "on_click")[1]({ click_count: 1 }, cx);
+  await cx.done();
+  assert.equal(real.markState(real.data.sections[0].items[0].children[0]), "marked");
+  const secBump1 = structuredClone(secChildChanged);
+  secBump1.items[0].children[2].value = "git diff";
+  files.set(panelPath, JSON.stringify({ version: 1, sections: [secBump1] }));
+  await real.reload(cx);
+  assert.equal(real.markState(real.data.sections[0].items[0].children[0]), "hidden");
+  // liveIds はネストした id も集めるので、panel.json に残る間は m-c1 の消す印を掃除しない
+  assert.equal(real.dm.cur.has("m-c1"), true);
+  card = real.section(real.data.sections[0], 0, C);
+  assert.equal(findById(card, "hp-mm-memo-0.0"), null);
+  assert.ok(findById(card, "hp-mcnt-memo-0").kids.includes("(2)"));
+
+  // 親の ×: m-group に × を付けると「次の更新で消える」が出て子コンテナも薄くなり、次更新で親ごと非表示
+  findById(card, "hp-mmk-memo-0").calls.find(([n]) => n === "on_click")[1]({ click_count: 1 }, cx);
+  await cx.done();
+  assert.equal(real.markState(real.data.sections[0].items[0]), "marked");
+  card = real.section(real.data.sections[0], 0, C);
+  assert.ok(plainKids(card).some((s) => s.includes("次の更新で消える")));
+  const secBump2 = structuredClone(secBump1);
+  secBump2.items[1].value = "echo top2";
+  files.set(panelPath, JSON.stringify({ version: 1, sections: [secBump2] }));
+  await real.reload(cx);
+  assert.equal(real.markState(real.data.sections[0].items[0]), "hidden");
+  assert.equal(real.memoTitle(real.data.sections[0]), "メモ (1)");
+
+  // panel.json から m-group ごと消えると m-group と m-c1 の消す印も掃除される
+  const secRemoved = { ...secBump2, items: [secBump2.items[1]] };
+  files.set(panelPath, JSON.stringify({ version: 1, sections: [secRemoved] }));
+  await real.reload(cx);
+  assert.equal(real.dm.cur.has("m-group"), false);
+  assert.equal(real.dm.cur.has("m-c1"), false);
+});
+
 // ---- 全部推奨 (pick-recommended.js と、答えの欄のボタン・押したときの選び。頭のコメントの「全部推奨」) ----------------------------------
 
 const rc = await import(pathToFileURL(join(modDir, "pick-recommended.js")).href);
@@ -2842,7 +2987,7 @@ test("欄の検査: 読み直すたびに確かめ、panel の頭に警告を出
   real.init({}, { focus_handle: () => ({ focus() {}, is_focused: () => false }), spawn() {}, notify() {}, timer: { after() {} } });
   const cx = fakeCx();
   await real.reload(cx);
-  const memoLine = "⚠ 警告 sections[memo].items[m1].text: 知らない欄 (メモの項目の欄は id・label・value・kind・at・detail・open)";
+  const memoLine = "⚠ 警告 sections[memo].items[m1].text: 知らない欄 (メモの項目の欄は id・label・value・kind・at・detail・open・children)";
   const qLine = "⚠ 警告 questions[q1].options[0].text: 知らない欄 (問いの選択肢の欄は label・desc・recommended・answer)";
   assert.deepEqual(
     real.problems.map((p) => `⚠ ${pc.problemLine(p)}`),

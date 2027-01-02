@@ -371,8 +371,17 @@ fn write_copy(
     Ok(out)
 }
 
-/// markdown の節の text・Q&A の答え (items の a)・メモの詳細 (items の detail) から、図が `path` のミニ絵の行を探し、(付けた項目の見出しの字,
-/// 説明) を返す。
+fn collect_memo_details<'a>(items: &'a [Value], out: &mut Vec<&'a str>) {
+    for it in items {
+        out.extend(it.get("detail").and_then(Value::as_str));
+        if let Some(children) = it.get("children").and_then(Value::as_array) {
+            collect_memo_details(children, out);
+        }
+    }
+}
+
+/// markdown の節の text・Q&A の答え (items の a)・メモの詳細 (items および children の detail) から、図が `path` のミニ絵の行を探し、
+/// (付けた項目の見出しの字, 説明) を返す。
 /// 見出しは、その行より上で一番近い、字下げの無い太字の見出しの項目 (`- **見出し**`。字下げした詳細の太字は見出しにしない)。
 /// 無ければ None。絵の行とコードの囲みの見分け方は mod (`MINI_LINE`・`FENCE`) と同じ。
 pub fn find_mini(sections: &[Value], path: &str) -> Option<(Option<String>, String)> {
@@ -380,15 +389,19 @@ pub fn find_mini(sections: &[Value], path: &str) -> Option<(Option<String>, Stri
     for s in sections {
         match s.get("type").and_then(Value::as_str) {
             Some("markdown") => texts.extend(s.get("text").and_then(Value::as_str)),
-            Some(kind @ ("qa" | "memo")) => {
-                let body = if kind == "qa" { "a" } else { "detail" };
+            Some("qa") => {
                 for it in s
                     .get("items")
                     .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
                 {
-                    texts.extend(it.get(body).and_then(Value::as_str));
+                    texts.extend(it.get("a").and_then(Value::as_str));
+                }
+            }
+            Some("memo") => {
+                if let Some(items) = s.get("items").and_then(Value::as_array) {
+                    collect_memo_details(items, &mut texts);
                 }
             }
             _ => {}
@@ -2305,13 +2318,28 @@ mod tests {
             find_mini(&qa, "T/mini-b.svg"),
             Some((None, "見出しなし".to_owned()))
         );
-        // メモの詳細の中のミニ絵
+        // メモの詳細の中のミニ絵 (ネストされた children の detail も含む)
         let memo = vec![json!({ "type": "memo", "id": "memo", "items": [
-            { "id": "memo-1", "label": "x", "detail": "- **置き場所**\n  ![置き場所の図](T/mini-a.svg)" }
+            {
+                "id": "memo-1",
+                "label": "x",
+                "detail": "- **置き場所**\n  ![置き場所の図](T/mini-a.svg)",
+                "children": [
+                    {
+                        "id": "memo-1-1",
+                        "label": "手順 1",
+                        "detail": "- **手順の図**\n  ![子メモの図](T/mini-child.svg)"
+                    }
+                ]
+            }
         ] })];
         assert_eq!(
             find_mini(&memo, "T/mini-a.svg"),
             Some((Some("置き場所".to_owned()), "置き場所の図".to_owned()))
+        );
+        assert_eq!(
+            find_mini(&memo, "T/mini-child.svg"),
+            Some((Some("手順の図".to_owned()), "子メモの図".to_owned()))
         );
         // コードの囲みは mod の FENCE と同じ: 閉じは同じ字で同じ長さ以上、4 つ以上字下げした ``` は囲みでない
         let fenced = vec![json!({ "type": "markdown", "id": "m", "text":

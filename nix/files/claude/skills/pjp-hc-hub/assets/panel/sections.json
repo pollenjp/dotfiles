@@ -48,6 +48,25 @@
       "title": "メモ",
       "items": [
         {
+          "id": "memo-1217-1535",
+          "label": "確認手順 (1〜2)",
+          "at": "12/17 15:35",
+          "children": [
+            {
+              "id": "memo-1217-1535-1",
+              "label": "1. 作業ツリーの状態確認",
+              "value": "git status --short",
+              "at": "12/17 15:35"
+            },
+            {
+              "id": "memo-1217-1535-2",
+              "label": "2. テスト実行",
+              "value": "cargo test --workspace",
+              "at": "12/17 15:35"
+            }
+          ]
+        },
+        {
           "id": "memo-1217-1530",
           "label": "スクリーンショットの保存先",
           "value": "C:\\Users\\example\\Pictures\\capture.jpg",
