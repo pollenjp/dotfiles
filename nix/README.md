@@ -2771,7 +2771,11 @@ op-reason 0.3.0 からは、窓のコマンドの行の下に、その呼び出�
   （`op-reason-log --json`）。`op-reason-log` の表は、ファイルか stdin から拾ったときにコマンドへ件数を足す（`op inject (参照 3 件)`。
   英語では `(3 refs)`）
 - vault と項目が ID の参照（`pjp-op-ref` が出す形。[後述](#参照を-id-の形に直す-pjp-op-ref)）は、押すと 1Password のアプリで
-  その項目が開く（窓は 1Password の承認の画面から focus を奪わない）。名前の参照はリンクにならない
+  その項目が開く（窓は 1Password の承認の画面から focus を奪わない）。0.16.0 からは `op item`（`get`・`edit`・`delete`・`move`・
+  `share`）と `op document`（`get`・`edit`・`delete`）の対象項目にもクリックできるリンクが付く（単発・`--batch`・`--pre-approve` の
+  各段）。3 つの ID（アカウント・vault・項目）が揃っていれば追加承認なしで即座にリンクが付き、名前指定や `--vault` 省略時の 2 段階
+  メタデータ解決は設定 `links.auto-resolve`（既定 `off`、`op-reason --settings set links.auto-resolve on` または設定ウィンドウで
+  有効化）で制御する
 - リンクにはアカウントの ID が要る。承認が通った呼び出しの終わりに、op-reason が `op whoami` の出力からアカウントの ID と
   サインインのアドレスだけを `%LOCALAPPDATA%\op-reason\account.json` に覚え、その後の窓から付く。最初の窓にはリンクが無く、
   そのわけを 1 行出す。ファイルを消すと、次に承認が通るまでリンクは付かない
@@ -2855,16 +2859,16 @@ op.exe whoami                              # WSL の直の op.exe は account is
 ### op-reason の新しい版を出したとき
 
 dotfiles が入れる版は自動では上がらない。op-reason の repo で新しい版の Release を出したら、WSL と Windows の両方を **同じ PR で**
-上げる（呼び出しの取り決め（payload の版）が変わった版どうしでは、WSL の `op` が Windows の `op-reason.exe` に断られる。0.1.0 から 0.13.0
-まで同じ取り決め（版 1。0.9.1 で payload に欄 `stdin`、0.10.0 で欄 `who` と mode `batch` が増えたが、省ける欄で版は 1 のまま）。0.4.0 で足した
-`op-reason-ssh` が中継へ渡す `OPREASON_SSH_CALL` も、0.4.0 から 0.13.0 まで同じ版 1。0.10.0 で渡し方が `ssh.exe` の環境から頭の引数に替わった。0.11.0 は Windows 向け Per-User MSI インストーラーの追加が中心、0.12.0 は通知音・窓の折りたたみと配色設定・テスト窓モード・PE バージョン情報などの追加が中心、0.13.0 は Windows PowerShell 5.1 のパイプで item create・edit のテンプレートの頭に付く BOM を落とす直しと、Windows で op・op.exe の直打ちを hook で止める直し（`hook.json` の `deny-op`）が中心で、payload・SSH 中継プロトコルは 0.10.0 と同じ）。自作のアプリの
+上げる（呼び出しの取り決め（payload の版）が変わった版どうしでは、WSL の `op` が Windows の `op-reason.exe` に断られる。0.1.0 から 0.16.0
+まで同じ取り決め（版 1。0.9.1 で payload に欄 `stdin`、0.10.0 で欄 `who` と mode `batch`、0.16.0 で対象項目の `target`・バッチ段の `refs`・status の `resolve` が増えたが、いずれも省ける欄で版は 1 のまま）。0.4.0 で足した
+`op-reason-ssh` が中継へ渡す `OPREASON_SSH_CALL` も、0.4.0 から 0.16.0 まで同じ版 1。0.10.0 で渡し方が `ssh.exe` の環境から頭の引数に替わった。0.11.0 は Windows 向け Per-User MSI インストーラーの追加が中心、0.12.0 は通知音・窓の折りたたみと配色設定・テスト窓モード・PE バージョン情報などの追加が中心、0.13.0 は Windows PowerShell 5.1 のパイプで item create・edit のテンプレートの頭に付く BOM を落とす直しと、Windows で op・op.exe の直打ちを hook で止める直し（`hook.json` の `deny-op`）が中心、0.14.0・0.15.0 はエージェント hook の認証情報拡張 `op-reason-cred` 連携（`OPREASON_CRED_REASON` 自動注入・`extension.cred` 設定、deny はしない）が中心、0.16.0 は承認ウィンドウ（単発・`--batch`・`--pre-approve`）への対象 1Password 項目リンク付与と 2 段階メタデータ解決の設定 `links.auto-resolve`（既定 `off`）の追加が中心で、payload・SSH 中継プロトコルは 0.10.0 と同じ）。自作のアプリの
 Release なので、依存の公開からの猶予（7 日）は置かず、中身を SHA-256 で固定する（type-clipboard と同じ。依存の更新の skill
 `pjp-dotfiles-deps` も見ない）。
 
 1. Release の `op-reason-x86_64-linux`・`op-reason-aarch64-linux` を落とし、`sha256sum -c` で隣の `.sha256` と同じかを確かめる
 2. `nix/pkgs/op-reason/default.nix` の `version` と、`assets` の 2 つの `sha256` を新しい版にする（`installCheck` が `--version` を
    版と照らす）
-3. Windows の側は [`win/README.md`「op-reason の新しい版を出したとき」](../win/README.md#op-reason-の新しい版を出したとき)（`Install-OpReason.ps1` の表と既定の版）
+3. Windows の側は [`win/README.md`「op-reason の新しい版を出したとき」](../win/README.md#op-reason-の新しい版を出したとき)（`win/pins.json` の `tools.op-reason` と `Install-OpReason.Tests.ps1`）
 4. `nix build ./nix#checks.x86_64-linux.op-reason-state`・`pjp-op-env-test`・`pjp-op-ref-test`（後ろの 2 つは本物の op-reason の
    実行ファイルを通す）と `Install-OpReason.Tests.ps1` を流して PR を出す
 5. merge したら、WSL は `setup --update`（switch）、Windows は `dotfiles --self-update apply`（手順 `op-reason`）で揃える。
@@ -2885,7 +2889,7 @@ WSL）は `inherit` と読み、0.9.0 までの Windows の部品は欄を読み
 聞かれ (理由も呼び手も出ない)、窓の ssh のコマンドに `-o#OPREASON_SSH_CALL=…` が出る。0.10.0 の中継は前の `op-reason-ssh` の環境の
 `OPREASON_SSH_CALL` も読むので、Windows の側が先なら崩れない。中継を使わないマシンはどちらが先でもよい (`op` の payload の欄 `who`・
 mode `batch` は省ける欄で、前の版の Windows の部品は欄を読み飛ばす。`op-reason --batch`・`--pre-approve` は、両方が 0.10.0 になって
-使える)）:
+使える)。0.11.0〜0.16.0（0.10.0 以降からの更新）は、payload・SSH 中継プロトコルが互換のため Windows・WSL のどちらが先でもよい（0.16.0 の対象項目リンクは両側が 0.16.0 になって効く））：
 
    ```sh
    dotfiles --self-update apply --steps op-reason   # Windows の PowerShell で。Windows の op-reason を上げる
@@ -3853,7 +3857,7 @@ Windows の側は runner が同じ決まりで登録する（[`win/README.md`「
 | Claude Code | `~/.claude/settings.json` の `PreToolUse` の matcher `Bash` に、exec form の `{"type": "command", "command": "<profile>/bin/op-reason", "args": ["--hook", "claude"], "timeout": 10}`（`bootstrap-claude-hook.sh`） |
 | Codex CLI | `~/.codex/hooks.json` の `PreToolUse` の matcher `Bash` に `<profile>/bin/op-reason --hook codex`（timeout 10。`bootstrap-codex-hooks.sh`）。Codex は hook ごとに中身の hash で信頼を覚えるので、足したとき（と中身を変えたとき）は Codex の `/hooks` で信頼し直す |
 | agy | `~/.gemini/config/hooks.json` のキー `dotfiles-op-reason` に、matcher `run_command` の `<profile>/bin/op-reason --hook agy`（timeout 10。`bootstrap-agy-hooks.sh`）。agy は hook をキーの名前の順に流し、止めた呼び出しでは後ろの hook を呼ばない |
-| `~/.config/op-reason/hook.json` | `nix/files/op-reason/hook.json`（op-reason を入れるマシンに置く。op-reason は読むだけで書かない）。forward は `hc exec` だけ（hc 0.1.22 の `hc run` は `--env` を受けず、足すと `hc run` が落ちる）。`ssh-commands` は、dotfiles の中の ssh の包みのうち名前が ssh でない `pf`（Windows の PowerShell の関数）。`deny-op` は false（0.13.0 からの、Windows で `op`・`op.exe` の直打ちを止める部分を切る。Windows ではどのホストでも dotfiles の hook `op-guard` が止めるので、二重に止めない。WSL・Linux の `op` は op-reason なので、この欄は効かない） |
+| `~/.config/op-reason/hook.json` | `nix/files/op-reason/hook.json`（op-reason を入れるマシンに置く。op-reason は読むだけで書かない）。forward は `hc exec` だけ（hc 0.1.22 の `hc run` は `--env` を受けず、足すと `hc run` が落ちる）。`ssh-commands` は、dotfiles の中の ssh の包みのうち名前が ssh でない `pf`（Windows の PowerShell の関数）。`deny-op` は false（0.13.0 からの、Windows で `op`・`op.exe` の直打ちを止める部分を切る。Windows ではどのホストでも dotfiles の hook `op-guard` が止めるので、二重に止めない。WSL・Linux の `op` は op-reason なので、この欄は効かない）。0.15.0 で追加された `op-reason-cred` 向け理由自動注入（`cred-reason`）は既定 `true` でコマンドを止めないため、既定のまま変更不要 |
 
 - `<profile>/bin/op-reason` は `op-reason.json` の `hook.command`（home-manager の profile の bin）。世代を切り替えても変わらないので、版を
   上げても登録は書き換わらない（Codex の信頼も外れない）。`op-reason.json` の `hook` が on なのに無ければ、setup は登録せずにそう 1 行出す
