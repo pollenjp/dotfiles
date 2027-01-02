@@ -9,7 +9,7 @@ PowerShell では dotfiles.ps1 の Install-OpReason から呼ぶ (win/README.md 
 op-reason は 1Password CLI (op) の wrapper (自作の OSS)。WSL の op (dotfiles の home/modules/op-reason.nix が入れる、Release の
 Linux の実行ファイル) は、呼び出しごとに Windows の op-reason.exe (動かないときは隣の launcher.ps1) を起こして承認の窓を出す。
 Windows の部品 (op-reason.exe・launcher.ps1・powershell-entry\・SKILL.md・README・ライセンス) は、WSL の実行ファイルと同じ版にそろえる
-(呼び出しの取り決め (payload の版) が変わった版どうしでは断られる。0.1.0 から 0.13.0 まで同じ取り決め)。
+(呼び出しの取り決め (payload の版) が変わった版どうしでは断られる。0.1.0 から 0.16.0 まで同じ取り決め)。
 
 v0.11.0 から既定の導入方式は Per-User x64 MSI インストーラー (op-reason-windows.msi、管理者権限・UAC 不要)。固定した版の MSI を
 GitHub の Release から落とし、SHA-256 が表 (Get-OpReasonReleases) の Msi と合うときだけ msiexec /i ... /qn で %LOCALAPPDATA%\Programs\op-reason
@@ -52,8 +52,8 @@ op-reason の lock (Local\op-reason) を取ってから)、入れ替えてから
 BOM 付きの UTF-8 で保存すること (Windows PowerShell 5.1 は BOM の無い UTF-8 を CP932 として読む)。
 
 .PARAMETER Version
-固定する版。表 (Get-OpReasonReleases) にある版。版を上げるときは、表に行を足してここの既定値を変える
-(WSL の nix/pkgs/op-reason/default.nix の version と同じ版にする)。
+固定する版。表 (Get-OpReasonReleases、win/pins.json の tools.op-reason) にある版。版を上げるときは、win/pins.json の
+tools.op-reason.releases に追記して version を変える (WSL の nix/pkgs/op-reason/default.nix の version と同じ版にする)。
 
 .PARAMETER Check
 今の状態と固定した版・導入方式との差を出すだけで、何も変えない (ネットワークも使わない)。揃っていれば終了コード 0、差や移行が要れば 1、
@@ -1245,7 +1245,7 @@ function Save-OpReasonMsiSourcePackage {
 }
 
 # Remove-OpReasonMsiProduct に渡す、導入元の材料 (登録の版の MSI を導入元に置くのに要るもの) を作る。
-#   Version          登録の版 (MSI の版の字。0.13.0 や 0.13.0.0)
+#   Version          登録の版 (MSI の版の字。0.16.0 や 0.16.0.0)
 #   Releases         表 (Get-OpReasonReleases)
 #   Dir・Leaf        途中の物を置くフォルダー (置き場所の親) と、その名前の頭 (置き場所の名前。Test-OpReasonLeftoverName が掃除する形)
 #   Msi・MsiVersion  SHA-256 を確かめ済みの MSI のパスと、その版 (無ければ '')。登録の版と違えば、Initialize-OpReasonMsiRemovalSource が

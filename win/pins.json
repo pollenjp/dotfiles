@@ -186,7 +186,7 @@
     },
     "op-reason": {
       "kind": "release",
-      "version": "0.13.0",
+      "version": "0.16.0",
       "releases": {
         "0.1.0": {
           "zip": "4b664af358559faf8e94a1142f579236846d75a8e6698dee66dbf35bb0335fb0",
@@ -250,6 +250,11 @@
           "msi": "cbff3d6f2a809717ebe71efee9f5fefcef1a421bd9af5e8def885b41bf388d75",
           "zip": "6463745a0f20c96540b48b5698a78fcf093b987dd7d49ff4b9d20fcd0c7c6254",
           "tree": "1f61b657430445032c2439f0a2552ff8874e83acbb2c984c24e780d5966caee7"
+        },
+        "0.16.0": {
+          "msi": "ac9e7342607658eba01efce6af5df2567bec8829c8c9527cb44ef1601563b33b",
+          "zip": "98de9551265ef83a94f813758d72bbc8cf843f2e52b6c1e23f61a3765254127a",
+          "tree": "09eaf2488846ffdab12d3cb0ad579ede89380b76da1e2fc29928320a4bf30bfb"
         }
       }
     },

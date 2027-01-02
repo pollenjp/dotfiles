@@ -5926,7 +5926,7 @@ dotfiles が入れる版は自動では上がらない。cc-pages の repo で W
 **Per-User x64 MSI インストーラー** (`op-reason-windows.msi`・管理者権限・UAC 不要) で、Smart App Control (SAC) 向けの
 `op-reason-windows.zip` フォールバック (`-Method zip`) も維持する。どちらの中身も完全 1:1 の
 `op-reason.exe`・`launcher.ps1`・`powershell-entry\`・`SKILL.md`・README・ライセンスで、WSL の実行ファイルと同じ版にそろえる
-(呼び出しの取り決め (payload の版) が変わった版どうしでは断られる。0.1.0 から 0.13.0 まで同じ取り決め)。
+(呼び出しの取り決め (payload の版) が変わった版どうしでは断られる。0.1.0 から 0.16.0 まで同じ取り決め)。
 
 - 入れて揃えるのは Windows 側の runner の手順 `op-reason` ([runner の手順](#runner-の手順)。clone の `Install-OpReason.ps1` を呼ぶ)。on/off は
   ホストの値の `[tools] onePassword` (WSL の記録 `op-reason.json` は読まない)。runner を使わない Windows では、op-reason の README の「Windows で」の
@@ -5936,8 +5936,9 @@ dotfiles が入れる版は自動では上がらない。cc-pages の repo で W
   登録する。新しく開く Windows 端末から `op-reason` をそのまま呼べる (WSL の `PATH` にも反映する場合は `wsl --shutdown`。ただし WSL の `op` は
   `home/modules/op-reason.nix` が設定する `OPREASON_EXE` (`/mnt/c/Users/<windowsUserName>/AppData/Local/Programs/op-reason/op-reason.exe`) で直接見つけ、
   `launcher.ps1` はその隣から探すため、再起動前でも動作する)
-- 版と MSI の SHA-256 (`msi`)・zip の SHA-256 (`zip`)・中身の値 (`tree`) は `win/pins.json` の `tools.op-reason` (`version` は今は `0.13.0`、`releases.<版>`) で固定する。`msi` と `zip` はそれぞれ Release に置いた `.sha256`
+- 版と MSI の SHA-256 (`msi`)・zip の SHA-256 (`zip`)・中身の値 (`tree`) は `win/pins.json` の `tools.op-reason` (`version` は今は `0.16.0`、`releases.<版>`) で固定する。`msi` と `zip` はそれぞれ Release に置いた `.sha256`
   の中身と同じ。WSL の実行ファイルの版 (`nix/pkgs/op-reason/default.nix` の `version`) と同じにする (テストが突き合わせる)
+- 0.14.0〜0.16.0 の主な追加: エージェント hook での認証情報拡張 `op-reason-cred` 連携 (`OPREASON_CRED_REASON` 自動注入・設定 `extension.cred`、deny はしない)、および承認ウィンドウ (単発・`--batch`・`--pre-approve`) への対象 1Password 項目リンク付与と、名前指定時の 2 段階メタデータ解決を制御する設定 `links.auto-resolve` (既定 `off`。3 つの ID が揃っている呼び出しは `off` のまま承認 1 回でリンクが付く。名前指定時の自動解決を有効にするには `op-reason --settings set links.auto-resolve on` または設定ウィンドウの「スタートメニューと記録」でオンにする)
 - 自作のアプリの Release なので、type-clipboard と同じく依存の公開からの猶予 (7 日) は置かない。中身は SHA-256 で固定する
 - WSL の実行ファイルは switch で上がるので、Windows の部品も `dotfiles apply` のたびに揃える (type-clipboard と違い、版や導入方式がずれていれば
   入れ替え・自動移行までする)。`op-reason.exe` は op の呼び出しの間しか動かない
@@ -6225,7 +6226,7 @@ Codex は説明の欄が無いので付けない)、ssh が見えるコマンド
 | `claude-hook` | `%USERPROFILE%\.claude\settings.json` の `PreToolUse` の matcher `Bash\|PowerShell` に exec form の `{"type": "command", "command": "<%LOCALAPPDATA%\Programs\op-reason\op-reason.exe>", "args": ["--hook", "claude"], "timeout": 10, "onFailure": "continue"}`。op-reason.exe が起きない (Smart App Control に止められた・まだ入っていない) ときも tool を止めない (Claude Code 2.1.295 から) |
 | `codex-hooks` | `%USERPROFILE%\.codex\hooks.json` の `PreToolUse` の matcher `Bash` に `& '<op-reason.exe>' '--hook' 'codex'` (guard と同じく winquote で組み、終了コードを返す行を足す。timeout 10)。Codex は hook ごとに中身の hash で信頼を覚えるので、足したとき (と中身を変えたとき) は Codex の `/hooks` で信頼し直す (締めの行が知らせる) |
 | `agy-hooks` | `%USERPROFILE%\.gemini\config\hooks.json` のキー `dotfiles-op-reason` に、matcher `run_command` の `<op-reason.exe> --hook agy` (timeout 10)。agy は `cmd /c` で流し二重引用符を含められないので (guard と同じ)、引用符を付けずに書く。パスに空白などがあれば 8.3 の短いパスにし、それも取れなければ置かずに締めの行に知らせる (op-reason の README の引用符で囲んだ形は使わない) |
-| `files` | `%LOCALAPPDATA%\op-reason\hook.json` (`nix/files/op-reason/hook.json`。Linux の `~/.config/op-reason/hook.json` と同じファイル。どのホストにも配るが、hook を登録しないホストでは読まれない)。forward は `hc exec` だけ (hc 0.1.22 の `hc run` は `--env` を受けず、足すと `hc run` が落ちる)。`ssh-commands` は `pf`。`deny-op` は false (0.13.0 から op-reason の hook も `op`・`op.exe` の直打ちを止めるが、この hook は中継を使うホストにしか登録しない。直打ちは、どのホストでも dotfiles の hook `op-guard` が止めるので、二重に止めない。0.12.0 までの op-reason は知らない欄として注意を出し、ほかの欄はそのまま読む) |
+| `files` | `%LOCALAPPDATA%\op-reason\hook.json` (`nix/files/op-reason/hook.json`。Linux の `~/.config/op-reason/hook.json` と同じファイル。どのホストにも配るが、hook を登録しないホストでは読まれない)。forward は `hc exec` だけ (hc 0.1.22 の `hc run` は `--env` を受けず、足すと `hc run` が落ちる)。`ssh-commands` は `pf`。`deny-op` は false (0.13.0 から op-reason の hook も `op`・`op.exe` の直打ちを止めるが、この hook は中継を使うホストにしか登録しない。直打ちは、どのホストでも dotfiles の hook `op-guard` が止めるので、二重に止めない。0.12.0 までの op-reason は知らない欄として注意を出し、ほかの欄はそのまま読む)。0.15.0 で追加された `op-reason-cred` 向け理由自動注入 (`cred-reason`) は既定 `true` でコマンドを止めないため、既定のまま変更不要 |
 
 - hook の command は Install-OpReason.ps1 の既定の置き場所の `op-reason.exe` (版を上げても変わらないので、登録は書き換わらず Codex の信頼も外れない)。
   置き場所に無ければ、登録して締めの行に知らせる (手順 `op-reason` が入れる)
@@ -6257,7 +6258,9 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
    版の窓に頼る版 (0.3.0。`pjp-op-env` が理由から読む参照を外した。0.5.0〜0.9.1 は頼らない) と、SSH の中継を使うホストの 0.10.0 (WSL の
    `op-reason-ssh` が呼び出しの事実を `ssh.exe` の頭の引数で渡し、前の中継は環境からしか読まない) では、Windows の部品を先に揃えてから switch する
    ([`nix/README.md`「op-reason の新しい版を出したとき」](../nix/README.md#op-reason-の新しい版を出したとき)の 5.)。そのときは、
-   switch の前に Windows で `dotfiles apply` (runner を使わない Windows は `Install-OpReason`) で揃える
+   switch の前に Windows で `dotfiles apply` (runner を使わない Windows は `Install-OpReason`) で揃える。0.10.0 以降から 0.16.0 への
+   更新は payload・SSH 中継プロトコルが互換のため、Windows・WSL のどちらを先に揃えてもよい (0.16.0 の対象項目リンクは両側が 0.16.0 に
+   なって効く)
 
 ### Install-OpReason.ps1 を書くときの注意
 
