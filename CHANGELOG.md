@@ -4,6 +4,21 @@
 
 ## Unreleased
 
+## 3.3.0 — 2027-01-02
+
+**反映のときにすること**
+
+- **Linux / WSL / macOS**: `~/dotfiles/setup --self-update --update` を実行して `pjp-hc-hub` skill (および `herdr-app` mod 有効ホストでは `bootstrap-herdr-app`) を反映してください (#746)。
+- **Windows**: PowerShell で `dotfiles --self-update apply` を実行して `pjp-hub-panel` mod (`herdr-app-mods`) と `pjp-hc-hub` skill (`claude-files` 等) を反映してください (#746)。
+- 既存の設定ファイルの書き換えや追加の手動 migration 手順 (`migrations/*.md`) はありません (#746)。
+
+**変わったこと**
+
+- **`pjp-hub-panel` の段 UI に「入力欄に入れる」ボタンを追加し、`apply-single` のボタン表示に対象マシンを含めるようにしました (#746)。**
+  - **段の「入力欄に入れる」ボタン (`win/herdr-app/mods/pjp-hub-panel/main.js`)**: 単一 `answer` の段 (`pressBox`) に `[入力欄に入れる]` ボタンを追加し (`[入力欄に入れる]` `[送る]` `[やめる]`)、選択肢のある段 (`choiceBox`) の各選択肢にも送信ボタンと分断されない組で小さい `[入力欄]` ボタンを添えました。既存の `pasteToInput` を共用して Enter を押さずにハブ端末の入力欄へ貼り、成功時は `panel.steps.json` の未送信印 (`sent: false`) を外して箱を閉じ、失敗時は印と箱を残してエラー理由を出します。処理中は `busy`・`sending` で二重実行を防ぎます。
+  - **`apply-single` ボタンの対象マシン表示 (`win/herdr-app/mods/pjp-hub-panel/step-choices.js`・`nix/files/claude/skills/pjp-hc-hub/references/panel-steps.md`)**: 対象 `<マシン>` が決まっているときは `label` に `apply-single (<マシン>)` (1 台に決まらないときは `apply-single`) を書く決まりに改め、`step-choices.js` に `formatChoiceLabel` を追加して素の `apply-single` かつ `answer` が `/pjp-dotfiles-apply-single <target>` の場合は `apply-single (<target>)` へ自動補完するようにしました。
+  - **文書・コメント・テストの整備**: `win/herdr-app/mods/pjp-hub-panel/main.js` 冒頭コメント・`win/README.md`・`nix/files/claude/skills/pjp-hc-hub/references/panel-open.md` を更新し、`win/herdr-app/pjp-hub-panel.test.mjs` に `pressBox`・`choiceBox` の入力欄ペースト、失敗時挙動、`busy` 排他、`formatChoiceLabel` 補完、`panel-steps.md` 結合テストを追加しました。
+
 ## 3.2.0 — 2027-01-01
 
 **反映のときにすること**

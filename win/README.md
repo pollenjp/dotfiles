@@ -1975,7 +1975,7 @@ dotfiles apply --steps herdr-app-mods             # 置く
 
 | mod | 置くファイル | 中身 |
 | --- | --- | --- |
-| `pjp-hub-panel` | `main.js`・`questions-pane.js`・`merge-step.js`・`step-choices.js`・`send-check.js`・`work-task.js`・`memo-item.js`・`pick-recommended.js`・`inline-code.js`・`panel-check.js`・`panel-schema.js`・`mod.json`・`ring.svg`・`copy.svg` | ハブの Claude がユーザーに見せる panel。ハブの端末の横のペインに、質問 (選んで送る)・チケット・進み具合・PR・外部タスク (`kind: "task"` / `"issue"`。媒体名札 `source`・拡張ステータス色・`done` 上書き・ID コピー。計算は `work-task.js`) の木 (チケットの下に進み具合の段と PR を 1 段下げて並べる。`answer` のある段は押してハブへ送れる)・ユーザーの問いへの答え (Q&A。問いごとに開け閉めし、項目ごとに消す印を付けられる)・会話メモ (`type: "memo"`。値コピー・安全なローカルパス開く/フォルダ・個別 `×`・補足 `detail` トグル。計算は `memo-item.js`)・状況の説明 (markdown。絵だけの行で項目の下に小さな絵も)・進み具合 (段の並び)・チケットと PR の一覧・図 (SVG と、その上に重ねる動き: 一方向に流れる点・点滅する枠・行って戻る点・文字) を出す。work の段・子・一言を持つ行 (ticket・task・pr・item すべて)・flow の段を持つ行・一覧の一言を持つ行は、どれもトグル (`▸`・`▾`) で開け閉めできる。済んだもの (work・flow・tickets・prs の済んだ行・done の段・`done: true` の節) は、消さずに小さな字で出し (済んだ行の ID・題・label は薄い色)、畳める行と節は初めから畳む。閉じた節・畳める行・Q&A の項目・メモの `detail` つき項目は、panel.json を書き換えても (`version` を替えても) 閉じたままで、閉じたまま中身が変わると頭の行に 🔔 を出し (開くと消える)、開け閉めはペインを開き直しても残る (panel.json の隣の `panel.view.json`)。子のトグルを持つトグルの頭の行と上の帯にいつも出ている英語のボタン (`Expand [all] [1 level]`・`Collapse [all] [1 level]`) で、入れ子ごと・直下の層だけ (上の帯は節だけ) を開く・閉じる。開いた節・Q&A やメモの項目・畳める行の題は、下へ送っても中身が残る間は一覧の上端に貼り付く (入れ子は親の題の下に段で並び、貼り付いた題でも畳む・×・ID を写す・開け閉めのボタンが効く)。チケット・外部タスクの行の ID の右のボタンで、ID だけをクリップボードへ写せる。題 (問い・節・Q&A の項目・メモの label/非 URL 値・木の行) と本文の字はドラッグで選べ、選んで離すとクリップボードへ写る (端末の `copy_on_select` と同じ。押すと開け閉めする題も、ドラッグなら開け閉めしない)。props の `role` で「まとめ」(状況) と「問い」の 2 つのペインに分けて開け、問いのペインは送信すると自分で閉じる。答えの欄の「全部推奨」を押すと、推奨の選択肢を持つ問いごとに推奨 (2 つ以上あれば先頭) を選ぶ (推奨の無い問いの選びは変えず、送りはしない。計算は `pick-recommended.js`)。まとめのペインは、問いがあって同じ tab に問いのペインが無いときだけ頭に「問い N 件」と「開く」を出し、押すとハブの端末を割って問いのペインを開く (計算は `questions-pane.js`。試験は `herdr-app/pjp-hub-panel.test.mjs`)。図はペインの幅に合わせて縮め・大きくし、クリックすると大きく見る小窓で開く。答えは問いごとに 1 行にし、改行で区切って `hc send` で送り、送った文がハブの端末の入力欄に残っていれば Enter だけを 2 回まで入れ直す (計算は `send-check.js`。`pjp child send` と同じ見分け) (「入力欄に入れる」はクリップボードから貼る)。markdown の文と図の説明のインラインコードのうち、herdr-app 0.1.20 を落とす形 (中身が `! ` などの約物と空白か、空白で始まるもの) は、頭の約物だけの囲みと残りの囲みに分けて渡す (計算は `inline-code.js`)。上の行の `−`・`+` で panel の文字だけを上げ下げでき、大きさは herdr-app を上げ直しても残る。props・panel.json の形・図の置き場所と大きさ・文字の大きさ・罠の正本は `main.js` の頭のコメント |
+| `pjp-hub-panel` | `main.js`・`questions-pane.js`・`merge-step.js`・`step-choices.js`・`send-check.js`・`work-task.js`・`memo-item.js`・`pick-recommended.js`・`inline-code.js`・`panel-check.js`・`panel-schema.js`・`mod.json`・`ring.svg`・`copy.svg` | ハブの Claude がユーザーに見せる panel。ハブの端末の横のペインに、質問 (選んで送る)・チケット・進み具合・PR・外部タスク (`kind: "task"` / `"issue"`。媒体名札 `source`・拡張ステータス色・`done` 上書き・ID コピー。計算は `work-task.js`) の木 (チケットの下に進み具合の段と PR を 1 段下げて並べる。`answer` のある段は押してハブへ送れる)・ユーザーの問いへの答え (Q&A。問いごとに開け閉めし、項目ごとに消す印を付けられる)・会話メモ (`type: "memo"`。値コピー・安全なローカルパス開く/フォルダ・個別 `×`・補足 `detail` と `children` によるネストトグル・親 `×` での子ごと削除。計算は `memo-item.js`)・状況の説明 (markdown。絵だけの行で項目の下に小さな絵も)・進み具合 (段の並び)・チケットと PR の一覧・図 (SVG と、その上に重ねる動き: 一方向に流れる点・点滅する枠・行って戻る点・文字) を出す。work の段・子・一言を持つ行 (ticket・task・pr・item すべて)・flow の段を持つ行・一覧の一言を持つ行は、どれもトグル (`▸`・`▾`) で開け閉めできる。済んだもの (work・flow・tickets・prs の済んだ行・done の段・`done: true` の節) は、消さずに小さな字で出し (済んだ行の ID・題・label は薄い色)、畳める行と節は初めから畳む。閉じた節・畳める行・Q&A の項目・メモの `detail` つき項目は、panel.json を書き換えても (`version` を替えても) 閉じたままで、閉じたまま中身が変わると頭の行に 🔔 を出し (開くと消える)、開け閉めはペインを開き直しても残る (panel.json の隣の `panel.view.json`)。子のトグルを持つトグルの頭の行と上の帯にいつも出ている英語のボタン (`Expand [all] [1 level]`・`Collapse [all] [1 level]`) で、入れ子ごと・直下の層だけ (上の帯は節だけ) を開く・閉じる。開いた節・Q&A やメモの項目・畳める行の題は、下へ送っても中身が残る間は一覧の上端に貼り付く (入れ子は親の題の下に段で並び、貼り付いた題でも畳む・×・ID を写す・開け閉めのボタンが効く)。チケット・外部タスクの行の ID の右のボタンで、ID だけをクリップボードへ写せる。題 (問い・節・Q&A の項目・メモの label/非 URL 値・木の行) と本文の字はドラッグで選べ、選んで離すとクリップボードへ写る (端末の `copy_on_select` と同じ。押すと開け閉めする題も、ドラッグなら開け閉めしない)。props の `role` で「まとめ」(状況) と「問い」の 2 つのペインに分けて開け、問いのペインは送信すると自分で閉じる。答えの欄の「全部推奨」を押すと、推奨の選択肢を持つ問いごとに推奨 (2 つ以上あれば先頭) を選ぶ (推奨の無い問いの選びは変えず、送りはしない。計算は `pick-recommended.js`)。まとめのペインは、問いがあって同じ tab に問いのペインが無いときだけ頭に「問い N 件」と「開く」を出し、押すとハブの端末を割って問いのペインを開く (計算は `questions-pane.js`。試験は `herdr-app/pjp-hub-panel.test.mjs`)。図はペインの幅に合わせて縮め・大きくし、クリックすると大きく見る小窓で開く。答えは問いごとに 1 行にし、改行で区切って `hc send` で送り、送った文がハブの端末の入力欄に残っていれば Enter だけを 2 回まで入れ直す (計算は `send-check.js`。`pjp child send` と同じ見分け) (「入力欄に入れる」はクリップボードから貼る)。markdown の文と図の説明のインラインコードのうち、herdr-app 0.1.20 を落とす形 (中身が `! ` などの約物と空白か、空白で始まるもの) は、頭の約物だけの囲みと残りの囲みに分けて渡す (計算は `inline-code.js`)。上の行の `−`・`+` で panel の文字だけを上げ下げでき、大きさは herdr-app を上げ直しても残る。props・panel.json の形・図の置き場所と大きさ・文字の大きさ・罠の正本は `main.js` の頭のコメント |
 | `pjp-prefix` | `main.js`・`mod.json` | 旧 herdr の prefix (`Ctrl+K`) の小窓。keys.json の `Ctrl+K` が開き、次の 1 キーで分割・タブ・worktree などの命令を流して閉じる ([次節](#herdr-app-のキー))。キーの一覧と命令の正本は `main.js` の頭のコメントと `BINDINGS` |
 | `pjp-worktree-remove` | `main.js`・`mod.json` | prefix の後の `d` と `Ctrl+Q` が開く確かめの小窓 (window)。今の space の端末と worktree 配下の Claude Code 裏セッションを全部止め、終わるのを待ってから space を閉じて worktree を消す (試験は `herdr-app/pjp-worktree-remove.test.mjs`。[次節](#herdr-app-のキー))。止める端末・裏セッション・待つ上限・やり直し・残ったフォルダの扱いの正本は `main.js` の頭のコメント |
 | `pjp-convo-tree` | `main.js`・`marks.js`・`mod.json` | 左のサイドパネルの「ConvTree」タブ (layout pjp-main の stack `sidebar-lists` の一番左の子。layout に置くのは `herdr-app-pjp-spaces`)。ハブの会話の space から、そのペイン・会話が立てた子の space とそのペインを入れ子にし、どの会話にも入らない space は下の畳んだ節に出す (`pjp.role=mq-worker` 専用の space は MQ タブ専任とし「その他」から除く)。agent を抜けた端末には、最後に動いていた agent を半透明で残す (hc の label `pjp.agent.last`)。`marks.js` は `pjp-spaces` の `marks.js` の写し ([ConvTree](#convtree-pjp-convo-tree))。木の決まりと見た目の正本は `main.js` の頭のコメント |
@@ -2088,7 +2088,7 @@ herdr-app do pane.close --pane '<問いのペイン>' | Out-String
   答えた後などは、入力欄が空でも待つ。送るのが 4 秒を超えたら、panel はわけと手 (入力欄の文を送るか消す。空ならハブの端末で Enter を 1 回押す) を出す。
   herdr-app は 30 秒で hc を止めるので、それより長く待つと panel は「届いたか分からない」とわけを出して止まる (打つ前に止めたら hc は打たない。
   打った後に止めたら届いている)
-- 「入力欄に入れる」は、答えを herdr-app の `write_to_clipboard` でクリップボードに入れ、ハブの端末にフォーカスを移して 1 回で貼る (`terminal.paste`。
+- 「入力欄に入れる」(段の選択肢の箱では「入力欄」) は、文を herdr-app の `write_to_clipboard` でクリップボードに入れ、ハブの端末にフォーカスを移して 1 回で貼る (`terminal.paste`。
   Enter は押さない)。貼る前に `hc get --json` で端末を見て、`blocked` ならクリップボードにも入れずに止める。`write_to_clipboard` は入れられなくても
   知らせないので、入れた字を読み返し、違えば 3 回まで入れ直し、それでも違えば貼らずにわけを出す。写しのペイン (まとめと問いのペイン) が同時に送らないよう、
   送っている間 (送信も入れるのも) は
@@ -2229,8 +2229,10 @@ herdr-app do pane.close --pane '<問いのペイン>' | Out-String
 
 - 段の answer: チケットの木 (`work`) の行の段に `answer` (1 行の字。問いの `answer` と同じく、それだけで読める「何を -> どうした」) を書くと、panel はその段を
   押せる札にする (ポインタの形・hover・ヒント。色と点滅は今の札のまま)。ハブはユーザーの番の段 (解説動画の「見る」・手で確かめる段) に書き、ユーザーは
-  panel を押して「見た」「済んだ」をハブに伝える。押すと (①) 段の並びのすぐ下に「「<answer>」を送る?」と `送る`・`やめる` の小さな確かめが出る (②。もう
-  一度段を押すと `やめる` と同じ)。`送る` は問いの「送信」と同じ手 (`hc send`) で `answer` をハブの端末へ送り、
+  panel を押して「見た」「済んだ」をハブに伝える。押すと (①) 段の並びのすぐ下に「「<answer>」を送る?」と `入力欄に入れる`・`送る`・`やめる` の小さな確かめが出る (②。もう
+  一度段を押すと `やめる` と同じ)。`入力欄に入れる` は問いのペインと同じ手 (`pasteToInput`・`terminal.paste`、Enter なし) でハブの端末の入力欄へ貼り、
+  貼れたら未送信の押した印を外して確かめを閉じ (編集している間に次の panel.json 更新でハブが `pending` として誤って拾うのを防ぐ)、わけの行に
+  「<端末> の入力欄に入れた。Enter で送る」を出す (失敗時は印と箱を残し、箱内にエラー理由を出す)。`送る` は問いの「送信」と同じ手 (`hc send`) で `answer` をハブの端末へ送り、
   送れたら確かめの代わりに「「<answer>」を送った」と出す (ハブの端末が確かめの画面で止まっているときは送らず、わけを出す)。`やめる` は何も送らない。
   空・改行を含む `answer` の段は押せないまま。flow の節の段の `answer` は見ない
 - merge の段: label が `merge` (前後の空白を除き、大文字小文字を問わない) で `state` が `active` の段に `answer` が無ければ、panel がその行と下
@@ -2238,16 +2240,19 @@ herdr-app do pane.close --pane '<問いのペイン>' | Out-String
   2 本以上なら `・` で並べる)、押せる札にする。ハブは merge の段に `answer` を書かなくても、ユーザーが panel から merge を頼める。open の PR の
   行が無ければ押せないまま。欄の意味の正本は `main.js` の頭のコメントの「merge の段」
 - 段の選択肢: 段に `choices` (`[{ "label": "<ボタンの字>", "answer": "<送る文>" }]`) を書くと、panel はその段を押せる札にし、押すと (①) 段の並びの
-  すぐ下に選択肢のボタンと `やめる` の箱を出す。ボタンを押す (②) と、確かめを挟まずにその `answer` を `hc send` でハブの端末へ送り、「「<label>」を
-  送った (<answer>)」と出す。`choices` のある段は `answer` を見ない (merge の段の `answer` も作らない)。押した印には `choices` (選択肢の `answer` の
+  すぐ下に、選択肢ごとの送信ボタンと小さい `入力欄` ボタンの組 (狭くても別行に分断しない) と `やめる` の箱を出す。送信ボタンを押す (②) と、確かめを挟まずにその `answer` を `hc send` でハブの端末へ送り、「「<label>」を
+  送った (<answer>)」と出す。横の `入力欄` ボタンを押すと `pressBox` の `入力欄に入れる` と同じく Enter なしでハブの端末へ貼り、貼れたら押した印を外して箱を閉じる。
+  `choices` のある段は `answer` を見ない (merge の段の `answer` も作らない)。押した印には `choices` (選択肢の `answer` の
   並び) を足し、`answer` は送れたときだけ選んだもの (ほかは空の字。ハブは選ばずに離れた印を拾わない)。ハブは dotfiles を当てる段に
-  `apply-all`・`apply-single`・`apply済み` を、release の要る repo の PR の merge の段に、merge と release の可否を組にした選択肢を書く。
+  `apply-all`・`apply-single (<マシン>)` (1 台に決まらなければ `apply-single`)・`apply済み` を、release の要る repo の PR の merge の段に、merge と release の可否を組にした選択肢を書く
+  (既存の会話や書き忘れで `label` が素の `apply-single` のまま `answer` に `/pjp-dotfiles-apply-single <マシン>` がある場合も、`step-choices.js` が表示時に
+  `apply-single (<マシン>)` へ自動補完する)。
   `/` で始まる `answer` (`/pjp-dotfiles-apply-all`) は札の無い発言として届き、slash command として流れる。
   欄の意味の正本は `main.js` の頭のコメントの「段の選択肢」、ハブの決まりは pjp-hc-hub の `references/panel-steps.md` の「段の選択肢 (選んで送る)」
 - 段を押すと、panel は props の file (写し) の隣の `<名前>.steps.json` (名前の `.json` を `.steps.json` に替えたもの。`panel.json` なら
   `panel.steps.json`) に押した印を書く (ハブは `pjp hub panel marks` で読む)。`送る` を押さずに置いた印もハブが拾えるように、押した時に書く:
   `{ "file": "panel.json", "pressed": [{ "section": "<work の節の id>", "row": "<行の id。id の無い行は @ と木の中の位置 (例 @0.2)>", "label": "<段の label>", "answer": "<押したときの answer>", "at": "<時刻 (UTC)>", "sent": false }] }`。
-  `送る` で送れたら `sent` が true になり、`やめる` で印が外れる。同じ section・row・label で `answer` の同じ段が panel.json から無くなると、panel が
+  `送る` で送れたら `sent` が true になり、`入力欄に入れる` (`入力欄`) で貼れたときと `やめる` で印が外れる。同じ section・row・label で `answer` の同じ段が panel.json から無くなると、panel が
   印を外す。消す印と同じく、印のファイルは panel だけが書く。欄の意味の正本は `main.js` の頭のコメントの「段の answer」
 - ハブは panel.json を書く前に、`sent` が false の印を「ユーザーがその `answer` を送った」とみなして、端末で `answer` が届いたときと同じに扱う
   (`sent` が true の印は端末に届いているので数えない)。拾うのは `pjp hub panel marks` の `pending` で、今の panel.json の、印の `section` と同じ id の

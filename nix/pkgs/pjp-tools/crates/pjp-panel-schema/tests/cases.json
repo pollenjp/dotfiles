@@ -56,7 +56,18 @@
             "type": "memo",
             "id": "memo",
             "title": "メモ",
-            "items": [{ "id": "memo-1", "label": "置き場所", "value": "C:\\work\\out", "kind": "path", "detail": "補足" }]
+            "items": [
+              {
+                "id": "memo-1",
+                "label": "置き場所",
+                "value": "C:\\work\\out",
+                "kind": "path",
+                "detail": "補足",
+                "children": [
+                  { "id": "memo-1-1", "label": "確認 1", "value": "git status" }
+                ]
+              }
+            ]
           },
           { "type": "markdown", "id": "now", "title": "いま", "text": "- 見本", "collapsed": false, "done": true },
           { "type": "flow", "rows": [{ "label": "子 A", "sub": "作業中", "steps": [{ "label": "PR", "state": "done" }] }] },
@@ -112,9 +123,35 @@
         ]
       },
       "want": [
-        "警告 sections[memo].items[memo-1].text: 知らない欄 (メモの項目の欄は id・label・value・kind・at・detail・open)",
+        "警告 sections[memo].items[memo-1].text: 知らない欄 (メモの項目の欄は id・label・value・kind・at・detail・open・children)",
         "誤り sections[memo].items[memo-2].label: 要る欄が無い",
-        "警告 sections[memo].items[memo-2].text: 知らない欄 (メモの項目の欄は id・label・value・kind・at・detail・open)"
+        "警告 sections[memo].items[memo-2].text: 知らない欄 (メモの項目の欄は id・label・value・kind・at・detail・open・children)"
+      ]
+    },
+    {
+      "name": "ネストしたメモの項目 (children) の型と必須欄",
+      "panel": {
+        "sections": [
+          {
+            "type": "memo",
+            "id": "memo",
+            "items": [
+              {
+                "id": "memo-p",
+                "label": "親",
+                "children": [
+                  { "id": "memo-c1", "text": "x" },
+                  { "id": "memo-c2", "label": "子", "children": "bad" }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "want": [
+        "誤り sections[memo].items[memo-p].children[memo-c1].label: 要る欄が無い",
+        "警告 sections[memo].items[memo-p].children[memo-c1].text: 知らない欄 (メモの項目の欄は id・label・value・kind・at・detail・open・children)",
+        "誤り sections[memo].items[memo-p].children[memo-c2].children: 型が違う (array のはず。今は string)"
       ]
     },
     {
