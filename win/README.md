@@ -2088,7 +2088,7 @@ herdr-app do pane.close --pane '<問いのペイン>' | Out-String
   答えた後などは、入力欄が空でも待つ。送るのが 4 秒を超えたら、panel はわけと手 (入力欄の文を送るか消す。空ならハブの端末で Enter を 1 回押す) を出す。
   herdr-app は 30 秒で hc を止めるので、それより長く待つと panel は「届いたか分からない」とわけを出して止まる (打つ前に止めたら hc は打たない。
   打った後に止めたら届いている)
-- 「入力欄に入れる」は、答えを herdr-app の `write_to_clipboard` でクリップボードに入れ、ハブの端末にフォーカスを移して 1 回で貼る (`terminal.paste`。
+- 「入力欄に入れる」(段の選択肢の箱では「入力欄」) は、文を herdr-app の `write_to_clipboard` でクリップボードに入れ、ハブの端末にフォーカスを移して 1 回で貼る (`terminal.paste`。
   Enter は押さない)。貼る前に `hc get --json` で端末を見て、`blocked` ならクリップボードにも入れずに止める。`write_to_clipboard` は入れられなくても
   知らせないので、入れた字を読み返し、違えば 3 回まで入れ直し、それでも違えば貼らずにわけを出す。写しのペイン (まとめと問いのペイン) が同時に送らないよう、
   送っている間 (送信も入れるのも) は
@@ -2229,8 +2229,10 @@ herdr-app do pane.close --pane '<問いのペイン>' | Out-String
 
 - 段の answer: チケットの木 (`work`) の行の段に `answer` (1 行の字。問いの `answer` と同じく、それだけで読める「何を -> どうした」) を書くと、panel はその段を
   押せる札にする (ポインタの形・hover・ヒント。色と点滅は今の札のまま)。ハブはユーザーの番の段 (解説動画の「見る」・手で確かめる段) に書き、ユーザーは
-  panel を押して「見た」「済んだ」をハブに伝える。押すと (①) 段の並びのすぐ下に「「<answer>」を送る?」と `送る`・`やめる` の小さな確かめが出る (②。もう
-  一度段を押すと `やめる` と同じ)。`送る` は問いの「送信」と同じ手 (`hc send`) で `answer` をハブの端末へ送り、
+  panel を押して「見た」「済んだ」をハブに伝える。押すと (①) 段の並びのすぐ下に「「<answer>」を送る?」と `入力欄に入れる`・`送る`・`やめる` の小さな確かめが出る (②。もう
+  一度段を押すと `やめる` と同じ)。`入力欄に入れる` は問いのペインと同じ手 (`pasteToInput`・`terminal.paste`、Enter なし) でハブの端末の入力欄へ貼り、
+  貼れたら未送信の押した印を外して確かめを閉じ (編集している間に次の panel.json 更新でハブが `pending` として誤って拾うのを防ぐ)、わけの行に
+  「<端末> の入力欄に入れた。Enter で送る」を出す (失敗時は印と箱を残し、箱内にエラー理由を出す)。`送る` は問いの「送信」と同じ手 (`hc send`) で `answer` をハブの端末へ送り、
   送れたら確かめの代わりに「「<answer>」を送った」と出す (ハブの端末が確かめの画面で止まっているときは送らず、わけを出す)。`やめる` は何も送らない。
   空・改行を含む `answer` の段は押せないまま。flow の節の段の `answer` は見ない
 - merge の段: label が `merge` (前後の空白を除き、大文字小文字を問わない) で `state` が `active` の段に `answer` が無ければ、panel がその行と下
@@ -2238,16 +2240,19 @@ herdr-app do pane.close --pane '<問いのペイン>' | Out-String
   2 本以上なら `・` で並べる)、押せる札にする。ハブは merge の段に `answer` を書かなくても、ユーザーが panel から merge を頼める。open の PR の
   行が無ければ押せないまま。欄の意味の正本は `main.js` の頭のコメントの「merge の段」
 - 段の選択肢: 段に `choices` (`[{ "label": "<ボタンの字>", "answer": "<送る文>" }]`) を書くと、panel はその段を押せる札にし、押すと (①) 段の並びの
-  すぐ下に選択肢のボタンと `やめる` の箱を出す。ボタンを押す (②) と、確かめを挟まずにその `answer` を `hc send` でハブの端末へ送り、「「<label>」を
-  送った (<answer>)」と出す。`choices` のある段は `answer` を見ない (merge の段の `answer` も作らない)。押した印には `choices` (選択肢の `answer` の
+  すぐ下に、選択肢ごとの送信ボタンと小さい `入力欄` ボタンの組 (狭くても別行に分断しない) と `やめる` の箱を出す。送信ボタンを押す (②) と、確かめを挟まずにその `answer` を `hc send` でハブの端末へ送り、「「<label>」を
+  送った (<answer>)」と出す。横の `入力欄` ボタンを押すと `pressBox` の `入力欄に入れる` と同じく Enter なしでハブの端末へ貼り、貼れたら押した印を外して箱を閉じる。
+  `choices` のある段は `answer` を見ない (merge の段の `answer` も作らない)。押した印には `choices` (選択肢の `answer` の
   並び) を足し、`answer` は送れたときだけ選んだもの (ほかは空の字。ハブは選ばずに離れた印を拾わない)。ハブは dotfiles を当てる段に
-  `apply-all`・`apply-single`・`apply済み` を、release の要る repo の PR の merge の段に、merge と release の可否を組にした選択肢を書く。
+  `apply-all`・`apply-single (<マシン>)` (1 台に決まらなければ `apply-single`)・`apply済み` を、release の要る repo の PR の merge の段に、merge と release の可否を組にした選択肢を書く
+  (既存の会話や書き忘れで `label` が素の `apply-single` のまま `answer` に `/pjp-dotfiles-apply-single <マシン>` がある場合も、`step-choices.js` が表示時に
+  `apply-single (<マシン>)` へ自動補完する)。
   `/` で始まる `answer` (`/pjp-dotfiles-apply-all`) は札の無い発言として届き、slash command として流れる。
   欄の意味の正本は `main.js` の頭のコメントの「段の選択肢」、ハブの決まりは pjp-hc-hub の `references/panel-steps.md` の「段の選択肢 (選んで送る)」
 - 段を押すと、panel は props の file (写し) の隣の `<名前>.steps.json` (名前の `.json` を `.steps.json` に替えたもの。`panel.json` なら
   `panel.steps.json`) に押した印を書く (ハブは `pjp hub panel marks` で読む)。`送る` を押さずに置いた印もハブが拾えるように、押した時に書く:
   `{ "file": "panel.json", "pressed": [{ "section": "<work の節の id>", "row": "<行の id。id の無い行は @ と木の中の位置 (例 @0.2)>", "label": "<段の label>", "answer": "<押したときの answer>", "at": "<時刻 (UTC)>", "sent": false }] }`。
-  `送る` で送れたら `sent` が true になり、`やめる` で印が外れる。同じ section・row・label で `answer` の同じ段が panel.json から無くなると、panel が
+  `送る` で送れたら `sent` が true になり、`入力欄に入れる` (`入力欄`) で貼れたときと `やめる` で印が外れる。同じ section・row・label で `answer` の同じ段が panel.json から無くなると、panel が
   印を外す。消す印と同じく、印のファイルは panel だけが書く。欄の意味の正本は `main.js` の頭のコメントの「段の answer」
 - ハブは panel.json を書く前に、`sent` が false の印を「ユーザーがその `answer` を送った」とみなして、端末で `answer` が届いたときと同じに扱う
   (`sent` が true の印は端末に届いているので数えない)。拾うのは `pjp hub panel marks` の `pending` で、今の panel.json の、印の `section` と同じ id の

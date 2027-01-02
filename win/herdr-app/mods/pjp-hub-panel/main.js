@@ -286,8 +286,13 @@
 //   段の answer は見ない。問いのペインは木を出さないので、押せる札も、押した印のファイルの読み書きも無い。
 //   - 札: 押せる段に、ポインタの形・hover (地に前景の色を薄く重ねる。上の「チケット・進み具合・PR の木」の「箱」)・ヒントを付ける。色・印
 //     (✓・●・■)・点滅は今までの札のまま。
-//   - 押す (①): 押した印 (下) を書き、その行の段の並びのすぐ下に、枠のついた小さな確かめ「「<answer>」を送る?」と「送る」「やめる」を出す (②)。
+//   - 押す (①): 押した印 (下) を書き、その行の段の並びのすぐ下に、枠のついた小さな確かめ「「<answer>」を送る?」と「入力欄に入れる」「送る」「やめる」を出す (②)。
 //     押した段が 2 つあれば、段の順に 1 つずつ出す。もう一度その段を押すと「やめる」と同じ。ダブルクリックの 2 回目は数えない。
+//   - 「入力欄に入れる」: 問いの「入力欄に入れる」と同じ手 (下の「答えの送り方」。pasteToInput でクリップボード経由の terminal.paste。Enter は
+//     押さない。端末が blocked なら止める) で answer をハブの端末の入力欄へ貼る。貼れたら未送信の押した印 (sent: false) を外して確かめを閉じ
+//     (ユーザーが入力欄で文を編集している間に、次の panel.json 更新でハブが pending として誤って拾うのを防ぐ)、わけの行に
+//     「<端末> の入力欄に入れた。Enter で送る」を出す。貼れなければ確かめの中にわけを出し、印と箱を残す。処理中は busy・sending を立てて
+//     二重実行やほかのボタン・コピーとの競合を防ぐ。
 //   - 「送る」: 問いの「送信」と同じ手 (下の「答えの送り方」。hc send で props.terminal の端末へ送る。hc が貼って Enter を 1 回押す) で answer を
 //     送る。送れたら印の sent を true にし、確かめの代わりに「「<answer>」を送った」と出して、段を押せない札に戻す
 //     (印が外れるまで。下)。送れなかったら (props.terminal が無い・端末が無い・端末が確かめの画面で止まっている・hc send が断った・hc が止まった・
@@ -325,17 +330,22 @@
 //   ハブが押した印を拾うときは、answer の無い merge の段にも同じ決まりで answer を作って比べる (pjp-hc-hub の references/panel-steps.md の
 //   「段を押した印 (panel.steps.json)」)。選択肢 (下の「段の選択肢」) のある merge の段には作らない。
 // 段の選択肢: 木の行の段に choices ([{ label, answer }]) があれば、その段を押せる札にし、押すと選択肢のボタンが並び、選んだものの answer を
-//   ハブの端末へ送れる (ユーザーの番の段で、ユーザーが選ぶもののある段。例: dotfiles を当てる段の「apply-all」「apply-single」「apply済み」。
+//   ハブの端末へ送れる (ユーザーの番の段で、ユーザーが選ぶもののある段。例: dotfiles を当てる段の「apply-all」「apply-single (local)」「apply済み」。
 //   どの段に何を書くかはハブの決まり)。読み方は隣の step-choices.js: label と answer がどちらも上の「段の answer」で押せる 1 行の字の要素だけを、
-//   並びのまま選択肢にする (label は前後の空白を除く。同じ answer の 2 つ目からは捨てる)。残りが無い・配列でない choices は無いものとみる。
+//   並びのまま選択肢にする (label は前後の空白を除き、素の "apply-single" かつ answer が "/pjp-dotfiles-apply-single <target>" なら
+//   "apply-single (<target>)" に補完する。同じ answer の 2 つ目からは捨てる)。残りが無い・配列でない choices は無いものとみる。
 //   - choices が 1 つ以上ある段は answer を見ない (choices が先。ハブはどちらか一方だけを書く)。merge の段の answer も作らない。
 //   - 札: 押せる段と同じ (ポインタの形・hover・ヒント「押すと選択肢 (<label>・<label>…) を出す (選ぶとハブに送る)」)。
-//   - 押す (①): 押した印 (下) を書き、段の並びのすぐ下に、枠のついた小さな箱「<段の label>: 選んでハブに送る」と、選択肢のボタン (並びのまま。
-//     折り返す。ヒントは「「<answer>」を送る」) と「やめる」を出す。もう一度その段を押すと「やめる」と同じ。
+//   - 押す (①): 押した印 (下) を書き、段の並びのすぐ下に、枠のついた小さな箱「<段の label>: 選んでハブに送る」と、選択肢ごとの組 (送信ボタン
+//     <label> (ヒント「「<answer>」を送る」) と小さい「入力欄」ボタン (ヒント「「<answer>」を入力欄に入れる (Enter は押さない)」) を分断しない 1 組に
+//     して、組単位で折り返す) と「やめる」を出す。もう一度その段を押すと「やめる」と同じ。
 //   - 選択肢のボタンを押す (②): その answer を「段の answer」の「送る」と同じ手 (hc send) ですぐ送る (確かめの「送る」は挟まない。① で箱を
 //     開き、② で選ぶ 2 手で、answer の段の ①・② と同じ数)。送れたら印の answer にその answer、choice にその label を書いて sent を true にし、
 //     箱の代わりに「「<label>」を送った (<answer>)」と出す。送れなければ、箱の中にわけを出し、印は answer が空の字・sent が false のまま
 //     (もう一度選ぶか「やめる」)。送っている間・ほかの写しが送っている間の扱いは「段の answer」の「送る」と同じ。
+//   - 各選択肢の「入力欄」ボタンを押す (②): 「段の answer」の「入力欄に入れる」と同じ手 (pasteToInput) でその answer をハブの端末の入力欄へ貼る
+//     (Enter は押さない)。貼れたら押した印を外して箱を閉じ、わけの行に「<端末> の入力欄に入れた。Enter で送る」を出す。貼れなければ箱の中にわけを出し、
+//     印と箱を残す。
 //   - 押した印は「段の answer」と同じファイルに、choices (選択肢の answer の並び) を足した形で書く:
 //       { "section": "…", "row": "…", "label": "<段の label>", "answer": "", "choices": ["<answer>", …], "choice": "", "at": "…", "sent": false }
 //     送ったら answer と choice (選んだ label) を埋め、sent を true にする。印を引く鍵は section・row・label と、answer の所に choices の並び
@@ -378,7 +388,7 @@
 //     version が替わっても残る (下の「開け閉めの覚え」。木の行と Q&A の項目も同じ)。
 //   - 小さく出す: 字の大きさの値を 0.8 倍 (DONE.text) にして整数に丸め、9 (DONE.min) より小さくしない (ID と題・節の見出しの 13 と markdown の
 //     本文の 12 は 10、note・段の札・PR の数の 11 と札の 10 は 9)。字を囲む札・段の札と、× と ID を写すボタンの高さ・余白・角は 0.7 倍
-//     (DONE.box。押した段の確かめの「送る」「やめる」は、押しやすいように今の大きさ)。どちらも panel の文字の % (下の「文字の大きさ」) に従う。
+//     (DONE.box。押した段の箱の「入力欄に入れる」「入力欄」「送る」「やめる」は、押しやすいように今の大きさ)。どちらも panel の文字の % (下の「文字の大きさ」) に従う。
 //     問いと、上の帯・答えの欄は小さくしない。
 //   - ハブがすること: 済んだものも消さずに残す (要らない節は、ユーザーが節の × で消す)。済んだ話の節には done: true を書く。この「済んだもの:」
 //     の字の無い古い mod は done を読まないので、collapsed: true も一緒に書くと、古い mod でも version が替わったときには畳む。
@@ -566,7 +576,7 @@
 //     送る) をわけの字に出す。herdr-app の hc() は 30 秒で hc を止めて投げるので、それより長く待つと止まる。止めたのが打つ前なら hc は打たないが、
 //     打った後 (Enter の後にエージェントが動き出すのを待つ間) なら届いているので、「届いたか分からない」とわけを出す (hc を起こせずにすぐ
 //     投げたときは「送れなかった」)。
-//   - 「入力欄に入れる」(Enter は押さない) は、文を herdr-app の write_to_clipboard でクリップボードに入れ、props.terminal の端末にフォーカスを
+//   - 「入力欄に入れる」(段の選択肢では「入力欄」。Enter は押さない) は、文を herdr-app の write_to_clipboard でクリップボードに入れ、props.terminal の端末にフォーカスを
 //     移して 1 回で貼る (terminal.paste。キーボードのある端末に貼る)。貼る前に hc get --json で端末を見て、blocked ならクリップボードにも入れずに
 //     止めてわけを出す (hc get を読めなければ止めない)。write_to_clipboard は、クリップボードを開けなくても投げずに herdr-app のログへ出すだけなので、
 //     入れた後に read_from_clipboard で読み返し、同じ文 (CRLF は LF、NUL は空白とみる) でなければ、50 ms 待って 3 回まで入れ直す (クリップボードの
@@ -4108,7 +4118,7 @@ export default class HubPanel extends View {
     const pk = pressKey(info.section, info.row, info.label, pressAnswer(st));
     const m = this.pressOf(pk);
     if (m?.sent) return el.tooltip("送った (ハブが段を進めるまで、下に「送った」と出す)");
-    if (this.sending === pk) return el.tooltip("送っています…");
+    if (this.sending === pk) return el.tooltip(this.stepMsg[pk] === "入れています…" ? "入れています…" : "送っています…");
     const tip = m
       ? choices
         ? "もう一度押すと、選ばずに閉じる"
@@ -4127,9 +4137,10 @@ export default class HubPanel extends View {
       });
   }
 
-  // 選択肢の段を押した箱 (頭のコメントの「段の選択肢」。印の sent が false): 枠のついた小さな箱に「<段の label>: 選んでハブに送る」と、選択肢の
-  // ボタン (並びのまま。押すとその answer を送る) と「やめる」、その下に送れなかったわけ。送った (sent が true) なら「「<選んだ label>」を送った
-  // (<answer>)」の 1 行。st は段 (stepOf の形)。key は段の札の id の後ろ (箱は hp-sp-<key>、選択肢は hp-spo-<key>-<何番目>、やめるは hp-spc-<key>)
+  // 選択肢の段を押した箱 (頭のコメントの「段の選択肢」。印の sent が false): 枠のついた小さな箱に「<段の label>: 選んでハブに送る」と、選択肢ごとの組
+  // (押すとその answer を送るボタンと、入力欄に貼るだけの小さい「入力欄」ボタン。狭くても組が別行に分断されないよう flex_none で束ねる) と「やめる」、
+  // その下に送れなかった・入れられなかったわけ。送った (sent が true) なら「「<選んだ label>」を送った (<answer>)」の 1 行。st は段 (stepOf の形)。
+  // key は段の札の id の後ろ (箱は hp-sp-<key>、組は hp-spg-<key>-<何番目>、選択肢は hp-spo-<key>-<何番目>、入力欄は hp-spop-<key>-<何番目>、やめるは hp-spc-<key>)
   choiceBox(pk, m, st, key, c) {
     if (m.sent) return div().min_w(0).text_size(this.ts(11)).text_color(c.ok).child(`✓ 「${m.choice || m.answer}」を送った (${m.answer})`);
     const sending = this.sending === pk;
@@ -4140,7 +4151,17 @@ export default class HubPanel extends View {
     };
     const head = st.label === "" ? "選んでハブに送る" : `${st.label}: 選んでハブに送る`;
     const opts = st.choices.map((ch, i) =>
-      this.button(`hp-spo-${key}-${i}`, ch.label, true, !this.busy, c, once((cx) => this.sendStep(pk, cx, ch)), true).tooltip(`「${ch.answer}」を送る`),
+      h_flex()
+        .id(`hp-spg-${key}-${i}`)
+        .flex_none()
+        .gap(2)
+        .items_center()
+        .child(this.button(`hp-spo-${key}-${i}`, ch.label, true, !this.busy, c, once((cx) => this.sendStep(pk, cx, ch)), true).tooltip(`「${ch.answer}」を送る`))
+        .child(
+          this.button(`hp-spop-${key}-${i}`, "入力欄", false, !this.busy, c, once((cx) => this.pasteStep(pk, cx, ch)), true).tooltip(
+            `「${ch.answer}」を入力欄に入れる (Enter は押さない)`,
+          ),
+        ),
     );
     return v_flex()
       .id(`hp-sp-${key}`)
@@ -4154,11 +4175,11 @@ export default class HubPanel extends View {
       .text_size(this.ts(11))
       .child(div().min_w(0).text_color(c.fg).child(head))
       .child(
-        // 選択肢は折り返して並べ、「やめる」は右に寄せる (ボタンは縮めない)
+        // 選択肢の組どうしを広めの間で折り返して並べ、「やめる」は右に寄せる (組とボタンは縮めない)
         h_flex()
           .flex_wrap()
-          .gap_x(6)
-          .gap_y(4)
+          .gap_x(10)
+          .gap_y(5)
           .items_center()
           .children(opts)
           .child(h_flex().flex_none().ml_auto().child(this.button(`hp-spc-${key}`, "やめる", false, !sending, c, once((cx) => this.cancelStep(pk, cx)), true))),
@@ -4166,8 +4187,9 @@ export default class HubPanel extends View {
       .when(msg !== "", (el) => el.child(div().min_w(0).text_color(sending ? c.dim : c.warn).child(this.lines(msg))));
   }
 
-  // 押した段の確かめ (印の sent が false): 枠のついた小さな箱に「「<answer>」を送る?」と「送る」「やめる」、その下に送れなかったわけ。送った
-  // (sent が true) なら「「<answer>」を送った」の 1 行。key は段の札の id の後ろ (確かめは hp-sp-<key>、ボタンは hp-sps-<key>・hp-spc-<key>)
+  // 押した段の確かめ (印の sent が false): 枠のついた小さな箱に「「<answer>」を送る?」と「入力欄に入れる」「送る」「やめる」、その下に送れなかった・
+  // 入れられなかったわけ。送った (sent が true) なら「「<answer>」を送った」の 1 行。key は段の札の id の後ろ (確かめは hp-sp-<key>、ボタンは
+  // hp-spp-<key>・hp-sps-<key>・hp-spc-<key>)
   pressBox(pk, m, key, c) {
     if (m.sent) return div().min_w(0).text_size(this.ts(11)).text_color(c.ok).child(`✓ 「${m.answer}」を送った`);
     const sending = this.sending === pk;
@@ -4188,7 +4210,7 @@ export default class HubPanel extends View {
       .border_color(c.accent)
       .text_size(this.ts(11))
       .child(
-        // 狭いときはボタンの組が字の次の行へ回る (右寄せ。ボタンは縮めない。字は縮んで折り返す)
+        // 狭いときはボタンの組が字の次の行へ回り、組も入らなければ右寄せのまま折り返す (ボタンは縮めない。字は縮んで折り返す)
         h_flex()
           .flex_wrap()
           .gap_x(8)
@@ -4197,11 +4219,18 @@ export default class HubPanel extends View {
           .child(div().flex_auto().min_w(0).text_color(c.fg).child(`「${m.answer}」を送る?`))
           .child(
             h_flex()
-              .flex_none()
+              .min_w(0)
               .ml_auto()
+              .flex_wrap()
+              .justify_end()
               .gap(6)
               .items_center()
-              .child(this.button(`hp-sps-${key}`, "送る", true, !this.busy, c, once((cx) => this.sendStep(pk, cx)), true))
+              .child(
+                this.button(`hp-spp-${key}`, "入力欄に入れる", false, !this.busy, c, once((cx) => this.pasteStep(pk, cx)), true).tooltip(
+                  `「${m.answer}」を入力欄に入れる (Enter は押さない)`,
+                ),
+              )
+              .child(this.button(`hp-sps-${key}`, "送る", true, !this.busy, c, once((cx) => this.sendStep(pk, cx)), true).tooltip(`「${m.answer}」を送る`))
               .child(this.button(`hp-spc-${key}`, "やめる", false, !sending, c, once((cx) => this.cancelStep(pk, cx)), true)),
           ),
       )
@@ -4274,6 +4303,50 @@ export default class HubPanel extends View {
         cx.notify();
         // 送ったことを書けなければ、印は sent が false に戻る (ハブは押した印からも数える)。わけは上の行 (印のファイルのわけ) にも出る
         if (!(await this.writeMarks(this.sp, op))) this.stepMsg[pk] = `${res.term} に送ったが、押した印に送ったことを書けない`;
+      } catch (e) {
+        this.stepMsg[pk] = `止まった: ${e}`;
+      } finally {
+        this.busy = false;
+        this.sending = null;
+        cx.notify();
+      }
+    });
+    cx.notify();
+  }
+
+  // 「入力欄に入れる」(選択肢の段は「入力欄」): 押した段の answer (選択肢の段は押した choice の answer) を pasteToInput でハブの端末の入力欄へ貼る
+  // (Enter は押さない)。貼れたら未送信の押した印 (sent: false) を外して箱を閉じ (編集中の次の panel.json 更新でハブが pending として誤って拾うのを
+  // 防ぐ)、わけの行に「<端末> の入力欄に入れた。Enter で送る」を出す。貼れなければ箱の中にわけを出し、印と箱を残す。処理中は busy・sending を立てて
+  // 二重実行やほかのボタン・コピーとの競合を防ぐ
+  pasteStep(pk, cx, choice = null) {
+    const m = this.sp.cur.get(pk);
+    if (!m || m.sent || this.busy) return;
+    if (m.choices && !(choice && m.choices.includes(choice.answer))) return;
+    const text = m.choices ? choice.answer : m.answer;
+    this.busy = true;
+    this.sending = pk;
+    this.stepMsg[pk] = "入れています…";
+    // await をまたぐ仕事は cx.spawn の cx でする (クリックの cx は、await の後には使えない)
+    cx.spawn(async (cx) => {
+      try {
+        const res = await this.pasteToInput(text, cx);
+        if (!res.ok) {
+          this.stepMsg[pk] = res.msg;
+          return;
+        }
+        delete this.stepMsg[pk];
+        this.status = `${res.term} の入力欄に入れた。Enter で送る`;
+        const op = (cur) => {
+          const e = cur.get(pk);
+          if (!e || e.sent) return null;
+          const next = new Map(cur);
+          next.delete(pk);
+          return next;
+        };
+        this.stageMarks(this.sp, op);
+        cx.notify();
+        // 印を外せなければ箱と印が戻る (わけは上の行の印のファイルのわけにも出る)
+        if (!(await this.writeMarks(this.sp, op))) this.stepMsg[pk] = `${res.term} の入力欄に入れたが、押した印を外せない`;
       } catch (e) {
         this.stepMsg[pk] = `止まった: ${e}`;
       } finally {
