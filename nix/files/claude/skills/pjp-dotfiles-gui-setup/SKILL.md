@@ -69,7 +69,7 @@ Capability Manifest のホワイトリスト）経由で自動操作する。Cla
 対象: `claude-desktop`（システムトレイ ON / スタートアップ時に実行 ON）。アプリは `Claude_pzs8sxrjxfjjc!Claude`
 
 1. `launch_app` で Claude Desktop を起動し、`bring_to_front` で前面に出す。
-2. `hotkey`（`ctrl+,`）または ☰ →「ファイル」→「設定」で設定画面を開く。
+2. `press_key`（`key: ","`・`modifiers: ["ctrl"]`）または ☰ →「ファイル」→「設定」で設定画面を開く。
 3. 左メニューから「デスクトップアプリ」を選択する（前回開いていた節が開くため必ず明示選択する）。
 4. `get_window_state` で「システムトレイ」「スタートアップ時に実行」のトグル状態を確認し、ON の項目だけ `click` で OFF にする。
 

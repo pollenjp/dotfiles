@@ -443,8 +443,12 @@ run "pilot_cua_driver_creates_binary_path_and_manifest_in_all_group" {
       && strcontains(windotfiles_managed_file.cua_driver_manifest[0].content, "link-picker.exe")
       && strcontains(windotfiles_managed_file.cua_driver_manifest[0].content, "T3 Code (Beta).exe")
       && strcontains(windotfiles_managed_file.cua_driver_manifest[0].content, "OneDrive.exe")
+      && strcontains(windotfiles_managed_file.cua_driver_manifest[0].content, "    - browser_cdp\n")
+      && !strcontains(windotfiles_managed_file.cua_driver_manifest[0].content, "    - double_click\n")
+      && !strcontains(windotfiles_managed_file.cua_driver_manifest[0].content, "    - hotkey\n")
+      && !strcontains(windotfiles_managed_file.cua_driver_manifest[0].content, "    - page\n")
     )
-    error_message = "cua_driver の Capability Manifest が全 9 アプリを含む LF YAML として生成されるはず"
+    error_message = "cua_driver の Capability Manifest が全 9 アプリと Contract 0.10.0 ツール一覧を含む LF YAML として生成されるはず"
   }
 }
 

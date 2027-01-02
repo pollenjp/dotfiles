@@ -32,17 +32,19 @@ function Test-Case {
     }
 }
 
-$V = '0.73.7'
-$Older = '0.73.0'
-$Newer = '0.74.0'
+$V = '0.86.0'
+$Older = '0.73.7'
+$Newer = '0.87.0'
 $Dir = 'C:\Users\u\AppData\Local\Programs\cua-driver'
-$ShaV = '6c631eabe1504c613d16567a2df245c441a7f37f11ca7818416e5085f9b2d8c3'
+$ShaOld = '6c631eabe1504c613d16567a2df245c441a7f37f11ca7818416e5085f9b2d8c3'
+$ShaV = 'f40bbc4763a54d5d490e80fd62fd775010c531621efe3be107e04d03a79a17cd'
 
 # ---------------------------------------------------------------------------
 # 表・URL・必須ファイル
 # ---------------------------------------------------------------------------
 
-Test-Case '0.73.7 は公式 SHA256SUMS と同じ値' $ShaV { (Get-CuaDriverReleases)['0.73.7'] }
+Test-Case '0.73.7 は公式 SHA256SUMS と同じ値' $ShaOld { (Get-CuaDriverReleases)['0.73.7'] }
+Test-Case '0.86.0 は公式 SHA256SUMS と同じ値' $ShaV { (Get-CuaDriverReleases)['0.86.0'] }
 Test-Case '表の値はどれも 64 桁の小文字 16 進' 0 { @((Get-CuaDriverReleases).Values | Where-Object { "$_" -cnotmatch '^[0-9a-f]{64}$' }).Count }
 Test-Case '表の版はどれも X.Y.Z' 0 { @((Get-CuaDriverReleases).Keys | Where-Object { "$_" -notmatch '^\d+\.\d+\.\d+$' }).Count }
 Test-Case 'win/pins.json の固定版は表にある' 'True' {
@@ -137,7 +139,7 @@ try {
     [System.IO.Compression.ZipFile]::CreateFromDirectory($srcDir, $fakeZip)
     $fakeSha = Get-CuaDriverFileHash -Path $fakeZip
 
-    function Get-CuaDriverReleases { [ordered]@{ '0.73.7' = $fakeSha } }
+    function Get-CuaDriverReleases { [ordered]@{ '0.86.0' = $fakeSha } }
     function Get-CuaDriverBusyProcess { param([string]$InstallDir) @() }
     function Invoke-CuaDriverDownload {
         param([string]$Url, [string]$OutFile)

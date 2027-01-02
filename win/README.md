@@ -8245,7 +8245,7 @@ Cua Driver ([trycua/cua](https://github.com/trycua/cua) の `cua-driver-rs`、MI
 
 - 入れて揃えるのはホストの値の `[tools] windowsCuaDriver = true` のマシンだけ。既定は設定グループ `all` のみ `true` で、`almost`・`minimum` では `false`。
   `all` だけの道具 (ほかに `windowsClaudeDesktop`・`windowsOneDriveRemoval`) を入れずに他の全部を入れたい PC は `group = "almost"` を選ぶ ([ホストの値](#ホストの値))
-- 固定した版は `win/pins.json` の `tools.cua-driver` (`version` は今は `0.73.7`、`releases.<版>.zip` に SHA-256)。
+- 固定した版は `win/pins.json` の `tools.cua-driver` (`version` は今は `0.86.0`、`releases.<版>.zip` に SHA-256)。
   GitHub の Release (`cua-driver-rs-v<版>` の `cua-driver-rs-<版>-windows-x86_64-binary.zip`) を落として SHA-256 を検証し、
   6 ファイル (`cua-driver.exe`・`cua-driver-uia.exe`・`cua-cursor-theme.exe`・`cua_driver_sdk.dll`・`cua_driver_node_runtime.node`・`cua_driver_abi.h`) を
   `%LOCALAPPDATA%\Programs\cua-driver` に展開してユーザーの PATH の末尾に足す
@@ -8256,7 +8256,7 @@ Cua Driver ([trycua/cua](https://github.com/trycua/cua) の `cua-driver-rs`、MI
   - `version: 3`・`expires_after: 1h`・`idle_timeout: 10m`・`resources.desktop.display: true`
   - `resources.apps`: 設定アプリ・Claude Desktop・Link Picker・Orca・T3 Code・T3 Code (Beta)・OneDrive のみをホワイトリスト許可
     (`windows: all`・`terminate: deny`・各エントリは `bundle_id` と `executable` のどちらか一方のみ)
-  - `allow.tools` (セッション・読み取り・UI 操作 20 個) / `deny.tools` (`kill_app`・クリップボード・ブラウザ操作・録画・スクリプト実行等 23 個)
+  - `allow.tools` (セッション・読み取り・UI 操作 17 個。Contract 0.10.0 に合わせ、ダブルクリック・右クリックは `click`、ショートカットは `press_key` に統合) / `deny.tools` (`kill_app`・クリップボード・`browser_cdp` 等のブラウザ操作・録画・スクリプト実行等 13 個)
 - 3 AI への隔離配布 (普段の会話で MCP が常時起動しない形。起動引数は `["mcp", "--direct", "--text-only"]` で UIA ツリーのみ取得、スクリーンショット画像なし、環境変数 4 点で `bounded` + manifest を強制):
   - **Claude Code (`claude-files`)**: `%USERPROFILE%\.claude\agents\pjp-gui-setup.md`（inline `mcpServers.cua-driver-dotfiles` つき subagent）
   - **Antigravity (`agy-files`)**: `%USERPROFILE%\.gemini\config\agents\pjp-gui-setup\agent.md`（inline `mcpServers` つき subagent）
@@ -8274,7 +8274,7 @@ Cua Driver ([trycua/cua](https://github.com/trycua/cua) の `cua-driver-rs`、MI
 
 runner の手順 `pin-updates` が `trycua/cua` の `^cua-driver-rs-v(\d+\.\d+\.\d+)$` のみを公開から 7 日猶予で監視して知らせる。上げるときは:
 
-1. 公開から 7 日以上たった `cua-driver-rs-v<版>` の release notes と `SHA256SUMS` を確認し、zip (`cua-driver-rs-<版>-windows-x86_64-binary.zip`) の実測 SHA-256 と一致すること、6 ファイル構成・`--text-only`・環境変数 4 点の仕様変更が無いことを確かめる
+1. 公開から 7 日以上たった `cua-driver-rs-v<版>` の release notes と `SHA256SUMS` を確認し、zip (`cua-driver-rs-<版>-windows-x86_64-binary.zip`) の実測 SHA-256 と一致すること、6 ファイル構成・`--text-only`・環境変数 4 点・manifest スキーマおよびツール一覧の仕様変更が無いことを確かめる
 2. `win/pins.json` の `tools.cua-driver` (`releases.<版>.zip` に SHA-256、`version`) と上の「今は」を新しい版にする
 3. `cua-driver/Install-CuaDriver.Tests.ps1` と `win/runner` のテストを流して PR を出す
 4. merge したら、入れるマシンで `dotfiles --self-update apply --steps cua-driver` を流す (`cua-driver.exe` が動いていれば終えてから `Install-CuaDriver`)
