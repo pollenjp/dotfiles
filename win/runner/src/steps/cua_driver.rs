@@ -203,13 +203,10 @@ pub fn manifest_yaml(local_app_data: &Path) -> Vec<u8> {
         "launch_app",
         "bring_to_front",
         "click",
-        "double_click",
-        "right_click",
         "invoke_menu",
         "set_value",
         "type_text",
         "press_key",
-        "hotkey",
         "scroll",
         "run_steps",
     ] {
@@ -226,21 +223,11 @@ pub fn manifest_yaml(local_app_data: &Path) -> Vec<u8> {
         "run_script",
         "set_config",
         "install_extension",
-        "page",
         "get_browser_state",
         "browser_prepare",
-        "browser_navigate",
-        "browser_click",
-        "browser_type",
-        "browser_select",
-        "browser_dialog",
-        "browser_set_input_files",
-        "browser_download",
-        "browser_pointer",
-        "browser_motion_policy",
+        "browser_cdp",
         "start_recording",
         "stop_recording",
-        "zoom",
         "parse_visual_regions",
     ] {
         out.push_str(&format!("    - {tool}\n"));
@@ -907,7 +894,7 @@ mod tests {
     //! ## 確かめること
     //!
     //! - Capability Manifest YAML が UTF-8 (BOM なし・LF) で生成され、version: 3・expires_after: 1h・idle_timeout: 10m・
-    //!   desktop.display: true・9 つの apps (各エントリは bundle_id と executable のどちらか一方のみ)・allow 20 tools・deny 23 tools を持つ
+    //!   desktop.display: true・9 つの apps (各エントリは bundle_id と executable のどちらか一方のみ)・allow 17 tools・deny 13 tools を持つ
     //! - 3 AI 向け MCP 設定 (command / args / env 4 点) と Claude Code・Antigravity の subagent Markdown が正しい YAML frontmatter と実パス展開で生成される
     //! - windowsCuaDriver = true でバイナリと manifest が配置され、手編集衝突は --force で上書きできる
     //! - windowsCuaDriver = false では外部コマンドを呼ばず、以前配置した manifest と空ディレクトリを掃除する (手編集された manifest は保護)
@@ -963,7 +950,7 @@ mod tests {
             assert!(item.contains("terminate: deny\n"), "{item}");
         }
 
-        // allow 20 / deny 23
+        // allow 17 / deny 13 (Contract 0.10.0)
         let allow_section = text
             .split("allow:\n  tools:\n")
             .nth(1)
@@ -971,9 +958,35 @@ mod tests {
             .split("deny:\n")
             .next()
             .unwrap();
-        assert_eq!(allow_section.lines().count(), 20);
+        assert_eq!(allow_section.lines().count(), 17);
         let deny_section = text.split("deny:\n  tools:\n").nth(1).unwrap();
-        assert_eq!(deny_section.lines().count(), 23);
+        assert_eq!(deny_section.lines().count(), 13);
+        assert!(
+            deny_section.contains("    - browser_cdp\n"),
+            "browser_cdp は明示 deny に含めること\n{deny_section}"
+        );
+        for retired in [
+            "double_click",
+            "right_click",
+            "hotkey",
+            "page",
+            "zoom",
+            "browser_navigate",
+            "browser_click",
+            "browser_type",
+            "browser_select",
+            "browser_dialog",
+            "browser_set_input_files",
+            "browser_download",
+            "browser_pointer",
+            "browser_motion_policy",
+        ] {
+            let line = format!("    - {retired}\n");
+            assert!(
+                !text.contains(&line),
+                "Contract 0.10.0 の廃止ツールが含まれている: {retired}\n{text}"
+            );
+        }
     }
 
     #[test]

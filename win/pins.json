@@ -53,10 +53,13 @@
     },
     "cua-driver": {
       "kind": "release",
-      "version": "0.73.7",
+      "version": "0.86.0",
       "releases": {
         "0.73.7": {
           "zip": "6c631eabe1504c613d16567a2df245c441a7f37f11ca7818416e5085f9b2d8c3"
+        },
+        "0.86.0": {
+          "zip": "f40bbc4763a54d5d490e80fd62fd775010c531621efe3be107e04d03a79a17cd"
         }
       }
     },
