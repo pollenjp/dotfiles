@@ -254,9 +254,9 @@ Antigravity CLI のどれか) を揃えてから private な repo を足す流�
    | 道具 | winget の ID | 固定した版 (param) | 入れ方 |
    | --- | --- | --- | --- |
    | Git for Windows | `Git.Git` | `2.56.1.2` (`-GitVersion`) | machine の scope (`C:\Program Files\Git`)。インストーラーの選択肢は既定のまま。入れたての Windows 11 の winget (v1.11.510) は、昇格していないと machine の scope の source を開けず、`Failed to open the predefined source` (`0x80070005`) で落ちる。そのときだけ、同じ引数を昇格した winget で打ち直す (System32 の Windows PowerShell を UAC で昇格させて打つ。UAC の確認は Git の installer の代わりにそこで 1 回出る。普段のアカウントが管理者でない PC で、昇格した側のアカウントに winget が無ければ、そのアカウントと登録の手を出す) |
-   | GitHub CLI (`-Gh`・`-Private` だけ) | `GitHub.cli` | `2.106.1` (`-GhVersion`) | MSI (`C:\Program Files\GitHub CLI`)。`--silent` を付けないので、UAC と進み具合の小さな窓が出る (per-machine の MSI は、quiet だと管理者でない PowerShell から UAC を出せずに落ちる) |
+   | GitHub CLI (`-Gh`・`-Private` だけ) | `GitHub.cli` | `2.108.0` (`-GhVersion`) | MSI (`C:\Program Files\GitHub CLI`)。`--silent` を付けないので、UAC と進み具合の小さな窓が出る (per-machine の MSI は、quiet だと管理者でない PowerShell から UAC を出せずに落ちる) |
    | PowerShell 7 | `Microsoft.PowerShell` | `7.6.11.0` (`-PwshVersion`) | 入っていないときだけ入れる。普段のアカウントが管理者の PC は MSIX (`--installer-type msix`。ユーザー単位に入るので UAC は出ない。`--silent`)、管理者でない PC は MSI (`--installer-type wix --custom "USE_MU=0 ENABLE_MU=0"`。`C:\Program Files\PowerShell\7`。`--silent` を付けないので、UAC で管理者の資格情報を入れる。Microsoft Update の更新には入れない)。管理者でない PC で MSIX しか無ければ MSI を `--force` で足す (入っている MSIX があると、winget は install を upgrade に替えて止まるため)。入れた直後に、7.6 の線に留める pin (`--version 7.6.*`) を足す。7.6 (LTS) の MSIX は package `Microsoft.PowerShell-LTS` で、7.7 からの MSIX (別の package `Microsoft.PowerShell`) へは上がらない。7.7 からは MSI も無い |
-   | Visual Studio Build Tools 2022 (`-Rust`・`-Private` だけ) | `Microsoft.VisualStudio.2022.BuildTools` | `17.14.45` (`-VsBuildToolsVersion`) | C++ のワークロード (`Workload.VCTools`。必須の部品だけ)・x64 の MSVC (`VC.Tools.x86.x64`)・Windows SDK (`Windows11SDK.26100`)・英語の言語パック。MSVC と SDK は rustup が自分で入れるときと同じ部品。`--silent` を付けないので、UAC と進み具合の窓が出る。数 GB を落とすので 10 分以上かかることがある |
+   | Visual Studio Build Tools 2022 (`-Rust`・`-Private` だけ) | `Microsoft.VisualStudio.2022.BuildTools` | `17.14.47` (`-VsBuildToolsVersion`) | C++ のワークロード (`Workload.VCTools`。必須の部品だけ)・x64 の MSVC (`VC.Tools.x86.x64`)・Windows SDK (`Windows11SDK.26100`)・英語の言語パック。MSVC と SDK は rustup が自分で入れるときと同じ部品。`--silent` を付けないので、UAC と進み具合の窓が出る。数 GB を落とすので 10 分以上かかることがある |
    | rustup (`-Rust`・`-Private` だけ) | `Rustlang.Rustup` | `1.29.3` (`-RustupVersion`) | 既定の host を MSVC (`--default-host x86_64-pc-windows-msvc`) にし、toolchain は入れない (`--default-toolchain none`。版は runner の `rust-toolchain.toml` が決める)。自己更新を止める (`rustup set auto-self-update disable`) |
 
    Rust は MSVC の host (`x86_64-pc-windows-msvc`) を使う。GNU の host (`x86_64-pc-windows-gnu`) にしないのは、`windows-sys` 0.61 が使う
@@ -1975,7 +1975,7 @@ dotfiles apply --steps herdr-app-mods             # 置く
 
 | mod | 置くファイル | 中身 |
 | --- | --- | --- |
-| `pjp-hub-panel` | `main.js`・`questions-pane.js`・`merge-step.js`・`step-choices.js`・`send-check.js`・`work-task.js`・`memo-item.js`・`pick-recommended.js`・`inline-code.js`・`panel-check.js`・`panel-schema.js`・`mod.json`・`ring.svg`・`copy.svg` | ハブの Claude がユーザーに見せる panel。ハブの端末の横のペインに、質問 (選んで送る)・チケット・進み具合・PR・外部タスク (`kind: "task"` / `"issue"`。媒体名札 `source`・拡張ステータス色・`done` 上書き・ID コピー。計算は `work-task.js`) の木 (チケットの下に進み具合の段と PR を 1 段下げて並べる。`answer` のある段は押してハブへ送れる)・ユーザーの問いへの答え (Q&A。問いごとに開け閉めし、項目ごとに消す印を付けられる)・会話メモ (`type: "memo"`。値コピー・安全なローカルパス開く/フォルダ・個別 `×`・補足 `detail` トグル。計算は `memo-item.js`)・状況の説明 (markdown。絵だけの行で項目の下に小さな絵も)・進み具合 (段の並び)・チケットと PR の一覧・図 (SVG と、その上に重ねる動き: 一方向に流れる点・点滅する枠・行って戻る点・文字) を出す。work の段・子・一言を持つ行 (ticket・task・pr・item すべて)・flow の段を持つ行・一覧の一言を持つ行は、どれもトグル (`▸`・`▾`) で開け閉めできる。済んだもの (work・flow・tickets・prs の済んだ行・done の段・`done: true` の節) は、消さずに小さな字で出し (済んだ行の ID・題・label は薄い色)、畳める行と節は初めから畳む。閉じた節・畳める行・Q&A の項目・メモの `detail` つき項目は、panel.json を書き換えても (`version` を替えても) 閉じたままで、閉じたまま中身が変わると頭の行に 🔔 を出し (開くと消える)、開け閉めはペインを開き直しても残る (panel.json の隣の `panel.view.json`)。子のトグルを持つトグルの頭の行と上の帯にいつも出ている英語のボタン (`Expand [all] [1 level]`・`Collapse [all] [1 level]`) で、入れ子ごと・直下の層だけ (上の帯は節だけ) を開く・閉じる。開いた節・Q&A やメモの項目・畳める行の題は、下へ送っても中身が残る間は一覧の上端に貼り付く (入れ子は親の題の下に段で並び、貼り付いた題でも畳む・×・ID を写す・開け閉めのボタンが効く)。チケット・外部タスクの行の ID の右のボタンで、ID だけをクリップボードへ写せる。題 (問い・節・Q&A の項目・メモの label/非 URL 値・木の行) と本文の字はドラッグで選べ、選んで離すとクリップボードへ写る (端末の `copy_on_select` と同じ。押すと開け閉めする題も、ドラッグなら開け閉めしない)。props の `role` で「まとめ」(状況) と「問い」の 2 つのペインに分けて開け、問いのペインは送信すると自分で閉じる。答えの欄の「全部推奨」を押すと、推奨の選択肢を持つ問いごとに推奨 (2 つ以上あれば先頭) を選ぶ (推奨の無い問いの選びは変えず、送りはしない。計算は `pick-recommended.js`)。まとめのペインは、問いがあって同じ tab に問いのペインが無いときだけ頭に「問い N 件」と「開く」を出し、押すとハブの端末を割って問いのペインを開く (計算は `questions-pane.js`。試験は `herdr-app/pjp-hub-panel.test.mjs`)。図はペインの幅に合わせて縮め・大きくし、クリックすると大きく見る小窓で開く。答えは問いごとに 1 行にし、改行で区切って `hc send` で送り、送った文がハブの端末の入力欄に残っていれば Enter だけを 2 回まで入れ直す (計算は `send-check.js`。`pjp child send` と同じ見分け) (「入力欄に入れる」はクリップボードから貼る)。markdown の文と図の説明のインラインコードのうち、herdr-app 0.1.20 を落とす形 (中身が `! ` などの約物と空白か、空白で始まるもの) は、頭の約物だけの囲みと残りの囲みに分けて渡す (計算は `inline-code.js`)。上の行の `−`・`+` で panel の文字だけを上げ下げでき、大きさは herdr-app を上げ直しても残る。props・panel.json の形・図の置き場所と大きさ・文字の大きさ・罠の正本は `main.js` の頭のコメント |
+| `pjp-hub-panel` | `main.js`・`questions-pane.js`・`merge-step.js`・`step-choices.js`・`send-check.js`・`work-task.js`・`memo-item.js`・`pick-recommended.js`・`inline-code.js`・`panel-check.js`・`panel-schema.js`・`mod.json`・`ring.svg`・`copy.svg` | ハブの Claude がユーザーに見せる panel。ハブの端末の横のペインに、質問 (選んで送る)・チケット・進み具合・PR・外部タスク (`kind: "task"` / `"issue"`。媒体名札 `source`・拡張ステータス色・`done` 上書き・ID コピー。計算は `work-task.js`) の木 (チケットの下に進み具合の段と PR を 1 段下げて並べる。`answer` のある段は押してハブへ送れる)・ユーザーの問いへの答え (Q&A。問いごとに開け閉めし、項目ごとに消す印を付けられる)・会話メモ (`type: "memo"`。値コピー・安全なローカルパス開く/フォルダ・個別 `×`・補足 `detail` と `children` によるネストトグル・親 `×` での子ごと削除。計算は `memo-item.js`)・状況の説明 (markdown。絵だけの行で項目の下に小さな絵も)・進み具合 (段の並び)・チケットと PR の一覧・図 (SVG と、その上に重ねる動き: 一方向に流れる点・点滅する枠・行って戻る点・文字) を出す。work の段・子・一言を持つ行 (ticket・task・pr・item すべて)・flow の段を持つ行・一覧の一言を持つ行は、どれもトグル (`▸`・`▾`) で開け閉めできる。済んだもの (work・flow・tickets・prs の済んだ行・done の段・`done: true` の節) は、消さずに小さな字で出し (済んだ行の ID・題・label は薄い色)、畳める行と節は初めから畳む。閉じた節・畳める行・Q&A の項目・メモの `detail` つき項目は、panel.json を書き換えても (`version` を替えても) 閉じたままで、閉じたまま中身が変わると頭の行に 🔔 を出し (開くと消える)、開け閉めはペインを開き直しても残る (panel.json の隣の `panel.view.json`)。子のトグルを持つトグルの頭の行と上の帯にいつも出ている英語のボタン (`Expand [all] [1 level]`・`Collapse [all] [1 level]`) で、入れ子ごと・直下の層だけ (上の帯は節だけ) を開く・閉じる。開いた節・Q&A やメモの項目・畳める行の題は、下へ送っても中身が残る間は一覧の上端に貼り付く (入れ子は親の題の下に段で並び、貼り付いた題でも畳む・×・ID を写す・開け閉めのボタンが効く)。チケット・外部タスクの行の ID の右のボタンで、ID だけをクリップボードへ写せる。題 (問い・節・Q&A の項目・メモの label/非 URL 値・木の行) と本文の字はドラッグで選べ、選んで離すとクリップボードへ写る (端末の `copy_on_select` と同じ。押すと開け閉めする題も、ドラッグなら開け閉めしない)。props の `role` で「まとめ」(状況) と「問い」の 2 つのペインに分けて開け、問いのペインは送信すると自分で閉じる。答えの欄の「全部推奨」を押すと、推奨の選択肢を持つ問いごとに推奨 (2 つ以上あれば先頭) を選ぶ (推奨の無い問いの選びは変えず、送りはしない。計算は `pick-recommended.js`)。まとめのペインは、問いがあって同じ tab に問いのペインが無いときだけ頭に「問い N 件」と「開く」を出し、押すとハブの端末を割って問いのペインを開く (計算は `questions-pane.js`。試験は `herdr-app/pjp-hub-panel.test.mjs`)。図はペインの幅に合わせて縮め・大きくし、クリックすると大きく見る小窓で開く。答えは問いごとに 1 行にし、改行で区切って `hc send` で送り、送った文がハブの端末の入力欄に残っていれば Enter だけを 2 回まで入れ直す (計算は `send-check.js`。`pjp child send` と同じ見分け) (「入力欄に入れる」はクリップボードから貼る)。markdown の文と図の説明のインラインコードのうち、herdr-app 0.1.20 を落とす形 (中身が `! ` などの約物と空白か、空白で始まるもの) は、頭の約物だけの囲みと残りの囲みに分けて渡す (計算は `inline-code.js`)。上の行の `−`・`+` で panel の文字だけを上げ下げでき、大きさは herdr-app を上げ直しても残る。props・panel.json の形・図の置き場所と大きさ・文字の大きさ・罠の正本は `main.js` の頭のコメント |
 | `pjp-prefix` | `main.js`・`mod.json` | 旧 herdr の prefix (`Ctrl+K`) の小窓。keys.json の `Ctrl+K` が開き、次の 1 キーで分割・タブ・worktree などの命令を流して閉じる ([次節](#herdr-app-のキー))。キーの一覧と命令の正本は `main.js` の頭のコメントと `BINDINGS` |
 | `pjp-worktree-remove` | `main.js`・`mod.json` | prefix の後の `d` と `Ctrl+Q` が開く確かめの小窓 (window)。今の space の端末と worktree 配下の Claude Code 裏セッションを全部止め、終わるのを待ってから space を閉じて worktree を消す (試験は `herdr-app/pjp-worktree-remove.test.mjs`。[次節](#herdr-app-のキー))。止める端末・裏セッション・待つ上限・やり直し・残ったフォルダの扱いの正本は `main.js` の頭のコメント |
 | `pjp-convo-tree` | `main.js`・`marks.js`・`mod.json` | 左のサイドパネルの「ConvTree」タブ (layout pjp-main の stack `sidebar-lists` の一番左の子。layout に置くのは `herdr-app-pjp-spaces`)。ハブの会話の space から、そのペイン・会話が立てた子の space とそのペインを入れ子にし、どの会話にも入らない space は下の畳んだ節に出す (`pjp.role=mq-worker` 専用の space は MQ タブ専任とし「その他」から除く)。agent を抜けた端末には、最後に動いていた agent を半透明で残す (hc の label `pjp.agent.last`)。`marks.js` は `pjp-spaces` の `marks.js` の写し ([ConvTree](#convtree-pjp-convo-tree))。木の決まりと見た目の正本は `main.js` の頭のコメント |
@@ -2088,7 +2088,7 @@ herdr-app do pane.close --pane '<問いのペイン>' | Out-String
   答えた後などは、入力欄が空でも待つ。送るのが 4 秒を超えたら、panel はわけと手 (入力欄の文を送るか消す。空ならハブの端末で Enter を 1 回押す) を出す。
   herdr-app は 30 秒で hc を止めるので、それより長く待つと panel は「届いたか分からない」とわけを出して止まる (打つ前に止めたら hc は打たない。
   打った後に止めたら届いている)
-- 「入力欄に入れる」は、答えを herdr-app の `write_to_clipboard` でクリップボードに入れ、ハブの端末にフォーカスを移して 1 回で貼る (`terminal.paste`。
+- 「入力欄に入れる」(段の選択肢の箱では「入力欄」) は、文を herdr-app の `write_to_clipboard` でクリップボードに入れ、ハブの端末にフォーカスを移して 1 回で貼る (`terminal.paste`。
   Enter は押さない)。貼る前に `hc get --json` で端末を見て、`blocked` ならクリップボードにも入れずに止める。`write_to_clipboard` は入れられなくても
   知らせないので、入れた字を読み返し、違えば 3 回まで入れ直し、それでも違えば貼らずにわけを出す。写しのペイン (まとめと問いのペイン) が同時に送らないよう、
   送っている間 (送信も入れるのも) は
@@ -2229,8 +2229,10 @@ herdr-app do pane.close --pane '<問いのペイン>' | Out-String
 
 - 段の answer: チケットの木 (`work`) の行の段に `answer` (1 行の字。問いの `answer` と同じく、それだけで読める「何を -> どうした」) を書くと、panel はその段を
   押せる札にする (ポインタの形・hover・ヒント。色と点滅は今の札のまま)。ハブはユーザーの番の段 (解説動画の「見る」・手で確かめる段) に書き、ユーザーは
-  panel を押して「見た」「済んだ」をハブに伝える。押すと (①) 段の並びのすぐ下に「「<answer>」を送る?」と `送る`・`やめる` の小さな確かめが出る (②。もう
-  一度段を押すと `やめる` と同じ)。`送る` は問いの「送信」と同じ手 (`hc send`) で `answer` をハブの端末へ送り、
+  panel を押して「見た」「済んだ」をハブに伝える。押すと (①) 段の並びのすぐ下に「「<answer>」を送る?」と `入力欄に入れる`・`送る`・`やめる` の小さな確かめが出る (②。もう
+  一度段を押すと `やめる` と同じ)。`入力欄に入れる` は問いのペインと同じ手 (`pasteToInput`・`terminal.paste`、Enter なし) でハブの端末の入力欄へ貼り、
+  貼れたら未送信の押した印を外して確かめを閉じ (編集している間に次の panel.json 更新でハブが `pending` として誤って拾うのを防ぐ)、わけの行に
+  「<端末> の入力欄に入れた。Enter で送る」を出す (失敗時は印と箱を残し、箱内にエラー理由を出す)。`送る` は問いの「送信」と同じ手 (`hc send`) で `answer` をハブの端末へ送り、
   送れたら確かめの代わりに「「<answer>」を送った」と出す (ハブの端末が確かめの画面で止まっているときは送らず、わけを出す)。`やめる` は何も送らない。
   空・改行を含む `answer` の段は押せないまま。flow の節の段の `answer` は見ない
 - merge の段: label が `merge` (前後の空白を除き、大文字小文字を問わない) で `state` が `active` の段に `answer` が無ければ、panel がその行と下
@@ -2238,16 +2240,19 @@ herdr-app do pane.close --pane '<問いのペイン>' | Out-String
   2 本以上なら `・` で並べる)、押せる札にする。ハブは merge の段に `answer` を書かなくても、ユーザーが panel から merge を頼める。open の PR の
   行が無ければ押せないまま。欄の意味の正本は `main.js` の頭のコメントの「merge の段」
 - 段の選択肢: 段に `choices` (`[{ "label": "<ボタンの字>", "answer": "<送る文>" }]`) を書くと、panel はその段を押せる札にし、押すと (①) 段の並びの
-  すぐ下に選択肢のボタンと `やめる` の箱を出す。ボタンを押す (②) と、確かめを挟まずにその `answer` を `hc send` でハブの端末へ送り、「「<label>」を
-  送った (<answer>)」と出す。`choices` のある段は `answer` を見ない (merge の段の `answer` も作らない)。押した印には `choices` (選択肢の `answer` の
+  すぐ下に、選択肢ごとの送信ボタンと小さい `入力欄` ボタンの組 (狭くても別行に分断しない) と `やめる` の箱を出す。送信ボタンを押す (②) と、確かめを挟まずにその `answer` を `hc send` でハブの端末へ送り、「「<label>」を
+  送った (<answer>)」と出す。横の `入力欄` ボタンを押すと `pressBox` の `入力欄に入れる` と同じく Enter なしでハブの端末へ貼り、貼れたら押した印を外して箱を閉じる。
+  `choices` のある段は `answer` を見ない (merge の段の `answer` も作らない)。押した印には `choices` (選択肢の `answer` の
   並び) を足し、`answer` は送れたときだけ選んだもの (ほかは空の字。ハブは選ばずに離れた印を拾わない)。ハブは dotfiles を当てる段に
-  `apply-all`・`apply-single`・`apply済み` を、release の要る repo の PR の merge の段に、merge と release の可否を組にした選択肢を書く。
+  `apply-all`・`apply-single (<マシン>)` (1 台に決まらなければ `apply-single`)・`apply済み` を、release の要る repo の PR の merge の段に、merge と release の可否を組にした選択肢を書く
+  (既存の会話や書き忘れで `label` が素の `apply-single` のまま `answer` に `/pjp-dotfiles-apply-single <マシン>` がある場合も、`step-choices.js` が表示時に
+  `apply-single (<マシン>)` へ自動補完する)。
   `/` で始まる `answer` (`/pjp-dotfiles-apply-all`) は札の無い発言として届き、slash command として流れる。
   欄の意味の正本は `main.js` の頭のコメントの「段の選択肢」、ハブの決まりは pjp-hc-hub の `references/panel-steps.md` の「段の選択肢 (選んで送る)」
 - 段を押すと、panel は props の file (写し) の隣の `<名前>.steps.json` (名前の `.json` を `.steps.json` に替えたもの。`panel.json` なら
   `panel.steps.json`) に押した印を書く (ハブは `pjp hub panel marks` で読む)。`送る` を押さずに置いた印もハブが拾えるように、押した時に書く:
   `{ "file": "panel.json", "pressed": [{ "section": "<work の節の id>", "row": "<行の id。id の無い行は @ と木の中の位置 (例 @0.2)>", "label": "<段の label>", "answer": "<押したときの answer>", "at": "<時刻 (UTC)>", "sent": false }] }`。
-  `送る` で送れたら `sent` が true になり、`やめる` で印が外れる。同じ section・row・label で `answer` の同じ段が panel.json から無くなると、panel が
+  `送る` で送れたら `sent` が true になり、`入力欄に入れる` (`入力欄`) で貼れたときと `やめる` で印が外れる。同じ section・row・label で `answer` の同じ段が panel.json から無くなると、panel が
   印を外す。消す印と同じく、印のファイルは panel だけが書く。欄の意味の正本は `main.js` の頭のコメントの「段の answer」
 - ハブは panel.json を書く前に、`sent` が false の印を「ユーザーがその `answer` を送った」とみなして、端末で `answer` が届いたときと同じに扱う
   (`sent` が true の印は端末に届いているので数えない)。拾うのは `pjp hub panel marks` の `pending` で、今の panel.json の、印の `section` と同じ id の
@@ -3904,7 +3909,7 @@ app と core は自分で新しい版に上がる。上がる先を dotfiles が
 | `nix/scripts/check-herdr-app-version.sh` (WSL・CI) | 固定した版の成果物 (core は Windows と Linux の 2 つ) が変わっていないかと、上げられる新しい版を確かめる ([後述](#固定した版を上げる))。`--pinned-only` なら成果物だけ (CI はこれを流す) |
 | `nix/scripts/check-herdr-app-installers.sh` (WSL・CI) | 公式の install.ps1 が、写したときから変わっていないかを確かめる ([後述](#公式の-installps1-が変わったとき)) |
 
-固定した版は `nix/pkgs/herdr-core/releases.json` (今は app 0.1.20・core 0.1.23) の 1 か所で決める。app の版と windows-x86_64 の sha256、
+固定した版は `nix/pkgs/herdr-core/releases.json` (今は app 0.1.21・core 0.1.23) の 1 か所で決める。app の版と windows-x86_64 の sha256、
 core の版・generation と linux-aarch64・linux-x86_64・windows-x86_64 の sha256 を持ち、Windows へは manifest が `herdr-releases.json` として
 `Install-HerdrApp.ps1` の隣に配る。Linux のホストの herdr-core (home-manager) も同じ版で入る ([後述](#server-側の-herdr-core-hc))。公開から 7 日たった
 版を、PR で上げる。
@@ -6671,7 +6676,7 @@ dotfiles が入れる版は自動では上がらない (依存の更新も見な
 ## ntn
 
 `ntn/Install-Ntn.ps1` は、Notion の CLI の ntn を winget の `Notion.ntn` (zip の中の portable。管理者は要らない。x64 だけ) で入れ、
-版を `-Version` の既定値 (今は `0.23.36`) の 1 か所で固定する ([ADR 055](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/055_win_ntn_claude_code_pin_updates_20261114T185136JST/README.md))。公式の手順も、Windows では winget だけ
+版を `-Version` の既定値 (今は `0.23.38`) の 1 か所で固定する ([ADR 055](https://github.com/pollenjp/dotfiles-private/blob/main/docs/adr/055_win_ntn_claude_code_pin_updates_20261114T185136JST/README.md))。公式の手順も、Windows では winget だけ
 (install script は Windows に対応しない)。WSL・Linux の ntn は別に `nix/pkgs/ntn` が入れる
 ([`nix/README.md`「ntn (Notion CLI) を Nix で入れる」](../nix/README.md#ntn-notion-cli-を-nix-で入れる))。
 
@@ -6762,7 +6767,7 @@ Linux の home-manager が同じ版で入れる別のもの。
 
 | 道具 | 取得元 | 固定した版 (`nix/pkgs/claude-code/releases.json`) | 置き場所 |
 | --- | --- | --- | --- |
-| Claude Code | GitHub の release の `claude-win32-x64.zip` (arm64 は `claude-win32-arm64.zip`) | `2.1.354` | `%LOCALAPPDATA%\Programs\claude-code\claude.exe`。ユーザーの PATH の末尾に `%LOCALAPPDATA%\Programs\claude-code` |
+| Claude Code | GitHub の release の `claude-win32-x64.zip` (arm64 は `claude-win32-arm64.zip`) | `2.1.358` | `%LOCALAPPDATA%\Programs\claude-code\claude.exe`。ユーザーの PATH の末尾に `%LOCALAPPDATA%\Programs\claude-code` |
 
 - 入れて揃えるのは Windows の runner の手順 `claude-code` (order 97。clone の `nix/pkgs/claude-code/releases.json` を `-ReleasesFile` で渡す) で、ホストの値の
   `[tools] windowsClaudeCode = true` のマシン。既定は設定グループで決まり、グループ all で true (minimum では使うホストが書く。[ホストの値](#ホストの値))。
@@ -6897,7 +6902,7 @@ WSL・Linux の ghq と fzf は別に home-manager (`nix/home/modules/packages.n
 | 道具 | winget の ID | 固定した版 (`-Version` の既定値) | 置き場所 (`%LOCALAPPDATA%\Microsoft\WinGet\Packages\` の下) |
 | --- | --- | --- | --- |
 | ghq | `x-motemen.ghq` | `1.12.0` | `x-motemen.ghq_Microsoft.Winget.Source_8wekyb3d8bbwe\ghq_windows_amd64\ghq.exe` (zip の中のディレクトリの下) |
-| fzf | `junegunn.fzf` | `0.75.0` | `junegunn.fzf_Microsoft.Winget.Source_8wekyb3d8bbwe\fzf.exe` |
+| fzf | `junegunn.fzf` | `0.76.0` | `junegunn.fzf_Microsoft.Winget.Source_8wekyb3d8bbwe\fzf.exe` |
 
 - 入れて揃えるのは Windows の runner の手順 `ghq`・`fzf` (order 97。Windows にしか無い手順)。minimum の基本の道具の CLI で、
   Linux もどのグループでも入れるので、道具の switch は持たない (どのホストでもいつも on)
@@ -6977,7 +6982,7 @@ ADR 001 の決定 6)。Windows には Nix が無いので、repo や script に�
 
 | 道具 | winget の ID | 固定した版 | 置き場所 |
 | --- | --- | --- | --- |
-| mise | `jdx.mise` (zip の中の portable。`mise\bin\mise.exe` と、shims の型の `mise-shim.exe`) | `2026.12.0` | `%LOCALAPPDATA%\Microsoft\WinGet\Packages\jdx.mise_Microsoft.Winget.Source_8wekyb3d8bbwe\mise\bin` (winget がユーザーの PATH に足すか、`WinGet\Links` に symlink を置く。[PATH の形](#path-の形)) |
+| mise | `jdx.mise` (zip の中の portable。`mise\bin\mise.exe` と、shims の型の `mise-shim.exe`) | `2026.12.15` | `%LOCALAPPDATA%\Microsoft\WinGet\Packages\jdx.mise_Microsoft.Winget.Source_8wekyb3d8bbwe\mise\bin` (winget がユーザーの PATH に足すか、`WinGet\Links` に symlink を置く。[PATH の形](#path-の形)) |
 
 - winget の manifest は依存に VCRedist (`Microsoft.VCRedist.2015+.x64`。machine スコープで、入っていなければ UAC の確認が出る) を書くが、
   `mise.exe`・`mise-shim.exe` は VC++ のランタイム (`vcruntime140.dll`) を読まない (Windows に入っている UCRT だけを読む) ので、
@@ -7135,7 +7140,7 @@ winget-pkgs に載った日 (GitHub (`jdx/mise`) の release には winget に�
 ## Tailscale
 
 `tailscale/Install-Tailscale.ps1` は、Tailscale (VPN。Windows を tailnet に参加させる) を winget の `Tailscale.Tailscale` (machine スコープの
-MSI。入れる・上げるときは Windows のデスクトップに UAC の確認と、進み具合の小さな窓が出る) で入れ、版を `-Version` の既定値 (今は `1.106.4`)
+MSI。入れる・上げるときは Windows のデスクトップに UAC の確認と、進み具合の小さな窓が出る) で入れ、版を `-Version` の既定値 (今は `1.106.6`)
 の 1 か所で固定する (dotfiles-private の ADR 069 (`docs/adr/069_win_tailscale_*`))。固定した版は新しく入れるときの版で、入れた後の更新は
 Tailscale の自動更新に任せる ([Tailscale を入れる](#tailscale-を入れる-winget))。
 
@@ -7297,7 +7302,7 @@ winget に載らないので、GitHub とは比べない)。手で確かめる s
 
 ## Antigravity (agy)
 
-`agy/Install-Agy.ps1` は、Google の Antigravity CLI (`agy`) を winget の `Google.AntigravityCLI` (portable zip) で入れる。版は `-Version` の既定値 (今は `1.5.24`) の 1 か所で固定する。`agy` は自動更新を止める設定キーを持たず、起動後に自分で `agy.exe` を新しい版へ置き換えるため、固定版は新しく入れるときの版とし、入っている `agy --version` が固定版より新しいときは下げずに揃っている扱いとする (dotfiles-private の ADR 127)。
+`agy/Install-Agy.ps1` は、Google の Antigravity CLI (`agy`) を winget の `Google.AntigravityCLI` (portable zip) で入れる。版は `-Version` の既定値 (今は `1.6.4`) の 1 か所で固定する。`agy` は自動更新を止める設定キーを持たず、起動後に自分で `agy.exe` を新しい版へ置き換えるため、固定版は新しく入れるときの版とし、入っている `agy --version` が固定版より新しいときは下げずに揃っている扱いとする (dotfiles-private の ADR 127)。
 
 - 入れるのは Windows の runner。minimum では既定で off。有効にするホストは `win/hosts/<ユーザー>@<PC>.toml` の `[tools]` に書く:
 
@@ -7478,7 +7483,7 @@ nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/thorium/Install-Thoriu
 
 `orca/Install-Orca.ps1` は、Orca (`stablyai/orca` の desktop app。git の worktree ごとに agent の terminal と内蔵ブラウザを並べる IDE) を
 winget の `StablyAI.Orca` (electron-builder の per-user の nullsoft installer `orca-windows-setup.exe`、`--silent`) で入れる。版は
-`win/pins.json` の `tools.orca.version` (今は `1.4.288`。winget-pkgs に 2026-12-04 に載った版) の 1 か所で固定する。installer は
+`win/pins.json` の `tools.orca.version` (今は `1.4.322`。winget-pkgs に 2026-12-24 に載った版) の 1 か所で固定する。installer は
 このユーザーの `%LOCALAPPDATA%\Programs\` の下に入れるため、管理者の権限は要らず UAC の確認は出ない (manifest は `Scope` を書いていないので、
 `--scope` は付けない)。キーバインドは `orca/keybindings.json` を `%USERPROFILE%\.orca\keybindings.json` に配る (このファイルの頭の表)。
 
@@ -7697,8 +7702,8 @@ nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/orca/Install-Orca.Test
 ## GitLab CLI (glab)
 
 `glab/Install-Glab.ps1` は、GitLab の公式 CLI (`glab`) を winget の `GLab.GLab` (Inno Setup、`--scope user --silent`、`/CURRENTUSER` で
-`%LOCALAPPDATA%\Programs\glab` に入る) で固定した版に揃える。版は `win/pins.json` の `tools.glab.version` (今は `1.140.0`。winget-pkgs に
-2026-12-15 に載った版) の 1 か所で固定する。user スコープで入れるため、管理者の権限は要らず UAC の確認は出ない。常駐しない CLI ツールなので、
+`%LOCALAPPDATA%\Programs\glab` に入る) で固定した版に揃える。版は `win/pins.json` の `tools.glab.version` (今は `1.141.0`。winget-pkgs に
+2026-12-22 に載った版) の 1 か所で固定する。user スコープで入れるため、管理者の権限は要らず UAC の確認は出ない。常駐しない CLI ツールなので、
 runner は入っていないときの導入だけでなく、版のずれ (古いときの `winget upgrade --include-pinned`・新しいときの `winget uninstall` 後の `winget install`) や
 pin 無しも揃える (`Policy::Sync`。dotfiles-private の ADR 169 (`docs/adr/169_glab_linux_win_*`))。
 
@@ -7742,7 +7747,7 @@ nix shell nixpkgs#powershell -c pwsh -NoProfile -File win/glab/Install-Glab.Test
 
 `aws-cli/Install-AwsCli.ps1` は、AWS CLI (`aws`) を winget の `Amazon.AWSCLI` (WiX MSI、`--scope user --silent`、
 `%LOCALAPPDATA%\Programs\Amazon\AWSCLIV2` に入る) で固定した版に揃える。版は `win/pins.json` の `tools.aws-cli.version`
-(今は `2.44.1`。winget-pkgs に 2026-12-15 に載った版) の 1 か所で固定する。user スコープで入れるため、管理者の権限は要らず
+(今は `2.44.8`。winget-pkgs に 2026-12-24 に載った版) の 1 か所で固定する。user スコープで入れるため、管理者の権限は要らず
 UAC の確認は出ない。常駐しない CLI ツールなので、runner は入っていないときの導入だけでなく、版のずれ (古いときの `winget upgrade --include-pinned`・
 新しいときの `winget uninstall` 後の `winget install`) や pin 無しも揃える (`Policy::Sync`。dotfiles-private の ADR 172 (`docs/adr/172_win_aws_gcloud_cli_*`))。
 
@@ -7795,7 +7800,7 @@ nix shell --inputs-from ./nix nixpkgs#powershell --command pwsh -NoProfile -NonI
 (`https://storage.googleapis.com/cloud-sdk-release/google-cloud-sdk-<版>-windows-x86_64-bundled-python.zip`。ホストの Python は不要) を
 `curl.exe` で取得し、dotfiles 側の固定 SHA-256 と厳格に照合したうえで Path Traversal を検査してから
 `%LOCALAPPDATA%\Programs\google-cloud-sdk` に展開し、その `bin` をユーザーの PATH の末尾に追加する。
-版と SHA-256 は `win/pins.json` の `tools.gcloud` (`version` と `releases.<版>.zip`、今は `596.0.1`。GCS に 2026-12-18 に公開された版) で固定する。
+版と SHA-256 は `win/pins.json` の `tools.gcloud` (`version` と `releases.<版>.zip`、今は `596.0.2`。GCS に 2026-12-23 に公開された版) で固定する。
 ユーザー領域への配置のため管理者の権限は要らず、UAC の確認は出ない (`Policy::Sync`。dotfiles-private の ADR 172 (`docs/adr/172_win_aws_gcloud_cli_*`))。
 
 - 入れるのは Windows の runner (手順 `gcloud`)。道具の switch `windowsGcloud` は `almost`・`all` で既定 on、`minimum` で既定 off。minimum のホストで入れるなら、
@@ -8095,7 +8100,7 @@ home-manager が入れる codex (`nix/pkgs/codex`。`dotfiles.codex.enable`) と
 
 | 道具 | 取得元 | 固定した版 (`nix/pkgs/codex/releases.json`) | 置き場所 |
 | --- | --- | --- | --- |
-| Codex CLI | GitHub の release の `codex-package-x86_64-pc-windows-msvc.tar.gz` (arm64 は `codex-package-aarch64-pc-windows-msvc.tar.gz`) | `0.177.3` | `%LOCALAPPDATA%\Programs\codex` に package の形のまま (`bin\codex.exe` と helper の `codex-code-mode-host.exe`・`codex-exec-server.exe`、同梱の rg の `codex-path\rg.exe`、sandbox の helper などの `codex-resources\`、`codex-package.json`)。ユーザーの PATH の末尾に `%LOCALAPPDATA%\Programs\codex\bin` |
+| Codex CLI | GitHub の release の `codex-package-x86_64-pc-windows-msvc.tar.gz` (arm64 は `codex-package-aarch64-pc-windows-msvc.tar.gz`) | `0.180.0` | `%LOCALAPPDATA%\Programs\codex` に package の形のまま (`bin\codex.exe` と helper の `codex-code-mode-host.exe`・`codex-exec-server.exe`、同梱の rg の `codex-path\rg.exe`、sandbox の helper などの `codex-resources\`、`codex-package.json`)。ユーザーの PATH の末尾に `%LOCALAPPDATA%\Programs\codex\bin` |
 
 - 入れて揃えるのは Windows の runner の手順 `codex` (order 97。clone の `nix/pkgs/codex/releases.json` を `-ReleasesFile` で渡す)。minimum では既定で
   入れず、入れるホストは dotfiles-private のホストの値 (`win/hosts/<ユーザー>@<PC>.toml`) に書く:

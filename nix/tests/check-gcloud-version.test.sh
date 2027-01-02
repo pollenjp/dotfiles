@@ -187,7 +187,7 @@ if [[ -f ${repo_dir}/win/pins.json ]]; then
   d_real="${work}/t6"
   mkdir -p "${d_real}"
   run_script "${d_real}" --json --offline "${repo_dir}/win/pins.json" "${repo_dir}/win/gcloud/skipped-versions.txt"
-  if [[ $(<"${d_real}/rc") == 0 ]] && jq -e '.name == "gcloud" and .pinned == "596.0.1" and .pinnedFile == "win/pins.json"' "${d_real}/out" >/dev/null; then
+  if [[ $(<"${d_real}/rc") == 0 ]] && jq -e '.name == "gcloud" and .pinned == "596.0.2" and .pinnedFile == "win/pins.json"' "${d_real}/out" >/dev/null; then
     ok "本物の repo の win/pins.json を読める"
   else
     ng "本物の repo" "rc=$(<"${d_real}/rc") out=$(cat "${d_real}/out") err=$(cat "${d_real}/err")"

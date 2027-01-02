@@ -619,3 +619,123 @@ fn edits_tell_pressed_steps_that_go_with_the_tree() {
         stdout(&out)
     );
 }
+
+/// `pjp hub panel memo --parent <親 id>` で子メモを末尾追加でき、親 ID が無ければ正本を変えずにエラーになる。
+#[test]
+fn memo_parent_appends_children_and_rejects_missing_parent() {
+    let sb = Sandbox::new("panel-memo-parent");
+    let (_, wt) = hub_worktree(&sb);
+    let (s, source) = write_source(
+        &sb,
+        br#"{"version":1,"title":"t","sections":[{"type":"work","id":"work","rows":[]}]}"#,
+    );
+    let out = panel(
+        &sb,
+        &wt,
+        &["memo", "--scratchpad", &s, "--label", "確認手順"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let parent_id = items(&read(&source), "memo")[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let out = panel(
+        &sb,
+        &wt,
+        &[
+            "memo",
+            "--scratchpad",
+            &s,
+            "--parent",
+            &parent_id,
+            "--label",
+            "1. 確認",
+            "--value",
+            "git status",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let out = panel(
+        &sb,
+        &wt,
+        &[
+            "memo",
+            "--scratchpad",
+            &s,
+            "--parent",
+            &parent_id,
+            "--label",
+            "2. テスト",
+            "--value",
+            "cargo test",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+
+    let v = read(&source);
+    let memo = items(&v, "memo");
+    let children = memo[0]["children"].as_array().unwrap();
+    assert_eq!(children.len(), 2);
+    assert_eq!(children[0]["label"], "1. 確認");
+    assert_eq!(children[0]["value"], "git status");
+    assert_eq!(children[1]["label"], "2. テスト");
+    assert_eq!(children[1]["value"], "cargo test");
+
+    // 存在しない親 ID は正本を書き換えずエラー
+    let before = std::fs::read(&source).unwrap();
+    let before_calls = calls(&sb).len();
+    let out = panel(
+        &sb,
+        &wt,
+        &[
+            "memo",
+            "--scratchpad",
+            &s,
+            "--parent",
+            "memo-missing",
+            "--label",
+            "3. 失敗",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
+    assert!(
+        stderr(&out).contains("親メモ memo-missing が無い"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(std::fs::read(&source).unwrap(), before);
+    assert_eq!(calls(&sb).len(), before_calls);
+
+    // 親メモに × が付いている状態で --parent すると、親が消されて見つからず正本を書き換えない
+    std::fs::write(
+        source
+            .parent()
+            .unwrap()
+            .join("herdr-app")
+            .join("panel.dismiss.json"),
+        format!(r#"{{"dismissed":[{{"id":"{parent_id}"}}]}}"#),
+    )
+    .unwrap();
+    let out = panel(
+        &sb,
+        &wt,
+        &[
+            "memo",
+            "--scratchpad",
+            &s,
+            "--parent",
+            &parent_id,
+            "--label",
+            "3. 消えた親",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
+    assert!(
+        stderr(&out).contains(&format!("親メモ {parent_id} が無い")),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(std::fs::read(&source).unwrap(), before);
+    assert_eq!(calls(&sb).len(), before_calls);
+}

@@ -40,6 +40,9 @@ herdr-app の mod `pjp-hub-panel` のあるハブでは、まとめ (進み具�
 - 問い・子の進み具合と PR・状況・比べる案・ユーザーにしてほしいことは、panel にも出す。問いは返答の文にも短く書く
 - ユーザーの問い (知りたいこと・確かめたいこと) への答えは panel の Q&A に書き、端末の返答は「panel の Q&A に答えた: <問いの要旨>」の
   1 行だけにする。頼みごと・承認・ハブの問いへの答え・子の報告の取り次ぎは、端末と問いのペイン
+- ユーザーに実行してもらうコマンドや、そのままコピーして使ってほしい 1 行の値 (パス・URL・ID 等) は、端末出力からコピーすると表示の折り返しで
+  複数行に分かれうるため、原則として panel のメモ (`memo` 節) に `pjp hub panel memo` で出す (複数ステップの手順は親メモの `children` に
+  まとめる。端末の返答には概要とメモのコピーボタンで実行するよう案内を添える。細部は `references/panel.md` の「メモ (会話中のふとした情報)」)
 - ユーザーが `/pjp-hc-hub-panel`・`/pjp-hc-hub-panel-qa <問い>` と打ったら、その skill を読む
 
 ## 1. 会話の始め
@@ -86,7 +89,8 @@ herdr-app の mod `pjp-hub-panel` のあるハブでは、まとめ (進み具�
     `git -c` か `GIT_CONFIG_*` の env で付ける (打つ形は `pjp-hc-child` の `references/delegate.md` を `GIT_CONFIG_COUNT` で引く)。hc の
     子は会話の env でなく、そのマシンの core の env で起きるので、素の git は SSH に出て 1Password の確認の窓を出す
 - repo の外にあるこのマシンの設定は、ハブで直してよい (それぞれの skill の確認の決まりのまま)。dotfiles が置くものは dotfiles を直す子に
-  任せ、checkout で動く道具 (dotfiles の runner など) はユーザーに `! <コマンド>` で打ってもらう
+  任せ、checkout で動く道具 (dotfiles の runner など) はユーザーに打ってもらう (panel を使えるハブでは実行するコマンドをメモ節へ出し、
+  使えないハブでは返答に書く)
 - 終わったら 4. のとおり `pjp mark finished`
 
 ## 3. repo の中を変えるとき (集約)

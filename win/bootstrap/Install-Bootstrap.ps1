@@ -132,9 +132,9 @@ Windows の runner の手順 bootstrap が、-Check で古いものを見つけ�
 [CmdletBinding()]
 param(
     [string]$GitVersion = '2.56.1.2',
-    [string]$GhVersion = '2.106.1',
+    [string]$GhVersion = '2.108.0',
     [string]$PwshVersion = '7.6.11.0',
-    [string]$VsBuildToolsVersion = '17.14.45',
+    [string]$VsBuildToolsVersion = '17.14.47',
     [string]$RustupVersion = '1.29.3',
     [switch]$Gh,
     [switch]$Rust,

@@ -32,8 +32,8 @@ panel は、ハブの端末の横に開く herdr-app の mod `pjp-hub-panel`。�
 - panel を使えるハブは、`pjp hub panel open` と `pjp hub hello` が判断する。「panel は使わない: <わけ>」と出たら (mod や herdr-app の無い
   ハブ・Windows で pwsh が 7.3 より古い・T3 Code の会話)、panel を使わず返答の文だけで進める
 - 会話の一発目にまとめを開き (SKILL.md の 1.)、会話の終わりにも閉じない
-- panel に出すもの: ユーザーへの問い・ユーザーの問いへの答え (Q&A)・この会話と子の進み具合と PR と外部タスク (進み具合の木)・会話の中で
-  出てきた保存先や URL (メモ)・状況や流れや案やユーザーにしてほしいことの説明 (図から描く)
+- panel に出すもの: ユーザーへの問い・ユーザーの問いへの答え (Q&A)・この会話と子の進み具合と PR と外部タスク (進み具合の木)・ユーザーに
+  実行してもらうコマンドや会話の中で出てきた保存先・URL (メモ)・状況や流れや案やユーザーにしてほしいことの説明 (図から描く)
 - panel に「知らない節」と出るなら、mod がこの skill より古い。同じ `dotfiles apply` (Linux は `~/dotfiles/setup --update`) が配るので、
   その手順が ⚠ で止まっている。ユーザーに打ち直してもらい、直るまでは返答の文で進める (道具が古いときは `panel-open.md` の「道具が古いとき」)
 
@@ -53,7 +53,7 @@ panel は、ハブの端末の横に開く herdr-app の mod `pjp-hub-panel`。�
 | 木の行 (rows・children) | kind (`ticket`・`pr`・`task`・`item`。省くと ticket)・id・title・url・status・state・ci・who・note・steps・children・related・source・done |
 | 段 (steps) | **label**・state (`done`・`active`・`todo`・`blocked`)・answer・choices (**label**・**answer** の並び) |
 | `qa` | **items**: **id**・**q**・at・a (markdown)・open |
-| `memo` | **items**: **id**・**label**・value・kind (`path`・`url`・`text`)・at・detail (markdown)・open |
+| `memo` | **items**: **id**・**label**・value・kind (`path`・`url`・`text`)・at・detail (markdown)・open・children (ネストするメモ項目の並び) |
 | `markdown` | **text** |
 | `image` | **src**・width・height・caption・marks (`panel-figures.md`) |
 | `mq` | **id**・**title**・**repos** (`pjp hub panel push` が関係する active な repo を `mq-auto` で自動注入。正本に `mq` 節があれば正本を優先) |
@@ -120,7 +120,7 @@ panel は、ハブの端末の横に開く herdr-app の mod `pjp-hub-panel`。�
 
 ### 開け閉めの覚えと 🔔
 
-mod は、トグル (節・木の行・Q&A の項目・メモの詳細) の開け閉めを id で覚え、写しの隣の `panel.view.json` に残す (触らない)。
+mod は、トグル (節・木の行・Q&A の項目・メモの詳細や子メモを持つ項目) の開け閉めを id で覚え、写しの隣の `panel.view.json` に残す (触らない)。
 
 - 閉じているトグルは (ハブが書いて閉じたものも)、ハブがどう書いても閉じたまま (`open: true` にしても開かない)。開くのはユーザーの手だけ。
   閉じている間に中身が変わると頭に 🔔 が出て、開くと消える。見てほしい中身を閉じたトグルに書いたら、返答で「panel の <題> を開いて」と頼む
@@ -316,10 +316,19 @@ Bash では、ファイルに書かずに `--a-file - <<'EOF'` で渡しても�
 
 ## メモ (会話中のふとした情報)
 
-会話の中で出てきた「説明 + 値」(保存したファイルのパス・後で開く URL・繰り返すコマンド・一時の ID) を、頼まれなくても進み具合の木の
-すぐ下の節 `memo` に 1 件ずつ残す。
+ユーザーに実行してもらうコマンド・そのままコピーして使ってほしい 1 行の値 (保存したファイルのパス・後で開く URL・ID 等) を、頼まれなくても
+進み具合の木のすぐ下の節 `memo` に残す。
 
-- 足すのは道具の 1 手: `pjp hub panel memo --scratchpad '<scratchpad>' --label '<何の情報か>' --value '<値>'` (補足の markdown があれば
-  `--detail-file` にファイルを渡す)
-- 値の種類 (パス・URL) は mod が見分け、コピーと「開く」「フォルダ」のボタンを付ける (ボタンの付くパスは、このマシンの形の絶対パスだけ)
+- **実行コマンドや 1 行のコピー対象値は原則 `memo` 節へ出す (全 CLI 共通):** 端末出力からコピーすると表示の折り返しで複数行に分かれうるため、
+  ユーザーに打ってもらうコマンドや 1 行の値は `memo` 節に出し、端末の返答には概要と「panel のメモのコピーボタンから実行してほしい」旨の案内を
+  添える (panel を使えないハブでは返答に書く)。複数行スクリプトやシークレットを含むコマンドは載せない
+- **関連する複数項目は親メモの `children` にネストしてまとめる:** 複数ステップの確認コマンド等、関連する項目が並ぶときはメモ節直下に
+  フラットに並べず、1 つの親メモ (見出し用。`value` は空でよい) の `children` 配下にまとめる。親メモは既定で開き、親の `▸/▾` で子メモを一括
+  開閉でき、確認後に親の `×` を 1 回押すだけで子メモごと一括削除できる (子個別の `×` で 1 件ずつ消すこともできる)
+- 足す手:
+  - トップレベル (節の先頭に追加): `pjp hub panel memo --scratchpad '<scratchpad>' --label '<何の情報か>' [--value '<値>'] [--detail-file '<補足ファイル>']`
+  - 親メモ配下 (`children` の末尾に追加。ステップ 1→N がそのまま並ぶ): `pjp hub panel memo --scratchpad '<scratchpad>' --parent '<親メモの id>' --label '<ステップ名>' --value '<コマンドや値>'`
+  - 項目数が多いときは正本の `panel.json` を直接編集 (`children` に配列で並べる) して `pjp hub panel push` してもよい
+- 値の種類 (パス・URL) は mod が見分け、コピーと「開く」「フォルダ」のボタンを付ける (ボタンの付くパスは、このマシンの形の絶対パスだけ。
+  `value` が空で子メモを持つグループ見出しにはコピーボタンは出ない)
 - **シークレット (API キー・パスワード・token・秘密鍵・Cookie) は載せない。** 木にあるチケット・PR・外部タスクや、Q&A で答えた長い解説も重ねて載せない

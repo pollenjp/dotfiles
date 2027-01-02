@@ -4,7 +4,7 @@
     "agy": {
       "kind": "winget",
       "package_id": "Google.AntigravityCLI",
-      "version": "1.5.24"
+      "version": "1.6.4"
     },
     "ask-reason": {
       "kind": "release",
@@ -34,7 +34,7 @@
     "aws-cli": {
       "kind": "winget",
       "package_id": "Amazon.AWSCLI",
-      "version": "2.44.1"
+      "version": "2.44.8"
     },
     "cc-pages": {
       "kind": "release",
@@ -66,17 +66,20 @@
     "fzf": {
       "kind": "winget",
       "package_id": "junegunn.fzf",
-      "version": "0.75.0"
+      "version": "0.76.0"
     },
     "gcloud": {
       "kind": "release",
-      "version": "596.0.1",
+      "version": "596.0.2",
       "releases": {
         "596.0.0": {
           "zip": "d3ec9c13944f990fc63069251175f5a431141152255ba3deac224dc1d9019bc7"
         },
         "596.0.1": {
           "zip": "8be90bd934a9b0f896f18ac287bddbbd57ff67ba8a0017ba851968d09aac027f"
+        },
+        "596.0.2": {
+          "zip": "5be7c23d6554e82eb2544e19760243b1805edfcadbbd878bda958c0a571b1e1c"
         }
       }
     },
@@ -88,7 +91,7 @@
     "glab": {
       "kind": "winget",
       "package_id": "GLab.GLab",
-      "version": "1.140.0"
+      "version": "1.141.0"
     },
     "google-japanese-input": {
       "kind": "winget",
@@ -134,7 +137,7 @@
     "mise": {
       "kind": "winget",
       "package_id": "jdx.mise",
-      "version": "2026.12.0"
+      "version": "2026.12.15"
     },
     "mupdf": {
       "kind": "release",
@@ -179,7 +182,7 @@
     "ntn": {
       "kind": "winget",
       "package_id": "Notion.ntn",
-      "version": "0.23.36"
+      "version": "0.23.38"
     },
     "op-reason": {
       "kind": "release",
@@ -268,7 +271,7 @@
     "orca": {
       "kind": "winget",
       "package_id": "StablyAI.Orca",
-      "version": "1.4.288"
+      "version": "1.4.322"
     },
     "pjpd": {
       "kind": "release",
@@ -304,7 +307,7 @@
     "tailscale": {
       "kind": "winget",
       "package_id": "Tailscale.Tailscale",
-      "version": "1.106.4"
+      "version": "1.106.6"
     },
     "thorium": {
       "kind": "winget",

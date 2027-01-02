@@ -61,15 +61,32 @@ pub fn rewrite(panel: &mut Value, f: &mut dyn FnMut(&str) -> Option<String>) {
                 }
             }
             "markdown" => rewrite_field(s, "text", f),
-            "qa" | "memo" => {
-                let key = if kind == "qa" { "a" } else { "detail" };
+            "qa" => {
                 if let Some(items) = s.get_mut("items").and_then(Value::as_array_mut) {
                     for it in items {
-                        rewrite_field(it, key, f);
+                        rewrite_field(it, "a", f);
                     }
                 }
             }
+            "memo" => {
+                if let Some(items) = s.get_mut("items").and_then(Value::as_array_mut) {
+                    rewrite_memo_items(items, f);
+                }
+            }
             _ => {}
+        }
+    }
+}
+
+fn rewrite_memo_items(items: &mut [Value], f: &mut dyn FnMut(&str) -> Option<String>) {
+    for it in items {
+        rewrite_field(it, "detail", f);
+        if let Some(children) = it
+            .as_object_mut()
+            .and_then(|o| o.get_mut("children"))
+            .and_then(Value::as_array_mut)
+        {
+            rewrite_memo_items(children, f);
         }
     }
 }
@@ -153,7 +170,16 @@ mod tests {
                 {"type": "image", "id": "i", "src": "fig/a.svg", "caption": "![c](c.svg)"},
                 {"type": "markdown", "id": "now", "text": "- x\r\n  ![m](fig/m.svg)\r\n```\n![code](no.svg)\n```\n![a again](fig/a.svg)"},
                 {"type": "qa", "id": "qa", "items": [{"id": "1", "q": "?", "a": "![qa](fig/q.svg)"}, "odd"]},
-                {"type": "memo", "id": "memo", "items": [{"id": "m", "label": "l", "detail": "  ![d](/abs/d.svg)  "}]},
+                {"type": "memo", "id": "memo", "items": [
+                    {
+                        "id": "m",
+                        "label": "l",
+                        "detail": "  ![d](/abs/d.svg)  ",
+                        "children": [
+                            {"id": "m-c", "label": "child", "detail": "![nested](fig/nested.svg)"}
+                        ]
+                    }
+                ]},
                 {"type": "work", "id": "work", "rows": [{"title": "![w](w.svg)"}]}
             ]
         })
@@ -163,7 +189,13 @@ mod tests {
     fn refs_lists_the_places_the_mod_draws() {
         assert_eq!(
             refs(&panel()),
-            ["fig/a.svg", "fig/m.svg", "fig/q.svg", "/abs/d.svg"]
+            [
+                "fig/a.svg",
+                "fig/m.svg",
+                "fig/q.svg",
+                "/abs/d.svg",
+                "fig/nested.svg"
+            ]
         );
     }
 
@@ -185,6 +217,10 @@ mod tests {
         assert_eq!(
             p["sections"][3]["items"][0]["detail"],
             "  ![d](/abs/d.svg)  "
+        );
+        assert_eq!(
+            p["sections"][3]["items"][0]["children"][0]["detail"],
+            "![nested](push/k/nested.svg)"
         );
         assert_eq!(p["questions"][0]["body"], "![q](q.svg)");
         let mut q = panel();
